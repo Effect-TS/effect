@@ -3765,170 +3765,80 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
       ))
   })
 
-  it.effect("approximates structured header parameters as strings in httpapi output", () =>
-    assertHttpApiWithWarnings(
-      {
+  describe("header parameters", () => {
+    const headersSpec = (
+      parameters: ReadonlyArray<object>,
+      schemas: Record<string, object>
+    ): OpenAPISpec =>
+      ({
         openapi: "3.1.0",
         info: { title: "Headers API", version: "1.0.0" },
         paths: {
           "/items": {
             get: {
               operationId: "listItems",
-              parameters: [
-                {
-                  name: "x-tags",
-                  in: "header",
-                  required: true,
-                  schema: { type: "array", items: { type: "string" }, description: "Tags" }
-                },
-                { name: "x-filter", in: "header", schema: { $ref: "#/components/schemas/Filter" } },
-                { name: "x-count", in: "header", schema: { type: "integer" } }
-              ],
+              parameters: parameters.map((parameter) => ({ in: "header", ...parameter })),
               responses: { 200: { description: "OK" } },
               tags: ["Items"],
               security: []
             }
           }
         },
-        components: {
-          schemas: { Filter: { anyOf: [{ type: "string" }, { type: "object", properties: {} }] } },
-          securitySchemes: {}
-        },
+        components: { schemas, securitySchemes: {} },
         security: [],
         tags: [{ name: "Items" }]
-      } as any,
-      {
-        includes: [
-          `"x-tags": Schema.String.annotate({ "description": "Tags" })`,
-          `"x-filter": Schema.optionalKey(Schema.String)`,
-          `headers: ListItemsHeaders`
-        ],
-        excludes: [],
-        warnings: ["x-tags", "x-filter"].map(() => ({
-          code: "header-parameter-approximated",
-          path: "/items",
-          method: "get",
-          operationId: "listItems"
-        }))
-      }
-    ))
+      }) as any
 
-  it.effect("loads httpapi output for header parameters without a type", () =>
-    Effect.gen(function*() {
-      const schemas = {
-        "x-min-length": { minLength: 1 },
-        "x-pattern": { pattern: "^abc" },
-        "x-additional": { additionalProperties: { type: "string" } },
-        "x-prefix": { prefixItems: [{ type: "string" }] },
-        "x-untyped-ref": { $ref: "#/components/schemas/Untyped" },
-        "x-recursive": { $ref: "#/components/schemas/Recursive" },
-        "x-any": {},
-        "x-enum": { enum: ["a", "b"] },
-        "x-scalar-properties": {
-          type: "string",
-          properties: { tags: { type: "array", items: { type: "string" } } }
-        },
-        "x-narrowed": { allOf: [{ type: "string" }, { minLength: 1 }] }
-      }
-      const { source, warnings } = yield* generateHttpApi({
-        openapi: "3.1.0",
-        info: { title: "Headers API", version: "1.0.0" },
-        paths: {
-          "/items": {
-            get: {
-              operationId: "listItems",
-              parameters: Object.entries(schemas).map(([name, schema]) => ({ name, in: "header", schema })),
-              responses: { 200: { description: "OK" } },
-              tags: ["Items"],
-              security: []
-            }
-          }
-        },
-        components: {
-          schemas: {
-            Untyped: { minLength: 1 },
-            Recursive: { anyOf: [{ type: "string" }, { $ref: "#/components/schemas/RecursiveList" }] },
-            RecursiveList: { type: "array", items: { $ref: "#/components/schemas/Recursive" } }
-          },
-          securitySchemes: {}
-        },
-        security: [],
-        tags: [{ name: "Items" }]
-      } as any)
-
-      assert.deepStrictEqual(
-        warnings.map(({ code, message }) => [code, message.split("\"")[1]]),
-        ["x-min-length", "x-pattern", "x-additional", "x-prefix", "x-untyped-ref", "x-recursive"]
-          .map((name) => ["header-parameter-approximated", name])
-      )
-      yield* withReexportedHttpApi(source, (spec) => {
-        assert.deepStrictEqual(
-          spec.paths["/items"].get?.parameters.map(({ name }) => name),
-          Object.keys(schemas)
-        )
-      })
-    }))
-
-  it.effect.each(["3.0.3", "3.1.0"])(
-    "generates header parameters without a schema as strings in OpenAPI %s",
-    (openapi) =>
+    it.effect("approximates non-primitive header parameters as strings in httpapi output", () =>
       Effect.gen(function*() {
-        const { source, warnings } = yield* generateHttpApi({
-          openapi,
-          info: { title: "Headers API", version: "1.0.0" },
-          paths: {
-            "/items": {
-              get: {
-                operationId: "listItems",
-                parameters: [{
-                  name: "x-a",
-                  in: "header",
-                  required: true,
-                  content: { "application/json": { schema: { type: "array", items: { type: "string" } } } }
-                }],
-                responses: { 200: { description: "OK" } },
-                tags: ["Items"],
-                security: []
-              }
-            }
-          },
-          components: { schemas: {}, securitySchemes: {} },
-          security: [],
-          tags: [{ name: "Items" }]
-        } as any)
+        const strings = { type: "array", items: { type: "string" } }
+        const approximated = [
+          { name: "x-tags", required: true, schema: { ...strings, description: "Tags" } },
+          { name: "x-filter", schema: { $ref: "#/components/schemas/Filter" } },
+          { name: "x-recursive", schema: { $ref: "#/components/schemas/Recursive" } },
+          { name: "x-untyped", schema: { minLength: 1 } },
+          { name: "x-any", schema: {} },
+          { name: "x-scalar-properties", schema: { type: "string", properties: { tags: strings } } },
+          { name: "x-content", content: { "application/json": { schema: strings } } }
+        ]
+        const primitive = [
+          { name: "x-count", schema: { type: "integer" } },
+          { name: "x-enum", schema: { enum: ["a", "b"] } },
+          { name: "x-level", schema: { $ref: "#/components/schemas/Level" } }
+        ]
+        const { source, warnings } = yield* generateHttpApi(headersSpec([...approximated, ...primitive], {
+          Filter: { anyOf: [{ type: "string" }, { type: "object", properties: {} }] },
+          Recursive: { anyOf: [{ type: "string" }, { $ref: "#/components/schemas/RecursiveList" }] },
+          RecursiveList: { type: "array", items: { $ref: "#/components/schemas/Recursive" } },
+          Level: { type: "string", enum: ["low", "high"] }
+        }))
 
-        assert.include(source, `Schema.Struct({ "x-a": Schema.String })`)
-        assert.deepStrictEqual(warnings.map(({ code, message }) => [code, message]), [[
-          "header-parameter-approximated",
-          `Header parameter "x-a" was approximated as a string because it does not define a schema.`
-        ]])
+        assert.deepStrictEqual(
+          warnings.map(({ code, message, operationId }) => [code, message.split("\"")[1], operationId]),
+          approximated.map(({ name }) => ["header-parameter-approximated", name, "listItems"])
+        )
+        assert.include(source, `"x-tags": Schema.String.annotate({ "description": "Tags" })`)
+        assert.include(source, `"x-filter": Schema.optionalKey(Schema.String)`)
+        assert.include(source, `"x-content": Schema.optionalKey(Schema.String)`)
+        assert.include(source, `"x-level": Schema.optionalKey(Level)`)
         yield* withReexportedHttpApi(source, (spec) => {
-          assert.deepStrictEqual(spec.paths["/items"].get?.parameters.map(({ name }) => name), ["x-a"])
+          assert.deepStrictEqual(
+            spec.paths["/items"].get?.parameters.map(({ name }) => name),
+            [...approximated, ...primitive].map(({ name }) => name)
+          )
         })
-      })
-  )
+      }))
 
-  it.effect("fails instead of hanging on circular parameter references", () =>
-    Effect.gen(function*() {
-      const generator = yield* OpenApiGenerator.OpenApiGenerator
-      const exit = yield* generator.generate({
-        ...cookieParameterSpec,
-        paths: {
-          "/greeting": {
-            get: {
-              ...cookieParameterSpec.paths["/greeting"].get!,
-              parameters: [{ name: "locale", in: "cookie", required: true, schema: { $ref: "#/components/schemas/A" } }]
-            }
-          }
-        },
-        components: {
-          schemas: { A: { $ref: "#/components/schemas/B" }, B: { $ref: "#/components/schemas/A" } },
-          securitySchemes: {}
-        }
-      }, { name: "TestClient", format: "httpclient" }).pipe(Effect.exit)
-      assert.isTrue(Exit.isFailure(exit))
-      assert.include(String(Exit.isFailure(exit) && exit.cause), "Circular $ref")
-    }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
+    it.effect("fails instead of hanging on circular parameter references", () =>
+      Effect.gen(function*() {
+        const exit = yield* generateHttpApi(headersSpec(
+          [{ name: "x-a", schema: { $ref: "#/components/schemas/A" } }],
+          { A: { $ref: "#/components/schemas/B" }, B: { $ref: "#/components/schemas/A" } }
+        )).pipe(Effect.exit)
+        assert.isTrue(Exit.isFailure(exit))
+        assert.include(String(Exit.isFailure(exit) && exit.cause), "Circular $ref")
+      }))
+  })
 
   describe("QUERY", () => {
     const queryOperation: OpenAPISpecOperation = {

@@ -115,7 +115,7 @@ export function compile(
   typeOnly: boolean,
   options?: GenerateOptions
 ): ReadonlyMap<string, Codegen.Binding> {
-  const prepared = prepareSchemas(schemas, source, normalizeDefinitions(source, components), options)
+  const prepared = prepareSchemas(schemas, source, components, options)
   if (prepared === undefined) return new Map()
   return module.addSchemas(prepared.schemas, {
     references: prepared.references,
@@ -123,48 +123,10 @@ export function compile(
   })
 }
 
-/**
- * Returns a function that finds the schemas that allow arrays or objects once
- * imported, including schemas without a `type` such as `{ minLength: 1 }`.
- *
- * @internal
- */
-export function makeFindStructured(
-  source: Source,
-  components: JsonSchema.Definitions,
-  options: Pick<GenerateOptions, "onEnter">
-): (schemas: Readonly<Record<string, JsonSchema.JsonSchema>>) => ReadonlySet<string> {
-  let definitions: JsonSchema.Definitions | undefined
-  return (schemas) => {
-    definitions ??= normalizeDefinitions(source, components)
-    const prepared = prepareSchemas(schemas, source, definitions, options)
-    if (prepared === undefined) return new Set()
-    const isStructured = (schema: SchemaRepresentation.Representation, seen: ReadonlySet<string>): boolean => {
-      switch (schema._tag) {
-        case "Arrays":
-        case "Objects":
-          return true
-        case "Union":
-          return schema.types.some((type) => isStructured(type, seen))
-        case "Reference":
-          return !seen.has(schema.$ref) &&
-            isStructured(prepared.references[schema.$ref], new Set(seen).add(schema.$ref))
-        default:
-          return false
-      }
-    }
-    return new Set(Object.keys(prepared.schemas).filter((name) => isStructured(prepared.schemas[name], new Set())))
-  }
-}
-
-function normalizeDefinitions(source: Source, components: JsonSchema.Definitions): JsonSchema.Definitions {
-  return Rec.map(components, (js) => fromSchemaOpenApi(source, js).schema)
-}
-
 function prepareSchemas(
   store: Readonly<Record<string, JsonSchema.JsonSchema>>,
   source: Source,
-  definitions: JsonSchema.Definitions,
+  components: JsonSchema.Definitions,
   options?: GenerateOptions
 ): {
   readonly schemas: Readonly<Record<string, SchemaRepresentation.Representation>>
@@ -173,13 +135,18 @@ function prepareSchemas(
   const names: Array<string> = []
   const schemas: Array<JsonSchema.JsonSchema> = []
 
+  const definitions: JsonSchema.Definitions = Rec.map(
+    components,
+    (js) => fromSchemaOpenApi(source, js).schema
+  )
+
   for (const [name, js] of Object.entries(store)) {
     names.push(name)
     schemas.push(fromSchemaOpenApi(source, js).schema)
   }
   // Unnamed roots, so included components are emitted as definitions without an alias
   for (const name of options?.includeSchemas ?? []) {
-    if (!Object.hasOwn(definitions, name)) {
+    if (!Object.hasOwn(components, name)) {
       throw new Error(`Included schema ${name} is not a component`)
     }
     schemas.push(fromSchemaOpenApi(source, { $ref: `#/components/schemas/${name}` }).schema)

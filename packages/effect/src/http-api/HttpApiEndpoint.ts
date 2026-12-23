@@ -1338,7 +1338,7 @@ export const make = <Method extends HttpMethod>(method: Method): {
       readonly disableCodecs: true
       readonly params?: (Params & ValidatePathParams<Types.NoInfer<Path>, Types.NoInfer<Params>>) | undefined
       readonly query?: Query | undefined
-      readonly headers?: (Headers & ValidateHeaders<Types.NoInfer<Headers>>) | undefined
+      readonly headers?: Headers | undefined
       readonly payload?: Payload | undefined
       readonly success?: Success | undefined
       readonly error?: (Error & ErrorNoStream<Types.NoInfer<Error>>) | undefined

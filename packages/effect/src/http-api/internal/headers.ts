@@ -1,6 +1,5 @@
 import type * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
-import type * as Types from "../../Types.ts"
 
 type EncodedHeaders<Headers> = Headers extends Schema.Constraint ? Headers["Encoded"]
   : { readonly [K in keyof Headers]: Headers[K] extends Schema.Constraint ? Headers[K]["Encoded"] : never }
@@ -27,13 +26,12 @@ type HeadersStatus<Headers> = Headers extends unknown ?
  * Public signatures reference this type, so it must not be marked as internal,
  * which would strip it from the published declarations.
  */
-export type ValidateHeaders<Headers> = [Headers] extends [never] ? unknown
-  : {
-    readonly ok: unknown
-    readonly err: {
-      readonly "~headers must encode to a string": ArrayHeaderNames<EncodedHeaders<Types.NoInfer<Headers>>>
-    }
-  }["err" extends HeadersStatus<Headers> ? "err" : "ok"]
+export type ValidateHeaders<Headers> = {
+  readonly ok: unknown
+  readonly err: {
+    readonly "~headers must encode to a string": ArrayHeaderNames<EncodedHeaders<Headers>>
+  }
+}["err" extends HeadersStatus<Headers> ? "err" : "ok"]
 
 /**
  * Throws when a header encodes to an array or object. Headers are flat strings
@@ -44,7 +42,7 @@ export type ValidateHeaders<Headers> = [Headers] extends [never] ? unknown
 export function assertHeaders(owner: string, kind: "request" | "response", schema: Schema.Constraint | undefined) {
   if (schema === undefined) return
   const names = new Set<string>()
-  collectStructuralHeaders(SchemaAST.toEncoded(schema.ast), names)
+  collectStructuralHeaders(schema.ast, names)
   if (names.size === 0) return
   throw new Error(
     `${owner}: ${kind} ${names.size === 1 ? "header" : "headers"} ${
@@ -54,6 +52,7 @@ export function assertHeaders(owner: string, kind: "request" | "response", schem
 }
 
 function collectStructuralHeaders(ast: SchemaAST.AST, names: Set<string>): void {
+  ast = SchemaAST.getLastEncoding(ast)
   if (SchemaAST.isUnion(ast)) {
     ast.types.forEach((type) => collectStructuralHeaders(type, names))
   } else if (SchemaAST.isObjects(ast)) {
@@ -69,6 +68,7 @@ function collectStructuralHeaders(ast: SchemaAST.AST, names: Set<string>): void 
 // Suspended schemas are not forced, because they may reference declarations
 // that are not initialized yet.
 function isStructural(ast: SchemaAST.AST): boolean {
+  ast = SchemaAST.getLastEncoding(ast)
   return SchemaAST.isArrays(ast) || SchemaAST.isObjects(ast) ||
     (SchemaAST.isUnion(ast) && ast.types.some(isStructural))
 }
