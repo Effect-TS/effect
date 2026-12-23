@@ -65,11 +65,6 @@ export const DecisionsQuestion = Schema.Union([
 /**
  * A provider answer with optional probabilities and confidence.
  *
- * **Gotchas**
- *
- * The provider can refuse a single question. That answer has
- * `type: "refusal"` and no result fields.
- *
  * @stability unstable
  * @category schemas
  * @since 4.0.0
@@ -88,8 +83,7 @@ export const Answer = Schema.Union([
     probabilities: Schema.optional(Schema.Record(Schema.String, Schema.Finite)),
     legend: Schema.optional(Schema.Record(Schema.String, Schema.Json))
   }),
-  Schema.Struct({ type: Schema.Literal("noul"), noul: Schema.Finite }),
-  Schema.Struct({ type: Schema.Literal("refusal") })
+  Schema.Struct({ type: Schema.Literal("noul"), noul: Schema.Finite })
 ])
 
 /**

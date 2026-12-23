@@ -55,18 +55,22 @@ describe("McpServer", () => {
   })
 
   describe("protocol configuration", () => {
-    it("should accept any protocols on request-scoped HTTP without session options", () => {
+    it("should restrict request-scoped HTTP to stateless protocols without session options", () => {
       const options = {
         name: "TestServer",
         version: "1.0.0",
         path: "/mcp",
-        protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25]
+        protocols: [McpProtocol.v2026_07_28]
       } as const
 
       expect(McpServer.layerHttpRequestScoped).type.toBeCallableWith(options)
       expect(McpServer.layerHttpRequestScoped).type.not.toBeCallableWith({
         ...options,
-        sessionMode: "stateless"
+        protocols: [McpProtocol.v2025_11_25] as const
+      })
+      expect(McpServer.layerHttpRequestScoped).type.not.toBeCallableWith({
+        ...options,
+        protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25] as const
       })
       expect(McpServer.layerHttpRequestScoped).type.not.toBeCallableWith({
         ...options,
@@ -85,8 +89,7 @@ describe("McpServer", () => {
       expect(McpServer.layerHttp).type.toBeCallableWith({
         ...serverOptions,
         path: "/mcp",
-        allowedOrigins: ["https://mcp.example"],
-        sessionMode: "stateless"
+        allowedOrigins: ["https://mcp.example"]
       })
     })
 

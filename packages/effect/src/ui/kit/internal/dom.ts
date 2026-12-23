@@ -330,38 +330,36 @@ export const focusFinal = (
 ): void => {
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
-  if (back !== null && (marked !== null || lost)) {
-    // A dialog opening from this popup may already have hidden the trigger.
-    // Let it return focus on close without first focusing the hidden page.
-    for (const collector of collectors) {
-      if (collector.blocks(back)) {
-        collector.backs.push(back)
-        return
-      }
-    }
+  if (back === null || deferReturn(back, !lost)) return
+  if (marked !== null || lost) {
     focusWith(back, safeRing(back, ringFor(method, activeOf(root))))
   }
 }
 
-const collectors = new Set<{
-  readonly blocks: (target: HTMLElement) => boolean
-  readonly backs: Array<HTMLElement>
-}>()
+type Defer = (target: HTMLElement, moved: boolean) => boolean
 
-export interface BlockedReturns {
-  readonly backs: ReadonlyArray<HTMLElement>
-  readonly stop: () => void
+const deferrals = new Set<Defer>()
+
+/**
+ * Lets an open modal dialog take over focus returns to the page it blocks.
+ * `defer` returns `true` for a target it keeps, and leaves focus alone when it
+ * has `moved` out of the closing layer. Returns a function that unregisters it.
+ */
+export const onDeferReturn = (defer: Defer): () => void => {
+  deferrals.add(defer)
+  return () => deferrals.delete(defer)
 }
 
 /**
- * Collects popup focus targets blocked by an opening modal dialog.
- * The dialog uses these targets when it closes. Call `stop` to
- * stop collecting; the collected targets remain available in `backs`.
+ * Whether an open modal dialog blocks `target` and keeps it to focus on close.
+ * A closing layer checks this before it returns focus, so it never focuses the
+ * hidden page.
  */
-export const collectBlockedReturns = (blocks: (target: HTMLElement) => boolean): BlockedReturns => {
-  const collector = { blocks, backs: [] }
-  collectors.add(collector)
-  return { backs: collector.backs, stop: () => collectors.delete(collector) }
+export const deferReturn: Defer = (target, moved) => {
+  for (const defer of deferrals) {
+    if (defer(target, moved)) return true
+  }
+  return false
 }
 
 type StyleName = Exclude<

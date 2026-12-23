@@ -1,6 +1,7 @@
 import * as Aead from "../../crypto/Aead.ts"
 import * as Digest from "../../crypto/Digest.ts"
 import * as KeyFormat from "../../crypto/KeyFormat.ts"
+import * as SecureRandom from "../../crypto/SecureRandom.ts"
 import * as Signature from "../../crypto/Signature.ts"
 import * as WebCrypto from "../../crypto/WebCrypto.ts"
 import * as Effect from "../../Effect.ts"
@@ -108,7 +109,9 @@ export const cachedByIdentity = <A, R>(
     })
 }
 
-const layerWebCrypto = Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto)
+const layerWebCrypto = Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(
+  Layer.provide(SecureRandom.layerWebCrypto)
+)
 
 /**
  * Derives identity material on the Web Crypto layers, using `crypto` when it

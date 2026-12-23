@@ -2391,6 +2391,37 @@ describe("Stream", () => {
         )
         assertFailure(result, "Woops")
       }))
+
+    // Reads up to four elements, keeps the first and returns the rest.
+    const takeFirst = Sink.take<number>(4).pipe(
+      Sink.flatMap(([first, ...rest]) => Sink.succeed(first, Array.isArrayNonEmpty(rest) ? rest : undefined))
+    )
+
+    it.effect("processes leftovers after the upstream ends", () =>
+      Effect.gen(function*() {
+        const result = yield* Stream.make(1, 2, 3).pipe(
+          Stream.transduce(takeFirst),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(result, [1, 2, 3])
+      }))
+
+    it.effect("processes leftovers before failing without pulling the upstream again", () =>
+      Effect.gen(function*() {
+        let pulls = 0
+        const failure: Pull.Pull<NonEmptyArray<number>, string> = Effect.suspend(() => {
+          pulls++
+          return Effect.fail("boom")
+        })
+        const result = yield* Stream.make(1, 2, 3).pipe(
+          Stream.concat(Stream.fromPull(Effect.succeed(failure))),
+          Stream.transduce(takeFirst),
+          Stream.catch((error) => Stream.make(error)),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(result, [1, 2, 3, "boom"])
+        assert.strictEqual(pulls, 1)
+      }))
   })
 
   describe("buffer", () => {
@@ -3681,6 +3712,24 @@ describe("Stream", () => {
           Stream.runCollect
         )
         deepStrictEqual(result, [1])
+      }))
+
+    it.effect.each([
+      { units: 1, duration: Duration.zero },
+      { units: Infinity, duration: Duration.seconds(1) }
+    ])("throttleEnforce - infinite bandwidth %#", ({ duration, units }) =>
+      Effect.gen(function*() {
+        const result = yield* Stream.make(1, 2, 3, 4).pipe(
+          Stream.rechunk(1),
+          Stream.throttle({
+            cost: () => 1,
+            units,
+            duration,
+            strategy: "enforce"
+          }),
+          Stream.runCollect
+        )
+        deepStrictEqual(result, [1, 2, 3, 4])
       }))
 
     it.effect("throttleShape", () =>
@@ -6180,6 +6229,55 @@ describe("Stream", () => {
         )
         deepStrictEqual(result, [])
       }))
+
+    it.effect("timeoutOrElse - should not switch streams when interruptWhen completes the source", () =>
+      Effect.gen(function*() {
+        const result = yield* Stream.never.pipe(
+          Stream.interruptWhen(Effect.succeed(true)),
+          Stream.timeoutOrElse({
+            duration: "1 hour",
+            orElse: () => Stream.succeed("fallback")
+          }),
+          Stream.runCollect
+        )
+        deepStrictEqual(result, [])
+      }))
+
+    it.effect.each(["timeout", "timeoutOrElse"] as const)(
+      "%s does not leak internal defect when interrupted during source cleanup",
+      (kind) =>
+        Effect.gen(function*() {
+          const closing = yield* Deferred.make<void>()
+          const finishClosing = yield* Deferred.make<void>()
+          let fallbackCalled = false
+          const source = Stream.fromEffect(
+            Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                Deferred.succeed(closing, void 0).pipe(Effect.andThen(Deferred.await(finishClosing)))
+              )
+            )
+          )
+          const fiber = yield* source.pipe(
+            kind === "timeout"
+              ? Stream.timeout("10 millis")
+              : Stream.timeoutOrElse({
+                duration: "10 millis",
+                orElse: () => {
+                  fallbackCalled = true
+                  return Stream.succeed("fallback")
+                }
+              }),
+            Stream.runDrain,
+            Effect.forkChild
+          )
+          yield* TestClock.adjust("10 millis")
+          yield* Deferred.await(closing)
+          fiber.interruptUnsafe()
+          yield* Deferred.succeed(finishClosing, void 0)
+          assertExitFailure(yield* Fiber.await(fiber), Cause.interrupt())
+          assert.isFalse(fallbackCalled)
+        })
+    )
   })
 
   describe("when", () => {

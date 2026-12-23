@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Option, Path, PlatformError, Ref, Result } from "effect"
+import { Effect, FileSystem, Layer, Option, Path, PlatformError, Ref, Result, Stdio } from "effect"
 import { Argument, CliOutput, Command, Flag } from "effect/cli"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { TestConsole, TestTerminal } from "effect/testing"
 
 const ConsoleLayer = TestConsole.layer
@@ -30,13 +31,20 @@ const CliOutputLayer = CliOutput.layer(
     colors: false
   })
 )
+const StdioLayer = Stdio.layerTest({})
+const ChildProcessSpawnerLayer = Layer.succeed(
+  ChildProcessSpawner.ChildProcessSpawner,
+  ChildProcessSpawner.make(() => Effect.die("Not implemented"))
+)
 
 const TestLayer = Layer.mergeAll(
   ConsoleLayer,
   FileSystemLayer,
   PathLayer,
   TerminalLayer,
-  CliOutputLayer
+  CliOutputLayer,
+  StdioLayer,
+  ChildProcessSpawnerLayer
 )
 
 describe("Command arguments", () => {

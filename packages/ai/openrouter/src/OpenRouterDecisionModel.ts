@@ -71,11 +71,6 @@ export const model = (
  * provider are returned under `metadata.openrouter`.
  * Probabilities arrive rounded to two decimals, so small sum drift is rescaled.
  *
- * **Gotchas**
- *
- * - Refusals yield `"Refused"` with `decideSettled`; `decide` fails with
- *   `AiError.ContentPolicyError` naming the refused decisions.
- *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -121,10 +116,6 @@ export const make = Effect.fnUntraced(function*(options: {
       const [response] = yield* client.createDecisions({ ...yield* config, model: options.model, state, questions })
       const answers: Record<string, DecisionModel.ProviderAnswer> = Object.create(null)
       for (const [key, answer] of Object.entries(response.answers)) {
-        if (answer.type === "refusal") {
-          answers[key] = { _tag: "Refusal" }
-          continue
-        }
         if (answer.type === "noul") {
           answers[key] = { _tag: "Probability", probability: answer.noul }
           continue

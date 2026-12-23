@@ -149,7 +149,20 @@ export default defineConfig({
           conditions: ["browser"]
         },
         test: {
-          environment: "jsdom"
+          environment: "jsdom",
+          exclude: [...exclude, "test/server.test.ts"]
+        }
+      }),
+      // Solid's server build reports signal writes only under "development".
+      ...project("@effect/atom-solid-server", "packages/atom/solid", true, {
+        ssr: {
+          resolve: {
+            conditions: ["node", "development"]
+          }
+        },
+        test: {
+          include: ["test/server.test.ts"],
+          server: { deps: { inline: ["solid-js"] } }
         }
       }),
       ...project("@effect/atom-vue", "packages/atom/vue", true, {

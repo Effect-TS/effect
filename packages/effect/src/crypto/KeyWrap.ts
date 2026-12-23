@@ -347,8 +347,8 @@ const checkKwLength = (length: number, overhead: number) => {
  * **Example** (Wrapping an AES-GCM key with AES-KW)
  *
  * ```ts import.meta.vitest
- * import { Effect } from "effect"
- * import { Aead, KeyWrap } from "effect/crypto"
+ * import { Effect, Layer } from "effect"
+ * import { Aead, KeyWrap, SecureRandom } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
  *   const keyWrap = yield* KeyWrap.KeyWrap
@@ -359,7 +359,8 @@ const checkKwLength = (length: number, overhead: number) => {
  *   return [wrapped.length, unwrapped.algorithm.name]
  * })
  *
- * await Effect.runPromise(program.pipe(Effect.provide(KeyWrap.layerWebCrypto))) // => [40, "aes256Gcm"]
+ * const layer = KeyWrap.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+ * await Effect.runPromise(program.pipe(Effect.provide(layer))) // => [40, "aes256Gcm"]
  * ```
  *
  * @stability unstable
@@ -412,7 +413,7 @@ export class KeyWrap extends Context.Service<KeyWrap, {
  * @category layers
  * @since 4.0.0
  */
-export const layerWebCrypto: Layer.Layer<KeyWrap> = Layer.effect(
+export const layerWebCrypto: Layer.Layer<KeyWrap, never, SecureRandom.SecureRandom> = Layer.effect(
   KeyWrap,
   Effect.gen(function*() {
     const random = yield* SecureRandom.SecureRandom

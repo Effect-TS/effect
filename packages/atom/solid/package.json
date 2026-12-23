@@ -1,6 +1,6 @@
 {
   "name": "@effect/atom-solid",
-  "version": "4.2.1",
+  "version": "4.2.2",
   "type": "module",
   "license": "MIT",
   "description": "SolidJS bindings for the Effect Atom modules",
@@ -24,6 +24,15 @@
     "database"
   ],
   "sideEffects": [],
+  "imports": {
+    "#isServer": {
+      "worker": "./src/internal/isServerOn.ts",
+      "browser": "./src/internal/isServerOff.ts",
+      "deno": "./src/internal/isServerOn.ts",
+      "node": "./src/internal/isServerOn.ts",
+      "default": "./src/internal/isServerOff.ts"
+    }
+  },
   "exports": {
     "./package.json": "./package.json",
     ".": "./src/index.ts",
@@ -45,6 +54,15 @@
   "publishConfig": {
     "access": "public",
     "provenance": true,
+    "imports": {
+      "#isServer": {
+        "worker": "./dist/internal/isServerOn.js",
+        "browser": "./dist/internal/isServerOff.js",
+        "deno": "./dist/internal/isServerOn.js",
+        "node": "./dist/internal/isServerOn.js",
+        "default": "./dist/internal/isServerOff.js"
+      }
+    },
     "exports": {
       "./package.json": "./package.json",
       ".": "./dist/index.js",

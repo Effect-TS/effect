@@ -249,11 +249,11 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
       yield* sql.batch([sql`SELECT 1`, sql`SELECT 2`]).pipe(Effect.withTracer(tracer))
       yield* sql.batch([sql`SELECT 1`]).pipe(Effect.withTracer(tracer))
       yield* sql.batch([sql`SELECT 1`]).pipe(
-        Effect.provideService(Statement.SpanNameGenerator, (_, { getQueryText }) => getQueryText()),
+        Effect.provideService(Statement.SpanNameGenerator, () => "sql.execute"),
         Effect.withTracer(tracer)
       )
       yield* sql.batch([sql`SELECT 1`, sql`SELECT 2`]).pipe(
-        Effect.provideService(Statement.SpanNameGenerator, (_, { getQueryText }) => getQueryText()),
+        Effect.provideService(Statement.SpanNameGenerator, () => "sql.execute"),
         Effect.withTracer(tracer)
       )
       assert.deepStrictEqual(
@@ -261,7 +261,7 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         [
           ["BATCH app", "app"],
           ["app", "app"],
-          ["SELECT 1", "app"],
+          ["sql.execute", "app"],
           ["BATCH app", "app"]
         ]
       )

@@ -27,20 +27,10 @@ import * as SchemaTransformation from "../SchemaTransformation.ts"
 import * as Socket from "../socket/Socket.ts"
 import * as Stream from "../Stream.ts"
 
-interface StatusAnnotations {
-  /**
-   * The HTTP status of the response, as a numeric code (for example, `404`)
-   * or a literal name (for example, `"NotFound"`).
-   *
-   * @stability unstable
-   * @since 4.0.0
-   */
-  readonly httpApiStatus?: number | StatusLiteral | undefined
-}
-
 declare module "../Schema.ts" {
   namespace Annotations {
-    interface Augment extends StatusAnnotations {
+    interface Augment {
+      readonly httpApiStatus?: number | undefined
       /**
        * The encoding of the payload or response.
        * This is kept internal because encodings are only exposed through the `as*` functions.
@@ -128,8 +118,7 @@ export type ResponseEncoding = {
 const StreamSchemaTypeId = "~effect/http-api/HttpApiSchema/Stream"
 
 /**
- * Common HTTP status code literals accepted by {@link status} and the
- * `httpApiStatus` annotation.
+ * Common HTTP status code literals accepted by {@link status}.
  *
  * @stability unstable
  * @category models
@@ -1536,10 +1525,10 @@ function findHttpApiStatusAnnotation(
 }
 
 function resolveHttpApiStatus(ast: SchemaAST.AST): number | undefined {
+  const annotations = findHttpApiStatusAnnotation(ast)
   // An explicit undefined clears the status instead of falling back to key context.
-  const annotations = findHttpApiStatusAnnotation(ast) ?? ast.context?.annotations
-  const status = annotations?.httpApiStatus as number | StatusLiteral | undefined
-  return typeof status === "string" ? HttpStatus.fromLiteral(status) : status
+  if (annotations !== undefined) return annotations.httpApiStatus as number | undefined
+  return ast.context?.annotations?.httpApiStatus
 }
 
 const defaultJsonEncoding: Encoding = {
