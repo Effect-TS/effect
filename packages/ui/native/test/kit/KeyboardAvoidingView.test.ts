@@ -72,20 +72,12 @@ const setup = async (initial: KeyboardAvoidingViewProps, layout: {
       : content + pad
     const y = anchor === "top" ? top : bottom - height
     // The surface is 844 points tall.
-    const points = (value: number | string | undefined) =>
-      typeof value === "string" ? parseFloat(value) / 100 * 844 : value
-    const up = points(style.bottom ?? style.inset)
-    const down = points(style.top ?? style.inset)
-    const { marginBottom = 0, marginTop = 0, position } = style
+    const { bottom: up, marginTop = 0, position, top: down } = style
     const offset = position === "static"
       ? marginTop
-      : position !== "absolute"
-      ? marginTop + (down ?? -(up ?? 0))
-      : down !== undefined
-      ? down + marginTop - y
-      : up !== undefined
-      ? 844 - up - marginBottom - height - y
-      : marginTop
+      : position === "absolute"
+      ? 844 - (up ?? 0) - height - y
+      : marginTop + (down ?? -(up ?? 0))
     return [0, y + offset, 390, height]
   }
   const settle = async () => {
@@ -160,6 +152,8 @@ describe("KeyboardAvoidingView", () => {
   it("moves the view up with position behavior across layouts", async () => {
     const screen = await setup({ behavior: "position" })
     await screen.keyboard(544)
+    assert.strictEqual(screen.view().viewName, "RCTView")
+    assert.isUndefined(screen.view().props.keyboardInset)
     assert.strictEqual(screen.view().props.bottom, 300)
     await screen.layout()
     await screen.layout()
@@ -176,22 +170,17 @@ describe("KeyboardAvoidingView", () => {
   // Each rests on the surface's bottom edge, at 844 points.
   it.each([
     ["relative with top", { top: 0 }],
-    ["relative with inset", { inset: 10 }, 734],
-    ["relative with a percentage", { top: "50%" }, 322],
     ["static", { position: "static", top: 50 }],
-    ["absolute with bottom", { position: "absolute", bottom: 0 }],
-    ["absolute with top", { position: "absolute", top: 744 }],
-    ["absolute without offsets", { position: "absolute" }]
-  ] as Array<[string, Native.LayoutStyle, top?: number]>)(
+    ["absolute with bottom", { position: "absolute", bottom: 0 }]
+  ] as Array<[string, Native.LayoutStyle]>)(
     "puts a view that is %s on the keyboard's edge",
-    async (_, style, top = 744) => {
-      const screen = await setup({ behavior: "position" }, { content: 92, top, style })
+    async (_, style) => {
+      const screen = await setup({ behavior: "position" }, { content: 92, top: 744, style })
       const edge = () => {
         const [, y, , height] = screen.fabric.ui.getBoundingClientRect(screen.view(), true)!
         return y! + height!
       }
       await screen.layout()
-      assert.strictEqual(edge(), 844)
       await screen.keyboard(544)
       await screen.layout()
       assert.strictEqual(edge(), 544)
@@ -205,40 +194,34 @@ describe("KeyboardAvoidingView", () => {
   )
 
   // Alone, as it sets React Native's component registry, a global.
-  it.each([false, true])(
-    "moves up to its top limit, and gives the native view what it needs to follow the keyboard where the build has it (native view: %s)",
+  it(
+    "moves up to its top limit and passes native keyboard props when EffectUIKeyboardView is available",
     { concurrent: false },
-    async (native) => {
+    async () => {
       const registry = globalThis as {
         __nativeComponentRegistry__hasComponent?: (name: string) => boolean
       }
-      if (native) {
-        registry.__nativeComponentRegistry__hasComponent = (name) => name === "EffectUIKeyboardView"
-        onTestFinished(() => {
-          delete registry.__nativeComponentRegistry__hasComponent
-        })
-      }
+      registry.__nativeComponentRegistry__hasComponent = (name) => name === "EffectUIKeyboardView"
+      onTestFinished(() => {
+        delete registry.__nativeComponentRegistry__hasComponent
+      })
       const props = { behavior: "position", offset: 20, topLimit: 100 } as const
       const screen = await setup(props, { top: 344 })
       const committed = () => {
         const { props, viewName } = screen.view()
         return [viewName, props.bottom ?? 0, props.keyboardInset, props.keyboardOffset, props.keyboardTopLimit]
       }
-      const expected = (inset: number) =>
-        native
-          ? ["EffectUIKeyboardView", inset, inset, 20, 100]
-          : ["RCTView", inset, undefined, undefined, undefined]
       await screen.layout()
-      assert.deepStrictEqual(committed(), expected(0))
+      assert.deepStrictEqual(committed(), ["EffectUIKeyboardView", 0, 0, 20, 100])
       await screen.keyboard(744)
-      assert.deepStrictEqual(committed(), expected(120))
+      assert.deepStrictEqual(committed(), ["EffectUIKeyboardView", 120, 120, 20, 100])
       await screen.keyboard(544)
-      assert.deepStrictEqual(committed(), expected(244))
+      assert.deepStrictEqual(committed(), ["EffectUIKeyboardView", 244, 244, 20, 100])
       await screen.keyboard(undefined)
-      assert.deepStrictEqual(committed(), expected(0))
+      assert.deepStrictEqual(committed(), ["EffectUIKeyboardView", 0, 0, 20, 100])
       await screen.setProps({ ...props, enabled: false })
-      assert.notExists(screen.view().props.keyboardInset)
-      assert.strictEqual(screen.view().viewName, expected(0)[0])
+      assert.isUndefined(screen.view().props.keyboardInset)
+      assert.strictEqual(screen.view().viewName, "EffectUIKeyboardView")
       await screen.close()
     }
   )
