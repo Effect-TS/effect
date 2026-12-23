@@ -79,9 +79,10 @@ const restoring: ReadonlySet<string> = new Set([
   "change",
   "compositionend",
   "toggle",
-  "close",
-  "reset"
+  "close"
 ])
+
+const composingEvents = ["compositionstart", "beforeinput", "focusin"]
 
 const dropTargetEvents: ReadonlySet<string> = new Set([
   "dragenter",
@@ -243,6 +244,10 @@ export const makeHost = (
   const activeIn = (node: globalThis.Node) =>
     (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
 
+  // Removing a field ends its composition without a `compositionend`, and some
+  // browsers send no event at all, but only a focused field can compose.
+  const isComposing = (node: globalThis.Node) => composing.has(node) && activeIn(node) === node
+
   const focusedState = (element: any) =>
     activeIn(element) === element
       ? fieldStateOf(element)
@@ -251,7 +256,7 @@ export const makeHost = (
   const writeControlled = (element: any, name: string, value: unknown) => {
     if (
       name === "value" &&
-      (composing.has(element) || (value !== "" && element.type === "file"))
+      (isComposing(element) || (value !== "" && element.type === "file"))
     ) return
     if (name === "open") {
       // The browser changed it and its `toggle` is still queued: a write now
@@ -504,9 +509,9 @@ export const makeHost = (
       later(() => {
         restore = undefined
         for (const node of nodes) {
-          const typed = composing.has(node) ? undefined : focusedState(node)
+          const typed = isComposing(node) ? undefined : focusedState(node)
           restoreAffected(node)
-          if (composing.has(node)) continue
+          if (isComposing(node)) continue
           edits.delete(node)
           // The Model can take the edit after this, as when its update is
           // still waiting; writing the text back then puts the caret back.
@@ -517,6 +522,27 @@ export const makeHost = (
       })
     }
     restore.add(target)
+  }
+
+  // A form around the container resets its controls too, so resets are also
+  // heard from the container's root.
+  let resetRoot: globalThis.Node | undefined
+  const onReset = (event: Event) => {
+    const form = event.composedPath()[0] as HTMLFormElement
+    if (form.localName !== "form" || (event.currentTarget !== container && container.contains(form))) return
+    // A handler can still cancel the reset. One that goes through clears the
+    // composed text without a `compositionend`.
+    later(() => {
+      if (event.defaultPrevented || resetRoot === undefined) return
+      for (const control of form.elements) composing.delete(control)
+      restoreAffected(form)
+    })
+  }
+  const listenReset = () => {
+    if (resetRoot !== undefined) return
+    resetRoot = container.isConnected ? container.getRootNode() : document
+    resetRoot.addEventListener("reset", onReset, true)
+    container.addEventListener("reset", onReset, true)
   }
 
   const elementOf = (node: globalThis.Node) =>
@@ -836,7 +862,7 @@ export const makeHost = (
       name === "keyup" || (name === "keydown" && listening.has("keyup"))
     ) noteKey(event)
     else if (name === "beforeinput") {
-      const state = composed || composing.has(target)
+      const state = composed || isComposing(target)
         ? undefined
         : fieldStateOf(target)
       const edit = pending = state === undefined
@@ -861,7 +887,7 @@ export const makeHost = (
       }
       if (name === "compositionstart" || composed) composing.add(target)
       else composing.delete(target)
-    }
+    } else if (name === "focusin" && composing.delete(target)) restoreSoon(target)
     if (name === "dragstart") startDrag(event as DragEvent, path)
     const handled = deliver(
       event,
@@ -1081,8 +1107,8 @@ export const makeHost = (
             written.set(node, values = new Map())
           }
           for (const event of restoring) listen(event)
-          listen("compositionstart")
-          listen("beforeinput")
+          for (const event of composingEvents) listen(event)
+          listenReset()
           if (popover) {
             value = value === true
             const mode = element.getAttribute("popover")
@@ -1114,7 +1140,7 @@ export const makeHost = (
         }
         if (element[name] !== value) writeControlled(element, name, value)
         else if (name === "open") opens.set(node, value)
-        if (name === "value" && !composing.has(node)) edits.delete(node)
+        if (name === "value" && !isComposing(node)) edits.delete(node)
         return
       }
       // Writing `""` would still navigate, so the reflected attribute goes.
@@ -1255,6 +1281,9 @@ export const makeHost = (
         container.removeEventListener(name, listener, true)
       }
       listening.clear()
+      resetRoot?.removeEventListener("reset", onReset, true)
+      container.removeEventListener("reset", onReset, true)
+      resetRoot = undefined
       moves = undefined
       flushing?.clear()
       popoversToMove.clear()

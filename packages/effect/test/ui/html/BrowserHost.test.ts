@@ -639,6 +639,13 @@ describe("BrowserHost", { concurrent: false }, () => {
         root.send("new")
         yield* tick
         assert.strictEqual(field.value, "new")
+        // Firefox sends no event at all for the removal.
+        compose()
+        field.remove()
+        form.appendChild(field)
+        root.send("newer")
+        yield* tick
+        assert.strictEqual(field.value, "newer")
       }))
 
     it.effect("accepting what the user typed leaves the caret where it is", () =>
@@ -2859,11 +2866,30 @@ describe("BrowserHost", { concurrent: false }, () => {
           const shadowUpper = shadow.querySelector<HTMLInputElement>(
             "[aria-label=Upper]"
           )!
+          fixed.focus()
           HtmlLocator.type(fixed, "x")
           fixed.dispatchEvent(
             new CompositionEvent("compositionstart", { bubbles: true })
           )
+          yield* tick
+          expect(fixed.value).toBe("x")
+          fixed.dispatchEvent(
+            new CompositionEvent("compositionend", { bubbles: true })
+          )
+          yield* tick
+          expect(fixed.value).toBe("fixed")
+
+          upper.focus()
           compose(upper, "ka")
+          yield* tick
+          expect(upper.value).toBe("ka")
+          upper.dispatchEvent(
+            new CompositionEvent("compositionend", { bubbles: true })
+          )
+          yield* tick
+          expect(upper.value).toBe("KA")
+
+          shadowUpper.focus()
           shadowUpper.value = "ka"
           retarget(
             shadowUpper,
@@ -2874,17 +2900,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             })
           )
           yield* tick
-          expect([upper.value, fixed.value, shadowUpper.value]).toEqual([
-            "ka",
-            "x",
-            "ka"
-          ])
-          upper.dispatchEvent(
-            new CompositionEvent("compositionend", { bubbles: true })
-          )
-          fixed.dispatchEvent(
-            new CompositionEvent("compositionend", { bubbles: true })
-          )
+          expect(shadowUpper.value).toBe("ka")
           retarget(
             shadowUpper,
             new CompositionEvent("compositionend", {
@@ -2893,11 +2909,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             })
           )
           yield* tick
-          expect([upper.value, fixed.value, shadowUpper.value]).toEqual([
-            "KA",
-            "fixed",
-            "KA"
-          ])
+          expect(shadowUpper.value).toBe("KA")
         }).pipe(Effect.scoped))
     })
 
