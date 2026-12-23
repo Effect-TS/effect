@@ -1308,6 +1308,48 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("keeps following the end when content shrinks and partly regrows before a sync", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const followEnd of [true, { threshold: 48 }] as const) {
+        for (const order of ["resize", "scroll"] as const) {
+          yield* Effect.scoped(Effect.gen(function*() {
+            // The first five rows fill the viewport, so the last row's height is the scroll limit.
+            const tall = { index: 5, size: 273 }
+            const { events, item, relayout, scrollTo, scrollTop } = yield* Steps(
+              [{ count: 6, followEnd }],
+              { tall }
+            )
+            scrollTo(tall.size)
+            yield* tick
+            assert.strictEqual(events.at(-1)?.atEnd, true)
+
+            // The row shrinks, clamping the scroll offset, then partly regrows before sync runs.
+            tall.size = 237
+            assert.strictEqual(scrollTop(), 237)
+            tall.size = 261
+            if (order === "scroll") {
+              relayout()
+              notify(item(tall.index))
+            } else {
+              notify(item(tall.index))
+              relayout()
+            }
+            yield* tick
+            assert.strictEqual(scrollTop(), 261)
+            assert.strictEqual(events.at(-1)?.atEnd, true)
+
+            // Subsequent growth is still followed.
+            tall.size = 290
+            notify(item(tall.index))
+            yield* tick
+            assert.strictEqual(scrollTop(), 290)
+            assert.strictEqual(events.at(-1)?.atEnd, true)
+          }))
+        }
+      }
+    }))
+
   it.effect("disengages on user scroll during growth and rechecks deferred growth when a gesture ends", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
