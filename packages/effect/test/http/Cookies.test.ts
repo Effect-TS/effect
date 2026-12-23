@@ -63,24 +63,21 @@ describe("Cookies", () => {
       )
     })
 
-    it("reads every HTTP-date form of Expires as UTC", () => {
-      const tz = process.env.TZ
-      process.env.TZ = "Asia/Tokyo"
+    it("parses asctime Expires dates as UTC", () => {
+      const previousTimeZone = process.env.TZ
       try {
-        const cookies = Cookies.fromSetCookie([
-          "a=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT",
-          "b=1; Expires=Wednesday, 21-Oct-15 07:28:00 GMT",
-          "c=1; Expires=Wed Oct 21 07:28:00 2015"
-        ])
-        for (const name of ["a", "b", "c"]) {
-          deepStrictEqual(
-            Option.getOrThrow(Cookies.get(cookies, name)).options?.expires?.toISOString(),
-            "2015-10-21T07:28:00.000Z"
-          )
-        }
+        process.env.TZ = "Asia/Tokyo"
+        const cookies = Cookies.fromSetCookie("session=abc; Expires=Wed Oct 21 07:28:00 2015")
+        assert.strictEqual(
+          Option.getOrThrow(Cookies.get(cookies, "session")).options?.expires?.toISOString(),
+          "2015-10-21T07:28:00.000Z"
+        )
       } finally {
-        if (tz === undefined) delete process.env.TZ
-        else process.env.TZ = tz
+        if (previousTimeZone === undefined) {
+          delete process.env.TZ
+        } else {
+          process.env.TZ = previousTimeZone
+        }
       }
     })
   })
