@@ -63,14 +63,21 @@ describe("Cookies", () => {
       )
     })
 
-    it("parses asctime Expires dates as UTC", () => {
+    it("parses Expires dates as UTC and ignores invalid ones", () => {
       const previousTimeZone = process.env.TZ
       try {
         process.env.TZ = "Asia/Tokyo"
-        const cookies = Cookies.fromSetCookie("session=abc; Expires=Wed Oct 21 07:28:00 2015")
-        assert.strictEqual(
-          Option.getOrThrow(Cookies.get(cookies, "session")).options?.expires?.toISOString(),
-          "2015-10-21T07:28:00.000Z"
+        deepStrictEqual(
+          Cookies.toSetCookieHeaders(Cookies.fromSetCookie([
+            "asctime=a; Expires=Wed Oct 21 07:28:00 2015",
+            "zoneless=b; Expires=Wed, 21-Oct-15 07:28:00",
+            "invalid=c; Expires=Sat, 31 Feb 2015 07:28:00 GMT"
+          ])),
+          [
+            "asctime=a; Expires=Wed, 21 Oct 2015 07:28:00 GMT",
+            "zoneless=b; Expires=Wed, 21 Oct 2015 07:28:00 GMT",
+            "invalid=c"
+          ]
         )
       } finally {
         if (previousTimeZone === undefined) {
