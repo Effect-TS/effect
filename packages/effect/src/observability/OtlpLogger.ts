@@ -27,6 +27,7 @@ import type * as Scope from "../Scope.ts"
 import type { Concurrency } from "../Types.ts"
 import * as Version from "../Version.ts"
 import * as OtlpEnv from "./internal/otlpEnv.ts"
+import * as OtlpError from "./internal/otlpError.ts"
 import * as Exporter from "./OtlpExporter.ts"
 import type { AnyValue, Fixed64, KeyValue, Resource } from "./OtlpResource.ts"
 import * as OtlpResource from "./OtlpResource.ts"
@@ -40,6 +41,10 @@ import { OtlpSerialization } from "./OtlpSerialization.ts"
  * The logger serializes records with the configured resource, sends them
  * through the OTLP exporter, and requires `Scope` so pending records can be
  * flushed on shutdown.
+ *
+ * The first error in a logged `Cause` sets the `exception.*` attributes. When
+ * that error has a tagged `reason`, as used by `Effect.catchReason`, the
+ * reason's `_tag` is included as `effect.error.reason`.
  *
  * @stability unstable
  * @category constructors
@@ -103,6 +108,7 @@ export const make: (
       }),
       Effect.void
     ],
+    partialSuccess: serialization.partialSuccess,
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
@@ -114,6 +120,55 @@ export const make: (
     exporter.push(makeLogRecord(options, opts))
   })
 })
+
+/**
+ * Creates a `Logger` that returns each log entry as an OTLP log record.
+ *
+ * **When to use**
+ *
+ * Use to assert on log records in tests, or with `Logger.map` or
+ * `Logger.batched` to send them through your own transport.
+ *
+ * **Details**
+ *
+ * Records have the same shape as those exported by `make`. The observed time is
+ * read from the `Clock` of the fiber that logs.
+ *
+ * **Example** (Collecting log records)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Logger } from "effect"
+ * import { OtlpLogger } from "effect/observability"
+ *
+ * const records: Array<OtlpLogger.LogRecord> = []
+ * const logger = Logger.map(OtlpLogger.format(), (record) => {
+ *   records.push(record)
+ * })
+ *
+ * const program = Effect.logInfo("hello").pipe(
+ *   Effect.provide(Logger.layer([logger]))
+ * )
+ *
+ * await Effect.runPromise(program)
+ * records.map((record) => record.body) // => [{ stringValue: "hello" }]
+ * ```
+ *
+ * @see {@link make} for exporting log records over HTTP
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.2
+ */
+export const format = (options?: {
+  readonly excludeLogSpans?: boolean | undefined
+}): Logger.Logger<unknown, LogRecord> => {
+  const excludeLogSpans = options?.excludeLogSpans ?? false
+  return Logger.make((options) =>
+    makeLogRecord(options, {
+      excludeLogSpans,
+      clock: options.fiber.getRef(Clock)
+    })
+  )
+}
 
 /**
  * Layer that installs the OTLP logger created by `make`.
@@ -257,7 +312,7 @@ const nanosPerMilli = BigInt(1_000_000)
 const makeLogRecord = (options: Logger.Options<unknown>, opts: {
   readonly excludeLogSpans: boolean
   readonly clock: Clock
-}): ILogRecord => {
+}): LogRecord => {
   const observedTime = opts.clock.currentTimeNanosUnsafe().toString()
   const eventMillis = options.date.getTime()
   const eventTime = (BigInt(eventMillis) * nanosPerMilli).toString()
@@ -275,11 +330,15 @@ const makeLogRecord = (options: Logger.Options<unknown>, opts: {
     attributes["exception.type"] = errors[0].name
     attributes["exception.message"] = errors[0].message
     attributes["exception.stacktrace"] = errors.map((error) => error.stack).join("\n")
+    const reason = OtlpError.reasonTag(errors[0])
+    if (reason !== undefined) {
+      attributes[OtlpError.reasonAttribute] = reason
+    }
   }
 
   const message = Arr.ensure(options.message)
 
-  const logRecord: ILogRecord = {
+  const logRecord: LogRecord = {
     severityNumber: logLevelToSeverityNumber(options.logLevel),
     severityText: options.logLevel,
     timeUnixNano: eventTime,
@@ -323,12 +382,18 @@ interface IScopeLogs {
   /** IScopeLogs scope */
   scope?: IInstrumentationScope
   /** IScopeLogs logRecords */
-  logRecords?: Array<ILogRecord>
+  logRecords?: Array<LogRecord>
   /** IScopeLogs schemaUrl */
   schemaUrl?: string | null
 }
-/** Properties of a LogRecord. */
-interface ILogRecord {
+/**
+ * A log entry in OTLP form.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface LogRecord {
   /** LogRecord timeUnixNano */
   timeUnixNano: Fixed64
   /** LogRecord observedTimeUnixNano */

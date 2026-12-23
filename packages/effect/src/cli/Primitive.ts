@@ -35,12 +35,14 @@ const TypeId = "~effect/cli/Primitive"
  * **Example** (Parsing values with primitives)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -48,7 +50,11 @@ const TypeId = "~effect/cli/Primitive"
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const program = Effect.gen(function*() {
@@ -65,9 +71,9 @@ const TypeId = "~effect/cli/Primitive"
  * @category models
  * @since 4.0.0
  */
-export interface Primitive<out A, out R = never> extends Primitive.Variance<A> {
+export interface Primitive<out A> extends Primitive.Variance<A> {
   readonly _tag: string
-  readonly parse: (value: string) => Effect.Effect<A, string, Environment | R>
+  readonly parse: (value: string) => Effect.Effect<A, string, Environment>
 }
 
 /**
@@ -110,12 +116,12 @@ export const isFalseLiteral = Schema.is(Schema.FalseLiterals)
 /**
  * @internal
  */
-export const isBoolean = <R>(p: Primitive<unknown, R>): p is Primitive<boolean, R> => p._tag === "Boolean"
+export const isBoolean = (p: Primitive<unknown>): p is Primitive<boolean> => p._tag === "Boolean"
 
-const makePrimitive = <A, R = never>(
+const makePrimitive = <A>(
   tag: string,
-  parse: (value: string) => Effect.Effect<A, string, Environment | R>
-): Primitive<A, Exclude<R, Environment>> =>
+  parse: (value: string) => Effect.Effect<A, string, Environment>
+): Primitive<A> =>
   Object.assign(Object.create(Proto), {
     _tag: tag,
     parse
@@ -127,7 +133,7 @@ const makeSchemaPrimitive = <T>(
 ): Primitive<T> => {
   const toCodecStringTree = Schema.toCodecStringTree(schema)
   const decode = Schema.decodeUnknownEffect(toCodecStringTree)
-  return makePrimitive<T>(tag, (value) => Effect.mapError(decode(value), (error) => error.message))
+  return makePrimitive(tag, (value) => Effect.mapError(decode(value), (error) => error.message))
 }
 
 /**
@@ -142,12 +148,14 @@ const makeSchemaPrimitive = <T>(
  * **Example** (Parsing boolean values)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -155,7 +163,11 @@ const makeSchemaPrimitive = <T>(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const parseBoolean = Effect.all([
@@ -183,12 +195,14 @@ export const Boolean: Primitive<boolean> = makeSchemaPrimitive(
  * **Example** (Parsing finite numbers)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -196,7 +210,11 @@ export const Boolean: Primitive<boolean> = makeSchemaPrimitive(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const parseFloat = Effect.all([
@@ -223,12 +241,14 @@ export const Finite: Primitive<number> = makeSchemaPrimitive(
  * **Example** (Parsing integer values)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -236,7 +256,11 @@ export const Finite: Primitive<number> = makeSchemaPrimitive(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const parseInteger = Effect.all([
@@ -263,12 +287,14 @@ export const Int: Primitive<number> = makeSchemaPrimitive(
  * **Example** (Parsing date values)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -276,7 +302,11 @@ export const Int: Primitive<number> = makeSchemaPrimitive(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const parseDate = Effect.gen(function*() {
@@ -302,12 +332,14 @@ export const Date: Primitive<globalThis.Date> = makeSchemaPrimitive(
  * **Example** (Parsing string values)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -315,7 +347,11 @@ export const Date: Primitive<globalThis.Date> = makeSchemaPrimitive(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const parseString = Effect.all([
@@ -339,12 +375,14 @@ export const String: Primitive<string> = makePrimitive("String", (value) => Effe
  * **Example** (Parsing choices)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -352,7 +390,11 @@ export const String: Primitive<string> = makePrimitive("String", (value) => Effe
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * type LogLevel = "debug" | "info" | "warn" | "error"
@@ -387,7 +429,7 @@ export const Choice = <A>(
     }
     return Effect.fail(validChoices)
   })
-  return Object.assign(primitive, { choiceKeys: choices.map(([key]) => key) })
+  return Object.assign(primitive, { choiceMap, choiceKeys: choices.map(([key]) => key) })
 }
 
 /**
@@ -422,8 +464,9 @@ export type PathType = "file" | "directory" | "either"
  * **Example** (Parsing file system paths)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const services = Layer.mergeAll(
  *   Path.layer,
@@ -431,6 +474,7 @@ export type PathType = "file" | "directory" | "either"
  *     exists: () => Effect.succeed(true),
  *     stat: () => Effect.succeed({ type: "File" } as FileSystem.File.Info)
  *   }),
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -438,7 +482,11 @@ export type PathType = "file" | "directory" | "either"
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const program = Effect.gen(function*() {
@@ -510,12 +558,14 @@ export const Path = (
  * **Example** (Parsing redacted values)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Redacted, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Redacted, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -523,7 +573,11 @@ export const Path = (
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const parseRedacted = Effect.gen(function*() {
@@ -549,8 +603,9 @@ export const Redacted: Primitive<Redacted_.Redacted<string>> = makePrimitive(
  * **Example** (Reading file text)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const services = Layer.mergeAll(
  *   Path.layer,
@@ -559,6 +614,7 @@ export const Redacted: Primitive<Redacted_.Redacted<string>> = makePrimitive(
  *     stat: () => Effect.succeed({ type: "File" } as FileSystem.File.Info),
  *     readFileString: () => Effect.succeed('{"private":true}')
  *   }),
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -566,7 +622,11 @@ export const Redacted: Primitive<Redacted_.Redacted<string>> = makePrimitive(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const readConfigFile = Effect.gen(function*() {
@@ -581,7 +641,7 @@ export const Redacted: Primitive<Redacted_.Redacted<string>> = makePrimitive(
  * @category constructors
  * @since 4.0.0
  */
-export const FileText: Primitive<string> = makePrimitive<string>(
+export const FileText: Primitive<string> = makePrimitive(
   "FileText",
   Effect.fnUntraced(function*(filePath) {
     const fs = yield* FileSystem.FileSystem
@@ -654,8 +714,9 @@ const fileParsers: Record<string, (content: string) => unknown> = {
  * **Example** (Parsing file content)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const services = Layer.mergeAll(
  *   Path.layer,
@@ -664,6 +725,7 @@ const fileParsers: Record<string, (content: string) => unknown> = {
  *     stat: () => Effect.succeed({ type: "File" } as FileSystem.File.Info),
  *     readFileString: () => Effect.succeed('{"private":true}')
  *   }),
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -671,7 +733,11 @@ const fileParsers: Record<string, (content: string) => unknown> = {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const jsonFilePrimitive = Primitive.FileParse({ format: "json" })
@@ -689,7 +755,7 @@ const fileParsers: Record<string, (content: string) => unknown> = {
  * @since 4.0.0
  */
 export const FileParse = (options?: FileParseOptions): Primitive<unknown> => {
-  return makePrimitive<unknown>(
+  return makePrimitive(
     "FileParse",
     Effect.fnUntraced(function*(filePath) {
       const fileFormat = options?.format ?? filePath.split(".").pop() as string
@@ -726,8 +792,9 @@ export type FileSchemaOptions = Struct.Simplify<
  * **Example** (Parsing file content with a schema)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Schema, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Schema, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const services = Layer.mergeAll(
  *   Path.layer,
@@ -736,6 +803,7 @@ export type FileSchemaOptions = Struct.Simplify<
  *     stat: () => Effect.succeed({ type: "File" } as FileSystem.File.Info),
  *     readFileString: () => Effect.succeed('{"private":true}')
  *   }),
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -743,7 +811,11 @@ export type FileSchemaOptions = Struct.Simplify<
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const ConfigSchema = Schema.Struct({
@@ -765,12 +837,12 @@ export type FileSchemaOptions = Struct.Simplify<
  * @category constructors
  * @since 4.0.0
  */
-export const FileSchema = <A, R = never>(
-  schema: Schema.ConstraintDecoder<A, Environment | R>,
+export const FileSchema = <A>(
+  schema: Schema.ConstraintDecoder<A, Environment>,
   options?: FileSchemaOptions | undefined
-): Primitive<A, Exclude<R, Environment>> => {
+): Primitive<A> => {
   const decode = Schema.decodeUnknownEffect(schema)
-  return makePrimitive<A, R>(
+  return makePrimitive(
     "FileSchema",
     Effect.fnUntraced(function*(filePath) {
       const content = yield* FileParse(options).parse(filePath)
@@ -792,12 +864,14 @@ export const FileSchema = <A, R = never>(
  * **Example** (Parsing key-value pairs)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -805,7 +879,11 @@ export const FileSchema = <A, R = never>(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const parseKeyValue = Effect.all([
@@ -848,12 +926,14 @@ export const KeyValuePair: Primitive<Record<string, string>> = makePrimitive(
  * **Example** (Rejecting option values)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Primitive } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -861,7 +941,11 @@ export const KeyValuePair: Primitive<Record<string, string>> = makePrimitive(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const program = Effect.gen(function*() {
@@ -907,7 +991,7 @@ export const Never: Primitive<never> = makePrimitive("Never", () => Effect.fail(
  * @category getters
  * @since 4.0.0
  */
-export const getTypeName = <A>(primitive: Primitive<A, unknown>): string => {
+export const getTypeName = <A>(primitive: Primitive<A>): string => {
   switch (primitive._tag) {
     case "Boolean":
       return "boolean"
@@ -943,11 +1027,27 @@ export const getTypeName = <A>(primitive: Primitive<A, unknown>): string => {
 /**
  * @internal
  */
-export const getChoiceKeys = (primitive: Primitive<unknown, unknown>): ReadonlyArray<string> | undefined =>
+export const getChoiceKeys = (primitive: Primitive<unknown>): ReadonlyArray<string> | undefined =>
   primitive._tag === "Choice" ? (primitive as any).choiceKeys : undefined
+
+/**
+ * Returns a command-line key that parses to `value`, if any. Uses the
+ * parser's own lookup table, so a key repeated in the choices resolves to the
+ * same value here as when parsing.
+ *
+ * @internal
+ */
+export const getChoiceKey = (primitive: Primitive<unknown>, value: unknown): string | undefined => {
+  const choiceMap: Map<string, unknown> | undefined = (primitive as any).choiceMap
+  if (primitive._tag !== "Choice" || choiceMap === undefined) return undefined
+  for (const [key, choice] of choiceMap) {
+    if (choice === value) return key
+  }
+  return undefined
+}
 
 /**
  * @internal
  */
-export const getPathType = (primitive: Primitive<unknown, unknown>): PathType | undefined =>
+export const getPathType = (primitive: Primitive<unknown>): PathType | undefined =>
   primitive._tag === "Path" ? (primitive as any).pathType : undefined

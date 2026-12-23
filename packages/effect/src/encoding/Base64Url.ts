@@ -163,9 +163,7 @@ interface NativeEncodeOptions {
 const unpaddedOptions: NativeEncodeOptions = { alphabet: "base64url", omitPadding: true }
 const paddedOptions: NativeEncodeOptions = { alphabet: "base64url", omitPadding: false }
 
-// Mirrors `Base64.encode` with the URL-safe alphabet. The tables stay
-// module-level constants: passing them in as parameters made the loops about
-// 10% slower on V8.
+// Mirrors `Base64.encode` with the URL-safe alphabet.
 const encodeBytes = (bytes: Uint8Array, pad: boolean): string => {
   const length = bytes.length
   // Looked up on the prototype at call time, so own or subclass overrides are ignored.
@@ -178,70 +176,19 @@ const encodeBytes = (bytes: Uint8Array, pad: boolean): string => {
     const encoded = base64.encodeBuffer(bytes, "base64url")
     if (encoded !== undefined) return pad ? encoded + padding[encoded.length & 3] : encoded
   }
-  // Below ~128 bytes, appending to a string beats filling a byte array and decoding it once.
-  return length < 128 ? encodeShort(bytes, pad) : encodeLong(bytes, pad)
-}
-
-const encodeShort = (bytes: Uint8Array, pad: boolean): string => {
-  const length = bytes.length
-  let result = ""
-  let i: number
-  for (i = 2; i < length; i += 3) {
-    result += alphabet[bytes[i - 2] >> 2]
-    result += alphabet[((bytes[i - 2] & 0x03) << 4) | (bytes[i - 1] >> 4)]
-    result += alphabet[((bytes[i - 1] & 0x0f) << 2) | (bytes[i] >> 6)]
-    result += alphabet[bytes[i] & 0x3f]
-  }
-  if (i === length + 1) {
-    result += alphabet[bytes[i - 2] >> 2]
-    result += alphabet[(bytes[i - 2] & 0x03) << 4]
-    if (pad) result += "=="
-  }
-  if (i === length) {
-    result += alphabet[bytes[i - 2] >> 2]
-    result += alphabet[((bytes[i - 2] & 0x03) << 4) | (bytes[i - 1] >> 4)]
-    result += alphabet[(bytes[i - 1] & 0x0f) << 2]
-    if (pad) result += "="
-  }
-  return result
-}
-
-const encodeLong = (bytes: Uint8Array, pad: boolean): string => {
-  const length = bytes.length
-  const rest = length % 3
-  const result = new Uint8Array((length - rest) / 3 * 4 + (rest === 0 ? 0 : pad ? 4 : rest + 1))
-  let i: number
-  let j = 0
-  for (i = 2; i < length; i += 3, j += 4) {
-    result[j] = alphabetCodes[bytes[i - 2] >> 2]
-    result[j + 1] = alphabetCodes[((bytes[i - 2] & 0x03) << 4) | (bytes[i - 1] >> 4)]
-    result[j + 2] = alphabetCodes[((bytes[i - 1] & 0x0f) << 2) | (bytes[i] >> 6)]
-    result[j + 3] = alphabetCodes[bytes[i] & 0x3f]
-  }
-  if (i === length + 1) {
-    result[j] = alphabetCodes[bytes[i - 2] >> 2]
-    result[j + 1] = alphabetCodes[(bytes[i - 2] & 0x03) << 4]
-    if (pad) {
-      result[j + 2] = paddingCode
-      result[j + 3] = paddingCode
-    }
-  }
-  if (i === length) {
-    result[j] = alphabetCodes[bytes[i - 2] >> 2]
-    result[j + 1] = alphabetCodes[((bytes[i - 2] & 0x03) << 4) | (bytes[i - 1] >> 4)]
-    result[j + 2] = alphabetCodes[(bytes[i - 1] & 0x0f) << 2]
-    if (pad) result[j + 3] = paddingCode
-  }
-  return decoder.decode(result)
+  return base64.encodeJs(bytes, alphabet, alphabetCodes, pad)
 }
 
 const nativeDecodeOptions: base64.NativeDecodeOptions = { alphabet: "base64url" }
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 const alphabetCodes = encoder.encode(alphabet)
-const paddingCode = "=".charCodeAt(0)
 const padding = ["", "", "==", "="]
-const codes = new Uint8Array(128)
-for (let i = 0; i < alphabet.length; i++) codes[alphabet.charCodeAt(i)] = i
+// Built inside a pure call so that bundles without a decoder drop it.
+const codes = /* @__PURE__ */ (() => {
+  const codes = new Uint8Array(128)
+  for (let i = 0; i < alphabet.length; i++) codes[alphabet.charCodeAt(i)] = i
+  return codes
+})()
 
 /**
  * Decodes a padded or unpadded URL-safe Base64 string into UTF-8 text safely.

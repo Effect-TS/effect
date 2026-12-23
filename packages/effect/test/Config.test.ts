@@ -1949,6 +1949,28 @@ Expected "Infinity" | "-Infinity" | "NaN"
             )
           }))
 
+        it.effect("stops at a failed array read and starts fresh on the next run", () =>
+          Effect.gen(function*() {
+            const source = ConfigProvider.fromUnknown({ items: ["a", "b", "c"] })
+            const error = new ConfigProvider.SourceError({ message: "read failed" })
+            const reads: Array<number> = []
+            let fail = true
+            const provider = ConfigProvider.make((path) => {
+              const index = path[1]
+              if (typeof index === "number") {
+                reads.push(index)
+                if (fail && index === 1) return Effect.fail(error)
+              }
+              return source.load(path)
+            })
+            const parse = Config.schema(Schema.Struct({ items: Schema.Array(Schema.String) })).parse(provider)
+            assert.strictEqual((yield* Effect.flip(parse)).cause, error)
+            assert.deepStrictEqual(reads, [0, 1])
+            fail = false
+            assert.deepStrictEqual(yield* parse, { items: ["a", "b", "c"] })
+            assert.deepStrictEqual(reads, [0, 1, 0, 1, 2])
+          }))
+
         it.effect("loads advertised keys only when they match an index signature", () =>
           Effect.gen(function*() {
             const sourceError = new ConfigProvider.SourceError({ message: "non-matching key was loaded" })
@@ -1984,6 +2006,28 @@ Expected "Infinity" | "-Infinity" | "NaN"
       })
 
       describe("Arrays", () => {
+        it.effect("rechecks the provider's array length between reads", () =>
+          Effect.gen(function*() {
+            const entries = ["a"]
+            const provider = ConfigProvider.make((path) => {
+              const index = path[0]
+              if (typeof index !== "number") {
+                return Effect.succeed({
+                  _tag: "Array" as const,
+                  get length() {
+                    return entries.length
+                  },
+                  value: undefined
+                })
+              }
+              if (index === 0) entries.push("b", "c")
+              if (index === 1) entries.pop()
+              return Effect.succeed(ConfigProvider.makeValue(entries[index]))
+            })
+
+            assert.deepStrictEqual(yield* Config.schema(Schema.Array(Schema.String)).parse(provider), ["a", "b"])
+          }))
+
         it.effect("preserves missing array positions as undefined values", () =>
           Effect.gen(function*() {
             const provider = ConfigProvider.make((path) => {
@@ -2414,6 +2458,36 @@ Expected "Infinity" | "-Infinity" | "NaN"
             `Expected object`
           )
         })
+
+        it.effect("decodes structs under env prefixes containing underscores", () =>
+          Effect.gen(function*() {
+            const env = ConfigProvider.fromEnv({ env: { MY_APP_API_KEY: "k" } })
+
+            assert.deepStrictEqual(
+              yield* Config.schema(Schema.Struct({ API_KEY: Schema.String }), "MY_APP").parse(env),
+              { API_KEY: "k" }
+            )
+            assert.deepStrictEqual(
+              yield* Config.schema(Schema.Struct({ apiKey: Schema.String }), "myApp").parse(
+                env.pipe(ConfigProvider.constantCase)
+              ),
+              { apiKey: "k" }
+            )
+
+            const defaulted = Config.schema(
+              Schema.Struct({ HOST: Schema.String, PORT: Schema.Finite }),
+              "MY_APP"
+            ).pipe(Config.withDefault({ HOST: "default", PORT: 80 }))
+
+            assert.deepStrictEqual(
+              yield* defaulted.parse(ConfigProvider.fromEnv({ env: {} })),
+              { HOST: "default", PORT: 80 }
+            )
+            const error = yield* defaulted.parse(
+              ConfigProvider.fromEnv({ env: { MY_APP_HOST: "localhost" } })
+            ).pipe(Effect.flip)
+            assert.strictEqual(error.cause.message, `Missing key\n  at ["MY_APP"]["PORT"]`)
+          }))
       })
 
       it("decodes and validates Record values", async () => {
@@ -2429,6 +2503,22 @@ Expected "Infinity" | "-Infinity" | "NaN"
   at ["b"]`
         )
       })
+
+      it.effect("decodes records and arrays under env prefixes containing underscores", () =>
+        Effect.gen(function*() {
+          assert.deepStrictEqual(
+            yield* Config.Record(Schema.String, Schema.String, "MY_APP").parse(
+              ConfigProvider.fromEnv({ env: { MY_APP_HOST: "localhost", MY_APP_PORT: "5432" } })
+            ),
+            { HOST: "localhost", PORT: "5432" }
+          )
+          assert.deepStrictEqual(
+            yield* Config.schema(Schema.Array(Schema.String), "MY_APP").parse(
+              ConfigProvider.fromEnv({ env: { MY_APP_0: "a", MY_APP_1: "b" } })
+            ),
+            ["a", "b"]
+          )
+        }))
 
       describe("Tuple", () => {
         it("rejects a scalar where an empty tuple is expected", async () => {

@@ -35,6 +35,21 @@ export const registerWorkflow: (name: string, registration: WorkflowRegistration
 /** @internal */
 export const unregisterWorkflow: (name: string, registration: WorkflowRegistration) => void = registry.unregister
 
+const retentions = makeRegistry<number>()
+
+/**
+ * How long a workflow's completed executions are kept, in milliseconds.
+ *
+ * @internal
+ */
+export const getWorkflowRetention: (name: string) => number | undefined = retentions.get
+
+/** @internal */
+export const registerWorkflowRetention: (name: string, millis: number) => boolean = retentions.register
+
+/** @internal */
+export const unregisterWorkflowRetention: (name: string, millis: number) => void = retentions.unregister
+
 /** @internal */
 export type WorkflowRunOptions = ClusterWorkflowRunOptions
 
@@ -60,6 +75,8 @@ export interface WorkflowExecutionHandle extends WorkflowStub {
   readonly loadActivity: (key: string) => string | undefined
   readonly saveActivity: (key: string, exit: string) => void
   readonly loadDeferred: (name: string) => string | undefined
+  /** Stores a deferred without waking the execution. */
+  readonly saveDeferred: (name: string, exit: string) => void
   /** Completes a deferred of this execution from inside its own run. */
   readonly completeOwnDeferred: (name: string, exit: string) => Effect.Effect<void>
 }

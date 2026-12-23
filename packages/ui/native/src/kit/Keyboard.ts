@@ -13,7 +13,7 @@
  * sent only when the frame differs. Android reports once the keyboard has
  * moved, with a `duration` of 0, and again when its height changes.
  *
- * The keyboard is tracked from the first use of this module, so a keyboard
+ * The keyboard is tracked from when the app first mounts, so a keyboard
  * already showing then reads as hidden until it moves.
  *
  * **Example** (Hiding the keyboard from a button)
@@ -45,7 +45,7 @@ import type * as Stream from "effect/Stream"
 import * as Command from "effect/ui/Command"
 import type * as Subscription from "effect/ui/Subscription"
 import type * as View from "effect/ui/View"
-import { offScreen } from "../internal/focus.ts"
+import { lastKeyboardEvent, offScreen } from "../internal/focus.ts"
 import * as Native from "../Native.ts"
 import * as device from "./internal/device.ts"
 
@@ -85,26 +85,26 @@ const sameFrame = (a: Keyboard | undefined, b: Keyboard | undefined) =>
   (a !== undefined && b !== undefined && a.screenX === b.screenX &&
     a.screenY === b.screenY && a.width === b.width && a.height === b.height)
 
+const fromNative = (d: Native.Device, e: any): Keyboard | undefined => {
+  const frame = e?.endCoordinates
+  return offScreen(d, frame)
+    ? undefined
+    : {
+      screenX: frame.screenX,
+      screenY: frame.screenY,
+      width: frame.width,
+      height: frame.height,
+      duration: e.duration ?? 0,
+      easing: e.easing ?? "keyboard"
+    }
+}
+
 const keyboard = device.source<Keyboard | undefined>(
-  () => undefined,
+  (d) => fromNative(d, lastKeyboardEvent(d)),
   (d, set) => {
     for (const event of events) {
       const hide = event.endsWith("Hide")
-      device.observe(d, "KeyboardObserver", event, (e) => {
-        const frame = e?.endCoordinates
-        set(
-          hide || offScreen(d, frame)
-            ? undefined
-            : {
-              screenX: frame.screenX,
-              screenY: frame.screenY,
-              width: frame.width,
-              height: frame.height,
-              duration: e.duration ?? 0,
-              easing: e.easing ?? "keyboard"
-            }
-        )
-      })
+      device.observe(d, "KeyboardObserver", event, (e) => set(hide ? undefined : fromNative(d, e)))
     }
   },
   sameFrame

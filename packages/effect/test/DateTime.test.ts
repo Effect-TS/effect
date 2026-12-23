@@ -132,6 +132,38 @@ describe("DateTime", () => {
       strictEqual(DateTime.formatIso(DateTime.add(beforeGap, { days: 1 })), "2025-03-09T16:00:00.000Z")
       strictEqual(DateTime.formatIso(DateTime.add(beforeGap, { days: 1, hours: 24 })), "2025-03-10T17:00:00.000Z")
     })
+
+    it("applies years and months before weeks and days", () => {
+      const jan29 = DateTime.makeUnsafe("2024-01-29T00:00:00Z")
+      strictEqual(DateTime.formatIsoDateUtc(DateTime.add(jan29, { months: 1, days: 1 })), "2024-03-01")
+      strictEqual(DateTime.formatIsoDateUtc(DateTime.add(jan29, { months: 1, days: 2 })), "2024-03-02")
+      strictEqual(DateTime.formatIsoDateUtc(DateTime.add(jan29, { months: 1, days: 3 })), "2024-03-03")
+      strictEqual(
+        DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe("2024-01-24T00:00:00Z"), { months: 1, weeks: 1 })),
+        "2024-03-02"
+      )
+      strictEqual(
+        DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe("2024-02-28T00:00:00Z"), { years: 1, days: 1 })),
+        "2025-03-01"
+      )
+      strictEqual(
+        DateTime.formatIsoDateUtc(
+          DateTime.subtract(DateTime.makeUnsafe("2024-03-31T00:00:00Z"), { months: 1, days: 1 })
+        ),
+        "2024-02-28"
+      )
+    })
+
+    it("clamps once when combining years and months", () => {
+      strictEqual(
+        DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe("2023-01-31T00:00:00Z"), { years: 1, months: 1 })),
+        "2024-02-29"
+      )
+      strictEqual(
+        DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe("2024-02-29T00:00:00Z"), { years: 1, months: 1 })),
+        "2025-03-29"
+      )
+    })
   })
 
   it("rounds within the repeated DST hour", () => {
@@ -545,6 +577,29 @@ describe("DateTime", () => {
         const dt = DateTime.makeZonedFromString("2024-07-21T20:12:34.112546348+12:00[Pacific/Auckland]")
         assertSome(Option.map(dt, (value) => value.toJSON()), "2024-07-21T08:12:34.112Z")
       }))
+
+    it("roundtrips a named zone offset with seconds", () => {
+      // Kolkata used +05:21:10 until 1905-12-31T18:38:50Z, which formatIsoZoned writes as +05:21.
+      // The second instant lands after the switch to +05:30 when +05:21 is parsed literally.
+      // Monrovia used -00:44:30 until 1972-01-07T00:44:30Z, the last offset with seconds in any zone.
+      for (
+        const [timeZone, instant] of [
+          ["Asia/Kolkata", "1900-01-01T00:00:00.000Z"],
+          ["Asia/Kolkata", "1905-12-31T18:38:49.000Z"],
+          ["Africa/Monrovia", "1972-01-07T00:44:29.000Z"]
+        ]
+      ) {
+        const dt = DateTime.makeZonedUnsafe(instant, { timeZone })
+        assertSomeIso(DateTime.makeZonedFromString(DateTime.formatIsoZoned(dt)), instant)
+      }
+    })
+
+    it("honors an explicit offset that differs from the named zone", () => {
+      assertSomeIso(
+        DateTime.makeZonedFromString("1900-01-01T05:30:00.000+05:30[Asia/Kolkata]"),
+        "1900-01-01T00:00:00.000Z"
+      )
+    })
 
     it.effect("parses an offset-only string as an Offset zone", () =>
       Effect.gen(function*() {

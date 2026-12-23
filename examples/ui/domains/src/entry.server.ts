@@ -3,10 +3,10 @@ import { Layer } from "effect"
 import type { HtmlServer } from "effect/ui/html"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { document } from "virtual:effect/ui/document"
+import { ApiClient } from "./api/services/ApiClient.ts"
 import { App } from "./App.ts"
 import { bootstrapConfig, bootstrapSearch } from "./bootstrap.ts"
-import { normalizeLabel } from "./domain/Domain.ts"
-import { Domains } from "./domains/services/Domains.ts"
+import { normalizeLabel } from "./domain/domains/Domain.ts"
 import { AppRoute } from "./routes.ts"
 import { DomainsApiLive } from "./server/DomainsApiLive.ts"
 
@@ -30,7 +30,7 @@ export default Layer.mergeAll(
     budget: "300 millis",
     document: page
   })
-).pipe(Layer.provide(Domains.layerSample))
+).pipe(Layer.provide(ApiClient.layerSample))
 
 export const prerender = [
   AppRoute.Search.href(),

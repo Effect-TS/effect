@@ -29,6 +29,20 @@ export class OtlpSerialization extends Context.Service<OtlpSerialization, {
   readonly traces: (data: TraceData) => HttpBody.HttpBody
   readonly metrics: (data: MetricsData) => HttpBody.HttpBody
   readonly logs: (data: LogsData) => HttpBody.HttpBody
+  /**
+   * Decodes a collector's response to an export of any signal.
+   *
+   * **Details**
+   *
+   * `rejected` is the number of spans, data points, or log records the
+   * collector rejected. It is `0` with an empty `message` when the collector
+   * accepted everything. Exporters log a warning for any other result, and
+   * ignore a body for which this function throws. Without this function,
+   * partial successes are not reported.
+   */
+  readonly partialSuccess?:
+    | ((body: Uint8Array) => { readonly rejected: number; readonly message: string })
+    | undefined
 }>()("effect/observability/OtlpSerialization") {}
 
 // OTLP/JSON writes non-finite numbers as strings and bytes as base64.
@@ -62,7 +76,14 @@ const jsonBody = (data: unknown): HttpBody.HttpBody => {
 export const layerJson = Layer.succeed(OtlpSerialization, {
   traces: (spans) => jsonBody(spans),
   metrics: (metrics) => jsonBody(metrics),
-  logs: (logs) => jsonBody(logs)
+  logs: (logs) => jsonBody(logs),
+  partialSuccess: (body) => {
+    const ack = JSON.parse(new TextDecoder().decode(body)).partialSuccess
+    return {
+      rejected: Number(ack?.rejectedSpans ?? ack?.rejectedDataPoints ?? ack?.rejectedLogRecords ?? 0),
+      message: ack?.errorMessage ?? ""
+    }
+  }
 })
 
 /**
@@ -88,5 +109,6 @@ export const layerProtobuf = Layer.succeed(OtlpSerialization, {
     HttpBody.uint8Array(
       otlpProtobuf.encodeLogsData(logs as any),
       "application/x-protobuf"
-    )
+    ),
+  partialSuccess: otlpProtobuf.decodePartialSuccess
 })

@@ -733,5 +733,45 @@ describe("Tracer", () => {
         strictEqual(parent._tag, "Span")
         strictEqual((parent as Span).name, "parent")
       }))
+
+    it.effect("skips DisablePropagation spans passed as an explicit parent", () =>
+      Effect.gen(function*() {
+        const annotations = Tracer.DisablePropagation.context(true)
+        const root = yield* Effect.makeSpan("root")
+        const disabled = yield* Effect.makeSpan("disabled", {
+          parent: root,
+          annotations
+        })
+        const span = yield* Effect.makeSpan("child", { parent: disabled })
+
+        strictEqual(getParent(span), root)
+        strictEqual(span.traceId, root.traceId)
+        strictEqual(span.sampled, true)
+      }))
+
+    it.effect("starts a sampled root span when an explicit DisablePropagation parent has no propagating ancestor", () =>
+      Effect.gen(function*() {
+        const annotations = Tracer.DisablePropagation.context(true)
+        const disabledRoot = yield* Effect.makeSpan("disabledRoot", { annotations })
+        const disabledExternal = Tracer.externalSpan({
+          traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+          spanId: "00f067aa0ba902b7",
+          annotations
+        })
+
+        const [fromRoot, fromExternal] = yield* Effect.all([
+          Effect.makeSpan("fromRoot", { parent: disabledRoot }),
+          Effect.makeSpan("fromExternal", { parent: disabledExternal })
+        ]).pipe(Effect.withSpan("ambient"))
+
+        assertNone(fromRoot.parent)
+        assert.match(fromRoot.traceId, /^[0-9a-f]{32}$/)
+        strictEqual(fromRoot.sampled, true)
+
+        assertNone(fromExternal.parent)
+        assert.notStrictEqual(fromExternal.traceId, disabledExternal.traceId)
+        assert.match(fromExternal.traceId, /^[0-9a-f]{32}$/)
+        strictEqual(fromExternal.sampled, true)
+      }))
   })
 })

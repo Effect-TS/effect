@@ -1,5 +1,9 @@
 import { EntryList, filesUrl } from "#components/EntryList"
-import { FileTreeEntry, findEntry, formatFileSize } from "#domain/FileTree"
+import {
+  FileTreeEntry,
+  findEntry,
+  formatFileSize
+} from "#domain/file-tree/FileTree"
 import { AppRoute } from "#routes"
 import { type Array, Option } from "effect"
 import type { Html } from "effect/ui/html"

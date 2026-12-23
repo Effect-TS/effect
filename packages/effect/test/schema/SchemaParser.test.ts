@@ -49,6 +49,23 @@ describe("SchemaParser", () => {
       })
     }
 
+    it.effect("retries a throwing conversion when a record is run again", () =>
+      Effect.gen(function*() {
+        const schema = Schema.Record(Schema.String, schemas.transformation)
+        for (const parse of [SchemaParser.decodeUnknownEffect(schema), SchemaParser.encodeUnknownEffect(schema)]) {
+          let reads = 0
+          const effect = parse({
+            get a() {
+              return ++reads === 1 ? "value" : 42
+            }
+          })
+          deepStrictEqual(yield* Effect.exit(effect), Exit.die(defect))
+          const issue = yield* Effect.flip(effect)
+          assertTrue(issue._tag === "Composite")
+          strictEqual(reads, 2)
+        }
+      }))
+
     it.effect("Effect adapters return defects instead of throwing", () => {
       const decoding = SchemaParser.decodeUnknownEffect(declaration)("value")
       const encoding = SchemaParser.encodeUnknownEffect(declaration)("value")
@@ -544,6 +561,19 @@ describe("SchemaParser", () => {
   })
 
   describe("decodeUnknownSync / encodeUnknownSync", () => {
+    it("keeps explicit undefined and evaluates defaults on missing optional fields", () => {
+      const defaulted = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default")))
+      const schema = Schema.Struct({
+        plain: Schema.optionalKey(Schema.NonEmptyString),
+        value: Schema.optional(Schema.String),
+        direct: Schema.optionalKey(defaulted),
+        lazy: Schema.optionalKey(Schema.suspend(() => defaulted))
+      })
+      const decode = Schema.decodeUnknownSync(schema)
+      deepStrictEqual(decode({ value: undefined }), { value: undefined, direct: "default", lazy: "default" })
+      deepStrictEqual(decode({}), { direct: "default", lazy: "default" })
+    })
+
     it("decodes inherited struct properties", () => {
       const schema = Schema.Struct({
         required: Schema.String,
@@ -786,6 +816,32 @@ describe("SchemaParser", () => {
   })
 
   describe("is", () => {
+    it("passes the parsed children to checks inside a type guard", () => {
+      const item = Schema.Struct({ id: Schema.Int })
+      const group = Schema.Struct({ items: Schema.Array(item) }).check(
+        Schema.makeFilter(({ items }) => items.length === 1 && items[0].id === 1 && !("extra" in items[0]))
+      )
+      const is = Schema.is(Schema.Array(group))
+      assertTrue(is([{ items: [{ id: 1, extra: true }] }]))
+      assertFalse(is([{ items: [{ id: 2 }] }]))
+    })
+
+    it("keeps the decoded output and failure paths when reusing a type guard's schema", () => {
+      const schema = Schema.Record(Schema.String, Schema.Array(Schema.Struct({ id: Schema.Int })))
+      const is = Schema.is(schema)
+      const decode = SchemaParser.decodeUnknownExit(schema)
+      const valid = { users: [{ id: 1, extra: true }] }
+      const invalid = { users: [{ id: "1" }] }
+      assertTrue(is(valid))
+      deepStrictEqual(decode(valid), Exit.succeed({ users: [{ id: 1 }] }))
+      assertFalse(is(invalid))
+      const failure = decode(invalid)
+      assertTrue(Exit.isFailure(failure))
+      const issue = Cause.squash(failure.cause)
+      assertTrue(SchemaIssue.isIssue(issue))
+      deepStrictEqual(SchemaIssue.makeFormatterStandardSchemaV1()(issue).issues[0].path, ["users", 0, "id"])
+    })
+
     it("should return false when the input is invalid", () => {
       const is = SchemaParser.is(Schema.String)
       strictEqual(is("a"), true)
@@ -811,6 +867,11 @@ describe("SchemaParser", () => {
         () => () => Effect.failCause(makeMixedCause())
       )
 
+      const nested = Schema.Array(Schema.Struct({ value: schema }))
+      throws(() => Schema.is(nested)([{ value: "a" }]), (e) => {
+        assertTrue(e instanceof Error)
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
       throws(() => SchemaParser.is(schema)("a"), (e) => {
         assertTrue(e instanceof Error)
         strictEqual(e.message, "Type guard adapter can only return false for schema issues")
@@ -1014,12 +1075,228 @@ describe("SchemaParser", () => {
       strictEqual(rejectedReads, 0)
     })
 
+    it("checks for field presence before reading and skips absent optional fields", () => {
+      const schema = Schema.Struct({ a: Schema.String, b: Schema.optionalKey(Schema.String) })
+      for (const parse of [SchemaParser.decodeUnknownSync(schema), SchemaParser.encodeUnknownSync(schema)]) {
+        const calls: Array<string> = []
+        const input = new Proxy({ a: "value", b: "hidden" }, {
+          has(target, key) {
+            calls.push(`has ${String(key)}`)
+            return key !== "b" && Reflect.has(target, key)
+          },
+          get(target, key) {
+            calls.push(`get ${String(key)}`)
+            return Reflect.get(target, key)
+          }
+        })
+        deepStrictEqual(parse(input), { a: "value" })
+        deepStrictEqual(calls, ["has a", "get a", "has b"])
+      }
+    })
+
+    it("passes the latest converted value through intermediate schemas in both directions", () => {
+      const intermediate = Schema.String.pipe(
+        Schema.decodeTo(Schema.FiniteFromString, SchemaTransformation.passthrough())
+      )
+      const schema = Schema.String.pipe(Schema.decodeTo(intermediate, {
+        decode: SchemaGetter.transform<string, string>((s) => s.slice(1)),
+        encode: SchemaGetter.transform<string, string>((s) => "$" + s)
+      }))
+      strictEqual(SchemaParser.decodeUnknownSync(schema)("$12.5"), 12.5)
+      strictEqual(SchemaParser.encodeUnknownSync(schema)(12.5), "$12.5")
+    })
+
+    it.effect("keeps parse options local to each suspended transformation chain", () =>
+      Effect.gen(function*() {
+        const readOptions = Schema.String.pipe(Schema.decode({
+          decode: SchemaGetter.transformOptionalEffect((input, options) =>
+            Effect.succeed(Option.map(input, (s) => options.errors === "all" ? s.toUpperCase() : s))
+          ),
+          encode: SchemaGetter.passthrough()
+        }))
+        const schema = Schema.String.pipe(Schema.decodeTo(readOptions, {
+          decode: SchemaGetter.transformEffect<string, string>((s) => Effect.sync(() => s.trim())),
+          encode: SchemaGetter.passthrough()
+        }))
+        const decode = SchemaParser.decodeUnknownEffect(schema)
+        const all = decode(" first ", { errors: "all" })
+        const first = decode(" second ", { errors: "first" })
+        strictEqual(yield* all, "FIRST")
+        strictEqual(yield* first, "second")
+      }))
+
     it("keeps synchronous transformations eager", () => {
       const effect = SchemaParser.decodeUnknownEffect(Schema.NumberFromString)("1")
       assertTrue(Exit.isExit(effect))
       assertTrue(Exit.isSuccess(effect))
       strictEqual(effect.value, 1)
     })
+
+    it("retains the original input on synchronous transformation failures", () => {
+      const schema = Schema.NumberFromString
+      for (
+        const exit of [
+          SchemaParser.decodeUnknownExit(schema)(null, { reportInput: true }),
+          SchemaParser.encodeUnknownExit(schema)(null, { reportInput: true })
+        ]
+      ) {
+        assertTrue(exit._tag === "Failure")
+        const error = Cause.findError(exit.cause)
+        assertTrue(Result.isSuccess(error) && SchemaIssue.isIssue(error.success) && error.success._tag === "Encoding")
+        strictEqual(error.success.input, null)
+        strictEqual(error.success.issue._tag, "InvalidType")
+      }
+    })
+
+    it("applies the excess property policy to symbol keys in string records", () => {
+      const schema = Schema.Record(Schema.String, Schema.String)
+      const extra = Symbol("extra")
+      const input = { name: "Ada", [extra]: "ignored" }
+      for (const parse of [SchemaParser.decodeUnknownSync(schema), SchemaParser.encodeUnknownSync(schema)]) {
+        for (const concurrency of [undefined, 4]) {
+          deepStrictEqual(parse(input, { concurrency, onExcessProperty: "ignore" }), { name: "Ada" })
+          throws(() => parse(input, { concurrency, onExcessProperty: "error" }), (error) => {
+            assertSchemaIssueError(error, "Expected no excess property\n  at [Symbol(extra)]")
+          })
+        }
+      }
+    })
+
+    it("preserves record error paths and stops reading values at the first failure", () => {
+      const schema = Schema.Record(Schema.String, Schema.String)
+      for (const parse of [SchemaParser.decodeUnknownSync(schema), SchemaParser.encodeUnknownSync(schema)]) {
+        let reads = 0
+        const input = {
+          first: 1,
+          get second() {
+            reads++
+            return 2
+          }
+        }
+        for (const concurrency of [undefined, 4]) {
+          reads = 0
+          throws(() => parse(input, { concurrency }), (error) => {
+            assertSchemaIssueError(error, `Expected string\n  at ["first"]`)
+          })
+          strictEqual(reads, 0)
+          throws(() => parse(input, { concurrency, errors: "all" }), (error) => {
+            assertSchemaIssueError(error, `Expected string\n  at ["first"]\nExpected string\n  at ["second"]`)
+          })
+          strictEqual(reads, 1)
+        }
+      }
+    })
+
+    it.effect("finishes suspended fields before reading dynamic property values on each run", () =>
+      Effect.gen(function*() {
+        let runs = 0
+        const key = Symbol("extra")
+        const fixed = Schema.String.pipe(Schema.decode({
+          decode: SchemaGetter.transformEffect(() => Effect.sync(() => String(++runs))),
+          encode: SchemaGetter.passthrough()
+        }))
+        const schema = Schema.StructWithRest(Schema.Struct({ fixed }), [Schema.Record(Schema.Symbol, Schema.Number)])
+        const decode = SchemaParser.decodeUnknownEffect(schema)
+        const input = {
+          fixed: "value",
+          get [key]() {
+            return runs
+          }
+        }
+        for (const concurrency of [1, 4]) {
+          runs = 0
+          const effect = decode(input, { concurrency, onExcessProperty: "error" })
+          const first = yield* effect
+          deepStrictEqual(yield* effect, { fixed: "2", [key]: 2 })
+          deepStrictEqual(first, { fixed: "1", [key]: 1 })
+        }
+      }))
+
+    it.effect("resumes a suspended record value once and creates fresh output on each run", () =>
+      Effect.gen(function*() {
+        let runs = 0
+        const value = Schema.String.pipe(Schema.decode({
+          decode: SchemaGetter.transformEffect((s) =>
+            s === "wait" ? Effect.sync(() => String(++runs)) : Effect.succeed(s)
+          ),
+          encode: SchemaGetter.passthrough()
+        }))
+        const decode = SchemaParser.decodeUnknownEffect(Schema.Record(Schema.String, value))
+        const reads: Array<string> = []
+        const input = new Proxy({ a: "first", b: "wait", c: "last" }, {
+          get(target, key) {
+            reads.push(String(key))
+            return Reflect.get(target, key)
+          }
+        })
+        const effect = decode(input)
+        deepStrictEqual(reads, ["a", "b"])
+        const first = yield* effect
+        deepStrictEqual(reads, ["a", "b", "c"])
+        deepStrictEqual(yield* effect, { a: "first", b: "2", c: "last" })
+        deepStrictEqual(reads, ["a", "b", "c", "a", "b", "c"])
+        deepStrictEqual(first, { a: "first", b: "1", c: "last" })
+      }))
+
+    it.effect("resumes a suspended record key before advancing to the next index signature", () =>
+      Effect.gen(function*() {
+        const symbol = Symbol()
+        const keys: Array<string> = []
+        const key = Schema.String.pipe(Schema.decode({
+          decode: SchemaGetter.transformEffect((name) =>
+            Effect.sync(() => {
+              keys.push(name)
+              return name.toUpperCase()
+            })
+          ),
+          encode: SchemaGetter.passthrough()
+        }))
+        const schema = Schema.StructWithRest(Schema.Struct({}), [
+          Schema.Record(key, Schema.Number),
+          Schema.Record(Schema.Symbol, Schema.Boolean)
+        ])
+        const parse = SchemaParser.decodeUnknownEffect(schema)({
+          a: 1,
+          b: 2,
+          get [symbol]() {
+            keys.push("symbol")
+            return true
+          }
+        })
+        deepStrictEqual(yield* parse, { A: 1, B: 2, [symbol]: true })
+        deepStrictEqual(yield* parse, { A: 1, B: 2, [symbol]: true })
+        deepStrictEqual(keys, ["a", "b", "symbol", "a", "b", "symbol"])
+      }))
+
+    it.effect("collects record errors before, during and after a suspended value on each run", () =>
+      Effect.gen(function*() {
+        const transform = SchemaGetter.transformEffect<string, string>(() =>
+          Effect.suspend(() => Effect.fail(new SchemaIssue.InvalidValue()))
+        )
+        const value = Schema.String.pipe(Schema.decode({ decode: transform, encode: transform }))
+        const schema = Schema.Record(Schema.String, value)
+        for (const parse of [SchemaParser.decodeUnknownEffect(schema), SchemaParser.encodeUnknownEffect(schema)]) {
+          let reads = 0
+          const effect = parse({
+            first: 1,
+            get middle() {
+              reads++
+              return "wait"
+            },
+            last: 2
+          }, { errors: "all" })
+          for (let run = 1; run <= 2; run++) {
+            const issue = yield* Effect.flip(effect)
+            assertTrue(issue._tag === "Composite")
+            deepStrictEqual(issue.issues.map((i) => i._tag === "Pointer" ? i.path : []), [
+              ["first"],
+              ["middle"],
+              ["last"]
+            ])
+            strictEqual(reads, run)
+          }
+        }
+      }))
 
     it("rejects a missing root output", () => {
       const schema = Schema.String.pipe(Schema.decode({
@@ -1091,6 +1368,32 @@ describe("SchemaParser", () => {
         )
 
         strictEqual(yield* SchemaParser.decodeUnknownEffect(schema)("value"), "value")
+      }))
+
+    it.effect("checks the original input before the decoded output after an asynchronous field", () =>
+      Effect.gen(function*() {
+        const seen: Array<unknown> = []
+        const schema = Schema.Struct({
+          price: Schema.FiniteFromString.pipe(
+            Schema.middlewareDecoding((effect) => Effect.yieldNow.pipe(Effect.andThen(effect)))
+          )
+        }).pipe(
+          Schema.flip,
+          Schema.check(Schema.makeFilter(({ price }) => {
+            seen.push(price)
+            return price !== "0"
+          })),
+          Schema.flip,
+          Schema.check(Schema.makeFilter(({ price }) => {
+            seen.push(price)
+            return true
+          }))
+        )
+        const decode = SchemaParser.decodeUnknownEffect(schema)
+        deepStrictEqual(yield* decode({ price: "1" }), { price: 1 })
+        assertTrue(Exit.isFailure(yield* Effect.exit(decode({ price: "0" }))))
+        deepStrictEqual(yield* decode({ price: "0" }, { disableChecks: true }), { price: 0 })
+        deepStrictEqual(seen, ["1", 1, "0"])
       }))
 
     it.effect("wraps an asynchronous failure from a uniquely selected union member", () =>
@@ -1252,6 +1555,90 @@ describe("SchemaParser", () => {
 
       strictEqual(decode({ _tag: "A", next: { _tag: "B", next: { _tag: "A", next: "end" } } })._tag, "Success")
     })
+
+    it("handles deeply nested records with checked keys", () => {
+      interface Tree {
+        readonly [key: string]: Tree
+      }
+      const tree: Schema.Codec<Tree> = Schema.Record(Schema.NonEmptyString, Schema.suspend(() => tree))
+      let input: Tree = {}
+      for (let i = 0; i < 650; i++) input = { child: input }
+      for (const parse of [Schema.decodeUnknownExit(tree), Schema.encodeUnknownExit(tree)]) {
+        const result = parse(input)
+        assertTrue(Exit.isSuccess(result))
+        let leaf = result.value
+        for (let i = 0; i < 650; i++) leaf = leaf.child
+        deepStrictEqual(leaf, {})
+      }
+      assertTrue(Schema.is(tree)(input))
+    })
+
+    it("resumes recursive union alternatives after failed conversions without growing the stack", () => {
+      type Tree<A> = { readonly price: A } | { readonly child: Tree<A> }
+      const tree: Schema.Codec<Tree<number>, Tree<string>> = Schema.Union([
+        Schema.Struct({ price: Schema.NumberFromString }),
+        Schema.Struct({ child: Schema.suspend(() => tree) })
+      ])
+      let input: unknown = { price: "42" }
+      for (let i = 0; i < 2000; i++) input = { price: null, child: input }
+      const result = Schema.decodeUnknownExit(tree)(input)
+      assertTrue(Exit.isSuccess(result))
+      let leaf = result.value
+      while ("child" in leaf) leaf = leaf.child
+      deepStrictEqual(leaf, { price: 42 })
+    })
+
+    it("preserves conversion paths when switching between the first and all failures", () => {
+      const schema = Schema.Array(Schema.Struct({ price: Schema.FiniteFromString }))
+      const input = [{ price: null }, { price: null }]
+      const format = SchemaIssue.makeFormatterStandardSchemaV1()
+      for (const parse of [SchemaParser.decodeUnknownExit(schema), SchemaParser.encodeUnknownExit(schema)]) {
+        const first = parse(input)
+        const all = parse(input, { errors: "all" })
+        assertTrue(first._tag === "Failure")
+        assertTrue(all._tag === "Failure")
+        const firstIssue = Cause.squash(first.cause)
+        const allIssues = Cause.squash(all.cause)
+        assertTrue(SchemaIssue.isIssue(firstIssue))
+        assertTrue(SchemaIssue.isIssue(allIssues))
+        deepStrictEqual(format(firstIssue).issues.map((issue) => issue.path), [[0, "price"]])
+        deepStrictEqual(format(allIssues).issues.map((issue) => issue.path), [[0, "price"], [1, "price"]])
+      }
+    })
+
+    it.effect("keeps a throwing union fallback inside the effect after a failed conversion", () =>
+      Effect.gen(function*() {
+        const defect = new Error("failed init")
+        const schema = Schema.Union([
+          Schema.Struct({ price: Schema.NumberFromString }),
+          Schema.suspend(() => {
+            throw defect
+          })
+        ])
+        const decode = Schema.decodeUnknownEffect(schema)
+        const effect = decode({ price: null })
+        deepStrictEqual(yield* Effect.exit(effect), Exit.die(defect))
+      }))
+
+    it.effect("retries the next union member on each execution after a failed conversion", () =>
+      Effect.gen(function*() {
+        const schema = Schema.Union([
+          Schema.Struct({ price: Schema.NumberFromString }),
+          Schema.Struct({ id: Schema.Number })
+        ])
+        for (const parse of [Schema.decodeUnknownEffect(schema), Schema.encodeUnknownEffect(schema)]) {
+          let reads = 0
+          const effect = parse({
+            price: null,
+            get id() {
+              return ++reads
+            }
+          })
+          strictEqual(reads, 0)
+          deepStrictEqual(yield* effect, { id: 1 })
+          deepStrictEqual(yield* effect, { id: 2 })
+        }
+      }))
 
     it("keeps Declaration parser compilation lazy and shared by AST identity", () => {
       let evaluations = 0

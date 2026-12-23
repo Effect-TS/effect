@@ -3,7 +3,7 @@
  *
  * Type, click and press keys through the real view and query elements by role.
  */
-import type { Note } from "#domain/Note"
+import type { Note } from "#domain/notes/Note"
 import { NoteEditor, NoteEditorEvents, NoteEditorMessage, SaveNote } from "#notes/components/NoteEditor"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"

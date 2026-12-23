@@ -86,9 +86,11 @@ const ScrollPage = Html.component({
         Settled: () => undefined
       },
       view: (select) =>
-        h.div.class("scroll").children(
+        h.div.class(
+          "scroll" + (search.has("aligned") ? " aligned" : "") + (search.has("edge") ? " edge" : "")
+        ).attr("dir", search.has("rtl") ? "rtl" : "ltr").children(
           select.trigger(h.button).children(select.value(h.span)),
-          select.positioner(h.div).children(
+          select.positioner(h.div.class("positioner")).children(
             select.popup(h.div.class("popup")).children(
               select.scrollUpArrow({ element: h.div })?.children("▲"),
               select.list(h.div.class("list")).children(

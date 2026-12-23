@@ -8,6 +8,8 @@ import type * as Schema from "effect/Schema"
 
 const noopLogger = Logger.make(constVoid)
 type Protocols = readonly [McpProtocol.ProtocolAdapter, ...Array<McpProtocol.ProtocolAdapter>]
+type StatelessAdapter = McpProtocol.ProtocolAdapter<McpProtocol.ProtocolVersion, McpProtocol.StatelessRuntimeDescriptor>
+type StatelessProtocols = readonly [StatelessAdapter, ...Array<StatelessAdapter>]
 interface Options<P extends Protocols> {
   readonly name: string
   readonly version?: string | undefined
@@ -17,7 +19,6 @@ interface Options<P extends Protocols> {
   readonly cacheHints?: McpServer.CacheHints | undefined
   readonly allowedOrigins?: ReadonlyArray<string> | undefined
   readonly allowSessionTermination?: boolean | undefined
-  readonly sessionMode?: "stateful" | "stateless" | undefined
   readonly maxSessions?: number | "unbounded" | undefined
   readonly loggers?: ReadonlyArray<Logger.Logger<unknown, any>> | undefined
 }
@@ -26,14 +27,14 @@ interface Options<P extends Protocols> {
 export function makeServerLayer<const P extends Protocols = readonly [typeof McpProtocol.v2025_06_18]>(
   options: Options<P> & { readonly mode?: "server" | undefined }
 ): ReturnType<typeof McpServer.layerHttp<P>>
-export function makeServerLayer<const P extends Protocols>(
+export function makeServerLayer<const P extends StatelessProtocols>(
   options: Options<P> & { readonly protocols: P; readonly mode: "request" }
 ): ReturnType<typeof McpServer.layerHttpRequestScoped<P>>
 export function makeServerLayer(
   options: Options<Protocols> & { readonly mode?: "server" | "request" | undefined }
 ):
   | ReturnType<typeof McpServer.layerHttp<Protocols>>
-  | ReturnType<typeof McpServer.layerHttpRequestScoped<Protocols>>
+  | ReturnType<typeof McpServer.layerHttpRequestScoped<StatelessProtocols>>
 export function makeServerLayer(options: Options<Protocols> & { readonly mode?: "server" | "request" | undefined }) {
   const common = {
     name: options.name,
@@ -47,12 +48,20 @@ export function makeServerLayer(options: Options<Protocols> & { readonly mode?: 
   }
   const loggers = Layer.succeed(References.CurrentLoggers, new Set(options.loggers ?? [noopLogger]))
   if (options.mode === "request") {
-    return McpServer.layerHttpRequestScoped(common).pipe(Layer.provideMerge(loggers))
+    const protocols = common.protocols.filter((protocol): protocol is StatelessAdapter =>
+      protocol.runtime._tag === "Stateless"
+    )
+    const first = protocols[0]
+    if (first === undefined || protocols.length !== common.protocols.length) {
+      throw new Error("Request-mode test servers require only stateless protocols")
+    }
+    return McpServer.layerHttpRequestScoped({ ...common, protocols: [first, ...protocols.slice(1)] }).pipe(
+      Layer.provideMerge(loggers)
+    )
   }
   return McpServer.layerHttp({
     ...common,
     allowSessionTermination: options.allowSessionTermination,
-    sessionMode: options.sessionMode,
     maxSessions: options.maxSessions
   }).pipe(
     Layer.provideMerge(loggers)

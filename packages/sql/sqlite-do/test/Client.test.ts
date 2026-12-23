@@ -218,6 +218,36 @@ describe("Client", () => {
       assert.strictEqual(error.reason.cause, driverError)
     }))
 
+  it.effect("classifies workerd sqlite errors from the message suffix", () =>
+    Effect.gen(function*() {
+      let driverError!: Error
+      const client = yield* makeClient({
+        db: {
+          exec: () => {
+            throw driverError
+          }
+        } as unknown as SqlStorage
+      })
+
+      driverError = new Error(
+        "UNIQUE constraint failed: books.title: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)"
+      )
+      const unique = yield* Effect.flip(client`SELECT 1`)
+      assert.strictEqual(unique.reason._tag, "UniqueViolation")
+      if (unique.reason._tag === "UniqueViolation") {
+        assert.strictEqual(unique.reason.constraint, "books.title")
+      }
+      assert.strictEqual(unique.reason.cause, driverError)
+
+      driverError = new Error(
+        "NOT NULL constraint failed: books.title: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_NOTNULL)"
+      )
+      assert.strictEqual((yield* Effect.flip(client`SELECT 1`)).reason._tag, "ConstraintError")
+
+      driverError = new Error("database is locked: SQLITE_BUSY")
+      assert.strictEqual((yield* Effect.flip(client`SELECT 1`)).reason._tag, "LockTimeoutError")
+    }))
+
   it.effect("db-only clients support normal queries", () =>
     Effect.gen(function*() {
       const db = new FakeSqlStorage()
@@ -418,6 +448,33 @@ describe("Client", () => {
       const error = yield* Effect.flip(exit)
       assert.strictEqual(error.reason._tag, "UnknownError")
       assert.match(error.message, /Transactions cannot use a connection from a different SQLite client/)
+    }))
+
+  it.effect("keeps statements on another client out of an open transaction", () =>
+    Effect.gen(function*() {
+      const storageA = new FakeDurableObjectStorage()
+      const storageB = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storageA as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storageB as unknown as DurableObjectStorage })
+
+      yield* sqlB`CREATE TABLE marker (owner TEXT)`
+      yield* sqlB`INSERT INTO marker (owner) VALUES ('B')`
+
+      assert.deepStrictEqual(yield* sqlA.withTransaction(sqlB`SELECT owner FROM marker`), [{ owner: "B" }])
+    }))
+
+  it.effect("clients over the same storage share its transaction", () =>
+    Effect.gen(function*() {
+      const storage = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const events: Array<string> = []
+
+      yield* sqlA.withTransaction(Effect.andThen(
+        sqlB.afterCommit(Effect.orDie(sqlB.withTransaction(Effect.sync(() => events.push("afterCommit"))))),
+        Effect.sync(() => events.push("body"))
+      ))
+      assert.deepStrictEqual(events, ["body", "afterCommit"])
     }))
 
   it.effect("caught nested failure rolls back only inner writes and lets the outer transaction commit", () =>

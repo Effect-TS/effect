@@ -13,6 +13,12 @@
  * work before the transaction exits; later use can bypass the connection
  * semaphore.
  *
+ * Avoid waiting on timers inside a transaction. If a timer scheduled before the
+ * transaction comes due while it is open, workerd blocks every later timer,
+ * including `Effect.sleep` and `Effect.yieldNow` in the body, until it resets
+ * the Durable Object. Running the application with `new MixedScheduler("sync")`
+ * avoids Effect's scheduler timers, but not those of `Effect.sleep`.
+ *
  * @stability unstable
  * @since 4.0.0
  */
@@ -38,7 +44,22 @@ import * as Stream from "effect/Stream"
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 
 const classifyError = (cause: unknown, message: string, operation: string) =>
-  classifySqliteError(cause, { message, operation })
+  classifySqliteError(sqliteCauseWithCode(cause), { message, operation })
+
+// workerd only exposes the SQLite codes at the end of the message:
+// `<message>: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`
+const sqliteCauseWithCode = (cause: unknown): unknown => {
+  if (!(cause instanceof Error) || "code" in cause || "errno" in cause) {
+    return cause
+  }
+  const match = /: (SQLITE_\w+)(?: \(extended: (SQLITE_\w+)\))?$/.exec(cause.message)
+  if (match === null) {
+    return cause
+  }
+  const code = match[2] ?? match[1]
+  const constraint = cause.message.slice(0, match.index).split("UNIQUE constraint failed: ")[1]
+  return Object.assign(cause, constraint === undefined ? { code } : { code, constraint })
+}
 
 /**
  * Runtime type identifier used to mark Cloudflare Durable Object `SqliteClient` values.
@@ -89,8 +110,27 @@ export const SqliteClient = Context.Service<SqliteClient, SqliteClient & Client.
   "@effect/sql-sqlite-do/SqliteClient"
 )
 
-const SqliteTransaction = Context.Service<Client.TransactionConnection, Client.TransactionConnection.Service>(
-  "@effect/sql-sqlite-do/SqliteClient/SqliteTransaction"
+type TransactionService = Client.SqlClient["transactionService"]
+
+let storageIdCounter = 0
+
+// Clients over the same storage share a key, because a transaction covers every
+// statement on its storage, whichever client runs it.
+const transactionServices = new WeakMap<SqlStorage, TransactionService>()
+
+const transactionServiceFor = (storage: SqlStorage): TransactionService => {
+  let service = transactionServices.get(storage)
+  if (service === undefined) {
+    service = Context.Service(`@effect/sql-sqlite-do/SqliteClient/SqliteTransaction/${storageIdCounter++}`)
+    transactionServices.set(storage, service)
+  }
+  return service
+}
+
+// The key of the innermost transaction opened by any client in this module.
+const CurrentTransactionService = Context.Reference<TransactionService | undefined>(
+  "@effect/sql-sqlite-do/SqliteClient/CurrentTransactionService",
+  { defaultValue: () => undefined }
 )
 
 /**
@@ -133,6 +173,7 @@ const makeStorageBackedWithTransaction = (
   storage: DurableObjectStorage,
   connection: Connection,
   acquirer: Effect.Effect<Connection, never, Scope.Scope>,
+  transactionService: TransactionService,
   spanAttributes: ReadonlyArray<readonly [string, unknown]>
 ): Client.SqlClient["withTransaction"] => {
   // The open storage transaction at each depth. Transactions at the same depth
@@ -171,7 +212,7 @@ const makeStorageBackedWithTransaction = (
   const rollback = (id: number) => Effect.sync(() => levels[id].txn.rollback())
 
   const withTransaction = Client.makeWithTransaction({
-    transactionService: SqliteTransaction,
+    transactionService,
     spanAttributes,
     acquireConnection: (restore) => restore(acquirer),
     begin: () => open(0),
@@ -185,8 +226,11 @@ const makeStorageBackedWithTransaction = (
 
   return <R, E, A>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError, R> =>
     Effect.withFiber((fiber) => {
-      const conn = Context.getOrUndefined(fiber.context, SqliteTransaction)
-      if (conn !== undefined && conn[0] !== connection) {
+      // The reference can outlive its transaction, such as in `afterCommit`, so
+      // the transaction itself has to be in the context too.
+      const current = fiber.getRef(CurrentTransactionService)
+      const transaction = current && Context.getOrUndefined(fiber.context, current)
+      if (transaction !== undefined && transaction[0] !== connection) {
         return Effect.fail(
           unsupportedTransaction(
             "Transactions cannot use a connection from a different SQLite client",
@@ -194,7 +238,7 @@ const makeStorageBackedWithTransaction = (
           )
         )
       }
-      return withTransaction(effect)
+      return withTransaction(Effect.provideService(effect, CurrentTransactionService, transactionService))
     }).pipe(
       // The storage transaction closes the input gate, blocking dispatcher tasks until it completes.
       Effect.provideService(Scheduler.PreventSchedulerYield, true)
@@ -306,6 +350,7 @@ export const make = (
       })
     })
 
+    const transactionService = transactionServiceFor(sqlStorage)
     const semaphore = yield* Semaphore.make(1)
     const connection = yield* makeConnection
 
@@ -325,7 +370,7 @@ export const make = (
       acquirer,
       borrower: (f) => semaphore.withPermit(f(connection)),
       compiler,
-      transactionService: SqliteTransaction,
+      transactionService,
       spanAttributes,
       transformRows
     })) as SqliteClient & Client.SqlClient
@@ -334,7 +379,7 @@ export const make = (
       [TypeId]: TypeId as TypeId,
       config: options,
       withTransaction: options.storage
-        ? makeStorageBackedWithTransaction(options.storage, connection, acquirer, spanAttributes)
+        ? makeStorageBackedWithTransaction(options.storage, connection, acquirer, transactionService, spanAttributes)
         : makeUnsupportedWithTransaction(
           "Transactions require Durable Object storage; pass ctx.storage as the storage option"
         )

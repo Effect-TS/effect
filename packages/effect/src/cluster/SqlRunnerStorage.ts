@@ -21,6 +21,7 @@ import * as Arr from "../Array.ts"
 import * as Cause from "../Cause.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Fnv1a from "../encoding/Fnv1a.ts"
 import * as Fiber from "../Fiber.ts"
 import * as Layer from "../Layer.ts"
 import * as Scope from "../Scope.ts"
@@ -47,16 +48,9 @@ interface LockSession {
   readonly pinLock: string | undefined
 }
 
-// This exact FNV-1a hash, including its tag and UTF-8 encoding, is a persistent
-// advisory-lock wire format and must never change.
-const postgresLockNamespace = (prefix: string): number => {
-  const bytes = new TextEncoder().encode(`effect-cluster:${prefix}`)
-  let hash = 0x811c9dc5
-  for (let i = 0; i < bytes.length; i++) {
-    hash = Math.imul(hash ^ bytes[i], 0x01000193)
-  }
-  return hash | 0
-}
+// This exact FNV-1a hash, including its tag, UTF-8 encoding and signed 32-bit
+// result, is a persistent advisory-lock wire format and must never change.
+const postgresLockNamespace = (prefix: string): number => Fnv1a.hash32(`effect-cluster:${prefix}`) | 0
 
 const makeStorage = Effect.fnUntraced(function*(options: {
   readonly prefix?: string | undefined
@@ -119,11 +113,15 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         // The connection returns to the shared pool, so restore the session's
         // idle_session_timeout along with releasing its locks. Registered
         // before the timeout is set, so a failed setup restores it too.
+        // Volatile functions like pg_advisory_unlock_all() and pg_backend_pid()
+        // run in separate statements from the pg_settings queries, as
+        // PlanetScale Neki rejects them alongside a SELECT-list subquery.
         yield* Scope.addFinalizerExit(scope, () =>
-          conn.executeRaw(
-            "SELECT pg_advisory_unlock_all(), (SELECT set_config(name, reset_val, false) FROM pg_settings WHERE name = 'idle_session_timeout')",
-            []
-          ).pipe(
+          conn.executeRaw("SELECT pg_advisory_unlock_all()", []).pipe(
+            Effect.andThen(conn.executeRaw(
+              "SELECT set_config(name, reset_val, false) FROM pg_settings WHERE name = 'idle_session_timeout'",
+              []
+            )),
             Effect.timeout(lockOperationInterval),
             Effect.interruptible,
             Effect.ignoreCause
@@ -134,10 +132,11 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         // Runners holding shards use it at least every shardLockExpiration / 3.
         // Servers without idle_session_timeout (before PostgreSQL 14) keep the
         // session open.
-        const pid = (yield* conn.executeValues(
-          `SELECT pg_backend_pid(), (SELECT set_config(name, '${idleSessionTimeout}', false) FROM pg_settings WHERE name = 'idle_session_timeout')`,
+        yield* conn.executeRaw(
+          `SELECT set_config(name, '${idleSessionTimeout}', false) FROM pg_settings WHERE name = 'idle_session_timeout'`,
           []
-        ))[0][0] as number
+        )
+        const pid = (yield* conn.executeValues("SELECT pg_backend_pid()", []))[0][0] as number
         return [conn, { pid, pinLock: undefined }] as const
       }, Effect.orDie),
     mysql: () =>
@@ -433,7 +432,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       const values = shardIds.map((shardId) => sql`(${stringLiteral(shardId)}, ${stringLiteral(address)}, ${sqlNow})`)
       return sql`
         MERGE ${locksTableSql} WITH (HOLDLOCK) AS target
-        USING (SELECT * FROM (VALUES ${sql.csv(values)})) AS source (shard_id, address, acquired_at)
+        USING (VALUES ${sql.csv(values)}) AS source (shard_id, address, acquired_at)
         ON target.shard_id = source.shard_id
         WHEN MATCHED AND (target.address = source.address OR DATEDIFF(SECOND, target.acquired_at, ${sqlNow}) > ${expiresSeconds}) THEN
           UPDATE SET address = source.address, acquired_at = source.acquired_at

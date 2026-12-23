@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path } from "effect"
+import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
 import { Argument, CliConfig, Command, Flag, GlobalFlag } from "effect/cli"
 import * as Completions from "effect/cli/Completions"
 import * as Bash from "effect/cli/internal/completions/bash"
@@ -7,6 +7,7 @@ import { fromCommand } from "effect/cli/internal/completions/descriptor"
 import * as Fish from "effect/cli/internal/completions/fish"
 import * as PowerShell from "effect/cli/internal/completions/powershell"
 import * as Zsh from "effect/cli/internal/completions/zsh"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { TestConsole, TestTerminal } from "effect/testing"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -1154,6 +1155,25 @@ const replayPowerShell = (descriptor: Completions.CommandDescriptor, line: strin
   }
 }
 
+describe("Short flag clusters", () => {
+  it.skipIf(!hasPwsh)("PowerShell replay only splits a cluster of known flags", () => {
+    const descriptor = fromCommand(Command.make("app", {
+      all: Flag.Boolean("all").pipe(Flag.withAlias("a")),
+      build: Flag.Boolean("build").pipe(Flag.withAlias("b")),
+      check: Flag.Boolean("check").pipe(Flag.withAlias("c")),
+      d: Flag.Boolean("d"),
+      env: Flag.Literals("env", ["dev", "prod"]).pipe(Flag.withAlias("e"))
+    }))
+
+    assert.deepStrictEqual(replayPowerShell(descriptor, "app -de "), ["dev", "prod"])
+
+    const completions = replayPowerShell(descriptor, "app -xa -bc -")
+    assert.include(completions, "--all")
+    assert.notInclude(completions, "--build")
+    assert.notInclude(completions, "--check")
+  }, 20_000)
+})
+
 describe("Boolean flags with a custom or disabled negation", () => {
   it("advertise the configured negation name and never the default --no-<flag> form", () => {
     const descriptor = fromCommand(Command.make("app", {
@@ -1250,7 +1270,12 @@ describe("Built-in global flags", () => {
     TestConsole.layer,
     FileSystem.layerNoop({}),
     Path.layer,
-    TestTerminal.layer()
+    TestTerminal.layer(),
+    Stdio.layerTest({}),
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() => Effect.die("Not implemented"))
+    )
   )
 
   it.effect("--completions offers the active CliConfig.builtIns on every command", () =>

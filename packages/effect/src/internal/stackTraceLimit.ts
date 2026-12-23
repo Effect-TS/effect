@@ -33,8 +33,8 @@ export const isStackTraceLimitWritable = (): boolean => {
     : desc.set !== undefined
 }
 
-// Cache the check result since it won't change during runtime
-const canWriteStackTraceLimit = isStackTraceLimitWritable()
+// Cached, and cleared if the property is frozen after this module loads
+let canWriteStackTraceLimit = isStackTraceLimitWritable()
 
 /**
  * Get the current `Error.stackTraceLimit` value.
@@ -54,6 +54,10 @@ export const getStackTraceLimit = (): number | undefined => (Error as ErrorWithS
  */
 export const setStackTraceLimit = (value: number | undefined): void => {
   if (canWriteStackTraceLimit) {
-    ;(Error as ErrorWithStackTraceLimit).stackTraceLimit = value
+    try {
+      ;(Error as ErrorWithStackTraceLimit).stackTraceLimit = value
+    } catch {
+      canWriteStackTraceLimit = false
+    }
   }
 }

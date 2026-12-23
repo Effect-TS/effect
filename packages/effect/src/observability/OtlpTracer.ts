@@ -29,6 +29,7 @@ import * as Tracer from "../Tracer.ts"
 import type { Concurrency, ExtractTag } from "../Types.ts"
 import * as Version from "../Version.ts"
 import * as OtlpEnv from "./internal/otlpEnv.ts"
+import * as OtlpError from "./internal/otlpError.ts"
 import * as Exporter from "./OtlpExporter.ts"
 import type { KeyValue, Resource } from "./OtlpResource.ts"
 import { entriesToAttributes } from "./OtlpResource.ts"
@@ -42,6 +43,10 @@ import { OtlpSerialization } from "./OtlpSerialization.ts"
  *
  * Spans are batched using the configured interval and batch size, serialized
  * with `OtlpSerialization`, and flushed when the surrounding `Scope` closes.
+ *
+ * Each error in a failed span is recorded as an `exception` event. When the
+ * error has a tagged `reason`, as used by `Effect.catchReason`, the event
+ * includes the reason's `_tag` as `effect.error.reason`.
  *
  * @stability unstable
  * @category constructors
@@ -119,12 +124,67 @@ export const make: (
       }
       return [serialization.traces(data), Effect.void]
     },
+    partialSuccess: serialization.partialSuccess,
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
+  return makeWith({ onEnd: exporter.push, sampler: options.sampler, context: options.context })
+})
+
+/**
+ * Creates a `Tracer` that passes each sampled span to `onEnd` as an OTLP span.
+ *
+ * **When to use**
+ *
+ * Use to assert on spans in tests, or to send them through your own transport.
+ *
+ * **Details**
+ *
+ * Spans have the same shape as those exported by `make`. `onEnd` runs once per
+ * span, synchronously as the span ends. Nothing is buffered, so the caller
+ * decides how many spans to keep.
+ *
+ * **Gotchas**
+ *
+ * `onEnd` runs on the fiber that ends the span, so it should be fast and must
+ * not throw.
+ *
+ * **Example** (Collecting spans)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Tracer } from "effect"
+ * import { OtlpTracer } from "effect/observability"
+ *
+ * const spans: Array<OtlpTracer.OtlpSpan> = []
+ * const tracer = OtlpTracer.makeWith({ onEnd: (span) => spans.push(span) })
+ *
+ * const program = Effect.void.pipe(
+ *   Effect.withSpan("child"),
+ *   Effect.withSpan("parent"),
+ *   Effect.provideService(Tracer.Tracer, tracer)
+ * )
+ *
+ * await Effect.runPromise(program)
+ * spans.map((span) => span.name) // => ["child", "parent"]
+ * ```
+ *
+ * @see {@link make} for exporting spans over HTTP
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.2
+ */
+export const makeWith = (options: {
+  readonly onEnd: (span: OtlpSpan) => void
+  readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
+  /** Drops spans the same way as the `sampler` option of `make`. */
+  readonly sampler?: {
+    readonly ratio: number
+    readonly parentBased?: boolean | undefined
+  } | undefined
+}): Tracer.Tracer => {
   function exportFn(span: SpanImpl) {
     if (!span.sampled) return
-    exporter.push(makeOtlpSpan(span))
+    options.onEnd(makeOtlpSpan(span))
   }
 
   const sampler = options.sampler
@@ -156,7 +216,7 @@ export const make: (
       } :
       undefined
   })
-})
+}
 
 /**
  * Provides `Tracer.Tracer` using the OTLP tracer created by `make`.
@@ -446,30 +506,35 @@ const makeOtlpSpan = (self: SpanImpl): OtlpSpan => {
       ? { code: StatusCode.Error, message: errors[0].message }
       : { code: StatusCode.Unset }
     for (const error of errors) {
+      const exceptionAttributes: Array<KeyValue> = [
+        {
+          "key": "exception.type",
+          "value": {
+            "stringValue": error.name
+          }
+        },
+        {
+          "key": "exception.message",
+          "value": {
+            "stringValue": error.message
+          }
+        },
+        {
+          "key": "exception.stacktrace",
+          "value": {
+            "stringValue": error.stack ?? "No stack trace available"
+          }
+        }
+      ]
+      const reason = OtlpError.reasonTag(error)
+      if (reason !== undefined) {
+        exceptionAttributes.push({ key: OtlpError.reasonAttribute, value: { stringValue: reason } })
+      }
       events.push({
         name: "exception",
         timeUnixNano: String(status.endTime),
         droppedAttributesCount: 0,
-        attributes: [
-          {
-            "key": "exception.type",
-            "value": {
-              "stringValue": error.name
-            }
-          },
-          {
-            "key": "exception.message",
-            "value": {
-              "stringValue": error.message
-            }
-          },
-          {
-            "key": "exception.stacktrace",
-            "value": {
-              "stringValue": error.stack ?? "No stack trace available"
-            }
-          }
-        ]
+        attributes: exceptionAttributes
       })
     }
   }
@@ -545,7 +610,14 @@ interface Scope {
   readonly version?: string
 }
 
-interface OtlpSpan {
+/**
+ * An ended span in OTLP form.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface OtlpSpan {
   readonly traceId: string
   readonly spanId: string
   readonly parentSpanId: string | undefined

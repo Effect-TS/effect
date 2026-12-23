@@ -1,7 +1,7 @@
 import { NodeCrypto, NodeFileSystem } from "@effect/platform-node"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Schema } from "effect"
 import {
   Entity,
   EntityAddress,
@@ -550,6 +550,176 @@ describe("SqlMessageStorage", () => {
       }
 
       if (label === "mssql") {
+        it.effect("unprocessedMessages does not deadlock with a concurrent saveReply", () =>
+          Effect.gen(function*() {
+            yield* truncate
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const snowflake = yield* Snowflake.Generator
+            const shards = [ShardId.make("default", 1)]
+
+            // Seed processed rows across shards so the poll uses a secondary index
+            // with a Key Lookup instead of a clustered index scan.
+            yield* sql`
+              WITH n AS (
+                SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+              )
+              INSERT INTO cluster_messages
+                (id, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, last_reply_id)
+              SELECT
+                i, CONCAT('default:', ((i - 1) % 300) + 1), 'test', CAST(i AS VARCHAR(50)), 0, 'GetUser', '{"id":1}', '{}', 1, i, i
+              FROM n
+            `.unprepared
+            yield* sql`UPDATE STATISTICS cluster_messages WITH FULLSCAN`.unprepared
+
+            // Place an already-processed acknowledgement row before the request row
+            // in cluster_messages_request_id_idx so saveReply pauses after locking
+            // the request PK and before updating the secondary indexes for it.
+            const ack1Id = snowflake.nextUnsafe()
+            const request = yield* makeRequest({
+              rpc: StreamRpc,
+              payload: StreamRpc.payloadSchema.make({ id: 10000 }),
+              entityId: "10000"
+            })
+            const other1 = yield* makeRequest({ payload: { id: 20000 }, entityId: "20000" })
+            const other2 = yield* makeRequest({ payload: { id: 30000 }, entityId: "30000" })
+            yield* storage.saveRequest(request)
+            const chunk = yield* makeChunkReply(request, 0)
+            yield* storage.saveReply(chunk)
+            yield* storage.saveEnvelope(
+              new Message.OutgoingEnvelope({
+                envelope: new Envelope.AckChunk({
+                  id: ack1Id,
+                  address: request.envelope.address,
+                  requestId: request.envelope.requestId,
+                  replyId: chunk.reply.id
+                }),
+                rpc: StreamRpc
+              })
+            )
+            yield* storage.saveEnvelope(yield* makeAckChunk(request, chunk))
+            yield* storage.saveRequest(other1)
+            yield* storage.saveRequest(other2)
+
+            const reply = yield* makeReply(request)
+            const holderSpid = yield* Deferred.make<number>()
+            const releaseAck = yield* Latch.make()
+
+            const holder = yield* Effect.gen(function*() {
+              const [{ spid }] = yield* sql<{ spid: number }>`SELECT @@SPID AS spid`
+              yield* sql`SELECT 1 FROM cluster_messages WITH (XLOCK) WHERE id = ${String(ack1Id)}`.unprepared
+              yield* Deferred.succeed(holderSpid, spid)
+              yield* releaseAck.await
+            }).pipe(sql.withTransaction, Effect.forkChild)
+
+            yield* Effect.gen(function*() {
+              const hSpid = yield* Deferred.await(holderSpid)
+              const replyFiber = yield* storage.saveReply(reply).pipe(Effect.exit, Effect.forkChild)
+              const rSpid = yield* Effect.gen(function*() {
+                while (true) {
+                  const rows = yield* sql<{ session_id: number }>`
+                    SELECT session_id FROM sys.dm_exec_requests
+                    WHERE blocking_session_id = ${hSpid}
+                  `
+                  if (rows.length > 0) return rows[0].session_id
+                  yield* Effect.sleep("10 millis")
+                }
+              }).pipe(Effect.timeout("5 seconds"))
+
+              const pollFiber = yield* storage.unprocessedMessages(shards).pipe(Effect.exit, Effect.forkChild)
+
+              // Release the holder once the poll either completes (e.g. skipping
+              // locked rows) or blocks on saveReply's PK lock.
+              yield* Effect.race(
+                Fiber.await(pollFiber),
+                Effect.gen(function*() {
+                  while (true) {
+                    const rows = yield* sql`
+                      SELECT 1 FROM sys.dm_exec_requests
+                      WHERE blocking_session_id = ${rSpid}
+                    `
+                    if (rows.length > 0) return
+                    yield* Effect.sleep("10 millis")
+                  }
+                }).pipe(Effect.timeout("5 seconds"))
+              )
+
+              yield* releaseAck.open
+              yield* Fiber.join(holder)
+
+              const [replyExit, pollExit] = yield* Effect.all([Fiber.join(replyFiber), Fiber.join(pollFiber)])
+              assert(Exit.isSuccess(replyExit), String(replyExit))
+              assert(Exit.isSuccess(pollExit), String(pollExit))
+
+              const claimedRequests = pollExit.value
+                .filter((message) => message.envelope._tag === "Request")
+                .map((message) => message.envelope.requestId)
+              assert.deepStrictEqual(claimedRequests, [other1.envelope.requestId, other2.envelope.requestId])
+              assert.deepStrictEqual(yield* storage.unprocessedMessages(shards), [])
+              assert.deepStrictEqual(yield* storage.repliesFor([request]), [reply.reply])
+            }).pipe(Effect.ensuring(
+              Effect.gen(function*() {
+                yield* releaseAck.open
+                yield* Fiber.await(holder)
+                yield* truncate
+              }).pipe(Effect.orDie)
+            ))
+          }).pipe(TestClock.withLive), { timeout: 30_000 })
+
+        it.effect(
+          "unprocessedMessages does not skip messages while another runner claims its own",
+          () =>
+            Effect.gen(function*() {
+              yield* truncate
+              const sql = yield* SqlClient.SqlClient
+              const storage = yield* MessageStorage.MessageStorage
+
+              // With this many processed rows, SQL Server prefers an index that
+              // does not contain shard_id for the claim.
+              yield* sql`
+              WITH n AS (
+                SELECT TOP (20010) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+              )
+              INSERT INTO cluster_messages
+                (id, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, last_reply_id)
+              SELECT
+                i, CONCAT('default:', IIF(i > 20000, i % 2, i % 300) + 1), 'test', CAST(i AS VARCHAR(50)), 0, 'GetUser',
+                '{"id":1}', '{}', IIF(i > 20000, 0, 1), i, IIF(i > 20000, NULL, i)
+              FROM n
+            `.unprepared
+              yield* sql`UPDATE STATISTICS cluster_messages WITH FULLSCAN`.unprepared
+
+              const claimed = yield* Latch.make()
+              const release = yield* Latch.make()
+              const other = yield* storage.unprocessedMessages([ShardId.make("default", 1)]).pipe(
+                Effect.tap(() => Effect.andThen(claimed.open, release.await)),
+                sql.withTransaction,
+                Effect.forkChild
+              )
+              yield* Effect.gen(function*() {
+                yield* Effect.raceFirst(claimed.await, Fiber.join(other))
+                const messages = yield* storage.unprocessedMessages([ShardId.make("default", 2)]).pipe(
+                  Effect.timeout("5 seconds")
+                )
+                assert.deepStrictEqual(
+                  messages.map((message) => String(message.envelope.requestId)),
+                  ["20001", "20003", "20005", "20007", "20009"]
+                )
+                yield* release.open
+                assert.strictEqual((yield* Fiber.join(other)).length, 5)
+              }).pipe(Effect.ensuring(
+                Effect.gen(function*() {
+                  yield* release.open
+                  yield* Fiber.await(other)
+                  yield* truncate
+                }).pipe(Effect.orDie)
+              ))
+            }).pipe(TestClock.withLive),
+          { timeout: 30_000 }
+        )
+
         it.effect("a stream acknowledgement does not deadlock with deleteProcessed of another request", () =>
           Effect.gen(function*() {
             yield* truncate

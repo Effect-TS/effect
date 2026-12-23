@@ -20,7 +20,7 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
-import { constant, constFalse, constTrue, dual, flow, identity } from "../Function.ts"
+import { constant, constFalse, constTrue, dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
@@ -724,7 +724,7 @@ export const make = (
             // Register the abort before dispatch, so a scope that is already
             // closed aborts the signal before the transport sees it
             : Effect.flatMap(
-              Scope.addFinalizer(scope, Effect.sync(() => controller.abort())),
+              Scope.addFinalizer(scope, Effect.sync(() => abort(controller))),
               () => f(request, url, controller.signal, fiber as any)
             )
         const exchange = (
@@ -746,17 +746,14 @@ export const make = (
               },
               onFailure: (cause) => {
                 if (Cause.hasInterrupts(cause)) {
-                  controller.abort()
+                  abort(controller)
                 }
                 Error.addFailureRedactedNames(cause, urlParamsRedactedNames, redactedPath)
                 return Effect.failCause(cause)
               }
             })
           )
-        const tracerDisabled = !fiber.getRef(References.TracerEnabled) ||
-          fiber.getRef(Tracer.DisablePropagation) ||
-          fiber.getRef(TracerDisabledWhen)(request)
-        if (tracerDisabled) {
+        if (isTracerDisabled(fiber, request)) {
           return exchange(request)
         }
         const template = urlTemplate(request.url, redactedPath)
@@ -986,6 +983,10 @@ export const retry: {
  * Specifying a `while` predicate allows you to consider other errors as
  * transient, and is ignored in "response-only" mode.
  *
+ * Transient responses and errors share one retry budget: `times` and the
+ * `schedule` count every retry, whichever outcome triggered it. The final
+ * attempt's outcome is returned, either its response or its error.
+ *
  * A `Retry-After` header on a transient response, or on the response of a
  * status code error, sets the minimum delay before the next attempt. `times`
  * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
@@ -1065,26 +1066,22 @@ export const retryTransient: {
   ): HttpClient.With<E | ES, R1 | R> => {
     const isOnlySchedule = Schedule.isSchedule(options)
     const retryOn = isOnlySchedule ? "errors-and-responses" : options.retryOn ?? "errors-and-responses"
-    const schedule = withRetryAfter(
-      isOnlySchedule ? options : options.schedule ?? Schedule.forever
-    )
-    const times = isOnlySchedule ? undefined : options.times
+    const isRetryableError = retryOn === "response-only"
+      ? constFalse
+      : isOnlySchedule || options.while === undefined
+      ? isTransientError
+      : Predicate.or(isTransientError, options.while)
+    const isRetryableResponse = retryOn === "errors-only" ? constFalse : isTransientResponse
+    // One loop over both outcomes, so responses and errors share `times` and
+    // the schedule.
+    const repeatOptions = {
+      schedule: withRetryAfter(isOnlySchedule ? options : options.schedule ?? Schedule.forever),
+      while: Result.match({ onSuccess: isRetryableResponse, onFailure: isRetryableError }),
+      times: isOnlySchedule ? undefined : options.times
+    }
     return transformResponse(
       self,
-      flow(
-        retryOn === "errors-only" ? identity : Effect.repeat({
-          schedule,
-          times,
-          while: isTransientResponse
-        }),
-        retryOn === "response-only" ? identity : Effect.retry({
-          while: isOnlySchedule || options.while === undefined
-            ? isTransientError
-            : Predicate.or(isTransientError, options.while),
-          schedule,
-          times
-        })
-      )
+      (effect) => Effect.flatMap(Effect.repeat(Effect.result(effect), repeatOptions), Effect.fromResult)
     )
   }
 )
@@ -1288,6 +1285,14 @@ export declare namespace WithRateLimiter {
  * When a response reports the remaining budget, requests wait for the
  * reported reset once that budget is exhausted.
  *
+ * Each wait is traced as a child span named `HttpClient.withRateLimiter.wait`
+ * that ends before the request is attempted. Its `rate_limiter.delay_ms`
+ * attribute holds the scheduled delay and `rate_limiter.reason` holds the
+ * cause: `token` (limiter consume), `budget` (exhausted response budget),
+ * `retry-after` (HTTP `429` retry), or `adaptive`. Requests admitted
+ * immediately, and requests the client would not trace (tracing disabled,
+ * `Tracer.DisablePropagation`, or `TracerDisabledWhen`), emit no span.
+ *
  * At runtime, omitting `failsWith` leaves limiter failures as `RateLimiterError`.
  * To narrow the inferred error type, specify `"RateLimiterError"` or
  * `"HttpClientError"` explicitly. Each literal adds only its corresponding
@@ -1419,7 +1424,10 @@ export const withRateLimiter: {
     const now = clock.currentTimeMillisUnsafe()
     // requests admitted after the observed one are not reflected in its count
     if (budget.resetAt > now && budget.remaining - (budget.sent - budget.observed) < tokens) {
-      return Effect.flatMap(Effect.sleep(budget.resetAt - now), () => loop(effect, request, retries))
+      return Effect.flatMap(
+        rateLimiterWait(fiber, request, Duration.millis(budget.resetAt - now), "budget"),
+        () => loop(effect, request, retries)
+      )
     }
     // counted at admission, so requests already admitted are sent even if a
     // later response exhausts the budget
@@ -1428,7 +1436,10 @@ export const withRateLimiter: {
     const canRetry = options.times === undefined || retries < options.times
     function retry(retryAfter: Duration.Duration | undefined) {
       return retryAfter
-        ? Effect.flatMap(Effect.sleep(retryAfter), () => loop(effect, request, retries + 1))
+        ? Effect.flatMap(
+          rateLimiterWait(fiber, request, retryAfter, "retry-after"),
+          () => loop(effect, request, retries + 1)
+        )
         : loop(effect, request, retries + 1)
     }
     const inspectResponse = (
@@ -1483,7 +1494,7 @@ export const withRateLimiter: {
           R
         > => {
           const runRequest = (adaptive: RateLimiter.AdaptiveConsumeResult | undefined) => {
-            const request = Effect.matchEffect(effect, {
+            const attempt = Effect.matchEffect(effect, {
               onSuccess(response) {
                 return Effect.flatMap(inspectResponse(response, adaptive), (retryAfter) => {
                   if (response.status !== 429 || !canRetry) return Effect.succeed(response)
@@ -1501,8 +1512,8 @@ export const withRateLimiter: {
               }
             })
             return adaptive === undefined || Duration.isZero(adaptive.delay)
-              ? request
-              : Effect.delay(request, adaptive.delay)
+              ? attempt
+              : Effect.andThen(rateLimiterWait(fiber, request, adaptive.delay, "adaptive"), attempt)
           }
           if (!adaptiveLearningEnabled) {
             return runRequest(undefined)
@@ -1519,17 +1530,43 @@ export const withRateLimiter: {
             ),
             (adaptive) => {
               if (!Duration.isZero(adaptive.delay) && adaptive.phase === "cooldown") {
-                return Effect.flatMap(Effect.sleep(adaptive.delay), runAdaptive)
+                return Effect.flatMap(rateLimiterWait(fiber, request, adaptive.delay, "adaptive"), runAdaptive)
               }
               return runRequest(adaptive)
             }
           )
         }
-        return Duration.isZero(delay) ? runAdaptive() : Effect.flatMap(Effect.sleep(delay), runAdaptive)
+        return Duration.isZero(delay)
+          ? runAdaptive()
+          : Effect.flatMap(rateLimiterWait(fiber, request, delay, "token"), runAdaptive)
       }
     )
   })
 })
+
+const isTracerDisabled = (
+  fiber: Fiber.Fiber<unknown, unknown>,
+  request: HttpClientRequest.HttpClientRequest
+): boolean =>
+  !fiber.getRef(References.TracerEnabled) ||
+  fiber.getRef(Tracer.DisablePropagation) ||
+  fiber.getRef(TracerDisabledWhen)(request)
+
+const rateLimiterWait = (
+  fiber: Fiber.Fiber<unknown, unknown>,
+  request: HttpClientRequest.HttpClientRequest,
+  delay: Duration.Duration,
+  reason: "budget" | "retry-after" | "adaptive" | "token"
+): Effect.Effect<void> =>
+  Duration.isZero(delay) || isTracerDisabled(fiber, request)
+    ? Effect.sleep(delay)
+    : Effect.withSpan(Effect.sleep(delay), "HttpClient.withRateLimiter.wait", {
+      attributes: {
+        "rate_limiter.delay_ms": Duration.toMillis(delay),
+        "rate_limiter.reason": reason
+      },
+      captureStackTrace: false
+    })
 
 /**
  * Namespace containing configuration types for `withCircuitBreaker`.
@@ -2273,7 +2310,7 @@ export const followRedirects: {
               )
               // Abort the discarded response to release its connection without reading the body
               return Effect.andThen(
-                Effect.sync(() => responseControllers.get(response)?.abort()),
+                Effect.sync(() => abort(responseControllers.get(response))),
                 // A redirect hop is a new request, so it does not get the endpoint's url.template
                 Effect.updateService(
                   loop(Effect.succeed(nextRequest), redirects + 1),
@@ -2392,11 +2429,25 @@ export const layerMergedContext = <E, R>(
 // internal
 // -----------------------------------------------------------------------------
 
+// Capturing a stack trace is most of the cost of an abort, so the reason is
+// created without one. Bun ignores the limit for the reason that `abort()`
+// creates, but not for one created here.
+const abort = (controller: AbortController | undefined) => {
+  if (controller === undefined) return
+  // React Native does not provide DOMException
+  if (typeof DOMException === "undefined") return controller.abort()
+  const stackTraceLimit = getStackTraceLimit()
+  setStackTraceLimit(0)
+  const reason = new DOMException("This operation was aborted", "AbortError")
+  setStackTraceLimit(stackTraceLimit)
+  controller.abort(reason)
+}
+
 const responseRegistry = (() => {
   if ("FinalizationRegistry" in globalThis && globalThis.FinalizationRegistry) {
     const registry = new FinalizationRegistry((controller: AbortController) => {
       try {
-        controller.abort()
+        abort(controller)
       } catch {
         // Runtimes such as workerd disallow aborting I/O outside its request context.
       }
@@ -2414,7 +2465,7 @@ const responseRegistry = (() => {
   const timers = new WeakMap<HttpClientResponse.HttpClientResponse, any>()
   return {
     register(response: HttpClientResponse.HttpClientResponse, controller: AbortController) {
-      timers.set(response, setTimeout(() => controller.abort(), 5000))
+      timers.set(response, setTimeout(() => abort(controller), 5000))
     },
     unregister(response: HttpClientResponse.HttpClientResponse) {
       const timer = timers.get(response)
@@ -2472,7 +2523,7 @@ class InterruptibleResponse implements HttpClientResponse.HttpClientResponse, Pi
         effect,
         () =>
           Effect.sync(() => {
-            this.controller.abort()
+            abort(this.controller)
           })
       )
     })
@@ -2539,7 +2590,7 @@ class InterruptibleResponse implements HttpClientResponse.HttpClientResponse, Pi
       return Stream.ensuring(
         this.original.stream,
         Effect.sync(() => {
-          this.controller.abort()
+          abort(this.controller)
         })
       )
     })
@@ -2666,11 +2717,14 @@ export const retryAfterAtMost = (
   }
 }
 
+// Feeds the response or error inside each `Result` to `schedule`, and lets a
+// `Retry-After` header set the minimum delay.
 const withRetryAfter = <ES, R1>(
   schedule: Schedule.Schedule<unknown, any, ES, R1>
-): Schedule.Schedule<unknown, any, ES, R1> =>
+): Schedule.Schedule<unknown, Result.Result<unknown, unknown>, ES, R1> =>
   Schedule.fromStep(
-    Effect.map(Schedule.toStep(schedule), (step) => (now: number, input: unknown) => {
+    Effect.map(Schedule.toStep(schedule), (step) => (now: number, result: Result.Result<unknown, unknown>) => {
+      const input = Result.merge(result)
       const retryAfter = retryAfterOf(input, now)
       if (retryAfter === undefined) {
         return step(now, input)

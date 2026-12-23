@@ -3,11 +3,11 @@ import { assert, it } from "@effect/vitest"
 import { RedisContainer } from "@testcontainers/redis"
 import { Deferred, Effect, Exit, Fiber, Layer, Queue, Schema } from "effect"
 import { CircuitBreaker, PersistedQueue, Persistence, Redis } from "effect/persistence"
-import { TestClock } from "effect/testing"
 import * as CircuitBreakerRedisTest from "../../../effect/test/persistence/CircuitBreakerRedisTest.ts"
 import * as CircuitBreakerTest from "../../../effect/test/persistence/CircuitBreakerTest.ts"
 import * as PersistedCacheTest from "../../../effect/test/persistence/PersistedCacheTest.ts"
 import * as PersistedQueueTest from "../../../effect/test/persistence/PersistedQueueTest.ts"
+import * as RedisTestClock from "../../../effect/test/persistence/RedisTestClock.ts"
 
 const RedisLayer = Layer.unwrap(
   Effect.gen(function*() {
@@ -41,9 +41,11 @@ PersistedQueueTest.suite(
 
 CircuitBreakerTest.suite(
   "DenoRedis",
-  (options) => CircuitBreaker.layerStoreRedis(options).pipe(Layer.provide(RedisLayer)),
-  // the store reads Redis TIME, so time only moves on the wall clock
-  (duration) => TestClock.withLive(Effect.sleep(duration))
+  (options) =>
+    CircuitBreaker.layerStoreRedis(options).pipe(
+      Layer.provide(RedisTestClock.layer),
+      Layer.provide(RedisLayer)
+    )
 )
 
 CircuitBreakerRedisTest.suite("DenoRedis", RedisLayer)

@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { type Cause, Context, Deferred, Effect, Fiber, Layer, Queue, Schema, Sink, Stream } from "effect"
 import {
   LanguageModel,
+  McpApps,
   McpClient,
   McpClientError,
   McpProtocol,
@@ -72,7 +73,7 @@ const protocols = [McpProtocol.v2025_11_25, McpProtocol.v2026_07_28] as const
 const connect = Effect.fnUntraced(function*(
   protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>,
   server: Layer.Layer<any, any, HttpRouter.HttpRouter> = serverLayer,
-  extensions?: { readonly skills?: boolean | undefined },
+  extensions?: { readonly skills?: boolean | undefined; readonly ui?: boolean | undefined },
   capabilities?: McpClient.InputCapabilities
 ) {
   const { handler } = yield* makeHttpHarness(server)
@@ -433,6 +434,17 @@ describe("McpClient", () => {
         assert(call !== undefined && "method" in call)
         assert.strictEqual(call.params?.name, "slow")
       }))
+
+    it.effect("should leave out tools whose visibility omits the model", () =>
+      Effect.gen(function*() {
+        const { client } = yield* scriptedHttp((message) => scriptedReply(McpProtocol.v2026_07_28, message))
+        const tool = (name: string, visibility?: ReadonlyArray<string>) =>
+          McpSchema.Tool.make({ name, inputSchema: { type: "object" }, _meta: { ui: { visibility } } })
+        const toolkit = yield* McpClient.toolkit(client, {
+          tools: [slowTool, tool("default"), tool("both", ["model", "app"]), tool("app_only", ["app"])]
+        })
+        assert.deepStrictEqual(Object.keys(toolkit.tools), ["slow", "default", "both"])
+      }))
   })
 
   // Both supported revisions allow error responses without an ID, e.g. HTTP 400 version rejections.
@@ -772,6 +784,32 @@ describe("McpClient", () => {
         assert.isTrue(yield* Deferred.isDone(exit))
       }))
 
+    it.effect("should assemble fragmented stdio responses and enforce maxMessageBytes", () =>
+      Effect.gen(function*() {
+        const server = yield* connectStdio(McpProtocol.v2025_11_25, { maxMessageBytes: 1024 })
+        const listings = yield* server.client.listTools().pipe(
+          Effect.replicateEffect(2, { concurrency: 2 }),
+          Effect.forkChild
+        )
+        const first = yield* server.receive
+        const second = yield* server.receive
+        assert(isRequest(first) && isRequest(second))
+
+        const response = (id: McpSchema.RequestId) => JSON.stringify({ jsonrpc: "2.0", id, result: { tools: [] } })
+        const a = response(first.id)
+        const b = response(second.id)
+        yield* server.write(a.slice(0, -1))
+        yield* server.write(a.slice(-1) + "\n\n" + b.slice(0, 1))
+        yield* server.write(b.slice(1) + "\n")
+        assert.deepStrictEqual(yield* Fiber.join(listings), [[], []])
+
+        const overflow = yield* server.client.listTools().pipe(Effect.flip, Effect.forkChild)
+        yield* server.receive
+        yield* server.write("{" + " ".repeat(600))
+        yield* server.write(" ".repeat(600))
+        assert.strictEqual((yield* Fiber.join(overflow)).reason._tag, "LimitError")
+      }))
+
     // Handshake and discovery are bounded by default; server work is bounded only on request.
     it.effect("should apply the default deadline to discovery", () =>
       Effect.gen(function*() {
@@ -900,7 +938,7 @@ const scriptedHttp = Effect.fnUntraced(function*(
     readonly protocol?: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion> | undefined
     readonly filterStatusOk?: boolean | undefined
     readonly discoveryLimits?: Parameters<typeof McpClient.make>[0]["discoveryLimits"]
-    readonly extensions?: { readonly skills?: boolean | undefined } | undefined
+    readonly extensions?: { readonly skills?: boolean | undefined; readonly ui?: boolean | undefined } | undefined
   } = {}
 ) {
   const sent: Array<{
@@ -934,7 +972,10 @@ const scriptedHttp = Effect.fnUntraced(function*(
 })
 
 // Connects through `layerStdio` to a controlled process that speaks newline-delimited JSON-RPC.
-const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>) {
+const connectStdio = Effect.fnUntraced(function*(
+  protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>,
+  options?: { readonly maxMessageBytes?: number }
+) {
   const output = yield* Queue.unbounded<Uint8Array, Cause.Done>()
   const writes = yield* Queue.unbounded<Uint8Array>()
   const exit = yield* Deferred.make<Spawner.ExitCode>()
@@ -959,10 +1000,11 @@ const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolA
   const receive = Queue.take(writes).pipe(
     Effect.map((bytes) => JSON.parse(new TextDecoder().decode(bytes)) as McpSchema.JsonRpcMessage)
   )
-  const send = (message: unknown) => Queue.offer(output, new TextEncoder().encode(JSON.stringify(message) + "\n"))
+  const write = (chunk: string) => Queue.offer(output, new TextEncoder().encode(chunk))
+  const send = (message: unknown) => write(JSON.stringify(message) + "\n")
 
   const building = yield* Layer.build(
-    McpClient.layerStdio({ ...clientInfo, command: ChildProcess.make("test-mcp-server"), protocol }).pipe(
+    McpClient.layerStdio({ ...clientInfo, ...options, command: ChildProcess.make("test-mcp-server"), protocol }).pipe(
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, spawner))
     )
   ).pipe(Effect.forkChild)
@@ -975,7 +1017,7 @@ const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolA
   const client = Context.get(yield* Fiber.join(building), McpClient.McpClient)
   if (legacy) assert.deepStrictEqual(yield* receive, { jsonrpc: "2.0", method: "notifications/initialized" })
 
-  return { client, receive, send, exit }
+  return { client, receive, send, write, exit }
 })
 
 // Connects `McpClient.stdio` to an in-memory `McpServer.layerStdio`.
@@ -1347,4 +1389,38 @@ describe("McpClient skills", () => {
       assert.strictEqual(unlisted.reason._tag, "ValidationError")
       assert.isFalse(sent.some(({ message }) => methodOf(message) === "resources/read"))
     }))
+})
+
+describe("McpClient apps", () => {
+  for (const protocol of protocols) {
+    it.effect(`should receive views and linked tools once it declares the extension on ${protocol.protocolVersion}`, () =>
+      Effect.gen(function*() {
+        const uri = "ui://dashboard/view.html"
+        const mimeType = "text/html;profile=mcp-app"
+        const meta = { csp: { connectDomains: ["https://api.example.com"] }, prefersBorder: true }
+        const toolkit = Toolkit.make(
+          Tool.make("show", { success: Schema.String })
+            .annotate(Tool.Meta, { owner: "a", ui: { resourceUri: "ui://replaced", visibility: ["model"] } })
+            .annotate(McpApps.ToolUi, { resourceUri: uri })
+            .annotate(McpSchema.EnabledWhen, ({ capabilities }) => McpApps.isSupported(capabilities))
+        )
+        const server = Layer.mergeAll(
+          McpApps.resource({ uri, name: "Dashboard", meta, content: Effect.succeed("<!doctype html>") }),
+          McpServer.toolkit(toolkit).pipe(Layer.provide(toolkit.toLayer({ show: () => Effect.succeed("shown") })))
+        ).pipe(Layer.provideMerge(makeServerLayer({ name: "apps-server", protocols: [protocol] })))
+
+        const client = yield* connect(protocol, server, { ui: true })
+        const [tool] = yield* client.listTools()
+        assert.deepStrictEqual(tool._meta, { owner: "a", ui: { resourceUri: uri, visibility: ["model"] } })
+        const [listed] = yield* client.listResources()
+        assert.strictEqual(listed.mimeType, mimeType)
+        assert.deepStrictEqual(listed._meta, { ui: meta })
+        assert.deepStrictEqual((yield* client.readResource({ uri })).contents, [
+          { uri, mimeType, text: "<!doctype html>", _meta: { ui: meta } }
+        ])
+
+        const textOnly = yield* connect(protocol, server)
+        assert.deepStrictEqual(yield* textOnly.listTools(), [])
+      }))
+  }
 })

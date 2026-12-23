@@ -13,6 +13,7 @@
  * @since 4.0.0
  */
 import * as Context from "../Context.ts"
+import { filterDisablePropagation } from "../internal/effect.ts"
 import * as Option from "../Option.ts"
 import * as Str from "../String.ts"
 import * as Tracer from "../Tracer.ts"
@@ -42,20 +43,23 @@ export interface FromHeaders {
  * The generated headers include both compact B3 (`b3`) and W3C `traceparent`
  * formats.
  *
+ * A span created with `Tracer.DisablePropagation` is encoded as its nearest
+ * propagating ancestor. When it has none, the headers are empty.
+ *
  * @stability unstable
  * @category encoding
  * @since 4.0.0
  */
-export const toHeaders = (span: Tracer.Span): Headers.Headers =>
-  Headers.fromRecordUnsafe({
-    b3: `${span.traceId}-${span.spanId}-${span.sampled ? "1" : "0"}${
-      Option.match(span.parent, {
-        onNone: () => "",
-        onSome: (parent) => `-${parent.spanId}`
-      })
-    }`,
-    traceparent: `00-${span.traceId.padStart(32, "0")}-${span.spanId}-${span.sampled ? "01" : "00"}`
+export const toHeaders = (span: Tracer.Span): Headers.Headers => {
+  const propagated = filterDisablePropagation(span)
+  if (Option.isNone(propagated)) return Headers.empty
+  const { sampled, spanId, traceId } = propagated.value
+  const parent = propagated.value._tag === "Span" ? Option.getOrUndefined(propagated.value.parent) : undefined
+  return Headers.fromRecordUnsafe({
+    b3: `${traceId}-${spanId}-${sampled ? "1" : "0"}${parent === undefined ? "" : `-${parent.spanId}`}`,
+    traceparent: `00-${traceId.padStart(32, "0")}-${spanId}-${sampled ? "01" : "00"}`
   })
+}
 
 /**
  * Decodes an external span safely from HTTP trace propagation headers.

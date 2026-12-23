@@ -6,6 +6,18 @@
 // @barrel: Auto-generated exports. Do not edit manually.
 
 /**
+ * @stability unstable
+ * @since 4.2.2
+ */
+export * as Assert from "./Assert.ts"
+
+/**
+ * @stability unstable
+ * @since 4.2.2
+ */
+export * as Spy from "./Spy.ts"
+
+/**
  * @stability stable
  * @since 2.0.0
  */

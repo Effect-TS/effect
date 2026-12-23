@@ -4,7 +4,7 @@
  *
  * A node is anything with some of `tag`, `attrs`, `text` and `children`:
  * an element has a `tag`, a text node has `text`. Locators match elements.
- * `text` matches the innermost elements whose text contains the string,
+ * `text` finds the innermost elements matching a string or regular expression,
  * `attr` and `className` match by attribute, `testId` by a web
  * `data-testid` or a React Native `testID`, and `inside` narrows a locator
  * to the subtree of another. `and` and `not` combine locators, so
@@ -124,20 +124,6 @@ const preorder = (root: Node, visit: (node: Node) => boolean): void => {
   }
 }
 
-/**
- * The elements directly under `node`. A node with children but no tag, such
- * as the content a story shows under a child's slots, is seen through.
- */
-const childElements = (node: Node): ReadonlyArray<Node> => {
-  const out: Array<Node> = []
-  preorder(node, (child) => {
-    if (child === node || child.tag === undefined) return true
-    out.push(child)
-    return false
-  })
-  return out
-}
-
 const LocatorProto = {
   pipe() {
     return pipeArguments(this, arguments)
@@ -166,24 +152,43 @@ const where = (description: string, keep: (node: Node) => boolean): Locator =>
   make(description, (root) => elements(root).filter(keep))
 
 /**
- * The innermost elements whose text contains `text`, or equals it with
- * `{ exact: true }`.
+ * Finds the innermost elements whose text matches a string or regular expression.
+ *
+ * **Details**
+ *
+ * A string matches the entire trimmed element text by default. Pass
+ * `{ exact: false }` to match a substring. Regular expressions ignore `exact`
+ * and test the untrimmed text.
  *
  * @stability experimental
  * @category locators
  * @since 4.2.0
  */
 export const text = (
-  text: string,
+  text: string | RegExp,
   options?: { readonly exact?: boolean | undefined }
 ): Locator => {
-  const matches = (node: Node) =>
-    options?.exact === true
-      ? textOf(node).trim() === text
-      : textOf(node).includes(text)
+  const test = typeof text !== "string"
+    ? matcher(text)
+    : options?.exact === false
+    ? (value: string) => value.includes(text)
+    : (value: string) => value.trim() === text
+  const matches = (node: Node) => test(textOf(node))
+  const hasMatchingDescendant = (node: Node): boolean => {
+    let found = false
+    preorder(node, (child) => {
+      if (child === node || child.tag === undefined) return true
+      if (matches(child)) {
+        found = true
+        return false
+      }
+      return true
+    })
+    return found
+  }
   return where(
-    `text ${JSON.stringify(text)}`,
-    (node) => matches(node) && !childElements(node).some(matches)
+    `text ${typeof text === "string" ? JSON.stringify(text) : text}`,
+    (node) => matches(node) && !hasMatchingDescendant(node)
   )
 }
 

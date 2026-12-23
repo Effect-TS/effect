@@ -20,6 +20,7 @@ import type { HttpBody } from "../http/HttpBody.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientError from "../http/HttpClientError.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
+import type { HttpClientResponse } from "../http/HttpClientResponse.ts"
 import * as Count from "../internal/count.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
@@ -27,8 +28,23 @@ import * as MutableList from "../MutableList.ts"
 import * as Result from "../Result.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Scope from "../Scope.ts"
+import * as Stream from "../Stream.ts"
 import type { Concurrency } from "../Types.ts"
 import * as Version from "../Version.ts"
+
+const maxResponseSize = 64 * 1024
+
+// Reading the body releases the connection. Failing at the size limit ends the
+// stream early, which cancels the rest of the response.
+const readBody = (response: HttpClientResponse) =>
+  Effect.suspend(() => {
+    let size = 0
+    return Stream.mkUint8Array(Stream.map(response.stream, (chunk) => {
+      size += chunk.length
+      if (size > maxResponseSize) throw new Error("Oversized OTLP response")
+      return chunk
+    }))
+  })
 
 // A missing or invalid Retry-After falls back to a fixed delay.
 const retryAfterDelay = (value: string | undefined): Effect.Effect<Duration.Duration> => {
@@ -183,6 +199,11 @@ export const layerFlusher: Layer.Layer<Flusher> = Layer.sync(Flusher, () => {
  * compression failures follow the same temporary-disable behavior as transport
  * failures and do not fail flushing or shutdown.
  *
+ * When `partialSuccess` is set, a successful response that reports rejected
+ * items or carries a collector message is logged as a warning. The batch still
+ * counts as delivered and is not retried. Responses that are malformed or larger
+ * than 64 KiB are ignored.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -217,6 +238,13 @@ export const make: (
     readonly onDrop?: ((count: number) => void) | undefined
     readonly exportEmpty?: boolean | undefined
     readonly body: (data: Array<any>) => readonly [body: HttpBody, onSuccess: Effect.Effect<void>]
+    /**
+     * Decodes the body of a successful response, usually with
+     * `OtlpSerialization.partialSuccess`. A thrown error is ignored.
+     */
+    readonly partialSuccess?:
+      | ((body: Uint8Array) => { readonly rejected: number; readonly message: string })
+      | undefined
     readonly shutdownTimeout: Duration.Input
   }
 ) => Effect.Effect<
@@ -239,9 +267,8 @@ export const make: (
     : Count.normalizeNonEmpty(options.concurrency)
 
   const client = Context.get(services, HttpClient.HttpClient).pipe(
-    HttpClient.tap((response) => Effect.ignore(response.arrayBuffer)),
-    HttpClient.tapError((error) => error.response ? Effect.ignore(error.response.arrayBuffer) : Effect.void),
     HttpClient.filterStatusOk,
+    HttpClient.tapError((error) => error.response ? Effect.ignoreCause(readBody(error.response)) : Effect.void),
     HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)),
     HttpClient.retryTransient({ schedule: policy, times: 3 })
   )
@@ -308,6 +335,18 @@ export const make: (
   const armed = yield* Latch.make(exportsEmpty)
   const wake = yield* Latch.make()
 
+  // The batch was already delivered, so nothing here may fail the export.
+  const warnPartialSuccess = (response: HttpClientResponse): Effect.Effect<void> =>
+    readBody(response).pipe(
+      Effect.flatMap((body) => {
+        const ack = options.partialSuccess?.(body)
+        return ack && (ack.rejected > 0 || ack.message)
+          ? Effect.logWarning("OTLP partial success", ack)
+          : Effect.void
+      }),
+      Effect.ignoreCause
+    )
+
   const exportBatch = (items: Array<any>): Effect.Effect<void> =>
     Effect.suspend(() => {
       const [body, onSuccess] = options.body(items)
@@ -317,7 +356,8 @@ export const make: (
         ? HttpClientRequest.compressBody(batchRequest, "gzip").pipe(Effect.flatMap(client.execute))
         : client.execute(batchRequest)
       return response.pipe(
-        Effect.andThen(onSuccess),
+        Effect.tap(onSuccess),
+        Effect.flatMap(warnPartialSuccess),
         Effect.withTracerEnabled(false)
       )
     }).pipe(

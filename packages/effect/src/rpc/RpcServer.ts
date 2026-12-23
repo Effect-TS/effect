@@ -14,10 +14,8 @@
 import type { NonEmptyReadonlyArray } from "../Array.ts"
 import * as Bytes from "../Bytes.ts"
 import * as Cause from "../Cause.ts"
-import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Deferred from "../Deferred.ts"
-import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
@@ -33,6 +31,7 @@ import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import * as Queue from "../Queue.ts"
+import { LogToStderr } from "../References.ts"
 import * as Runtime from "../Runtime.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
@@ -695,6 +694,17 @@ export interface InvalidRequest {
  * `onRequest` ends at that point. The reply is sent once the `Deferred`
  * completes, outside the wrapped effect.
  *
+ * `onInvalidRequest` cannot change the reply, so clients always receive a
+ * defect for an invalid request. To send a typed refusal instead, such as
+ * telling an outdated client to upgrade, make the request decodable and fail
+ * with a declared error. For a removed RPC, keep a server-only RPC under its
+ * tag whose handler fails with that error. For an outdated payload, evolve the
+ * payload schema so it still decodes the old shape, for example with a union
+ * of the old and new shapes. Middleware runs for these requests, so callers
+ * are authenticated before anything is disclosed. Older clients can decode
+ * the error only if it was in their exit schema. Declaring it on group
+ * middleware from the start adds it to every RPC's exit schema.
+ *
  * @stability unstable
  * @category running
  * @since 4.0.0
@@ -1164,13 +1174,6 @@ export const layerHttp = <Rpcs extends Rpc.Any>(options: {
   readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
   readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
   readonly streamBufferSize?: number | "unbounded" | undefined
-  /**
-   * Closes a WebSocket connection with code 1001 when no frame, pings
-   * included, arrives for this long. Set it above the client's
-   * `pingInterval`. JSON-RPC clients do not ping, so it can cut a slow
-   * request. Ignored by the `"http"` protocol. Disabled by default.
-   */
-  readonly idleTimeout?: Duration.Input | undefined
 }): Layer.Layer<
   never,
   never,
@@ -1187,6 +1190,83 @@ export const layerHttp = <Rpcs extends Rpc.Any>(options: {
         : layerProtocolWebsocket(options)
     )
   )
+
+/**
+ * Creates the handlers layer for a group served through an `HttpRouter`,
+ * letting handlers read the services the router provides to a route.
+ *
+ * **When to use**
+ *
+ * Use with `layerHttp` when a handler needs more of the HTTP request than
+ * the headers passed to every handler, such as its URL, remote address, path
+ * parameters or search parameters.
+ *
+ * **Details**
+ *
+ * Accepts the same handlers as `RpcGroup.toLayer` and builds the same layer.
+ * The services in `HttpRouter.Provided` read inside a handler, such as
+ * `HttpServerRequest`, `HttpRouter.RouteContext` and
+ * `HttpServerRequest.ParsedSearchParams`, become request-level requirements,
+ * which `HttpRouter.serve` and `HttpRouter.toWebHandler` satisfy. Other
+ * services used by the handlers, and every service used while building them,
+ * remain requirements of the layer.
+ *
+ * With the `"http"` protocol the request is the one that carried the RPC.
+ * With WebSockets it is the request that opened the connection.
+ *
+ * **Gotchas**
+ *
+ * The handlers only receive these services from an RPC server that registers
+ * its route on the `HttpRouter`. A client that calls them in process, such as
+ * `RpcTest.makeClient`, type checks inside a router app but the handlers
+ * fail with a missing service.
+ *
+ * **Example** (Reading the current request in a handler)
+ *
+ * ```ts
+ * import { Effect, Layer, Schema } from "effect"
+ * import { HttpRouter, HttpServerRequest } from "effect/http"
+ * import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc"
+ *
+ * class Rpcs extends RpcGroup.make(
+ *   Rpc.make("RequestUrl", { success: Schema.String })
+ * ) {}
+ *
+ * const Handlers = RpcServer.layerHandlersHttp(Rpcs, {
+ *   RequestUrl: () =>
+ *     Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.url)
+ * })
+ *
+ * const App = RpcServer.layerHttp({ group: Rpcs, path: "/rpc", protocol: "http" }).pipe(
+ *   Layer.provide(Handlers),
+ *   Layer.provide(RpcSerialization.layerJson)
+ * )
+ *
+ * export const { handler } = HttpRouter.toWebHandler(App)
+ * ```
+ *
+ * @see {@link layerHttp} for the server these handlers are provided to
+ * @stability unstable
+ * @category layers
+ * @since 4.3.0
+ */
+export const layerHandlersHttp = <
+  Rpcs extends Rpc.Any,
+  Handlers extends RpcGroup.HandlersFrom<Rpcs>,
+  EX = never,
+  RX = never
+>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  build: Handlers | Effect.Effect<Handlers, EX, RX>
+): Layer.Layer<
+  Rpc.ToHandler<Rpcs>,
+  EX,
+  Exclude<RX, Scope.Scope> | HttpHandlerServices<RpcGroup.HandlersServices<Rpcs, Handlers>>
+> => group.toLayer(build) as any
+
+type HttpHandlerServices<R> =
+  | Exclude<R, HttpRouter.Provided>
+  | HttpRouter.Request.From<"Requires", Extract<R, HttpRouter.Provided>>
 
 /**
  * Defines the service interface for an RPC server transport, responsible for receiving
@@ -1245,20 +1325,9 @@ export class Protocol extends Context.Service<
  * @category protocols
  * @since 4.0.0
  */
-export const makeProtocolSocketServer: (options?: {
-  /**
-   * Closes a connection with code 1001 when no frame, pings included, arrives
-   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
-   * do not ping, so it can cut a slow request. Disabled by default.
-   */
-  readonly idleTimeout?: Duration.Input | undefined
-}) => Effect.Effect<
-  Protocol["Service"],
-  never,
-  RpcSerialization.RpcSerialization | SocketServer.SocketServer | Scope.Scope
-> = Effect.fnUntraced(function*(options) {
+export const makeProtocolSocketServer = Effect.gen(function*() {
   const server = yield* SocketServer.SocketServer
-  const { onSocket, protocol } = yield* makeSocketProtocol(options)
+  const { onSocket, protocol } = yield* makeSocketProtocol
   yield* Effect.forkScoped(
     server.run((socket) => Effect.scoped(onSocket(socket)))
   )
@@ -1272,18 +1341,11 @@ export const makeProtocolSocketServer: (options?: {
  * @category layers
  * @since 4.0.0
  */
-export const layerProtocolSocketServer = (options?: {
-  /**
-   * Closes a connection with code 1001 when no frame, pings included, arrives
-   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
-   * do not ping, so it can cut a slow request. Disabled by default.
-   */
-  readonly idleTimeout?: Duration.Input | undefined
-}): Layer.Layer<
+export const layerProtocolSocketServer: Layer.Layer<
   Protocol,
   never,
   RpcSerialization.RpcSerialization | SocketServer.SocketServer
-> => Layer.effect(Protocol)(makeProtocolSocketServer(options))
+> = Layer.effect(Protocol)(makeProtocolSocketServer)
 
 /**
  * Creates a websocket server `Protocol` together with an HTTP effect that
@@ -1293,14 +1355,7 @@ export const layerProtocolSocketServer = (options?: {
  * @category protocols
  * @since 4.0.0
  */
-export const makeProtocolWithHttpEffectWebsocket: (options?: {
-  /**
-   * Closes a connection with code 1001 when no frame, pings included, arrives
-   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
-   * do not ping, so it can cut a slow request. Disabled by default.
-   */
-  readonly idleTimeout?: Duration.Input | undefined
-}) => Effect.Effect<
+export const makeProtocolWithHttpEffectWebsocket: Effect.Effect<
   {
     readonly protocol: Protocol["Service"]
     readonly httpEffect: Effect.Effect<
@@ -1311,8 +1366,8 @@ export const makeProtocolWithHttpEffectWebsocket: (options?: {
   },
   never,
   RpcSerialization.RpcSerialization
-> = Effect.fnUntraced(function*(options) {
-  const { onSocket, protocol } = yield* makeSocketProtocol(options)
+> = Effect.gen(function*() {
+  const { onSocket, protocol } = yield* makeSocketProtocol
 
   const httpEffect: Effect.Effect<
     HttpServerResponse.HttpServerResponse,
@@ -1338,18 +1393,12 @@ export const makeProtocolWithHttpEffectWebsocket: (options?: {
  */
 export const makeProtocolWebsocket: (options: {
   readonly path: HttpRouter.PathInput
-  /**
-   * Closes a connection with code 1001 when no frame, pings included, arrives
-   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
-   * do not ping, so it can cut a slow request. Disabled by default.
-   */
-  readonly idleTimeout?: Duration.Input | undefined
 }) => Effect.Effect<
   Protocol["Service"],
   never,
   RpcSerialization.RpcSerialization | HttpRouter.HttpRouter
 > = Effect.fnUntraced(function*(options) {
-  const { httpEffect, protocol } = yield* makeProtocolWithHttpEffectWebsocket(options)
+  const { httpEffect, protocol } = yield* makeProtocolWithHttpEffectWebsocket
   const router = yield* HttpRouter.HttpRouter
   yield* router.add("GET", options.path, httpEffect)
   return protocol
@@ -1364,12 +1413,6 @@ export const makeProtocolWebsocket: (options: {
  */
 export const layerProtocolWebsocket = (options: {
   readonly path: HttpRouter.PathInput
-  /**
-   * Closes a connection with code 1001 when no frame, pings included, arrives
-   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
-   * do not ping, so it can cut a slow request. Disabled by default.
-   */
-  readonly idleTimeout?: Duration.Input | undefined
 }): Layer.Layer<
   Protocol,
   never,
@@ -1620,6 +1663,7 @@ export const toHttpEffect: <Rpcs extends Rpc.Any>(
     readonly disableTracing?: boolean | undefined
     readonly spanPrefix?: string | undefined
     readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
@@ -1639,6 +1683,7 @@ export const toHttpEffect: <Rpcs extends Rpc.Any>(
     readonly disableTracing?: boolean | undefined
     readonly spanPrefix?: string | undefined
     readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
@@ -1668,15 +1713,10 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
     readonly disableTracing?: boolean | undefined
     readonly spanPrefix?: string | undefined
     readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
-    /**
-     * Closes a connection with code 1001 when no frame, pings included, arrives
-     * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
-     * do not ping, so it can cut a slow request. Disabled by default.
-     */
-    readonly idleTimeout?: Duration.Input | undefined
   } | undefined
 ) => Effect.Effect<
   Effect.Effect<HttpServerResponse.HttpServerResponse, never, Scope.Scope | HttpServerRequest.HttpServerRequest>,
@@ -1692,13 +1732,13 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
     readonly disableTracing?: boolean | undefined
     readonly spanPrefix?: string | undefined
     readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
-    readonly idleTimeout?: Duration.Input | undefined
   }
 ) {
-  const { httpEffect, protocol } = yield* makeProtocolWithHttpEffectWebsocket(options)
+  const { httpEffect, protocol } = yield* makeProtocolWithHttpEffectWebsocket
   yield* make(group, options).pipe(
     Effect.provideService(Protocol, protocol),
     Effect.forkScoped
@@ -1714,7 +1754,9 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * **Details**
  *
  * The protocol serves a single client with id `0`. When stdout ends, the
- * fiber that created the protocol is interrupted.
+ * fiber that created the protocol is interrupted with exit code `0`. When
+ * writing to stdout fails, the failure is logged to stderr and the fiber is
+ * interrupted with exit code `1`.
  *
  * `onStdinEnd` controls what happens when stdin ends. With `"drain"`, the
  * default, in-flight requests run to completion and their responses are
@@ -1729,6 +1771,10 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * With `"drain"`, a request that never completes, such as a long-running
  * tool call, keeps stdout open and the process alive after stdin ends.
  *
+ * Only the fiber that creates the protocol is interrupted. If that fiber has
+ * already finished, as when the protocol is built inside `Layer.mergeAll`, the
+ * application keeps running after stdout ends.
+ *
  * @stability unstable
  * @category protocols
  * @since 4.0.0
@@ -1736,13 +1782,59 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
 export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
 }) {
+  const { protocol, stdout } = yield* makeProtocolWithStdout(options)
+  yield* forkStdioSession(stdout)
+  return protocol
+})
+
+/**
+ * Forks a stdio session in the current scope and interrupts the calling fiber
+ * when it ends, with exit code `0` on success and `1` on failure.
+ *
+ * @internal
+ */
+export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>) =>
+  Effect.withFiber((fiber) =>
+    session.pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
+        const interrupt = Fiber.interruptAs(
+          fiber,
+          undefined,
+          Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
+        )
+        return Effect.forkDetach(
+          Exit.isSuccess(exit)
+            ? interrupt
+            // The interruption hides the failure, and stdout may be what failed.
+            : Effect.logError(exit.cause).pipe(
+              Effect.provideService(LogToStderr, true),
+              Effect.ensuring(interrupt)
+            ),
+          { startImmediately: true }
+        )
+      }),
+      Effect.forkScoped
+    )
+  )
+
+/**
+ * Creates the stdio `Protocol` together with the effect that writes its
+ * responses. `stdout` must be run once. It succeeds when the session ends and
+ * fails when a write fails, which is not retried because the failed chunk has
+ * already left the queue.
+ *
+ * @internal
+ */
+export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
+  readonly onStdinEnd?: "drain" | "interrupt" | undefined
+}) {
   const stdio = yield* Stdio
-  const fiber = Fiber.getCurrent()!
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
+  const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
 
-  return yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
-    const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
+  const protocol = yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
     const errors: Array<unknown> = []
     const parser = serialization.makeUnsafe({ onDecodeError: (error) => errors.push(error) })
     const write = (response: FromServerEncoded) => {
@@ -1782,21 +1874,6 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
       Effect.forkScoped
     )
 
-    yield* Stream.fromQueue(queue).pipe(
-      Stream.run(stdio.stdout()),
-      Effect.retry(Schedule.spaced(500)),
-      Effect.onExit((exit) => {
-        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
-        return Effect.forkDetach(
-          Exit.isSuccess(exit)
-            ? Fiber.interruptAs(fiber, undefined, Context.make(Runtime.InterruptExitCode, 0))
-            : Fiber.interrupt(fiber),
-          { startImmediately: true }
-        )
-      }),
-      Effect.forkScoped
-    )
-
     return {
       disconnects: yield* Queue.make<number>(),
       send: (_clientId, response) => write(response),
@@ -1812,6 +1889,15 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
       codecFor: serialization.codecFor
     }
   }))
+
+  return {
+    protocol,
+    stdout: Stream.fromQueue(queue).pipe(
+      Stream.run(stdio.stdout()),
+      // Release blocked writers, which would otherwise hold up server shutdown.
+      Effect.ensuring(Queue.shutdown(queue))
+    )
+  }
 })
 
 /**
@@ -1822,7 +1908,7 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
  *
  * `onStdinEnd` selects whether in-flight requests are drained (the default)
  * or interrupted when stdin ends. See {@link makeProtocolStdio} for the
- * shutdown sequence of each mode.
+ * shutdown sequence of each mode and when the application exits.
  *
  * @stability unstable
  * @category layers
@@ -1916,14 +2002,18 @@ export const layerProtocolWorkerRunner: Layer.Layer<
 
 // internal
 
-const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
-  readonly idleTimeout?: Duration.Input | undefined
-}) {
+const makeSocketProtocol: Effect.Effect<
+  {
+    readonly protocol: Protocol["Service"]
+    readonly onSocket: (
+      socket: Socket.Socket,
+      headers?: ReadonlyArray<[string, string]>
+    ) => Effect.Effect<void, never, Scope.Scope>
+  },
+  never,
+  RpcSerialization.RpcSerialization
+> = Effect.gen(function*() {
   const serialization = yield* RpcSerialization.RpcSerialization
-  const idleTimeout = options?.idleTimeout === undefined ? undefined : Duration.fromInputUnsafe(options.idleTimeout)
-  const idleNanos = idleTimeout !== undefined && Duration.isFinite(idleTimeout) && Duration.isPositive(idleTimeout)
-    ? Duration.toNanosUnsafe(idleTimeout)
-    : undefined
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
   const disconnects = yield* Queue.make<number>()
 
@@ -1946,28 +2036,13 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
     })
 
     const writer = yield* socket.writer
-    const clock = idleNanos === undefined ? undefined : yield* Clock.Clock
-    // Undefined while the reader is busy. A reader write waits on the peer, so it counts as idle.
-    let reader: Fiber.Fiber<unknown, unknown> | undefined
-    let idleSince = clock?.monotonicTimeNanosUnsafe()
-    const busy = Effect.sync(() => {
-      idleSince = undefined
-    })
-    const writeSocket = (chunk: Uint8Array | string | Socket.CloseEvent) =>
-      reader === undefined
-        ? writer.write(chunk)
-        : Effect.withFiber((fiber) => {
-          if (fiber !== reader) return writer.write(chunk)
-          idleSince = clock!.monotonicTimeNanosUnsafe()
-          return Effect.ensuring(writer.write(chunk), busy)
-        })
     const write = (response: FromServerEncoded) => {
       try {
         const encoded = parser.encode(response)
         if (encoded === undefined) {
           return Effect.void
         }
-        return Effect.orDie(writeSocket(encoded))
+        return Effect.orDie(writer.write(encoded))
       } catch (cause) {
         // Only the request the response belongs to fails.
         return Effect.die(cause)
@@ -2003,7 +2078,7 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
             // The rest of the stream cannot be framed after a rejected frame.
             Predicate.isTagged(cause, "MaxBufferSizeExceeded")
               ? Effect.andThen(
-                Effect.ignore(writeSocket(new Socket.CloseEvent(1009, String(cause)))),
+                Effect.ignore(writer.write(new Socket.CloseEvent(1009, String(cause)))),
                 Effect.fail(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1009 }) }))
               )
               : Effect.void
@@ -2012,31 +2087,18 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
       }
     }
 
-    const read = Effect.gen(function*() {
-      if (clock !== undefined) reader = yield* Effect.fiber
+    yield* Effect.gen(function*() {
       const { pull } = yield* socket.reader
       while (true) {
         const frames = yield* pull
-        idleSince = undefined
         for (let i = 0; i < frames.length; i++) {
           yield* processData(frames[i])
         }
-        if (clock !== undefined) idleSince = clock.monotonicTimeNanosUnsafe()
       }
     }).pipe(
       Effect.catchReason("SocketError", "SocketCloseError", (_) => Effect.void),
       Effect.orDie,
       Effect.annotateLogs({ module: "RpcServer", method: "makeSocketProtocol" })
-    )
-    if (idleNanos === undefined || clock === undefined) return yield* read
-
-    const idle: Effect.Effect<void> = Effect.suspend(() => {
-      const remaining = idleSince === undefined ? idleNanos : idleSince + idleNanos - clock.monotonicTimeNanosUnsafe()
-      return remaining > 0 ? Effect.flatMap(clock.sleep(Duration.nanos(remaining)), () => idle) : Effect.void
-    })
-    yield* Effect.raceFirst(
-      read,
-      Effect.andThen(idle, Effect.ignore(writer.write(new Socket.CloseEvent(1001, "Idle timeout"))))
     )
   })
 

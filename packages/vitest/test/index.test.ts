@@ -1,4 +1,17 @@
-import { afterAll, assert, beforeAll, beforeEach, describe, describeWrapped, expect, it, layer } from "@effect/vitest"
+import {
+  afterAll,
+  assert,
+  beforeAll,
+  beforeEach,
+  describe,
+  describeWrapped,
+  expect,
+  it,
+  layer,
+  makeMethods,
+  test,
+  type TestError
+} from "@effect/vitest"
 import * as testAssert from "@effect/vitest/utils"
 import { Clock, Context, Duration, Effect, Fiber, Layer, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
@@ -12,6 +25,117 @@ it.live(
   "live",
   () => Effect.acquireRelease(Effect.sync(() => expect(1).toEqual(1)), () => Effect.void)
 )
+
+describe("Effect test failures", { concurrent: false }, () => {
+  const errors: Array<TestError> = []
+
+  it.live.fails("fails with an object and dies with a string and AggregateErrors during cleanup", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        errors.push(...task.result?.errors ?? [])
+      })
+      yield* Effect.addFinalizer(() => Effect.die(new AggregateError([new Error("first"), "second"])))
+      yield* Effect.addFinalizer(() => Effect.die(new AggregateError([], "empty")))
+      yield* Effect.addFinalizer(() => Effect.die("finalizer-defect"))
+      return yield* Effect.fail({ _tag: "Boom" })
+    }))
+
+  it("reports each failure to Vitest with a name, message and stack", () => {
+    assert.lengthOf(errors, 5)
+    assert.include(errors[0].message, "Boom")
+    assert.include(errors[1].message, "finalizer-defect")
+    assert.strictEqual(errors[2].message, "empty")
+    assert.strictEqual(errors[3].message, "first")
+    assert.strictEqual(errors[4].message, "second")
+    for (const error of errors) {
+      assert.isNotEmpty(error.name ?? "")
+      assert.isNotEmpty(error.stack ?? "")
+    }
+  })
+  const unprintable: Array<TestError> = []
+
+  it.live.fails("fails with an error that cannot be printed and dies in a finalizer", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        unprintable.push(...task.result?.errors ?? [])
+      })
+      const error = new Error("unprintable")
+      error.toString = () => {
+        throw new Error("toString failed")
+      }
+      yield* Effect.addFinalizer(() => Effect.die(new Error("finalizer failed")))
+      return yield* Effect.fail(error)
+    }))
+
+  it("reports both failures", () => {
+    assert.deepStrictEqual(unprintable.map((error) => error.message), ["unprintable", "finalizer failed"])
+  })
+  const unconvertible: Array<TestError> = []
+  const throwingToJSON = (tag: string) => ({
+    _tag: tag,
+    toJSON() {
+      throw new Error("toJSON failed")
+    }
+  })
+
+  it.live.fails("fails and dies with values that cannot be converted to errors", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        unconvertible.push(...task.result?.errors ?? [])
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.die(new AggregateError([throwingToJSON("Inner"), new Error("inner failed")]))
+      )
+      yield* Effect.addFinalizer(() => Effect.die(new Error("finalizer failed")))
+      return yield* Effect.fail(throwingToJSON("Boom"))
+    }))
+
+  it("reports each failure, with a fallback error for each value that cannot be converted", () => {
+    assert.deepStrictEqual(unconvertible.map((error) => error.message), [
+      "Unprintable failure",
+      "finalizer failed",
+      "Unprintable failure",
+      "inner failed"
+    ])
+    for (const error of unconvertible) {
+      assert.isNotEmpty(error.name ?? "")
+      assert.isNotEmpty(error.stack ?? "")
+    }
+  })
+  const serializable: Array<TestError> = []
+
+  it.live.fails("fails and dies with values whose toJSON returns null or a string", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        serializable.push(...task.result?.errors ?? [])
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.die(new AggregateError([{ _tag: "Inner", toJSON: () => null }, new Error("inner failed")]))
+      )
+      yield* Effect.addFinalizer(() => Effect.die({ _tag: "Defect", toJSON: () => "defect-json" }))
+      return yield* Effect.fail({
+        _tag: "Declined",
+        message: "declined",
+        cause: { toJSON: () => null },
+        toJSON: () => null
+      })
+    }))
+
+  it("reports each failure with its name, message and stack", () => {
+    assert.lengthOf(serializable, 4)
+    assert.strictEqual(serializable[0].message, "declined")
+    assert.strictEqual(serializable[0].cause?.message, "null")
+    assert.isNotEmpty(serializable[0].cause?.name ?? "")
+    assert.isNotEmpty(serializable[0].cause?.stack ?? "")
+    assert.include(serializable[1].message, "defect-json")
+    assert.strictEqual(serializable[2].message, "null")
+    assert.strictEqual(serializable[3].message, "inner failed")
+    for (const error of serializable) {
+      assert.isNotEmpty(error.name ?? "")
+      assert.isNotEmpty(error.stack ?? "")
+    }
+  })
+})
 
 it("throws fails when the thunk does not throw", () => {
   expect(() => testAssert.throws(() => {})).toThrow()
@@ -60,6 +184,19 @@ it.effect.skipIf(false)("effect skipIf (false)", () => Effect.sync(() => expect(
 
 it.effect.runIf(true)("effect runIf (true)", () => Effect.sync(() => expect(1).toEqual(1)))
 it.effect.runIf(false)("effect runIf (false)", () => Effect.die("not run anyway"))
+
+// only
+
+it("only accesses the runner's only when called", () => {
+  const runner = new Proxy(test, {
+    get(target, property, receiver) {
+      if (property === "only") throw new Error("only is disabled")
+      return Reflect.get(target, property, receiver)
+    }
+  })
+  const { effect } = makeMethods(runner)
+  assert.throws(() => effect.only("focused", () => Effect.void), "only is disabled")
+})
 
 // chained helpers
 

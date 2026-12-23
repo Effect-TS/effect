@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Filter from "effect/Filter"
 import * as Latch from "effect/Latch"
+import type * as Pull from "effect/Pull"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
 import * as Schedule from "effect/Schedule"
@@ -16,6 +17,30 @@ import * as Scheduler from "effect/Scheduler"
 import * as Stream from "effect/Stream"
 
 describe("Channel", () => {
+  it.effect("pipeToOrFail restores upstream failures when interrupted during downstream cleanup", () =>
+    Effect.gen(function*() {
+      const cleanupStarted = yield* Deferred.make<void>()
+      const finishCleanup = yield* Deferred.make<void>()
+      const downstream = Channel.fromTransform((upstream: Pull.Pull<never, never, never>) =>
+        Effect.succeed(
+          Effect.onError(upstream, () =>
+            Deferred.succeed(cleanupStarted, void 0).pipe(Effect.andThen(Deferred.await(finishCleanup))))
+        )
+      )
+      const fiber = yield* Channel.failCause(Cause.combine(Cause.fail("boom"), Cause.die("defect"))).pipe(
+        Channel.pipeToOrFail(downstream),
+        Channel.runDrain,
+        Effect.forkChild
+      )
+      yield* Deferred.await(cleanupStarted)
+      fiber.interruptUnsafe()
+      yield* Deferred.succeed(finishCleanup, void 0)
+
+      // As with `pipeTo`, the interruption skips handlers, dropping the typed
+      // failure but keeping the defect.
+      assertExitFailure(yield* Fiber.await(fiber), Cause.combine(Cause.die("defect"), Cause.interrupt()))
+    }))
+
   describe("repetition", () => {
     const source = Channel.succeed(Arr.make(1))
     for (
