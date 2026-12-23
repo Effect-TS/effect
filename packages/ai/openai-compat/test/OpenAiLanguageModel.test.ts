@@ -2719,6 +2719,10 @@ describe("OpenAiLanguageModel", () => {
               parts.filter((part) => part.type === "tool-call" || part.type === "tool-result"),
               []
             )
+            assert.deepStrictEqual(parts.filter((part) => part.type === "tool-params-end").map((part) => part.id), [
+              "call_complete",
+              "call_incomplete"
+            ])
             assert.strictEqual(parts.find((part) => part.type === "finish")?.reason, "error")
           })
       )
