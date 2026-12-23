@@ -531,6 +531,9 @@ export const ssr = <
     const clientLog = MessageLog.makeMemory({ size: logSize })
     // Adoption is judged at the commit of the flush in which each instance adopted, so a later
     // update, such as the message an `onMount` sends, may replace nodes without counting against it.
+    // The first commit is judged once the root's range is done, which removes the top-level nodes
+    // hydration left unclaimed.
+    let rootOpen = false
     const deferred = new Set(state["~deferred"] ?? [])
     let unjudged = before.filter(({ paths }) => paths.length > 0 && !paths.some((path) => deferred.has(path)))
     const rebuilt = new Map<string, string>()
@@ -576,14 +579,30 @@ export const ssr = <
           ...made,
           commit: () => {
             made.commit?.()
-            judge()
+            if (!rootOpen) judge()
             frame()
           }
         }
       }
     })
     const emitted: Array<unknown> = []
-    const hydrating = hydrateRun.hydrating(state, HtmlHydrate.adopt)
+    const hydrating = hydrateRun.hydrating(state, (...args) => {
+      const adoption = HtmlHydrate.adopt(...args)
+      const range = adoption.root
+      if (range === undefined) return adoption
+      rootOpen = true
+      return {
+        ...adoption,
+        root: {
+          ...range,
+          done() {
+            range.done()
+            rootOpen = false
+            judge()
+          }
+        }
+      }
+    })
     const mounted = yield* runtime.mount(component as any, props, container, {
       hydrate: hydrating,
       query: options?.query,
