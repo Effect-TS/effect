@@ -6,6 +6,7 @@ import * as Arbitrary from "effect/Arbitrary"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Equal from "effect/Equal"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import { constVoid, flow, pipe } from "effect/Function"
@@ -175,9 +176,49 @@ export type TestContext = TestConsole.TestConsole | TestClock.TestClock
 
 const TestEnv = Layer.mergeAll(TestConsole.layer, TestClock.layer())
 
+const isAsymmetricMatcher = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && "asymmetricMatch" in value &&
+  typeof (value as { asymmetricMatch?: unknown }).asymmetricMatch === "function"
+
+const containsAsymmetricMatcher = (value: unknown, seen: WeakSet<object>): boolean => {
+  if (typeof value !== "object" || value === null) return false
+  if (isAsymmetricMatcher(value)) return true
+  if (seen.has(value)) return false
+  seen.add(value)
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (containsAsymmetricMatcher(value[i], seen)) return true
+    }
+  } else if (value instanceof Map) {
+    for (const [key, entry] of value) {
+      if (containsAsymmetricMatcher(key, seen) || containsAsymmetricMatcher(entry, seen)) return true
+    }
+  } else if (value instanceof Set) {
+    for (const entry of value) {
+      if (containsAsymmetricMatcher(entry, seen)) return true
+    }
+  } else if (!(value instanceof Date) && !(value instanceof RegExp) && !ArrayBuffer.isView(value)) {
+    for (const key of Reflect.ownKeys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key)
+      if (descriptor !== undefined && "value" in descriptor && containsAsymmetricMatcher(descriptor.value, seen)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+const customTester = (a: unknown, b: unknown): boolean | undefined => {
+  if (!Equal.isEqual(a) || !Equal.isEqual(b)) return undefined
+  const seen = new WeakSet<object>()
+  return containsAsymmetricMatcher(a, seen) || containsAsymmetricMatcher(b, seen)
+    ? undefined
+    : Equal.equals(a, b)
+}
+
 /** @internal */
 export const addEqualityTesters = () => {
-  V.expect.addEqualityTesters([])
+  V.expect.addEqualityTesters([customTester])
 }
 
 /** @internal */
