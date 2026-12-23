@@ -150,6 +150,66 @@ describe("AgUi", () => {
   })
 
   describe("fromStreamParts", () => {
+    it.effect("allocates distinct message ids when provider block ids repeat across runs and rounds", () =>
+      Effect.gen(function*() {
+        const round = [
+          Response.makePart("reasoning-start", { id: "0" }),
+          Response.makePart("text-start", { id: "0" }),
+          Response.makePart("reasoning-delta", { id: "0", delta: "Thinking" }),
+          Response.makePart("text-delta", { id: "0", delta: "Checking" }),
+          Response.makePart("reasoning-end", { id: "0" }),
+          Response.makePart("text-end", { id: "0" }),
+          Response.makePart("tool-call", {
+            id: "call-1",
+            name: "Lookup",
+            params: {},
+            providerExecuted: false
+          }),
+          Response.makePart("finish", { reason: "tool-calls", usage })
+        ]
+        const run = Stream.fromIterable([...round, ...round]).pipe(
+          AgUi.fromStreamParts,
+          Stream.runCollect
+        )
+        const first = yield* run
+        const second = yield* run
+        for (
+          const [events, ids] of [[first, ["msg-1", "msg-2", "msg-3", "msg-4"]], [
+            second,
+            ["msg-5", "msg-6", "msg-7", "msg-8"]
+          ]] as const
+        ) {
+          const messageEvents = events.filter((event) =>
+            event.type === "TEXT_MESSAGE_START" || event.type === "TEXT_MESSAGE_CONTENT" ||
+            event.type === "TEXT_MESSAGE_END" || event.type === "REASONING_START" ||
+            event.type === "REASONING_MESSAGE_START" || event.type === "REASONING_MESSAGE_CONTENT" ||
+            event.type === "REASONING_MESSAGE_END" || event.type === "REASONING_END"
+          )
+          const expectedIds = [
+            ids[0],
+            ids[0],
+            ids[1],
+            ids[0],
+            ids[1],
+            ids[0],
+            ids[0],
+            ids[1],
+            ids[2],
+            ids[2],
+            ids[3],
+            ids[2],
+            ids[3],
+            ids[2],
+            ids[2],
+            ids[3]
+          ]
+          assert.deepStrictEqual(messageEvents.map((event) => event.messageId), expectedIds)
+          const starts = events.filter((event) => event.type === "TOOL_CALL_START")
+          assert.deepStrictEqual(starts.map((event) => event.parentMessageId), [ids[1], ids[3]])
+          assert.deepStrictEqual(starts.map((event) => event.toolCallId), ["call-1", "call-1"])
+        }
+      }).pipe(withSequentialIds))
+
     it.effect("maps each model round to a step of AG-UI events", () =>
       Effect.gen(function*() {
         const parts: ReadonlyArray<Response.AnyPart> = [
@@ -208,27 +268,27 @@ describe("AgUi", () => {
 
         assert.deepStrictEqual(events, [
           { type: "STEP_STARTED", stepName: "step-1" },
-          { type: "REASONING_START", messageId: "r1" },
-          { type: "REASONING_MESSAGE_START", messageId: "r1", role: "reasoning" },
-          { type: "REASONING_MESSAGE_CONTENT", messageId: "r1", delta: "Thinking" },
-          { type: "REASONING_MESSAGE_END", messageId: "r1" },
-          { type: "REASONING_END", messageId: "r1" },
-          { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
-          { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Checking" },
-          { type: "TEXT_MESSAGE_END", messageId: "m1" },
-          { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "GetWeather", parentMessageId: "m1" },
+          { type: "REASONING_START", messageId: "msg-1" },
+          { type: "REASONING_MESSAGE_START", messageId: "msg-1", role: "reasoning" },
+          { type: "REASONING_MESSAGE_CONTENT", messageId: "msg-1", delta: "Thinking" },
+          { type: "REASONING_MESSAGE_END", messageId: "msg-1" },
+          { type: "REASONING_END", messageId: "msg-1" },
+          { type: "TEXT_MESSAGE_START", messageId: "msg-2", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-2", delta: "Checking" },
+          { type: "TEXT_MESSAGE_END", messageId: "msg-2" },
+          { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "GetWeather", parentMessageId: "msg-2" },
           { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: `{"city":` },
           { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: `"Paris"}` },
           { type: "TOOL_CALL_END", toolCallId: "call-1" },
-          { type: "TOOL_CALL_START", toolCallId: "call-2", toolCallName: "GetTime", parentMessageId: "m1" },
+          { type: "TOOL_CALL_START", toolCallId: "call-2", toolCallName: "GetTime", parentMessageId: "msg-2" },
           { type: "TOOL_CALL_ARGS", toolCallId: "call-2", delta: `{"zone":"CET"}` },
           { type: "TOOL_CALL_END", toolCallId: "call-2" },
-          { type: "TOOL_CALL_RESULT", messageId: "msg-1", toolCallId: "call-1", content: `{"temp":20}` },
+          { type: "TOOL_CALL_RESULT", messageId: "msg-3", toolCallId: "call-1", content: `{"temp":20}` },
           { type: "STEP_FINISHED", stepName: "step-1" },
           { type: "STEP_STARTED", stepName: "step-2" },
-          { type: "TEXT_MESSAGE_START", messageId: "m2", role: "assistant" },
-          { type: "TEXT_MESSAGE_CONTENT", messageId: "m2", delta: "Sunny" },
-          { type: "TEXT_MESSAGE_END", messageId: "m2" },
+          { type: "TEXT_MESSAGE_START", messageId: "msg-4", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-4", delta: "Sunny" },
+          { type: "TEXT_MESSAGE_END", messageId: "msg-4" },
           { type: "STEP_FINISHED", stepName: "step-2" }
         ])
       }))
