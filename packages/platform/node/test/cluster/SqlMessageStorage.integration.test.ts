@@ -374,6 +374,41 @@ describe("SqlMessageStorage", () => {
       }
 
       if (label === "mysql") {
+        it.effect("deleteProcessed and resetShards do not accumulate prepared statements", () =>
+          Effect.gen(function*() {
+            yield* truncate
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const cutoff = Date.UTC(2026, 0, 1)
+            for (let id = 1; id <= 5; id++) {
+              const request = yield* makeRequest({ payload: { id } })
+              yield* storage.saveRequest(request)
+              yield* storage.saveReply(yield* makeReply(request, cutoff - id))
+            }
+            const preparedStatements = sql<{ Value: string }>`
+              SHOW GLOBAL STATUS LIKE 'Prepared_stmt_count'
+            `.unprepared.pipe(Effect.map((rows) => Number(rows[0].Value)))
+
+            // Prepare any reusable statements before measuring
+            assert.strictEqual(
+              yield* storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 1 }),
+              1
+            )
+            const before = yield* preparedStatements
+
+            // Each call has its own cutoff, ids and shard. The last one finds nothing to delete.
+            for (let call = 1; call <= 5; call++) {
+              const deleted = yield* storage.deleteProcessed({
+                entityType: "test",
+                completedBefore: cutoff + call,
+                limit: 1
+              })
+              assert.strictEqual(deleted, call < 5 ? 1 : 0)
+              yield* storage.resetShards([ShardId.make("default", call)])
+            }
+            assert.isAtMost(yield* preparedStatements, before)
+          }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
         it.effect("a late AckChunk does not deadlock with a concurrent deleteProcessed", () =>
           Effect.gen(function*() {
             yield* truncate
