@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect"
 import * as HttpServer from "effect/http/HttpServer"
 import * as Layer from "effect/Layer"
 import { parseArgs } from "node:util"
-import * as Serve from "./serve.ts"
+import * as DevToolsServer from "../DevToolsServer.ts"
 
 const usage = `Usage: effect-ui-devtools [--port <n>] [--size <n>] [--keep <n>] [--dispatch]
                           [--field <name>]...
@@ -52,7 +52,7 @@ if (values.help === true) {
     fields: values.field
   }
   Layer.build(
-    Layer.provideMerge(Serve.app(options), Serve.listener(options))
+    Layer.provideMerge(DevToolsServer.app(options), DevToolsServer.listener(options))
   ).pipe(
     Effect.flatMap((context) =>
       HttpServer.addressFormattedWith((url) =>

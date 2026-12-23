@@ -47,10 +47,41 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
+import * as Effect from "effect/Effect"
+import * as HttpRouter from "effect/http/HttpRouter"
 import type * as HttpServerError from "effect/http/HttpServerError"
+import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
+import { readFile } from "node:fs/promises"
+import { createServer } from "node:http"
 import * as Control from "../internal/control.ts"
-import * as Serve from "./internal/serve.ts"
+import * as Mcp from "../internal/mcp.ts"
+import * as Server from "../internal/server.ts"
+
+// This path resolves from both src/node and dist/node.
+const viewerFile = new URL("../../dist/viewer.html", import.meta.url)
+
+const viewer = (size: number, fields: ReadonlyArray<string> | undefined) =>
+  HttpRouter.add(
+    "GET",
+    "/",
+    Effect.map(
+      Effect.promise(() => readFile(viewerFile, "utf8").catch(() => undefined)),
+      (html) =>
+        html === undefined
+          ? HttpServerResponse.text(
+            "The DevTools page isn't built. Run `pnpm build-viewer` in @effect/ui-devtools.",
+            { status: 404 }
+          )
+          : HttpServerResponse.html(
+            html.replace(
+              "<head>",
+              () => "<head>" + Control.metaTag({ size, fields })
+            )
+          )
+    )
+  )
 
 /**
  * The port the server listens on unless told otherwise. It's fixed, so a
@@ -93,6 +124,32 @@ export interface Options {
   readonly fields?: ReadonlyArray<string> | undefined
 }
 
+/** @internal */
+export const app = (options?: Options) =>
+  Layer.unwrap(Effect.sync(() => {
+    const size = Math.max(1, options?.size ?? 1_000)
+    const { routes, server } = Server.make({
+      size,
+      dispatch: options?.dispatch ?? false,
+      keep: Math.max(0, options?.keep ?? 5),
+      fields: options?.fields
+    })
+    return HttpRouter.serve(
+      Layer.mergeAll(routes, viewer(size, options?.fields), Mcp.layer(server)),
+      {
+        disableLogger: true,
+        disableListenLog: true
+      }
+    )
+  }))
+
+/** @internal */
+export const listener = (options?: Options) =>
+  NodeHttpServer.layer(createServer, {
+    port: options?.port ?? defaultPort,
+    host: "127.0.0.1"
+  })
+
 /**
  * Serves the page, `/mcp`, `/log`, `/control` and `/watch` on `127.0.0.1`
  * at `port`.
@@ -115,7 +172,7 @@ export interface Options {
  */
 export const layer = (
   options?: Options
-): Layer.Layer<never, HttpServerError.ServeError> => Layer.provide(Serve.app(options), Serve.listener(options))
+): Layer.Layer<never, HttpServerError.ServeError> => Layer.provide(app(options), listener(options))
 
 /**
  * The URL a page and an MCP client use for a server started with these
