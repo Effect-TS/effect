@@ -374,6 +374,33 @@ describe("SqlMessageStorage", () => {
       }
 
       if (label === "mysql") {
+        it.effect("deleteProcessed leaves no prepared statements behind", () =>
+          Effect.gen(function*() {
+            yield* truncate
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const cutoff = Date.UTC(2026, 0, 1)
+            for (let id = 1; id <= 5; id++) {
+              const request = yield* makeRequest({ payload: { id } })
+              yield* storage.saveRequest(request)
+              yield* storage.saveReply(yield* makeReply(request, cutoff - id))
+            }
+            const preparedStatements = sql<{ Value: string }>`
+              SHOW GLOBAL STATUS LIKE 'Prepared_stmt_count'
+            `.unprepared.pipe(Effect.map((rows) => Number(rows[0].Value)))
+            const before = yield* preparedStatements
+            // each call has its own cutoff and deletes another request
+            for (let call = 1; call <= 5; call++) {
+              const deleted = yield* storage.deleteProcessed({
+                entityType: "test",
+                completedBefore: cutoff + call,
+                limit: 1
+              })
+              expect(deleted).toEqual(1)
+            }
+            expect(yield* preparedStatements).toEqual(before)
+          }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
         it.effect("a late AckChunk does not deadlock with a concurrent deleteProcessed", () =>
           Effect.gen(function*() {
             yield* truncate

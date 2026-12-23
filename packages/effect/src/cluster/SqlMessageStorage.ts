@@ -523,16 +523,18 @@ export const makeEncodedStorage: (options?: {
     // A scanning DELETE locks every row it reads and can deadlock. MySQL
     // ignores FORCE INDEX here, so an optimizer hint keeps it on the index.
     // Servers without hints (before 8.0.20, MariaDB) rely on cleanupIsolation.
+    // Unprepared, because MySQL would keep one prepared statement per set of
+    // ids until the server's limit is reached.
     mysql: () => (ids) =>
       Effect.andThen(
         sql`
           DELETE /*+ INDEX(${repliesTableSql} ${sql(repliesTable + "_request_lookup_idx")}) */
           FROM ${repliesTableSql} WHERE request_id IN (${ids})
-        `,
+        `.unprepared,
         sql`
           DELETE /*+ INDEX(${messagesTableSql} ${sql(messagesTable + "_request_id_idx")}) */
           FROM ${messagesTableSql} WHERE request_id IN (${ids})
-        `
+        `.unprepared
       ),
     orElse: () => (ids) =>
       Effect.andThen(
@@ -587,18 +589,18 @@ export const makeEncodedStorage: (options?: {
   ) => Effect.Effect<ReadonlyArray<{ id: string | bigint }>, SqlError> = sql.onDialectOrElse({
     // A MySQL locking scan also locks ineligible rows, in the opposite order
     // to lockRequest, so find candidates unlocked, then lock them by id and
-    // recheck them
+    // recheck them. Unprepared, like deleteRequests.
     mysql: () => (eligible, limit) =>
       Effect.flatMap(
         sql<{ id: string | bigint }>`
           SELECT id FROM ${messagesTableSql} WHERE ${eligible} ORDER BY last_reply_id ASC ${limitFragment(limit)}
-        `,
+        `.unprepared,
         (candidates) =>
           candidates.length === 0 ? Effect.succeed(candidates) : sql<{ id: string | bigint }>`
             SELECT id FROM ${messagesTableSql} FORCE INDEX (id)
             WHERE id IN (${sql.literal(candidates.map((row) => String(row.id)).join(","))}) AND ${eligible}
             FOR UPDATE SKIP LOCKED
-          `
+          `.unprepared
       ),
     orElse: () => (eligible, limit) =>
       sql<{ id: string | bigint }>`
