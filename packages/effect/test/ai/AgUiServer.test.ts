@@ -136,7 +136,11 @@ const Confirm = Tool.make("Confirm", {
 
 // Generated message ids differ per run
 const stableIds = (events: ReadonlyArray<any>) =>
-  events.map((event) => event.type === "TOOL_CALL_RESULT" ? { ...event, messageId: "<id>" } : event)
+  events.map((event) => {
+    if (event.type === "TOOL_CALL_RESULT") return { ...event, messageId: "<id>" }
+    if (event.type.startsWith("TEXT_MESSAGE_")) return { ...event, messageId: "<text-id>" }
+    return event
+  })
 
 describe("AgUiServer", () => {
   it.effect("streams a run hook's events as AG-UI server-sent events", () =>
@@ -292,6 +296,11 @@ describe("AgUiServer", () => {
           assert.strictEqual(requests.length, 2)
           assert.deepStrictEqual(requests[0].prompt.content.map((message) => message.role), ["system", "user"])
           assert.deepStrictEqual(requests[0].prompt.content[0].content, "Be brief")
+          const textEvents = events.filter((event) => event.type.startsWith("TEXT_MESSAGE_"))
+          assert.lengthOf(textEvents, 3)
+          assert.isString(textEvents[0].messageId)
+          assert.notStrictEqual(textEvents[0].messageId, "m1")
+          assert.isTrue(textEvents.every((event) => event.messageId === textEvents[0].messageId))
           assert.deepStrictEqual(stableIds(events), [
             { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1", protocolVersion: "1.0" },
             { type: "STEP_STARTED", stepName: "step-1" },
@@ -301,9 +310,9 @@ describe("AgUiServer", () => {
             { type: "TOOL_CALL_RESULT", messageId: "<id>", toolCallId: "call-1", content: "thread-1" },
             { type: "STEP_FINISHED", stepName: "step-1" },
             { type: "STEP_STARTED", stepName: "step-2" },
-            { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
-            { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Done" },
-            { type: "TEXT_MESSAGE_END", messageId: "m1" },
+            { type: "TEXT_MESSAGE_START", messageId: "<text-id>", role: "assistant" },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: "<text-id>", delta: "Done" },
+            { type: "TEXT_MESSAGE_END", messageId: "<text-id>" },
             { type: "STEP_FINISHED", stepName: "step-2" },
             {
               type: "RUN_FINISHED",
