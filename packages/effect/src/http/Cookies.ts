@@ -16,6 +16,7 @@
  */
 import * as Arr from "../Array.ts"
 import * as Data from "../Data.ts"
+import * as DateTime from "../DateTime.ts"
 import * as Duration from "../Duration.ts"
 import { dual } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
@@ -26,6 +27,7 @@ import * as Predicate from "../Predicate.ts"
 import type * as Record from "../Record.ts"
 import * as Result from "../Result.ts"
 import type * as Types from "../Types.ts"
+import * as Headers from "./Headers.ts"
 
 const TypeId = "~effect/http/Cookies"
 
@@ -305,7 +307,9 @@ function parseSetCookie(header: string): Cookie | undefined {
         if (value === undefined) {
           break
         }
-        const date = new Date(value)
+        // `new Date` reads the zone-less asctime form in the local time zone
+        const httpDate = Headers.parseHttpDate(value)
+        const date = Result.isSuccess(httpDate) ? DateTime.toDateUtc(httpDate.success) : new Date(value)
         if (!isNaN(date.getTime())) {
           options.expires = date
         }
