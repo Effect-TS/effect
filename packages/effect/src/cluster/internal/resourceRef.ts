@@ -101,9 +101,11 @@ export class ResourceRef<A> {
    *
    * Acceptance immediately blocks waiters; run the returned effect to release
    * the predecessor and build its replacement. Closing or superseding the ref
-   * interrupts the rebuild. Failure wakes waiters with its cause; the next
-   * rebuild must omit `from` and await cleanup. Interruption during predecessor
-   * release instead carries waiters forward without awaiting that release again.
+   * interrupts the rebuild, so a caller running inside the superseded `prepare`
+   * must run the returned effect uninterruptibly. Failure wakes waiters with
+   * its cause; the next rebuild must omit `from` and await cleanup. Interruption
+   * during predecessor release instead carries waiters forward without awaiting
+   * that release again.
    */
   rebuildUnsafe(options?: {
     readonly from?: A | undefined

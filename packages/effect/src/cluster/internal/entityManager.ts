@@ -132,6 +132,8 @@ export type EntityState = {
   keepAliveRequestId: Snowflake.Snowflake | undefined
 }
 
+type ActiveRequest = NonNullable<ReturnType<EntityState["activeRequests"]["get"]>>
+
 /**
  * @internal
  */
@@ -334,14 +336,16 @@ export const make = Effect.fnUntraced(function*<
     // interrupt as it would for a request without a running handler. The flag
     // stays so a later generation still applies it if this one fails first.
     const dispatch = (
-      request: NonNullable<ReturnType<EntityState["activeRequests"]["get"]>>,
-      write: EntityState["write"]
+      request: ActiveRequest,
+      write: EntityState["write"],
+      envelope?: Parameters<EntityState["write"]>[1],
+      writeOptions?: Parameters<EntityState["write"]>[2]
     ): Effect.Effect<void> => {
       request.sentTo = write
       request.sentExit = false
       return request.interrupted
         ? write(0, interruptEnvelope(request))
-        : write(0, requestEnvelope(request), requestWriteOptions(request))
+        : write(0, envelope ?? requestEnvelope(request), writeOptions ?? requestWriteOptions(request))
     }
 
     // Replay previously dispatched requests before admitting new work, along
@@ -412,7 +416,7 @@ export const make = Effect.fnUntraced(function*<
                   exit = Exit.die(Cause.squash(beginFailure))
                 }
 
-                const persisted = storageEnabled && Context.get(request.message.annotations, Persisted)
+                const persisted = storageEnabled && isPersisted(request)
                 const writeExit = (exit: Exit.Exit<unknown, unknown>) =>
                   request.message.respond(
                     new Reply.WithExit({
@@ -617,7 +621,7 @@ export const make = Effect.fnUntraced(function*<
         // rebuild replays the request itself, and an interrupt arriving during
         // the backoff answers it; a retired entity, or one whose shard is
         // gone, leaves it for the next owner.
-        const rerun = (request: NonNullable<ReturnType<EntityState["activeRequests"]["get"]>>) => {
+        const rerun = (request: ActiveRequest) => {
           const requestId = request.message.envelope.requestId
           request.sentExit = false
           request.sentReply = Option.isSome(request.lastSentChunk)
@@ -684,16 +688,17 @@ export const make = Effect.fnUntraced(function*<
       address,
       write(clientId, message, writeOptions) {
         return Effect.suspend(() => {
-          // Persisted requests, interrupts and acks come from the storage read
-          // loop, which serves every entity. They must not wait for handlers to
-          // be ready, as that never happens if every rebuild fails.
+          // The storage read loop serves every entity, so nothing it delivers
+          // may wait for handlers to be ready, as that never happens if every
+          // rebuild fails. Only a non-persisted request waits, on its sender's
+          // own fiber.
           const write = writeRef.getUnsafe()
           if (message._tag === "Request") {
             if (!isActive()) return Effect.interrupt
             const request = activeRequests.get(Snowflake.Snowflake(message.id))
             // A rebuild may have sent the request since it was admitted.
             if (!request || request.sentTo) return Effect.void
-            if (write) return dispatch(request, write)
+            if (write) return dispatch(request, write, message, writeOptions)
             // Left for the rebuild to send.
             if (isPersisted(request)) return Effect.void
             return Effect.flatMap(
