@@ -1332,7 +1332,7 @@ const annotateResponse = (span: Span, response: CreateResponse200): void => {
     },
     usage: {
       inputTokens: response.usage?.prompt_tokens,
-      outputTokens: response.usage?.completion_tokens
+      outputTokens: getUsage(response.usage).outputTokens.total
     },
     openai: {
       response: {
@@ -1886,13 +1886,13 @@ const getUsage = (usage: CreateResponse200["usage"]): Response.Usage => {
   }
 
   const inputTokens = usage.prompt_tokens
-  const outputTokens = usage.completion_tokens
   const promptDetails = usage.prompt_tokens_details
   const cachedTokens = getUsageDetailNumber(promptDetails, "cached_tokens") ?? 0
   const cacheWriteTokens = getUsageDetailNumber(promptDetails, "cache_write_tokens") ??
     getUsageDetailNumber(promptDetails, "cache_creation_tokens") ??
     getUsageDetailNumber(promptDetails, "cached_creation_tokens")
   const reasoningTokens = getUsageDetailNumber(usage.completion_tokens_details, "reasoning_tokens") ?? 0
+  const outputTokens = getOutputTokens(usage, reasoningTokens)
 
   return {
     inputTokens: {
@@ -1907,6 +1907,24 @@ const getUsage = (usage: CreateResponse200["usage"]): Response.Usage => {
       reasoning: reasoningTokens
     }
   }
+}
+
+// Some providers do not count reasoning tokens in `completion_tokens`. That
+// shows when `total_tokens` adds them on top, or when there are more of them
+// than completion tokens.
+const getOutputTokens = (
+  usage: NonNullable<CreateResponse200["usage"]>,
+  reasoningTokens: number
+): number => {
+  const completionTokens = usage.completion_tokens
+  const reportedTokens = usage.total_tokens - usage.prompt_tokens
+  if (reportedTokens === completionTokens + reasoningTokens) {
+    return reportedTokens
+  }
+  if (reasoningTokens <= completionTokens) {
+    return completionTokens
+  }
+  return reportedTokens >= reasoningTokens ? reportedTokens : completionTokens + reasoningTokens
 }
 
 const getUsageDetailNumber = (
