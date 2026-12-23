@@ -723,9 +723,6 @@ importers:
 
   packages/atom/solid:
     devDependencies:
-      '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: workspace:^
         version: link:../../effect
@@ -5154,12 +5151,6 @@ packages:
   '@solidjs/signals@2.0.4':
     resolution: {integrity: sha512-U/Z0DOsoJO18Wsw/5piSrJhtj85nMOOD/ldn8ZP+CCA5RVcu4GDheNTOECOZwxCS+l7BVIzIakToJC91Q6lMXQ==}
     engines: {node: '>=22.12.0'}
-
-  '@solidjs/web@2.0.4':
-    resolution: {integrity: sha512-E7bEnI/+z5Lj8fthibMbud8zXbdn5fc0/QJpC4kruxmVIwj/FyrkgiMVqfBmILjaYtKXD3QNEZCKyTV3agbH5A==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      solid-js: ^2.0.4
 
   '@speed-highlight/core@1.2.24':
     resolution: {integrity: sha512-qeW2e1l78afw8VhRPfPQ1Gjj+KU5XFQ/OFV5ti6eTa9bruO7mJyZtA4vw0ofqmA3tKCkROE9xLk3VZoeRc98nw==}
@@ -14225,13 +14216,6 @@ snapshots:
       '@sinonjs/commons': 3.0.1
 
   '@solidjs/signals@2.0.4': {}
-
-  '@solidjs/web@2.0.4(solid-js@2.0.4)':
-    dependencies:
-      csstype: 3.2.4
-      seroval: 1.8.2
-      seroval-plugins: 1.8.0(seroval@1.8.2)
-      solid-js: 2.0.4
 
   '@speed-highlight/core@1.2.24': {}
 

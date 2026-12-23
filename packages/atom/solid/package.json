@@ -60,12 +60,10 @@
     "check": "tsc -b tsconfig.json"
   },
   "peerDependencies": {
-    "@solidjs/web": "^2.0.0",
     "effect": "workspace:^",
     "solid-js": "^2.0.0"
   },
   "devDependencies": {
-    "@solidjs/web": "^2.0.4",
     "effect": "workspace:^",
     "jsdom": "~30.0.1",
     "solid-js": "^2.0.4"

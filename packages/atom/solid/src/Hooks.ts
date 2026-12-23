@@ -7,7 +7,6 @@
  * @stability unstable
  * @since 4.0.0
  */
-import { isServer } from "@solidjs/web"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -89,9 +88,7 @@ function createSubscriptionAccessor<S, A>(
   const current = createMemo(() => {
     const s = source()
     const box = { set: undefined as ((value: { readonly value: A }) => void) | undefined }
-    // Server renders never re-run, and Solid 2 deprecates signal writes there.
-    // Subscribing still keeps the atom mounted until the render is disposed.
-    onCleanup(subscribe(s, isServer ? () => {} : (value) => box.set!({ value })))
+    onCleanup(subscribe(s, (value) => box.set!({ value })))
     const [value, setValue] = createSignal({ value: get(s) }, constSignalOptions)
     box.set = setValue
     return value
