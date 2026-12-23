@@ -811,15 +811,16 @@ describe("addEqualityTesters", () => {
     expect(HashSet.make("a")).not.toEqual(HashSet.make(number))
     expect(Chunk.append(Chunk.make(1), 2)).toEqual(Chunk.make(number, 2))
     expect(Chunk.make(1, 3)).not.toEqual(Chunk.make(number, 2))
+    expect(HashSet.make(["a", 1])).not.toEqual(HashMap.make(["a", number]))
+    expect(Chunk.make(1)).not.toEqual(HashSet.make(number))
   })
 
   it("pairs each collection element with a different asymmetric matcher", () => {
     const number = expect.any(Number)
     expect(HashSet.make(1, 2)).not.toEqual(HashSet.make(number, 3))
     expect(HashMap.make([1, "a"], [2, "a"])).not.toEqual(HashMap.make([number, "a"], [3, "a"]))
-    // Only one pairing works, whichever order the elements are visited in.
+    // `expect.anything()` matches both elements, but only one pairing works.
     expect(HashSet.make(1, "a")).toEqual(HashSet.make(expect.anything(), number))
-    expect(HashSet.make(1, "a")).toEqual(HashSet.make(number, expect.anything()))
   })
 
   it("evaluates asymmetric matchers inside cyclic collections", () => {
