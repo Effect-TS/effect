@@ -1048,29 +1048,31 @@ export const TransactionConnection = (
  *
  * **Example** (Enabling safe integers for an application)
  *
- * Merge the reference into the layer that provides the client. Individual
- * queries can still opt out with `Effect.provideService`. When a service layer
- * uses the client, build it with `Layer.provideMerge` instead of
- * `Layer.provide`, because the reference is read from the fiber that runs each
- * query.
+ * The reference is read from the fiber that runs each query, so provide it
+ * outside your service layers with `Layer.provideMerge`. If only a service's
+ * layer receives it, queries run later by that service's methods don't see it.
+ * Individual queries can still opt out with `Effect.provideService`.
  *
  * ```ts
- * import { Effect, Layer } from "effect"
+ * import { Context, Effect, Layer } from "effect"
  * import { SqlClient } from "effect/sql"
  *
- * declare const SqliteLive: Layer.Layer<SqlClient.SqlClient>
+ * class Events extends Context.Service<Events, {
+ *   readonly latestId: Effect.Effect<bigint>
+ * }>()("app/Events") {}
  *
- * const SqlLive = Layer.merge(
- *   SqliteLive,
- *   Layer.succeed(SqlClient.SafeIntegers, true)
+ * declare const SqliteLive: Layer.Layer<SqlClient.SqlClient>
+ * declare const EventsLive: Layer.Layer<Events, never, SqlClient.SqlClient>
+ *
+ * const AppLive = EventsLive.pipe(
+ *   Layer.provide(SqliteLive),
+ *   Layer.provideMerge(Layer.succeed(SqlClient.SafeIntegers, true))
  * )
  *
- * const countEvents = Effect.gen(function*() {
- *   const sql = yield* SqlClient.SqlClient
- *   return yield* sql<{ readonly count: number }>`SELECT count(*) AS count FROM events`
- * }).pipe(Effect.provideService(SqlClient.SafeIntegers, false))
- *
- * const program = countEvents.pipe(Effect.provide(SqlLive))
+ * const program = Effect.gen(function*() {
+ *   const events = yield* Events
+ *   return yield* events.latestId
+ * }).pipe(Effect.provide(AppLive))
  * ```
  *
  * @stability unstable
