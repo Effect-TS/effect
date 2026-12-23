@@ -2808,6 +2808,29 @@ describe("HtmlServer", { concurrent: false }, () => {
       yield* TestHost.settle
       expect(result.container.textContent).toBe("mounted")
     })))
+
+  it.effect("judges adoption before onMount changes the DOM synchronously", () =>
+    hosted(Effect.gen(function*() {
+      const Highlight = Mount.make("Highlight", {}, (element: Element) =>
+        Effect.sync(() => {
+          const mark = element.ownerDocument.createElement("mark")
+          mark.textContent = element.textContent
+          element.replaceChildren(mark)
+          return Component.noop
+        }))
+      const Code = Html.component({
+        name: "Code",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.code.onMount(Highlight()).children("let a")
+      })
+      const result = yield* ssr(Code, {})
+      expect(result.container.innerHTML).toBe("<code><mark>let a</mark></code>")
+    })))
+
   it.effect("keeps marker paths through the parser's normalisation of CR, NUL and lone surrogates", () =>
     Effect.gen(function*() {
       const Leaf = Html.component({
