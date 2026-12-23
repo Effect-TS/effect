@@ -21,7 +21,6 @@ import * as Predicate from "../Predicate.ts"
 import type * as Redacted_ from "../Redacted.ts"
 import * as Result from "../Result.ts"
 import * as Schema from "../Schema.ts"
-import type * as SchemaAST from "../SchemaAST.ts"
 import type { Covariant, NoInfer } from "../Types.ts"
 import * as CliError from "./CliError.ts"
 import type { Environment } from "./Command.ts"
@@ -273,6 +272,12 @@ export interface Transform<Kind extends ParamKind, in out A, out B, R = never> e
    * `withFallbackPrompt`; it is never evaluated, only reported.
    */
   readonly fallback?: Fallback | undefined
+  /**
+   * Whether a successful parse returns the inner parameter's value unchanged,
+   * as `filter` does. Help uses it to tell that a default applied outside this
+   * node is still a value the user could type.
+   */
+  readonly preservesValue?: boolean | undefined
 }
 
 /**
@@ -1214,7 +1219,8 @@ const transform = <Kind extends ParamKind, A, B, R, R2, RAlt = never>(
     alternatives: ReadonlyArray<LazyArg<Parse<unknown, RAlt>>>
   ) => Parse<B, R2>,
   alternatives: ReadonlyArray<LazyArg<Param<Kind, unknown, RAlt>>> = [],
-  fallback?: Fallback | undefined
+  fallback?: Fallback | undefined,
+  preservesValue?: boolean | undefined
 ): Transform<Kind, A, B, R | R2 | RAlt> => {
   const alternativeParsers = alternatives.map((alternative) => () => alternative().parse)
   return Object.assign(Object.create(Proto), {
@@ -1224,6 +1230,7 @@ const transform = <Kind extends ParamKind, A, B, R, R2, RAlt = never>(
     alternatives,
     f,
     fallback,
+    preservesValue,
     parse: f(self.parse, alternativeParsers)
   })
 }
@@ -1895,7 +1902,19 @@ export const filter: {
   self: Param<Kind, A, R>,
   predicate: Predicate.Predicate<A>,
   onFalse: (a: A) => string
-) => preservesValue(filterMap(self, Option.liftPredicate(predicate), onFalse)))
+) =>
+  transform(
+    self,
+    (parse) => (args) =>
+      Effect.flatMap(
+        parse(args),
+        (result) =>
+          predicate(result[1]) ? Effect.succeed(result) : Effect.fail(invalidValue(self, result[1], onFalse(result[1])))
+      ),
+    [],
+    undefined,
+    true
+  ))
 
 /**
  * Sets a custom metavar (placeholder name) for the param in help documentation.
@@ -2083,19 +2102,12 @@ export const withSchema: {
   schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
 ) => {
   const decodeParam = Schema.decodeUnknownEffect(schema)
-  const param = mapEffect(self, (value) =>
+  return mapEffect(self, (value) =>
     Effect.mapError(
       decodeParam(value),
       (error) => invalidValue(self, value, `Schema validation failed: ${error.message}`)
     ))
-  return isCheckOnly(schema.ast) ? preservesValue(param) : param
 })
-
-// A scalar schema without an encoding only runs checks, so decoding returns its
-// input unchanged. Composite and declared schemas may transform nested values.
-const isCheckOnly = (ast: SchemaAST.AST): boolean =>
-  ast.encoding === undefined && ast._tag !== "Arrays" && ast._tag !== "Objects" && ast._tag !== "Union" &&
-  ast._tag !== "Suspend" && ast._tag !== "Declaration"
 
 /**
  * Provides a fallback param to use if this param fails to parse.
@@ -2418,7 +2430,8 @@ const transformSingle = <Kind extends ParamKind, A, R>(
         transformSingle(mapped.param, f),
         mapped.f,
         mapped.alternatives.map((alternative) => () => transformSingle(alternative(), f)),
-        mapped.fallback
+        mapped.fallback,
+        mapped.preservesValue
       ),
     Optional: (p) => optional(transformSingle(p.param, f)) as Param<Kind, A, R>,
     Variadic: (p) =>
@@ -2451,18 +2464,6 @@ export const extractSingleParams = <Kind extends ParamKind, A, R = never>(
 }
 
 /**
- * `Transform` functions, built by `filter` and check-only `withSchema`,
- * that return their input unchanged. Tracked by function so the mark survives
- * `transformSingle`, which rebuilds nodes but reuses `f`.
- */
-const valuePreserving = new WeakSet<Function>()
-
-const preservesValue = <P>(param: P): P => {
-  valuePreserving.add((param as Transform<ParamKind, unknown, unknown>).f)
-  return param
-}
-
-/**
  * One `Single` parameter together with the facts derived from the combinators
  * on the path from the parameter's root down to it.
  *
@@ -2476,51 +2477,37 @@ export interface ParamEntry {
   readonly fallbacks: ReadonlyArray<Fallback>
   readonly variadic: { readonly min: number | undefined; readonly max: number | undefined } | undefined
   /**
-   * The static `withDefault` value used when this entry is absent, if it is
-   * a value the primitive itself could produce. Empty when an effectful
-   * default or `optional` handles absence first, when the default belongs to
-   * an `orElse` composition rather than to this alternative, when it sits
-   * beneath a variadic, when a zero-minimum variadic means absence never
-   * reaches it, or when a value-changing `map`, `mapEffect`, `filterMap` or
-   * schema sits between it and the primitive.
+   * The static `withDefault` value used when this entry is absent, or
+   * `undefined`. Reported only when `withDefault` is applied before
+   * combinators that may change the value or that compose parameters, so that
+   * it is a value the user could type for this entry.
    */
-  readonly staticDefault: Option.Option<unknown>
+  readonly defaultValue: unknown
 }
 
+/**
+ * What the combinators above the current node have established, outermost
+ * first. Once a variadic has been entered, the nodes beneath it describe each
+ * item rather than the parameter, so they no longer change these facts.
+ */
 interface EntryState {
   readonly omittable: boolean
   /** Outermost first; reversed into consult order when an entry is emitted. */
   readonly fallbacks: ReadonlyArray<Fallback>
   readonly variadic: ParamEntry["variadic"]
-  readonly staticDefault: Option.Option<unknown>
-  /** Whether an earlier `orElse` branch always succeeds when absent. */
-  readonly shadowed: boolean
+  readonly defaultValue: unknown
 }
-
-/**
- * What parsing a param does when none of its flags or arguments are supplied:
- * report them missing, always succeed, or possibly fail with another error,
- * as effectful defaults, `Config` and prompt fallbacks, filters and effectful
- * transforms may.
- */
-type Absence = "missing" | "succeeds" | "fallible"
 
 /**
  * Walks a param from its root to each `Single`, in `extractSingleParams`
  * order. A combinator applied outside an `orElse` applies to every
  * alternative; one applied inside a branch applies to that branch only.
- * Combinators beneath a variadic describe each item and do not change the
- * entry's omission facts.
- *
- * Each node is visited once. The walk returns the node's {@link Absence}
- * so that `orElse` can tell when a branch always succeeds on absence, which
- * makes the defaults of later branches unreachable.
  *
  * @internal
  */
 export const collectEntries = (param: Any): Array<ParamEntry> => {
   const entries: Array<ParamEntry> = []
-  const visit = (node: Any, state: EntryState): Absence => {
+  const visit = (node: Any, state: EntryState): void => {
     switch (node._tag) {
       case "Single": {
         entries.push({
@@ -2528,106 +2515,62 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
           required: !state.omittable,
           fallbacks: [...state.fallbacks].reverse(),
           variadic: state.variadic,
-          staticDefault: state.staticDefault
+          defaultValue: state.defaultValue
         })
-        return "missing"
+        return
       }
       case "Map":
-        return visit((node as Map<ParamKind, unknown, unknown>).param, withoutDefault(state))
+        return visit((node as Map<ParamKind, unknown, unknown>).param, { ...state, defaultValue: undefined })
       case "Transform": {
         const transform = node as Transform<ParamKind, unknown, unknown>
         const fallback = transform.fallback
-        let inner: Any = transform.param
         let next = state
-        if (fallback !== undefined) {
-          if (state.variadic === undefined) {
-            next = { ...next, fallbacks: [...next.fallbacks, fallback] }
-            // Inner handlers are consulted first, so each one replaces the
-            // default seen so far. `withDefault` wraps its own `optional`,
-            // which must not count as an inner handler.
-            if (fallback._tag === "Default" || fallback._tag === "DefaultEffect") {
-              next = {
-                ...next,
-                staticDefault: fallback._tag === "Default" && !next.shadowed
-                  ? Option.some(fallback.value)
-                  : Option.none()
-              }
-              if (inner._tag === "Optional") {
-                inner = (inner as Optional<ParamKind, unknown>).param
-                next = { ...next, omittable: true }
-              }
+        if (state.variadic === undefined) {
+          if (fallback === undefined) {
+            // `mapEffect`, `withSchema` and `orElse`: an outer default is no
+            // longer a value this entry's own primitive would parse.
+            if (transform.preservesValue !== true) next = { ...state, defaultValue: undefined }
+          } else {
+            next = {
+              ...state,
+              fallbacks: [...state.fallbacks, fallback],
+              // The innermost default applies first, so it replaces an outer
+              // one. `Config` and prompt fallbacks may not supply a value.
+              defaultValue: fallback._tag === "Default"
+                ? fallback.value
+                : fallback._tag === "DefaultEffect"
+                ? undefined
+                : state.defaultValue
             }
           }
-          const absence = visit(inner, next)
-          if (absence !== "missing") return absence
-          // A static default always succeeds; effectful defaults, `Config` and
-          // prompts may fail or still report the value as missing.
-          return fallback._tag === "Default" ? "succeeds" : "fallible"
         }
-        if (transform.alternatives.length === 0) {
-          // `mapEffect`, `filterMap` and transforming schemas may change the
-          // value, and every such transform may reject it.
-          if (!valuePreserving.has(transform.f)) next = withoutDefault(next)
-          const absence = visit(inner, next)
-          return absence === "succeeds" ? "fallible" : absence
-        }
-        // A default for an `orElse` composition is not the default of any
-        // single alternative.
-        next = withoutDefault(next)
-        let absence = visit(inner, next)
-        // An alternative is parsed only after an earlier branch fails, so
-        // once a branch always succeeds on absence, later defaults never apply.
+        visit(transform.param, next)
         for (const alternative of transform.alternatives) {
-          const alternativeAbsence = visit(
-            alternative(),
-            absence === "succeeds" && !next.shadowed ? { ...next, shadowed: true } : next
-          )
-          absence = absence === "succeeds" || alternativeAbsence === "succeeds"
-            ? "succeeds"
-            : absence === "missing"
-            ? alternativeAbsence
-            : "fallible"
+          visit(alternative(), next)
         }
-        return absence
+        return
       }
       case "Optional": {
         const optional = node as Optional<ParamKind, unknown>
-        const absence = visit(
-          optional.param,
-          state.variadic !== undefined ? state : { ...state, omittable: true, staticDefault: Option.none() }
-        )
-        return absence === "missing" ? "succeeds" : absence
+        return visit(optional.param, state.variadic !== undefined ? state : { ...state, omittable: true })
       }
       case "Variadic": {
         const variadic = node as Variadic<ParamKind, unknown>
+        if (state.variadic !== undefined) return visit(variadic.param, state)
         const min = Option.getOrUndefined(variadic.min)
-        const acceptsNone = min === undefined || min <= 0
-        visit(
-          variadic.param,
-          state.variadic !== undefined ? state : {
-            ...state,
-            omittable: state.omittable || acceptsNone,
-            // Absence parses as an empty array, so an outer default never applies.
-            staticDefault: acceptsNone ? Option.none() : state.staticDefault,
-            variadic: { min, max: Option.getOrUndefined(variadic.max) }
-          }
-        )
-        return acceptsNone ? "succeeds" : "missing"
+        return visit(variadic.param, {
+          omittable: state.omittable || min === undefined || min <= 0,
+          fallbacks: state.fallbacks,
+          variadic: { min, max: Option.getOrUndefined(variadic.max) },
+          // A default for repeated values is a collection, not one value.
+          defaultValue: undefined
+        })
       }
     }
   }
-  visit(param, {
-    omittable: false,
-    fallbacks: [],
-    variadic: undefined,
-    staticDefault: Option.none(),
-    shadowed: false
-  })
+  visit(param, { omittable: false, fallbacks: [], variadic: undefined, defaultValue: undefined })
   return entries
 }
-
-const withoutDefault = (state: EntryState): EntryState =>
-  Option.isSome(state.staticDefault) ? { ...state, staticDefault: Option.none() } : state
 
 /**
  * Alternative parameters do not identify the selected flag or argument for error reporting.

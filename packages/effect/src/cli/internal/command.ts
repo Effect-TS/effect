@@ -263,12 +263,11 @@ export const toFlagDoc = (entry: Param.ParamEntry): FlagDoc => {
 
 /**
  * The static default reported in help. It is omitted when showing it would
- * leak a secret, describe file contents rather than the path a user passes,
- * or show a parsed choice value instead of the choice a user types.
+ * leak a secret or describe file contents rather than the path a user passes.
+ * A choice reports the key a user types, not the value it parses to.
  */
 const toHelpDefault = (entry: Param.ParamEntry): { readonly defaultValue: unknown } | undefined => {
-  if (Option.isNone(entry.staticDefault) || entry.staticDefault.value === undefined) return undefined
-  const value = entry.staticDefault.value
+  if (entry.defaultValue === undefined) return undefined
   const primitive = entry.single.primitiveType
   switch (primitive._tag) {
     case "Redacted":
@@ -277,13 +276,11 @@ const toHelpDefault = (entry: Param.ParamEntry): { readonly defaultValue: unknow
     case "FileSchema":
       return undefined
     case "Choice": {
-      // A default for repeated values is a collection, not one parsed choice.
-      if (entry.variadic !== undefined) return undefined
-      const key = Primitive.getChoiceKey(primitive, value)
+      const key = Primitive.getChoiceKey(primitive, entry.defaultValue)
       return key === undefined ? undefined : { defaultValue: key }
     }
     default:
-      return { defaultValue: value }
+      return { defaultValue: entry.defaultValue }
   }
 }
 

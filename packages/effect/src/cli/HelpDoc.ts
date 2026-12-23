@@ -201,12 +201,11 @@ export interface FlagDoc {
    */
   readonly required: boolean
   /**
-   * Static value used when the user omits it, as given to `withDefault`.
-   * For choices it is the choice key a user would type. Absent when there is
-   * no static default, including effectful, `Config` and prompt fallbacks,
-   * a default shared by `orElse` alternatives, a default whose value passes
-   * through a value-changing `map`, `mapEffect`, `filterMap` or schema, and
-   * redacted or file-content values.
+   * Static value used when the flag is omitted, as given to `withDefault`;
+   * for a choice, the key a user types. Present only when `withDefault` is
+   * applied before combinators that may change the value (`map`, `mapEffect`,
+   * `withSchema`) or that compose parameters (`orElse`, `variadic`), and never
+   * for effectful defaults, redacted values or file contents.
    */
   readonly defaultValue?: unknown
 }
@@ -362,12 +361,11 @@ export interface ArgDoc {
    */
   readonly variadic: boolean
   /**
-   * Static value used when the user omits it, as given to `withDefault`.
-   * For choices it is the choice key a user would type. Absent when there is
-   * no static default, including effectful, `Config` and prompt fallbacks,
-   * a default shared by `orElse` alternatives, a default whose value passes
-   * through a value-changing `map`, `mapEffect`, `filterMap` or schema, and
-   * redacted or file-content values.
+   * Static value used when the argument is omitted, as given to `withDefault`;
+   * for a choice, the key a user types. Present only when `withDefault` is
+   * applied before combinators that may change the value (`map`, `mapEffect`,
+   * `withSchema`) or that compose parameters (`orElse`, `variadic`), and never
+   * for effectful defaults, redacted values or file contents.
    */
   readonly defaultValue?: unknown
 }

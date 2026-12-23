@@ -6,7 +6,6 @@
  * Extracted from command.ts to avoid circular dependencies.
  */
 import * as Effect from "../../Effect.ts"
-import * as Option from "../../Option.ts"
 import type { Command } from "../Command.ts"
 import type * as GlobalFlag from "../GlobalFlag.ts"
 import type { FlagDoc, HelpDoc } from "../HelpDoc.ts"
@@ -170,7 +169,7 @@ export const getHelpForCommandPath = <Name extends string, Input, E, R, ContextI
         if (entry.single.hidden) continue
         globalFlagDocs.push({
           // An Action runs only when present, so its default never applies.
-          ...toFlagDoc(flag._tag === "Action" ? { ...entry, staticDefault: Option.none() } : entry),
+          ...toFlagDoc(flag._tag === "Action" ? { ...entry, defaultValue: undefined } : entry),
           required: false
         })
       }

@@ -772,6 +772,13 @@ export const optional = <A, R = never>(param: Flag<A, R>): Flag<Option.Option<A>
 /**
  * Provides a default value for a flag when it's not specified.
  *
+ * **Details**
+ *
+ * Help shows a static default as `(default: …)`. Apply `withDefault` before
+ * `map`, `mapEffect` or `withSchema` so that help can report the value a user
+ * would type; a default applied after them is not shown, and neither is an
+ * effectful default.
+ *
  * **Example** (Providing default values)
  *
  * ```ts import.meta.vitest

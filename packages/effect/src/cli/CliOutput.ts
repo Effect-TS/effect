@@ -748,27 +748,21 @@ interface HelpOptions {
 }
 
 /**
- * Renders a scalar default for help text. Strings are quoted so that empty or
- * whitespace values stay visible; values without an unambiguous command-line
- * spelling are omitted.
+ * Renders a scalar default as a help suffix. Strings are quoted so that empty
+ * or whitespace values stay visible; values without an unambiguous
+ * command-line spelling are omitted.
  */
-const formatDefault = (value: unknown): string | undefined => {
+const defaultSuffix = (value: unknown): string | undefined => {
   switch (typeof value) {
     case "string":
-      return JSON.stringify(value)
+      return `(default: ${JSON.stringify(value)})`
     case "number":
-      return Number.isFinite(value) ? String(value) : undefined
     case "boolean":
     case "bigint":
-      return String(value)
+      return `(default: ${value})`
     default:
       return undefined
   }
-}
-
-const defaultSuffix = (value: unknown): string | undefined => {
-  const formatted = formatDefault(value)
-  return formatted === undefined ? undefined : `(default: ${formatted})`
 }
 
 const withSuffix = (
@@ -833,7 +827,12 @@ const formatHelpDocImpl = (doc: HelpDoc, colors: ColorFunctions, options: HelpOp
       const typePart = flag.type !== "boolean" ? ` ${colors.dim(flag.type)}` : ""
       return {
         left: names + typePart,
-        right: withSuffix(flag.description, defaultSuffix(flag.defaultValue), colors)
+        // Boolean flags are off unless stated otherwise, so only `true` is worth showing.
+        right: withSuffix(
+          flag.description,
+          flag.type === "boolean" && flag.defaultValue === false ? undefined : defaultSuffix(flag.defaultValue),
+          colors
+        )
       }
     })))
     sections.push("")
