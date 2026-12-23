@@ -3089,11 +3089,14 @@ export const concat: {
   2,
   <A, E, R, A2, E2, R2>(self: Stream<A, E, R>, that: Stream<A2, E2, R2>): Stream<A | A2, E | E2, R | R2> => {
     const stream = fromChannel(
-      Channel.flatten(Channel.fromIterator(() => {
+      // Not `fromIterator`, as there is nothing to clean up and a finalizer is costly
+      Channel.flatten(Channel.fromPull(Effect.sync(() => {
         const channels = concatChannels<A | A2, E | E2, R | R2>(self, that)
-        // Omits `return`, as there is nothing to clean up and a finalizer is costly
-        return { next: () => channels.next() }
-      }))
+        return Effect.suspend(() => {
+          const next = channels.next()
+          return next.done ? Cause.done() : Effect.succeed(next.value)
+        })
+      })))
     )
     concatParts.set(stream, [self, that])
     return stream

@@ -250,6 +250,36 @@ describe("Channel", () => {
           }
           yield* Channel.runDrain(make(() => iterator)).pipe(Effect.exit)
           assert.strictEqual(returns, 0)
+
+          const interrupted = yield* Channel.runDrain(make(() => {
+            Fiber.getCurrent()!.interruptUnsafe()
+            return iterator
+          })).pipe(Effect.forkChild)
+          yield* Fiber.await(interrupted)
+          assert.strictEqual(returns, 1)
+        }))
+
+      it.effect(`${name} accesses the source iterator as for...of does`, () =>
+        Effect.gen(function*() {
+          const log: Array<string> = []
+          const iterator: Iterator<number> = {
+            next: () => ({
+              get done() {
+                log.push("done")
+                return false
+              },
+              get value() {
+                log.push("value")
+                return 1
+              }
+            }),
+            get return() {
+              log.push("return")
+              return () => ({ done: true as const, value: undefined })
+            }
+          }
+          yield* Effect.scoped(Effect.flatten(Channel.toPull(make(() => iterator))))
+          assert.deepStrictEqual(log, ["done", "value", "return"])
         }))
     }
 

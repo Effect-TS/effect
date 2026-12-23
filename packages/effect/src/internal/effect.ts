@@ -3576,17 +3576,16 @@ export const orElseSucceed: {
 export const firstSuccessOf = <Eff extends Effect.Effect<any, any, any>>(
   effects: Iterable<Eff>
 ): Effect.Effect<Effect.Success<Eff>, Effect.Error<Eff>, Effect.Services<Eff>> =>
-  withIterator(() => effects[Symbol.iterator](), (next) => {
-    const first = next()
-    if (first.done) {
+  withIterator(() => effects[Symbol.iterator](), (cursor) => {
+    if (!cursor.next()) {
       return die(new Error("Received an empty collection of effects"))
     }
-    function loop(current: IteratorYieldResult<Eff>): Eff {
-      const state = next()
-      if (state.done) return current.value
-      return catch_(current.value, (_) => loop(state)) as any
+    function loop(current: Eff): Eff {
+      if (!cursor.next()) return current
+      const next = cursor.value
+      return catch_(current, (_) => loop(next)) as any
     }
-    return loop(first)
+    return loop(cursor.value)
   })
 
 /** @internal */
@@ -5013,27 +5012,54 @@ export const validate: {
     )
 )
 
-// Closes the iterator on exit unless it is exhausted or `next` threw, as
-// `for...of` does.
+/** @internal */
+export interface Cursor<A, L = unknown> {
+  /** The current element, once `next` returns `true`. */
+  value: A
+  /** The return value, once `next` returns `false`. */
+  leftover: L
+  readonly next: () => boolean
+  readonly close: () => void
+}
+
+/**
+ * Accesses an iterator as `for...of` does: each result is read once, and
+ * `close` does nothing if the iterator is exhausted or reading a result threw.
+ * @internal
+ */
+export const makeCursor = <A, L>(iterator: Iterator<A, L>): Cursor<A, L> => {
+  let open = true
+  const self: Cursor<A, L> = {
+    value: undefined as A,
+    leftover: undefined as L,
+    next() {
+      open = false
+      const result = iterator.next()
+      if (result.done) {
+        self.leftover = result.value
+        return false
+      }
+      self.value = result.value
+      return open = true
+    },
+    close() {
+      if (open) iterator.return?.()
+    }
+  }
+  return self
+}
+
 const withIterator = <A, B, E, R>(
   acquire: LazyArg<Iterator<A>>,
-  use: (next: () => IteratorResult<A>) => Effect.Effect<B, E, R>
+  use: (cursor: Cursor<A>) => Effect.Effect<B, E, R>
 ): Effect.Effect<B, E, R> =>
   withFiber((fiber) => {
-    const iterator = acquire()
-    let open = true
-    if (iterator.return) {
-      onExitUnsafe(fiber, () => {
-        if (open) iterator.return!()
-        return undefined
-      })
-    }
-    return use(() => {
-      open = false
-      const state = iterator.next()
-      open = !state.done
-      return state
+    const cursor = makeCursor(acquire())
+    onExitUnsafe(fiber, () => {
+      cursor.close()
+      return undefined
     })
+    return use(cursor)
   })
 
 /** @internal */
@@ -5051,21 +5077,20 @@ export const findFirst: {
     elements: Iterable<A>,
     predicate: (a: A, i: number) => Effect.Effect<boolean, E, R>
   ): Effect.Effect<Option.Option<A>, E, R> =>
-    withIterator(() => elements[Symbol.iterator](), (next) => findFirstLoop(next, 0, predicate))
+    withIterator(() => elements[Symbol.iterator](), (cursor) => findFirstLoop(cursor, 0, predicate))
 )
 
 const findFirstLoop = <A, E, R>(
-  next: () => IteratorResult<A>,
+  cursor: Cursor<A>,
   index: number,
   predicate: (a: A, i: number) => Effect.Effect<boolean, E, R>
-): Effect.Effect<Option.Option<A>, E, R> => {
-  const state = next()
-  if (state.done) return succeed(Option.none())
-  return flatMap(
-    predicate(state.value, index),
-    (keep) => keep ? succeed(Option.some(state.value)) : findFirstLoop(next, index + 1, predicate)
-  )
-}
+): Effect.Effect<Option.Option<A>, E, R> =>
+  cursor.next()
+    ? flatMap(
+      predicate(cursor.value, index),
+      (keep) => keep ? succeed(Option.some(cursor.value)) : findFirstLoop(cursor, index + 1, predicate)
+    )
+    : succeed(Option.none())
 
 /** @internal */
 export const findFirstFilter: {
@@ -5082,24 +5107,23 @@ export const findFirstFilter: {
     elements: Iterable<A>,
     filter: (input: A, i: number) => Effect.Effect<Result.Result<B, X>, E, R>
   ): Effect.Effect<Option.Option<B>, E, R> =>
-    withIterator(() => elements[Symbol.iterator](), (next) => findFirstFilterLoop(next, 0, filter))
+    withIterator(() => elements[Symbol.iterator](), (cursor) => findFirstFilterLoop(cursor, 0, filter))
 )
 
 const findFirstFilterLoop = <A, B, X, E, R>(
-  next: () => IteratorResult<A>,
+  cursor: Cursor<A>,
   index: number,
   filter: (input: A, i: number) => Effect.Effect<Result.Result<B, X>, E, R>
-): Effect.Effect<Option.Option<B>, E, R> => {
-  const state = next()
-  if (state.done) return succeed(Option.none())
-  return flatMap(
-    filter(state.value, index),
-    (result) =>
-      Result.isSuccess(result)
-        ? succeed(Option.some(result.success))
-        : findFirstFilterLoop(next, index + 1, filter)
-  )
-}
+): Effect.Effect<Option.Option<B>, E, R> =>
+  cursor.next()
+    ? flatMap(
+      filter(cursor.value, index),
+      (result) =>
+        Result.isSuccess(result)
+          ? succeed(Option.some(result.success))
+          : findFirstFilterLoop(cursor, index + 1, filter)
+    )
+    : succeed(Option.none())
 
 /** @internal */
 export const whileLoop: <A, E, R>(options: {
@@ -5177,11 +5201,8 @@ export const head = <A, E, R>(
   self: Effect.Effect<Iterable<A>, E, R>
 ): Effect.Effect<A, E | Cause.NoSuchElementError, R> =>
   flatMap(self, (elements) => {
-    const iterator = elements[Symbol.iterator]()
-    const result = iterator.next()
-    if (result.done) return fail(new NoSuchElementError())
-    iterator.return?.()
-    return succeed(result.value)
+    for (const element of elements) return succeed(element)
+    return fail(new NoSuchElementError())
   })
 
 const arrayValues = Array.prototype[Symbol.iterator]
@@ -5215,14 +5236,14 @@ const forEachSequential = <A, B, E, R>(
       }
     })
   } else {
-    loop = withIterator(() => Reflect.apply(iterate, iterable, noArgs), (next) => {
-      let state = next()
+    loop = withIterator(() => Reflect.apply(iterate, iterable, noArgs), (cursor) => {
+      let more = cursor.next()
       return whileLoop({
-        while: () => !state.done,
-        body: () => f(state.value!, index++),
+        while: () => more,
+        body: () => f(cursor.value, index++),
         step: (b) => {
           if (out) out.push(b)
-          state = next()
+          more = cursor.next()
         }
       })
     })

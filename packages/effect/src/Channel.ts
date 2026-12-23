@@ -39,7 +39,16 @@ import type * as Filter from "./Filter.ts"
 import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity as identity_ } from "./Function.ts"
 import * as Count from "./internal/count.ts"
-import { ClockRef, endSpan, findRecoverableError, ignoreCauseLogger } from "./internal/effect.ts"
+import {
+  ClockRef,
+  type Cursor,
+  endSpan,
+  findRecoverableError,
+  ignoreCauseLogger,
+  makeCursor,
+  scopeAddFinalizerUnsafe,
+  scopeRemoveFinalizerUnsafe
+} from "./internal/effect.ts"
 import { addSpanStackTrace } from "./internal/tracer.ts"
 import * as Iterable from "./Iterable.ts"
 import * as Latch from "./Latch.ts"
@@ -726,38 +735,35 @@ export const acquireRelease: {
  * @since 4.0.0
  */
 export const fromIterator = <A, L>(iterator: LazyArg<Iterator<A, L>>): Channel<A, never, L> =>
-  fromIteratorWith(iterator, (iter, state) =>
-    Effect.suspend(() => {
-      state.open = false
-      const result = iter.next()
-      if (result.done) return Cause.done(result.value)
-      state.open = true
-      return Effect.succeed(result.value)
-    }))
+  fromIteratorWith(
+    iterator,
+    (cursor, next) =>
+      Effect.suspend((): Pull.Pull<A, never, L> => next() ? Effect.succeed(cursor.value) : Cause.done(cursor.leftover))
+  )
 
-// Closes the iterator with the channel scope while `state.open` is set. Pulls
-// clear it when the iterator is exhausted or `next` throws, as `for...of` does
-// not close the iterator then.
+// Closes the iterator with the channel scope. The finalizer is removed once the
+// iterator is exhausted, so `flatMap` can reuse the scope for the next channel.
 const fromIteratorWith = <A, L, B>(
   iterator: LazyArg<Iterator<A, L>>,
-  makePull: (iter: Iterator<A, L>, state: { open: boolean }) => Pull.Pull<B, never, L>
+  makePull: (cursor: Cursor<A, L>, next: () => boolean) => Pull.Pull<B, never, L>
 ): Channel<B, never, L> =>
   fromTransform((_, scope) =>
-    Effect.suspend(() => {
-      const iter = iterator()
-      const state = { open: true }
-      const pull = makePull(iter, state)
-      return iter.return
-        ? Effect.as(
-          Scope.addFinalizer(
-            scope,
-            Effect.sync(() => {
-              if (state.open) iter.return!()
-            })
-          ),
-          pull
-        )
-        : Effect.succeed(pull)
+    // Acquires and registers in one step, so an interrupt cannot come in between
+    Effect.sync(() => {
+      const cursor = makeCursor(iterator())
+      if (scope.state._tag === "Closed") {
+        cursor.close()
+      } else {
+        scopeAddFinalizerUnsafe(scope, cursor, () => {
+          cursor.close()
+          return Exit.void
+        })
+      }
+      return makePull(cursor, () => {
+        if (cursor.next()) return true
+        scopeRemoveFinalizerUnsafe(scope, cursor)
+        return false
+      })
     })
   )
 
@@ -862,25 +868,15 @@ export const fromIteratorArray = <A, L>(
   chunkSize = DefaultChunkSize
 ): Channel<Arr.NonEmptyReadonlyArray<A>, never, L> => {
   const size = Count.normalizeNonEmpty(chunkSize)
-  return fromIteratorWith(iterator, (iter, state) => {
-    let done = Option.none<L>()
-    return Effect.suspend(() => {
-      if (done._tag === "Some") return Cause.done(done.value)
+  return fromIteratorWith(iterator, (cursor, next) => {
+    let done = false
+    return Effect.suspend((): Pull.Pull<Arr.NonEmptyReadonlyArray<A>, never, L> => {
       const buffer: Array<A> = []
-      state.open = false
-      while (buffer.length < size) {
-        const result = iter.next()
-        if (result.done) {
-          if (buffer.length === 0) {
-            return Cause.done(result.value)
-          }
-          done = Option.some(result.value)
-          return Effect.succeed(buffer as any as Arr.NonEmptyReadonlyArray<A>)
-        }
-        buffer.push(result.value)
+      while (!done && buffer.length < size) {
+        if (next()) buffer.push(cursor.value)
+        else done = true
       }
-      state.open = true
-      return Effect.succeed(buffer as any as Arr.NonEmptyReadonlyArray<A>)
+      return Arr.isArrayNonEmpty(buffer) ? Effect.succeed(buffer) : Cause.done(cursor.leftover)
     })
   })
 }

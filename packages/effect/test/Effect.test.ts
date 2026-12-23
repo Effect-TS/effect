@@ -6220,6 +6220,42 @@ describe("Effect", () => {
         assert.strictEqual(returns, 1)
       }))
 
+    it.effect("accesses the source iterator as for...of does", () =>
+      Effect.gen(function*() {
+        const log: Array<string> = []
+        const source: Iterable<Effect.Effect<number>> = {
+          [Symbol.iterator]: () => ({
+            next: () => ({
+              get done() {
+                log.push("done")
+                return false
+              },
+              get value() {
+                log.push("value")
+                return Effect.succeed(1)
+              }
+            }),
+            get return() {
+              log.push("return")
+              return () => ({ done: true as const, value: undefined })
+            }
+          })
+        }
+        const accesses = (effect: Effect.Effect<unknown, unknown>) =>
+          Effect.exit(effect).pipe(Effect.map(() => log.splice(0)))
+
+        const expected = ["done", "value", "return"]
+        assert.deepStrictEqual(yield* accesses(Effect.forEach(source, () => Effect.fail("boom"))), expected)
+        assert.deepStrictEqual(yield* accesses(Effect.head(Effect.succeed(source))), expected)
+        assert.deepStrictEqual(yield* accesses(Effect.findFirst(source, () => Effect.succeed(true))), expected)
+        assert.deepStrictEqual(
+          yield* accesses(Effect.findFirstFilter(source, () => Effect.succeed(Result.succeed(1)))),
+          expected
+        )
+        // Reads one effect ahead
+        assert.deepStrictEqual(yield* accesses(Effect.firstSuccessOf(source)), ["done", "value", ...expected])
+      }))
+
     it.effect("all closes a generator source when an effect fails", () =>
       Effect.gen(function*() {
         const source = track<Effect.Effect<number, "boom">>(
