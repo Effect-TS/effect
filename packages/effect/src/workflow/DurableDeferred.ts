@@ -326,6 +326,8 @@ const recordHeld = Effect.fnUntraced(function*<A, E, R>(
       const local: WorkflowInstance["Service"] = {
         ...instance,
         suspended: false,
+        failed: false,
+        cause: undefined,
         activityState: { count: 0, latch: Latch.makeUnsafe() }
       }
       // A losing branch parked on a durable wait has already exited when the
@@ -348,14 +350,20 @@ const recordHeld = Effect.fnUntraced(function*<A, E, R>(
           return Option.some(exit)
         }),
         // The waits are over once the body has a result. Otherwise every branch
-        // parked, or an enclosing race interrupted the body, and the waits move
-        // to the enclosing owner, if any, to be released when that race settles.
+        // parked, or the body was interrupted by a preempted run or an enclosing
+        // race. The waits then move to the enclosing owner, if any, to be released
+        // when that race settles, and a failure that needs an explicit `resume`
+        // moves to the enclosing instance so an automatic wake cannot replay it.
         Effect.onExit((result) =>
           Effect.sync(() => {
             if (Exit.isSuccess(result) && Option.isSome(result.value)) {
               releaseAwaits(instance, owned)
             } else {
               awaitOwners.get(instance)?.push(...owned)
+              if (local.failed) instance.failed = true
+              if (local.cause) {
+                instance.cause = instance.cause ? Cause.combine(instance.cause, local.cause) : local.cause
+              }
             }
           })
         )

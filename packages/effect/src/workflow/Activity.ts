@@ -189,6 +189,9 @@ export const make: <
  *   in the same schedule step.
  * - Changing a running workflow's policy can stop replay early or repeat
  *   completed waits.
+ * - Under `Workflow.SuspendOnFailure`, `resume` starts the policy over if any
+ *   activity failed in the last attempt, even if that error was handled. Keep
+ *   checks that should not rerun activities outside the retried effect.
  *
  * @stability unstable
  * @category error handling
@@ -259,7 +262,8 @@ export const retry: {
       }
       const loop: Effect.Effect<any, any, any> = Effect.catchCause(policy, (cause) => {
         if (
-          // Without a stored failure, replay already runs the effect again.
+          // Without a stored failure, replaying the last attempt is enough. A handled
+          // failure still counts, because `cause` may be derived from it.
           !retrying?.activityFailed ||
           Cause.hasInterruptsOnly(cause) ||
           // The run has ended, so a finalizer handles the failure itself.
