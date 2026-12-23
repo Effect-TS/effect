@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as Effect from "effect/Effect"
+import * as HttpServer from "effect/http/HttpServer"
 import * as Layer from "effect/Layer"
 import { parseArgs } from "node:util"
-import * as DevToolsServer from "../DevToolsServer.ts"
+import * as Serve from "./serve.ts"
 
 const usage = `Usage: effect-ui-devtools [--port <n>] [--size <n>] [--keep <n>] [--dispatch]
                           [--field <name>]...
@@ -12,6 +13,7 @@ Runs the Effect UI DevTools MCP server. Pages connect with
 DevTools.layer({ server: "<url>" }), terminal apps with
 DevToolsHeadless.layer({ server: "<url>" }), agents with <url>/mcp.
 Open <url> in a browser to inspect the newest session.
+Use --port 0 to listen on a free port. The printed <url> has the port.
 Repeat --field to show top-level message or Command argument fields, such as
 commandId, in list_entries rows and the server's viewer.`
 
@@ -49,15 +51,18 @@ if (values.help === true) {
     dispatch: values.dispatch === true,
     fields: values.field
   }
-  const url = DevToolsServer.url(options)
-  Layer.build(DevToolsServer.layer(options)).pipe(
-    Effect.andThen(
-      Effect.sync(() =>
-        process.stdout.write(
-          "Effect UI DevTools: " + url + "\nEffect UI DevTools MCP server: " +
-            url + "/mcp\n"
+  Layer.build(
+    Layer.provideMerge(Serve.app(options), Serve.listener(options))
+  ).pipe(
+    Effect.flatMap((context) =>
+      HttpServer.addressFormattedWith((url) =>
+        Effect.sync(() =>
+          process.stdout.write(
+            "Effect UI DevTools: " + url + "\nEffect UI DevTools MCP server: " +
+              url + "/mcp\n"
+          )
         )
-      )
+      ).pipe(Effect.provide(context))
     ),
     Effect.andThen(Effect.never),
     Effect.scoped,

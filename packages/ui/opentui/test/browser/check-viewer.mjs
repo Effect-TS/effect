@@ -19,40 +19,54 @@ const expect = (ok, what, detail) => {
 const line = (child, pattern) =>
   new Promise((resolve, reject) => {
     let out = ""
-    const timer = setTimeout(() =>
+    const fail = (reason) => {
+      stop()
       reject(
-        new Error("no line matching " + pattern + " in " + JSON.stringify(out))
-      ), 10_000)
+        new Error(
+          reason + " before a line matching " + pattern + " in " +
+            JSON.stringify(out)
+        )
+      )
+    }
+    const timer = setTimeout(() => fail("timed out"), 10_000)
     const read = (chunk) => {
       out += chunk
       const match = out.match(pattern)
       if (match === null) {
         return
       }
+      stop()
+      resolve(match)
+    }
+    const closed = () => fail("the process exited")
+    const stop = () => {
       clearTimeout(timer)
       child.stdout.off("data", read)
-      resolve(match)
+      child.off("close", closed)
     }
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", read)
+    child.on("close", closed)
   })
 
-const server = spawn(bin, ["--port", "47790"], {
+// The OS picks the port, because any fixed one may be in use.
+const server = spawn(bin, ["--port", "0"], {
   stdio: ["ignore", "pipe", "inherit"]
 })
-const terminal = spawn(process.execPath, [
-  "--experimental-ffi",
-  "--no-warnings",
-  app,
-  "http://127.0.0.1:47790"
-], {
-  stdio: ["pipe", "pipe", "inherit"]
-})
+let terminal
 const browser = await chromium.launch(
   executablePath === undefined ? undefined : { executablePath }
 )
 try {
-  const [, url] = await line(server, /Effect UI DevTools: (\S+)/)
+  const [, url] = await line(server, /Effect UI DevTools: (\S+)\n/)
+  terminal = spawn(process.execPath, [
+    "--experimental-ffi",
+    "--no-warnings",
+    app,
+    url
+  ], {
+    stdio: ["pipe", "pipe", "inherit"]
+  })
   terminal.stdin.write("ab\n")
   await line(terminal, /Hello ab/)
 
@@ -101,7 +115,7 @@ try {
   failures.push(String(error).split("\n")[0])
 } finally {
   await browser.close()
-  terminal.kill()
+  terminal?.kill()
   server.kill()
 }
 for (const failure of failures) console.log(failure)
