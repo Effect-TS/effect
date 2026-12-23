@@ -5568,6 +5568,26 @@ console.log(JSON.stringify(Schema.toJsonSchemaDocument(schema), null, 2))
 */
 ```
 
+#### Numeric limits
+
+`Schema.Number` accepts `NaN`, `Infinity` and `-Infinity`, which JSON numbers cannot represent, so its JSON form is a number or one of three strings. The generated JSON Schema describes that encoded form. Checks such as `isBetween`, `isGreaterThan` and `isMultipleOf` apply to the decoded number, so they are enforced when decoding but do not appear in the output.
+
+Use `Schema.Finite` (or `Schema.Int`) when the limits must appear in the JSON Schema. These schemas encode to plain JSON numbers, so their checks are kept.
+
+**Example** (Including numeric limits in the JSON Schema)
+
+```ts
+import { Schema } from "effect"
+
+const isLevel = Schema.isBetween({ minimum: 0, maximum: 10 })
+
+console.log(JSON.stringify(Schema.toJsonSchemaDocument(Schema.Number.check(isLevel)).schema))
+// {"anyOf":[{"type":"number"},{"type":"string","enum":["Infinity","-Infinity","NaN"]}]}
+
+console.log(JSON.stringify(Schema.toJsonSchemaDocument(Schema.Finite.check(isLevel)).schema))
+// {"type":"number","minimum":0,"maximum":10}
+```
+
 #### Optional fields / elements
 
 Optional fields are converted to optional fields or elements in the JSON Schema.
