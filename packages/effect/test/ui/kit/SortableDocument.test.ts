@@ -72,8 +72,8 @@ const Board = Html.component({
 })
 
 // A horizontal list of tiles followed by `trackDrag`, with how each drag ended.
-const tileList = Effect.fnUntraced(function*(ids: ReadonlyArray<string>) {
-  const app = yield* container
+const tileList = Effect.fnUntraced(function*(ids: ReadonlyArray<string>, parent?: Element, node?: HTMLElement) {
+  const app = parent ?? (yield* container)
   const list = app.appendChild(document.createElement("ul"))
   list.setAttribute(Sortable.list, "tiles")
   const tiles = ids.map((id) => {
@@ -84,7 +84,7 @@ const tileList = Effect.fnUntraced(function*(ids: ReadonlyArray<string>) {
   const place = yield* layout
   const ends: Array<Sortable.Event> = []
   yield* Effect.forkScoped(
-    Stream.runForEach(Sortable.trackDrag(list, { orientation: "horizontal" }), (event) =>
+    Stream.runForEach(Sortable.trackDrag(node ?? list, { orientation: "horizontal" }), (event) =>
       Effect.sync(() => {
         if (event._tag === "Dropped" || event._tag === "Cancelled") ends.push(event)
       }))
@@ -238,4 +238,157 @@ describe("Sortable in a document", { concurrent: false }, () => {
         { _tag: "Dropped", id: "tile-4", from: { list: "tiles", index: 4 }, to: { list: "tiles", index: 0 } }
       ])
     }))
+
+  it.effect("a one-line horizontal trackDrag keeps a vertical scroller still at its top edge and still scrolls it sideways", () =>
+    Effect.gen(function*() {
+      // A 600x400 box at (100, 200), scrolled to 1000, with five 120px columns at its top edge.
+      const scroller = yield* container
+      scroller.style.overflowX = "auto"
+      scroller.style.overflowY = "auto"
+      let scrollLeft = 0
+      let scrollTop = 1000
+      Object.defineProperties(scroller, {
+        clientWidth: { value: 600 },
+        clientHeight: { value: 400 },
+        scrollWidth: { value: 2000 },
+        scrollHeight: { value: 3000 },
+        scrollLeft: { get: () => scrollLeft },
+        scrollTop: { get: () => scrollTop }
+      })
+      scroller.scrollBy = ((x: number, y: number) => {
+        scrollLeft = Math.min(1400, Math.max(0, scrollLeft + x))
+        scrollTop = Math.min(2600, Math.max(0, scrollTop + y))
+      }) as typeof scroller.scrollBy
+      const frames: Array<FrameRequestCallback> = []
+      const requestFrame = window.requestAnimationFrame
+      window.requestAnimationFrame = (frame) => frames.push(frame)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (window.requestAnimationFrame = requestFrame)))
+      const { list, place, tiles } = yield* tileList(["a", "b", "c", "d", "e"], scroller)
+      place(scroller, 100, 200, 600, 400)
+      place(list, 100, 200, 600, 40)
+      tiles.forEach((tile, i) => place(tile, 100 + 120 * i, 200, 120, 40))
+
+      pointer(tiles[0], "pointerdown", 160, 220, "mouse")
+      pointer(tiles[0], "pointermove", 170, 220, "mouse")
+      frames.shift()!(0)
+      assert.strictEqual(scrollTop, 1000)
+      assert.strictEqual(scrollLeft, 0)
+      assert.strictEqual(frames.length, 0)
+
+      pointer(tiles[0], "pointermove", 690, 220, "mouse")
+      frames.shift()!(0)
+      assert.strictEqual(scrollLeft, 16)
+      assert.strictEqual(scrollTop, 1000)
+      pointer(tiles[0], "pointerup", 690, 220, "mouse")
+    }).pipe(Effect.scoped))
+
+  it.effect("a wrapped horizontal trackDrag still scrolls a vertical scroller near its bottom edge", () =>
+    Effect.gen(function*() {
+      // A 640x300 box holding a 6-column grid of 20 tiles on four lines.
+      const scroller = yield* container
+      scroller.style.overflowY = "auto"
+      let scrollTop = 0
+      Object.defineProperties(scroller, {
+        clientHeight: { value: 300 },
+        scrollHeight: { value: 1000 },
+        scrollTop: { get: () => scrollTop }
+      })
+      scroller.scrollBy = ((_x: number, y: number) => {
+        scrollTop = Math.min(700, Math.max(0, scrollTop + y))
+      }) as typeof scroller.scrollBy
+      const frames: Array<FrameRequestCallback> = []
+      const requestFrame = window.requestAnimationFrame
+      window.requestAnimationFrame = (frame) => frames.push(frame)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (window.requestAnimationFrame = requestFrame)))
+      const { list, place, tiles } = yield* tileList(
+        Array.from({ length: 20 }, (_, i) => `tile-${i}`),
+        scroller
+      )
+      place(scroller, 0, 0, 640, 300)
+      place(list, 0, 0, 640, 424)
+      tiles.forEach((tile, i) => place(tile, (i % 6) * 108, Math.floor(i / 6) * 108, 100, 100))
+
+      pointer(tiles[0], "pointerdown", 50, 50, "mouse")
+      pointer(tiles[0], "pointermove", 250, 280, "mouse")
+      frames.shift()!(0)
+      assert.strictEqual(scrollTop, 12)
+      pointer(tiles[0], "pointerup", 250, 280, "mouse")
+    }).pipe(Effect.scoped))
+
+  it.effect("a horizontal trackDrag mounted around one short list scrolls sideways only", () =>
+    Effect.gen(function*() {
+      // Track on the scroller wrapping the list, not on the list itself.
+      const scroller = yield* container
+      scroller.style.overflowX = "auto"
+      scroller.style.overflowY = "auto"
+      let scrollTop = 1000
+      Object.defineProperties(scroller, {
+        clientWidth: { value: 600 },
+        clientHeight: { value: 400 },
+        scrollWidth: { value: 2000 },
+        scrollHeight: { value: 3000 },
+        scrollLeft: { get: () => 0 },
+        scrollTop: { get: () => scrollTop }
+      })
+      scroller.scrollBy = ((_x: number, y: number) => {
+        scrollTop = Math.min(2600, Math.max(0, scrollTop + y))
+      }) as typeof scroller.scrollBy
+      const frames: Array<FrameRequestCallback> = []
+      const requestFrame = window.requestAnimationFrame
+      window.requestAnimationFrame = (frame) => frames.push(frame)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (window.requestAnimationFrame = requestFrame)))
+      const { list, place, tiles } = yield* tileList(["a", "b", "c", "d", "e"], scroller, scroller)
+      place(scroller, 100, 200, 600, 400)
+      place(list, 100, 200, 600, 40)
+      tiles.forEach((tile, i) => place(tile, 100 + 120 * i, 200, 120, 40))
+
+      pointer(tiles[0], "pointerdown", 160, 220, "mouse")
+      pointer(tiles[0], "pointermove", 170, 220, "mouse")
+      frames.shift()!(0)
+      assert.strictEqual(scrollTop, 1000)
+      pointer(tiles[0], "pointerup", 170, 220, "mouse")
+    }).pipe(Effect.scoped))
+
+  it.effect("a horizontal trackDrag around several lists keeps scrolling vertically", () =>
+    Effect.gen(function*() {
+      const scroller = yield* container
+      scroller.style.overflowY = "auto"
+      let scrollTop = 1000
+      Object.defineProperties(scroller, {
+        clientHeight: { value: 400 },
+        scrollHeight: { value: 3000 },
+        scrollTop: { get: () => scrollTop }
+      })
+      scroller.scrollBy = ((_x: number, y: number) => {
+        scrollTop = Math.min(2600, Math.max(0, scrollTop + y))
+      }) as typeof scroller.scrollBy
+      const frames: Array<FrameRequestCallback> = []
+      const requestFrame = window.requestAnimationFrame
+      window.requestAnimationFrame = (frame) => frames.push(frame)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (window.requestAnimationFrame = requestFrame)))
+      const listA = scroller.appendChild(document.createElement("ul"))
+      listA.setAttribute(Sortable.list, "one")
+      const rowA = listA.appendChild(document.createElement("li"))
+      rowA.setAttribute(Sortable.item, "a")
+      const listB = scroller.appendChild(document.createElement("ul"))
+      listB.setAttribute(Sortable.list, "two")
+      const rowB = listB.appendChild(document.createElement("li"))
+      rowB.setAttribute(Sortable.item, "b")
+      yield* Effect.forkScoped(
+        Stream.runDrain(Sortable.trackDrag(scroller, { orientation: "horizontal" }))
+      )
+      yield* tick
+      const place = yield* layout
+      place(scroller, 100, 200, 600, 400)
+      place(listA, 100, 200, 300, 40)
+      place(listB, 400, 200, 300, 40)
+      place(rowA, 100, 200, 120, 40)
+      place(rowB, 400, 200, 120, 40)
+
+      pointer(rowA, "pointerdown", 160, 220, "mouse")
+      pointer(rowA, "pointermove", 170, 220, "mouse")
+      frames.shift()!(0)
+      assert.strictEqual(scrollTop, 988)
+      pointer(rowA, "pointerup", 170, 220, "mouse")
+    }).pipe(Effect.scoped))
 })

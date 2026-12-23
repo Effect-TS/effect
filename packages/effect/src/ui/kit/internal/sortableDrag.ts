@@ -181,6 +181,25 @@ const laidOut = (node: Element): { x: number; y: number } => {
   return { x, y }
 }
 
+// Whether a drag under `node` is in one list whose rows all share a line, so
+// it has no row above or below to scroll into view. Several lists under a
+// node keep both axes, as rows can move between them.
+const onOneLine = (node: Element): boolean => {
+  const lists = node.matches(listSelector)
+    ? [node]
+    : Array.from(node.querySelectorAll(listSelector)).filter((list) => owns(node, list))
+  if (lists.length !== 1) return false
+  let top = -Infinity
+  let bottom = Infinity
+  for (const row of rowsOf(lists[0]!)) {
+    const rect = row.getBoundingClientRect()
+    if (rect.top === rect.bottom) continue
+    top = Math.max(top, rect.top)
+    bottom = Math.min(bottom, rect.bottom)
+  }
+  return top < bottom
+}
+
 const scrolls = (overflow: string | undefined): boolean => overflow === "auto" || overflow === "scroll"
 
 const overflows = (element: Element): boolean => {
@@ -201,7 +220,8 @@ const toward = (start: number, end: number, at: number): number => {
 
 // Scrolls the innermost scroller around `from` that holds the pointer near
 // one of its edges, the viewport last. Returns whether anything scrolled.
-const scrollNear = (from: Element, x: number, y: number): boolean => {
+// A drag in a one-line horizontal list only scrolls sideways.
+const scrollNear = (from: Element, x: number, y: number, sideways: boolean): boolean => {
   const document = from.ownerDocument
   const view = document.defaultView
   if (view === null) return false
@@ -214,7 +234,7 @@ const scrollNear = (from: Element, x: number, y: number): boolean => {
       : at.getBoundingClientRect()
     if (!inside(rect, x, y)) continue
     const dx = toward(rect.left, rect.right, x)
-    const dy = toward(rect.top, rect.bottom, y)
+    const dy = sideways ? 0 : toward(rect.top, rect.bottom, y)
     if (dx === 0 && dy === 0) continue
     const { scrollLeft, scrollTop } = at
     at.scrollBy?.(dx, dy)
@@ -338,6 +358,7 @@ export const followDrags = (
     // The pointer's latest position, which the preview reads.
     const point = { x, y }
     let frame = 0
+    let sideways = false
 
     // The box the row would have now if it hadn't been dragged, which moves
     // with any scrolling and with layout changes such as a resize.
@@ -376,7 +397,7 @@ export const followDrags = (
     }
     const scroll = () => {
       frame = 0
-      if (!scrollNear(under ?? row, x, y)) return
+      if (!scrollNear(under ?? row, x, y, sideways)) return
       follow()
       frame = view?.requestAnimationFrame(scroll) ?? 0
     }
@@ -384,6 +405,7 @@ export const followDrags = (
       const at = placeNow()
       if (at === undefined) return false
       self.phase = "dragging"
+      sideways = options().horizontal && onOneLine(node)
       base = scrolled(element)
       from = at
       pointers.set(down.pointerId, point)

@@ -417,4 +417,78 @@ describe("SortableList in a document", { concurrent: false }, () => {
       yield* tick
       assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
     }).pipe(Effect.scoped))
+
+  it.effect("a horizontal SortableList on one line keeps a vertical scroller still at its top edge and still scrolls it sideways", () =>
+    Effect.gen(function*() {
+      const Message = UiSchema.TaggedEnum({
+        Reordered: { from: Schema.Number, to: Schema.Number }
+      })
+      const HorizontalList = Html.component({
+        name: "HorizontalList",
+        model: Schema.Struct({ items: Schema.Array(Schema.String) }),
+        message: Message
+      }).make({
+        init: () => ({ items: ["a", "b", "c", "d", "e"] }),
+        update: {
+          Reordered: ($, { from, to }) => $.evolve({ items: reorder($.model.items, from, to) })
+        },
+        view: (h, model) =>
+          h.div.attr("id", "box").children(
+            SortableList(h, {
+              props: { items: model.items, orientation: "horizontal" },
+              onEmit: { Reordered: ({ from, to }) => Message.Reordered({ from, to }) },
+              view: (sortableList) =>
+                sortableList.list(h.ul.attr("id", "list")).children(
+                  model.items.map((id) =>
+                    sortableList.item({ element: h.li.attr("id", id), id }).children(
+                      sortableList.handle({ element: h.button.attr("id", `handle-${id}`), id }).children(id)
+                    )
+                  )
+                )
+            })
+          )
+      })
+
+      const app = yield* container
+      yield* BrowserHost.mountEffect(HorizontalList, {}, app)
+      yield* tick
+      const box = byId("box")
+      box.style.overflowX = "auto"
+      box.style.overflowY = "auto"
+      let scrollLeft = 0
+      let scrollTop = 1000
+      Object.defineProperties(box, {
+        clientWidth: { value: 600 },
+        clientHeight: { value: 400 },
+        scrollWidth: { value: 2000 },
+        scrollHeight: { value: 3000 },
+        scrollLeft: { get: () => scrollLeft },
+        scrollTop: { get: () => scrollTop }
+      })
+      box.scrollBy = ((x: number, y: number) => {
+        scrollLeft = Math.min(1400, Math.max(0, scrollLeft + x))
+        scrollTop = Math.min(2600, Math.max(0, scrollTop + y))
+      }) as typeof box.scrollBy
+      const frames: Array<FrameRequestCallback> = []
+      const requestFrame = window.requestAnimationFrame
+      window.requestAnimationFrame = (frame) => frames.push(frame)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (window.requestAnimationFrame = requestFrame)))
+      const place = yield* layout
+      place(box, 100, 200, 600, 400)
+      place(byId("list"), 100, 200, 600, 40)
+      ;["a", "b", "c", "d", "e"].forEach((id, i) => place(byId(id), 100 + 120 * i, 200, 120, 40))
+
+      pointer(byId("a"), "pointerdown", 160, 220, "mouse")
+      pointer(byId("a"), "pointermove", 170, 220, "mouse")
+      frames.shift()!(0)
+      assert.strictEqual(scrollTop, 1000)
+      assert.strictEqual(scrollLeft, 0)
+      assert.strictEqual(frames.length, 0)
+
+      pointer(byId("a"), "pointermove", 690, 220, "mouse")
+      frames.shift()!(0)
+      assert.strictEqual(scrollLeft, 16)
+      assert.strictEqual(scrollTop, 1000)
+      pointer(byId("a"), "pointerup", 690, 220, "mouse")
+    }).pipe(Effect.scoped))
 })
