@@ -332,7 +332,9 @@ export const register = <A>(app: Layer.Layer<A, never, Surface>): void => {
                 onProps: props.subscribe
               }).pipe(Context.add(Native.Device, device))
             )
-          ))
+          )).pipe(
+            Effect.ignoreCause({ log: "Unhandled", message: "Unhandled error in NativeApp" })
+          )
         )
       })
     },

@@ -130,6 +130,65 @@ describe("NativeApp", { concurrent: false }, () => {
     assert.strictEqual(FakeFabric.print(fabric.committed()), "")
   })
 
+  it("reports a defect while the app Layer builds", async () => {
+    const logged: Array<ReadonlyArray<unknown>> = []
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => logged.push(args))
+    const error = vi.spyOn(console, "error").mockImplementation((...args) => logged.push(args))
+    try {
+      NativeApp.register(
+        NativeApp.mount(
+          Greeting,
+          Effect.sync((): { name: string } => {
+            throw new TypeError("startup failure")
+          })
+        )
+      )
+      global.RN$AppRegistry.runApplication("main", { rootTag: 61 })
+      await settle()
+      assert.strictEqual(logged.length, 1)
+      const output = logged[0].map(String).join(" ")
+      assert.include(output, "ERROR")
+      assert.include(output, "TypeError: startup failure")
+      global.RN$stopSurface(61)
+      await settle()
+      assert.strictEqual(logged.length, 1)
+    } finally {
+      log.mockRestore()
+      error.mockRestore()
+    }
+  })
+
+  it("logs nothing when native stops a running surface", async () => {
+    const logged: Array<ReadonlyArray<unknown>> = []
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => logged.push(args))
+    const error = vi.spyOn(console, "error").mockImplementation((...args) => logged.push(args))
+    try {
+      NativeApp.register(
+        NativeApp.mount(
+          Greeting,
+          NativeApp.Surface.useSync(({ props }) => ({
+            name: String(props.name)
+          }))
+        )
+      )
+      global.RN$AppRegistry.runApplication("main", {
+        rootTag: 71,
+        initialProps: { name: "Tim" }
+      })
+      await settle()
+      assert.strictEqual(
+        FakeFabric.print(fabric.committed()),
+        "<RCTText>Hello, Tim</>"
+      )
+      global.RN$stopSurface(71)
+      await settle()
+      assert.deepStrictEqual(logged, [])
+    } finally {
+      log.mockRestore()
+      error.mockRestore()
+    }
+  })
+
   it("passes replaced props to the root with Native.Host, skipping equal ones", async () => {
     const runs: Array<unknown> = []
     NativeApp.register(
