@@ -1,12 +1,25 @@
 import * as DenoFileSystem from "@effect/platform-deno/DenoFileSystem"
 import { assert, describe, it } from "@effect/vitest"
+import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
-import { afterEach } from "vitest"
+import type * as NFS from "node:fs/promises"
+import { afterEach, vi } from "vitest"
 import { testLayer } from "../../../effect/test/FileSystem.test-utils.ts"
+
+const statfsStub = vi.hoisted(() => ({ stats: undefined as Record<string, bigint> | undefined }))
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NFS>()
+  return {
+    ...actual,
+    statfs: (path: string, options: { bigint: true }) =>
+      statfsStub.stats === undefined ? actual.statfs(path, options) : Promise.resolve(statfsStub.stats)
+  }
+})
 
 describe("FileSystem", () =>
   testLayer(DenoFileSystem.layer, {
@@ -25,6 +38,32 @@ describe("stat", () => {
 
       assert.strictEqual(info.dev, BigInt(native.dev))
       assert.deepStrictEqual(info.ino, Option.map(Option.fromNullishOr(native.ino), BigInt))
+    }).pipe(Effect.provide(DenoFileSystem.layer)))
+})
+
+describe("statfs", { concurrent: false }, () => {
+  afterEach(() => {
+    statfsStub.stats = undefined
+  })
+
+  it.effect("preserves safe counts, clamps wrapped negative bavail, and rejects unsafe counts", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
+
+      statfsStub.stats = {
+        bsize: 4096n,
+        frsize: 4096n,
+        blocks: maxSafe,
+        bavail: BigInt(Number(BigInt.asUintN(64, -1_000_000n)))
+      }
+      assert.deepStrictEqual(yield* fs.statfs("."), {
+        total: ByteSize.bytes(4096n * maxSafe),
+        available: ByteSize.bytes(0)
+      })
+
+      statfsStub.stats = { bsize: 4096n, frsize: 4096n, blocks: maxSafe + 2n, bavail: 7n }
+      assert.strictEqual((yield* Effect.flip(fs.statfs("."))).reason._tag, "InvalidData")
     }).pipe(Effect.provide(DenoFileSystem.layer)))
 })
 

@@ -1532,6 +1532,62 @@ export class InvalidUserInputError extends Schema.Error<InvalidUserInputError>(
   }
 }
 
+/**
+ * Error indicating the application refused a request before it reached the
+ * provider.
+ *
+ * **When to use**
+ *
+ * Use when a `LanguageModel.ProviderTransformer` enforces a local policy, such
+ * as a token budget, and stops a request from being sent.
+ *
+ * **Example** (Rejecting a request locally)
+ *
+ * ```ts import.meta.vitest
+ * import { AiError } from "effect/ai"
+ *
+ * const error = new AiError.RequestRejectedError({
+ *   description: "Token budget exhausted"
+ * })
+ *
+ * const result = [error.message, error.isRetryable] // => ["Request rejected: Token budget exhausted", false]
+ * ```
+ *
+ * @see {@link QuotaExhaustedError} for account limits reported by the provider
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.3.0
+ */
+export class RequestRejectedError extends Schema.Error<RequestRejectedError>(
+  "effect/ai/AiError/RequestRejectedError"
+)({
+  _tag: Schema.tag("RequestRejectedError"),
+  description: Schema.String
+}) {
+  /**
+   * Marks `RequestRejectedError` as a semantic AI error reason for runtime guards.
+   *
+   * @stability unstable
+   * @since 4.3.0
+   */
+  readonly [ReasonTypeId] = ReasonTypeId
+
+  /**
+   * Requests refused by a local policy are not retryable.
+   *
+   * @stability unstable
+   * @since 4.3.0
+   */
+  get isRetryable(): boolean {
+    return false
+  }
+
+  override get message(): string {
+    return `Request rejected: ${this.description}`
+  }
+}
+
 // =============================================================================
 // AiErrorReason Union
 // =============================================================================
@@ -1569,6 +1625,7 @@ export type AiErrorReason =
   | ToolConfigurationError
   | ToolkitRequiredError
   | InvalidUserInputError
+  | RequestRejectedError
 
 /**
  * Schema for validating and parsing AI error reasons.
@@ -1606,7 +1663,8 @@ export const AiErrorReason: Schema.Union<[
   typeof ToolResultEncodingError,
   typeof ToolConfigurationError,
   typeof ToolkitRequiredError,
-  typeof InvalidUserInputError
+  typeof InvalidUserInputError,
+  typeof RequestRejectedError
 ]> = Schema.Union([
   RateLimitError,
   QuotaExhaustedError,
@@ -1626,7 +1684,8 @@ export const AiErrorReason: Schema.Union<[
   ToolResultEncodingError,
   ToolConfigurationError,
   ToolkitRequiredError,
-  InvalidUserInputError
+  InvalidUserInputError,
+  RequestRejectedError
 ])
 
 // =============================================================================

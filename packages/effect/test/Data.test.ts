@@ -64,6 +64,14 @@ describe("Data", () => {
       assert.strictEqual(Object.getOwnPropertyDescriptor(p, "__proto__")?.value, args.__proto__)
       assert.strictEqual(p.name, "F")
     })
+
+    it("only enumerates own fields in for...in", () => {
+      const keys: Array<string> = []
+      for (const key in new Person({ name: "Bob", age: 25 })) {
+        keys.push(key)
+      }
+      assert.deepStrictEqual(keys, ["name", "age"])
+    })
   })
 
   describe("TaggedClass", () => {

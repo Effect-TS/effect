@@ -7,6 +7,7 @@ import { identity } from "../Function.ts"
 import { pipeArguments } from "../Pipeable.ts"
 import type * as RcRef from "../RcRef.ts"
 import * as Scope from "../Scope.ts"
+import { FiberImpl } from "./effect.ts"
 
 const TypeId = "~effect/RcRef"
 
@@ -19,8 +20,7 @@ declare namespace State {
 
   interface Acquiring<A> {
     readonly _tag: "Acquiring"
-    // Assigned as soon as the acquisition is forked.
-    fiber: Fiber.Fiber<Acquired<A>, unknown>
+    readonly fiber: Fiber.Fiber<Acquired<A>, unknown>
     awaiters: number
     // Set once references are allocated to the waiters, which can happen
     // before the acquisition fiber exits.
@@ -96,7 +96,12 @@ export const make = <A, E, R>(options: {
         const state = ref.state
         ref.state = stateClosed
         if (state._tag === "Acquired") return Scope.close(state.scope, Exit.void)
-        if (state._tag === "Acquiring") return Fiber.interrupt(state.fiber)
+        if (state._tag === "Acquiring") {
+          if (state.fiber !== Fiber.getCurrent()) return Fiber.interrupt(state.fiber)
+          // `acquire` is closing its own ref. Waiting for its fiber to exit
+          // would deadlock, so only request the interruption.
+          state.fiber.interruptUnsafe(state.fiber.id)
+        }
         return Effect.void
       }),
       ref
@@ -124,17 +129,18 @@ const getState = <A, E>(
       return awaitAcquiring(self, state, restore)
     }
     case "Empty": {
+      // Acquire on a detached fiber so the acquisition is shared by every
+      // caller and only interrupted once all of them have been interrupted.
+      const fiber = new FiberImpl<State.Acquired<A>, E>(Fiber.getCurrent()!.context)
       // The caller that starts the acquisition counts as its first awaiter.
       const acquiring: State.Acquiring<A> = {
         _tag: "Acquiring",
-        fiber: undefined as any,
+        fiber,
         awaiters: 1,
         acquired: undefined
       }
       self.state = acquiring
       const scope = Scope.makeUnsafe()
-      // Acquire on a detached fiber so the acquisition is shared by every
-      // caller and only interrupted once all of them have been interrupted.
       const acquire = Effect.provideContext(
         self.acquire as Effect.Effect<A, E>,
         Context.add(self.context, Scope.Scope, scope)
@@ -163,7 +169,9 @@ const getState = <A, E>(
           return Scope.close(scope, exit)
         })
       )
-      acquiring.fiber = Effect.runForkWith(Fiber.getCurrent()!.context)(acquire)
+      // Start the fiber only after publishing it, as `acquire` can synchronously
+      // resume fibers that use the ref.
+      fiber.evaluate(acquire as any)
       return awaitAcquiring(self, acquiring, restore)
     }
   }

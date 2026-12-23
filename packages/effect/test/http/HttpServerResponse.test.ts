@@ -84,6 +84,11 @@ describe("HttpServerResponse", () => {
       assert.deepStrictEqual(web.headers.getSetCookie(), ["sid=abc", "a=1"])
     })
 
+    it("returns a raw Response as-is without outer headers or cookies", () => {
+      const native = new Response("body")
+      assert.strictEqual(HttpServerResponse.toWeb(HttpServerResponse.raw(native)), native)
+    })
+
     it("merges headers for GET without modifying the raw Response", async () => {
       const native = new Response("body", {
         status: 202,

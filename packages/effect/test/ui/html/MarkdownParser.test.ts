@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { deepStrictEqual } from "@effect/vitest/utils"
 import { DateTime, Effect, Option, Result, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
@@ -288,6 +288,66 @@ describe("parseMarkdown", { concurrent: false }, () => {
         value: "code"
       }
     ])
+  })
+
+  it("pads short table body rows with empty cells and drops excess cells", () => {
+    const source = lines(
+      "| a | b | c |",
+      "| :--- | :---: | ---: |",
+      "| 1 |",
+      "| 1 | 2 | 3 | 4 |"
+    )
+    const text = (value: string): ReadonlyArray<Markdown.Inline> => [{ _tag: "Text", value }]
+    const expected: ReadonlyArray<Markdown.Block> = [
+      {
+        _tag: "Table",
+        alignments: ["Left", "Center", "Right"],
+        headerRow: {
+          _tag: "TableRow",
+          cells: [
+            { _tag: "TableCell", content: text("a") },
+            { _tag: "TableCell", content: text("b") },
+            { _tag: "TableCell", content: text("c") }
+          ]
+        },
+        bodyRows: [
+          {
+            _tag: "TableRow",
+            cells: [
+              { _tag: "TableCell", content: text("1") },
+              { _tag: "TableCell", content: [] },
+              { _tag: "TableCell", content: [] }
+            ]
+          },
+          {
+            _tag: "TableRow",
+            cells: [
+              { _tag: "TableCell", content: text("1") },
+              { _tag: "TableCell", content: text("2") },
+              { _tag: "TableCell", content: text("3") }
+            ]
+          }
+        ]
+      }
+    ]
+
+    assert.deepStrictEqual(parseMarkdown(source).blocks, expected)
+    assert.deepStrictEqual(parseMarkdownLenient(source).document.blocks, expected)
+  })
+
+  it("ends a table at the row that exceeds the document's padding limit", () => {
+    // Each body row is missing 999 cells, so 65 rows fit in the limit of 65,536.
+    const table = lines("|a".repeat(1000), "|-".repeat(1000), ...Array<string>(40).fill("| x |"))
+    const { document, problems } = parseMarkdownLenient(lines(table, "", table))
+
+    assert.deepStrictEqual(
+      document.blocks.map((block) => block._tag === "Table" ? block.bodyRows.length : block),
+      [40, 25, {
+        _tag: "Paragraph",
+        content: [{ _tag: "Text", value: Array<string>(15).fill("| x |").join("\n") }]
+      }]
+    )
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [71])
   })
 
   it("round-trips through the JSON wire form", () => {

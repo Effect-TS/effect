@@ -16,8 +16,8 @@ provide a default. Supply `NodeCrypto.layerMac` from
 `DenoCrypto.layerMac`, or `BrowserCrypto.layerMac` from the corresponding
 platform package.
 
-For other runtimes such as Workers, provide
-`Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))`.
+For other runtimes such as Workers, provide `Mac.layerWebCrypto` from
+`effect/crypto/Mac`.
 
 ## Known limits
 

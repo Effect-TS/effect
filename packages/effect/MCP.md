@@ -98,6 +98,11 @@ write to `stderr` in the server and its registrations. Two cases need care:
 - Layers provided to `layerStdio` from outside log to `stdout` by default. If they log, provide
   `Layer.succeed(Logger.LogToStderr, true)` to the whole layer graph.
 
+To embed a stdio server in a larger program, use `McpServer.runStdio` with the same options. It
+completes when the session ends, fails if writing to `stdout` fails, and handles logs like
+`layerStdio`. `Layer.launch` only exits at the end of a session when `layerStdio` is not merged with
+other layers.
+
 For stateful HTTP revisions (the 2024 and 2025 adapters), `layerHttp` limits sessions in memory
 with `maxSessions` (default `10_000`; `"unbounded"` disables eviction). At capacity, `initialize` evicts
 the least recently used idle sessions to make room; requests with evicted ids receive `404`.

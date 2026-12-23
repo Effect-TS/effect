@@ -580,7 +580,7 @@ describe("HtmlScene", () => {
                   .on("mousedown", ({ pointerId }) => `md${pointerId}`)
                   .on("pointerup", ({ pointerId }) => `pu${pointerId}`)
                   .on("mouseup", ({ pointerId }) => `mu${pointerId}`)
-                  .on("click", "ck")
+                  .on("click", ({ clickCount }) => `ck${clickCount}`)
                   .children("All")
               ),
               h.input.attrs({ type: "checkbox", "aria-label": "CancelPD" })
@@ -617,7 +617,7 @@ describe("HtmlScene", () => {
         const scene = yield* HtmlScene.make(Sequence, {})
         scene.click("All")
           .expectDefaultPrevented()
-          .expect(log).toHaveText("pd1|md-1|pu1|mu-1|ck|submit")
+          .expect(log).toHaveText("pd1|md-1|pu1|mu-1|ck1|submit")
           .click(HtmlLocator.label("CancelPD"))
           .expectDefaultPrevented(false)
           .expect(log).toHaveText(/\|pd-cancel\|pu\|ck\|ch$/)

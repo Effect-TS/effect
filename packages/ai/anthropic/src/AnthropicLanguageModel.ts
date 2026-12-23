@@ -34,7 +34,7 @@ import type { Span } from "effect/Tracer"
 import type { Mutable, Simplify } from "effect/Types"
 import { AnthropicClient, type MessageStreamEvent } from "./AnthropicClient.ts"
 import { addGenAIAnnotations } from "./AnthropicTelemetry.ts"
-import * as AnthropicTool from "./AnthropicTool.ts"
+import type * as AnthropicTool from "./AnthropicTool.ts"
 import type * as Generated from "./Generated.ts"
 import * as InternalUtilities from "./internal/utilities.ts"
 
@@ -1425,6 +1425,12 @@ const prepareFilePart = Effect.fnUntraced(function*(
   })
 })
 
+const isToolSearchTool = (tool: Tool.Any): boolean => {
+  if (!Tool.isProviderDefined(tool)) return false
+  const { id } = tool as AnthropicTool.AnthropicTool
+  return id === "anthropic.tool_search_tool_bm25_20251119" || id === "anthropic.tool_search_tool_regex_20251119"
+}
+
 const prepareTools = Effect.fnUntraced(
   function*<Tools extends ReadonlyArray<Tool.Any>>({ betas, capabilities, config, options, toolNameMapper }: {
     readonly betas: Set<string>
@@ -1462,6 +1468,9 @@ const prepareTools = Effect.fnUntraced(
     const userTools: Array<AnthropicUserDefinedTool> = []
     const providerTools: Array<AnthropicProviderDefinedTool> = []
 
+    // Claude can only discover deferred tools through a tool search tool
+    const canDeferLoading = options.tools.some(isToolSearchTool)
+
     for (const tool of options.tools) {
       if (Tool.isUserDefined(tool) || Tool.isDynamic(tool)) {
         const description = Tool.getDescription(tool)
@@ -1473,7 +1482,7 @@ const prepareTools = Effect.fnUntraced(
           input_schema: input_schema as any,
           ...(Predicate.isNotUndefined(description) ? { description } : undefined),
           ...(Predicate.isNotUndefined(strict) ? { strict } : undefined),
-          ...(Context.get(tool.annotations, AnthropicTool.DeferLoading) ? { defer_loading: true } : undefined)
+          ...(canDeferLoading && Context.get(tool.annotations, Tool.DeferLoading) ? { defer_loading: true } : undefined)
         })
 
         if (capabilities.supportsStructuredOutput === true) {

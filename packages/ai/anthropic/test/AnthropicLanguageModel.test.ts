@@ -3056,26 +3056,25 @@ describe("AnthropicLanguageModel", () => {
       })
     }
 
-    it.effect("sends defer_loading only for tools that opt in", () =>
+    it.effect("defers tools that opt in only when the request includes tool search", () =>
       Effect.gen(function*() {
         const requests: Array<HttpClientRequest.HttpClientRequest> = []
-        yield* LanguageModel.generateText({
-          prompt: "Which contacts are there?",
-          toolkit: Toolkit.make(
-            ListContacts.annotate(AnthropicTool.DeferLoading, true),
-            Tool.make("Ping", { parameters: Schema.Struct({ host: Schema.String }) }),
-            AnthropicTool.ToolSearchRegex_20251119()
-          ),
-          disableToolCallResolution: true
-        }).pipe(
-          Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
-          Effect.provide(makeLayer(requests, [{ type: "text", text: "Done" }]))
-        )
+        const toolkit = Toolkit.make(ListContacts.annotate(Tool.DeferLoading, true), Tool.make("Ping"))
+        const withSearch = Toolkit.merge(toolkit, Toolkit.make(AnthropicTool.ToolSearchRegex_20251119()))
+        yield* Effect.forEach([withSearch, toolkit], (toolkit) =>
+          LanguageModel.generateText({
+            prompt: "Which contacts are there?",
+            toolkit,
+            disableToolCallResolution: true
+          })).pipe(
+            Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
+            Effect.provide(makeLayer(requests, [{ type: "text", text: "Done" }]))
+          )
 
-        const body = yield* getRequestBody(requests[0])
+        const bodies = yield* Effect.forEach(requests, getRequestBody)
         assert.deepStrictEqual(
-          body.tools.map((tool: any) => [tool.name, tool.defer_loading]),
-          [["ListContacts", true], ["Ping", undefined], ["tool_search_tool_regex", undefined]]
+          bodies.map((body) => body.tools.map((tool: any) => tool.defer_loading)),
+          [[true, undefined, undefined], [undefined, undefined]]
         )
       }))
   })
