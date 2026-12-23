@@ -483,45 +483,45 @@ const phrasing: ReadonlySet<string> = new Set([
 
 /**
  * The text an element contributes as content: its text, with hidden parts, controls and the elements in `skip`
- * left out. The elements read are added to `seen`, which can be the same set as `skip`.
+ * left out. The labels read are added to `readLabels`, which can be the same set as `skip`.
  */
 const contentText = <N>(
   index: Index<N>,
   node: N,
   skip: ReadonlySet<N> | undefined,
   includeHidden: boolean,
-  seen?: Set<N>
+  readLabels?: Set<N>
 ): string => {
   const { reader } = index
   const text = reader.text(node)
   if (text !== undefined) return text
   if (!reader.isElement(node) || skip?.has(node)) return ""
   if (!includeHidden && isHidden(reader, node)) return ""
-  seen?.add(node)
   const tag = reader.tag(node)
+  if (tag === "label") readLabels?.add(node)
   if (tag === "br") return " "
   if (tag === "img") return reader.attr(node, "alt") ?? ""
   if (tag === "input" || tag === "select" || tag === "textarea") return ""
   const label = reader.attr(node, "aria-label")
   const inner = label !== undefined && label.trim() !== ""
     ? label
-    : reader.children(node).map((child) => contentText(index, child, skip, includeHidden, seen)).join("")
+    : reader.children(node).map((child) => contentText(index, child, skip, includeHidden, readLabels)).join("")
   return phrasing.has(tag) ? inner : ` ${inner} `
 }
 
 /**
  * The name a checkbox or radio button contributes where it's referenced, as it has no text of its own. Its
- * `aria-labelledby` isn't followed, so references can't cycle. Label content already in `seen` isn't repeated.
+ * `aria-labelledby` isn't followed, so references can't cycle. Labels and parts of them in `read` are left out.
  * Other inputs contribute nothing.
  */
-const referencedInputText = <N>(index: Index<N>, node: N, seen: Set<N>): string => {
+const referencedInputText = <N>(index: Index<N>, node: N, read: Set<N>): string => {
   const { reader } = index
   const type = (reader.attr(node, "type") ?? "").toLowerCase()
   if (type !== "checkbox" && type !== "radio") return ""
   return [
     reader.attr(node, "aria-label"),
     index.labels.get(node)?.filter((label) => !index.byNode.get(label)!.hidden)
-      .map((label) => contentText(index, label, seen, false, seen)).join(" "),
+      .map((label) => contentText(index, label, read, false, read)).join(" "),
     reader.attr(node, "title")
   ].find((text) => text !== undefined && text.trim() !== "") ?? ""
 }
@@ -532,14 +532,16 @@ const referencedInputText = <N>(index: Index<N>, node: N, seen: Set<N>): string 
  * contributes its own content in full, but a referenced control's labels leave out what was already read.
  */
 const textOfIds = <N>(index: Index<N>, ids: string): string => {
-  const seen = new Set<N>()
+  // Only referenced elements and labels, as one always contains the other where they overlap. Tracking everything
+  // read would drop text, because a view node used in several places is the same object in each.
+  const read = new Set<N>()
   return normalize(
     ids.trim().split(/\s+/).map((id) => {
       const node = index.byId.get(id)
       if (node === undefined) return ""
-      return index.reader.tag(node) === "input"
-        ? referencedInputText(index, node, seen)
-        : contentText(index, node, undefined, index.byNode.get(node)!.hidden, seen)
+      if (index.reader.tag(node) === "input") return referencedInputText(index, node, read)
+      read.add(node)
+      return contentText(index, node, undefined, index.byNode.get(node)!.hidden, read)
     }).join(" ")
   )
 }

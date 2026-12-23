@@ -496,6 +496,20 @@ describe("HtmlLocator", () => {
       ).toBe(container.querySelector("#edit"))
     })
 
+    it("aria-labelledby keeps every use of a view node shared by references and labels", () => {
+      const dollar = el("span", {}, text("$"))
+      const button = el("button", { "aria-labelledby": "fee price" })
+      const tree = el(
+        "div",
+        {},
+        el("span", { id: "fee" }, dollar, text("5 fee")),
+        el("label", { for: "price" }, text("From "), dollar, text("10 to "), dollar, text("20")),
+        el("input", { id: "price", type: "checkbox" }),
+        button
+      )
+      expect(HtmlLocator.nameOf(tree, button)).toBe("$5 fee From $10 to $20")
+    })
+
     it("aria-labelledby excludes hidden descendants of visible targets, but includes hidden targets", () => {
       const hiddenOnly = el("button", { "aria-labelledby": "icon-only" })
       const visibleWithHidden = el("button", { "aria-labelledby": "save-label" })
