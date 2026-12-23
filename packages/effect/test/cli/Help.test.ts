@@ -1,5 +1,5 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest"
-import { Config, Effect, FileSystem, Layer, Path, Redacted } from "effect"
+import { Config, Effect, FileSystem, Layer, Option, Path, Redacted } from "effect"
 import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import { TestConsole, TestTerminal } from "effect/testing"
@@ -203,6 +203,25 @@ describe("Command help output", () => {
       ]
     )
   })
+
+  it.effect("omits a default that an explicit optional makes unreachable", () =>
+    Effect.gen(function*() {
+      const parsed: Array<unknown> = []
+      const command = Command.make("app", {
+        dir: Argument.String("dir").pipe(Argument.optional, Argument.withDefault(".")),
+        port: Flag.Int("port").pipe(Flag.optional, Flag.withDefault(8080)),
+        retries: Flag.Int("retries").pipe(Flag.withDefault(3), Flag.optional)
+      }, (config) => Effect.sync(() => parsed.push(config)))
+
+      yield* Command.runWith(command, { version: "1.0.0" })([])
+
+      assert.deepStrictEqual(parsed, [{ dir: Option.none(), port: Option.none(), retries: Option.some(3) }])
+      const doc = toImpl(command).buildHelpDoc(["app"])
+      assert.deepStrictEqual(
+        [...doc.args ?? [], ...doc.flags].map((param) => [param.name, param.required, param.defaultValue]),
+        [["dir", false, undefined], ["port", false, undefined], ["retries", false, 3]]
+      )
+    }).pipe(Effect.provide(TestLayer)))
 
   it("groups positional orElse alternatives in usage", () => {
     const command = Command.make("fetch", {

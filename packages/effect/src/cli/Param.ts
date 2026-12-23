@@ -2525,26 +2525,30 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
         const transform = node as Transform<ParamKind, unknown, unknown>
         const fallback = transform.fallback
         let next = state
+        let inner = transform.param
         if (state.variadic === undefined) {
           if (fallback === undefined) {
             // `mapEffect`, `withSchema` and `orElse`: an outer default is no
             // longer a value this entry's own primitive would parse.
             if (transform.preservesValue !== true) next = { ...state, defaultValue: undefined }
+          } else if (fallback._tag === "Config" || fallback._tag === "Prompt") {
+            // These may not supply a value, so an outer default still applies.
+            next = { ...state, fallbacks: [...state.fallbacks, fallback] }
           } else {
+            // `withDefault` wraps its parameter in its own `Optional`. Step over
+            // it, so that the `Optional` case only sees an explicit `optional`.
+            inner = (inner as Optional<ParamKind, unknown>).param
             next = {
               ...state,
+              omittable: true,
               fallbacks: [...state.fallbacks, fallback],
               // The innermost default applies first, so it replaces an outer
-              // one. `Config` and prompt fallbacks may not supply a value.
-              defaultValue: fallback._tag === "Default"
-                ? fallback.value
-                : fallback._tag === "DefaultEffect"
-                ? undefined
-                : state.defaultValue
+              // one.
+              defaultValue: fallback._tag === "Default" ? fallback.value : undefined
             }
           }
         }
-        visit(transform.param, next)
+        visit(inner, next)
         for (const alternative of transform.alternatives) {
           visit(alternative(), next)
         }
@@ -2552,7 +2556,10 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
       }
       case "Optional": {
         const optional = node as Optional<ParamKind, unknown>
-        return visit(optional.param, state.variadic !== undefined ? state : { ...state, omittable: true })
+        if (state.variadic !== undefined) return visit(optional.param, state)
+        // An explicit `optional` supplies `Option.none()` when the entry is
+        // absent, so a default applied outside it is never used.
+        return visit(optional.param, { ...state, omittable: true, defaultValue: undefined })
       }
       case "Variadic": {
         const variadic = node as Variadic<ParamKind, unknown>
