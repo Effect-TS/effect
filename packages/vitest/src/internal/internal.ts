@@ -10,6 +10,7 @@ import * as Equal from "effect/Equal"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import { constVoid, flow, pipe } from "effect/Function"
+import * as HashMap from "effect/HashMap"
 import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
@@ -180,7 +181,8 @@ const hasAsymmetricMatcher = (root: unknown): boolean => {
   // A `Set` also iterates the values added during the loop, each only once.
   const values = new Set([root])
   for (const value of values) {
-    if (typeof value !== "object" || value === null) continue
+    // Matchers aren't supported in a `HashMap`, which also backs `HashSet`.
+    if (typeof value !== "object" || value === null || HashMap.isHashMap(value)) continue
     if ("asymmetricMatch" in value) return true
     const children = value instanceof Map || value instanceof Set
       ? value

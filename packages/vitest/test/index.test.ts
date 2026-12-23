@@ -16,7 +16,6 @@ import {
 import * as testAssert from "@effect/vitest/utils"
 import {
   BigDecimal,
-  Chunk,
   Clock,
   Context,
   Duration,
@@ -801,12 +800,11 @@ describe("addEqualityTesters", () => {
     expect(Option.some(new Error("a", { cause: 1 }))).toEqual(Option.some(new Error("a", { cause: number })))
   })
 
-  it("leaves collections that contain an asymmetric matcher to Vitest", () => {
+  it("does not evaluate asymmetric matchers inside HashMap and HashSet values", () => {
     const number = expect.any(Number)
-    expect(HashMap.make(["a", 1])).toEqual(HashMap.make(["a", number]))
-    expect(HashMap.make(["a", "b"])).not.toEqual(HashMap.make(["a", number]))
-    expect(Chunk.make(1, 2)).toEqual(Chunk.make(number, 2))
-    expect(HashSet.make(1, 2)).not.toEqual(HashSet.make(number, 3))
+    expect(HashMap.make(["a", 1])).not.toEqual(HashMap.make(["a", number]))
+    expect(HashSet.make(1)).not.toEqual(HashSet.make(number))
+    expect(Option.some(HashMap.make(["a", 1]))).not.toEqual(Option.some(HashMap.make(["a", number])))
   })
 
   it("compares Equal values next to an asymmetric matcher by Equal.equals", () => {

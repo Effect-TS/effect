@@ -238,9 +238,8 @@ export declare namespace Vitest {
  * `toEqual` doesn't ignore `undefined` properties inside `Equal` values, so
  * `Option.some({ a: 1, b: undefined })` doesn't equal `Option.some({ a: 1 })`.
  *
- * Asymmetric matchers aren't reliable inside a `HashMap` or `HashSet`, because
- * Vitest then compares the internal fields. Convert the collection to an array
- * first.
+ * Asymmetric matchers aren't supported inside a `HashMap` or `HashSet`. Convert
+ * the collection to an array first.
  *
  * @stability unstable
  * @category utils
