@@ -43,6 +43,31 @@ describe("Csv", () => {
     >()
   })
 
+  it("includes null only when unquoted empty cells can decode to null", () => {
+    const enabled = true as boolean
+    expect(Csv.decode(enabled ? { unquotedEmptyAsNull: true } : undefined)).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null>>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
+    >()
+    const unquotedEmptyAsNull = true as boolean
+    expect(Csv.decodeString({ headers: true, unquotedEmptyAsNull })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<{ readonly [x: string]: string | null }>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<string>,
+        never,
+        unknown
+      >
+    >()
+  })
+
   it("selects encoded input from literal columns", () => {
     expect(Csv.encodeString()).type.toBe<
       Channel.Channel<

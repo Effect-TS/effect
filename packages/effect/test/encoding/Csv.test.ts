@@ -43,6 +43,25 @@ describe("Csv", () => {
       assert.deepStrictEqual(yield* run(["a;\"b;c\""], Csv.decodeString({ delimiter: ";" })), [["a", "b;c"]])
     }))
 
+  it.effect("distinguishes unquoted empty cells from quoted empty strings on request", () =>
+    Effect.gen(function*() {
+      const text = ",,\"\", ,N\r\n\n\"\","
+      for (let i = 0; i <= text.length; i++) {
+        assert.deepStrictEqual(
+          yield* run([text.slice(0, i), text.slice(i)], Csv.decodeString({ unquotedEmptyAsNull: true })),
+          [
+            [null, null, "", " ", "N"],
+            [null],
+            ["", null]
+          ]
+        )
+      }
+      assert.deepStrictEqual(yield* run([",\"\","], Csv.decodeString()), [["", "", ""]])
+      const channel = Csv.decode({ headers: true, unquotedEmptyAsNull: true })
+      assert.deepStrictEqual(yield* run([new TextEncoder().encode(",b\n,\"\"")], channel), [{ "": null, b: "" }])
+      assert.strictEqual((yield* Effect.flip(run([new TextEncoder().encode(",\"\"\n1,2")], channel))).kind, "Header")
+    }))
+
   it.effect("only escapes quotes with the configured character", () =>
     Effect.gen(function*() {
       const channel = Csv.decodeString({ escape: "\\" })
