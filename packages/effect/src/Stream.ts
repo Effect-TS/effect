@@ -9131,19 +9131,18 @@ export const transduce: {
       Effect.sync(() => {
         let done: Exit.Exit<never, Cause.Done<void> | E> | undefined
         let leftover: Arr.NonEmptyReadonlyArray<A> | undefined
+        const upstreamUntilDone = Effect.catch(upstream, (error) => {
+          done = Exit.fail(error)
+          return Cause.done()
+        })
         const upstreamWithLeftover = Effect.suspend(() => {
           if (leftover !== undefined) {
             const chunk = leftover
             leftover = undefined
             return Effect.succeed(chunk)
           }
-          return upstream
-        }).pipe(
-          Effect.catch((error) => {
-            done = Exit.fail(error)
-            return Cause.done()
-          })
-        )
+          return done ? Cause.done() : upstreamUntilDone
+        })
         const pull = Effect.map(
           Effect.suspend(() => sink.transform(upstreamWithLeftover, scope)),
           ([value, leftover_]) => {
@@ -9156,7 +9155,7 @@ export const transduce: {
           E | E2,
           void,
           R2
-        > => done ? done : pull)
+        > => done && leftover === undefined ? done : pull)
       }))
 )
 

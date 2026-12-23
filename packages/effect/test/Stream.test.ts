@@ -2391,6 +2391,40 @@ describe("Stream", () => {
         )
         assertFailure(result, "Woops")
       }))
+
+    const takeWithinBudget = Sink.take<number>(4).pipe(
+      Sink.flatMap((sizes) => {
+        let total = 0
+        const [kept, rest] = Array.span(sizes, (size) => (total += size) <= 10)
+        return Sink.succeed(kept, Array.isArrayNonEmpty(rest) ? rest : undefined)
+      })
+    )
+
+    it.effect("processes leftovers returned after the upstream ends", () =>
+      Effect.gen(function*() {
+        const result = yield* Stream.make(6, 7, 8).pipe(
+          Stream.transduce(takeWithinBudget),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(result, [[6], [7], [8]])
+      }))
+
+    it.effect("processes leftovers before an upstream failure without pulling again", () =>
+      Effect.gen(function*() {
+        let pulls = 0
+        const failing: Pull.Pull<NonEmptyArray<number>, string> = Effect.suspend(() => {
+          pulls++
+          return Effect.fail("boom")
+        })
+        const result = yield* Stream.make(6, 7, 8).pipe(
+          Stream.concat(Stream.fromPull(Effect.succeed(failing))),
+          Stream.transduce(takeWithinBudget),
+          Stream.catch((error) => Stream.make(error)),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(result, [[6], [7], [8], "boom"])
+        assert.strictEqual(pulls, 1)
+      }))
   })
 
   describe("buffer", () => {
