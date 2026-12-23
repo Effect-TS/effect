@@ -17,7 +17,6 @@ import * as PrimaryKey from "../PrimaryKey.ts"
 import * as Request from "../Request.ts"
 import * as Schema from "../Schema.ts"
 import type * as Types from "../Types.ts"
-import type { PersistenceError } from "./Persistence.ts"
 
 /**
  * Defines the property key used to attach success and error schemas to persistable
@@ -149,6 +148,10 @@ export type TimeToLiveFn<K extends Any> = (exit: Exit.Exit<Success<K>, Error<K>>
  * The generated class stores the supplied tag, derives its primary key from
  * the payload, and carries schemas for persisted success and error exits.
  *
+ * The request fails with the error type of its `error` schema. Set
+ * `requestError` in the type configuration to add request errors that the
+ * `error` schema does not describe.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -186,7 +189,7 @@ export const Class = <
   & Request.Request<
     A["Type"],
     | E["Type"]
-    | ("requestError" extends keyof Config ? Config["requestError"] : (PersistenceError | Schema.SchemaError)),
+    | ("requestError" extends keyof Config ? Config["requestError"] : never),
     | A["DecodingServices"]
     | A["EncodingServices"]
     | E["DecodingServices"]
