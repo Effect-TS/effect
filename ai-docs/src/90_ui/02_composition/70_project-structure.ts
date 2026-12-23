@@ -15,7 +15,7 @@ import { AppRoute } from "../fixtures/routes.ts"
 //   App.ts                    root component
 //   routes.ts                 route definitions
 //   domain/                   schemas, errors, pure functions and Query.Tags
-//   notes/                    a domain slice
+//   notes/                    a slice: services, queries and components
 //   components/               components that do not belong to one slice
 //   kit/                      reusable headless or slotted UI
 //   pages/                    route components, with folders matching URLs
@@ -27,15 +27,21 @@ import { AppRoute } from "../fixtures/routes.ts"
 //
 // ## Slices
 //
-// A slice holds one part of the domain. It includes a main type, related types,
-// their services, queries and components. Name it after the main type in the
-// plural, using lower-case hyphenated words. `Note` becomes `notes/` and
+// A slice holds the services, queries and components for one part of the
+// domain: a main type and the types related to it. Name it after the main type
+// in the plural, using lower-case hyphenated words. `Note` becomes `notes/` and
 // `PaymentMethod` becomes `payment-methods/`.
 //
-// Keep types together when one is part of another or is only reached through
-// it. For example, `orders/` can contain `Order`, `OrderLine` and `Refund`.
-// Give a type its own slice when the app also uses it independently. If the
-// boundary is unclear, keep the types together until the slice is hard to scan.
+// The types themselves stay in `domain/`, not in the slice. Slices, pages and
+// the server all import them from there, and `domain/` imports no app code, so
+// a type shared by several slices needs no owner and cannot cause a cycle.
+// `domain/` starts flat. When it gets hard to scan, group files in subfolders
+// named after their slices, such as `domain/orders/OrderLine.ts`.
+//
+// One slice covers several types when one is part of another or is only
+// reached through it. For example, `orders/` covers `Order`, `OrderLine` and
+// `Refund`. Give a type its own slice when the app also uses it independently.
+// If the boundary is unclear, use one slice until it is hard to scan.
 //
 // A service with no domain type gets a slice named after the service, without
 // role suffixes such as `Api`, `Store` or `Client`. A single-use service stays
