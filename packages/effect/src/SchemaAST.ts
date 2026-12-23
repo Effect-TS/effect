@@ -31,6 +31,7 @@ import type * as Schema from "./Schema.ts"
 import * as SchemaGetter from "./SchemaGetter.ts"
 import * as SchemaIssue from "./SchemaIssue.ts"
 import type * as SchemaParser from "./SchemaParser.ts"
+import type * as SchemaRepresentation from "./SchemaRepresentation.ts"
 import * as SchemaTransformation from "./SchemaTransformation.ts"
 import type * as Types from "./Types.ts"
 
@@ -2014,13 +2015,7 @@ export const Number: new(
   }
   /** @internal */
   toCodecJson(): AST {
-    if (
-      this.checks &&
-      (hasCheck(this.checks, "effect/schema/isFinite") || hasCheck(this.checks, "effect/schema/isInt"))
-    ) {
-      return this
-    }
-    return replaceEncoding(this, [numberToJson])
+    return this.checks && impliesFinite(this.checks) ? this : replaceEncoding(this, [numberToJson])
   }
   /** @internal */
   toCodecStringTree(): AST {
@@ -2035,11 +2030,43 @@ export const Number: new(
   }
 }
 
-function hasCheck(checks: ReadonlyArray<Check<unknown>>, id: string): boolean {
-  return checks.some((check) =>
-    check.annotations?.representation?.id === id ||
-    (check._tag === "FilterGroup" && hasCheck(check.checks, id))
-  )
+type NumberCheck = Check<any> | SchemaRepresentation.Check
+
+/**
+ * Returns `true` when the built-in checks reject `NaN`, `Infinity` and `-Infinity`.
+ *
+ * @internal
+ */
+export function impliesFinite(checks: ReadonlyArray<NumberCheck>): boolean {
+  return getFiniteSides(checks) === 3
+}
+
+// Bit 1: `NaN` and `-Infinity` are rejected (`Order.Number` sorts `NaN` first). Bit 2: `Infinity` is rejected.
+function getFiniteSides(checks: ReadonlyArray<NumberCheck>): number {
+  let sides = 0
+  for (const check of checks) {
+    // Schema representations hoist `representation` out of the annotations.
+    const representation = "representation" in check
+      ? check.representation
+      : (check.annotations as Schema.Annotations.Filter | undefined)?.representation
+    switch (representation?.id) {
+      case "effect/schema/isFinite":
+      case "effect/schema/isInt":
+      case "effect/schema/isBetween":
+      case "effect/schema/isMultipleOf":
+        return 3
+      case "effect/schema/isGreaterThan":
+      case "effect/schema/isGreaterThanOrEqualTo":
+        sides |= 1
+        break
+      case "effect/schema/isLessThan":
+      case "effect/schema/isLessThanOrEqualTo":
+        sides |= 2
+        break
+    }
+    if (check._tag === "FilterGroup") sides |= getFiniteSides(check.checks)
+  }
+  return sides
 }
 
 /**

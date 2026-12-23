@@ -452,6 +452,7 @@ function compileJsonSchema(
       case "String":
         return { type: "string" }
       case "Number":
+        if (InternalAST.impliesFinite(representation.checks)) return { type: "number" }
         return {
           anyOf: [
             { type: "number" },
