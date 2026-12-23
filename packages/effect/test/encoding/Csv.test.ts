@@ -257,6 +257,64 @@ describe("Csv", () => {
       assert.deepStrictEqual(yield* run(text, Csv.decodeSchemaString(TuplePerson)()), [{ name: "Alice", age: 32 }])
     }))
 
+  it.effect("tracks record positions across every UTF-8 byte split", () =>
+    Effect.gen(function*() {
+      const encoder = new TextEncoder()
+      const first = encoder.encode("\uFEFFid,note\r\n")
+      const second = encoder.encode("1,\"é\r\n🙂\"\r")
+      const last = encoder.encode("2,end")
+      const bytes = new Uint8Array([...first, ...second, ...last])
+      const boundary = first.length + second.length
+      const expected = [
+        { cells: ["id", "note"], record: 1, line: 1, offset: 0, nextOffset: first.length, nextLine: 2 },
+        { cells: ["1", "é\r\n🙂"], record: 2, line: 2, offset: first.length, nextOffset: boundary, nextLine: 4 },
+        { cells: ["2", "end"], record: 3, line: 4, offset: boundary, nextOffset: bytes.length, nextLine: 5 }
+      ]
+      const channel = Csv.decodeWithMetadata()
+      for (let i = 0; i <= bytes.length; i++) {
+        const input = [bytes.subarray(0, i), new Uint8Array(), bytes.subarray(i)]
+        assert.deepStrictEqual(yield* run(input, channel), expected)
+      }
+      const records = yield* Stream.fromIterable(bytes).pipe(
+        Stream.rechunk(1),
+        Stream.map((byte) => Uint8Array.of(byte)),
+        Stream.pipeThroughChannel(channel),
+        Stream.runCollect
+      )
+      assert.deepStrictEqual(records, expected)
+      assert.deepStrictEqual(yield* run([bytes.subarray(records[1].nextOffset)], Csv.decode()), [["2", "end"]])
+    }))
+
+  it.effect("does not join UTF-8 sequences across a CR at the end of a chunk", () =>
+    Effect.gen(function*() {
+      const input = [Uint8Array.of(0xc3, 13), Uint8Array.of(0xa9, 10)]
+      assert.deepStrictEqual(yield* run(input, Csv.decodeWithMetadata()), [
+        { cells: ["�"], record: 1, line: 1, offset: 0, nextOffset: 2, nextLine: 2 },
+        { cells: ["�"], record: 2, line: 2, offset: 2, nextOffset: 4, nextLine: 3 }
+      ])
+    }))
+
+  it.effect("counts skipped records and a final CR in byte positions", () =>
+    Effect.gen(function*() {
+      const input = new TextEncoder().encode("\nA;B\n\r\nx;y\r")
+      assert.deepStrictEqual(yield* run([input], Csv.decodeWithMetadata({ delimiter: ";", ignoreEmptyLines: true })), [
+        { cells: ["A", "B"], record: 2, line: 2, offset: 1, nextOffset: 5, nextLine: 3 },
+        { cells: ["x", "y"], record: 4, line: 4, offset: 7, nextOffset: 11, nextLine: 5 }
+      ])
+    }))
+
+  it.effect("emits positioned records before a later syntax error", () =>
+    Effect.gen(function*() {
+      const positions: Array<number> = []
+      const error = yield* Stream.make(new TextEncoder().encode("ok\nbad\"\n")).pipe(
+        Stream.pipeThroughChannel(Csv.decodeWithMetadata()),
+        Stream.runForEach((row) => Effect.sync(() => positions.push(row.nextOffset))),
+        Effect.flip
+      )
+      assert.deepStrictEqual(positions, [3])
+      assert.strictEqual(error.kind, "Syntax")
+    }))
+
   it.effect("emits completed records before decoding errors in the same chunk", () =>
     Effect.gen(function*() {
       const beforeError = Effect.fnUntraced(function*(

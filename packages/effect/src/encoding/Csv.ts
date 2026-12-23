@@ -412,6 +412,20 @@ class Parser {
   }
 }
 
+const parserFactory = (options: DecodeOptions | undefined) => {
+  const delimiter = checkDelimiter(options?.delimiter ?? ",")
+  const escape = options?.escape ?? "\""
+  if (escape.length !== 1 || escape === delimiter || escape === "\r" || escape === "\n") {
+    throw new Error(`Csv: escape must be one character other than the delimiter or a line break, got ${escape}`)
+  }
+  const maxRecordSize = options?.maxRecordSize ?? defaultMaxRecordSize
+  if (!(maxRecordSize > 0)) {
+    throw new Error(`Csv: maxRecordSize must be positive, got ${maxRecordSize}`)
+  }
+  const ignoreEmptyLines = options?.ignoreEmptyLines === true
+  return () => new Parser(delimiter, escape, maxRecordSize, ignoreEmptyLines)
+}
+
 interface Decoded {
   readonly value: Row | Record.ReadonlyRecord<string, string>
   readonly record: number
@@ -425,20 +439,11 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   IE,
   Done
 > => {
-  const delimiter = checkDelimiter(options?.delimiter ?? ",")
-  const escape = options?.escape ?? "\""
-  if (escape.length !== 1 || escape === delimiter || escape === "\r" || escape === "\n") {
-    throw new Error(`Csv: escape must be one character other than the delimiter or a line break, got ${escape}`)
-  }
-  const maxRecordSize = options?.maxRecordSize ?? defaultMaxRecordSize
-  if (!(maxRecordSize > 0)) {
-    throw new Error(`Csv: maxRecordSize must be positive, got ${maxRecordSize}`)
-  }
-  const ignoreEmptyLines = options?.ignoreEmptyLines === true
+  const makeParser = parserFactory(options)
   const useHeaders = options?.headers === true
   return Channel.fromTransform((upstream, _scope) =>
     Effect.sync(() => {
-      const parser = new Parser(delimiter, escape, maxRecordSize, ignoreEmptyLines)
+      const parser = makeParser()
       let headers: Row | undefined
       // Plain assignment is faster than `Object.fromEntries`, but a `__proto__`
       // header would set the prototype instead of a property.
@@ -612,6 +617,146 @@ export const decode: {
 } =
   (<IE, Done>(options?: DecodeOptions) =>
     Channel.pipeTo(Channel.decodeText<IE, Done>("utf-8", { ignoreBOM: true }), decodeString<IE, Done>(options))) as any
+
+/**
+ * A CSV record and its position in the input byte stream.
+ *
+ * **Details**
+ *
+ * `record` and `line` start at one and include skipped empty lines.
+ * `offset` is the zero-based start of the record. `nextOffset` is the byte
+ * after its line ending, or the input length for an unterminated final line.
+ * `nextLine` is the physical line number to use when resuming at that byte.
+ *
+ * @see decodeWithMetadata
+ * @stability unstable
+ * @category models
+ * @since 4.2.3
+ */
+export interface RecordWithMetadata {
+  readonly cells: Row
+  readonly record: number
+  readonly line: number
+  readonly offset: number
+  readonly nextOffset: number
+  readonly nextLine: number
+}
+
+/**
+ * Creates a channel that parses UTF-8 CSV bytes into rows with byte offsets
+ * and physical line numbers.
+ *
+ * **When to use**
+ *
+ * Use to resume a large import at a record boundary without reading the
+ * preceding bytes again.
+ *
+ * **Details**
+ *
+ * Byte offsets include any leading UTF-8 BOM and skipped lines. Header
+ * rows are emitted like other records so callers can retain the header
+ * when resuming. Positions are relative to the start of each input stream.
+ *
+ * **Gotchas**
+ *
+ * Like `decode`, each run strips a leading BOM. If the first cell of a
+ * resumed record starts with a literal U+FEFF, quote it to preserve it.
+ *
+ * @see decode
+ * @see RecordWithMetadata
+ * @stability unstable
+ * @category decoding
+ * @since 4.2.3
+ */
+export const decodeWithMetadata = <IE = never, Done = unknown>(
+  options?: DecodeOptions & { readonly headers?: false | undefined }
+): Channel.Channel<
+  Arr.NonEmptyReadonlyArray<RecordWithMetadata>,
+  IE | CsvError,
+  Done,
+  Arr.NonEmptyReadonlyArray<Uint8Array>,
+  IE,
+  Done
+> => {
+  const makeParser = parserFactory(options)
+  return Channel.fromTransform((upstream, _scope) =>
+    Effect.sync(() => {
+      const parser = makeParser()
+      const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
+      const rows: Array<Parsed> = []
+      let offset = 0
+      let position = 0
+      let pendingCR = false
+      let next: Pull.Pull<never, CsvError, Done> | undefined
+
+      const pull: Pull.Pull<Arr.NonEmptyReadonlyArray<RecordWithMetadata>, IE | CsvError, Done> = Effect.suspend(() => {
+        if (next !== undefined) return next
+        const out: Array<RecordWithMetadata> = []
+
+        const feed = (text: string, last = false) => {
+          const record = parser.record
+          parser.feed(text, rows)
+          if (last) parser.end(rows)
+          if (parser.record === record) return
+          const row = rows.pop()
+          if (row !== undefined) {
+            out.push({ ...row, offset, nextOffset: position, nextLine: parser.line + (last ? 1 : 0) })
+          }
+          offset = position
+        }
+
+        const emit = (
+          run: () => void
+        ): Pull.Pull<Arr.NonEmptyReadonlyArray<RecordWithMetadata>, IE | CsvError, Done> => {
+          try {
+            run()
+          } catch (error) {
+            if (!isCsvError(error)) throw error
+            next = Effect.fail(error)
+          }
+          return Arr.isArrayNonEmpty(out) ? Effect.succeed(out) : pull
+        }
+
+        return Pull.matchEffect(upstream, {
+          onSuccess: (chunks) =>
+            emit(() => {
+              for (const bytes of chunks) {
+                if (bytes.length === 0) continue
+                let start = pendingCR && bytes[0] === LF ? 1 : 0
+                if (pendingCR) {
+                  position += start
+                  feed(start === 1 ? "\r\n" : "\r")
+                }
+                pendingCR = bytes[bytes.length - 1] === CR
+                const end = pendingCR ? bytes.length - 1 : bytes.length
+                // CR and LF are single bytes in UTF-8. Only the parser knows
+                // whether a physical line ends a record or continues a quoted cell.
+                for (let i = start; i < end; i++) {
+                  if (bytes[i] !== CR && bytes[i] !== LF) continue
+                  if (bytes[i] === CR && bytes[i + 1] === LF) i++
+                  position += i + 1 - start
+                  feed(decoder.decode(bytes.subarray(start, i + 1)))
+                  start = i + 1
+                }
+                position += bytes.length - start
+                if (start < end || pendingCR) {
+                  feed(decoder.decode(bytes.subarray(start, end), { stream: !pendingCR }))
+                }
+              }
+            }),
+          onFailure: Effect.failCause,
+          onDone: (done) =>
+            emit(() => {
+              next = Cause.done(done)
+              if (pendingCR) feed("\r")
+              feed(decoder.decode(), true)
+            })
+        })
+      })
+      return pull
+    })
+  )
+}
 
 // Rewrites the chunk index at the head of each top-level issue path to the
 // record number, keeping the rest of the issue unchanged.
