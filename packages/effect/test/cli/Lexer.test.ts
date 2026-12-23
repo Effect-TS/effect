@@ -8,7 +8,7 @@ describe("Lexer", () => {
     assert.deepStrictEqual(result.tokens, [{
       _tag: "LongOption",
       name: "query",
-      raw: "--query=left=right",
+      raw: "--query",
       value: "left=right"
     }])
   })
