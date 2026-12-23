@@ -262,6 +262,7 @@ interface ListMarker {
 }
 
 // `literal` marks recovered source and escaped `@`s, which email autolinking skips.
+// Empty literal text marks a removed delimiter, which no email address may span.
 type RawText = { readonly _tag: "Text"; value: string; readonly literal?: true }
 type RawInline =
   | RawText
@@ -340,7 +341,7 @@ const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawIn
       )
     } else if (last?._tag === "Text" && (!keepLiteral || last.literal === node.literal)) {
       last.value += node.value
-    } else if (node.value !== "") {
+    } else if (node.value !== "" || (keepLiteral && node.literal)) {
       out.push(keepLiteral ? { ...node } : { _tag: "Text", value: node.value })
     }
   }
@@ -1466,8 +1467,7 @@ const parse = (
       }
       const afterBracket = pos
       const target = subject[pos] === "(" ? inlineLink() : null
-      // A reference or a disallowed URL keeps its brackets and destination as text.
-      let recovered = target !== null && disallowed(target.url, opener.index)
+      const rejected = target !== null && disallowed(target.url, opener.index)
       if (target === null) {
         const label = match(/^\[(?:[^\\[\]]|\\[\s\S]){0,999}\]/)
         const reference = label !== null && label[0].length > 2
@@ -1480,7 +1480,6 @@ const parse = (
           footnotes.has(normalizeLabel(reference.slice(1)))
         ) {
           report("footnoteReference", lineAt(opener.index), opener.index)
-          recovered = true
         } else if (
           reference !== null && definitions.has(normalizeLabel(reference))
         ) {
@@ -1489,29 +1488,29 @@ const parse = (
             lineAt(opener.index),
             opener.index
           )
-          recovered = true
         } else {
           pos = afterBracket
+          text("]")
+          return
         }
-      }
-      if (!recovered && target === null) {
-        text("]")
-        return
       }
       const from = nodes.lastIndexOf(opener.node)
       processEmphasis(opener.previousDelimiter, from + 1)
-      const depth = recovered || target === null || opener.image ? 0 : nest(nodes, opener.index, from + 1)
-      if (recovered || target === null || depth === undefined) {
+      const depth = target === null || rejected || opener.image ? 0 : nest(nodes, opener.index, from + 1)
+      if (target === null || depth === undefined) {
+        // A reference, or a link nested too deep, keeps its source as text.
         text(subject.slice(afterBracket - 1, pos), true)
       } else if (opener.image) {
-        const content = nodes.splice(from + 1)
+        const alt = plainText(nodes.splice(from + 1))
         nodes.pop()
-        nodes.push({
-          _tag: "Image",
-          url: target.url,
-          alt: plainText(content),
-          title: Option.fromNullOr(target.title)
-        })
+        if (!rejected) {
+          nodes.push({ _tag: "Image", url: target.url, alt, title: Option.fromNullOr(target.title) })
+        } else {
+          text(alt, true)
+        }
+      } else if (rejected) {
+        // Only the label stays, between empty literals in place of its delimiters.
+        nodes[from] = text("", true)
       } else {
         const content = nodes.splice(from + 1)
         nodes.pop()
@@ -1622,7 +1621,7 @@ const parse = (
       const start = pos
       const uri = match(reUriAutolink)
       if (uri !== null && disallowed(uri[1], start)) {
-        text(uri[0], true)
+        text(uri[1], true)
         return
       }
       if (uri !== null) {

@@ -911,7 +911,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       paragraph(text("[^a]: first\n[guide]: /guide")),
       { _tag: "Heading", level: 1, content: [emphasis("Title")] },
       paragraph(text("[^b]: second\n"), emphasis("See"), text(" [the guide][guide] and [^a].")),
-      paragraph(text("[click](javascript:alert(1)) <span title=\"a@example.com\">")),
+      paragraph(text("click <span title=\"a@example.com\">")),
       paragraph(
         text(":a{title=\"} **in**\"} :b[x [y] **in**] "),
         emphasis("out"),
@@ -931,6 +931,34 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
+  })
+
+  it("replaces disallowed URLs with their content without merging emails across edges", () => {
+    const text = (value: string) => ({ _tag: "Text" as const, value })
+
+    const { document, problems } = parseMarkdownLenient(
+      lines(
+        "Read [**the** guide](javascript:a), ![a *cat* a@b.com](data:b), <javascript:c>.",
+        "cc[sam@example.com](javascript:d).uk a![](data:e)@b.co a[](javascript:f)@b.co"
+      )
+    )
+
+    assert.deepStrictEqual(document.blocks, [{
+      _tag: "Paragraph",
+      content: [
+        text("Read "),
+        { _tag: "Strong", content: [text("the")] },
+        text(" guide, a cat a@b.com, javascript:c.\ncc"),
+        {
+          _tag: "Link",
+          url: "mailto:sam@example.com",
+          title: Option.none(),
+          content: [text("sam@example.com")]
+        },
+        text(".uk a@b.co a@b.co")
+      ]
+    }])
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [1, 1, 1, 2, 2, 2])
   })
 
   // A quadratic regression exceeds the default timeout. Each family gets its own
