@@ -286,6 +286,48 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.isFalse(root.model()!.open)
     }))
 
+  it.effect("a swipe takes the popup from where its transition has it, resists only past its resting place, and is released on its own distance", () =>
+    Effect.gen(function*() {
+      const root = yield* mount({ direction: "left" })
+      const node = popup()
+      sized(node, 300, 200)
+      node.getBoundingClientRect = () => new DOMRect(node.style.transition === "none" ? 0 : -200, 0, 300, 200)
+      const moved = () => node.style.getPropertyValue("--drawer-swipe-movement-x")
+      const handle = document.getElementById("handle")!
+
+      drag(handle, [100, 10], [80, 10])
+      assert.strictEqual(moved(), "-220px")
+      pointer(document, "pointerup", 80, 10, 0)
+      yield* tick
+      assert.strictEqual(moved(), "0px")
+      assert.notInclude(root.model()!.events, "RequestedClose:swipe")
+
+      drag(handle, [100, 10], [240, 10])
+      assert.strictEqual(moved(), "-60px")
+      pointer(document, "pointermove", 309, 10)
+      assert.strictEqual(moved(), "3px")
+      pointer(document, "pointerup", 309, 10, 0)
+      yield* tick
+    }))
+
+  it.effect("a release after a catch rests on the snap point nearest to the popup", () =>
+    Effect.gen(function*() {
+      const root = yield* mount({ snapPoints: [100, 400] })
+      const node = popup()
+      sized(document.getElementById("viewport")!, 300, 400)
+      sized(node, 300, 400)
+      const handle = document.getElementById("handle")!
+      drag(handle, [10, 150], [10, 152])
+      pointer(document, "pointerup", 10, 152, 0)
+      yield* tick
+      node.getBoundingClientRect = () => new DOMRect(0, node.style.transition === "none" ? 300 : 100, 300, 400)
+      drag(handle, [10, 150], [10, 130])
+      assert.strictEqual(movement(), "-220px")
+      pointer(document, "pointerup", 10, 130, 0)
+      yield* tick
+      assert.include(root.model()!.events, "Snapped:400")
+    }))
+
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>
     Effect.gen(function*() {
       const root = yield* mount({})
