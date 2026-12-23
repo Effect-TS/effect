@@ -1435,36 +1435,56 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       const { notify } = yield* browserResizeObservers
       const limit = (trailing: number) => 1000 * itemSize + trailing - 100
       for (const order of ["resize", "scroll"] as const) {
-        yield* Effect.scoped(Effect.gen(function*() {
-          const { events, relayout, scrollTo, scrollTop, setTrailing } = yield* Steps(
-            [{ followEnd: true }],
-            { trailing: 48, footer: true }
-          )
-          const footer = document.querySelector(".footer")!
-          const viewport = document.querySelector<HTMLElement>(".viewport")!
-          scrollTo(limit(48))
-          yield* tick
-          scrollTo(limit(8))
-          yield* tick
+        for (const start of [limit(8), limit(48)]) {
+          yield* Effect.scoped(Effect.gen(function*() {
+            const { events, relayout, scrollTo, scrollTop, setTrailing } = yield* Steps(
+              [{ followEnd: { threshold: 0 } }],
+              { trailing: 48, footer: true }
+            )
+            const footer = document.querySelector(".footer")!
+            const viewport = document.querySelector<HTMLElement>(".viewport")!
+            scrollTo(limit(48))
+            yield* tick
+            scrollTo(start)
+            yield* tick
 
-          setTrailing(8)
-          viewport.scrollTop = limit(8) - 1.5
-          if (order === "scroll") {
-            relayout()
-            notify(footer)
-          } else {
-            notify(footer)
-            relayout()
-          }
-          yield* tick
-          assert.strictEqual(scrollTop(), limit(8) - 1.5)
-          assert.strictEqual(events.at(-1)?.atEnd, false)
+            viewport.dispatchEvent(new Event("wheel"))
+            setTrailing(8)
+            viewport.scrollTop = limit(8) - 1.5
+            if (order === "scroll") {
+              relayout()
+              notify(footer)
+            } else {
+              notify(footer)
+              relayout()
+            }
+            yield* tick
+            assert.strictEqual(scrollTop(), limit(8) - 1.5)
+            assert.strictEqual(events.at(-1)?.atEnd, false)
 
-          setTrailing(208)
-          notify(footer)
-          yield* tick
-          assert.strictEqual(scrollTop(), limit(8) - 1.5)
-        }))
+            setTrailing(208)
+            notify(footer)
+            yield* tick
+            assert.strictEqual(scrollTop(), limit(8) - 1.5)
+          }))
+        }
       }
+    }))
+
+  it.effect("keeps following the end when a clamp and growth below it land during scroll input", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const tall = { index: 33, size: 220 }
+      const { item, scrollTo, setTrailing } = yield* Steps([{ count: 40, followEnd: { threshold: 10 } }], { tall })
+      const viewport = document.querySelector<HTMLElement>(".viewport")!
+      const limit = () => viewport.scrollHeight - viewport.clientHeight
+      scrollTo(limit())
+      yield* tick
+      viewport.dispatchEvent(new Event("wheel"))
+      tall.size = 20
+      setTrailing(40)
+      notify(item(33))
+      yield* tick
+      assert.strictEqual(viewport.scrollTop, limit())
     }))
 })

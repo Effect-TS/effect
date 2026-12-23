@@ -1095,7 +1095,8 @@ const TrackVirtualList = Mount.makeStream(
             // Without input, count only the offset moved back so a regrown clamp stays within threshold.
             const back = seen - scrollTop()
             const clamp = clamped()
-            if (interrupted()) {
+            // During input, a clamp short of the end may be a real scroll, so don't follow.
+            if (interrupted() || (clamp && input && toEnd() >= 0.5)) {
               gap = input ? Infinity : gap + Math.max(0, back)
             }
             let kept = false
