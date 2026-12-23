@@ -1,4 +1,5 @@
 import {
+  addEqualityTesters,
   afterAll,
   assert,
   beforeAll,
@@ -13,7 +14,20 @@ import {
   type TestError
 } from "@effect/vitest"
 import * as testAssert from "@effect/vitest/utils"
-import { Clock, Context, Duration, Effect, Fiber, Layer, Schema } from "effect"
+import {
+  BigDecimal,
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Equal,
+  Fiber,
+  HashMap,
+  HashSet,
+  Layer,
+  Redacted,
+  Schema
+} from "effect"
 import * as Arbitrary from "effect/Arbitrary"
 import { TestClock } from "effect/testing"
 
@@ -740,4 +754,33 @@ describe("property failures", () => {
       ),
     { fails: true, timeout: 10, arbitrary: { runs: 1, maxDiscards: 0, seed: "property-timeout" } }
   )
+})
+
+describe("addEqualityTesters", () => {
+  addEqualityTesters()
+
+  it("compares HashSet values after Equal.equals", () => {
+    const set = HashSet.make("a")
+    expect(Equal.equals(set, HashSet.make("a"))).toBe(true)
+    expect(set).toEqual(HashSet.make("a"))
+    expect(set).toStrictEqual(HashSet.make("a"))
+    expect(set).not.toEqual(HashSet.make("b"))
+  })
+
+  it("compares HashMap values created via mutate", () => {
+    const map = HashMap.mutate(HashMap.empty<string, number>(), (draft) => {
+      HashMap.set(draft, "a", 1)
+    })
+    expect(map).toEqual(HashMap.make(["a", 1]))
+    expect(map).toStrictEqual(HashMap.make(["a", 1]))
+    expect({ map }).toEqual({ map: HashMap.make(["a", 1]) })
+    expect(map).not.toEqual(HashMap.make(["a", 2]))
+  })
+
+  it("compares Equal values by Equal.equals", () => {
+    expect(BigDecimal.make(10n, 1)).toEqual(BigDecimal.make(1n, 0))
+    expect(Duration.millis(1)).toEqual(Duration.nanos(1_000_000n))
+    expect(Redacted.make("a")).toEqual(Redacted.make("a"))
+    expect(Redacted.make("a")).not.toEqual(Redacted.make("b"))
+  })
 })
