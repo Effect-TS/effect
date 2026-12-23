@@ -132,6 +132,38 @@ describe("DateTime", () => {
       strictEqual(DateTime.formatIso(DateTime.add(beforeGap, { days: 1 })), "2025-03-09T16:00:00.000Z")
       strictEqual(DateTime.formatIso(DateTime.add(beforeGap, { days: 1, hours: 24 })), "2025-03-10T17:00:00.000Z")
     })
+
+    it("applies years and months before weeks and days", () => {
+      const jan29 = DateTime.makeUnsafe("2024-01-29T00:00:00Z")
+      strictEqual(DateTime.formatIsoDateUtc(DateTime.add(jan29, { months: 1, days: 1 })), "2024-03-01")
+      strictEqual(DateTime.formatIsoDateUtc(DateTime.add(jan29, { months: 1, days: 2 })), "2024-03-02")
+      strictEqual(DateTime.formatIsoDateUtc(DateTime.add(jan29, { months: 1, days: 3 })), "2024-03-03")
+      strictEqual(
+        DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe("2024-01-24T00:00:00Z"), { months: 1, weeks: 1 })),
+        "2024-03-02"
+      )
+      strictEqual(
+        DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe("2024-02-28T00:00:00Z"), { years: 1, days: 1 })),
+        "2025-03-01"
+      )
+      strictEqual(
+        DateTime.formatIsoDateUtc(
+          DateTime.subtract(DateTime.makeUnsafe("2024-03-31T00:00:00Z"), { months: 1, days: 1 })
+        ),
+        "2024-02-28"
+      )
+    })
+
+    it("clamps once when combining years and months", () => {
+      strictEqual(
+        DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe("2023-01-31T00:00:00Z"), { years: 1, months: 1 })),
+        "2024-02-29"
+      )
+      strictEqual(
+        DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe("2024-02-29T00:00:00Z"), { years: 1, months: 1 })),
+        "2025-03-29"
+      )
+    })
   })
 
   it("rounds within the repeated DST hour", () => {
