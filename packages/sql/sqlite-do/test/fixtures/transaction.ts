@@ -54,7 +54,7 @@ export class TransactionObject {
       const outsideRows = yield* Fiber.join(outside)
       const rows = yield* sql`SELECT count(*) AS n FROM writes`
       return { success: Exit.isSuccess(exit), outsideRows, rows }
-    }).pipe(Effect.scoped, Effect.provide(SqliteClient.layer({ storage: this.state.storage })))
+    }).pipe(Effect.scoped, Effect.provide(SqliteClient.layer({ storage })))
     return Response.json(await Effect.runPromise(program))
   }
 }
