@@ -65,14 +65,14 @@ const ConfigInternalTypeId = "~effect/cli/Command/Config/Internal" as const
  * Created by parsing the user's config. Separates parameters by type
  * while preserving the original nested structure via the tree.
  */
-export interface ConfigInternal<R = unknown> {
+export interface ConfigInternal {
   readonly [ConfigInternalTypeId]: typeof ConfigInternalTypeId
   /** The command's positional argument parameters. */
-  readonly arguments: ReadonlyArray<Param.AnyArgument<R>>
+  readonly arguments: ReadonlyArray<Param.AnyArgument>
   /** The command's flag parameters. */
-  readonly flags: ReadonlyArray<Param.AnyFlag<R>>
+  readonly flags: ReadonlyArray<Param.AnyFlag>
   /** All parameters in declaration order. */
-  readonly orderedParams: ReadonlyArray<Param.Any<R>>
+  readonly orderedParams: ReadonlyArray<Param.Any>
   /** Tree structure for reconstructing nested config. */
   readonly tree: ConfigInternal.Tree
 }
@@ -115,8 +115,8 @@ export declare namespace ConfigInternal {
  */
 interface Config {
   readonly [key: PropertyKey]:
-    | Param.Any
-    | ReadonlyArray<Param.Any | Config>
+    | Param.Param<Param.ParamKind, any>
+    | ReadonlyArray<Param.Param<Param.ParamKind, any> | Config>
     | Config
 }
 
