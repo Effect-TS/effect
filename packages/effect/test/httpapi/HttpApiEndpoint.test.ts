@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
 
 const Events = Schema.Struct({
   event: Schema.Literal("user.created"),
@@ -213,6 +213,31 @@ describe("HttpApiEndpoint header validation", () => {
           headers: { "x-a": Schema.Array(Schema.String) } as any
         })
       })
+    )
+  })
+
+  it("reports the endpoint and every header that does not encode to a string", () => {
+    assert.throws(
+      () =>
+        HttpApiEndpoint.get("e", "/e", {
+          headers: {
+            "x-set": Schema.ReadonlySet(Schema.String),
+            "x-struct": Schema.Struct({ a: Schema.String }),
+            "x-ok": Schema.String
+          }
+        }),
+      /HttpApiEndpoint "e" \(GET \/e\): request headers "x-set", "x-struct" must encode to a string/
+    )
+  })
+
+  it("rejects array response headers in middleware errors", () => {
+    class ArrayHeaderError extends HttpApiMiddleware.Service<ArrayHeaderError>()("ArrayHeaderError", {
+      error: HttpApiSchema.WithHeaders(Schema.String, { "x-a": Schema.Array(Schema.String) } as any)
+    }) {}
+
+    assert.throws(
+      () => HttpApiEndpoint.get("e", "/e").middleware(ArrayHeaderError),
+      /HttpApiMiddleware "ArrayHeaderError": response header "x-a" must encode to a string/
     )
   })
 

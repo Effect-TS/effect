@@ -3765,6 +3765,54 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
       ))
   })
 
+  it.effect("approximates structured header parameters as strings in httpapi output", () =>
+    assertHttpApiWithWarnings(
+      {
+        openapi: "3.1.0",
+        info: { title: "Headers API", version: "1.0.0" },
+        paths: {
+          "/items": {
+            get: {
+              operationId: "listItems",
+              parameters: [
+                {
+                  name: "x-tags",
+                  in: "header",
+                  required: true,
+                  schema: { type: "array", items: { type: "string" }, description: "Tags" }
+                },
+                { name: "x-filter", in: "header", schema: { $ref: "#/components/schemas/Filter" } },
+                { name: "x-count", in: "header", schema: { type: "integer" } }
+              ],
+              responses: { 200: { description: "OK" } },
+              tags: ["Items"],
+              security: []
+            }
+          }
+        },
+        components: {
+          schemas: { Filter: { anyOf: [{ type: "string" }, { type: "object", properties: {} }] } },
+          securitySchemes: {}
+        },
+        security: [],
+        tags: [{ name: "Items" }]
+      } as any,
+      {
+        includes: [
+          `"x-tags": Schema.String.annotate({ "description": "Tags" })`,
+          `"x-filter": Schema.optionalKey(Schema.String)`,
+          `headers: ListItemsHeaders`
+        ],
+        excludes: [],
+        warnings: ["x-tags", "x-filter"].map(() => ({
+          code: "header-parameter-approximated",
+          path: "/items",
+          method: "get",
+          operationId: "listItems"
+        }))
+      }
+    ))
+
   describe("QUERY", () => {
     const queryOperation: OpenAPISpecOperation = {
       operationId: "search",

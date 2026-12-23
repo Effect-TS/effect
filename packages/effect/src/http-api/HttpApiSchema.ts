@@ -26,6 +26,8 @@ import * as SchemaAST from "../SchemaAST.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import * as Socket from "../socket/Socket.ts"
 import * as Stream from "../Stream.ts"
+import type * as Types from "../Types.ts"
+import type { ValidateHeaders } from "./internal/headers.ts"
 
 declare module "../Schema.ts" {
   namespace Annotations {
@@ -814,14 +816,14 @@ export function Upgrade(options: { readonly protocol: string }): Upgrade<never>
  */
 export function Upgrade<H extends Schema.Struct.Fields>(options: {
   readonly protocol: string
-  readonly headers: H
+  readonly headers: H & ValidateHeaders<Types.NoInfer<H>>
 }): Upgrade<Schema.Struct<H>>
 /**
  * @stability unstable
  */
 export function Upgrade<H extends Schema.Top>(options: {
   readonly protocol: string
-  readonly headers: H
+  readonly headers: H & ValidateHeaders<Types.NoInfer<H>>
 }): Upgrade<H>
 /**
  * @stability unstable
@@ -936,9 +938,10 @@ export type WithHeadersValueTypeId = typeof WithHeadersValueTypeId
  * - `schema` is the inner response schema. Success responses may wrap
  *   `StreamSse` and `StreamUint8Array`; error responses remain non-streaming.
  *   Nesting `WithHeaders` is rejected at construction.
- * - `headers` is any schema; endpoint construction applies
- *   a StringTree codec unless codecs are disabled. Optional headers that encode
- *   to `undefined` are omitted from the response.
+ * - `headers` is a schema whose fields each encode to a string; endpoint
+ *   construction applies a StringTree codec unless codecs are disabled, and
+ *   rejects headers that encode to an array or an object. Optional headers that
+ *   encode to `undefined` are omitted from the response.
  * - Status and response-encoding annotations are resolved from the wrapper
  *   first, falling through to the inner schema.
  * - A header-carrying response cannot share its status and content type with
@@ -1028,14 +1031,14 @@ const withHeadersValueSchema = Schema.declare(isWithHeadersValue)
  */
 export function WithHeaders<S extends Schema.Top, H extends Schema.Struct.Fields>(
   schema: S,
-  headers: H
+  headers: H & ValidateHeaders<Types.NoInfer<H>>
 ): WithHeaders<S, Schema.Struct<H>>
 /**
  * @stability unstable
  */
 export function WithHeaders<S extends Schema.Top, H extends Schema.Top>(
   schema: S,
-  headers: H
+  headers: H & ValidateHeaders<Types.NoInfer<H>>
 ): WithHeaders<S, H>
 /**
  * @stability unstable
@@ -1203,7 +1206,7 @@ export function encodeToWithHeaders<
   Headers extends Schema.Struct.Fields
 >(options: {
   readonly body: Body
-  readonly headers: Headers
+  readonly headers: Headers & ValidateHeaders<Types.NoInfer<Headers>>
 }, transformation: {
   readonly decode: (
     value: Schema.Struct.Type<{ readonly body: Body; readonly headers: Schema.Struct<Headers> }>

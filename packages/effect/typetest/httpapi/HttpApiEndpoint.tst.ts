@@ -255,6 +255,24 @@ describe("HttpApiEndpoint", () => {
         }
       })
     })
+
+    it("allows opaque and generic header schemas", () => {
+      HttpApiEndpoint.get("opaque", "/a", {
+        headers: { "x-any": Schema.Any, "x-unknown": Schema.Unknown }
+      })
+      HttpApiEndpoint.get("top", "/a", { headers: hole<Schema.Top>() })
+      HttpApiEndpoint.get("stringTree", "/a", {
+        headers: Schema.toCodecStringTree(Schema.Struct({ "x-a": Schema.Finite }))
+      })
+
+      const genericFields = <H extends Schema.Struct.Fields>(headers: H) =>
+        HttpApiEndpoint.get("generic", "/a", { headers })
+      const genericSchema = <H extends Schema.Top>(headers: H) => HttpApiEndpoint.get("generic", "/a", { headers })
+      expect(genericFields({ "x-a": Schema.String })["~Request"].headers).type.toBe<{ readonly "x-a": string }>()
+      expect(genericSchema(Schema.Struct({ "x-a": Schema.String }))["~Request"].headers).type.toBe<
+        { readonly "x-a": string }
+      >()
+    })
   })
 
   describe("payload", () => {

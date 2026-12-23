@@ -61,6 +61,10 @@ export class OpenApiGenerator extends Context.Service<
  * as objects or arrays, are dropped with a `cookie-parameter-dropped` warning.
  * The `httpapi` format drops all non-security cookie parameters.
  *
+ * `HttpApiEndpoint` headers must encode to a string, so the `httpapi` format
+ * generates header parameters with array or object schemas as raw strings, with
+ * a `header-parameter-approximated` warning.
+ *
  * The `Cookie` header is set before the request reaches the supplied
  * `HttpClient`, so it is subject to that client's request transformations.
  * Browsers manage the `Cookie` header themselves and ignore explicit values,
@@ -80,6 +84,7 @@ export type OpenApiGeneratorFormat = "httpclient" | "httpclient-type-only" | "ht
  */
 export type OpenApiGeneratorWarningCode =
   | "cookie-parameter-dropped"
+  | "header-parameter-approximated"
   | "additional-tags-dropped"
   | "sse-operation-skipped"
   | "response-headers-ignored"
@@ -408,6 +413,19 @@ const parseOpenApi = (
             break
           }
           case "header": {
+            if (isHttpApi && isStructuredSchema(parameter.schema, resolveRef)) {
+              const { description } = resolveReference(parameter.schema, resolveRef, true)
+              op.parameters.header.push({
+                ...parsedParameter,
+                schema: { type: "string", ...(typeof description === "string" ? { description } : undefined) }
+              })
+              warnForOperation(emitWarning, op, {
+                code: "header-parameter-approximated",
+                message:
+                  `Header parameter "${parameter.name}" was approximated as a string because array and object headers are not supported.`
+              })
+              break
+            }
             op.parameters.header.push(parsedParameter)
             break
           }
@@ -1527,6 +1545,29 @@ const isPrimitiveSchema = (
     return isPrimitiveValue(schema.const)
   }
   return members.length > 0
+}
+
+const isStructuredSchema = (
+  input: unknown,
+  resolveRef: (ref: string) => unknown,
+  ancestors: Set<unknown> = new Set()
+): boolean => {
+  const schema = resolveReference(input, resolveRef)
+  if (!Predicate.isObject(schema) || ancestors.has(schema)) {
+    return false
+  }
+  const types: ReadonlyArray<unknown> = Array.isArray(schema.type) ? schema.type : [schema.type]
+  if (
+    types.includes("array") || types.includes("object") ||
+    (schema.type === undefined && ("properties" in schema || "items" in schema))
+  ) {
+    return true
+  }
+  ancestors.add(schema)
+  const structured = [schema.anyOf, schema.oneOf, schema.allOf].filter(Array.isArray).flat()
+    .some((member) => isStructuredSchema(member, resolveRef, ancestors))
+  ancestors.delete(schema)
+  return structured
 }
 
 const resolveReference = (

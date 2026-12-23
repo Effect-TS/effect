@@ -92,6 +92,7 @@ import type * as HttpApiError from "./HttpApiError.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
 import * as HttpApiSchema from "./HttpApiSchema.ts"
+import { assertHeaders, type ValidateHeaders } from "./internal/headers.ts"
 import * as HttpApiPath from "./internal/path.ts"
 import { toCodecHttpProperties } from "./internal/toCodecHttpProperties.ts"
 
@@ -998,6 +999,10 @@ const Proto = {
     })
   },
   middleware(this: Top, middleware: HttpApiMiddleware.AnyService) {
+    assertResponseHeaders(
+      `HttpApiMiddleware "${middleware.key}"`,
+      this.disableCodecs ? middleware.error : Array.from(middleware.error, transformResponseSchema)
+    )
     return makeProto({
       ...optionsFromEndpoint(this),
       middlewares: new Set([...this.middlewares, middleware as any])
@@ -1273,6 +1278,12 @@ type ErrorNoStream<S extends ErrorConstraint> = [
  * an explicit codec such as `Schema.fromJsonString(...)`, or declare bracket
  * keys literally, for example `"page[size]": Schema.String`.
  *
+ * Headers are flat strings on the wire, so each request or response header must
+ * encode to a string. A header that encodes to an array or an object is rejected.
+ * Declare list-valued headers with an explicit string codec, such as
+ * `Schema.fromJsonString(Schema.Array(Schema.String))` or
+ * `Schema.LinkHeaderFromString`.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -1294,7 +1305,7 @@ export const make = <Method extends HttpMethod>(method: Method): {
       readonly disableCodecs?: false | undefined
       readonly params?: (Params & ValidatePathParams<Types.NoInfer<Path>, Types.NoInfer<Params>>) | undefined
       readonly query?: Query | undefined
-      readonly headers?: Headers | undefined
+      readonly headers?: (Headers & ValidateHeaders<Types.NoInfer<Headers>>) | undefined
       readonly payload?: Payload | undefined
       readonly success?: Success | undefined
       readonly error?: (Error & ErrorNoStream<Types.NoInfer<Error>>) | undefined
@@ -1327,7 +1338,7 @@ export const make = <Method extends HttpMethod>(method: Method): {
       readonly disableCodecs: true
       readonly params?: (Params & ValidatePathParams<Types.NoInfer<Path>, Types.NoInfer<Params>>) | undefined
       readonly query?: Query | undefined
-      readonly headers?: Headers | undefined
+      readonly headers?: (Headers & ValidateHeaders<Types.NoInfer<Headers>>) | undefined
       readonly payload?: Payload | undefined
       readonly success?: Success | undefined
       readonly error?: (Error & ErrorNoStream<Types.NoInfer<Error>>) | undefined
@@ -1382,17 +1393,24 @@ export const make = <Method extends HttpMethod>(method: Method): {
   const transformProperties = disableCodecs ? identity : toCodecHttpProperties
   const params = ensureStruct(options?.params, transformProperties)
   HttpApiPath.assertPathParams(identifier, method, path, params)
+  const headers = ensureStruct(options?.headers, transformProperties)
   const payload = getPayload(options?.payload, method, disableCodecs)
+  const success = getSuccessResponse(options?.success, method, payload, disableCodecs)
+  const error = getErrorResponse(options?.error, disableCodecs)
+  const owner = `HttpApiEndpoint "${identifier}" (${method} ${path})`
+  assertHeaders(owner, "request", headers)
+  assertResponseHeaders(owner, success)
+  assertResponseHeaders(owner, error)
   return makeProto({
     identifier,
     path,
     method,
     params,
     query: ensureStruct(options?.query, transformProperties),
-    headers: ensureStruct(options?.headers, transformProperties),
+    headers,
     payload,
-    success: getSuccessResponse(options?.success, method, payload, disableCodecs),
-    error: getErrorResponse(options?.error, disableCodecs),
+    success,
+    error,
     annotations: Context.empty(),
     middlewares: new Set(),
     disableCodecs
@@ -1527,6 +1545,18 @@ function getErrorResponse(
   }
   validateResponseExclusivity(schemas, HttpApiSchema.getStatusErrorSchema)
   return new Set(disableCodecs ? schemas : schemas.map(transformResponseSchema))
+}
+
+function assertResponseHeaders(owner: string, schemas: Iterable<Schema.Top>) {
+  for (const schema of schemas) {
+    assertHeaders(
+      owner,
+      "response",
+      HttpApiSchema.isWithHeaders(schema) || HttpApiSchema.isUpgrade(schema)
+        ? schema.headers
+        : HttpApiSchema.getWithHeadersAnnotation(schema.ast)?.headersCodec
+    )
+  }
 }
 
 function validateSuccessResponse(schemas: ReadonlyArray<Schema.Constraint>, method: HttpMethod, payload: PayloadMap) {
