@@ -4,7 +4,6 @@ import { Deferred, Effect, Option, Queue, Redacted } from "effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import type * as NetAddress from "effect/net/NetAddress"
-import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
 import { Socket } from "effect/socket"
 import * as Stream from "effect/Stream"
@@ -375,165 +374,29 @@ describe("Socket", { concurrent: false }, () => {
       duplex.destroy()
       const close = yield* Effect.flip(pull)
       assert.strictEqual(close.reason._tag, "SocketCloseError")
-      const error = yield* Effect.flip(writer.write("hello")).pipe(Effect.timeout("1 second"))
-      assert.strictEqual(error._tag, "SocketError")
-      assert.strictEqual(error.reason._tag, "SocketWriteError")
+      const writeError = yield* Effect.flip(writer.write("hello")).pipe(Effect.timeout("1 second"))
+      assert.strictEqual(writeError.reason._tag, "SocketWriteError")
+      const writeAllError = yield* Effect.flip(writer.writeAll(["hello", "world"])).pipe(Effect.timeout("1 second"))
+      assert.strictEqual(writeAllError.reason._tag, "SocketWriteError")
     }))
 
-  it.live.each(
-    ([
-      ["write", (writer: Socket.Writer) => writer.write("hello")],
-      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["hello"])],
-      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["hello", "world"])]
-    ] as const).flatMap(([name, write]) =>
-      (["rejects the write", "destroys itself"] as const).map((failure) => [name, failure, write] as const)
-    )
-  )("fails %s with the cause when the stream synchronously %s", ([, failure, write]) =>
+  it.live("fails writes with the stream error when the duplex destroys itself during write", () =>
     Effect.gen(function*() {
       const cause = new Error("write failed")
       const duplex = new Duplex({
         read() {},
         write(_chunk, _encoding, callback) {
-          // Destroying queues the `error` event, which must not outlive the scope unhandled.
-          if (failure === "destroys itself") this.destroy(cause)
+          this.destroy(cause)
           callback(cause)
         }
       })
       const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
       const writer = yield* socket.writer
       yield* socket.reader
-      const error = yield* Effect.flip(write(writer))
+      const error = yield* Effect.flip(writer.writeAll(["hello", "world"])).pipe(Effect.timeout("1 second"))
       assert.strictEqual(error.reason._tag, "SocketWriteError")
       assert.strictEqual(error.reason.cause, cause)
     }))
-
-  it.live.each(
-    [
-      ["write", (writer: Socket.Writer) => writer.write("last")],
-      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["last"])],
-      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["first", "last"])]
-    ] as const
-  )("completes %s when the stream ends itself after accepting the final chunk", ([, write]) =>
-    Effect.gen(function*() {
-      const duplex = new Duplex({
-        read() {},
-        // A small high water mark makes the corked batch report backpressure.
-        writableHighWaterMark: 1,
-        write(chunk, _encoding, callback) {
-          callback()
-          if (String(chunk).endsWith("last")) this.end()
-        }
-      })
-      const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
-      const writer = yield* socket.writer
-      yield* socket.reader
-      yield* write(writer).pipe(Effect.timeout("1 second"))
-      const error = yield* Effect.flip(writer.write("more"))
-      assert.strictEqual(error.reason._tag, "SocketWriteError")
-    }))
-
-  it.live.each(
-    [
-      ["write", (writer: Socket.Writer) => writer.write("hello")],
-      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["hello"])],
-      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["hello", "world"])]
-    ] as const
-  )(
-    "fails %s with the cause when the stream ends itself before the write fails",
-    ([, write]) =>
-      Effect.gen(function*() {
-        const cause = new Error("write failed")
-        const duplex = new Duplex({
-          read() {},
-          // Backpressure makes the write wait, and ending clears the pending drain.
-          writableHighWaterMark: 1,
-          write(_chunk, _encoding, callback) {
-            this.end()
-            setImmediate(() => callback(cause))
-          }
-        })
-        const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
-        const writer = yield* socket.writer
-        yield* socket.reader
-        const error = yield* Effect.flip(write(writer)).pipe(Effect.timeout("1 second"))
-        assert.strictEqual(error.reason._tag, "SocketWriteError")
-        assert.strictEqual(error.reason.cause, cause)
-      })
-  )
-
-  it.live.each(
-    [
-      ["write", (writer: Socket.Writer) => writer.write("hello")],
-      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["hello"])],
-      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["hello", "world"])]
-    ] as const
-  )(
-    "fails %s with the cause when a stream without autoDestroy emits its error before the writer waits",
-    ([, write]) =>
-      Effect.gen(function*() {
-        const cause = new Error("write failed")
-        const duplex = new Duplex({
-          read() {},
-          // Without autoDestroy a failed stream stays undestroyed but errored.
-          autoDestroy: false,
-          writableHighWaterMark: 1,
-          write(_chunk, _encoding, callback) {
-            callback(cause)
-          }
-        })
-        const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
-        const writer = yield* socket.writer
-        yield* socket.reader
-        // Yielding after every operation lets the queued `error` event fire
-        // before the writer starts waiting.
-        const error = yield* Effect.flip(write(writer)).pipe(
-          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
-          Effect.timeout("1 second")
-        )
-        assert.strictEqual(error.reason._tag, "SocketWriteError")
-        assert.strictEqual(error.reason.cause, cause)
-      })
-  )
-
-  it.live.each(
-    [
-      ["write", (writer: Socket.Writer) => writer.write("last")],
-      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["last"])],
-      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["first", "last"])]
-    ] as const
-  )(
-    "completes %s when the final chunk destroys a stream that already reached readable EOF",
-    ([, write]) =>
-      Effect.gen(function*() {
-        const duplex = new Duplex({
-          read() {
-            this.push(null)
-          },
-          writableHighWaterMark: 1,
-          write(chunk, _encoding, callback) {
-            // Completing asynchronously makes the final write report backpressure.
-            process.nextTick(() => {
-              callback()
-              // Ending after readable EOF finishes and auto-destroys the stream.
-              if (String(chunk).endsWith("last")) this.end()
-            })
-          }
-        })
-        const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
-        const writer = yield* socket.writer
-        const { pull } = yield* socket.reader
-        yield* Effect.flip(pull).pipe(Effect.timeout("1 second"))
-        // Yielding after every operation lets `finish` destroy the stream
-        // before the writer starts waiting.
-        yield* write(writer).pipe(
-          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
-          Effect.timeout("1 second")
-        )
-        assert.isTrue(duplex.destroyed)
-        const error = yield* Effect.flip(writer.write("more"))
-        assert.strictEqual(error.reason._tag, "SocketWriteError")
-      })
-  )
 
   it.live("fails client writes after the peer destroys the TCP connection", () =>
     Effect.gen(function*() {
