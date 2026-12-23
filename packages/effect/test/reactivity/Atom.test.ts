@@ -1502,13 +1502,92 @@ describe("Atom", { concurrent: false }, () => {
     }
   )
 
-  it("does not rebuild an atom whose mount is dropped in a batch", () => {
+  it("reads the new value of a remounted atom whose dependency changed in a batch", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(["a"])
+    const ids = Atom.make((get) => [...get(source)]).pipe(
+      Atom.withEquality(Equivalence.Array(Equivalence.String))
+    )
+    const inner = Atom.make((get) => get(ids))
+    const outer = Atom.make((get) => {
+      get(source)
+      get.mount(inner)
+      return get.once(inner)
+    })
+
+    try {
+      registry.mount(outer)
+      Atom.batch(() => registry.set(source, ["b"]))
+      assert.deepStrictEqual(registry.get(outer), ["b"])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it.each([false, true])(
+    "does not rebuild an atom whose mount is dropped in a batch (dropFirst: %s)",
+    (dropFirst) => {
+      const registry = AtomRegistry.make()
+      const enabled = Atom.make(true)
+      const source = Atom.make(1)
+      let rebuilds = 0
+      const inner = Atom.make((get) => {
+        rebuilds += 1
+        return get(source)
+      }).pipe(Atom.keepAlive)
+      const outer = Atom.make((get) => {
+        if (get(enabled)) get.mount(inner)
+      })
+
+      try {
+        registry.mount(outer)
+        Atom.batch(() => {
+          if (dropFirst) registry.set(enabled, false)
+          registry.set(source, 2)
+          if (!dropFirst) registry.set(enabled, false)
+        })
+        assert.strictEqual(rebuilds, 1)
+        assert.strictEqual(registry.get(inner), 2)
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
+
+  it("attempts a failing rebuild that mounts an atom once per batch", () => {
     const registry = AtomRegistry.make()
     const source = Atom.make(1)
-    const rebuilds: Array<number> = []
-    const inner = Atom.make((get) => {
-      rebuilds.push(get(source))
+    const inner = Atom.make(0)
+    let builds = 0
+    const outer = Atom.make((get) => {
+      builds += 1
+      get.mount(inner)
+      // the bound keeps a regression from looping forever
+      if (get(source) === 2 && builds < 10) throw new Error("boom")
     })
+
+    try {
+      registry.mount(outer)
+      assert.throws(() => Atom.batch(() => registry.set(source, 2)), "boom")
+      assert.strictEqual(builds, 2)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("releases an atom that is not mounted again by the end of a batch", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const middle = Atom.make((get) => get(source))
+    let builds = 0
+    let finalized = 0
+    const inner = Atom.make((get) => {
+      builds += 1
+      get.addFinalizer(() => {
+        finalized += 1
+      })
+      return get(middle)
+    }).pipe(Atom.keepAlive)
     const outer = Atom.make((get) => {
       if (get(source) === 1) get.mount(inner)
     })
@@ -1516,7 +1595,31 @@ describe("Atom", { concurrent: false }, () => {
     try {
       registry.mount(outer)
       Atom.batch(() => registry.set(source, 2))
-      assert.deepStrictEqual(rebuilds, [1])
+      assert.deepStrictEqual([builds, finalized], [1, 1])
+      assert.strictEqual(registry.get(inner), 2)
+      assert.strictEqual(builds, 2)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("keeps a value written to a remounted atom in a batch", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const middle = Atom.make((get) => get(source))
+    const inner = Atom.writable((get) => get(middle), (ctx, value: number) => ctx.setSelf(value))
+    const outer = Atom.make((get) => {
+      get(source)
+      get.mount(inner)
+    })
+
+    try {
+      registry.mount(outer)
+      Atom.batch(() => {
+        registry.set(source, 2)
+        registry.set(inner, 10)
+      })
+      assert.strictEqual(registry.get(inner), 10)
     } finally {
       registry.dispose()
     }
