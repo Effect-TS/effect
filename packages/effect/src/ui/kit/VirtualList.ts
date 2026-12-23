@@ -584,12 +584,14 @@ const TrackVirtualList = Mount.makeStream(
           range = extent()
         }
         // Shrinking content can clamp scrollTop near the rounded scroll range.
-        // Record the clamp so subsequent scrolls count as movement.
-        const moved = () => {
+        const clamped = () => {
           const top = scrollTop()
           const max = extent()
-          const user = !Virtualizer.same(top, seen) &&
-            (max >= range || top > seen || top < max - 1.5)
+          return top < seen && max < range && top >= max - 1.5
+        }
+        // Record a clamp so subsequent scrolls count as movement.
+        const moved = () => {
+          const user = !Virtualizer.same(scrollTop(), seen) && !clamped()
           if (!user) look()
           return user
         }
@@ -991,9 +993,9 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
-          // Already-seen scrolls and input-free shifts (e.g. a regrown clamp) go through sync.
+          // Already-seen scrolls, clamps and input-free shifts (e.g. a regrown clamp) go through sync.
           if (
-            scrollTop() === seen ||
+            scrollTop() === seen || clamped() ||
             (!input && args.threshold !== null && gap <= args.threshold)
           ) {
             sync()
@@ -1090,7 +1092,8 @@ const TrackVirtualList = Mount.makeStream(
           } else {
             // Without input, count only the offset moved back so a regrown clamp stays within threshold.
             const back = seen - scrollTop()
-            const shifted = back !== 0
+            // Keep the anchor through a clamp, but never undo a scroll.
+            const steady = back === 0 || clamped()
             if (interrupted()) {
               gap = input ? Infinity : gap + Math.max(0, back)
             }
@@ -1107,7 +1110,7 @@ const TrackVirtualList = Mount.makeStream(
               gap = Infinity
             } else {
               halt()
-              kept = !shifted && keepAnchor()
+              kept = steady && keepAnchor()
             }
             if (!kept) capture()
             report(null)
