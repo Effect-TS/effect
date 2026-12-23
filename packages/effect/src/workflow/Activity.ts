@@ -189,9 +189,9 @@ export const make: <
  *   in the same schedule step.
  * - Changing a running workflow's policy can stop replay early or repeat
  *   completed waits.
- * - Under `Workflow.SuspendOnFailure`, `resume` starts the policy over if any
- *   activity failed in the last attempt, even if that error was handled. Keep
- *   checks that should not rerun activities outside the retried effect.
+ * - Under `Workflow.SuspendOnFailure`, an activity failure that the last attempt
+ *   handled still makes `resume` start the policy over. Run checks that must
+ *   not rerun activities after `Activity.retry`, not inside it.
  *
  * @stability unstable
  * @category error handling
@@ -260,37 +260,40 @@ export const retry: {
       ) {
         return policy
       }
-      const loop: Effect.Effect<any, any, any> = Effect.catchCause(policy, (cause) => {
-        if (
-          // Without a stored failure, replaying the last attempt is enough. A handled
-          // failure still counts, because `cause` may be derived from it.
-          !retrying?.activityFailed ||
-          Cause.hasInterruptsOnly(cause) ||
-          // The run has ended, so a finalizer handles the failure itself.
-          instance.scope.state._tag === "Closed"
-        ) {
-          return Effect.failCause(cause)
-        }
-        // The body only runs the first time, which parks the workflow. A replay
-        // finds the stored result, so it was resumed and the policy starts over.
-        let parked = false
-        return make({
-          name: `Activity.retry/${options.name ?? retrying.firstActivity}/${attempt.current}/exhausted`,
-          execute: Effect.sync(() => {
-            parked = true
-            instance.failed = true
+      return Effect.gen(function*() {
+        while (true) {
+          const exit = yield* Effect.exit(policy)
+          if (
+            Exit.isSuccess(exit) ||
+            // Without a stored failure, replaying the last attempt is enough. A handled
+            // failure still counts, because the cause may be derived from it.
+            !retrying?.activityFailed ||
+            Cause.hasInterruptsOnly(exit.cause) ||
+            // The run has ended, so a finalizer handles the failure itself.
+            instance.scope.state._tag === "Closed"
+          ) {
+            return yield* exit
+          }
+          // The body only runs the first time, which parks the workflow. A replay
+          // finds the stored result, so it was resumed and the policy starts over.
+          let parked = false as boolean
+          yield* make({
+            name: `Activity.retry/${options.name ?? retrying.firstActivity}/${attempt.current}/exhausted`,
+            execute: Effect.sync(() => {
+              parked = true
+              instance.failed = true
+            })
           })
-        }).pipe(Effect.flatMap(() =>
-          parked
-            // Lets concurrent activities finish before suspending.
-            ? Workflow.wrapActivityResult(
-              Effect.succeed(new Workflow.Suspended({ cause: Cause.die(Cause.squash(cause)), failed: true })),
+          if (parked) {
+            // Records the cause and lets concurrent activities finish before suspending.
+            yield* Workflow.wrapActivityResult(
+              Effect.succeed(new Workflow.Suspended({ cause: Cause.die(Cause.squash(exit.cause)) })),
               constTrue
-            ).pipe(Effect.andThen(Workflow.suspend(instance)))
-            : loop
-        ))
+            )
+            return yield* Workflow.suspend(instance)
+          }
+        }
       })
-      return loop
     })
 )
 
@@ -313,11 +316,11 @@ const retryDurable = Effect.fnUntraced(function*(
       Effect.provideService(Schedule.CurrentMetadata, meta),
       Effect.exit
     )
-    const attempt = currentAttempt.current
     if (Exit.isSuccess(exit)) return exit.value
     const error = findRecoverableError(exit.cause)
     if (Result.isFailure(error)) return yield* Effect.failCause(error.failure)
-    const key = `Activity.retry/${name}/${attempt}`
+    // The attempt that just ran incremented the counter.
+    const key = `Activity.retry/${name}/${currentAttempt.current}`
     const now = yield* make({ name: key, success: Schema.Number, execute: Clock.currentTimeMillis })
     const next = yield* step(now, error.success).pipe(
       Effect.provideService(Random, seededRandom(`${instance.executionId}/${key}`)),

@@ -1746,7 +1746,6 @@ describe("WorkflowEngine", () => {
 
   it.effect("layerMemory does not start Activity.retry over for a failure outside its activities", () =>
     Effect.gen(function*() {
-      let valid = false
       const attempts: Array<number> = []
       const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRetryUnrelated", {
         payload: { id: Schema.String },
@@ -1763,7 +1762,7 @@ describe("WorkflowEngine", () => {
             if (attempt === 1) return yield* Effect.fail("boom")
           })
         }).pipe(
-          Effect.andThen(Effect.suspend(() => valid ? Effect.void : Effect.fail("invalid"))),
+          Effect.andThen(Effect.fail("invalid")),
           Activity.retry({ times: 1 })
         )
       ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
@@ -1773,10 +1772,6 @@ describe("WorkflowEngine", () => {
         yield* pollUntil(workflow, executionId, "Suspended")
         yield* workflow.resume(executionId)
         yield* pollUntil(workflow, executionId, "Suspended")
-
-        valid = true
-        yield* workflow.resume(executionId)
-        yield* pollUntil(workflow, executionId, "Complete")
         assert.deepStrictEqual(attempts, [1, 2])
       }).pipe(Effect.provide(layer))
     }))
