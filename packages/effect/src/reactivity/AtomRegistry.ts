@@ -715,11 +715,6 @@ class NodeImpl<A> {
   // a write asked for a rebuild when the batch commits
   refreshed = false
   failed = false
-  // the node holds a value, but an unobserved node it depends on went stale
-  // in this batch and has not been recomputed, see `suspect`
-  unverified = false
-  // the batch in which the node last stopped being observed
-  releasedIn = 0
 
   // Every parent that holds this node as a child. A stale node keeps the
   // parents of its last build, so they are not released and their next change
@@ -766,7 +761,6 @@ class NodeImpl<A> {
   }
 
   observedChanged(delta: 1 | -1): void {
-    if (delta === -1) this.releasedIn = batchState.id
     for (const parent of this.parents) {
       parent.childObserved(delta)
     }
@@ -776,35 +770,10 @@ class NodeImpl<A> {
   value(): A {
     // a build can be superseded by a nested one, and that one staled again
     // before the outer read returns
-    while (this.unverified || (this.state & NodeFlags.waitingForValue) !== 0) {
-      if (this.unverified) {
-        this.verify()
-      } else {
-        this.build()
-      }
+    while ((this.state & NodeFlags.waitingForValue) !== 0) {
+      this.build()
     }
     return this._value
-  }
-
-  // Brings the parents up to date. One that changes makes this node stale, and
-  // when none does the value still holds.
-  verify(): void {
-    this.unverified = false
-    let failure: unknown = noFailure
-    for (const parent of this.parents) {
-      try {
-        parent.value()
-      } catch (error) {
-        // as in `readTracked`: a parent without a value fails the rebuild
-        // instead, and one that has its value fails this read once it is done
-        if (failure === noFailure && parent.state === NodeState.valid) failure = error
-      }
-      if (this.state !== NodeState.valid) break
-    }
-    if (failure !== noFailure) {
-      this.value()
-      throw failure
-    }
   }
 
   build(): void {
@@ -849,7 +818,7 @@ class NodeImpl<A> {
         this.failed = false
         this.state = NodeState.valid
       } else {
-        this.commitValue(value)
+        this.setValue(value)
       }
     }
     if (lifetime.failure !== noFailure) throw lifetime.failure
@@ -935,12 +904,6 @@ class NodeImpl<A> {
   }
 
   setValue(value: A): void {
-    // a value from outside replaces the build along with its value
-    if (this.unverified) this.invalidate()
-    this.commitValue(value)
-  }
-
-  commitValue(value: A): void {
     const initialized = (this.state & NodeFlags.initialized) !== 0
     let equal = false
     if (initialized) {
@@ -994,7 +957,11 @@ class NodeImpl<A> {
     if (this.state === NodeState.valid) {
       this.state = NodeState.stale
       try {
-        this.disposeLifetime()
+        // a batch rebuilds an observed node when it commits, and until then the
+        // atoms it mounted stay observed
+        if (batchState.phase !== BatchPhase.collect || !this.isObserved) {
+          this.disposeLifetime()
+        }
       } finally {
         this.propagate()
       }
@@ -1015,29 +982,11 @@ class NodeImpl<A> {
     } else if (this.isObserved) {
       this.value()
     } else {
-      this.invalidateChildren(true)
+      this.invalidateChildren()
     }
   }
 
-  // An unobserved node that goes stale is not recomputed, so whether its value
-  // changes is unknown and its dependents go stale too. A dependent that lost
-  // its observer in the running batch may be mounted again by the commit, so it
-  // keeps its value until it is read, which verifies it, or until the commit is
-  // done, which makes it stale.
-  suspect(): void {
-    if (
-      batchState.phase !== BatchPhase.collect || this.releasedIn !== batchState.id ||
-      this.state !== NodeState.valid || this.building
-    ) {
-      return this.invalidate()
-    }
-    if (this.unverified) return
-    this.unverified = true
-    batchState.unverified.push(this)
-    this.invalidateChildren(true)
-  }
-
-  invalidateChildren(suspect = false): void {
+  invalidateChildren(): void {
     if (this.children.size === 0) {
       return
     }
@@ -1046,11 +995,7 @@ class NodeImpl<A> {
     for (const child of Array.from(this.children)) {
       if (!child.affectedBy(this)) continue
       try {
-        if (suspect) {
-          child.suspect()
-        } else {
-          child.invalidate()
-        }
+        child.invalidate()
       } catch (error) {
         if (failure === noFailure) failure = error
       }
@@ -1078,7 +1023,6 @@ class NodeImpl<A> {
   }
 
   disposeLifetime(): void {
-    this.unverified = false
     const lifetime = this.lifetime
     if (lifetime !== undefined) {
       this.lifetime = undefined
@@ -1282,7 +1226,7 @@ const LifetimeProto: Omit<Lifetime<any>, "node" | "finalizers" | "disposed" | "i
 
   setSelf<A>(this: Lifetime<any>, a: A): void {
     if (this.disposed) return
-    this.node.commitValue(a as any)
+    this.node.setValue(a as any)
   },
 
   set<R, W>(this: Lifetime<any>, atom: Atom.Writable<R, W>, value: W): void {
@@ -1361,6 +1305,10 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.registry.set(atom, value)
   }
   setSelf(value: any) {
+    // the value replaces a build that is stale until the batch commits
+    if (this.node.state === NodeState.stale && !this.node.building) {
+      this.node.disposeLifetime()
+    }
     return this.node.setValue(value)
   }
   refreshSelf() {
@@ -1398,9 +1346,7 @@ export type BatchPhase = typeof BatchPhase[keyof typeof BatchPhase]
 export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
-  id: 0,
   stale: [] as Array<NodeImpl<any>>,
-  unverified: [] as Array<NodeImpl<any>>,
   notify: new Set<NodeImpl<any>>()
 }
 
@@ -1410,7 +1356,7 @@ export const batchState = {
 export function batch(f: () => void): void {
   const previousPhase = batchState.phase
   batchState.phase = BatchPhase.collect
-  if (batchState.depth++ === 0) batchState.id++
+  batchState.depth++
   let failure: unknown = noFailure
   try {
     f()
@@ -1419,20 +1365,13 @@ export function batch(f: () => void): void {
   }
   if (batchState.depth === 1) {
     // what `f` changed before it failed is committed, so it is still rebuilt and heard
-    const { notify, stale, unverified } = batchState
+    const { notify, stale } = batchState
     let i = 0
-    let j = 0
     do {
       batchState.phase = BatchPhase.collect
-      while (i < stale.length || j < unverified.length) {
+      for (; i < stale.length; i++) {
         try {
-          if (i < stale.length) {
-            batchRebuildNode(stale[i++])
-          } else {
-            // every rebuild is done and nothing read this node
-            const node = unverified[j++]
-            if (node.unverified) node.invalidate()
-          }
+          batchRebuildNode(stale[i])
         } catch (error) {
           if (failure === noFailure) failure = error
         }
@@ -1445,9 +1384,8 @@ export function batch(f: () => void): void {
           if (failure === noFailure) failure = error
         }
       }
-    } while (i < stale.length || j < unverified.length)
+    } while (i < stale.length)
     batchState.stale = []
-    batchState.unverified = []
     notify.clear()
   }
   batchState.depth--
@@ -1468,6 +1406,10 @@ function batchRebuildNode(node: NodeImpl<any>) {
   if (node.isObserved || node.refreshed) {
     node.value()
   } else {
-    node.invalidateChildren(true)
+    try {
+      node.disposeLifetime()
+    } finally {
+      node.invalidateChildren()
+    }
   }
 }
