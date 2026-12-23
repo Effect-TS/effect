@@ -3591,8 +3591,13 @@ const objectPrototypeKeys = new Set<PropertyKey>(Reflect.ownKeys(Object.prototyp
  */
 export const requiresOwnProperty = (key: PropertyKey): boolean => objectPrototypeKeys.has(normalizeKey(key))
 
-// Check own properties first so the name rule only runs for inherited keys.
-const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
+/**
+ * Checks whether a key is present, requiring an own property for names in
+ * `Object.prototype`.
+ *
+ * @internal
+ */
+export const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
   Object.hasOwn(input, key) || (key in input && !requiresOwnProperty(key))
 
 // Undefined leaves the key unconstrained. Null rules out every member that declares this tag.
