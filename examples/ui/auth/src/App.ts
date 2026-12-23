@@ -9,7 +9,7 @@ import { LoginPage } from "./pages/login/LoginPage.ts"
 import { NotFound } from "./pages/NotFound.ts"
 import { SettingsPage } from "./pages/settings/SettingsPage.ts"
 import { AppRoute, LoggedInRoute, LoggedOutRoute } from "./routes.ts"
-import { SessionStore } from "./session/SessionStore.ts"
+import { SessionStore } from "./session/services/SessionStore.ts"
 
 export const AppModel = UiSchema.TaggedEnum({
   LoggedOut: { route: LoggedOutRoute },

@@ -33,8 +33,8 @@ const sources: {
     ["src/components/counter-page/LabeledCounter.ts", whole]
   ],
   query: [
-    ["src/posts/SearchPosts.ts", whole],
-    ["src/posts/PostSearch.ts", whole]
+    ["src/posts/queries/SearchPosts.ts", whole],
+    ["src/posts/components/PostSearch.ts", whole]
   ],
   tests: [
     [

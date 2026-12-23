@@ -5,7 +5,7 @@
  * `Story.explore`.
  */
 import type { Note } from "#domain/Note"
-import { NoteEditor, NoteEditorMessage, SaveNote } from "#notes/NoteEditor"
+import { NoteEditor, NoteEditorMessage, SaveNote } from "#notes/components/NoteEditor"
 import { assert, describe, it } from "@effect/vitest"
 import { Story } from "effect/ui/testing"
 

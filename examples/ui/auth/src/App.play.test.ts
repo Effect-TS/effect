@@ -8,7 +8,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { App, appProps } from "./App.ts"
 import type { Session } from "./domain/Session.ts"
 import { AppRoute } from "./routes.ts"
-import { SessionStore } from "./session/SessionStore.ts"
+import { SessionStore } from "./session/services/SessionStore.ts"
 
 const alice: Session = {
   userId: "1",

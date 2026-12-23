@@ -17,9 +17,9 @@ import { AppRoute } from "../fixtures/routes.ts"
 //   routes.ts                   AppRoute, apart from App.ts so pages can link
 //   domain/Note.ts              Schemas, errors, pure functions, Query.Tags
 //   notes/                      a slice: everything about notes
-//     Notes.ts                  the service and its Layers
-//     GetNote.ts                one Query per file (ListNotes, SearchNotes…)
-//     NoteEditor.ts             a component and the Commands it runs
+//     services/Notes.ts         the service and its Layers
+//     queries/GetNote.ts        one Query per file (ListNotes, SearchNotes…)
+//     components/NoteEditor.ts  a component and the Commands it runs
 //   components/ActivityLog.ts   components that belong to no slice
 //   kit/Listbox.ts              headless or slotted parts; imports no app code
 //   pages/                      one file per route, folders mirror the URL
@@ -51,54 +51,58 @@ import { AppRoute } from "../fixtures/routes.ts"
 // without a role suffix such as `Api`, `Store` or `Client`: `SessionStore`
 // gives `session/`, `SyncEngine` gives `sync/`. If only one slice uses
 // such a service, keep it in that slice instead: a `Clipboard` that only
-// notes use is `notes/Clipboard.ts`.
+// notes use is `notes/services/Clipboard.ts`.
 //
 // Don't name slices after screens, workflows, teams or catch-all categories
 // (`dashboard/`, `checkout/`, `admin/`, `core/`). If the name matches one
 // of the five fixed folders, rename the code.
 //
 // A service or a query starts a slice. A component never does: while its
-// type has no slice, it stays in `components/`, as `EntryList` does in
-// `examples/ui/routing`.
+// type has no slice, it stays in the top-level `components/`, as
+// `EntryList` does in `examples/ui/routing`.
 //
-// The shared server client is an ordinary slice: `api/ApiClient.ts`, with
-// its connection errors in the same file. Queries and Commands call the
-// client directly unless a service adds behavior such as keeping a local
-// copy, translating response statuses into domain errors or coordinating
-// several calls.
+// The shared server client is an ordinary slice:
+// `api/services/ApiClient.ts`, with its connection errors in the same file.
+// Queries and Commands call the client directly unless a service adds
+// behavior such as keeping a local copy, translating response statuses into
+// domain errors or coordinating several calls.
 //
 // Put a query in the slice of the domain type it returns, whichever
-// service it reads. `GetOrder` is `orders/GetOrder.ts` whether it calls the
-// API client or a sync engine, and it stays there when that changes. A
-// query that returns no domain type goes with the service it reads:
-// `api/GetConnectionStatus.ts`. In `examples/ui/domains`,
-// `domains/SearchDomains.ts` reads `api/ApiClient.ts` and returns a list of
-// `Domain` values. The Play test provides `ApiClient.layerSample` so it
-// runs the real query without a network request.
+// service it reads. `GetOrder` is `orders/queries/GetOrder.ts` whether it
+// calls the API client or a sync engine, and it stays there when that
+// changes. A query that returns no domain type goes in the slice of the
+// service it reads: `api/queries/GetConnectionStatus.ts`. In
+// `examples/ui/domains`, `SearchDomains` is in `domains/`, reads the
+// `ApiClient` in `api/` and returns a list of `Domain` values. The Play
+// test provides `ApiClient.layerSample` so it runs the real query without a
+// network request.
 //
 // Put a component in the slice of the domain type it draws or edits.
 // `NoteEditor` edits a `Note` and `NoteLinkPicker` picks one, so both are
 // in `notes/`. Go by what the component is about, not by what it imports:
-// `NoteEditor` stays in `notes/` when it starts to read `tags/ListTags`.
-// In `examples/ui/launch`, `posts/` holds `PostsApi`, `SearchPosts` and
-// the `PostSearch` component that lists the results. A component about
-// types from several slices, or about none (`Nav`, `Toast`, `Sidebar`),
-// goes in `components/`.
+// `NoteEditor` stays in `notes/` when it starts to read `ListTags` from
+// `tags/`. In `examples/ui/launch`, `posts/` holds `PostsApi`,
+// `SearchPosts` and the `PostSearch` component that lists the results. A
+// component about types from several slices, or about none (`Nav`, `Toast`,
+// `Sidebar`), goes in the top-level `components/`.
 //
-// A slice is flat. Services, queries, components and their tests sit side
-// by side, and the names tell them apart: `Notes`, `GetNote`, `NoteEditor`.
-// There is no `services/`, `queries/` or `components/` inside a slice.
+// Inside a slice, each kind of file has its own folder: `services/`,
+// `queries/` and `components/`. A slice has only the folders it needs, and
+// no files beside them. The client is `api/services/ApiClient.ts` even
+// while it is the only file in `api/`, so that adding a query later doesn't
+// move it and change every import of it. Tests and private helpers sit
+// beside the file they serve.
 //
 // A component is one file with its tests beside it. When its
 // implementation spans files, give it a folder named after the component,
-// in lower case with hyphens, in its slice or in `components/`. In
-// `examples/ui/launch`, `components/counter-page/` holds `CounterPage.ts`
-// and its private child `LabeledCounter.ts`.
+// in lower case with hyphens, in its slice's `components/` or in the
+// top-level one. In `examples/ui/launch`, `components/counter-page/` holds
+// `CounterPage.ts` and its private child `LabeledCounter.ts`.
 //
-// When `components/` gets hard to scan, group several components that
-// belong to the same part of the UI. Use one level of folders named
-// after that part, in lower case with hyphens. Move tests and private
-// helpers with their components.
+// When the top-level `components/` gets hard to scan, group several
+// components that belong to the same part of the UI. Use one level of
+// folders named after that part, in lower case with hyphens. Move tests and
+// private helpers with their components.
 //
 //   components/
 //     code-listings/            the article's code listings
@@ -111,7 +115,7 @@ import { AppRoute } from "../fixtures/routes.ts"
 //
 // Put a new component in the group that uses it. If two groups need it,
 // move it up to `components/`. A multi-file component keeps its own
-// folder wherever it goes. Only `components/` has these groups.
+// folder wherever it goes. A slice's `components/` has no such groups.
 //
 // `domain/` starts flat, and grows a subfolder only once it is hard to scan,
 // and only for several files. The subfolder groups types as their slice
@@ -123,11 +127,12 @@ import { AppRoute } from "../fixtures/routes.ts"
 //   domain ← services ← queries ← components ← pages ← App.ts, entries
 //
 // Slices can import each other in that direction. A query in `orders/`
-// calls `api/ApiClient`. A component in `notes/` reads `tags/ListTags`
-// while one in `tags/` reads `notes/ListNotes`. Components in slices and
-// in `components/` import each other the same way. Files must not form an
-// import cycle: if `orders/Orders.ts` imports `api/ApiClient.ts`, nothing
-// that `ApiClient.ts` imports leads back to `Orders.ts`.
+// calls the client in `api/`. A component in `notes/` reads `ListTags`
+// from `tags/` while one in `tags/` reads `ListNotes` from `notes/`.
+// Components in slices and in the top-level `components/` import each
+// other the same way. Files must not form an import cycle: if `Orders.ts`
+// imports `ApiClient.ts`, nothing that `ApiClient.ts` imports leads back to
+// `Orders.ts`.
 //
 // `domain/` imports only `domain/` and packages. `kit/` imports no app
 // code, and components and pages can import it. `server/` imports `domain/`
@@ -143,8 +148,8 @@ import { AppRoute } from "../fixtures/routes.ts"
 // so a server entry still runs under plain `node`, and a new slice needs no
 // edit. Inside its own top-level folder a file imports relatively, with the
 // `.ts` extension. Anything outside it goes through `#` with no extension:
-// `#domain/Note`, `#notes/GetNote`, `#components/ActivityLog`, `#routes`.
-// Root files (`App.ts`, `routes.ts`, entries) import relatively.
+// `#domain/Note`, `#notes/queries/GetNote`, `#components/ActivityLog`,
+// `#routes`. Root files (`App.ts`, `routes.ts`, entries) import relatively.
 //
 // Commands live in the file of the component that runs them; there is no
 // `commands/` folder. When two components need the same write, they share

@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { SearchPosts } from "./SearchPosts.ts"
+import { SearchPosts } from "../queries/SearchPosts.ts"
 
 export const PostSearchMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { search: Schema.String }

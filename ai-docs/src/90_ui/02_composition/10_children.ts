@@ -5,7 +5,7 @@
  * changing its key.
  */
 import { Note } from "#domain/Note"
-import { NoteEditor } from "#notes/NoteEditor"
+import { NoteEditor } from "#notes/components/NoteEditor"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { ApiClient } from "./api/ApiClient.ts"
+import { ApiClient } from "./api/services/ApiClient.ts"
 import { App } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 

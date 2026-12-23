@@ -1,4 +1,4 @@
-import { ApiClient } from "#api/ApiClient"
+import { ApiClient } from "#api/services/ApiClient"
 import { Domain, DomainSearch, SearchUnavailable } from "#domain/Domain"
 import { Schema } from "effect"
 import { Query } from "effect/ui"

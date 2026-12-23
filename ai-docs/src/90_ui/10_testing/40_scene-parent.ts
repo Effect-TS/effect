@@ -5,7 +5,7 @@
  */
 import type { Note } from "#domain/Note"
 import { Collapsible } from "#kit/Collapsible"
-import { NoteEditor, NoteEditorEvents } from "#notes/NoteEditor"
+import { NoteEditor, NoteEditorEvents } from "#notes/components/NoteEditor"
 import { NotePageNoDeps } from "#pages/notes/NotePage"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"

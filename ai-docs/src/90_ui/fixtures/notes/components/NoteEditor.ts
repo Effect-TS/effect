@@ -2,7 +2,7 @@ import { Note, NotesTag } from "#domain/Note"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema, UiStruct } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Notes } from "./Notes.ts"
+import { Notes } from "../services/Notes.ts"
 
 // Props, Model, messages and events are Schemas, so the runtime can log,
 // serialise and hydrate them. Define messages with `UiSchema.TaggedEnum` and

@@ -5,7 +5,7 @@
  * `Story.fromLog`.
  */
 import type { Note } from "#domain/Note"
-import { NoteEditor } from "#notes/NoteEditor"
+import { NoteEditor } from "#notes/components/NoteEditor"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"

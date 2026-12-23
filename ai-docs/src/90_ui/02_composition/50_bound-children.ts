@@ -6,7 +6,7 @@
  */
 import { NoteActivity } from "#components/NoteActivity"
 import { Note } from "#domain/Note"
-import { NoteEditor } from "#notes/NoteEditor"
+import { NoteEditor } from "#notes/components/NoteEditor"
 import { Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

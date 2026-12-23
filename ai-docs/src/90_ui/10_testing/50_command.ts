@@ -4,8 +4,8 @@
  * Run a `Command.Service` body through its Layer over an in-memory service.
  */
 import type { Note } from "#domain/Note"
-import { NoteEditorMessage, SaveNote } from "#notes/NoteEditor"
-import { Notes } from "#notes/Notes"
+import { NoteEditorMessage, SaveNote } from "#notes/components/NoteEditor"
+import { Notes } from "#notes/services/Notes"
 import { assert, layer } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 

@@ -5,8 +5,8 @@
  * `TestClock`.
  */
 import type { Note } from "#domain/Note"
-import { NoteEditorEvents, NoteEditorNoDeps, SaveNote } from "#notes/NoteEditor"
-import { Notes } from "#notes/Notes"
+import { NoteEditorEvents, NoteEditorNoDeps, SaveNote } from "#notes/components/NoteEditor"
+import { Notes } from "#notes/services/Notes"
 import { assert, layer } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
@@ -14,7 +14,7 @@ import { Component } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
 
-// In an app: `notes/NoteEditor.play.test.ts`. Write a Play for
+// In an app: `notes/components/NoteEditor.play.test.ts`. Write a Play for
 // what crosses a boundary: a child's real view, a Command's real body, a
 // Subscription on the clock, the Router, a Layer. Write few of them. A Story or
 // Scene that fails points closer to the cause.

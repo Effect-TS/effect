@@ -4,8 +4,8 @@
  * Name component states once with `Case`, for Plays and the browser workbench.
  */
 import type { Note } from "#domain/Note"
-import { NoteEditorMessage, NoteEditorNoDeps, SaveNote } from "#notes/NoteEditor"
-import { Notes } from "#notes/Notes"
+import { NoteEditorMessage, NoteEditorNoDeps, SaveNote } from "#notes/components/NoteEditor"
+import { Notes } from "#notes/services/Notes"
 import { layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { Component } from "effect/ui"

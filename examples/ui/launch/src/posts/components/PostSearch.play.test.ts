@@ -5,7 +5,7 @@ import { Component } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { PostsApi } from "./PostsApi.ts"
+import { PostsApi } from "../services/PostsApi.ts"
 import { PostSearch } from "./PostSearch.ts"
 
 const joins = Locator.text("Effect 4.1 release notes")

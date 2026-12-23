@@ -5,8 +5,8 @@
  */
 import type { Note } from "#domain/Note"
 import { Listbox } from "#kit/Listbox"
-import { ListNotes } from "#notes/ListNotes"
-import { NoteLinkPickerEvents, NoteLinkPickerNoDeps } from "#notes/NoteLinkPicker"
+import { NoteLinkPickerEvents, NoteLinkPickerNoDeps } from "#notes/components/NoteLinkPicker"
+import { ListNotes } from "#notes/queries/ListNotes"
 import { assert, describe, it, layer } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"

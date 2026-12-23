@@ -1,7 +1,7 @@
 import { Post } from "#domain/Post"
 import { Effect, Schema } from "effect"
 import { Query } from "effect/ui"
-import { PostsApi } from "./PostsApi.ts"
+import { PostsApi } from "../services/PostsApi.ts"
 
 // A query caches one result per args; attach its fetcher with `toLayer`.
 export class SearchPosts extends Query.Service<SearchPosts>()(

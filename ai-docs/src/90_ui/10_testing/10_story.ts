@@ -5,13 +5,13 @@
  * or view.
  */
 import type { Note } from "#domain/Note"
-import { NoteEditor, NoteEditorEvents, NoteEditorMessage, SaveNote } from "#notes/NoteEditor"
+import { NoteEditor, NoteEditorEvents, NoteEditorMessage, SaveNote } from "#notes/components/NoteEditor"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Story } from "effect/ui/testing"
 
 // In an app this file sits next to the component:
-// `notes/NoteEditor.story.test.ts`. Test logic with a Story: what
+// `notes/components/NoteEditor.story.test.ts`. Test logic with a Story: what
 // a message does to the Model and which Commands it runs. Test what the user
 // sees with a Scene.
 const note: Note = { id: "n1", title: "Shopping", body: "Milk" }
