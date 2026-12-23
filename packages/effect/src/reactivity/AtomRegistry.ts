@@ -494,6 +494,7 @@ class RegistryImpl implements AtomRegistry {
       f(node._value)
     })
     return () => {
+      batchState.disposing?.hold(node)
       remove()
       if (node.canBeRemoved) {
         this.scheduleNodeRemoval(node)
@@ -723,6 +724,8 @@ class NodeImpl<A> {
   children = new Set<NodeImpl<any>>()
   listeners = new Set<() => void>()
   observedChildren = 0
+  // nodes this one stopped observing in a batch, see `hold`
+  held: Array<NodeImpl<any>> | undefined
 
   currentState() {
     switch (this.state) {
@@ -1022,7 +1025,36 @@ class NodeImpl<A> {
     const lifetime = this.lifetime
     if (lifetime !== undefined) {
       this.lifetime = undefined
-      lifetime.dispose()
+      const previous = batchState.disposing
+      batchState.disposing = batchState.phase === BatchPhase.collect ? this : undefined
+      try {
+        lifetime.dispose()
+      } finally {
+        batchState.disposing = previous
+      }
+    }
+  }
+
+  // Outside a batch a stale node is rebuilt at once, so an atom it mounts again
+  // is unobserved only while it rebuilds. In a batch the rebuild waits for the
+  // commit: until then the atom still counts as observed, or a change would
+  // make its dependents stale before it is known whether its value differs.
+  hold(node: NodeImpl<any>): void {
+    if (this.held === undefined) {
+      this.held = []
+      // the hold ends when the commit reaches this node
+      batchState.stale.push(this)
+    }
+    this.held.push(node)
+    node.childObserved(1)
+  }
+
+  releaseHeld(): void {
+    const held = this.held
+    if (held === undefined) return
+    this.held = undefined
+    for (const node of held) {
+      node.childObserved(-1)
     }
   }
 
@@ -1339,6 +1371,8 @@ export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
   stale: [] as Array<NodeImpl<any>>,
+  // the node whose lifetime is being disposed while the batch collects
+  disposing: undefined as NodeImpl<any> | undefined,
   notify: new Set<NodeImpl<any>>()
 }
 
@@ -1366,6 +1400,8 @@ export function batch(f: () => void): void {
           batchRebuildNode(stale[i])
         } catch (error) {
           if (failure === noFailure) failure = error
+        } finally {
+          stale[i].releaseHeld()
         }
       }
       batchState.phase = BatchPhase.commit

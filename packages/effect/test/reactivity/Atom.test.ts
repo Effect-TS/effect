@@ -1502,6 +1502,26 @@ describe("Atom", { concurrent: false }, () => {
     }
   )
 
+  it("does not rebuild an atom whose mount is dropped in a batch", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const rebuilds: Array<number> = []
+    const inner = Atom.make((get) => {
+      rebuilds.push(get(source))
+    })
+    const outer = Atom.make((get) => {
+      if (get(source) === 1) get.mount(inner)
+    })
+
+    try {
+      registry.mount(outer)
+      Atom.batch(() => registry.set(source, 2))
+      assert.deepStrictEqual(rebuilds, [1])
+    } finally {
+      registry.dispose()
+    }
+  })
+
   it.effect("retains method-form dependencies added during a batch rebuild", () =>
     Effect.gen(function*() {
       const registry = AtomRegistry.make()
