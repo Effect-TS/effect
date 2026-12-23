@@ -937,19 +937,34 @@ interface Pausable {
 const isPausable = (ws: WebSocketLike): ws is WebSocketLike & Pausable =>
   "pause" in ws && typeof (ws as any).pause === "function"
 
-interface Acknowledging {
+interface Draining {
+  readonly bufferedAmount: number
   send(data: string | Uint8Array<ArrayBuffer>, onSent: (cause?: Error | null) => void): void
 }
 
 // The standard `send` reports nothing, so only the `ws` package, recognised by
-// its `pause` method, is given a callback. Bun's replacement for server side
-// `ws` sockets has no `pause`, and must not wait: it drops pending callbacks
-// when the socket closes.
+// its `pause` method, can be waited on. Bun's replacement for server side `ws`
+// sockets has no `pause`, and must not wait: it drops pending callbacks when
+// the socket closes.
 //
-// Once closing, `ws` discards frames, and only reports an error when given a
-// callback. Leave it out so the reader reports the close instead.
-const canAcknowledge = (ws: WebSocketLike): ws is WebSocketLike & Pausable & Acknowledging =>
-  isPausable(ws) && ws.readyState === 1
+// Once closing, `ws` counts the frames it discards as buffered, and only
+// reports an error when given a callback. Do not wait, so the reader reports
+// the close instead.
+const needsDrain = (ws: WebSocketLike): ws is WebSocketLike & Draining =>
+  isPausable(ws) && ws.readyState === 1 && (ws as any).bufferedAmount > defaultHighWaterMark
+
+// `ws` sends frames in order, so the callback of this frame reports that the
+// transport has taken everything buffered before it.
+const sendAndDrain = (
+  ws: Draining,
+  chunk: string | Uint8Array<ArrayBuffer>
+): Effect.Effect<void, SocketError> =>
+  Effect.callback((resume) => {
+    ws.send(
+      chunk,
+      (cause) => resume(cause ? Effect.fail(new SocketError({ reason: new SocketWriteError({ cause }) })) : Effect.void)
+    )
+  })
 
 /**
  * Builds a `Socket` from a scoped WebSocket acquisition effect.
@@ -972,10 +987,10 @@ const canAcknowledge = (ws: WebSocketLike): ws is WebSocketLike & Pausable & Ack
  * is discarded, and the WebSocket is closed with code 1008, or without a code
  * where the runtime rejects 1008.
  *
- * With the `ws` package, writes wait until the transport has taken their
- * frames, and fail with a `SocketWriteError` if it cannot. Standard WebSockets
- * have no way to report this, so their writes complete once the frames are
- * queued.
+ * With the `ws` package, a write made while more than 64 KiB of frames are
+ * waiting to be sent waits until the transport has taken them all, and fails
+ * with a `SocketWriteError` if it cannot. Standard WebSockets have no way to
+ * report this, so their writes always complete once the frames are queued.
  *
  * **Gotchas**
  *
@@ -1230,12 +1245,10 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
     const writeAll = (
       chunks: NonEmptyReadonlyArray<Uint8Array | string | CloseEvent>
     ): Effect.Effect<void, SocketError> =>
-      Effect.callback((resume) => {
-        if (terminalError !== undefined) return resume(Effect.fail(terminalError))
+      Effect.suspend(() => {
+        if (terminalError !== undefined) return Effect.fail(terminalError)
         const ws = currentWS
-        if (ws === undefined) return resume(latch.whenOpen(writeAll(chunks)))
-        const onSent = (cause?: unknown) =>
-          resume(cause ? Effect.fail(new SocketError({ reason: new SocketWriteError({ cause }) })) : Effect.void)
+        if (ws === undefined) return latch.whenOpen(writeAll(chunks))
         try {
           const last = chunks.length - 1
           for (let i = 0; i < last; i++) {
@@ -1244,15 +1257,14 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
           const chunk = chunks[last]
           if (isCloseEvent(chunk)) {
             ws.close(chunk.code, chunk.reason)
-          } else if (canAcknowledge(ws)) {
-            // frames are sent in order, so the last one covers the batch
-            return ws.send(chunk as string | Uint8Array<ArrayBuffer>, onSent)
+          } else if (needsDrain(ws)) {
+            return sendAndDrain(ws, chunk as string | Uint8Array<ArrayBuffer>)
           } else {
             ws.send(chunk as string | Uint8Array<ArrayBuffer>)
           }
-          onSent()
+          return Effect.void
         } catch (cause) {
-          onSent(cause)
+          return Effect.fail(new SocketError({ reason: new SocketWriteError({ cause }) }))
         }
       })
     const write = (chunk: Uint8Array | string | CloseEvent) => writeAll([chunk])

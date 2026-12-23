@@ -64,6 +64,7 @@ class PausableTestWebSocket extends TestWebSocket {
   pauseCount = 0
   resumeCount = 0
   readonly sent: Array<unknown> = []
+  bufferedAmount = 0
   onSent: ((cause?: Error) => void) | undefined
 
   override send(data?: unknown, onSent?: (cause?: Error) => void): void {
@@ -300,7 +301,7 @@ describe("Socket", () => {
         }))
     }
 
-    it.effect("waits for a pausable socket to acknowledge the last frame of a batch", () =>
+    it.effect("waits for a backed up pausable socket to drain", () =>
       Effect.gen(function*() {
         const ws = new PausableTestWebSocket(Latch.makeUnsafe(false))
         ws.readyState = 1
@@ -308,20 +309,24 @@ describe("Socket", () => {
         yield* socket.reader
         const { write, writeAll } = yield* socket.writer
 
-        const batch = yield* writeAll(["a", "b"]).pipe(Effect.forkChild({ startImmediately: true }))
-        assert.deepStrictEqual(ws.sent, ["a", "b"])
+        yield* write("a")
+        assert.isUndefined(ws.onSent)
+
+        ws.bufferedAmount = 64 * 1024 + 1
+        const batch = yield* writeAll(["b", "c"]).pipe(Effect.forkChild({ startImmediately: true }))
+        assert.deepStrictEqual(ws.sent, ["a", "b", "c"])
         assert.isUndefined(batch.pollUnsafe())
         ws.onSent!()
         yield* Fiber.join(batch)
 
-        const failed = yield* write("c").pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+        const failed = yield* write("d").pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
         const cause = new Error("write failed")
         ws.onSent!(cause)
         assert.deepStrictEqual((yield* Fiber.join(failed)).reason, new Socket.SocketWriteError({ cause }))
 
         // a closing `ws` drops frames, which the reader reports as a close
         ws.readyState = 2
-        yield* write("d")
+        yield* write("e")
         assert.isUndefined(ws.onSent)
       }))
   })
