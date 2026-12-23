@@ -557,6 +557,90 @@ describe("BrowserHost", { concurrent: false }, () => {
         ])
       }).pipe(Effect.scoped))
 
+    const mountComposingForm = Effect.fnUntraced(function*(outerForm = false) {
+      const Form = Html.component({
+        name: "Form",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "fixed",
+        update: (_, value) => value,
+        view: (h, value) => outerForm ? h.input.value(value) : h.form(h.input.value(value))
+      })
+      const host = yield* container
+      const app = outerForm
+        ? host.appendChild(document.createElement("form")).appendChild(document.createElement("div"))
+        : host
+      const root = yield* BrowserHost.mountEffect(Form, {}, app)
+      const field = app.querySelector("input")!
+      const form = field.form!
+      const compose = () => {
+        field.focus()
+        field.setSelectionRange(1, 4)
+        field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+        field.value = "fkad"
+        field.setSelectionRange(3, 3)
+        field.dispatchEvent(
+          new InputEvent("input", {
+            bubbles: true,
+            isComposing: true,
+            inputType: "insertCompositionText",
+            data: "ka"
+          })
+        )
+      }
+      return { root, field, form, compose }
+    })
+
+    for (const outer of [false, true]) {
+      it.effect(
+        `a controlled field recovers when ${outer ? "an outer" : "a mounted"} form resets during composition`,
+        () =>
+          Effect.gen(function*() {
+            const { compose, field, form, root } = yield* mountComposingForm(outer)
+            if (outer) {
+              form.reset()
+              yield* tick
+              assert.strictEqual(field.value, "fixed")
+            }
+            compose()
+            yield* tick
+            assert.strictEqual(field.value, "fkad")
+            // A canceled reset must neither change the field nor end composition.
+            // happy-dom resets controls on form.reset() even when prevented, so dispatch the event directly.
+            form.addEventListener("reset", (event) => event.preventDefault(), { once: true })
+            form.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))
+            root.send("still-composing")
+            yield* tick
+            assert.strictEqual(field.value, "fkad")
+            // Chromium ends composition on form.reset() without dispatching compositionend.
+            form.reset()
+            yield* tick
+            assert.strictEqual(field.value, "still-composing")
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          })
+      )
+    }
+
+    it.effect("a controlled field recovers when removed and reinserted during composition", () =>
+      Effect.gen(function*() {
+        const { compose, field, form, root } = yield* mountComposingForm()
+        compose()
+        yield* tick
+        assert.strictEqual(field.value, "fkad")
+        // Chromium ends composition on DOM removal without dispatching compositionend.
+        field.remove()
+        form.appendChild(field)
+        field.focus()
+        yield* tick
+        assert.strictEqual(field.value, "fixed")
+        root.send("new")
+        yield* tick
+        assert.strictEqual(field.value, "new")
+      }))
+
     it.effect("accepting what the user typed leaves the caret where it is", () =>
       Effect.gen(function*() {
         const app = yield* container
