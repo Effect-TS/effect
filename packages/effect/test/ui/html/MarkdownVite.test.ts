@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Yaml } from "effect/encoding"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 import type * as MarkdownVite from "effect/ui/html/MarkdownVite"
 import { markdown } from "effect/ui/html/MarkdownVite"
+import * as path from "node:path"
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -87,6 +89,18 @@ describe("markdown", () => {
         "/site/src/content/non-enum.md"
       )
     ).toThrowError("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
+  })
+
+  it("emits the values parseFrontmatter returns", () => {
+    const frontmatter = Schema.Struct({ tags: Schema.Array(Schema.String), order: Schema.Number })
+    const source = lines("---", "tags:", "  - a", "order: 3", "---")
+
+    for (const rules of [frontmatter, [{ files: "**", schema: frontmatter }]]) {
+      expect(
+        markdown({ frontmatter: rules, parseFrontmatter: Yaml.parse }).transform(source, path.resolve("post.md"))?.code
+      )
+        .toContain("export const frontmatter = {\"tags\":[\"a\"],\"order\":3}")
+    }
   })
 
   it("leaves non-markdown modules untouched", () => {
