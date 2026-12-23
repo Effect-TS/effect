@@ -63,6 +63,7 @@ import * as Effect from "../Effect.ts"
 import * as Equal from "../Equal.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
+import { identity } from "../Function.ts"
 import * as Hash from "../Hash.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -3414,8 +3415,11 @@ interface CacheInternals {
    * every settled entry for `~query`. An entry that can't be encoded is
    * left out and reported. Entries whose args, success or error Schema holds
    * a `Schema.Redacted` are left out without an encoding diagnostic; the client fetches them.
+   *
+   * With `late`, the fetches in flight whose results can ship keep running and are reported to it, and so
+   * does a fetch another one waits for. No watcher hears of them.
    */
-  readonly dehydrate: () => Dehydrated
+  readonly dehydrate: (late?: queryCore.LateServer | undefined) => Dehydrated
   /**
    * Looks up a Success that `dehydrate()` actually emitted into `~query`, by
    * query definition and args key. Returns `undefined` before `dehydrate()`
@@ -3437,8 +3441,12 @@ interface CacheInternals {
       readonly decodeSuccess?:
         | ((def: QueryDef, tuple: RawTuple) => unknown)
         | undefined
+      /** The entries the server was still fetching: the first fetch of each waits for its result. */
+      readonly late?: queryCore.Late | undefined
     } | undefined
   ) => void
+  /** Holds one more `~query` entry, shipped after the payload `hydrate` got. */
+  readonly hydrateLate: (query: string, tuple: unknown) => void
   /** Closes the fetch-free window: unwatched hydrated Failures go, raw ones included. */
   readonly closeWindow: () => void
   readonly isWindowOpen: () => boolean
@@ -4783,7 +4791,12 @@ interface ListOps {
     trigger: Trigger,
     build: Build,
     append: boolean
-  ) => { readonly body: () => Effect.Effect<any, any>; readonly page: PageRef }
+  ) => {
+    readonly body: () => Effect.Effect<any, any>
+    readonly page: PageRef
+    /** The walk's outcome from a result the server sent late, walking on to a page asked for since. */
+    readonly late: (exit: Exit.Exit<any, any>) => Effect.Effect<WalkOutcome, any>
+  }
   readonly onWalkExit: (
     env: CacheEnv,
     entry: Entry,
@@ -5032,6 +5045,8 @@ const listOps: ListOps = {
         // The walk dies with it.
       }
       return {
+        // An append never waits for the server.
+        late: identity,
         page: { page: base.length, cursor },
         body: () =>
           listWalk(
@@ -5049,19 +5064,33 @@ const listOps: ListOps = {
     entry.target = env.settleOnce
       ? 1
       : Math.max(entry.target ?? 0, listHeldPages(entry).length, 1)
+    const walk = (base: ReadonlyArray<unknown>) =>
+      listWalk(
+        env,
+        entry.def,
+        entry.args,
+        logKey,
+        build,
+        base,
+        () => entry.target ?? 1,
+        onPage
+      )
     return {
       page: { page: 0, cursor: undefined },
-      body: () =>
-        listWalk(
-          env,
-          entry.def,
-          entry.args,
-          logKey,
-          build,
-          [],
-          () => entry.target ?? 1,
-          onPage
-        )
+      body: () => walk([]),
+      late: Exit.match({
+        onFailure: (cause): Effect.Effect<WalkOutcome, any> =>
+          Effect.succeed({ pages: [], hasMore: true, failedAt: 0, cause }),
+        onSuccess: (pages) =>
+          Effect.suspend(() => {
+            const next = list.next(pages[pages.length - 1], pages)
+            if (Option.isSome(next) && pages.length < (entry.target ?? 1)) {
+              onPage(pages.length, logCursor(list, next.value))
+              return walk(pages)
+            }
+            return Effect.succeed({ pages, hasMore: Option.isSome(next), failedAt: undefined, cause: undefined })
+          })
+      })
     }
   },
   onWalkExit: (env, entry, fetch, exit) => {
@@ -5408,6 +5437,10 @@ const buildCache = (
   let adopting = false
   // Entries made while adopting and not shipped: they look up their saved value at adoption.
   const unrestored = new Set<Entry>()
+  // On the client, the results the server is still sending. On the server, the fetches it sends the results of.
+  let late: queryCore.Late | undefined
+  let lateServer: queryCore.LateServer | undefined
+  const sending = new Set<Entry>()
   // Writes and invalidations, entry creation and run starts share one sequence.
   let seq = 0
   let issued = 0
@@ -6057,8 +6090,9 @@ const buildCache = (
       ? () => build.fetcher(entry.args)
       : () => live.body(cacheEnv(), entry, fetch, build)
     let page: PageRef | undefined
+    let settle: (exit: Exit.Exit<any, any>) => Effect.Effect<any, any> = identity
     if (entry.def.list !== undefined) {
-      ;({ body, page } = entry.def.list.ops.prepareFetch(
+      ;({ body, late: settle, page } = entry.def.list.ops.prepareFetch(
         cacheEnv(),
         entry,
         fetch,
@@ -6067,19 +6101,28 @@ const buildCache = (
         append
       ))
     }
+    // The server's own fetch of the entry may still answer. The fetcher runs, and is reported, only if it doesn't.
+    const wait = append || live !== undefined ? undefined : late?.claim(entry.def, entry.argsKey)
+    const started = () => emitFetch(entry, trigger, restart, true, page, effectiveParent, watcher)
     // Reported before the entry turns ordinary, so the event says whether it fetched inside the window.
-    emitFetch(entry, trigger, restart, true, page, effectiveParent, watcher)
+    if (wait === undefined) started()
     // A fetch after hydration makes the entry ordinary: a `get` joins it.
     entry.hydrated = false
     // The fetcher never starts inside the call that asked for it, nor before the fetch it replaces has finished
     // its cleanup. The wait is uninterruptible, so a chain of restarts still ends in order.
     const key = drainKey(entry)
     const previous = draining.get(key)
+    const run = traced(entry.def, trigger, body, effectiveParent)
     const fiber = runFork(Effect.andThen(
       previous === undefined
         ? Effect.yieldNow
         : Effect.uninterruptible(Fiber.await(previous)),
-      traced(entry.def, trigger, body, effectiveParent)
+      wait === undefined ? run : Effect.flatMap(wait, (exit) => {
+        if (Exit.isExit(exit)) return settle(exit)
+        if (exit === "Malformed") decodeFailed(entry.def, logKeyOf(entry))
+        started()
+        return run
+      })
     ))
     fetch.fiber = fiber
     fetchFibers.add(fiber)
@@ -6089,6 +6132,13 @@ const buildCache = (
       build.fibers.delete(fiber)
       if (draining.get(key) === fiber) draining.delete(key)
       onFetchExit(entry, fetch, exit)
+      if (!disposed && entry.fetch === undefined && sending.delete(entry)) {
+        lateServer!.settled(
+          entry.def.name,
+          encodeEntry(entry) ?? [entry.argsKey],
+          entry.result === undefined && Exit.isFailure(exit) ? exit.cause : undefined
+        )
+      }
       notify(fetchEndListeners, undefined)
     })
     emit(entry)
@@ -6764,6 +6814,7 @@ const buildCache = (
       }
     }
     if (targets.tags.size > 0) raw.clear()
+    late?.drop((query, argsKey) => targetsHit(targets, query, undefined, argsKey))
     return out
   }
   const invalidateEntry = (
@@ -7186,6 +7237,18 @@ const buildCache = (
 
   // -- hydration --------------------------------------------------------------
   let hydrateDecode: ((def: QueryDef, tuple: RawTuple) => unknown) | undefined
+  function decodeFailed(def: QueryDef, logKey: string): void {
+    report(
+      new HydrationDecodeFailed({
+        query: def.name,
+        part: "value",
+        logKey,
+        message: "[Query] a hydrated entry of " + quote(def.name) + " at " +
+          logKey +
+          " failed to decode. The entry is cold."
+      })
+    )
+  }
   /** Decodes the raw hydrated entries of a query that just registered. */
   function decodeRaw(def: QueryDef): void {
     const byKey = raw.get(def.name)
@@ -7228,17 +7291,7 @@ const buildCache = (
             )
           )
       } catch {
-        const logKey = def.logKey(args, argsKey)
-        report(
-          new HydrationDecodeFailed({
-            query: def.name,
-            part: "value",
-            logKey,
-            message: "[Query] a hydrated entry of " + quote(def.name) + " at " +
-              logKey +
-              " failed to decode. The entry is cold."
-          })
-        )
+        decodeFailed(def, def.logKey(args, argsKey))
         continue
       }
       const entry = existing ?? ensureEntry(def, args, argsKey)
@@ -7264,6 +7317,7 @@ const buildCache = (
     hydratedAt = hydrateOptions?.at ?? now()
     hydratedStatic = hydrateOptions?.static === true
     hydrateDecode = hydrateOptions?.decodeSuccess
+    late = hydrateOptions?.late
     windowOpen = !hydratedStatic
     adopting = true
     raw = parsed
@@ -7272,6 +7326,14 @@ const buildCache = (
       const def = queries.get(name)
       if (def !== undefined) decodeRaw(def)
     }
+  }
+  const hydrateLate: CacheInternals["hydrateLate"] = (query, tuple) => {
+    if (disposed || !isRawTuple(tuple)) return
+    let byKey = raw.get(query)
+    if (byKey === undefined) raw.set(query, byKey = new Map())
+    byKey.set(tuple[0], tuple)
+    const def = queries.get(query)
+    if (def !== undefined) decodeRaw(def)
   }
   const closeWindow = (): void => {
     adopting = false
@@ -7345,59 +7407,76 @@ const buildCache = (
   let emitted:
     | Map<string, Map<string, AsyncResult.Success<any, any>>>
     | undefined
-  const dehydrate: CacheInternals["dehydrate"] = () => {
+  const ships = (def: QueryDef): boolean =>
+    !holdsRedacted(def.args.ast) &&
+    !holdsRedacted(def.success.ast) &&
+    !holdsRedacted(def.error.ast)
+  /** A settled entry as `~query` ships it. `undefined` for one that is cold, secret or doesn't encode. */
+  const encodeEntry = (entry: Entry): RawTuple | undefined => {
+    const result = entry.result
+    if (result === undefined || !ships(entry.def)) return undefined
+    try {
+      const codec = entry.def.codec()
+      return result._tag === "Success"
+        ? [
+          entry.argsKey,
+          0,
+          codec.encodeSuccess(result.value),
+          result.timestamp
+        ]
+        : [
+          entry.argsKey,
+          1,
+          result.cause.reasons.filter(Cause.isFailReason).map((reason) => codec.encodeError(reason.error)),
+          entry.settledAt
+        ]
+    } catch {
+      const logKey = logKeyOf(entry)
+      report(
+        new EncodeFailed({
+          query: entry.def.name,
+          logKey,
+          message: "[Query] the entry of " + quote(entry.def.name) + " at " +
+            logKey +
+            " failed to encode. It was left out, and the client fetches it."
+        })
+      )
+      return undefined
+    }
+  }
+  const dehydrate: CacheInternals["dehydrate"] = (server) => {
     const out: Dehydrated = {}
     emitted = new Map()
+    lateServer = server
     for (const entry of allEntries()) {
+      if (server !== undefined && entry.fetch !== undefined) {
+        const sends = entry.def.live === undefined && ships(entry.def)
+        if (sends || entry.waiters.size > 0) {
+          entry.watchers.clear()
+          if (sends) {
+            sending.add(entry)
+            server.pending(entry.def.name, entry.argsKey)
+          }
+          continue
+        }
+      }
       dropFetch(entry)
       resumeAll(entry.waiters, Exit.interrupt())
       resumeAll(entry.moreWaiters, Exit.interrupt())
       entry.target = undefined
       if (entry.shared !== undefined) endShared(entry.shared, Exit.interrupt())
-      const result = entry.result
-      if (
-        result === undefined ||
-        holdsRedacted(entry.def.args.ast) ||
-        holdsRedacted(entry.def.success.ast) ||
-        holdsRedacted(entry.def.error.ast)
-      ) {
+      const tuple = encodeEntry(entry)
+      if (tuple === undefined) {
         afterQuiet(entry)
         continue
       }
-      try {
-        const codec = entry.def.codec()
-        const tuple: RawTuple = result._tag === "Success"
-          ? [
-            entry.argsKey,
-            0,
-            codec.encodeSuccess(result.value),
-            result.timestamp
-          ]
-          : [
-            entry.argsKey,
-            1,
-            result.cause.reasons.filter(Cause.isFailReason).map((reason) => codec.encodeError(reason.error)),
-            entry.settledAt
-          ]
-        ;(out[entry.def.name] ??= []).push(tuple)
-        if (result._tag === "Success") {
-          let byKey = emitted.get(entry.def.name)
-          if (byKey === undefined) {
-            emitted.set(entry.def.name, byKey = new Map())
-          }
-          byKey.set(entry.argsKey, result)
+      ;(out[entry.def.name] ??= []).push(tuple)
+      if (entry.result!._tag === "Success") {
+        let byKey = emitted.get(entry.def.name)
+        if (byKey === undefined) {
+          emitted.set(entry.def.name, byKey = new Map())
         }
-      } catch {
-        const logKey = logKeyOf(entry)
-        report(
-          new EncodeFailed({
-            query: entry.def.name,
-            logKey,
-            message: "[Query] the entry of " + quote(entry.def.name) + " at " +
-              logKey +
-              " failed to encode. It was left out, and the client fetches it."
-          })
-        )
+        byKey.set(entry.argsKey, entry.result as AsyncResult.Success<any, any>)
       }
     }
     return out
@@ -7537,6 +7616,7 @@ const buildCache = (
       decode: (def: QueryDef) => Effect.fail(snapshotIssue(def, "no client ~query payload"))
     },
     hydrate,
+    hydrateLate,
     closeWindow,
     isWindowOpen: () => windowOpen,
     seed,
