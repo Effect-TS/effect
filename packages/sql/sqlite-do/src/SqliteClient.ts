@@ -13,6 +13,12 @@
  * work before the transaction exits; later use can bypass the connection
  * semaphore.
  *
+ * Avoid waiting on timers inside a transaction. If a timer scheduled before the
+ * transaction comes due while it is open, workerd blocks every later timer,
+ * including `Effect.sleep` and `Effect.yieldNow` in the body, until it resets
+ * the Durable Object. Running the application with `new MixedScheduler("sync")`
+ * avoids Effect's scheduler timers, but not those of `Effect.sleep`.
+ *
  * @stability unstable
  * @since 4.0.0
  */
