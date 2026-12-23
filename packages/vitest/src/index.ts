@@ -211,7 +211,29 @@ export declare namespace Vitest {
 }
 
 /**
- * Invokes the Effect Vitest equality-tester registration hook.
+ * Makes Vitest's `expect` matchers compare values that implement `Equal` with
+ * `Equal.equals`.
+ *
+ * **When to use**
+ *
+ * Use to compare Effect data types such as `HashMap`, `Duration`, or
+ * `Redacted` with `expect`. Call it in a Vitest setup file, or at the top of a
+ * test file.
+ *
+ * **Details**
+ *
+ * - Applies to `toEqual`, `toStrictEqual`, and the other matchers that use
+ *   Vitest's equality, including for nested values. It doesn't affect `assert`.
+ * - Applies when both values implement `Equal`. Vitest compares all others.
+ * - Values that contain an asymmetric matcher, such as
+ *   `Option.some(expect.any(Number))`, are matched against it.
+ * - Calling it more than once has no further effect.
+ *
+ * **Gotchas**
+ *
+ * `toMatchObject` also compares two `Equal` values with `Equal.equals`, so an
+ * expected `Option.some({ a: 1 })` doesn't match `Option.some({ a: 1, b: 2 })`.
+ * Use `Option.some(expect.objectContaining({ a: 1 }))` for a partial match.
  *
  * @stability unstable
  * @category utils

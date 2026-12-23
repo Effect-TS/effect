@@ -16,15 +16,18 @@ import {
 import * as testAssert from "@effect/vitest/utils"
 import {
   BigDecimal,
+  Chunk,
   Clock,
   Context,
   Duration,
   Effect,
   Equal,
+  Exit,
   Fiber,
   HashMap,
   HashSet,
   Layer,
+  Option,
   Redacted,
   Schema
 } from "effect"
@@ -782,5 +785,39 @@ describe("addEqualityTesters", () => {
     expect(Duration.millis(1)).toEqual(Duration.nanos(1_000_000n))
     expect(Redacted.make("a")).toEqual(Redacted.make("a"))
     expect(Redacted.make("a")).not.toEqual(Redacted.make("b"))
+  })
+
+  it("evaluates asymmetric matchers inside Equal values", () => {
+    const number = expect.any(Number)
+    expect(Option.some(1)).toEqual(Option.some(number))
+    expect(Option.some("a")).not.toEqual(Option.some(number))
+    expect(Option.none()).not.toEqual(Option.some(number))
+    expect(Exit.fail(1)).toStrictEqual(Exit.fail(number))
+    expect(Exit.die(1)).not.toEqual(Exit.fail(number))
+    expect(Option.some({ a: 1, b: 2 })).toEqual(Option.some(expect.objectContaining({ a: 1 })))
+    expect(Option.some(new Map([["a", 1]]))).toEqual(Option.some(new Map([["a", number]])))
+  })
+
+  it("evaluates asymmetric matchers inside collections", () => {
+    const number = expect.any(Number)
+    const map = HashMap.make(["a", 1], ["b", 2])
+    expect(map).toEqual(HashMap.make(["b", 2], ["a", number]))
+    expect(map).not.toEqual(HashMap.make(["a", number]))
+    expect(HashMap.make(["a", "b"])).not.toEqual(HashMap.make(["a", number]))
+    expect(HashSet.make(1)).toEqual(HashSet.make(number))
+    expect(HashSet.make("a")).not.toEqual(HashSet.make(number))
+    expect(Chunk.append(Chunk.make(1), 2)).toEqual(Chunk.make(number, 2))
+    expect(Chunk.make(1, 3)).not.toEqual(Chunk.make(number, 2))
+  })
+
+  it("compares Equal values next to an asymmetric matcher by Equal.equals", () => {
+    const actual = Option.some({ id: 1, secret: Redacted.make("a") })
+    const id = expect.any(Number)
+    expect(actual).toEqual(Option.some({ id, secret: Redacted.make("a") }))
+    expect(actual).not.toEqual(Option.some({ id, secret: Redacted.make("b") }))
+  })
+
+  it("matches Equal values against plain objects", () => {
+    expect(Option.some({ a: 1, b: 2 })).toMatchObject({ value: { a: 1 } })
   })
 })

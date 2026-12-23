@@ -4,11 +4,15 @@
 
 import * as Arbitrary from "effect/Arbitrary"
 import * as Cause from "effect/Cause"
+import * as Chunk from "effect/Chunk"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Equal from "effect/Equal"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import { constVoid, flow, pipe } from "effect/Function"
+import * as HashMap from "effect/HashMap"
+import * as HashSet from "effect/HashSet"
 import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
@@ -175,9 +179,47 @@ export type TestContext = TestConsole.TestConsole | TestClock.TestClock
 
 const TestEnv = Layer.mergeAll(TestConsole.layer, TestClock.layer())
 
+const hasAsymmetricMatcher = (root: unknown): boolean => {
+  // A `Set` also iterates the values added during the loop, each only once.
+  const values = new Set([root])
+  for (const value of values) {
+    if (typeof value !== "object" || value === null) continue
+    if ("asymmetricMatch" in value) return true
+    const children: Iterable<unknown> = value instanceof Map || value instanceof Set ? value : Object.values(value)
+    for (const child of children) values.add(child)
+  }
+  return false
+}
+
+// The internal fields of these depend on how the value was built and used.
+const collectionContents = (u: unknown) => {
+  if (HashMap.isHashMap(u)) return new Map(u)
+  if (HashSet.isHashSet(u)) return new Set(u)
+  if (Chunk.isChunk(u)) return Array.from(u)
+}
+
+type EqualityTester = Parameters<typeof V.expect.addEqualityTesters>[0][number]
+
+const equalTester: EqualityTester = function(a, b, customTesters) {
+  if (!Equal.isEqual(a) || !Equal.isEqual(b)) return undefined
+  if (Equal.equals(a, b)) return true
+  // `Equal.equals` doesn't evaluate asymmetric matchers such as `expect.any`,
+  // so Vitest compares the values that contain one. Other values must not reach
+  // Vitest: it would find two different `Redacted` values equal.
+  if (!hasAsymmetricMatcher(a) && !hasAsymmetricMatcher(b)) return false
+  const contents = collectionContents(a)
+  return contents && this.equals(contents, collectionContents(b), customTesters)
+}
+
+let equalTesterAdded = false
+
 /** @internal */
 export const addEqualityTesters = () => {
-  V.expect.addEqualityTesters([])
+  // Vitest doesn't deduplicate testers, and both a setup file and a test file
+  // can call this.
+  if (equalTesterAdded) return
+  equalTesterAdded = true
+  V.expect.addEqualityTesters([equalTester])
 }
 
 /** @internal */
