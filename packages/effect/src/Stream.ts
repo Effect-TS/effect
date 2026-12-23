@@ -988,6 +988,10 @@ export const failCauseSync = <E>(evaluate: LazyArg<Cause.Cause<E>>): Stream<neve
  * Finite fractional values are rounded down, while `NaN` and non-positive
  * values are treated as `1`.
  *
+ * If the stream stops before the iterator is exhausted, the iterator's
+ * `return` method is called when it has one. A generator closed this way cannot
+ * be resumed by running the stream again.
+ *
  * **Example** (Consuming values from an iterator)
  *
  * ```ts import.meta.vitest
@@ -3085,7 +3089,11 @@ export const concat: {
   2,
   <A, E, R, A2, E2, R2>(self: Stream<A, E, R>, that: Stream<A2, E2, R2>): Stream<A | A2, E | E2, R | R2> => {
     const stream = fromChannel(
-      Channel.flatten(Channel.fromIterator(() => concatChannels<A | A2, E | E2, R | R2>(self, that)))
+      Channel.flatten(Channel.fromIterator(() => {
+        const channels = concatChannels<A | A2, E | E2, R | R2>(self, that)
+        // Omits `return`, as there is nothing to clean up and a finalizer is costly
+        return { next: () => channels.next() }
+      }))
     )
     concatParts.set(stream, [self, that])
     return stream

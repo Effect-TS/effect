@@ -706,6 +706,11 @@ export const acquireRelease: {
 /**
  * Creates a `Channel` from an iterator.
  *
+ * **Details**
+ *
+ * If the channel scope closes before the iterator is exhausted, the iterator's
+ * `return` method is called when it has one.
+ *
  * **Example** (Creating channels from iterators)
  *
  * ```ts import.meta.vitest
@@ -721,13 +726,38 @@ export const acquireRelease: {
  * @since 4.0.0
  */
 export const fromIterator = <A, L>(iterator: LazyArg<Iterator<A, L>>): Channel<A, never, L> =>
-  fromPull(
-    Effect.sync(() => {
+  fromIteratorWith(iterator, (iter, state) =>
+    Effect.suspend(() => {
+      state.open = false
+      const result = iter.next()
+      if (result.done) return Cause.done(result.value)
+      state.open = true
+      return Effect.succeed(result.value)
+    }))
+
+// Closes the iterator with the channel scope while `state.open` is set. Pulls
+// clear it when the iterator is exhausted or `next` throws, as `for...of` does
+// not close the iterator then.
+const fromIteratorWith = <A, L, B>(
+  iterator: LazyArg<Iterator<A, L>>,
+  makePull: (iter: Iterator<A, L>, state: { open: boolean }) => Pull.Pull<B, never, L>
+): Channel<B, never, L> =>
+  fromTransform((_, scope) =>
+    Effect.suspend(() => {
       const iter = iterator()
-      return Effect.suspend(() => {
-        const state = iter.next()
-        return state.done ? Cause.done(state.value) : Effect.succeed(state.value)
-      })
+      const state = { open: true }
+      const pull = makePull(iter, state)
+      return iter.return
+        ? Effect.as(
+          Scope.addFinalizer(
+            scope,
+            Effect.sync(() => {
+              if (state.open) iter.return!()
+            })
+          ),
+          pull
+        )
+        : Effect.succeed(pull)
     })
   )
 
@@ -780,6 +810,9 @@ export const fromChunk = <A>(chunk: Chunk.Chunk<A>): Channel<A> => fromArray(Chu
  * Finite fractional `chunkSize` values are rounded down. `NaN` and non-positive
  * values are treated as `1` so every successful pull emits a non-empty array.
  *
+ * If the channel scope closes before the iterator is exhausted, the iterator's
+ * `return` method is called when it has one.
+ *
  * **Example** (Batching iterator output)
  *
  * ```ts import.meta.vitest
@@ -829,28 +862,27 @@ export const fromIteratorArray = <A, L>(
   chunkSize = DefaultChunkSize
 ): Channel<Arr.NonEmptyReadonlyArray<A>, never, L> => {
   const size = Count.normalizeNonEmpty(chunkSize)
-  return fromPull(
-    Effect.sync(() => {
-      const iter = iterator()
-      let done = Option.none<L>()
-      return Effect.suspend(() => {
-        if (done._tag === "Some") return Cause.done(done.value)
-        const buffer: Array<A> = []
-        while (buffer.length < size) {
-          const state = iter.next()
-          if (state.done) {
-            if (buffer.length === 0) {
-              return Cause.done(state.value)
-            }
-            done = Option.some(state.value)
-            break
+  return fromIteratorWith(iterator, (iter, state) => {
+    let done = Option.none<L>()
+    return Effect.suspend(() => {
+      if (done._tag === "Some") return Cause.done(done.value)
+      const buffer: Array<A> = []
+      state.open = false
+      while (buffer.length < size) {
+        const result = iter.next()
+        if (result.done) {
+          if (buffer.length === 0) {
+            return Cause.done(result.value)
           }
-          buffer.push(state.value)
+          done = Option.some(result.value)
+          return Effect.succeed(buffer as any as Arr.NonEmptyReadonlyArray<A>)
         }
-        return Effect.succeed(buffer as any as Arr.NonEmptyReadonlyArray<A>)
-      })
+        buffer.push(result.value)
+      }
+      state.open = true
+      return Effect.succeed(buffer as any as Arr.NonEmptyReadonlyArray<A>)
     })
-  )
+  })
 }
 
 /**

@@ -207,8 +207,12 @@ describe("Channel", () => {
 
     for (
       const [name, make, first] of [
-        ["fromIterator", (iter: () => Iterator<number>) => Channel.fromIterator(iter), 1],
-        ["fromIteratorArray", (iter: () => Iterator<number>) => Channel.fromIteratorArray(iter, 1), [1]]
+        ["fromIterator", (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIterator(iter), 1],
+        [
+          "fromIteratorArray",
+          (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIteratorArray(iter, 1),
+          [1]
+        ]
       ] as const
     ) {
       it.effect(`${name} closes the source iterator only on early close`, () =>
@@ -239,6 +243,12 @@ describe("Channel", () => {
             }
           }
           yield* Channel.runDrain(make(() => iterator))
+          assert.strictEqual(returns, 0)
+
+          iterator.next = () => {
+            throw new Error("boom")
+          }
+          yield* Channel.runDrain(make(() => iterator)).pipe(Effect.exit)
           assert.strictEqual(returns, 0)
         }))
     }

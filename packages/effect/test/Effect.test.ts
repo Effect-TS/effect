@@ -6192,6 +6192,34 @@ describe("Effect", () => {
         assert.strictEqual(exhausted.returns(), 0)
       }))
 
+    it.effect("follows for...of when the source iterator throws", () =>
+      Effect.gen(function*() {
+        const error = new Error("iterator")
+        let returns = 0
+        const source = (next: () => IteratorResult<number>): Iterable<number> => ({
+          [Symbol.iterator]: () => ({
+            next,
+            return: () => {
+              returns++
+              throw error
+            }
+          })
+        })
+
+        const nextThrows = source(() => {
+          throw error
+        })
+        assertExitDefect(yield* Effect.forEach(nextThrows, Effect.succeed).pipe(Effect.exit), error)
+        assert.strictEqual(returns, 0)
+
+        const returnThrows = source(() => ({ done: false, value: 1 }))
+        assert.deepStrictEqual(
+          yield* Effect.forEach(returnThrows, () => Effect.die("boom")).pipe(Effect.exit),
+          Exit.failCause(Cause.combine(Cause.die("boom"), Cause.die(error)))
+        )
+        assert.strictEqual(returns, 1)
+      }))
+
     it.effect("all closes a generator source when an effect fails", () =>
       Effect.gen(function*() {
         const source = track<Effect.Effect<number, "boom">>(
@@ -6295,7 +6323,7 @@ describe("Effect", () => {
         assertExitDefect(yield* Effect.firstSuccessOf(died.source).pipe(Effect.exit), defect)
         assert.strictEqual(died.closed(), 1)
 
-        const exhausted = trackExhausted(Effect.fail("e1" as const), Effect.fail("e2" as const))
+        const exhausted = trackExhausted(Effect.fail("e1"), Effect.fail("e2"))
         assert.strictEqual(yield* Effect.firstSuccessOf(exhausted.iterable).pipe(Effect.flip), "e2")
         assert.strictEqual(exhausted.returns(), 0)
       }))
