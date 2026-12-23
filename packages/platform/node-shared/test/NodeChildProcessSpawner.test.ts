@@ -1048,6 +1048,36 @@ describe.skipIf(process.platform === "win32")("unread output", { concurrent: fal
       // Handles finish closing on a later turn of the event loop
       while (openPipes() > before) yield* Effect.sleep("10 millis")
     }).pipe(Effect.timeout("4 seconds"), Effect.provide(services)))
+
+  it.live.each(
+    [
+      ["layer", NodeServices],
+      ["layerProxyProcess", Layer.orDie(ProxyServices)]
+    ] as const
+  )("closes buffered unread output when the scope closes (%s)", ([_, services]) =>
+    Effect.gen(function*() {
+      const openPipes = () => process.getActiveResourcesInfo().filter((name) => name === "PipeWrap").length
+      const before = openPipes()
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, [
+          "-e",
+          `for (const fd of [1, 2, 3]) require("node:fs").writeSync(fd, "unread")`
+        ], { stdin: "ignore", additionalFds: { fd3: { type: "output" } } })
+        assert.strictEqual(yield* handle.exitCode, 0)
+        // Wait until all underlying pipes have reached EOF before closing the scope
+        while (openPipes() > before) yield* Effect.sleep("10 millis")
+        return handle
+      }))
+
+      for (const output of [handle.stdout, handle.stderr, handle.getOutputFd(3)]) {
+        const error = yield* Stream.runDrain(output).pipe(
+          Effect.timeout("2 seconds"),
+          Effect.as("output remained readable after scope close"),
+          Effect.flip
+        )
+        assert.strictEqual(error._tag, "PlatformError")
+      }
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(services)))
 })
 
 it.live("scope release returns when stdout is unread and backpressured", () =>
