@@ -2186,12 +2186,13 @@ describe("Command", () => {
         assert.deepStrictEqual(captured, [[false, false]])
       }).pipe(Effect.provide(TestLayer)))
 
-    it.effect("should reject explicit values for canonical negated flags", () =>
+    it.effect("should reject explicit values for negated flags", () =>
       Effect.gen(function*() {
         let invoked = false
 
         const cmd = Command.make("tool", {
-          open: Flag.Boolean("open")
+          open: Flag.Boolean("open"),
+          validate: Flag.Boolean("validate").pipe(Flag.withNegation("skip-validate"))
         }, () =>
           Effect.sync(() => {
             invoked = true
@@ -2201,11 +2202,17 @@ describe("Command", () => {
 
         yield* runCmd(["--no-open", "false"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
         yield* runCmd(["--no-open=true"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
+        yield* runCmd(["--no-open=false"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
+        yield* runCmd(["--skip-validate=true"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
 
         assert.isFalse(invoked)
 
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(stderr.join("\n").includes("use --no-open by itself to set --open to false"))
+        assert.strictEqual(stderr.length, 4)
+        assert.include(String(stderr[0]), "use --no-open by itself to set --open to false")
+        assert.include(String(stderr[1]), "use --no-open by itself to set --open to false")
+        assert.include(String(stderr[2]), "use --no-open by itself to set --open to false")
+        assert.include(String(stderr[3]), "use --skip-validate by itself to set --validate to false")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should not leak a negated flag literal into subcommand parsing", () =>
