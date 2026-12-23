@@ -244,12 +244,6 @@ export class Digest extends Context.Service<Digest, {
 /**
  * Layer that provides `Digest` on the `WebCrypto` reference.
  *
- * **When to use**
- *
- * Use when the runtime has no platform crypto layer, such as Workers. On Node.js
- * and Bun, prefer `NodeCrypto.layerDigest` and `BunCrypto.layerDigest`, which
- * run on `node:crypto`.
- *
  * **Details**
  *
  * The SHA algorithms run on `crypto.subtle`, and MD5 on the pure TypeScript

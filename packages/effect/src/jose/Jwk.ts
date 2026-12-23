@@ -452,7 +452,7 @@ export const generateKeyPair = Effect.fnUntraced(function*(
 export const generateSecret = (
   algorithm: SecretAlgorithm,
   options?: { readonly kid?: string | undefined }
-): Effect.Effect<Redacted.Redacted<SecretJwk>> =>
+): Effect.Effect<Redacted.Redacted<SecretJwk>, never, SecureRandom.SecureRandom> =>
   Effect.map(
     SecureRandom.SecureRandom.use((random) => random.randomBytes(secretKeyLength(algorithm))),
     (bytes) =>
