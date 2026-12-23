@@ -186,7 +186,9 @@ class Edits {
     const entry = this.held.get(node)
     if (entry === undefined || entry[2] !== name) return false
     const [inst, env, , held] = entry
-    if (inst.closed || inst.env !== env || env.ctx !== undefined || env.cause !== undefined) {
+    // An env settles before its edits flush, and a patch held until then renders in between.
+    const settled = env.ctx !== undefined || env.cause !== undefined
+    if (inst.closed || inst.env !== env || (settled && !this.waiting.has(env))) {
       this.held.delete(node)
       return false
     }

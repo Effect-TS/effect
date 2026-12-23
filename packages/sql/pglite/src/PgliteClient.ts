@@ -12,7 +12,7 @@
  * @stability unstable
  * @since 4.0.0
  */
-import { PGlite, type PGliteInterface, type PGliteOptions } from "@electric-sql/pglite"
+import { PGlite, type PGliteInterface, type PGliteOptions, types } from "@electric-sql/pglite"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -136,6 +136,12 @@ export declare namespace PgliteClientConfig {
   /**
    * Configuration used to create a managed PGlite instance from PGlite constructor options.
    *
+   * **Details**
+   *
+   * `int8` values, including `count(*)` results, decode as `bigint` by default,
+   * matching `@effect/sql-pg`. Set `parsers[types.INT8]`, using `types` from
+   * `@electric-sql/pglite`, to decode them differently.
+   *
    * @stability unstable
    * @category models
    * @since 4.0.0
@@ -144,6 +150,12 @@ export declare namespace PgliteClientConfig {
 
   /**
    * Configuration that uses an existing PGlite client. The supplied `liveClient` is caller-owned and is not closed by the Effect client.
+   *
+   * **Gotchas**
+   *
+   * The `liveClient` keeps its own parsers. PGlite decodes `int8` values as
+   * `number` when they are safe integers and as `bigint` otherwise, so create it
+   * with `parsers: { [types.INT8]: BigInt }` to always receive `bigint`.
    *
    * @stability unstable
    * @category models
@@ -184,7 +196,11 @@ export const make = (
       : yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: async () => {
-            const pg = new PGlite(options)
+            const pg = new PGlite({
+              ...options,
+              // PGlite decodes int8 as number or bigint depending on the value
+              parsers: { [types.INT8]: BigInt, ...options.parsers }
+            })
             await pg.waitReady
             return pg
           },

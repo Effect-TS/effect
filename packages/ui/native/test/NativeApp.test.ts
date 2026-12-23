@@ -246,6 +246,49 @@ describe("NativeApp", { concurrent: false }, () => {
     assert.deepStrictEqual(seen, ["ios", "event"])
   })
 
+  it("creates a package's view after native registers it, and never asks for built-in views", async () => {
+    const Host = Native.defineView(() => new Native.ViewElement<never>("composeHost"), {
+      viewName: "ViewManagerAdapter_ExpoUI_HostView"
+    })
+    const App = Native.component({
+      name: "App",
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => h.view.children(h.text.children("Above"), Host)
+    })
+    // Android registers every package's Fabric views when first asked for one.
+    // A view created before that keeps a stand-in that drops its state.
+    let registered = false
+    const created: Array<readonly [string, boolean]> = []
+    global.__nativeComponentRegistry__hasComponent = () => registered = true
+    global.nativeFabricUIManager = {
+      ...fabric.ui,
+      createNode(...args: Parameters<typeof fabric.ui.createNode>) {
+        created.push([args[1], registered])
+        return fabric.ui.createNode(...args)
+      }
+    }
+    try {
+      NativeApp.register(NativeApp.mount(App, {}))
+      global.RN$AppRegistry.runApplication("main", { rootTag: 51 })
+      await settle()
+      assert.deepStrictEqual(created, [
+        ["RCTView", false],
+        ["RCTText", false],
+        ["RCTRawText", false],
+        ["ViewManagerAdapter_ExpoUI_HostView", true]
+      ])
+      global.RN$stopSurface(51)
+      await settle()
+    } finally {
+      global.nativeFabricUIManager = fabric.ui
+      delete global.__nativeComponentRegistry__hasComponent
+    }
+  })
+
   it("runs Android's default Back action unless another listener handles it", () => {
     native.emitter.emit("hardwareBackPress")
     assert.strictEqual(native.backPresses, 1)

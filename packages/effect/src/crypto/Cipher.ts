@@ -139,7 +139,7 @@ export const isKey = (u: unknown): u is Key => Predicate.hasProperty(u, TypeId)
  * **Example** (Encrypting with AES-CBC)
  *
  * ```ts import.meta.vitest
- * import { Effect, Layer } from "effect"
+ * import { Effect } from "effect"
  * import { Cipher, SecureRandom } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
@@ -152,8 +152,7 @@ export const isKey = (u: unknown): u is Key => Predicate.hasProperty(u, TypeId)
  *   return [ciphertext.length, new TextDecoder().decode(plaintext)]
  * })
  *
- * const layer = Cipher.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto))
- * await Effect.runPromise(program.pipe(Effect.provide(layer))) // => [16, "secret"]
+ * await Effect.runPromise(program.pipe(Effect.provide(Cipher.layerWebCrypto))) // => [16, "secret"]
  * ```
  *
  * @stability unstable
@@ -213,7 +212,7 @@ const params = (algorithm: Algorithm, iv: Uint8Array): AesCtrParams | AesCbcPara
  * @category layers
  * @since 4.0.0
  */
-export const layerWebCrypto: Layer.Layer<Cipher, never, SecureRandom.SecureRandom> = Layer.effect(
+export const layerWebCrypto: Layer.Layer<Cipher> = Layer.effect(
   Cipher,
   Effect.gen(function*() {
     const random = yield* SecureRandom.SecureRandom

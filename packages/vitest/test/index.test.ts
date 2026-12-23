@@ -8,6 +8,8 @@ import {
   expect,
   it,
   layer,
+  makeMethods,
+  test,
   type TestError
 } from "@effect/vitest"
 import * as testAssert from "@effect/vitest/utils"
@@ -182,6 +184,19 @@ it.effect.skipIf(false)("effect skipIf (false)", () => Effect.sync(() => expect(
 
 it.effect.runIf(true)("effect runIf (true)", () => Effect.sync(() => expect(1).toEqual(1)))
 it.effect.runIf(false)("effect runIf (false)", () => Effect.die("not run anyway"))
+
+// only
+
+it("only accesses the runner's only when called", () => {
+  const runner = new Proxy(test, {
+    get(target, property, receiver) {
+      if (property === "only") throw new Error("only is disabled")
+      return Reflect.get(target, property, receiver)
+    }
+  })
+  const { effect } = makeMethods(runner)
+  assert.throws(() => effect.only("focused", () => Effect.void), "only is disabled")
+})
 
 // chained helpers
 

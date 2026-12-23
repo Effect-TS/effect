@@ -561,9 +561,6 @@ const start = (
   const executor = Context.get(ctx, Executor.CurrentExecutor)
   const clock = Context.get(ctx, Clock.Clock)
   const session = `${clock.currentTimeMillisUnsafe().toString(36)}-k${(sessions++).toString(36)}`
-  let flushes = 0
-  let inFlush = true
-  const since = () => inFlush ? flushes : flushes + 1
   const recording = !logService.enabled || messageLog.recorder === undefined
     ? messageLog.silent
     : messageLog.recorder(logService, clock, session, component.definition.name)
@@ -638,8 +635,8 @@ const start = (
     path,
     container,
     context: ctx,
-    flush: () => flushes,
-    since,
+    flush: () => kernelRoot!.instance.tree.flushCount,
+    since: () => Kernel.since(kernelRoot!.instance.tree),
     buildsPendingSince: building,
     wake: () => {
       if (kernelRoot !== undefined) Kernel.wake(kernelRoot.instance.tree)
@@ -766,13 +763,7 @@ const start = (
           const run = recording.follow()
           executor.schedule(() => {
             if (frozen) return
-            flushes++
-            inFlush = true
-            try {
-              run(task)
-            } finally {
-              inFlush = false
-            }
+            run(task)
           })
         },
         follow: traced?.follow,
@@ -793,7 +784,6 @@ const start = (
       }
     )
   )
-  inFlush = false
   hydrating?.end()
   const mounted = kernelRoot
   const instance = mounted.instance
@@ -806,7 +796,6 @@ const start = (
     hot.attach(instance)
     hot.flushed(building)
   }
-  tree.flush = since
   const head = () =>
     tree.head?.value ??
       component.elements?.head?.merge({ entries: [], children: [] }) ??
@@ -835,7 +824,7 @@ const start = (
       ]
     },
     crashed: () => instance.failure,
-    flush: () => flushes,
+    flush: () => tree.flushCount,
     buildsPendingSince: building,
     head,
     adoptionHead: () => hydrating === undefined ? head() : hydrating.adoptionHead(),

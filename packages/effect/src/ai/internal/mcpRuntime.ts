@@ -102,16 +102,17 @@ export const parseJson = (text: string): unknown => {
 }
 
 /**
- * Whether a JSON-RPC batch entry is invalid: not a request or response, or a
- * request with an invalid id. Each one is answered with `-32600`.
+ * Whether a JSON-RPC message or batch entry is invalid: not a JSON-RPC 2.0
+ * request or response, or a request with an invalid id. Each one is answered
+ * with `-32600`.
  *
  * @internal
  */
-export const isInvalidBatchEntry = (entry: unknown): boolean => {
-  if (!Predicate.isReadonlyObject(entry) || Array.isArray(entry)) return true
-  return Object.hasOwn(entry, "method")
-    ? Object.hasOwn(entry, "id") && !isRequestId(entry.id)
-    : !Object.hasOwn(entry, "result") && !Object.hasOwn(entry, "error")
+export const isInvalidMessage = (message: unknown): boolean => {
+  if (!Predicate.isReadonlyObject(message) || Array.isArray(message) || message.jsonrpc !== "2.0") return true
+  return Object.hasOwn(message, "method")
+    ? Object.hasOwn(message, "id") && !isRequestId(message.id)
+    : !Object.hasOwn(message, "result") && !Object.hasOwn(message, "error")
 }
 
 /**
@@ -208,6 +209,7 @@ export interface HandlerInstallationOptions {
     McpProtocol.HandlerInstallationContext["markSubscriptionCancelled"]
   >
   readonly terminateSubscription?: NonNullable<McpProtocol.HandlerInstallationContext["terminateSubscription"]>
+  readonly onResourceUnsubscribed?: (uri: string, clientId: number) => void
   readonly defaultLogLevel: LogLevel.LogLevel
   readonly serverInfo: {
     readonly name: string
@@ -525,6 +527,7 @@ export const make = Effect.fnUntraced(function*(
         protocolVersion: profile.protocolVersion,
         clientCapabilities: profile.clientCapabilities,
         clientInfo: profile.clientInfo,
+        requestId: request.isNotification !== true && isRequestId(request.id) ? request.id : undefined,
         requestMetadata: profile.requestMetadata
       })
       return { protocol, profile, requestContext }
@@ -622,7 +625,7 @@ export const make = Effect.fnUntraced(function*(
             return accept(
               !input.some((message) =>
                 (Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")) ||
-                isInvalidBatchEntry(message)
+                isInvalidMessage(message)
               ),
               false,
               headers[MCP_SESSION_ID_HEADER]
@@ -822,7 +825,11 @@ export const make = Effect.fnUntraced(function*(
               )
             : stateful.setLogLevel,
           subscribe: stateful.subscribe,
-          unsubscribe: stateful.unsubscribe,
+          unsubscribe: (uri, clientId, headers) =>
+            Effect.tap(
+              stateful.unsubscribe(uri, clientId, headers),
+              () => Effect.sync(() => options.onResourceUnsubscribed?.(uri, clientId))
+            ),
           clientNotification: Effect.fnUntraced(function*(notification, clientId) {
             // HTTP delivery reads clientStates; stateless HTTP keeps no record of the client.
             if (notification._tag === "Initialized" && !statelessHttp) {

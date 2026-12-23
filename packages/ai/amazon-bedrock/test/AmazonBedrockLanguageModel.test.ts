@@ -662,6 +662,68 @@ describe("AmazonBedrockLanguageModel", () => {
         assert.strictEqual(finish.usage.outputTokens.total, 5)
       }))
 
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{city: \"SF\"}"
+        const http = makeHttpClient((request) =>
+          Effect.succeed(eventStreamResponse(request, [
+            eventFrame("messageStart", { role: "assistant" }),
+            eventFrame("contentBlockStart", {
+              contentBlockIndex: 0,
+              start: { toolUse: { toolUseId: "tooluse_1", name: "Weather" } }
+            }),
+            eventFrame("contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: malformedArgs } } }),
+            eventFrame("contentBlockStop", { contentBlockIndex: 0 }),
+            eventFrame("contentBlockStart", {
+              contentBlockIndex: 1,
+              start: { toolUse: { toolUseId: "tooluse_2", name: "Weather" } }
+            }),
+            eventFrame("contentBlockDelta", {
+              contentBlockIndex: 1,
+              delta: { toolUse: { input: "{\"city\":\"LA\"}" } }
+            }),
+            eventFrame("contentBlockStop", { contentBlockIndex: 1 }),
+            eventFrame("messageStop", { stopReason: "tool_use" }),
+            eventFrame("metadata", {
+              usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+              metrics: { latencyMs: 1 }
+            })
+          ]))
+        )
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(AmazonBedrockLanguageModel.model(model)),
+            Effect.provide(http.layer)
+          )
+
+        const parts = yield* run("What is the weather in SF and LA?")
+        assert.deepStrictEqual(
+          parts.filter((part) => part.type === "tool-call").map(({ id, params }) => ({ id, params })),
+          [
+            { id: "tooluse_1", params: malformedArgs },
+            { id: "tooluse_2", params: { city: "LA" } }
+          ]
+        )
+        const finish = parts.find((part) => part.type === "finish")
+        assertDefined(finish)
+        assert.strictEqual(finish.reason, "tool-calls")
+        assert.strictEqual(finish.usage.outputTokens.total, 5)
+
+        // The malformed call can be sent back to the model
+        yield* run(Prompt.fromResponseParts(parts))
+        const body = yield* getRequestBody(http.requests[1]!)
+        assert.deepStrictEqual(
+          body.messages[0].content.map((block: any) => block.toolUse.input),
+          [{ INVALID_JSON: malformedArgs }, { city: "LA" }]
+        )
+      }))
+
     it.effect("joins redacted reasoning streamed as several base64 chunks", () =>
       Effect.gen(function*() {
         // The bytes 01 02 03 04, streamed as two chunks that are not a

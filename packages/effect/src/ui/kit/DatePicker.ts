@@ -20,7 +20,7 @@
  *
  * The parts also carry `open`, `side` and `align`, and the values of
  * `DateField` (`value`, `inputValue`, `pattern`, `disabled`, `readOnly`,
- * `required`) and `Calendar` (`weekdays` and `months`).
+ * `required`) and `Calendar` (`weekdays`, `dayNumber` and `months`).
  *
  * The positioner uses a manual popover in the top layer unless
  * `topLayer: false`. It anchors to the input with `side: "bottom"` and
@@ -130,7 +130,7 @@
  *                                 ...week.map((date) =>
  *                                   month.cell({ element: h.td, date }).children(
  *                                     month.day({ element: h.button, date }).children(
- *                                       String(DateTime.getPartUtc(date, "day"))
+ *                                       datePicker.dayNumber(date)
  *                                     )
  *                                   )
  *                                 )
@@ -177,7 +177,8 @@ import {
   isOutOfRange,
   monthCount,
   normalizeOptional,
-  startOfMonth
+  startOfMonth,
+  windowOf
 } from "./internal/calendar.ts"
 import { isElement } from "./internal/dom.ts"
 import { trackComposing } from "./internal/interaction.ts"
@@ -326,10 +327,10 @@ type DatePickerUpdate = Component.Update<
 const pick = ($: DatePickerUpdate, date: DateTime.Utc | null) => {
   const picked = $.emit(DatePickerEvents.Picked({ date }))
   return date === null ||
-      inWindow({
-        monthStart: startOfMonth($.props.month),
-        months: monthCount($.props.months)
-      }, date)
+      inWindow(
+        windowOf(startOfMonth($.props.month), monthCount($.props.months)),
+        date
+      )
     ? picked
     : picked.emit(
       DatePickerEvents.RequestedMonth({ month: startOfMonth(date) })

@@ -533,8 +533,8 @@ const checkSaltLength = (algorithm: Algorithm, cryptoKey: CryptoKey): void => {
  * **Example** (Signing and verifying with Ed25519)
  *
  * ```ts import.meta.vitest
- * import { Effect, Layer } from "effect"
- * import { SecureRandom, Signature } from "effect/crypto"
+ * import { Effect } from "effect"
+ * import { Signature } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
  *   const signature = yield* Signature.Signature
@@ -544,8 +544,7 @@ const checkSaltLength = (algorithm: Algorithm, cryptoKey: CryptoKey): void => {
  *   return [signed.length, yield* signature.verify(publicKey, signed, data)]
  * })
  *
- * const layer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
- * await Effect.runPromise(program.pipe(Effect.provide(layer))) // => [64, true]
+ * await Effect.runPromise(program.pipe(Effect.provide(Signature.layerWebCrypto))) // => [64, true]
  * ```
  *
  * @stability unstable
@@ -597,7 +596,7 @@ export class Signature extends Context.Service<Signature, {
  * @category layers
  * @since 4.0.0
  */
-export const layerWebCrypto: Layer.Layer<Signature, never, SecureRandom.SecureRandom> = Layer.effect(
+export const layerWebCrypto: Layer.Layer<Signature> = Layer.effect(
   Signature,
   Effect.gen(function*() {
     const random = yield* SecureRandom.SecureRandom

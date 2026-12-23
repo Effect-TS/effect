@@ -1220,6 +1220,61 @@ describe("HtmlHydrate", () => {
         assert.strictEqual(new FormData(form).get("body"), "My existing post")
         assert.strictEqual(root.model()!.body, "My existing post")
       }).pipe(Effect.scoped))
+
+    it.effect("keeps and replays an edit to a controlled input when a parent patches a child waiting for its Layer", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void>()
+        let gated = false
+        const GatedForm = Component.provide(
+          Html.component({
+            name: "GatedControlledForm",
+            props: Schema.Struct({ title: Schema.String }),
+            model: Schema.String,
+            message: Schema.String
+          }).make({
+            init: () => "",
+            update: (_, message) => message,
+            view: (h, model) =>
+              h.form(
+                h.h2(h.props.title),
+                h.input.attr("name", "q").value(model).on("input", ({ value }) => value),
+                h.el("output", model)
+              )
+          }),
+          Layer.effectDiscard(Effect.suspend(() => gated ? Deferred.await(gate) : Effect.void))
+        )
+        const Parent = Html.component({
+          name: "PatchedFormParent",
+          props: Schema.Struct({ title: Schema.String }),
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.div(GatedForm(h, { key: "form", props: { title: h.props.title } }))
+        })
+
+        const rendered = yield* HtmlServer.renderToHtml(Parent, { title: "One" })
+        gated = true
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Parent, { title: "One" }, app, rendered.state)
+        yield* tick
+
+        const input = named<HTMLInputElement>(app, "q")
+        input.focus()
+        input.value = "typed"
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+
+        root.setProps({ title: "Two" })
+        yield* tick
+        yield* Deferred.succeed(gate, undefined)
+        yield* root.adopted
+        yield* tick
+
+        assert.strictEqual(app.querySelector("h2")!.textContent, "Two")
+        assert.strictEqual(input.value, "typed")
+        assert.strictEqual(app.querySelector("output")!.textContent, "typed")
+      }))
   })
 
   describe("a place whose dependencies load after the first pass", () => {

@@ -15,7 +15,6 @@ import * as Signature from "../crypto/Signature.ts"
 import { WebCrypto } from "../crypto/WebCrypto.ts"
 import * as Data from "../Data.ts"
 import * as Effect from "../Effect.ts"
-import * as Layer from "../Layer.ts"
 import type { Identity } from "./EventLog.ts"
 import { makeGetIdentityRootSecretMaterial } from "./internal/identityRootSecretDerivation.ts"
 
@@ -180,8 +179,6 @@ const requireWebCrypto = (needsSubtle: boolean): Effect.Effect<void, EventLogSes
     }
     return Effect.void
   })
-
-const layerSignature = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
 
 const writeLength = (
   target: Uint8Array,
@@ -376,7 +373,7 @@ export const signSessionAuthPayloadBytes = Effect.fnUntraced(function*(options: 
   )
 
   const signature = yield* Signature.Signature.use((signature) => signature.sign(privateKey, options.payload)).pipe(
-    Effect.provide(layerSignature),
+    Effect.provide(Signature.layerWebCrypto),
     Effect.mapError((cause) =>
       new EventLogSessionAuthError({
         reason: "CryptoFailure",
@@ -423,7 +420,7 @@ export const verifySessionAuthPayloadBytes = Effect.fnUntraced(function*(options
 
   return yield* Signature.Signature.use((signature) => signature.verify(publicKey, options.signature, options.payload))
     .pipe(
-      Effect.provide(layerSignature),
+      Effect.provide(Signature.layerWebCrypto),
       Effect.mapError((cause) =>
         new EventLogSessionAuthError({
           reason: "CryptoFailure",
@@ -480,8 +477,7 @@ export const verifySessionAuthPayload = (
   )
 
 /**
- * Generates a random session authentication challenge from `SecureRandom` on
- * the `WebCrypto` reference.
+ * Generates a random session authentication challenge from `SecureRandom`.
  *
  * @stability unstable
  * @category constructors
@@ -491,8 +487,7 @@ export const makeSessionAuthChallenge: Effect.Effect<
   Uint8Array<ArrayBuffer>,
   EventLogSessionAuthError
 > = requireWebCrypto(false).pipe(
-  Effect.andThen(SecureRandom.SecureRandom.use((random) => random.randomBytes(SessionAuthChallengeLength))),
-  Effect.provide(SecureRandom.layerWebCrypto)
+  Effect.andThen(SecureRandom.SecureRandom.use((random) => random.randomBytes(SessionAuthChallengeLength)))
 ) as Effect.Effect<Uint8Array<ArrayBuffer>, EventLogSessionAuthError>
 
 /**

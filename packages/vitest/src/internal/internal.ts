@@ -18,8 +18,6 @@ import * as TestConsole from "effect/testing/TestConsole"
 import * as V from "vitest"
 import type * as Vitest from "../index.ts"
 
-const getCurrentSuite = V.TestRunner.getCurrentSuite
-
 // Converting a value reads it, and its `toJSON` or a getter can throw. That
 // must not replace the failures, so such a value becomes a fallback error.
 // The conversion copies the value's own `toJSON` onto the error and its
@@ -414,7 +412,8 @@ const makeTester = <R, ExtraContext>(
     skip: register(it.skip),
     skipIf: (condition: unknown) => register(it.skipIf(condition)),
     runIf: (condition: unknown) => register(it.runIf(condition)),
-    only: register(it.only),
+    // Read on call: runners such as `bun test` in CI throw when `only` is accessed.
+    only: register((name, options, fn) => it.only(name, options, fn)),
     each,
     fails: register(it.fails),
     prop
@@ -553,7 +552,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     )
 
   if (args.length === 1) {
-    const currentSuite = getCurrentSuite()
+    const currentSuite = V.TestRunner.getCurrentSuite()
     const previousTasks = new Set(currentSuite.tasks)
     let blockTasks = new Set<unknown>()
     let releaseAfterLastTest = false
