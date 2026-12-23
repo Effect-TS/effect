@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, ConfigProvider, Effect, Exit, Layer, Tracer } from "effect"
+import { Cause, ConfigProvider, Data, Effect, Exit, Layer, Tracer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import type { HttpClientError } from "effect/http"
 import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability"
@@ -23,7 +23,7 @@ const capture = (tracer = tracerLayer()) => {
       traceId: string
       links: Array<{ traceId: string }>
       status: { code: number }
-      events: Array<{ name: string }>
+      events: Array<{ name: string; attributes: Array<{ key: string; value: { stringValue?: string } }> }>
     }>
   }> = []
   const httpClient = HttpClient.makeWith(
@@ -103,6 +103,47 @@ describe("OtlpTracer", () => {
       const span = exports[0].spans[0]
       assert.deepStrictEqual(span.status, { code: 0 })
       assert.deepStrictEqual(span.events, [])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("adds the reason tag to exception events for errors with a tagged reason", () => {
+    const { exports, layer } = capture()
+    class AgentError extends Data.TaggedError("AgentError")<{
+      readonly reason: { readonly _tag: string; readonly exitCode?: number }
+    }> {}
+    const unreadable = Object.assign(new Error("unreadable"), {
+      reason: {
+        get _tag() {
+          throw new Error("boom")
+        }
+      }
+    })
+    const cause = Cause.fromReasons([
+      Cause.makeFailReason(new AgentError({ reason: { _tag: "NonZeroExit", exitCode: 1 } })),
+      Cause.makeFailReason(new Error("no reason")),
+      Cause.makeFailReason(unreadable),
+      Cause.makeDieReason(new AgentError({ reason: { _tag: "EmptyReply" } }))
+    ])
+    return Effect.gen(function*() {
+      const exit = yield* Effect.exit(Effect.failCause(cause).pipe(Effect.withSpan("test")))
+      assert(Exit.isFailure(exit))
+      assert.deepStrictEqual(exit.cause.reasons.map((_) => _._tag), ["Fail", "Fail", "Fail", "Die"])
+      yield* (yield* OtlpExporter.Flusher).flush
+      assert.deepStrictEqual(
+        exports[0].spans[0].events.map((event) =>
+          Object.fromEntries(
+            event.attributes
+              .filter((_) => _.key !== "exception.stacktrace")
+              .map((_) => [_.key, _.value.stringValue])
+          )
+        ),
+        [
+          { "exception.type": "AgentError", "exception.message": "", "effect.error.reason": "NonZeroExit" },
+          { "exception.type": "Error", "exception.message": "no reason" },
+          { "exception.type": "Error", "exception.message": "unreadable" },
+          { "exception.type": "AgentError", "exception.message": "", "effect.error.reason": "EmptyReply" }
+        ]
+      )
     }).pipe(Effect.provide(layer))
   })
 

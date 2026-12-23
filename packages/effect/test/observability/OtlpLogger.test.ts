@@ -116,7 +116,11 @@ describe("OtlpLogger", () => {
         yield* TestClock.adjust("5 millis")
         yield* Effect.logError(
           "boom",
-          Cause.fail(new TypeError("cause message", { cause: new Error("nested failure") }))
+          Cause.fail(
+            Object.assign(new TypeError("cause message", { cause: new Error("nested failure") }), {
+              reason: { _tag: "NonZeroExit", exitCode: 1 }
+            })
+          )
         )
       }).pipe(
         Effect.withLogSpan("op"),
@@ -125,7 +129,8 @@ describe("OtlpLogger", () => {
           "effect.log_span.op": -1,
           "exception.type": "annotated type",
           "exception.message": "annotated message",
-          "exception.stacktrace": "annotated stack"
+          "exception.stacktrace": "annotated stack",
+          "effect.error.reason": "annotated reason"
         })
       )
       yield* (yield* OtlpExporter.Flusher).flush
@@ -138,6 +143,7 @@ describe("OtlpLogger", () => {
       assert.deepStrictEqual(attributes["exception.type"], { stringValue: "TypeError" })
       assert.deepStrictEqual(attributes["exception.message"], { stringValue: "cause message" })
       assert.include(attributes["exception.stacktrace"].stringValue, "nested failure")
+      assert.deepStrictEqual(attributes["effect.error.reason"], { stringValue: "NonZeroExit" })
       assert.deepStrictEqual(bodyOf(requests[0]).resourceLogs[0].scopeLogs[0].scope, {
         name: "effect",
         version: Version.getCurrentVersion()

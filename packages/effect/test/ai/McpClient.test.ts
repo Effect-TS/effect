@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { type Cause, Context, Deferred, Effect, Fiber, Layer, Queue, Schema, Sink, Stream } from "effect"
 import {
   LanguageModel,
+  McpApps,
   McpClient,
   McpClientError,
   McpProtocol,
@@ -72,7 +73,7 @@ const protocols = [McpProtocol.v2025_11_25, McpProtocol.v2026_07_28] as const
 const connect = Effect.fnUntraced(function*(
   protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>,
   server: Layer.Layer<any, any, HttpRouter.HttpRouter> = serverLayer,
-  extensions?: { readonly skills?: boolean | undefined },
+  extensions?: { readonly skills?: boolean | undefined; readonly ui?: boolean | undefined },
   capabilities?: McpClient.InputCapabilities
 ) {
   const { handler } = yield* makeHttpHarness(server)
@@ -432,6 +433,17 @@ describe("McpClient", () => {
         const call = sent.find(({ message }) => methodOf(message) === "tools/call")?.message
         assert(call !== undefined && "method" in call)
         assert.strictEqual(call.params?.name, "slow")
+      }))
+
+    it.effect("should leave out tools whose visibility omits the model", () =>
+      Effect.gen(function*() {
+        const { client } = yield* scriptedHttp((message) => scriptedReply(McpProtocol.v2026_07_28, message))
+        const tool = (name: string, visibility?: ReadonlyArray<string>) =>
+          McpSchema.Tool.make({ name, inputSchema: { type: "object" }, _meta: { ui: { visibility } } })
+        const toolkit = yield* McpClient.toolkit(client, {
+          tools: [slowTool, tool("default"), tool("both", ["model", "app"]), tool("app_only", ["app"])]
+        })
+        assert.deepStrictEqual(Object.keys(toolkit.tools), ["slow", "default", "both"])
       }))
   })
 
@@ -926,7 +938,7 @@ const scriptedHttp = Effect.fnUntraced(function*(
     readonly protocol?: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion> | undefined
     readonly filterStatusOk?: boolean | undefined
     readonly discoveryLimits?: Parameters<typeof McpClient.make>[0]["discoveryLimits"]
-    readonly extensions?: { readonly skills?: boolean | undefined } | undefined
+    readonly extensions?: { readonly skills?: boolean | undefined; readonly ui?: boolean | undefined } | undefined
   } = {}
 ) {
   const sent: Array<{
@@ -1377,4 +1389,38 @@ describe("McpClient skills", () => {
       assert.strictEqual(unlisted.reason._tag, "ValidationError")
       assert.isFalse(sent.some(({ message }) => methodOf(message) === "resources/read"))
     }))
+})
+
+describe("McpClient apps", () => {
+  for (const protocol of protocols) {
+    it.effect(`should receive views and linked tools once it declares the extension on ${protocol.protocolVersion}`, () =>
+      Effect.gen(function*() {
+        const uri = "ui://dashboard/view.html"
+        const mimeType = "text/html;profile=mcp-app"
+        const meta = { csp: { connectDomains: ["https://api.example.com"] }, prefersBorder: true }
+        const toolkit = Toolkit.make(
+          Tool.make("show", { success: Schema.String })
+            .annotate(Tool.Meta, { owner: "a", ui: { resourceUri: "ui://replaced", visibility: ["model"] } })
+            .annotate(McpApps.ToolUi, { resourceUri: uri })
+            .annotate(McpSchema.EnabledWhen, ({ capabilities }) => McpApps.isSupported(capabilities))
+        )
+        const server = Layer.mergeAll(
+          McpApps.resource({ uri, name: "Dashboard", meta, content: Effect.succeed("<!doctype html>") }),
+          McpServer.toolkit(toolkit).pipe(Layer.provide(toolkit.toLayer({ show: () => Effect.succeed("shown") })))
+        ).pipe(Layer.provideMerge(makeServerLayer({ name: "apps-server", protocols: [protocol] })))
+
+        const client = yield* connect(protocol, server, { ui: true })
+        const [tool] = yield* client.listTools()
+        assert.deepStrictEqual(tool._meta, { owner: "a", ui: { resourceUri: uri, visibility: ["model"] } })
+        const [listed] = yield* client.listResources()
+        assert.strictEqual(listed.mimeType, mimeType)
+        assert.deepStrictEqual(listed._meta, { ui: meta })
+        assert.deepStrictEqual((yield* client.readResource({ uri })).contents, [
+          { uri, mimeType, text: "<!doctype html>", _meta: { ui: meta } }
+        ])
+
+        const textOnly = yield* connect(protocol, server)
+        assert.deepStrictEqual(yield* textOnly.listTools(), [])
+      }))
+  }
 })

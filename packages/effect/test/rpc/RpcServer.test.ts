@@ -9,6 +9,7 @@ import {
   Fiber,
   Layer,
   Option,
+  PlatformError,
   PubSub,
   Queue,
   Ref,
@@ -666,26 +667,20 @@ describe("RpcServer", () => {
       assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
     }))
 
-  it.effect("should shut down unsuccessfully when STDIO writing defects", () =>
+  it.effect("should shut down unsuccessfully when STDIO writing fails", () =>
     Effect.gen(function*() {
-      const writeStarted = yield* Deferred.make<void>()
+      const error = PlatformError.systemError({ _tag: "WriteZero", module: "Stdio", method: "stdout" })
       const server = yield* Layer.launch(
         RpcServer.layer(RpcGroup.make()).pipe(
           Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(`{"_tag":"Ping"}\n`)),
-            stdout: () =>
-              Sink.forEach(() =>
-                Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Effect.die("stdout defect")))
-              )
+            stdout: () => Sink.forEach(() => Effect.fail(error))
           }))
         )
       ).pipe(Effect.forkScoped)
-      yield* Deferred.await(writeStarted)
-      const terminated = yield* Fiber.await(server).pipe(Effect.timeout("1 second"), Effect.forkChild)
-      yield* TestClock.adjust("1 second")
-      assert.notStrictEqual(exitCode(yield* Fiber.join(terminated)), 0)
+      assert.strictEqual(exitCode(yield* Fiber.await(server)), 1)
     }))
 
   it.effect("should wait for a blocked STDIO write before shutting down", () =>

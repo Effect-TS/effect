@@ -27,6 +27,7 @@ import type * as Scope from "../Scope.ts"
 import type { Concurrency } from "../Types.ts"
 import * as Version from "../Version.ts"
 import * as OtlpEnv from "./internal/otlpEnv.ts"
+import * as OtlpError from "./internal/otlpError.ts"
 import * as Exporter from "./OtlpExporter.ts"
 import type { AnyValue, Fixed64, KeyValue, Resource } from "./OtlpResource.ts"
 import * as OtlpResource from "./OtlpResource.ts"
@@ -40,6 +41,10 @@ import { OtlpSerialization } from "./OtlpSerialization.ts"
  * The logger serializes records with the configured resource, sends them
  * through the OTLP exporter, and requires `Scope` so pending records can be
  * flushed on shutdown.
+ *
+ * The first error in a logged `Cause` sets the `exception.*` attributes. When
+ * that error has a tagged `reason`, as used by `Effect.catchReason`, the
+ * reason's `_tag` is included as `effect.error.reason`.
  *
  * @stability unstable
  * @category constructors
@@ -328,6 +333,10 @@ const makeLogRecord = (options: Logger.Options<unknown>, opts: {
     attributes["exception.type"] = errors[0].name
     attributes["exception.message"] = errors[0].message
     attributes["exception.stacktrace"] = errors.map((error) => error.stack).join("\n")
+    const reason = OtlpError.reasonTag(errors[0])
+    if (reason !== undefined) {
+      attributes[OtlpError.reasonAttribute] = reason
+    }
   }
 
   const message = Arr.ensure(options.message)

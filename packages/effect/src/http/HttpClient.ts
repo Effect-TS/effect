@@ -724,7 +724,7 @@ export const make = (
             // Register the abort before dispatch, so a scope that is already
             // closed aborts the signal before the transport sees it
             : Effect.flatMap(
-              Scope.addFinalizer(scope, Effect.sync(() => controller.abort())),
+              Scope.addFinalizer(scope, Effect.sync(() => abort(controller))),
               () => f(request, url, controller.signal, fiber as any)
             )
         const exchange = (
@@ -746,7 +746,7 @@ export const make = (
               },
               onFailure: (cause) => {
                 if (Cause.hasInterrupts(cause)) {
-                  controller.abort()
+                  abort(controller)
                 }
                 Error.addFailureRedactedNames(cause, urlParamsRedactedNames, redactedPath)
                 return Effect.failCause(cause)
@@ -2310,7 +2310,7 @@ export const followRedirects: {
               )
               // Abort the discarded response to release its connection without reading the body
               return Effect.andThen(
-                Effect.sync(() => responseControllers.get(response)?.abort()),
+                Effect.sync(() => abort(responseControllers.get(response))),
                 // A redirect hop is a new request, so it does not get the endpoint's url.template
                 Effect.updateService(
                   loop(Effect.succeed(nextRequest), redirects + 1),
@@ -2429,11 +2429,25 @@ export const layerMergedContext = <E, R>(
 // internal
 // -----------------------------------------------------------------------------
 
+// Capturing a stack trace is most of the cost of an abort, so the reason is
+// created without one. Bun ignores the limit for the reason that `abort()`
+// creates, but not for one created here.
+const abort = (controller: AbortController | undefined) => {
+  if (controller === undefined) return
+  // React Native does not provide DOMException
+  if (typeof DOMException === "undefined") return controller.abort()
+  const stackTraceLimit = getStackTraceLimit()
+  setStackTraceLimit(0)
+  const reason = new DOMException("This operation was aborted", "AbortError")
+  setStackTraceLimit(stackTraceLimit)
+  controller.abort(reason)
+}
+
 const responseRegistry = (() => {
   if ("FinalizationRegistry" in globalThis && globalThis.FinalizationRegistry) {
     const registry = new FinalizationRegistry((controller: AbortController) => {
       try {
-        controller.abort()
+        abort(controller)
       } catch {
         // Runtimes such as workerd disallow aborting I/O outside its request context.
       }
@@ -2451,7 +2465,7 @@ const responseRegistry = (() => {
   const timers = new WeakMap<HttpClientResponse.HttpClientResponse, any>()
   return {
     register(response: HttpClientResponse.HttpClientResponse, controller: AbortController) {
-      timers.set(response, setTimeout(() => controller.abort(), 5000))
+      timers.set(response, setTimeout(() => abort(controller), 5000))
     },
     unregister(response: HttpClientResponse.HttpClientResponse) {
       const timer = timers.get(response)
@@ -2509,7 +2523,7 @@ class InterruptibleResponse implements HttpClientResponse.HttpClientResponse, Pi
         effect,
         () =>
           Effect.sync(() => {
-            this.controller.abort()
+            abort(this.controller)
           })
       )
     })
@@ -2581,7 +2595,7 @@ class InterruptibleResponse implements HttpClientResponse.HttpClientResponse, Pi
       return Stream.ensuring(
         this.original.stream,
         Effect.sync(() => {
-          this.controller.abort()
+          abort(this.controller)
         })
       )
     })

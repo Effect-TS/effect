@@ -208,6 +208,34 @@ describe("Command", () => {
         assert.deepStrictEqual(captured, [[-40.41, -3.7, -2]])
       }).pipe(Effect.provide(TestLayer)))
 
+    it.effect("should parse leading-dash text values for non-boolean options without triggering built-in flags", () =>
+      Effect.gen(function*() {
+        const captured: Array<string> = []
+        const command = Command.make("note", {
+          text: Flag.String("text")
+        }, ({ text }) => Effect.sync(() => captured.push(text)))
+        const runCommand = Command.runWith(command, { version: "1.0.0" })
+
+        for (const value of ["- check PR #123", "-- check PR #123"]) {
+          yield* runCommand(["--text", value])
+          assert.strictEqual(captured.at(-1), value)
+        }
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should report unrecognized single-dash words as one error instead of triggering built-in flags", () =>
+      Effect.gen(function*() {
+        const command = Command.make("tool", {
+          verbose: Flag.Boolean("verbose")
+        }, () => Effect.void)
+        const runCommand = Command.runWith(command, { version: "1.0.0" })
+
+        const error = yield* Effect.flip(runCommand(["-verbose"]))
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.lengthOf(error.errors, 1)
+        assert.instanceOf(error.errors[0], CliError.UnrecognizedOption)
+        assert.strictEqual(error.errors[0].option, "-verbose")
+      }).pipe(Effect.provide(TestLayer)))
+
     it.effect("should run negative integer flag values with --wizard", () =>
       Effect.gen(function*() {
         const captured: Array<number> = []
@@ -2247,8 +2275,10 @@ describe("Command", () => {
         const runCmd = Command.runWith(cmd, { version: "1.0.0" })
 
         yield* runCmd(["-avp", "cowsay"])
+        yield* runCmd(["-avp=cowsay"])
 
-        assert.deepStrictEqual(captured, [{ all: true, verbose: true, pkg: "cowsay" }])
+        const expected = { all: true, verbose: true, pkg: "cowsay" }
+        assert.deepStrictEqual(captured, [expected, expected])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should honor -- while still applying parent flags", () =>

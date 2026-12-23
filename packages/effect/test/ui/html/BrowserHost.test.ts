@@ -1659,9 +1659,9 @@ describe("BrowserHost", { concurrent: false }, () => {
               h.input.attr("aria-label", "First"),
               h.input.attr("aria-label", "Second")
             ),
-          h.button.on("click", ({ pointerId, pointerType }) =>
+          h.button.on("click", ({ clickCount, pointerId, pointerType }) =>
             Message.PointerClicked({
-              pointerType: `${pointerType} ${pointerId}`
+              pointerType: `${pointerType} ${pointerId} click ${clickCount}`
             }))
             .on("pointerdown", ({ button, pointerId, pointerType }) =>
               Message.PointerClicked({
@@ -2031,7 +2031,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(app.querySelectorAll("p").length, 2)
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
-    it.effect("a pointerdown reports its button, pointer and id, and a click the pointer of the pointerdown before it, or none from the keyboard, and no id", () =>
+    it.effect("reports the press's pointer and id, the click count, and zero for keyboard activation", () =>
       Effect.gen(function*() {
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Events, {}, app)
@@ -2041,7 +2041,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             new MouseEvent("click", { bubbles: true, detail })
           )
         // No pointerdown yet: a mouse.
-        click(1)
+        click(2)
         // A tap, whose click WebKit reports as a mouse's.
         button.dispatchEvent(
           new PointerEvent("pointerdown", {
@@ -2064,12 +2064,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         click(1)
         yield* tick
         expect(root.model()).toEqual([
-          "mouse -1",
+          "mouse -1 click 2",
           "down 0 touch 2",
-          "touch -1",
-          " -1",
+          "touch -1 click 1",
+          " -1 click 0",
           "down 2 pen 3",
-          "pen -1"
+          "pen -1 click 1"
         ])
       }).pipe(Effect.scoped))
 
