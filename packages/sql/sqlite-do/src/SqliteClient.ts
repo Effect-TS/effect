@@ -44,7 +44,7 @@ import * as Layer from "effect/Layer"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as Rec from "effect/Record"
 import * as Scheduler from "effect/Scheduler"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Client from "effect/sql/SqlClient"
 import type { Connection } from "effect/sql/SqlConnection"
@@ -154,11 +154,12 @@ const sharedStateFor = (storage: SqlStorage): SharedState => {
 // would then block the timers of the transaction body. Microtasks always run.
 const wakeInMicrotask = Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))
 
+// Takes the permit into a scope of its own, so that its release can be wrapped
+// too. `takeScoped` cannot lose the permit if it is interrupted.
 const lease = (semaphore: Semaphore.Semaphore) =>
-  Effect.acquireRelease(
-    wakeInMicrotask(semaphore.take(1)),
-    () => wakeInMicrotask(semaphore.release(1)),
-    { interruptible: true }
+  Effect.flatMap(
+    Effect.acquireRelease(Scope.make(), (scope, exit) => wakeInMicrotask(Scope.close(scope, exit))),
+    (scope) => wakeInMicrotask(Scope.provide(semaphore.takeScoped(1), scope))
   )
 
 // The key of the innermost transaction opened by any client in this module.
@@ -395,9 +396,15 @@ export const make = (
     const connection = yield* makeConnection
 
     // Streams and reservations hold the permit until their scope closes.
-    const acquirer = Effect.as(lease(semaphore), connection)
+    const connectionLease = Effect.as(lease(semaphore), connection)
+    // `reserve` uses this directly. Inside a transaction it must not wait for the
+    // permit, whose holder can be waiting for that transaction to end.
+    const acquirer = Effect.withFiber<Connection, SqlError, Scope.Scope>((fiber) => {
+      const transaction = Context.getOrUndefined(fiber.context, transactionService)
+      return transaction === undefined ? connectionLease : Client.activeTransactionConnection(transaction)
+    })
     // Takes the lock last, so waiting for this client never blocks other clients.
-    const transactionAcquirer = Effect.tap(acquirer, () => lease(transactionLock))
+    const transactionAcquirer = Effect.tap(connectionLease, () => lease(transactionLock))
 
     const spanAttributes = Object.entries({
       [ATTR_DB_SYSTEM_NAME]: "sqlite",

@@ -1,7 +1,7 @@
 import type { DurableObjectStorage, SqlStorage } from "@cloudflare/workers-types"
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-do"
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Scheduler, Schema, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
@@ -535,6 +535,49 @@ describe("Client", () => {
       )
 
       assert.deepStrictEqual(rows, [[{ id: 2, name: "world" }]])
+    }))
+
+  it.effect("reserves another client inside a transaction while an outside query on it waits", () =>
+    Effect.gen(function*() {
+      const storage = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const opened = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+
+      yield* sqlA`CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)`
+      const tx = yield* sqlA.withTransaction(
+        Effect.gen(function*() {
+          yield* Deferred.succeed(opened, void 0)
+          yield* Deferred.await(proceed)
+          const connection = yield* sqlB.reserve
+          yield* connection.executeRaw(`INSERT INTO test (name) VALUES ('reserved')`, [])
+        }).pipe(Effect.scoped)
+      ).pipe(Effect.forkChild)
+
+      yield* Deferred.await(opened)
+      const outside = yield* sqlB`SELECT * FROM test`.pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.succeed(proceed, void 0)
+      yield* Fiber.join(tx)
+
+      assert.deepStrictEqual(yield* Fiber.join(outside), [{ id: 1, name: "reserved" }])
+    }))
+
+  it.effect("releases the connection when a reservation is interrupted at any point", () =>
+    Effect.gen(function*() {
+      const blocked: Array<number> = []
+      // The operation budget decides where the reservation yields and is interrupted.
+      for (let budget = 2; budget <= 64; budget++) {
+        const sql = yield* makeClient({ db: new FakeSqlStorage() as unknown as SqlStorage })
+        const holder = yield* Effect.scoped(Effect.andThen(sql.reserve, Effect.never)).pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* Fiber.interrupt(holder)
+        const query = yield* sql`SELECT 1`.pipe(Effect.forkChild({ startImmediately: true }))
+        if (query.pollUnsafe() === undefined) blocked.push(budget)
+      }
+      assert.deepStrictEqual(blocked, [])
     }))
 
   it.effect("caught nested failure rolls back only inner writes and lets the outer transaction commit", () =>

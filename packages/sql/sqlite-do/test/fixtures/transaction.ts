@@ -22,10 +22,10 @@ export class TransactionObject {
         return { rows: yield* sql`SELECT count(*) AS n FROM writes` }
       }
       if (mode === "/concurrent-clients") {
-        const clients = yield* Effect.replicateEffect(SqliteClient.make({ storage }), 4).pipe(
+        const clients = yield* Effect.replicateEffect(SqliteClient.make({ storage }), 3).pipe(
           Effect.provide(Reactivity.layer)
         )
-        // Alternate transactions and plain statements, so both queue on every client.
+        // The odd number of clients gives each of them both transactions and plain statements.
         yield* Effect.forEach(
           Array.from({ length: 8 }, (_, id) => id),
           (id) => {
