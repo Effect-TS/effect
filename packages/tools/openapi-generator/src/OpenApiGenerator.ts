@@ -1352,12 +1352,14 @@ const isBinaryContent = (
 
 // A wildcard is not a valid `content-type`, and streamed bodies are not a single
 // JSON document.
-const isSendableJsonContent = (contentType: string, mediaType: unknown): boolean =>
-  isJsonMediaType(normalizeMediaType(contentType)) &&
-  !contentType.includes("*") &&
-  Predicate.isObject(mediaType) &&
-  Predicate.isNotUndefined(mediaType.schema) &&
-  Predicate.isUndefined(getEffectStreamEncoding(mediaType))
+const isSendableJsonContent = (contentType: string, mediaType: unknown): boolean => {
+  const normalized = normalizeMediaType(contentType)
+  return isJsonMediaType(normalized) &&
+    !normalized.includes("*") &&
+    Predicate.isObject(mediaType) &&
+    Predicate.isNotUndefined(mediaType.schema) &&
+    Predicate.isUndefined(getEffectStreamEncoding(mediaType))
+}
 
 const isSuccessStatus = (status: string): boolean => {
   const statusMajorNumber = Number(status[0])

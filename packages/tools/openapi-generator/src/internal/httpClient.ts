@@ -153,9 +153,10 @@ const renderClient = (
       const type = typeOnly ? operation.params : `typeof ${operation.params}.Encoded`
       fields.push(operation.paramsOptional ? `readonly params?: ${type} | undefined` : `readonly params: ${type}`)
     }
+    const payloadField = (type: string) =>
+      isPayloadRequired(operation) ? `readonly payload: ${type}` : `readonly payload?: ${type} | undefined`
     if (operation.payload) {
-      const type = typeOnly ? operation.payload : `typeof ${operation.payload}.Encoded`
-      fields.push(isPayloadRequired(operation) ? `readonly payload: ${type}` : `readonly payload?: ${type} | undefined`)
+      fields.push(payloadField(typeOnly ? operation.payload : `typeof ${operation.payload}.Encoded`))
     } else if (binaryContentTypes(operation).length > 0) {
       const { fallback, type } = binaryContentType(operation)
       const contentType = type === undefined
@@ -163,14 +164,11 @@ const renderClient = (
         : fallback === undefined
         ? `readonly contentType: ${type}`
         : `readonly contentType?: ${type} | undefined`
-      if (isPayloadRequired(operation)) {
-        fields.push("readonly payload: Uint8Array")
-        if (contentType !== undefined) fields.push(contentType)
-      } else if (fallback === undefined) {
+      if (!isPayloadRequired(operation) && fallback === undefined) {
         variants =
           `{ readonly payload?: undefined; readonly contentType?: undefined } | { readonly payload: Uint8Array; ${contentType} }`
       } else {
-        fields.push("readonly payload?: Uint8Array | undefined")
+        fields.push(payloadField("Uint8Array"))
         if (contentType !== undefined) fields.push(contentType)
       }
     }
@@ -201,32 +199,29 @@ const renderClient = (
     if (operation.payloadFormUrlEncoded) {
       return [`${request}.bodyUrlParams(options.payload as any)`]
     }
-    const root = hasRequiredOptions(operation) ? "options" : "options?"
+    let method: string
+    let args: string
     if (operation.payload) {
-      const options = operation.payloadContentType === undefined
+      method = "bodyJsonUnsafe"
+      args = operation.payloadContentType === undefined
         ? ""
         : `, { contentType: ${JSON.stringify(operation.payloadContentType)} }`
-      return [
-        isPayloadRequired(operation)
-          ? `${request}.bodyJsonUnsafe(options.payload${options})`
-          : `(request) => ${root}.payload === undefined ? request : ${request}.bodyJsonUnsafe(request, options.payload${options})`
-      ]
-    }
-    if (binaryContentTypes(operation).length > 0) {
+    } else if (binaryContentTypes(operation).length > 0) {
       const { fallback, type } = binaryContentType(operation)
-      const contentType = type === undefined
-        ? JSON.stringify(fallback)
+      method = "bodyUint8Array"
+      args = type === undefined
+        ? `, ${JSON.stringify(fallback)}`
         : fallback === undefined
-        ? "options.contentType"
-        : `options.contentType ?? ${JSON.stringify(fallback)}`
-      if (isPayloadRequired(operation)) {
-        return [`${request}.bodyUint8Array(options.payload, ${contentType})`]
-      }
-      return [
-        `(request) => ${root}.payload === undefined ? request : ${request}.bodyUint8Array(request, options.payload, ${contentType})`
-      ]
+        ? ", options.contentType"
+        : `, options.contentType ?? ${JSON.stringify(fallback)}`
+    } else {
+      return []
     }
-    return []
+    if (isPayloadRequired(operation)) {
+      return [`${request}.${method}(options.payload${args})`]
+    }
+    const payload = resolveConfigAccessor(operation, "options", "payload")
+    return [`(request) => ${payload} === undefined ? request : ${request}.${method}(request, options.payload${args})`]
   }
 
   const requestToImpl = (operation: ParsedOperation, pipeline: Array<string>, streaming = false): string => {

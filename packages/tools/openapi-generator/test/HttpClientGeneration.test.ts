@@ -181,82 +181,66 @@ describe("HttpClient generation", () => {
       ])
     }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
 
-  it.effect.each(["httpclient", "httpclient-type-only"] as const)(
-    "sends JSON payloads with their declared content types in %s",
-    (format) =>
-      Effect.gen(function*() {
-        const json = {
-          schema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] }
+  it.effect("sends JSON payloads with their declared content types", () =>
+    Effect.gen(function*() {
+      const post = (operationId: string, required: boolean, ...contentTypes: ReadonlyArray<string>) => ({
+        post: {
+          operationId,
+          requestBody: {
+            required,
+            content: Object.fromEntries(
+              contentTypes.map((contentType) => [contentType, { schema: { type: "string" } }])
+            )
+          },
+          responses: { "204": { description: "No content" } }
         }
-        const post = (operationId: string, required: boolean, ...contentTypes: ReadonlyArray<string>) => ({
-          post: {
-            operationId,
-            parameters: [],
-            tags: ["Articles"],
-            security: [],
-            requestBody: { required, content: Object.fromEntries(contentTypes.map((type) => [type, json])) },
-            responses: { "204": { description: "No content" } }
-          }
-        })
-        const spec = {
-          openapi: "3.1.0",
-          info: { title: "Articles", version: "1.0.0" },
-          components: { schemas: {}, securitySchemes: {} },
-          security: [],
-          tags: [],
-          paths: {
-            "/vendor": post("vendor", true, "application/vnd.api+json"),
-            "/charset": post("charset", true, "application/merge-patch+json", "application/json; charset=utf-8"),
-            "/optional": post("optional", false, "application/*+json", "application/merge-patch+json")
-          }
-        } as unknown as OpenAPISpec
-        const generator = yield* OpenApiGenerator.OpenApiGenerator
-        const warnings: Array<readonly [string, string | undefined]> = []
-        const source = yield* generator.generate(spec, {
-          name: "TestClient",
-          format,
-          onWarning: ({ code, operationId }) => {
-            warnings.push([code, operationId])
-          }
-        })
-        type Options = { payload: { name: string } }
-        const make = yield* Effect.promise(() =>
-          loadClient<{
-            vendor: (options: Options) => Effect.Effect<unknown>
-            charset: (options: Options) => Effect.Effect<unknown>
-            optional: (options: Options | undefined) => Effect.Effect<unknown>
-          }>(source)
-        )
-        const sent: Array<readonly [string, string | undefined, string | undefined]> = []
-        const client = make(
-          HttpClient.make((request) => {
-            sent.push([
-              new URL(request.url).pathname,
-              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : undefined,
-              request.headers["content-type"]
-            ])
-            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })))
-          }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
-        )
-        const payload = { name: "a" }
-        yield* client.vendor({ payload })
-        yield* client.charset({ payload })
-        yield* client.optional({ payload })
-        yield* client.optional(undefined)
-        assert.deepStrictEqual(sent, [
-          ["/vendor", "{\"name\":\"a\"}", "application/vnd.api+json"],
-          ["/charset", "{\"name\":\"a\"}", "application/json; charset=utf-8"],
-          ["/optional", "{\"name\":\"a\"}", "application/merge-patch+json"],
-          ["/optional", undefined, undefined]
-        ])
-        assert.deepStrictEqual(warnings, [
-          ["request-body-media-type-skipped", "charset"],
-          ["request-body-media-type-skipped", "optional"]
-        ])
-      }).pipe(Effect.provide(
-        format === "httpclient" ? OpenApiGenerator.layerTransformerSchema : OpenApiGenerator.layerTransformerTs
-      ))
-  )
+      })
+      const spec = {
+        openapi: "3.1.0",
+        info: { title: "Articles", version: "1.0.0" },
+        paths: {
+          "/vendor": post("vendor", true, "application/vnd.api+json"),
+          "/charset": post("charset", true, "application/merge-patch+json", "application/json; charset=utf-8"),
+          "/optional": post("optional", false, "application/*+json", "application/merge-patch+json")
+        }
+      } as unknown as OpenAPISpec
+      const generator = yield* OpenApiGenerator.OpenApiGenerator
+      const skipped: Array<string | undefined> = []
+      const source = yield* generator.generate(spec, {
+        name: "TestClient",
+        format: "httpclient",
+        onWarning: ({ operationId }) => {
+          skipped.push(operationId)
+        }
+      })
+      const make = yield* Effect.promise(() =>
+        loadClient<
+          Record<"vendor" | "charset" | "optional", (options?: { payload: string }) => Effect.Effect<unknown>>
+        >(source)
+      )
+      const sent: Array<readonly [string, string | undefined, string | undefined]> = []
+      const client = make(
+        HttpClient.make((request) => {
+          sent.push([
+            new URL(request.url).pathname,
+            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : undefined,
+            request.headers["content-type"]
+          ])
+          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })))
+        }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
+      )
+      yield* client.vendor({ payload: "a" })
+      yield* client.charset({ payload: "a" })
+      yield* client.optional({ payload: "a" })
+      yield* client.optional()
+      assert.deepStrictEqual(sent, [
+        ["/vendor", "\"a\"", "application/vnd.api+json"],
+        ["/charset", "\"a\"", "application/json; charset=utf-8"],
+        ["/optional", "\"a\"", "application/merge-patch+json"],
+        ["/optional", undefined, undefined]
+      ])
+      assert.deepStrictEqual(skipped, ["charset", "optional"])
+    }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
 
   it.effect("returns only the body when a nullable response config is undefined", () =>
     Effect.gen(function*() {

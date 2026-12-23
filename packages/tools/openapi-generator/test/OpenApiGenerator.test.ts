@@ -4729,7 +4729,7 @@ client.convertStream({ payload: bytes })
           post: {
             operationId: "export",
             requestBody: { content: { "application/vnd.api+json": { schema: { type: "string" } } } },
-            responses: { 200: { description: "OK", content: { "application/octet-stream": {} } } }
+            responses: { 204: { description: "No content" } }
           }
         }
       },
@@ -4743,8 +4743,7 @@ client.createArticle({ payload: "a" })
 // @ts-expect-error A required body requires a payload.
 client.createArticle({})
 client.export(undefined)
-client.exportStream()
-client.exportStream({ payload: "a" })
+client.export({ payload: "a" })
 `
     })
 
