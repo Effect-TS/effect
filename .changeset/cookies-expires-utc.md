@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Cookies.fromSetCookie` reading `Expires` dates without a time zone as local time, and ignore dates that are not valid cookie dates.
+Fix `Cookies.fromSetCookie` to parse `Expires` as a user agent does (RFC 6265): the date is always read as UTC, any time zone in it is ignored, and dates that are not valid cookie dates are dropped.

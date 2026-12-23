@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { assertNone, assertSome, deepStrictEqual } from "@effect/vitest/utils"
 import { Result, Schema } from "effect"
 import { Cookies } from "effect/http"
@@ -64,9 +64,8 @@ describe("Cookies", () => {
     })
 
     it("parses Expires dates as UTC and ignores invalid ones", () => {
-      const previousTimeZone = process.env.TZ
+      vi.stubEnv("TZ", "Asia/Tokyo")
       try {
-        process.env.TZ = "Asia/Tokyo"
         deepStrictEqual(
           Cookies.toSetCookieHeaders(Cookies.fromSetCookie([
             "asctime=a; Expires=Wed Oct 21 07:28:00 2015",
@@ -80,11 +79,7 @@ describe("Cookies", () => {
           ]
         )
       } finally {
-        if (previousTimeZone === undefined) {
-          delete process.env.TZ
-        } else {
-          process.env.TZ = previousTimeZone
-        }
+        vi.unstubAllEnvs()
       }
     })
   })
