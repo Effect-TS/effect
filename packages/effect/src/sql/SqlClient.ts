@@ -1049,7 +1049,10 @@ export const TransactionConnection = (
  * **Example** (Enabling safe integers for an application)
  *
  * Merge the reference into the layer that provides the client. Individual
- * queries can still opt out with `Effect.provideService`.
+ * queries can still opt out with `Effect.provideService`. When a service layer
+ * uses the client, build it with `Layer.provideMerge` instead of
+ * `Layer.provide`, because the reference is read from the fiber that runs each
+ * query.
  *
  * ```ts
  * import { Effect, Layer } from "effect"
