@@ -16,7 +16,7 @@ import { AppRoute } from "../fixtures/routes.ts"
 //   App.ts                      root component; imports the pages
 //   routes.ts                   AppRoute, apart from App.ts so pages can link
 //   domain/Note.ts              Schemas, errors, pure functions, Query.Tags
-//   notes/                      a slice: everything about the `Note` type
+//   notes/                      a slice: everything about notes
 //     Notes.ts                  the service and its Layers
 //     GetNote.ts                one Query per file (ListNotes, SearchNotes…)
 //     NoteEditor.ts             a component and the Commands it runs
@@ -32,13 +32,20 @@ import { AppRoute } from "../fixtures/routes.ts"
 // in every app. Every other folder under `src/` is a slice. There is no
 // top-level `services/`, `queries/` or `shared/`.
 //
-// A slice holds everything about one domain type: its service, the queries
-// that return it and the components that draw or edit it. Name the slice
-// after the type, in the plural, in lower case with hyphens between words:
-// `Note` gives `notes/`, `Person` gives `people/`, `PaymentMethod` gives
-// `payment-methods/`. A type that only exists as part of another shares its
-// slice, as it shares its `domain/` subfolder: `OrderLine` goes in
-// `orders/`.
+// A slice holds everything about one part of the domain: a main type, the
+// types that belong with it, their services, the queries that return them
+// and the components that draw or edit them. Name the slice after the main
+// type, in the plural, in lower case with hyphens between words: `Note`
+// gives `notes/`, `Person` gives `people/`, `PaymentMethod` gives
+// `payment-methods/`.
+//
+// Types share a slice when one is part of the other or is only reached
+// through it: `orders/` holds `Order`, `OrderLine` and `Refund`, and
+// `notes/` holds `Note` and the `NoteResults` a search returns. A type the
+// app also uses apart from the other gets its own slice: an order has a
+// `Customer`, but customers have their own pages, so they get `customers/`.
+// If you can't tell, keep the types together, and split the slice once it
+// is hard to scan.
 //
 // A service that is about no domain type gets a slice named after it,
 // without a role suffix such as `Api`, `Store` or `Client`: `SessionStore`
@@ -75,7 +82,8 @@ import { AppRoute } from "../fixtures/routes.ts"
 // `NoteEditor` stays in `notes/` when it starts to read `tags/ListTags`.
 // In `examples/ui/launch`, `posts/` holds `PostsApi`, `SearchPosts` and
 // the `PostSearch` component that lists the results. A component about
-// several types or none (`Nav`, `Toast`, `Sidebar`) goes in `components/`.
+// types from several slices, or about none (`Nav`, `Toast`, `Sidebar`),
+// goes in `components/`.
 //
 // A slice is flat. Services, queries, components and their tests sit side
 // by side, and the names tell them apart: `Notes`, `GetNote`, `NoteEditor`.
@@ -106,9 +114,9 @@ import { AppRoute } from "../fixtures/routes.ts"
 // folder wherever it goes. Only `components/` has these groups.
 //
 // `domain/` starts flat, and grows a subfolder only once it is hard to scan,
-// and only for several files. The subfolder is named after the main type in
-// the group (`domain/orders/Order.ts`, `OrderLine.ts`). A test sits next to
-// the file it tests.
+// and only for several files. The subfolder groups types as their slice
+// does and has the same name (`domain/orders/Order.ts`, `OrderLine.ts`). A
+// test sits next to the file it tests.
 //
 // Imports point one way, wherever the file lives:
 //
