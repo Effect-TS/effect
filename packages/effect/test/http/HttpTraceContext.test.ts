@@ -110,8 +110,7 @@ describe("HttpTraceContext", () => {
         const parent = Tracer.externalSpan({ traceId: "463ac35c9f6413ad", spanId })
         const ancestor = yield* Effect.makeSpan("ancestor", { parent })
         const filtered = yield* Effect.makeSpan("filtered", { parent: ancestor, level: "Debug" }).pipe(
-          Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
-          Effect.provideService(Tracer.SkipFilteredSpans, true)
+          Effect.provideService(Tracer.MinimumTraceLevel, "Info")
         )
         const disabled = yield* Effect.makeSpan("disabled", {
           annotations: Context.make(Tracer.DisablePropagation, true)

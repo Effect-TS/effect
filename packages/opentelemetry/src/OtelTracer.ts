@@ -270,7 +270,7 @@ const bigint1e9 = BigInt(1_000_000_000)
  * conforms to the OpenTelemetry `Span` interface.
  *
  * Inside a span that does not propagate, such as one created with
- * `Tracer.DisablePropagation` or skipped by `Tracer.SkipFilteredSpans`, this
+ * `Tracer.DisablePropagation` or skipped by `Tracer.MinimumTraceLevel`, this
  * returns the span of the nearest propagating ancestor, or a non-recording
  * span when there is none.
  *

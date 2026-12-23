@@ -550,8 +550,7 @@ describe("PgPool connection spans", () => {
           assert.strictEqual(Option.getOrThrow(connects[0].parent).spanId, named("waiting statement")[0].spanId)
         })).pipe(
           Effect.withSpan("request"),
-          Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
-          Effect.provideService(Tracer.SkipFilteredSpans, skipped)
+          Effect.provideService(Tracer.MinimumTraceLevel, "Info")
         ),
         tracer,
         true

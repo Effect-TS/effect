@@ -44,7 +44,7 @@ export interface FromHeaders {
  * formats.
  *
  * A span created with `Tracer.DisablePropagation`, or skipped by
- * `Tracer.SkipFilteredSpans`, is encoded as its nearest propagating ancestor.
+ * `Tracer.MinimumTraceLevel`, is encoded as its nearest propagating ancestor.
  * When it has none, the headers are empty.
  *
  * @stability unstable

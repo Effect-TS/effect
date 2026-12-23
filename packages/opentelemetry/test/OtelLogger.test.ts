@@ -232,8 +232,7 @@ describe("Logger", () => {
         assert.strictEqual(log.spanContext?.traceFlags, OtelApi.TraceFlags.SAMPLED)
       }).pipe(
         Effect.provide(makeTestLayer(logExporter)),
-        Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
-        Effect.provideService(Tracer.SkipFilteredSpans, true)
+        Effect.provideService(Tracer.MinimumTraceLevel, "Info")
       )
     })
 

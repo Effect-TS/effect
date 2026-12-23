@@ -236,8 +236,7 @@ describe("Tracer", () => {
           Layer.provideMerge(NodeSdk.layerTracerProvider(new SimpleSpanProcessor({ exporter }))),
           Layer.provide(Resource.layerEmpty)
         )),
-        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
-        Effect.provideService(EffectTracer.SkipFilteredSpans, true)
+        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info")
       )
     })
 
@@ -254,8 +253,7 @@ describe("Tracer", () => {
       }).pipe(
         Effect.withSpan("parent"),
         Effect.provide(TracingLayer),
-        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
-        Effect.provideService(EffectTracer.SkipFilteredSpans, true)
+        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info")
       ))
 
     it.effect("currentOtelSpan keeps the trace flags and state of an external ancestor", () =>
@@ -300,8 +298,7 @@ describe("Tracer", () => {
         assert.match(traceparents[0]!, new RegExp(`^00-${parent.traceId}-[0-9a-f]{16}-00$`))
       }).pipe(
         Effect.provide(TracingLayer),
-        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
-        Effect.provideService(EffectTracer.SkipFilteredSpans, true)
+        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info")
       ))
 
     it.effect("does not inherit an ambient Effect span when re-entering from JavaScript", () =>

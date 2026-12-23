@@ -6229,10 +6229,9 @@ export const makeSpanUnsafe = <XA, XE>(
     ? Option.none<Tracer.AnySpan>()
     : filterDisablePropagation(options?.parent ?? fiber.cache.span)
 
-  // A filtered span below another span can be skipped like a
-  // propagation-disabled span. A filtered root stays an unsampled trace boundary.
-  const skipped = filtered && options?.root !== true && Option.isSome(parent) &&
-    fiber.getRef(Tracer.SkipFilteredSpans)
+  // A filtered span below another span is skipped like a propagation-disabled
+  // span. A filtered root stays an unsampled trace boundary.
+  const skipped = filtered && options?.root !== true && Option.isSome(parent)
 
   let span: Tracer.Span
 

@@ -226,7 +226,6 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         Effect.withSpan("plan", { level: "Debug" }),
         Effect.withSpan("handle-request"),
         Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
-        Effect.provideService(Tracer.SkipFilteredSpans, true),
         Effect.provide(CloudflareTracer.layer)
       )
 
