@@ -1308,6 +1308,26 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("keeps following the end when a row shrinks and partly regrows before resize delivery", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      // The first five rows fill the viewport, so the last row's height is the scroll limit.
+      const tall = { index: 5, size: 273 }
+      const { events, item, scrollTo, scrollTop } = yield* Steps([{ count: 6, followEnd: true }], { tall })
+      scrollTo(tall.size)
+      yield* tick
+      assert.strictEqual(events.at(-1)?.atEnd, true)
+
+      // The row shrinks, so the browser clamps the offset, then partly regrows before the list hears of it.
+      tall.size = 237
+      assert.strictEqual(scrollTop(), 237)
+      tall.size = 261
+      notify(item(tall.index))
+      yield* tick
+      assert.strictEqual(scrollTop(), 261)
+      assert.strictEqual(events.at(-1)?.atEnd, true)
+    }))
+
   it.effect("disengages on user scroll during growth and rechecks deferred growth when a gesture ends", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers

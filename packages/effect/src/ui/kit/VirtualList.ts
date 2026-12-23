@@ -1088,16 +1088,27 @@ const TrackVirtualList = Mount.makeStream(
             capture()
             report(request.scrollTo)
           } else {
-            // Without input, count only the offset moved back so a regrown clamp stays within threshold.
             const back = seen - scrollTop()
             const shifted = back !== 0
-            if (interrupted()) {
+            // A shrink can clamp the offset before the content partly regrows. The
+            // result is still close to the end without any input, so keep following
+            // instead of counting the moved offset as a scroll away.
+            const clamped = !input &&
+              args.threshold !== null &&
+              reported?.atEnd === true &&
+              back > 0 &&
+              extent() < Math.min(range, seen - 0.5)
+            if (!clamped && interrupted()) {
               gap = input ? Infinity : gap + Math.max(0, back)
             }
             let kept = false
             if (pinned !== null) go(pinned, follow)
-            // Preserve a small scroll away from the end until the end moves away.
-            else if (
+            else if (clamped) {
+              look()
+              follow()
+              gap = Infinity
+            } else if (
+              // Preserve a small scroll away from the end until the end moves away.
               !(input && gap >= 0.5) &&
               args.threshold !== null &&
               (glide !== 0 || gap <= args.threshold) &&
