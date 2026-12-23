@@ -77,4 +77,15 @@ describe("storage transaction scheduling", () => {
       }),
     { timeout: 40_000 }
   )
+
+  it.live(
+    "overlapping transactions across clients on the same storage complete when bodies suspend on timers",
+    () =>
+      Effect.gen(function*() {
+        assert.deepStrictEqual(yield* dispatch("concurrent-clients"), {
+          rows: [{ n: 3 }]
+        })
+      }),
+    { timeout: 40_000 }
+  )
 })

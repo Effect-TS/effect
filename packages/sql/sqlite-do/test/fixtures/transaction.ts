@@ -1,6 +1,7 @@
 import type { DurableObjectNamespace, DurableObjectState } from "@cloudflare/workers-types"
 import * as SqliteClient from "@effect/sql-sqlite-do/SqliteClient"
 import { Effect, Exit, Fiber, Scheduler } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
 
 export class TransactionObject {
@@ -8,6 +9,7 @@ export class TransactionObject {
 
   async fetch(request: Request) {
     const mode = new URL(request.url).pathname
+    const storage = this.state.storage
     const program = Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       yield* sql`CREATE TABLE writes (id INTEGER PRIMARY KEY)`
@@ -15,6 +17,20 @@ export class TransactionObject {
         yield* Effect.forEach(
           [1, 2, 3],
           (id) => sql.withTransaction(Effect.andThen(sql`INSERT INTO writes VALUES (${id})`, Effect.sleep(0))),
+          { concurrency: "unbounded", discard: true }
+        )
+        return { rows: yield* sql`SELECT count(*) AS n FROM writes` }
+      }
+      if (mode === "/concurrent-clients") {
+        const sqlB = yield* SqliteClient.make({ storage }).pipe(Effect.provide(Reactivity.layer))
+        yield* Effect.forEach(
+          [
+            [sql, 1],
+            [sqlB, 2],
+            [sql, 3]
+          ] as const,
+          ([client, id]) =>
+            client.withTransaction(Effect.andThen(client`INSERT INTO writes VALUES (${id})`, Effect.sleep(0))),
           { concurrency: "unbounded", discard: true }
         )
         return { rows: yield* sql`SELECT count(*) AS n FROM writes` }
