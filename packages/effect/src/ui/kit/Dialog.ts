@@ -959,10 +959,10 @@ const TrackDialog = Mount.makeStream(
         if (lastFocused === null || !takes(lastFocused)) handOff(popup())
         return true
       }
-      const stopDeferring = onDeferReturn((target) => {
+      const stopDeferring = onDeferReturn((target, moved) => {
         if (!blocked(node, target)) return false
         backs.push(target)
-        if (!entering) reclaim(target)
+        if (!entering && !moved) reclaim(target)
         return true
       })
       // Moves between iframes send no event to the parent document.
@@ -1087,24 +1087,24 @@ const TrackDialog = Mount.makeStream(
         const focused = focusedNow() as HTMLElement | null
         const focusedOutside = focused !== null && focused !== document.body &&
           !node.contains(focused)
+        // Focus in another layer stays there. Still inside this one, also in a
+        // `Dismissal` layer mounted in the popup, it is this dialog's to return.
+        // A modal that opened as this one closed still gets the target to focus
+        // on close.
+        const moved = focusedOutside &&
+          stack.layers.some((other) =>
+            !other.escapeOnly && other.open() && other.node.contains(focused) &&
+            !parents.includes(other)
+          )
         // A parent popup can recover focus as its child is removed. Check the
         // parent's tree since the detached child sees only the shadow host.
         if (
-          held && focusedOutside &&
+          held && focusedOutside && !moved &&
           !parents.some((parent) => {
             const active = rootOf(parent.node).activeElement
             return active !== null && parent.node.contains(active) &&
               parent.node.getAttribute("data-dialog-portal") === active.id
           })
-        ) return
-        // Focus in another layer stays there. Still inside this one, also in a
-        // `Dismissal` layer mounted in the popup, it is this dialog's to return.
-        if (
-          focusedOutside &&
-          stack.layers.some((other) =>
-            !other.escapeOnly && other.open() && other.node.contains(focused) &&
-            !parents.includes(other)
-          )
         ) return
         if (!finalFocus) {
           if (focusInside && node.contains(focused)) focused?.blur()
@@ -1115,15 +1115,17 @@ const TrackDialog = Mount.makeStream(
           ? null
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         const giveBack = (target: HTMLElement | null | undefined) => {
-          if (target != null && !deferReturn(target)) handOff(target, visible)
+          if (target != null && !deferReturn(target, moved) && !moved) handOff(target, visible)
         }
         if (marked != null && focusable(marked)) return giveBack(marked)
         // Focus that left, also out of the page, stays there.
-        if (away || closedByFocusOut) return
+        if (away && !moved || closedByFocusOut) return
         // A popup item or dialog that opened this one may have left its
-        // trigger for this dialog to focus on close.
+        // trigger for this dialog to focus on close. Prefer it to the body, which
+        // had focus if the opener was removed.
+        const unfocused = before === document.body
         giveBack(
-          [trigger, before, ...backs, ...[...visited].reverse()].find((element) =>
+          [trigger, unfocused ? null : before, ...backs, before, ...[...visited].reverse()].find((element) =>
             element != null && !node.contains(element) && focusable(element)
           )
         )

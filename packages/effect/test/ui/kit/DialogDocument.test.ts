@@ -1652,8 +1652,16 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement?.id, "b-field")
     }))
 
-  for (const reverse of [false, true]) {
-    it.effect(`opening a modal dialog as another closes focuses its first field and returns focus to the first trigger on close (${reverse ? "opening first" : "closing first"})`, () =>
+  for (
+    const { initialFocus = false, removed = false, reverse = false } of [
+      {},
+      { reverse: true },
+      { initialFocus: true },
+      { reverse: true, initialFocus: true },
+      { initialFocus: true, removed: true }
+    ]
+  ) {
+    it.effect(`opening a modal dialog as another closes focuses its first field and returns focus to the first trigger on close (${reverse ? "opening first" : "closing first"}${initialFocus ? ", initialFocus" : ""}${removed ? ", first removed" : ""})`, () =>
       Effect.gen(function*() {
         yield* popovers
         const SwapMessage = UiSchema.TaggedEnum({
@@ -1663,7 +1671,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
         })
         const Swapped = Html.component({
           name: "Swapped",
-          props: Schema.Struct({ reverse: Schema.Boolean }),
+          props: Schema.Struct({ reverse: Schema.Boolean, initialFocus: Schema.Boolean, removed: Schema.Boolean }),
           model: Schema.NullOr(Schema.Literals(["actions", "edit"])),
           message: SwapMessage
         }).make({
@@ -1674,7 +1682,8 @@ describe("Dialog in a document", { concurrent: false }, () => {
             Closed: () => null
           },
           view: (h, model) => {
-            const actions = Dialog(h, {
+            const trigger = h.button.attr("id", "actions-trigger")
+            const actions = h.props.removed && model !== "actions" ? null : Dialog(h, {
               key: "actions",
               props: { open: model === "actions" },
               onEmit: {
@@ -1684,7 +1693,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
               },
               view: (dialog) =>
                 h.div(
-                  dialog.trigger(h.button.attr("id", "actions-trigger")).children("Actions"),
+                  h.props.removed ? null : dialog.trigger(trigger).children("Actions"),
                   dialog.portal(h.div)?.children(
                     dialog.popup(h.div).children(
                       h.button.attr("id", "edit-action").on("click", SwapMessage.Swapped()).children("Edit")
@@ -1703,15 +1712,20 @@ describe("Dialog in a document", { concurrent: false }, () => {
               view: (dialog) =>
                 h.div(
                   dialog.portal(h.div)?.children(
-                    dialog.popup(h.div).children(h.input.attr("id", "edit-field"))
+                    dialog.popup(h.div).children(
+                      (h.props.initialFocus ? dialog.initialFocus(h.input) : h.input).attr("id", "edit-field")
+                    )
                   )
                 )
             })
-            return h.props.reverse ? h.div(edit, actions) : h.div(actions, edit)
+            return h.div(
+              h.props.removed ? trigger.key("trigger").on("click", SwapMessage.Opened()).children("Actions") : null,
+              ...(h.props.reverse ? [edit, actions] : [actions, edit])
+            )
           }
         })
         const app = yield* container
-        yield* BrowserHost.mountEffect(Swapped, { reverse }, app)
+        yield* BrowserHost.mountEffect(Swapped, { reverse, initialFocus, removed }, app)
         yield* tick
         byId("actions-trigger").focus()
         byId("actions-trigger").click()

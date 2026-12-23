@@ -330,20 +330,20 @@ export const focusFinal = (
 ): void => {
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
-  if (back !== null && (marked !== null || lost)) {
-    if (deferReturn(back)) return
+  if (back === null || deferReturn(back, !lost)) return
+  if (marked !== null || lost) {
     focusWith(back, safeRing(back, ringFor(method, activeOf(root))))
   }
 }
 
-type Defer = (target: HTMLElement) => boolean
+type Defer = (target: HTMLElement, moved: boolean) => boolean
 
 const deferrals = new Set<Defer>()
 
 /**
  * Lets an open modal dialog take over focus returns to the page it blocks.
- * `defer` returns `true` for a target it keeps. Returns a function that
- * unregisters it.
+ * `defer` returns `true` for a target it keeps, and leaves focus alone when it
+ * has `moved` out of the closing layer. Returns a function that unregisters it.
  */
 export const onDeferReturn = (defer: Defer): () => void => {
   deferrals.add(defer)
@@ -355,9 +355,9 @@ export const onDeferReturn = (defer: Defer): () => void => {
  * A closing layer checks this before it returns focus, so it never focuses the
  * hidden page.
  */
-export const deferReturn: Defer = (target) => {
+export const deferReturn: Defer = (target, moved) => {
   for (const defer of deferrals) {
-    if (defer(target)) return true
+    if (defer(target, moved)) return true
   }
   return false
 }
