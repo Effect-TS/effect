@@ -85,6 +85,24 @@ describe("FiberDiagnostics", () => {
       assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), [])
     }))
 
+  it.effect("settle returns false until pending fibers finish", () =>
+    Effect.gen(function*() {
+      const diagnostics = FiberDiagnostics.makeUnsafe()
+      const { promise, resolve } = Promise.withResolvers<void>()
+      const never = yield* Effect.withSupervisor(Effect.forkDetach(Effect.never), diagnostics)
+      const io = yield* Effect.withSupervisor(Effect.forkDetach(Effect.promise(() => promise)), diagnostics)
+      assert.isFalse(yield* FiberDiagnostics.settle(diagnostics))
+
+      setTimeout(resolve, 50)
+      yield* FiberDiagnostics.settle(diagnostics).pipe(Effect.repeat({ until: (settled) => settled }))
+      assert.strictEqual(io.pollUnsafe()?._tag, "Success")
+      assert.deepStrictEqual(
+        (yield* FiberDiagnostics.snapshot(diagnostics)).map((entry) => entry.fiber),
+        [never]
+      )
+      yield* Fiber.interrupt(never)
+    }))
+
   it.live("watch calls onStall once per quiet period and again after progress", () =>
     Effect.gen(function*() {
       const diagnostics = FiberDiagnostics.makeUnsafe()
