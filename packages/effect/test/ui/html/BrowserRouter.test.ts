@@ -118,6 +118,12 @@ const Draft = Html.component({
   view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
 })
 
+// What the browser does for `location.hash = ...`.
+const nativeHashPush = (hash: string) => {
+  window.history.pushState(null, "", hash)
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+}
+
 /** Lets popstate, the render flush, Commands and the announcement frame run. */
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
 
@@ -1044,8 +1050,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
       // A fragment the browser pushes itself, as for `location.hash = ...`, keeps the left entry's position.
       window.scrollTo(0, 600)
-      window.history.pushState(null, "", "#missing")
-      window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+      nativeHashPush("#missing")
       yield* tick
       window.history.back()
       yield* tick
@@ -1176,6 +1181,86 @@ describe("BrowserRouter", { concurrent: false }, () => {
       window.history.back()
       yield* tick
       assert.strictEqual(window.scrollY, 400)
+    }))
+
+  it.effect("keeps search mounted across masked history traversal but loads the profile on reload", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/search?q=ada")
+      const { app, router } = yield* reload
+      const heading = app.querySelector("h1")
+      yield* router.patchSearch(router.location().route, { q: "open" }, {
+        history: "push",
+        mask: AppRoute.Person({ params: { id: 1 } })
+      })
+      yield* tick
+      assert.strictEqual(window.location.pathname, "/people/1")
+      assert.strictEqual(heading?.textContent, "Search open")
+      window.history.back()
+      yield* tick
+      assert.isUndefined(router.location().mask)
+      assert.strictEqual(heading?.textContent, "Search ada")
+      window.history.forward()
+      yield* tick
+      assert.strictEqual(router.location().mask, "/people/1")
+      assert.strictEqual(app.querySelector("h1"), heading)
+      assert.strictEqual(heading?.textContent, "Search open")
+
+      window.scrollTo(0, 600)
+      const next = yield* reload
+      assert.strictEqual(next.app.querySelector("h1")?.textContent, "Person 1")
+      assert.strictEqual(window.scrollY, 0)
+    }))
+
+  it.effect("keeps the latest mask when a native fragment immediately follows a replacement", () =>
+    Effect.gen(function*() {
+      const routes = Route.union({
+        Search: Route.make("/search", { search: { q: Schema.String } }),
+        Person: Route.make("/café/:id", { params: { id: Schema.Number } })
+      })
+      const { router } = yield* start("/search?q=ada", { routes })
+      const search = router.location().route
+      for (const id of [1, 2]) {
+        yield* router.patchSearch(search, { q: String(id) }, { mask: routes.Person({ params: { id } }) })
+      }
+      nativeHashPush("#bio")
+      assert.strictEqual(router.location().url, "/search?q=2")
+      assert.strictEqual(router.location().mask, routes.Person.href({ params: { id: 2 } }))
+      assert.strictEqual(router.location().hash, "#bio")
+    }))
+
+  it.effect("uses the displayed URL for relative links and GET forms, keeping fragment links on the drawer", () =>
+    Effect.gen(function*() {
+      const { app, router } = yield* start("/")
+      yield* router.push(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 1 } }) })
+      const anchor = link(app, "Person 1")
+      anchor.setAttribute("href", "#bio")
+      HtmlLocator.click(anchor)
+      assert.strictEqual(window.location.pathname + window.location.hash, "/people/1#bio")
+      assert.strictEqual(router.location().route._tag, "Home")
+      anchor.setAttribute("href", "2")
+      HtmlLocator.click(anchor)
+      assert.strictEqual(router.location().url, "/people/2")
+      window.history.back()
+      yield* tick
+      assert.strictEqual(router.location().mask, "/people/1")
+      const base = document.head.appendChild(document.createElement("base"))
+      base.href = "/"
+      yield* Effect.addFinalizer(() => Effect.sync(() => base.remove()))
+      const form = HtmlLocator.getByRole(app, "form", { name: "Search" })
+      form.removeAttribute("action")
+      form.querySelector("input")!.remove()
+      // Without fields, the submission differs from a fragment link only by its bare `?`, which Retry must keep.
+      const attempts: Array<Router.Attempt> = []
+      yield* Effect.scoped(Effect.gen(function*() {
+        yield* router.block("draft", (attempt) => attempts.push(attempt))
+        assert.isTrue(submitForm(app, "Search"))
+        assert.strictEqual(router.location().mask, "/people/1")
+      }))
+      yield* router.retry(attempts[0]!)
+      assert.strictEqual(router.location().url, "/people/1")
+      assert.strictEqual(router.location().hash, "#bio")
+      assert.isUndefined(router.location().mask)
     }))
 
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
@@ -1703,12 +1788,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
             Home: () => h.h1("Home")
           })
       })
-      // What the browser does for `location.hash = ...`.
-      const nativeHashPush = (hash: string) => {
-        window.history.pushState(null, "", hash)
-        window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
-      }
-
       window.history.replaceState(null, "", "/#/")
       const app = yield* container
       const context = yield* Layer.build(BrowserRouter.layerHash({ routes: HashRoute }))
