@@ -220,21 +220,29 @@ const nameFromContent: ReadonlySet<string> = new Set([
 // the index of a tree
 // ---------------------------------------------------------------------------
 
+/**
+ * One occurrence of an element. A view node used in several places is the same object in each, so elements are
+ * told apart by entry, not by node.
+ */
 interface Entry<N> {
   readonly node: N
   readonly role: string | undefined
   readonly hidden: boolean
   readonly inert: boolean
   readonly inSection: boolean
+  /** The elements and text directly inside, looking through structural wrappers such as scene slots. */
+  readonly children: ReadonlyArray<Entry<N> | string>
 }
 
 interface Index<N> {
   readonly reader: Reader<N>
   readonly entries: ReadonlyArray<Entry<N>>
+  /** The first entry of each node. */
   readonly byNode: Map<N, Entry<N>>
-  readonly byId: Map<string, N>
+  /** The first entry with each id. */
+  readonly byId: Map<string, Entry<N>>
   /** Associated labels by control, in document order. */
-  readonly labels: Map<N, Array<N>>
+  readonly labels: Map<Entry<N>, Array<Entry<N>>>
 }
 
 /** Whether a `dialog` is open: its `open` property, or its `open` attribute when no property was set. */
@@ -362,23 +370,27 @@ const buildIndex = <N>(root: N): Index<N> => {
     labels: new Map()
   }
   // Every label in document order, with its first labelable descendant.
-  const labels = new Map<N, N | undefined>()
+  const labels = new Map<Entry<N>, Entry<N> | undefined>()
   const entries = index.entries as Array<Entry<N>>
   const modal = topModal(reader, root)
   const walk = (
     node: N,
+    siblings: Array<Entry<N> | string>,
     hidden: boolean,
     inert: boolean,
-    open: ReadonlyArray<N>,
+    open: ReadonlyArray<Entry<N>>,
     inSection: boolean,
     shownSummary?: N
   ) => {
     if (!reader.isElement(node)) {
       // A document, a fragment or a structural wrapper isn't indexed, but what it holds is.
-      if (reader.text(node) === undefined) {
-        for (const child of reader.children(node)) {
-          walk(child, hidden, inert, open, inSection, shownSummary)
-        }
+      const text = reader.text(node)
+      if (text !== undefined) {
+        siblings.push(text)
+        return
+      }
+      for (const child of reader.children(node)) {
+        walk(child, siblings, hidden, inert, open, inSection, shownSummary)
       }
       return
     }
@@ -389,6 +401,7 @@ const buildIndex = <N>(root: N): Index<N> => {
     const isHiddenHere = (hidden && node !== shownSummary) ||
       isHidden(reader, node)
     const explicit = reader.attr(node, "role")?.trim().split(/\s+/)[0]
+    const children: Array<Entry<N> | string> = []
     const entry: Entry<N> = {
       node,
       role: explicit !== undefined && explicit !== ""
@@ -396,20 +409,22 @@ const buildIndex = <N>(root: N): Index<N> => {
         : implicitRole(reader, node, inSection),
       hidden: isHiddenHere,
       inert: inertHere,
-      inSection
+      inSection,
+      children
     }
+    siblings.push(entry)
     entries.push(entry)
-    index.byNode.set(node, entry)
+    if (!index.byNode.has(node)) index.byNode.set(node, entry)
     const id = reader.attr(node, "id")
-    if (id !== undefined && !index.byId.has(id)) index.byId.set(id, node)
+    if (id !== undefined && !index.byId.has(id)) index.byId.set(id, entry)
     const isLabel = tag === "label"
-    if (isLabel) labels.set(node, undefined)
+    if (isLabel) labels.set(entry, undefined)
     else if (open.length > 0 && isLabelable(reader, node)) {
       for (const label of open) {
-        if (labels.get(label) === undefined) labels.set(label, node)
+        if (labels.get(label) === undefined) labels.set(label, entry)
       }
     }
-    const childOpen = isLabel ? [...open, node] : open
+    const childOpen = isLabel ? [...open, entry] : open
     const childSection = inSection || sectioning.has(tag)
     const host = isDom(node) &&
       (node as unknown as globalThis.Element).shadowRoot != null
@@ -418,6 +433,7 @@ const buildIndex = <N>(root: N): Index<N> => {
     for (const child of reader.children(node)) {
       walk(
         child,
+        children,
         isHiddenHere || collapsed,
         host
           ? slottedInert(
@@ -433,11 +449,11 @@ const buildIndex = <N>(root: N): Index<N> => {
       )
     }
   }
-  walk(root, false, modal !== undefined, [], false)
+  walk(root, [], false, modal !== undefined, [], false)
   for (const [label, first] of labels) {
-    const target = reader.attr(label, "for")
+    const target = reader.attr(label.node, "for")
     const control = target === undefined ? first : index.byId.get(target)
-    if (control === undefined || !isLabelable(reader, control)) continue
+    if (control === undefined || !isLabelable(reader, control.node)) continue
     const list = index.labels.get(control)
     if (list === undefined) index.labels.set(control, [label])
     else list.push(label)
@@ -481,18 +497,21 @@ const phrasing: ReadonlySet<string> = new Set([
   "var"
 ])
 
-/** The text an element contributes as content: its text, with hidden parts and controls left out. */
+/**
+ * The text an element contributes as content: its text, with hidden parts, controls and the elements in `skip`
+ * left out. The elements read are added to `read`, which can be the same set as `skip`.
+ */
 const contentText = <N>(
   index: Index<N>,
-  node: N,
-  skip: N | undefined,
-  includeHidden: boolean
+  entry: Entry<N>,
+  includeHidden: boolean,
+  skip?: ReadonlySet<Entry<N>>,
+  read?: Set<Entry<N>>
 ): string => {
   const { reader } = index
-  const text = reader.text(node)
-  if (text !== undefined) return text
-  if (!reader.isElement(node) || node === skip) return ""
-  if (!includeHidden && isHidden(reader, node)) return ""
+  const node = entry.node
+  if (skip?.has(entry) || (!includeHidden && isHidden(reader, node))) return ""
+  read?.add(entry)
   const tag = reader.tag(node)
   if (tag === "br") return " "
   if (tag === "img") return reader.attr(node, "alt") ?? ""
@@ -500,50 +519,58 @@ const contentText = <N>(
   const label = reader.attr(node, "aria-label")
   const inner = label !== undefined && label.trim() !== ""
     ? label
-    : reader.children(node).map((child) => contentText(index, child, skip, includeHidden)).join("")
+    : entry.children.map((child) =>
+      typeof child === "string" ? child : contentText(index, child, includeHidden, skip, read)
+    ).join("")
   return phrasing.has(tag) ? inner : ` ${inner} `
 }
 
 /**
  * The name a checkbox or radio button contributes where it's referenced, as it has no text of its own. Its
- * `aria-labelledby` isn't followed, so references can't cycle. Other inputs contribute nothing.
+ * `aria-labelledby` isn't followed, so references can't cycle. What's in `read` is left out of its labels.
+ * Other inputs contribute nothing.
  */
-const referencedInputText = <N>(index: Index<N>, node: N): string => {
+const referencedInputText = <N>(index: Index<N>, entry: Entry<N>, read: Set<Entry<N>>): string => {
   const { reader } = index
-  const type = (reader.attr(node, "type") ?? "").toLowerCase()
+  const type = (reader.attr(entry.node, "type") ?? "").toLowerCase()
   if (type !== "checkbox" && type !== "radio") return ""
   return [
-    reader.attr(node, "aria-label"),
-    index.labels.get(node)?.filter((label) => !index.byNode.get(label)!.hidden)
-      .map((label) => contentText(index, label, node, false)).join(" "),
-    reader.attr(node, "title")
+    reader.attr(entry.node, "aria-label"),
+    index.labels.get(entry)?.filter((label) => !label.hidden)
+      .map((label) => contentText(index, label, false, read, read)).join(" "),
+    reader.attr(entry.node, "title")
   ].find((text) => text !== undefined && text.trim() !== "") ?? ""
 }
 
 /**
  * The text of the elements `ids` refers to. Hidden parts count only when the referenced element is itself
- * hidden. An inert one is still visible, so its hidden parts are left out.
+ * hidden. An inert one is still visible, so its hidden parts are left out. As in browsers, each reference
+ * contributes its own content in full, but a referenced control's labels leave out what was already read.
  */
-const textOfIds = <N>(index: Index<N>, ids: string): string =>
-  normalize(
+const textOfIds = <N>(index: Index<N>, ids: string): string => {
+  const read = new Set<Entry<N>>()
+  return normalize(
     ids.trim().split(/\s+/).map((id) => {
-      const node = index.byId.get(id)
-      if (node === undefined) return ""
-      return index.reader.tag(node) === "input"
-        ? referencedInputText(index, node)
-        : contentText(index, node, undefined, index.byNode.get(node)!.hidden)
+      const entry = index.byId.get(id)
+      if (entry === undefined) return ""
+      return index.reader.tag(entry.node) === "input"
+        ? referencedInputText(index, entry, read)
+        : contentText(index, entry, entry.hidden, undefined, read)
     }).join(" ")
   )
+}
 
 const firstChildText = <N>(
   index: Index<N>,
-  node: N,
+  entry: Entry<N>,
   tag: string
 ): string | undefined => {
-  const child = index.reader.children(node).find((c) => index.reader.isElement(c) && index.reader.tag(c) === tag)
-  return child === undefined
-    ? undefined
-    : normalize(contentText(index, child, undefined, false))
+  for (const child of entry.children) {
+    if (typeof child !== "string" && index.reader.tag(child.node) === tag) {
+      return normalize(contentText(index, child, false))
+    }
+  }
+  return undefined
 }
 
 const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
@@ -570,10 +597,11 @@ const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
   if (tag === "input" && type === "image") {
     return normalize(reader.attr(node, "alt") ?? "")
   }
-  const labels = index.labels.get(node)
+  const labels = index.labels.get(entry)
   if (labels !== undefined) {
+    const skip = new Set([entry])
     const fromLabels = normalize(
-      labels.map((l) => contentText(index, l, node, false)).join(" ")
+      labels.map((l) => contentText(index, l, false, skip)).join(" ")
     )
     if (fromLabels !== "") return fromLabels
   }
@@ -582,19 +610,19 @@ const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
     if (alt !== undefined && alt.trim() !== "") return normalize(alt)
   }
   if (tag === "fieldset") {
-    const legend = firstChildText(index, node, "legend")
+    const legend = firstChildText(index, entry, "legend")
     if (legend !== undefined && legend !== "") return legend
   }
   if (tag === "table") {
-    const caption = firstChildText(index, node, "caption")
+    const caption = firstChildText(index, entry, "caption")
     if (caption !== undefined && caption !== "") return caption
   }
   if (tag === "figure") {
-    const caption = firstChildText(index, node, "figcaption")
+    const caption = firstChildText(index, entry, "figcaption")
     if (caption !== undefined && caption !== "") return caption
   }
   if (entry.role !== undefined && nameFromContent.has(entry.role)) {
-    const content = normalize(contentText(index, node, undefined, false))
+    const content = normalize(contentText(index, entry, false))
     if (content !== "") return content
   }
   const title = reader.attr(node, "title")
