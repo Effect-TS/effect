@@ -1233,6 +1233,41 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.closeTo(item(7).getBoundingClientRect().top, visibleTop, 1)
     }))
 
+  it.effect("keeps the first visible item when a row above shrinks and clamps a scroll up from the end", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const wheel of [true, false]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 30, size: 220 }
+          const { events, item, scrollTo, scrollTop } = yield* Steps(
+            [{ count: 40, followEnd: { threshold: 10 } }],
+            { tall }
+          )
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          const limit = () => viewport.scrollHeight - viewport.clientHeight
+          // Estimates settle as the rows near the end render.
+          for (let i = 0; i < 5; i++) {
+            scrollTo(limit())
+            yield* tick
+          }
+          if (wheel) viewport.dispatchEvent(new Event("wheel"))
+          scrollTo(limit() - 40)
+          yield* tick
+          const before = item(34).getBoundingClientRect().top
+          const offset = scrollTop()
+          assert.isFalse(events.at(-1)!.atEnd)
+
+          tall.size = 20
+          assert.isBelow(limit(), offset)
+          notify(item(30))
+          yield* tick
+          assert.closeTo(item(34).getBoundingClientRect().top, before, 1)
+          assert.closeTo(limit() - scrollTop(), 40, 1)
+          assert.isFalse(events.at(-1)!.atEnd)
+        }))
+      }
+    }))
+
   it.effect("keeps repeated sub-0.5px scrolls when a layout sync runs before each scroll event", () =>
     Effect.gen(function*() {
       const { scrollTo, scrollTop } = yield* Steps([{}])

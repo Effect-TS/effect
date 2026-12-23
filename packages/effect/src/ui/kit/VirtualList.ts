@@ -1090,8 +1090,10 @@ const TrackVirtualList = Mount.makeStream(
           } else {
             // Without input, count only the offset moved back so a regrown clamp stays within threshold.
             const back = seen - scrollTop()
-            const shifted = back !== 0
-            if (interrupted()) {
+            const user = interrupted()
+            // Shrinking content moved the offset, not a scroll, so go back to the anchor.
+            const clamped = !user && !Virtualizer.same(back, 0)
+            if (user) {
               gap = input ? Infinity : gap + Math.max(0, back)
             }
             let kept = false
@@ -1107,7 +1109,7 @@ const TrackVirtualList = Mount.makeStream(
               gap = Infinity
             } else {
               halt()
-              kept = !shifted && keepAnchor()
+              kept = (back === 0 || clamped) && keepAnchor()
             }
             if (!kept) capture()
             report(null)
