@@ -277,7 +277,7 @@ describe("Tracer", () => {
 
     it.effect("keeps a filtered span below only an active OpenTelemetry span unsampled", () =>
       Effect.gen(function*() {
-        const parent = { traceId: "1".repeat(32), spanId: "2".repeat(16), traceFlags: OtelApi.TraceFlags.NONE }
+        const parent = { traceId: "1".repeat(32), spanId: "2".repeat(16), traceFlags: OtelApi.TraceFlags.SAMPLED }
         const traceparents: Array<string | undefined> = []
         const client = HttpClient.make((request) =>
           Effect.sync(() => {
