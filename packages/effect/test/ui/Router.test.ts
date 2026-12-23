@@ -284,6 +284,8 @@ describe("Router", { concurrent: false }, () => {
       assert.deepStrictEqual(history.entries(), ["/?utm=x"])
       yield* router.navigate("/?page=x&sort=a&utm=y")
       assert.deepStrictEqual(history.entries(), ["/?utm=x", "/?sort=a&utm=y"])
+      yield* router.navigate("/?sort=why?")
+      assert.strictEqual(router.location().url, "/?sort=why?")
     }).pipe(Effect.provide(Router.memory({ routes, history })))
   })
 
@@ -923,6 +925,19 @@ describe("Router", { concurrent: false }, () => {
         assert.deepStrictEqual(history.entries(), ["/", "/", "/"])
         assert.strictEqual(router.location().seq, 0)
       }).pipe(Effect.provide(layer))
+    })
+
+    it.effect("ignores a mask for the mounted route, however its URL is written", () => {
+      const routes = Route.union({ Cafe: Route.make("/café/:id", { params: { id: Schema.Number } }) })
+      const url = "/caf%C3%A9/1?unused=a"
+      const history = Router.memoryHistory(url)
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const cafe = routes.Cafe({ params: { id: 1 } })
+        yield* router.push(cafe, { mask: cafe })
+        assert.isUndefined(router.location().mask)
+        assert.deepStrictEqual(history.entries(), [url])
+      }).pipe(Effect.provide(Router.make({ routes, history })))
     })
 
     it.effect("keeps the mask when a blocked push is retried", () => {

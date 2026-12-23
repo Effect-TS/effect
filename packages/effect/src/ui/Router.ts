@@ -2120,9 +2120,11 @@ const build = (
     let index = startEntry?.index ?? 0
     const stateFor = (url: string, mask: string | undefined, target = index) =>
       writeState(mask === undefined ? { index: target } : { index: target, mask: { owner, url, href: mask } })
-    const maskFor = (url: string, route: Location["route"] | undefined) => {
-      const mask = route && routes.print(route)
-      return mask === url ? undefined : mask
+    /** Compares printed routes, as the mounted URL can be percent-encoded or have undeclared search params. */
+    const maskFor = (mounted: Location["route"], route: Location["route"] | undefined) => {
+      if (route === undefined) return undefined
+      const mask = routes.print(route)
+      return mask === routes.print(mounted) ? undefined : mask
     }
     const initialUrl = canonical(routes, resolved.value, startUrl)
     if (
@@ -2596,7 +2598,7 @@ const build = (
       const [address, hash] = split(href)
       const fragment = source === "href" && isMaskedFragment(address, hash)
       // The bare `?` of an empty GET submission has done its job once it isn't a fragment link.
-      const url = fragment ? current.url : address.replace(/\?$/, "")
+      const url = fragment ? current.url : address.replace(/^([^?]*)\?$/, "$1")
       // An absolute URL, such as another site's, leaves the app.
       const found = scheme.test(href) ? Option.none() : routes.resolve(url)
       if (Option.isNone(found)) return load(href)
@@ -2611,7 +2613,7 @@ const build = (
       ) {
         const hashChanged = hash !== current.hash
         const next = replace ? printed : current.url
-        const mask = fragment ? current.mask : maskFor(next, maskedBy)
+        const mask = fragment ? current.mask : maskFor(route, maskedBy)
         const maskChanged = mask !== current.mask
         const rewritten = next !== current.url
         if (hashChanged || rewritten || maskChanged) {
@@ -2637,7 +2639,7 @@ const build = (
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
       const quiet = replace && samePage(route, printed)
-      go({ route, url: printed, hash, mask: maskFor(printed, maskedBy) }, replace, { quiet, scroll })
+      go({ route, url: printed, hash, mask: maskFor(route, maskedBy) }, replace, { quiet, scroll })
       return "navigated"
     }
 
@@ -2674,7 +2676,7 @@ const build = (
         routes.print(route),
         pairsWithout(current.url, declared)
       )
-      const mask = maskFor(url, maskedBy)
+      const mask = maskFor(route, maskedBy)
       if (url === current.url && mask === current.mask) return "navigated"
       go({ route, url, mask, hash: current.hash }, replace, {
         quiet: true,
