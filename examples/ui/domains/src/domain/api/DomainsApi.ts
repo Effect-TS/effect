@@ -5,7 +5,7 @@ import {
   HttpApiGroup,
   HttpApiSchema
 } from "effect/http-api"
-import { Domain, DomainSearch, SearchUnavailable } from "./Domain.ts"
+import { Domain, DomainSearch, SearchUnavailable } from "../domains/Domain.ts"
 
 export class DomainsApi extends HttpApi.make("domains").add(
   HttpApiGroup.make("domains").add(

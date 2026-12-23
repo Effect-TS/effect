@@ -1,4 +1,4 @@
-import type { Post } from "#domain/Post"
+import type { Post } from "#domain/posts/Post"
 import { Context, Effect, Layer } from "effect"
 
 const posts: ReadonlyArray<Post> = [

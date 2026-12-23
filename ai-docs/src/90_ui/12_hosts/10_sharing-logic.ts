@@ -4,7 +4,7 @@
  * Write logic once with `.logic(...)` and finish it with `Html.component` and
  * `OpenTui.component`.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { Notes } from "#notes/services/Notes"
 import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
 import { Effect, Schema } from "effect"

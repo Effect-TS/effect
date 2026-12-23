@@ -1,4 +1,4 @@
-import { bodies } from "#domain/Fold"
+import { bodies } from "#domain/snippets/Fold"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"

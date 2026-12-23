@@ -1,4 +1,4 @@
-import { Session } from "#domain/Session"
+import { Session } from "#domain/session/Session"
 import { Context, Effect, Layer, type Option, type Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
 

@@ -1,10 +1,10 @@
+import { DomainsApi } from "#domain/api/DomainsApi"
 import {
   type Domain,
   type DomainSearch,
   searchSample,
   SearchUnavailable
-} from "#domain/Domain"
-import { DomainsApi } from "#domain/DomainsApi"
+} from "#domain/domains/Domain"
 import { Context, Effect, Layer } from "effect"
 import { HttpApiClient } from "effect/http-api"
 

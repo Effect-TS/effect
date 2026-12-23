@@ -5,7 +5,7 @@
  * tab is shown, and end an editor when its tab closes.
  */
 import { NoteActivity } from "#components/NoteActivity"
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { NoteEditor } from "#notes/components/NoteEditor"
 import { Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"

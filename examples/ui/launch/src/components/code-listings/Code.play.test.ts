@@ -1,5 +1,5 @@
-import { bodies } from "#domain/Fold"
-import { Snippet } from "#domain/Snippet"
+import { bodies } from "#domain/snippets/Fold"
+import { Snippet } from "#domain/snippets/Snippet"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Html } from "effect/ui/html"

@@ -1,4 +1,4 @@
-import { type Fold, Snippet } from "#domain/Snippet"
+import { type Fold, Snippet } from "#domain/snippets/Snippet"
 import { Effect, Schema, Stream } from "effect"
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

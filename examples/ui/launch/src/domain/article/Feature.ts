@@ -1,5 +1,5 @@
 import type { Markdown } from "effect/ui/html"
-import type { IconName } from "./Icons.ts"
+import type { IconName } from "../icons/Icons.ts"
 
 /** How a list of bullets with icons is laid out. */
 export type Layout = "rows" | "grid"

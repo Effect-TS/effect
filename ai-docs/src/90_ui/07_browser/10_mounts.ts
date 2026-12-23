@@ -4,7 +4,7 @@
  * Hand an element to an editor library with `Mount.makeStream`, and test it in
  * a Scene.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

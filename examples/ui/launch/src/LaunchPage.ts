@@ -18,11 +18,15 @@ import { AllResults, PerformanceChart } from "./components/PerformanceChart.ts"
 import { Permalink } from "./components/Permalink.ts"
 import { Playtest } from "./components/playtest/Playtest.ts"
 import { Showcase } from "./components/showcase/Showcase.ts"
-import { type Feature, fromItem, type Layout } from "./domain/Feature.ts"
-import { byline, Frontmatter, Islands } from "./domain/Island.ts"
-import * as Prompt from "./domain/Prompt.ts"
-import { fromDocument, fromHeading } from "./domain/Section.ts"
-import { Snippets } from "./domain/Snippet.ts"
+import {
+  type Feature,
+  fromItem,
+  type Layout
+} from "./domain/article/Feature.ts"
+import { byline, Frontmatter, Islands } from "./domain/article/Island.ts"
+import * as Prompt from "./domain/article/Prompt.ts"
+import { fromDocument, fromHeading } from "./domain/article/Section.ts"
+import { Snippets } from "./domain/snippets/Snippet.ts"
 
 const article = Markdown.decodeDocument(source)
 

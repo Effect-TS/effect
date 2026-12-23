@@ -4,7 +4,7 @@ import { modules } from "./KitModules.ts"
 
 const kit = new URL("./", import.meta.resolve("effect/ui/kit"))
 
-const app = new URL("../", import.meta.url)
+const app = new URL("../../", import.meta.url)
 
 const article = readFileSync(new URL("article.md", app), "utf8")
 

@@ -1,5 +1,5 @@
-import * as Preview from "#domain/Preview"
-import { type Snippet, textOf } from "#domain/Snippet"
+import * as Preview from "#domain/snippets/Preview"
+import { type Snippet, textOf } from "#domain/snippets/Snippet"
 import type { View } from "effect/ui"
 import type { Html, Markdown } from "effect/ui/html"
 import { caption } from "../Classes.ts"

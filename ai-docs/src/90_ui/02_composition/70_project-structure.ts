@@ -14,7 +14,8 @@ import { AppRoute } from "../fixtures/routes.ts"
 //
 //   App.ts                    root component
 //   routes.ts                 route definitions
-//   domain/                   schemas, errors, pure functions and Query.Tags
+//   domain/                   types, with one subfolder per slice
+//     notes/Note.ts           schemas, errors, pure functions and Query.Tags
 //   notes/                    a slice: services, queries and components
 //   components/               components that do not belong to one slice
 //   kit/                      reusable headless or slotted UI
@@ -30,18 +31,22 @@ import { AppRoute } from "../fixtures/routes.ts"
 // A slice holds the services, queries and components for one part of the
 // domain: a main type and the types related to it. Name it after the main type
 // in the plural, using lower-case hyphenated words. `Note` becomes `notes/` and
-// `PaymentMethod` becomes `payment-methods/`.
+// `PaymentMethod` becomes `payment-methods/`. A type the app has only one of
+// stays singular, such as `session/`.
 //
 // The types themselves stay in `domain/`, not in the slice. Slices, pages and
 // the server all import them from there, and `domain/` imports no app code, so
 // a type shared by several slices needs no owner and cannot cause a cycle.
-// `domain/` starts flat. When it gets hard to scan, group files in subfolders
-// named after their slices, such as `domain/orders/OrderLine.ts`.
 //
-// One slice covers several types when one is part of another or is only
-// reached through it. For example, `orders/` covers `Order`, `OrderLine` and
-// `Refund`. Give a type its own slice when the app also uses it independently.
-// If the boundary is unclear, use one slice until it is hard to scan.
+// `domain/` has a subfolder for each slice, with the same name, from the first
+// type on: `domain/orders/OrderLine.ts`. Put no files directly in `domain/`. A
+// type whose slice does not exist yet still gets the folder its slice would have.
+//
+// A type shares a slice when it is part of another type or is only reached
+// through it. For example, `orders/` covers `Order`, `OrderLine` and `Refund`. A
+// type with its own page, list or service gets its own slice, even when other
+// types refer to it. An order has a `Customer`, but customers have their own
+// pages, so they get `customers/`.
 //
 // A service with no domain type gets a slice named after the service, without
 // role suffixes such as `Api`, `Store` or `Client`. A single-use service stays
@@ -54,10 +59,10 @@ import { AppRoute } from "../fixtures/routes.ts"
 //     queries/GetNote.ts
 //     components/NoteEditor.ts
 //
-// Do not put files beside these folders. Tests and private helpers sit beside
-// the file they serve. A multi-file component gets a hyphenated folder inside
-// the slice's `components/` folder. A component never creates a slice. Until
-// its type has a service or query, keep it in the top-level `components/`.
+// Do not put files beside these folders, even when a slice has only one file.
+// Tests and private helpers sit beside the file they serve. A component never
+// creates a slice. Until its type has a service or query, keep it in the
+// top-level `components/`.
 //
 // ## Queries and components
 //
@@ -68,9 +73,11 @@ import { AppRoute } from "../fixtures/routes.ts"
 //
 // Put a component in the slice of the type it draws or edits, based on what it
 // is about rather than what it imports. A component about several slices, or
-// about no domain type, belongs in top-level `components/`. Group those
-// components by UI area when the folder gets hard to scan. A multi-file
-// component keeps its own hyphenated folder wherever it lives.
+// about no domain type, belongs in top-level `components/`.
+//
+// Every `components/` folder has one file per component. A component split into
+// several files, or components that share private files, get a hyphenated folder
+// such as `components/code-listings/`. Add no other grouping.
 //
 // Pages are route components. Keep one route per file and mirror URL folders.
 // Commands live beside the component that runs them. Shared writes belong in a
@@ -85,8 +92,9 @@ import { AppRoute } from "../fixtures/routes.ts"
 // `orders/`. The `pnpm circular` check covers the examples and fixtures.
 //
 // `domain/` imports only domain code and packages. `kit/` imports no app code.
-// `server/` imports domain code and slice services. Put an RPC group or `HttpApi`
-// shared by a service and the server in `domain/`.
+// `server/` imports domain code and slice services. An RPC group or `HttpApi`
+// shared by a service and the server goes in the domain folder of the service's
+// slice, such as `domain/api/OrdersApi.ts`.
 //
 // Use one package import pattern for every source folder:
 //

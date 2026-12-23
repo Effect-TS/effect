@@ -1,4 +1,4 @@
-import type { Person } from "#domain/Person"
+import type { Person } from "#domain/people/Person"
 import { SearchPeople } from "#people/queries/SearchPeople"
 import { AppRoute } from "#routes"
 import { Schema } from "effect"

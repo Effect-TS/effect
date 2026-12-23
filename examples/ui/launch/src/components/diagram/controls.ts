@@ -1,4 +1,4 @@
-import type { Name, Scenario } from "#domain/scenarios"
+import type { Name, Scenario } from "#domain/scenarios/scenarios"
 import type { Html } from "effect/ui/html"
 import { Button, RadioGroup } from "effect/ui/kit"
 import { Icon } from "../Icon.ts"

@@ -6,7 +6,7 @@ import { document } from "virtual:effect/ui/document"
 import { ApiClient } from "./api/services/ApiClient.ts"
 import { App } from "./App.ts"
 import { bootstrapConfig, bootstrapSearch } from "./bootstrap.ts"
-import { normalizeLabel } from "./domain/Domain.ts"
+import { normalizeLabel } from "./domain/domains/Domain.ts"
 import { AppRoute } from "./routes.ts"
 import { DomainsApiLive } from "./server/DomainsApiLive.ts"
 

@@ -1,4 +1,4 @@
-import { Note, NoteLoadError, NoteNotFound, NoteResults, NoteSaveError, type NoteSearch } from "#domain/Note"
+import { Note, NoteLoadError, NoteNotFound, NoteResults, NoteSaveError, type NoteSearch } from "#domain/notes/Note"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 

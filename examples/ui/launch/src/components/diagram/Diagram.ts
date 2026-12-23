@@ -4,7 +4,7 @@ import {
   scenarios,
   type Side,
   type Step
-} from "#domain/scenarios"
+} from "#domain/scenarios/scenarios"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

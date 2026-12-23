@@ -1,5 +1,5 @@
-import { all, declaration, test, withImports } from "#domain/Excerpt"
-import { before } from "#domain/Fold"
+import { all, declaration, test, withImports } from "#domain/snippets/Excerpt"
+import { before } from "#domain/snippets/Fold"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"

@@ -1,4 +1,4 @@
-import { Section } from "#domain/Section"
+import { Section } from "#domain/article/Section"
 import { Array, Option, Schema, Stream } from "effect"
 import { Component, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"

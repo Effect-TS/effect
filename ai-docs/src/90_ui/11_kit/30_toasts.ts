@@ -4,7 +4,7 @@
  * Draw `ToastProvider` in the app shell and post toasts from components and
  * services.
  */
-import { Note, NotesTag } from "#domain/Note"
+import { Note, NotesTag } from "#domain/notes/Note"
 import { Notes } from "#notes/services/Notes"
 import { Effect, Layer, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"

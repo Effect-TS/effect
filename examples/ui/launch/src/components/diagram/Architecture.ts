@@ -1,4 +1,4 @@
-import { architectureDescription } from "#domain/scenarios"
+import { architectureDescription } from "#domain/scenarios/scenarios"
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { srOnly } from "../Classes.ts"

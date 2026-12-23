@@ -1,4 +1,4 @@
-import type { Snippet } from "#domain/Snippet"
+import type { Snippet } from "#domain/snippets/Snippet"
 import { assert, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Html } from "effect/ui/html"

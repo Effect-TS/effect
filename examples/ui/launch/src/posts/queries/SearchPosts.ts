@@ -1,4 +1,4 @@
-import { Post } from "#domain/Post"
+import { Post } from "#domain/posts/Post"
 import { Effect, Schema } from "effect"
 import { Query } from "effect/ui"
 import { PostsApi } from "../services/PostsApi.ts"

@@ -1,5 +1,5 @@
-import type { Preview } from "#domain/Preview"
-import { type Fold, Snippet, type Token } from "#domain/Snippet"
+import type { Preview } from "#domain/snippets/Preview"
+import { type Fold, Snippet, type Token } from "#domain/snippets/Snippet"
 import { Schema } from "effect"
 import { Component, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"

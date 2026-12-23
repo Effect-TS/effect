@@ -6,7 +6,7 @@ import {
   names,
   type Side,
   type Step
-} from "#domain/scenarios"
+} from "#domain/scenarios/scenarios"
 import { Array, Option } from "effect"
 import { Html } from "effect/ui/html"
 

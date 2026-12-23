@@ -1,7 +1,6 @@
 import { Option, Result, Schema } from "effect"
 import { MarkdownParser } from "effect/ui/html"
-import { byline, Frontmatter, Islands } from "./Island.ts"
-import { modules } from "./KitModules.ts"
+import { modules } from "../kit-modules/KitModules.ts"
 import {
   columns,
   format,
@@ -11,9 +10,10 @@ import {
   script,
   summary,
   value
-} from "./Results.ts"
-import { architectureDescription, scenarios } from "./scenarios.ts"
-import type { Snippet, Snippets } from "./Snippet.ts"
+} from "../results/Results.ts"
+import { architectureDescription, scenarios } from "../scenarios/scenarios.ts"
+import type { Snippet, Snippets } from "../snippets/Snippet.ts"
+import { byline, Frontmatter, Islands } from "./Island.ts"
 
 const attributes = (text: string) =>
   Object.fromEntries(

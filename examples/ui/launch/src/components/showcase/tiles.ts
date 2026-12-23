@@ -1,4 +1,4 @@
-import type { Module } from "#domain/KitModules"
+import type { Module } from "#domain/kit-modules/KitModules"
 import { DateTime, Effect, Redacted, Schema, Stream } from "effect"
 import { Component, Mount, Subscription, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
