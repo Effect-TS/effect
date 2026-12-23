@@ -618,6 +618,18 @@ const documentName = (fileName: string | undefined, position: number): string =>
   return `document ${position}`
 }
 
+// The shortened name leaves room for the suffix within Bedrock's limit of 200
+// characters.
+const uniqueDocumentName = (name: string, usedNames: Set<string>): string => {
+  let unique = name
+  for (let copy = 2; usedNames.has(unique); copy++) {
+    const suffix = ` (${copy})`
+    unique = name.slice(0, 200 - suffix.length).trimEnd() + suffix
+  }
+  usedNames.add(unique)
+  return unique
+}
+
 const toolResultContent = (result: unknown): Array<typeof ToolResultContentBlock.Encoded> => {
   if (typeof result === "string") {
     return [{ text: result }]
@@ -641,8 +653,10 @@ const prepareMessages: (options: LanguageModel.ProviderOptions) => Effect.Effect
     const system: Array<typeof SystemContentBlock.Encoded> = []
     const messages: Array<typeof Message.Encoded> = []
     // Document names must be present and distinct within a request, so
-    // unnamed documents are numbered across the whole conversation.
+    // unnamed documents are numbered across the whole conversation and
+    // repeated names get a suffix.
     let documentCount = 0
+    const documentNames = new Set<string>()
 
     for (let i = 0; i < groups.length; i++) {
       const group = groups[i]!
@@ -688,7 +702,7 @@ const prepareMessages: (options: LanguageModel.ProviderOptions) => Effect.Effect
                         content.push({
                           document: {
                             format: documentFormat,
-                            name: documentName(part.fileName, documentCount),
+                            name: uniqueDocumentName(documentName(part.fileName, documentCount), documentNames),
                             source: { bytes: yield* fileBytes(part.data) }
                           }
                         })

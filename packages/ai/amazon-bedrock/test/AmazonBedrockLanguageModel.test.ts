@@ -488,6 +488,52 @@ describe("AmazonBedrockLanguageModel", () => {
         ])
       }))
 
+    it.effect("gives documents distinct names across the conversation", () =>
+      Effect.gen(function*() {
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
+        )
+        const longName = `${"a".repeat(195)} bcde`
+        const document = (fileName?: string) =>
+          Prompt.filePart({ mediaType: "application/pdf", data: new Uint8Array([0x25, 0x50, 0x44, 0x46]), fileName })
+
+        yield* LanguageModel.generateText({
+          prompt: Prompt.make([
+            Prompt.userMessage({
+              content: [document("report.pdf"), document("report.csv"), document("report (2).pdf")]
+            }),
+            Prompt.assistantMessage({ content: [Prompt.textPart({ text: "Hi" })] }),
+            Prompt.userMessage({
+              content: [document("report.pdf"), document("document 6.pdf"), document()]
+            }),
+            Prompt.assistantMessage({ content: [Prompt.textPart({ text: "Hi" })] }),
+            Prompt.userMessage({
+              content: [document(longName), document(longName)]
+            })
+          ])
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(http.layer)
+        )
+
+        const request = http.requests[0]
+        assertDefined(request)
+        const body = yield* getRequestBody(request)
+        const names = body.messages.flatMap((message: any) =>
+          message.content.flatMap((block: any) => block.document === undefined ? [] : [block.document.name])
+        )
+        assert.deepStrictEqual(names, [
+          "report",
+          "report (2)",
+          "report (2) (2)",
+          "report (3)",
+          "document 6",
+          "document 6 (2)",
+          longName,
+          `${"a".repeat(195)} (2)`
+        ])
+      }))
+
     it.effect("rejects unsupported file media types", () =>
       Effect.gen(function*() {
         const http = makeHttpClient((request) =>
