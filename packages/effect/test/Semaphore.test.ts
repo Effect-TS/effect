@@ -56,6 +56,18 @@ describe("Semaphore", () => {
       yield* Fiber.joinAll(waiters)
     }))
 
+  it.effect("an uncontended release with infinite permits schedules no wake", () =>
+    Effect.gen(function*() {
+      let turns = 0
+      const scheduler = new Scheduler.MixedScheduler("async", () => {
+        turns++
+        return () => {}
+      })
+      const sem = yield* Semaphore.make(Infinity)
+      yield* sem.withPermit(Effect.void).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
+      assert.strictEqual(turns, 0)
+    }))
+
   it.effect("admits a queued zero-permit waiter after exhausting the release budget", () =>
     Effect.gen(function*() {
       const turns: Array<() => void> = []
