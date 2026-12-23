@@ -748,6 +748,34 @@ interface HelpOptions {
 }
 
 /**
+ * Renders a scalar default as a help suffix. Strings are quoted so that empty
+ * or whitespace values stay visible; values without an unambiguous
+ * command-line spelling are omitted.
+ */
+const defaultSuffix = (value: unknown): string | undefined => {
+  switch (typeof value) {
+    case "string":
+      return `(default: ${JSON.stringify(value)})`
+    case "number":
+    case "boolean":
+    case "bigint":
+      return `(default: ${value})`
+    default:
+      return undefined
+  }
+}
+
+const withSuffix = (
+  description: Option.Option<string>,
+  suffix: string | undefined,
+  colors: ColorFunctions
+): string => {
+  const text = Option.getOrElse(description, () => "")
+  if (suffix === undefined) return text
+  return text === "" ? colors.dim(suffix) : `${text} ${colors.dim(suffix)}`
+}
+
+/**
  * Internal implementation of help formatting that accepts configurable color functions.
  * @internal
  */
@@ -780,12 +808,11 @@ const formatHelpDocImpl = (doc: HelpDoc, colors: ColorFunctions, options: HelpOp
       const coloredType = colors.dim(arg.type)
       const nameType = `${coloredName} ${coloredType}`
 
-      const optionalSuffix = arg.required ? "" : colors.dim(" (optional)")
-      const description = Option.getOrElse(arg.description, () => "") + optionalSuffix
+      const suffix = defaultSuffix(arg.defaultValue) ?? (arg.required ? undefined : "(optional)")
 
       return {
         left: nameType,
-        right: description
+        right: withSuffix(arg.description, suffix, colors)
       }
     })
 
@@ -800,7 +827,12 @@ const formatHelpDocImpl = (doc: HelpDoc, colors: ColorFunctions, options: HelpOp
       const typePart = flag.type !== "boolean" ? ` ${colors.dim(flag.type)}` : ""
       return {
         left: names + typePart,
-        right: Option.getOrElse(flag.description, () => "")
+        // Boolean flags are off unless stated otherwise, so only `true` is worth showing.
+        right: withSuffix(
+          flag.description,
+          flag.type === "boolean" && flag.defaultValue === false ? undefined : defaultSuffix(flag.defaultValue),
+          colors
+        )
       }
     })))
     sections.push("")

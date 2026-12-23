@@ -720,7 +720,8 @@ export const annotate: {
  * An omitted flag gives `Option.none()`. A flag passed with any value gives
  * `Option.some`, including `--flag=false`, `--flag false` and `--no-flag`
  * for boolean flags. Apply the default afterwards with `Option.getOrElse`.
- * Help output is the same as with `withDefault`.
+ * Help shows no default for the flag; use `withDefault` with a static value
+ * to show `(default: …)`.
  *
  * **Gotchas**
  *
@@ -770,6 +771,13 @@ export const optional = <A, R = never>(param: Flag<A, R>): Flag<Option.Option<A>
 
 /**
  * Provides a default value for a flag when it's not specified.
+ *
+ * **Details**
+ *
+ * Help shows a static default as `(default: …)`. Apply `withDefault` before
+ * `map`, `mapEffect` or `withSchema` so that help can report the value a user
+ * would type; a default applied after them is not shown, and neither is an
+ * effectful default.
  *
  * **Example** (Providing default values)
  *

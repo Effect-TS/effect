@@ -200,6 +200,14 @@ export interface FlagDoc {
    * Whether this flag is required
    */
   readonly required: boolean
+  /**
+   * Static value used when the flag is omitted, as given to `withDefault`;
+   * for a choice, the key a user types. Present only when `withDefault` is
+   * applied before combinators that may change the value (`map`, `mapEffect`,
+   * `withSchema`) or that compose parameters (`orElse`, `variadic`), and never
+   * for effectful defaults, redacted values or file contents.
+   */
+  readonly defaultValue?: unknown
 }
 
 /**
@@ -352,4 +360,12 @@ export interface ArgDoc {
    * Whether this argument is variadic (accepts multiple values)
    */
   readonly variadic: boolean
+  /**
+   * Static value used when the argument is omitted, as given to `withDefault`;
+   * for a choice, the key a user types. Present only when `withDefault` is
+   * applied before combinators that may change the value (`map`, `mapEffect`,
+   * `withSchema`) or that compose parameters (`orElse`, `variadic`), and never
+   * for effectful defaults, redacted values or file contents.
+   */
+  readonly defaultValue?: unknown
 }
