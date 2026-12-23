@@ -5970,6 +5970,19 @@ describe("Effect", () => {
         assert.deepStrictEqual(resetValues, [[], ["scoped"], ["scoped", "external"]])
         assert.deepStrictEqual(result, ["external"])
       }))
+
+    it.effect("does not leak out of provideContext when it provides the current context", () =>
+      Effect.gen(function*() {
+        const before = yield* References.CurrentLogLevel
+        const context = yield* Effect.context<Scope.Scope>()
+        const during = yield* Effect.updateServiceScoped(References.CurrentLogLevel, () => "Fatal" as const).pipe(
+          Effect.andThen(References.CurrentLogLevel),
+          Effect.provideContext(context)
+        )
+
+        assert.strictEqual(during, "Fatal")
+        assert.strictEqual(yield* References.CurrentLogLevel, before)
+      }))
   })
 
   describe("provide", () => {
