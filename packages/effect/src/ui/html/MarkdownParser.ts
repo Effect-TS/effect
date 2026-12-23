@@ -136,9 +136,11 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
  * text inside its table cell. Recovery depends on the construct:
  *
  * - Raw HTML, invalid inline islands and reference definitions become literal text.
- * - Reference links, reference images, footnote references and links or images
- *   with disallowed URLs retain their source delimiters as text. Markdown
- *   inside their labels still parses. Disallowed autolinks become literal text.
+ * - Reference links, reference images and footnote references retain their
+ *   source delimiters as text. Markdown inside their labels still parses.
+ * - A link whose URL fails `Markdown.isAllowedUrl` is replaced by its parsed
+ *   label, an image by its alt text, and an autolink by its URL as text. The
+ *   diagnostic names the URL.
  * - An invalid block island becomes a paragraph containing its opening line, followed
  *   by its parsed blocks and, if present, a paragraph containing its closing line.
  * - Nesting beyond the shared 100-level limit produces a line diagnostic.

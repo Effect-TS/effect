@@ -911,7 +911,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       paragraph(text("[^a]: first\n[guide]: /guide")),
       { _tag: "Heading", level: 1, content: [emphasis("Title")] },
       paragraph(text("[^b]: second\n"), emphasis("See"), text(" [the guide][guide] and [^a].")),
-      paragraph(text("[click](javascript:alert(1)) <span title=\"a@example.com\">")),
+      paragraph(text("click <span title=\"a@example.com\">")),
       paragraph(
         text(":a{title=\"} **in**\"} :b[x [y] **in**] "),
         emphasis("out"),
@@ -931,6 +931,28 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
+  })
+
+  it("replaces links and images with disallowed URLs by their content and reports each one by line", () => {
+    const text = (value: string) => ({ _tag: "Text", value })
+
+    const { document, problems } = parseMarkdownLenient(
+      lines(
+        "Read [**the** guide](javascript:a),",
+        "![a *cat* a@b.com](data:b),",
+        "![](data:c)[](javascript:d)<javascript:e>."
+      )
+    )
+
+    expect(document.blocks).toStrictEqual([{
+      _tag: "Paragraph",
+      content: [
+        text("Read "),
+        { _tag: "Strong", content: [text("the")] },
+        text(" guide,\na cat a@b.com,\njavascript:e.")
+      ]
+    }])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 2, 3, 3, 3])
   })
 
   // A quadratic regression exceeds the default timeout. Each family gets its own
