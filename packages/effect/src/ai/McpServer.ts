@@ -57,6 +57,7 @@ import * as Stream from "../Stream.ts"
 import * as Tracer from "../Tracer.ts"
 import type * as Types from "../Types.ts"
 import * as AiError from "./AiError.ts"
+import * as McpApps from "./internal/mcpApps.ts"
 import * as McpCore from "./internal/mcpCore.ts"
 import * as McpProtocolInternal from "./internal/mcpProtocol.ts"
 import * as McpRuntime from "./internal/mcpRuntime.ts"
@@ -392,8 +393,8 @@ export type MiddlewareMethod =
  * `resources/list` and `resources/read` with their own URIs.
  *
  * `headers` are the HTTP request headers. They are empty on stdio, on custom
- * transports and for in-process calls. `sessionId` is the `Mcp-Session-Id`
- * header, so it is `undefined` outside sessionful HTTP.
+ * transports and for in-process calls. `sessionId` is the `sessionId` of
+ * `requestContext`, so it is `undefined` outside sessionful HTTP.
  *
  * @stability unstable
  * @category middleware
@@ -924,7 +925,7 @@ const runMiddleware = <A, E>(
       ...request,
       requestContext: invocation.requestContext,
       headers,
-      sessionId: headers[MCP_SESSION_ID_HEADER]
+      sessionId: invocation.requestContext.sessionId
     }
     const handled = Effect.catchCause(handler, (cause) => Effect.failCause(Cause.annotate(cause, handlerFailure)))
     return middleware.reduce((effect: Effect.Effect<any, any, any>, fn) => fn(effect, options), handled)
@@ -1950,10 +1951,11 @@ const runWithRuntime = Effect.fnUntraced(function*(
   ): Effect.Effect<X, E, R> =>
     Effect.withFiber((fiber) => {
       const method = runtime.methodForInternalTag(request.tag)
+      const { protocolVersion, runtime: protocolRuntime } = runtime.protocolForInternalTag(request.tag)
       const { name, ...spanOptions } = requestSpanOptions(method, request, {
-        protocolVersion: runtime.protocolForInternalTag(request.tag).protocolVersion,
+        protocolVersion,
         networkTransport,
-        sessionId: isHttp
+        sessionId: isHttp && protocolRuntime._tag === "Stateful"
           ? Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers[MCP_SESSION_ID_HEADER]
           : undefined,
         recordToolArguments: fiber.getRef(Toolkit.RecordToolArguments),
@@ -2149,7 +2151,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
     idleTimeToLive: 10000
   })
 
-  const clientMiddleware = McpServerClientMiddleware.of((effect, { client, headers, payload, rpc }) => {
+  const clientMiddleware = McpServerClientMiddleware.of((effect, { client, headers, payload, requestId, rpc }) => {
     const isInitialize = rpc._tag.endsWith("/initialize")
     const session = isInitialize ? undefined : runtime.resolveRequest(client.id, headers)
     if (!isInitialize && !session) {
@@ -2182,11 +2184,15 @@ const runWithRuntime = Effect.fnUntraced(function*(
       clientInfo: initializePayload.clientInfo
     }
     if (clientState !== undefined) clientState.profile = profile
+    // `resolveRequest` has validated the header of a request that has a session.
+    const sessionId = session === undefined ? undefined : headers[MCP_SESSION_ID_HEADER]
     const requestContext = McpRequestContext.of({
       clientId: client.id,
       protocolVersion: profile.protocolVersion,
       clientCapabilities: profile.clientCapabilities,
       clientInfo: profile.clientInfo,
+      requestId,
+      sessionId,
       requestMetadata: initializePayload._meta
     })
     return Effect.provideService(
@@ -2199,6 +2205,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
             protocolVersion: profile.protocolVersion,
             clientCapabilities: profile.clientCapabilities,
             clientInfo: profile.clientInfo,
+            requestId,
+            sessionId,
             initializePayload,
             requestMetadata: Predicate.isReadonlyObject(payload) && Predicate.isReadonlyObject(payload._meta)
               ? payload._meta as Readonly<Record<string, unknown>>
@@ -3834,6 +3842,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
     }
     const annotations = tool.annotations
     const toolMeta = Context.getOrUndefined(annotations, Tool.Meta)
+    const toolUi = annotations.mapUnsafe.get(McpApps.TOOL_UI_KEY)
     const isDeclaredFailure = Schema.is(tool.failureSchema)
     // MCP content is JSON. Failures raised in "error" mode skip the Toolkit's encoding, so they use the JSON codec here.
     const encodeFailureJson = Schema.encodeUnknownEffect(Schema.toCodecJson(tool.failureSchema)) as (
@@ -3913,7 +3922,11 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
         idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
         openWorldHint: Context.get(tool.annotations, Tool.OpenWorld)
       },
-      _meta: Predicate.isReadonlyObject(toolMeta) ? { ...toolMeta } : toolMeta
+      _meta: toolUi !== undefined
+        ? { ...toolMeta, ui: { ...(toolMeta?.ui as object | undefined), ...toolUi } }
+        : Predicate.isReadonlyObject(toolMeta)
+        ? { ...toolMeta }
+        : toolMeta
     }
     let mcpTool: McpTool
     if (isValidTool(fields)) {
@@ -4374,6 +4387,7 @@ export const registerResource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly content: Effect.Effect<
       ReadResourceResult | string | Uint8Array,
       E,
@@ -4391,6 +4405,7 @@ export const registerResource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly completion?: ValidateCompletions<Completions, keyof ResourceCompletions<Schemas>> | undefined
     readonly content: (uri: string, ...params: { readonly [K in keyof Schemas]: Schemas[K]["Type"] }) => Effect.Effect<
       ReadResourceResult | string | Uint8Array,
@@ -4408,6 +4423,7 @@ export const registerResource: {
       readonly mimeType?: string | undefined
       readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
       readonly priority?: number | undefined
+      readonly _meta?: Readonly<Record<string, unknown>> | undefined
       readonly content: Effect.Effect<ReadResourceResult | string | Uint8Array, any, any>
       readonly annotations?: Context.Context<never> | undefined
     }
@@ -4440,6 +4456,7 @@ export const registerResource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly completion?:
       | Record<
         string,
@@ -4519,6 +4536,7 @@ export const resource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly content: Effect.Effect<
       ReadResourceResult | string | Uint8Array,
       E,
@@ -4535,6 +4553,7 @@ export const resource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly completion?: ValidateCompletions<Completions, keyof ResourceCompletions<Schemas>> | undefined
     readonly content: (uri: string, ...params: { readonly [K in keyof Schemas]: Schemas[K]["Type"] }) => Effect.Effect<
       ReadResourceResult | string | Uint8Array,
