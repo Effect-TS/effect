@@ -132,11 +132,11 @@
     }
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "effect": "workspace:^",
-    "flow-remove-types": "^2.343.0",
-    "react-native": "^0.88.1",
+    "flow-remove-types": "^2.346.0",
+    "react-native": "^0.89.0",
     "sucrase": "^3.35.1",
-    "vite": "^8.4.0"
+    "vite": "^8.4.2"
   }
 }

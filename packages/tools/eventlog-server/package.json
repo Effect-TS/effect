@@ -16,7 +16,7 @@
     "effect": "workspace:^"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.28.2"
   }
 }

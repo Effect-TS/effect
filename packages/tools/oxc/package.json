@@ -56,13 +56,13 @@
     "check": "tsc -b tsconfig.json"
   },
   "dependencies": {
-    "@oxlint/plugins": "^1.95.0"
+    "@oxlint/plugins": "^1.97.0"
   },
   "peerDependencies": {
     "typescript": ">=5.0.0 <7.0.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   }

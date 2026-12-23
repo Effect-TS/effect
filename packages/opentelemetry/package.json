@@ -99,15 +99,15 @@
   },
   "devDependencies": {
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/context-async-hooks": "^3.0.0",
-    "@opentelemetry/exporter-metrics-otlp-http": "0.301.2",
-    "@opentelemetry/exporter-prometheus": "^0.301.2",
-    "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
-    "@opentelemetry/otlp-exporter-base": "^0.301.2",
-    "@opentelemetry/resources": "^3.0.0",
-    "@opentelemetry/sdk-logs": "^3.0.0",
-    "@opentelemetry/sdk-metrics": "^3.0.0",
-    "@opentelemetry/sdk-trace": "^3.0.0",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/exporter-metrics-otlp-http": "0.302.0",
+    "@opentelemetry/exporter-prometheus": "^0.302.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
+    "@opentelemetry/otlp-exporter-base": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-logs": "^3.1.2",
+    "@opentelemetry/sdk-metrics": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.1.2",
     "@opentelemetry/semantic-conventions": "^1.45.0"
   }
 }

@@ -72,14 +72,14 @@
     }
   },
   "dependencies": {
-    "@cloudflare/workers-types": "^5.20261128.1",
+    "@cloudflare/workers-types": "^5.20261210.1",
     "@effect/sql-sqlite-do": "workspace:^"
   },
   "devDependencies": {
-    "@alchemy.run/cloudflare": "2.0.0-beta.87",
-    "alchemy": "2.0.0-beta.87",
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "alchemy": "2.0.0-beta.88",
     "effect": "workspace:^",
     "esbuild": "^0.28.2",
-    "miniflare": "^4.20260730.0"
+    "miniflare": "^5.20261208.1"
   }
 }
