@@ -9093,6 +9093,17 @@ export const groupAdjacentBy: {
 /**
  * Applies a sink transducer to the stream and emits each sink result.
  *
+ * **Details**
+ *
+ * The sink runs repeatedly, and leftovers from one run are the first input of
+ * the next. When the upstream ends or fails, any remaining leftovers are
+ * processed before the stream ends or fails.
+ *
+ * **Gotchas**
+ *
+ * A sink that keeps returning all of its input as leftovers never makes
+ * progress, so the stream never ends.
+ *
  * **Example** (Transducing with a sink)
  *
  * ```ts import.meta.vitest

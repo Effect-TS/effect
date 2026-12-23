@@ -2392,37 +2392,34 @@ describe("Stream", () => {
         assertFailure(result, "Woops")
       }))
 
-    const takeWithinBudget = Sink.take<number>(4).pipe(
-      Sink.flatMap((sizes) => {
-        let total = 0
-        const [kept, rest] = Array.span(sizes, (size) => (total += size) <= 10)
-        return Sink.succeed(kept, Array.isArrayNonEmpty(rest) ? rest : undefined)
-      })
+    // Reads up to four elements, keeps the first and returns the rest.
+    const takeFirst = Sink.take<number>(4).pipe(
+      Sink.flatMap(([first, ...rest]) => Sink.succeed(first, Array.isArrayNonEmpty(rest) ? rest : undefined))
     )
 
-    it.effect("processes leftovers returned after the upstream ends", () =>
+    it.effect("processes leftovers after the upstream ends", () =>
       Effect.gen(function*() {
-        const result = yield* Stream.make(6, 7, 8).pipe(
-          Stream.transduce(takeWithinBudget),
+        const result = yield* Stream.make(1, 2, 3).pipe(
+          Stream.transduce(takeFirst),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [[6], [7], [8]])
+        assert.deepStrictEqual(result, [1, 2, 3])
       }))
 
-    it.effect("processes leftovers before an upstream failure without pulling again", () =>
+    it.effect("processes leftovers before failing without pulling the upstream again", () =>
       Effect.gen(function*() {
         let pulls = 0
-        const failing: Pull.Pull<NonEmptyArray<number>, string> = Effect.suspend(() => {
+        const failure: Pull.Pull<NonEmptyArray<number>, string> = Effect.suspend(() => {
           pulls++
           return Effect.fail("boom")
         })
-        const result = yield* Stream.make(6, 7, 8).pipe(
-          Stream.concat(Stream.fromPull(Effect.succeed(failing))),
-          Stream.transduce(takeWithinBudget),
+        const result = yield* Stream.make(1, 2, 3).pipe(
+          Stream.concat(Stream.fromPull(Effect.succeed(failure))),
+          Stream.transduce(takeFirst),
           Stream.catch((error) => Stream.make(error)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [[6], [7], [8], "boom"])
+        assert.deepStrictEqual(result, [1, 2, 3, "boom"])
         assert.strictEqual(pulls, 1)
       }))
   })
