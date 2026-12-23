@@ -4745,6 +4745,24 @@ describe("Effect", () => {
           }
         }
       }))
+
+    it.effect("skipped handlers re-fail with only the unmatched errors", () =>
+      Effect.gen(function*() {
+        const self = Effect.failCause(Cause.fromReasons<MixedError | "other">([
+          Cause.makeFailReason("other"),
+          Cause.makeInterruptReason(1),
+          Cause.makeFailReason(error)
+        ]))
+        const tagged = yield* Effect.exit(Effect.catchTag(self, "MixedError", () => recovered))
+        assert.deepStrictEqual(reasonsOf(tagged), [["Fail", "other"], ["Interrupt", 1]])
+
+        const filtered = yield* Effect.exit(Effect.catchFilter(
+          self,
+          (e) => e === "other" ? Result.fail("rejected") : Result.succeed(e),
+          () => recovered
+        ))
+        assert.deepStrictEqual(reasonsOf(filtered), [["Fail", "rejected"], ["Interrupt", 1]])
+      }))
   })
 
   describe("firstSuccessOf", () => {
@@ -5613,6 +5631,19 @@ describe("Effect", () => {
           Effect.exit
         )
         assertExitFailure(exit, Cause.fail(error))
+      }))
+
+    it.effect("keeps the other errors in the cause", () =>
+      Effect.gen(function*() {
+        const reason = new RateLimitError({ retryAfter: 60 })
+        const other = Cause.makeFailReason(new OtherError({ message: "test" }))
+        const exit = yield* Effect.failCause(
+          Cause.fromReasons<AiError | OtherError>([Cause.makeFailReason(new AiError({ reason })), other])
+        ).pipe(
+          Effect.unwrapReason("AiError"),
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.fromReasons<RateLimitError | OtherError>([Cause.makeFailReason(reason), other]))
       }))
   })
 

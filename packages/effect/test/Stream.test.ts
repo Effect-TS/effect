@@ -1656,6 +1656,16 @@ describe("Stream", () => {
             assert.deepStrictEqual(reasonsOf(exit), [["Fail", "mapped"], ["Interrupt", 1], ["Die", defect]], name)
           }
         }))
+
+      it.effect("unwrapReason keeps the other errors", () =>
+        Effect.gen(function*() {
+          class ReasonError extends Data.TaggedError("ReasonError")<{ readonly reason: MixedError }> {}
+          const exit = yield* Stream.failCause(Cause.fromReasons<ReasonError | "other">([
+            Cause.makeFailReason(new ReasonError({ reason: error })),
+            Cause.makeFailReason("other")
+          ])).pipe(Stream.unwrapReason("ReasonError"), Stream.runCollect, Effect.exit)
+          assert.deepStrictEqual(reasonsOf(exit), [["Fail", error], ["Fail", "other"]])
+        }))
     })
   })
 

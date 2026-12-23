@@ -2881,6 +2881,10 @@ export {
  * is converted to a defect, preserving reason order and interrupts. An
  * interruption alongside a typed error does not prevent recovery.
  *
+ * If the cause contains several typed errors, such as when a finalizer also
+ * fails, only the first one is checked. When it matches, the handler runs and
+ * the others are discarded.
+ *
  * **Example** (Handling a tagged error)
  *
  * ```ts import.meta.vitest
@@ -3600,14 +3604,19 @@ export const catchDefect: {
  * **Details**
  *
  * Use a `Refinement` for type narrowing or a `Predicate` for simple boolean
- * matching. Non-matching errors re-fail with the original cause. Defects and
- * interrupts are not caught.
+ * matching. When the first error does not match and there is no `orElse`, the
+ * effect re-fails with every non-matching error. Defects and interrupts are not
+ * caught.
  *
  * **Gotchas**
  *
  * If the cause contains a defect, the handler is skipped and every typed error
  * is converted to a defect, preserving reason order and interrupts. An
  * interruption alongside a typed error does not prevent recovery.
+ *
+ * If the cause contains several typed errors, such as when a finalizer also
+ * fails, only the first one is checked. When it matches, the handler runs and
+ * the others are discarded.
  *
  * **Example** (Recovering when a predicate matches)
  *
@@ -3683,14 +3692,18 @@ export const catchIf: {
  *
  * The filter runs on typed failures extracted from the `Cause`. Successful
  * filter results are passed to `f`; failed filter results are passed to
- * `orElse` when provided. Without `orElse`, the original failure cause is
- * preserved.
+ * `orElse` when provided. Without `orElse`, the effect re-fails with the
+ * filter's failure for every non-matching error, keeping any interrupts.
  *
  * **Gotchas**
  *
  * If the cause contains a defect, the handler is skipped and every typed error
  * is converted to a defect, preserving reason order and interrupts. An
  * interruption alongside a typed error does not prevent recovery.
+ *
+ * If the cause contains several typed errors, such as when a finalizer also
+ * fails, only the first one is checked. When it matches, the handler runs and
+ * the others are discarded.
  *
  * @see {@link catchIf} for predicate-based recovery from typed errors
  * @see {@link catchTag} for recovering from a single tagged error
@@ -7233,6 +7246,14 @@ export const acquireDisposable: <A extends AsyncDisposable | Disposable, E, R>(
  * fail, even if the `use` `Effect` value succeeds. If this fail-fast behavior
  * is not desired, errors produced by the `release` `Effect` value can be caught
  * and ignored.
+ *
+ * **Gotchas**
+ *
+ * If both `use` and `release` fail, the cause contains both errors, with the
+ * `use` error first. Recovering from that error, for example with
+ * {@link catchTag}, discards the `release` error. Use {@link orDie} in `release`
+ * to turn its errors into defects, which skip typed recovery and stay in the
+ * cause.
  *
  * **Example** (Acquiring resources with cleanup)
  *

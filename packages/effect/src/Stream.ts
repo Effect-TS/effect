@@ -6100,16 +6100,7 @@ export const unwrapReason: {
     self: Stream<A, E, R>,
     errorTag: K
   ): Stream<A, ExcludeTag<E, K> | ReasonOf<ExtractTag<E, K>>, R> =>
-    catchFilter(
-      self,
-      (e: any) => {
-        if (isTagged(e, errorTag) && hasProperty(e, "reason")) {
-          return Result.succeed(e.reason)
-        }
-        return Result.fail(e)
-      },
-      fail as any
-    ) as any
+    mapError(self, (e: any) => isTagged(e, errorTag) && hasProperty(e, "reason") ? e.reason : e) as any
 )
 
 /**

@@ -3140,14 +3140,7 @@ export const catchIf: {
     f: (e: E) => Effect.Effect<A2, E2, R2>,
     orElse?: ((e: E) => Effect.Effect<A3, E3, R3>) | undefined
   ): Effect.Effect<A | A2 | A3, E2 | E3, R | R2 | R3> =>
-    new OnFailureImpl(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
-      const error = findRecoverableError(cause)
-      if (Result.isFailure(error)) return failCause(error.failure)
-      if (!predicate(error.success)) {
-        return orElse ? orElse(error.success as any) : failCause(cause as any as Cause.Cause<E3>)
-      }
-      return f(error.success as any)
-    })
+    catchFilter(self, (e: E) => predicate(e) ? Result.succeed(e) : Result.fail(e), f, orElse) as any
 )
 
 /** @internal */
@@ -3178,11 +3171,32 @@ export const catchFilter: {
       if (Result.isFailure(error)) return failCause(error.failure)
       const result = filter(error.success)
       if (Result.isFailure(result)) {
-        return orElse ? orElse(result.failure as any) : failCause(cause as any as Cause.Cause<E3>)
+        return orElse ? orElse(result.failure) : failCause(causeRejected(cause, filter, result) as Cause.Cause<any>)
       }
       return f(result.success)
     })
 )
+
+// Keeps the errors rejected by the filter, along with every other reason.
+// `first` is the result for the first error, so the filter runs once per error.
+const causeRejected = <E, EB, X>(
+  self: Cause.Cause<E>,
+  filter: Filter.Filter<E, EB, X>,
+  first: Result.Result<EB, X>
+): Cause.Cause<X> => {
+  const reasons: Array<Cause.Reason<X>> = []
+  let next: Result.Result<EB, X> | undefined = first
+  for (const reason of self.reasons) {
+    if (reason._tag !== "Fail") {
+      reasons.push(reason)
+      continue
+    }
+    const result = next ?? filter(reason.error)
+    next = undefined
+    if (Result.isFailure(result)) reasons.push(new Fail(result.failure, reason.annotations))
+  }
+  return causeFromReasons(reasons)
+}
 
 /** @internal */
 export const catchTag: {
@@ -3503,16 +3517,7 @@ export const unwrapReason: {
     self: Effect.Effect<A, E, R>,
     errorTag: K
   ): Effect.Effect<A, ExcludeTag<E, K> | ReasonOf<ExtractTag<E, K>>, R> =>
-    catchFilter(
-      self,
-      (e: any) => {
-        if (isTagged(e, errorTag) && hasProperty(e, "reason")) {
-          return Result.succeed(e.reason)
-        }
-        return Result.fail(e)
-      },
-      fail as any
-    ) as any
+    mapError(self, (e: any) => isTagged(e, errorTag) && hasProperty(e, "reason") ? e.reason : e) as any
 )
 
 /** @internal */

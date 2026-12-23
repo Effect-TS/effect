@@ -120,6 +120,11 @@ defect. In v4 the rule is the same for all of them:
 An interruption alongside a typed error does not prevent recovery. The first
 typed error is handled; other typed errors and interrupts can be discarded.
 
+When the first typed error does not match a selective `Effect` operator such as
+`catchTag` and there is no `orElse`, the effect re-fails with only the
+non-matching errors. For example, `catchTag("A", handler)` turns
+`Fail(B) + Fail(A)` into `Fail(B)`.
+
 ```ts
 import { Effect } from "effect"
 
@@ -151,9 +156,10 @@ errors, so policy failures keep their original cause.
 
 Error mapping is not recovery. `Effect.mapError`, `mapErrorEager`, `mapBoth`
 and `mapBothEager`, `Exit.mapError` and `mapBoth`, `Stream.mapError` and
-`mapBoth`, and `Channel.mapError` now map every typed error in place while
-preserving defects, interrupts and reason order. Eager and suspended inputs
-follow the same rule. For example, `Fail(e) + Interrupt + Die(d)` becomes
+`mapBoth`, `Channel.mapError`, and `unwrapReason` in `Effect`, `Stream` and
+`Channel` now map every typed error in place while preserving defects,
+interrupts and reason order. Eager and suspended inputs follow the same rule.
+For example, `Fail(e) + Interrupt + Die(d)` becomes
 `Fail(f(e)) + Interrupt + Die(d)`, not an elected defect cause.
 
 Previously these operators mapped only the first typed error and discarded
