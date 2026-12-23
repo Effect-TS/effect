@@ -263,6 +263,19 @@ describe("Context", () => {
     deepStrictEqual([...merged.mapUnsafe], [[A.key, 1]])
   })
 
+  it("merge does not trust the fiber cache of the right-hand side", () => {
+    const Cached = Context.Service<number>("ContextTest/MergeStale", { fiberCached: true })
+    const left = Context.make(A, 1)
+    // Older copies can add a key they do not know is fiber-cached
+    const stale = Object.assign(Context.add(left, Cached, 2), {
+      cacheRoot: (left as unknown as { cacheRoot: unknown }).cacheRoot
+    })
+
+    const merged = Context.merge(left, stale)
+    assertFalse(Context.hasSameCache(left, merged))
+    assertTrue(Context.hasSameCache(merged, Context.merge(merged, stale)))
+  })
+
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
     "merge does not retain a replaced service",
     () =>
