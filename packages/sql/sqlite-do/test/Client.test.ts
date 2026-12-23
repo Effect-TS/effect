@@ -218,19 +218,34 @@ describe("Client", () => {
       assert.strictEqual(error.reason.cause, driverError)
     }))
 
-  it.effect("classifies native errors by the sqlite code at the end of the message", () =>
+  it.effect("classifies workerd sqlite errors from the message suffix", () =>
     Effect.gen(function*() {
-      const driverError = new Error("database is locked: SQLITE_BUSY")
-      const failingDb = {
-        exec: () => {
-          throw driverError
-        }
-      } as unknown as SqlStorage
+      let driverError!: Error
+      const client = yield* makeClient({
+        db: {
+          exec: () => {
+            throw driverError
+          }
+        } as unknown as SqlStorage
+      })
 
-      const client = yield* makeClient({ db: failingDb })
-      const error = yield* Effect.flip(client`SELECT 1`)
-      assert.strictEqual(error.reason._tag, "LockTimeoutError")
-      assert.strictEqual(error.reason.cause, driverError)
+      driverError = new Error(
+        "UNIQUE constraint failed: books.title: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)"
+      )
+      const unique = yield* Effect.flip(client`SELECT 1`)
+      assert.strictEqual(unique.reason._tag, "UniqueViolation")
+      if (unique.reason._tag === "UniqueViolation") {
+        assert.strictEqual(unique.reason.constraint, "books.title")
+      }
+      assert.strictEqual(unique.reason.cause, driverError)
+
+      driverError = new Error(
+        "NOT NULL constraint failed: books.title: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_NOTNULL)"
+      )
+      assert.strictEqual((yield* Effect.flip(client`SELECT 1`)).reason._tag, "ConstraintError")
+
+      driverError = new Error("database is locked: SQLITE_BUSY")
+      assert.strictEqual((yield* Effect.flip(client`SELECT 1`)).reason._tag, "LockTimeoutError")
     }))
 
   it.effect("db-only clients support normal queries", () =>
