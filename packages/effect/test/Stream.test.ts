@@ -3683,7 +3683,7 @@ describe("Stream", () => {
         deepStrictEqual(result, [1])
       }))
 
-    it.effect("throttleEnforce - zero duration refills the bucket instantly", () =>
+    it.effect("throttleEnforce - emits chunks with zero duration", () =>
       Effect.gen(function*() {
         const result = yield* Stream.make(1, 2, 3, 4).pipe(
           Stream.rechunk(1),
@@ -3695,7 +3695,7 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1, 2, 3, 4])
+        assert.deepStrictEqual(result, [1, 2, 3, 4])
       }))
 
     it.effect("throttleShape", () =>
