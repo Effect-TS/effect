@@ -6180,6 +6180,42 @@ describe("Stream", () => {
         )
         deepStrictEqual(result, [])
       }))
+
+    it.effect.each(["timeout", "timeoutOrElse"] as const)(
+      "%s does not leak internal defect when interrupted during source cleanup",
+      (kind) =>
+        Effect.gen(function*() {
+          const closing = yield* Deferred.make<void>()
+          const finishClosing = yield* Deferred.make<void>()
+          let fallbackCalled = false
+          const source = Stream.fromEffect(
+            Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                Deferred.succeed(closing, void 0).pipe(Effect.andThen(Deferred.await(finishClosing)))
+              )
+            )
+          )
+          const fiber = yield* source.pipe(
+            kind === "timeout"
+              ? Stream.timeout("10 millis")
+              : Stream.timeoutOrElse({
+                duration: "10 millis",
+                orElse: () => {
+                  fallbackCalled = true
+                  return Stream.succeed("fallback")
+                }
+              }),
+            Stream.runDrain,
+            Effect.forkChild
+          )
+          yield* TestClock.adjust("10 millis")
+          yield* Deferred.await(closing)
+          fiber.interruptUnsafe()
+          yield* Deferred.succeed(finishClosing, void 0)
+          assertExitFailure(yield* Fiber.await(fiber), Cause.interrupt())
+          assert.isFalse(fallbackCalled)
+        })
+    )
   })
 
   describe("when", () => {
