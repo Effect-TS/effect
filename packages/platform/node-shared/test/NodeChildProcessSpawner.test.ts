@@ -457,22 +457,20 @@ ${proxyProcessSource}`
       }).pipe(Effect.scoped, Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program] })))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
-  it.live("closes a proxied output socket when the consumer stops reading early", () =>
+  it.live("closes the stdio of a command whose exit status was lost with its scope", () =>
     Effect.gen(function*() {
-      const attach = vi.spyOn(ProxiedProcess.prototype, "attach")
-      yield* Effect.addFinalizer(() => Effect.sync(() => attach.mockRestore()))
-
-      yield* Effect.scoped(Effect.gen(function*() {
-        const handle = yield* ChildProcess.make(process.execPath, [
-          "-e",
-          "process.stdout.write(Buffer.alloc(1024 * 1024))"
-        ], { stdin: "ignore", stderr: "ignore" })
-        assert.isTrue(Option.isSome(yield* Stream.runHead(handle.stdout)))
+      const pid = yield* proxyPid
+      const command = yield* Effect.scoped(Effect.gen(function*() {
+        // Blocks on its unread output until the application closes the socket
+        const handle = yield* ChildProcess.make("yes", { stdin: "ignore", stderr: "ignore" })
+        process.kill(pid, "SIGKILL")
+        yield* Effect.flip(handle.exitCode)
+        assert.isTrue(isAlive(handle.pid))
+        return handle.pid
       }))
-
-      const stdout = attach.mock.calls[0][1]
-      assert.isTrue(stdout.destroyed)
-    }).pipe(Effect.provide(ProxyServices)))
+      yield* Effect.addFinalizer(() => killDescendant(command))
+      while (isAlive(command)) yield* Effect.sleep("10 millis")
+    }).pipe(Effect.scoped, Effect.timeout("3 seconds"), Effect.provide(ProxyServices)))
 
   it("fails a spawn whose exit is lost while its stdio sockets are pending", () => {
     const released: Array<number> = []
@@ -1016,6 +1014,38 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
         assert.isBelow(releaseMillis, 3_000)
       }).pipe(Effect.ensuring(killDescendant(descendantPid)))
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
+})
+
+describe.skipIf(process.platform === "win32")("unread output", { concurrent: false }, () => {
+  it.live.each(
+    [
+      ["layer", NodeServices],
+      ["layerProxyProcess", Layer.orDie(ProxyServices)]
+    ] as const
+  )("stays readable after exit until the scope closes (%s)", ([_, services]) =>
+    Effect.gen(function*() {
+      const openPipes = () => process.getActiveResourcesInfo().filter((name) => name === "PipeWrap").length
+      // More than Node buffers for a paused stream, so EOF is not reached
+      const size = 136 * 1024
+      const before = openPipes()
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, [
+          "-e",
+          `for (const fd of [1, 2, 3]) require("node:fs").writeSync(fd, Buffer.alloc(${size}))`
+        ], { stdin: "ignore", additionalFds: { fd3: { type: "output" } } })
+        assert.strictEqual(yield* handle.exitCode, 0)
+        const read = yield* Stream.runFold(handle.stdout, () => 0, (total, chunk) => total + chunk.length)
+        assert.strictEqual(read, size)
+        return handle
+      }))
+
+      for (const output of [handle.stderr, handle.getOutputFd(3)]) {
+        const error = yield* Stream.runDrain(output).pipe(Effect.timeout("2 seconds"), Effect.flip)
+        assert.strictEqual(error._tag, "PlatformError")
+      }
+      // Handles finish closing on a later turn of the event loop
+      while (openPipes() > before) yield* Effect.sleep("10 millis")
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(services)))
 })
 
 it.live("scope release returns when stdout is unread and backpressured", () =>
