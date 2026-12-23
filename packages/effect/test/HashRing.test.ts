@@ -46,6 +46,26 @@ describe("HashRing", () => {
     assert.strictEqual(HashRing.get(ring, "request"), updated)
   })
 
+  for (const method of ["add", "addMany"] as const) {
+    it(`${method} keeps a low-weight node reachable until removal`, () => {
+      const node = makeNode("node")
+      const ring = HashRing.make<Node>({ baseWeight: 1 })
+      if (method === "add") {
+        HashRing.add(ring, node, { weight: 0.1 })
+      } else {
+        HashRing.addMany(ring, [node], { weight: 0.1 })
+      }
+
+      assert.isTrue(HashRing.has(ring, node))
+      const beforeRemoval = HashRing.get(ring, "request")
+
+      HashRing.remove(ring, node)
+      assert.isFalse(HashRing.has(ring, node))
+      assert.isUndefined(HashRing.get(ring, "request"))
+      assert.strictEqual(beforeRemoval, node)
+    })
+  }
+
   it("getShards normalizes the shard count", () => {
     const node = {
       name: "node",
@@ -124,6 +144,23 @@ describe("HashRing", () => {
       HashRing.getShards(ring, 16),
       [4, 3, 0, 2, 2, 4, 3, 4, 1, 2, 2, 4, 1, 4, 4, 0].map((i) => nodes[i])
     )
+  })
+
+  it("getShards assigns shards to a low-weight node alongside heavier nodes", () => {
+    const low = makeNode("node-low")
+    const ring = HashRing.make<Node>({ baseWeight: 1 })
+    HashRing.add(ring, low, { weight: 0.1 })
+    HashRing.addMany(ring, [makeNode("node-a"), makeNode("node-b")], { weight: 1.25 })
+
+    assert.isTrue(HashRing.getShards(ring, 3)?.includes(low))
+  })
+
+  it("keeps rounded virtual-point counts when weight * baseWeight is at least 0.5", () => {
+    const ring = HashRing.make<Node>({ baseWeight: 2 })
+    HashRing.add(ring, makeNode("node-low"), { weight: 0.6 })
+    assert.strictEqual(ring.ring.length, 1)
+    HashRing.add(ring, makeNode("node-high"), { weight: 1.25 })
+    assert.strictEqual(ring.ring.length, 4)
   })
 })
 

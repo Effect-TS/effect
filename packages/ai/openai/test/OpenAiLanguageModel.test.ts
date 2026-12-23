@@ -182,6 +182,60 @@ describe("OpenAiLanguageModel", () => {
       }))
   })
 
+  describe("finish reasons for completed tool calls", () => {
+    const call = { id: "item_1", call_id: "call_1", status: "completed" } as const
+    it.effect.each(
+      [
+        {
+          item: { ...call, type: "apply_patch_call", operation: { type: "delete_file", path: "old.txt" } },
+          reason: "tool-calls"
+        },
+        {
+          item: {
+            ...call,
+            type: "shell_call",
+            environment: null,
+            action: { commands: ["ls"], timeout_ms: null, max_output_length: null }
+          },
+          reason: "tool-calls"
+        },
+        {
+          item: { ...call, type: "local_shell_call", action: { type: "exec", command: ["ls"], env: {} } },
+          reason: "tool-calls"
+        },
+        { item: makeWebSearchCall(), reason: "stop" }
+      ] as const
+    )("reports $reason for $item.type", ({ item, reason }) =>
+      Effect.gen(function*() {
+        const options = {
+          prompt: "Use the tool",
+          toolkit: Toolkit.make(
+            OpenAiTool.ApplyPatch({}),
+            OpenAiTool.Shell({}),
+            OpenAiTool.LocalShell({}),
+            OpenAiTool.WebSearch({})
+          ),
+          disableToolCallResolution: true
+        } as const
+        const response = makeDefaultResponse({ output: [item] })
+        const result = yield* LanguageModel.generateText(options).pipe(
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(makeTestLayer({ body: response }))
+        )
+        const parts = yield* LanguageModel.streamText(options).pipe(
+          Stream.runCollect,
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(makeStreamTestLayer([
+            { type: "response.output_item.added", sequence_number: 0, output_index: 0, item },
+            { type: "response.output_item.done", sequence_number: 1, output_index: 0, item },
+            { type: "response.completed", sequence_number: 2, response }
+          ]))
+        )
+
+        deepStrictEqual([result.finishReason, parts.find((part) => part.type === "finish")?.reason], [reason, reason])
+      }))
+  })
+
   describe("generateText", () => {
     describe("message preparation", () => {
       it.effect("forwards prompt cache, safety configuration and text breakpoints", () =>
@@ -1760,6 +1814,7 @@ describe("OpenAiLanguageModel", () => {
           const textPart = result.content.find((p) => p.type === "text")
           strictEqual(textPart?.text, "")
           strictEqual(textPart?.metadata?.openai?.refusal, "I cannot do that")
+          strictEqual(result.finishReason, "content-filter")
         }).pipe(Effect.provide(makeTestLayer({
           body: {
             output: [{
@@ -2188,6 +2243,29 @@ describe("OpenAiLanguageModel", () => {
           ])
         ))
 
+      it.effect("keeps tool-calls and resolves tool calls when the response also contains a refusal", () =>
+        Effect.gen(function*() {
+          const result = yield* LanguageModel.generateText({
+            prompt: "Use the tool",
+            toolkit: TestToolkit
+          }).pipe(Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")))
+
+          strictEqual(result.finishReason, "tool-calls")
+          deepStrictEqual(result.toolResults.map((part) => part.isFailure), [false])
+        }).pipe(
+          Effect.provide([
+            makeTestLayer({
+              body: {
+                output: [
+                  makeTextOutput("", { content: [{ type: "refusal", refusal: "I cannot do that" }] }),
+                  makeFunctionCall("TestTool", { input: "test" })
+                ]
+              }
+            }),
+            TestToolkitLayer
+          ])
+        ))
+
       it.effect("reports length and interrupts tool calls when max_output_tokens truncates the response", () =>
         Effect.gen(function*() {
           const result = yield* LanguageModel.generateText({
@@ -2271,10 +2349,12 @@ describe("OpenAiLanguageModel", () => {
               output_index: 0,
               item: { ...item, status: "in_progress", content: [] }
             },
-            { type: "response.output_item.done", sequence_number: 2, output_index: 0, item }
+            { type: "response.output_item.done", sequence_number: 2, output_index: 0, item },
+            { type: "response.completed", sequence_number: 3, response: makeDefaultResponse({ output: [item] }) }
           ]))
         )
 
+        strictEqual(parts.find((part) => part.type === "finish")?.reason, "content-filter")
         strictEqual(parts.some((part) => part.type === "text-delta"), false)
         deepStrictEqual(parts.find((part) => part.type === "text-end")?.metadata.openai, { itemId: item.id, refusal })
         const message = Prompt.fromResponseParts(parts).content[0]
@@ -2668,6 +2748,113 @@ describe("OpenAiLanguageModel", () => {
         deepStrictEqual(
           parts.filter((part) => part.type === "tool-call").map(({ name, params }) => ({ name, params })),
           [{ name: "Write", params: { path: "a" } }]
+        )
+      }))
+
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{input: \"a\"}"
+        const streamEvents = [
+          {
+            type: "response.created",
+            sequence_number: 1,
+            response: makeDefaultResponse({ status: "in_progress" })
+          },
+          {
+            type: "response.output_item.added",
+            sequence_number: 2,
+            output_index: 0,
+            item: makeFunctionCall("TestTool", {}, {
+              id: "fc_1",
+              call_id: "call_1",
+              arguments: "",
+              status: "in_progress"
+            })
+          },
+          {
+            type: "response.function_call_arguments.delta",
+            sequence_number: 3,
+            item_id: "fc_1",
+            output_index: 0,
+            delta: malformedArgs
+          },
+          {
+            type: "response.function_call_arguments.done",
+            sequence_number: 4,
+            item_id: "fc_1",
+            output_index: 0,
+            arguments: malformedArgs
+          },
+          {
+            type: "response.output_item.done",
+            sequence_number: 5,
+            output_index: 0,
+            item: makeFunctionCall("TestTool", {}, { id: "fc_1", call_id: "call_1", arguments: malformedArgs })
+          },
+          {
+            type: "response.output_item.added",
+            sequence_number: 6,
+            output_index: 1,
+            item: makeFunctionCall("TestTool", {}, {
+              id: "fc_2",
+              call_id: "call_2",
+              arguments: "",
+              status: "in_progress"
+            })
+          },
+          {
+            type: "response.output_item.done",
+            sequence_number: 7,
+            output_index: 1,
+            item: makeFunctionCall("TestTool", { input: "b" }, { id: "fc_2", call_id: "call_2" })
+          },
+          {
+            type: "response.completed",
+            sequence_number: 8,
+            response: makeDefaultResponse({
+              usage: makeUsage({ input_tokens: 10, output_tokens: 5, total_tokens: 15 })
+            })
+          }
+        ] as unknown as ReadonlyArray<typeof Generated.ResponseStreamEvent.Type>
+
+        const parts = yield* LanguageModel.streamText({
+          prompt: "Use the tools",
+          toolkit: TestToolkit,
+          disableToolCallResolution: true,
+          toolCallValidation: "deferred"
+        }).pipe(
+          Stream.runCollect,
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(makeStreamTestLayer(streamEvents)),
+          Effect.provide(TestToolkitLayer)
+        )
+
+        deepStrictEqual(
+          parts.filter((part) => part.type === "tool-call").map(({ id, name, params }) => ({ id, name, params })),
+          [
+            { id: "call_1", name: "TestTool", params: malformedArgs },
+            { id: "call_2", name: "TestTool", params: { input: "b" } }
+          ]
+        )
+
+        const finish = parts.find((part) => part.type === "finish")
+        assert.isDefined(finish)
+        if (finish?.type === "finish") {
+          strictEqual(finish.reason, "tool-calls")
+          strictEqual(finish.usage.inputTokens.total, 10)
+          strictEqual(finish.usage.outputTokens.total, 5)
+        }
+
+        // The malformed call can be sent back to the model
+        const requests = yield* LanguageModel.generateText({ prompt: Prompt.fromResponseParts(parts) }).pipe(
+          Effect.andThen(MockHttpClient.requests),
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(makeTestLayer())
+        )
+        const body = yield* getRequestBody(requests[0])
+        deepStrictEqual(
+          body.input.map((item: any) => JSON.parse(item.arguments)),
+          [{ INVALID_JSON: malformedArgs }, { input: "b" }]
         )
       }))
 

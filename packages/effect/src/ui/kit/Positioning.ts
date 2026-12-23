@@ -1736,10 +1736,6 @@ export const trackPosition = (
       placedSize = after
     }
 
-    const onScroll = (event: Event): void => {
-      if (!node.contains(event.target as Node | null)) update()
-    }
-
     const observe = (): () => void => {
       const anchor = current.disableAnchorTracking || current.anchorRect != null
         ? null
@@ -1747,9 +1743,22 @@ export const trackPosition = (
       const controller = new AbortController()
       const { signal } = controller
       const visual = view.visualViewport
+      // Firefox warns about a scroll-linked effect when a scroll listener writes the position itself.
+      // The frame callback still runs before the scrolled content paints.
+      let scrollFrame = -1
+      const schedule = (): void => {
+        if (scrollFrame !== -1) return
+        scrollFrame = view.requestAnimationFrame(() => {
+          scrollFrame = -1
+          update()
+        })
+      }
+      const onScroll = (event: Event): void => {
+        if (!node.contains(event.target as Node | null)) schedule()
+      }
       view.addEventListener("resize", update, { signal })
       visual?.addEventListener("resize", update, { signal })
-      visual?.addEventListener("scroll", update, { signal })
+      visual?.addEventListener("scroll", schedule, { signal })
       if (!current.disableAnchorTracking && current.anchorRect == null) {
         listenTrees(node, "scroll", onScroll, {
           capture: true,
@@ -1788,6 +1797,7 @@ export const trackPosition = (
       const moves = anchor === null ? () => {} : observeMove(anchor, update)
       return () => {
         controller.abort()
+        view.cancelAnimationFrame(scrollFrame)
         view.cancelAnimationFrame(frame)
         sizes?.disconnect()
         moves()

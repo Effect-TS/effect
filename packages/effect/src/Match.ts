@@ -931,6 +931,7 @@ export const whenFilter: <
  *
  * @see {@link discriminators} for defining several discriminator handlers at once
  * @see {@link discriminatorStartsWith} for matching string discriminator values by prefix
+ * @see {@link discriminatorEndsWith} for matching string discriminator values by suffix
  *
  * @stability stable
  * @category defining patterns
@@ -990,6 +991,7 @@ export const discriminator: <D extends string>(
  * ```
  *
  * @see {@link discriminator} for matching exact discriminator values
+ * @see {@link discriminatorEndsWith} for matching string discriminator values by suffix
  *
  * @stability stable
  * @category defining patterns
@@ -1017,6 +1019,71 @@ export const discriminatorStartsWith: <D extends string>(
   Ret,
   Args
 > = internal.discriminatorStartsWith
+
+/**
+ * Matches values where a specified field ends with a given suffix.
+ *
+ * **When to use**
+ *
+ * Use to match string discriminator values that share a common suffix, such as
+ * `"DryadDatasetId"` and `"ZenodoDatasetId"`, with a single handler.
+ *
+ * **Details**
+ *
+ * Instead of checking for exact matches, this helper matches values that share
+ * a common suffix. The handler receives the union members whose field ends with
+ * the suffix, and those members count as handled for `Match.exhaustive`.
+ * Values whose field is missing or not a string fall through to later cases.
+ *
+ * **Example** (Matching discriminator suffixes)
+ *
+ * ```ts import.meta.vitest
+ * import { Match } from "effect"
+ *
+ * type Id =
+ *   | { kind: "DryadDatasetId"; doi: string }
+ *   | { kind: "ZenodoDatasetId"; doi: string }
+ *   | { kind: "ArxivPreprintId"; arxivId: string }
+ *
+ * const describe = Match.type<Id>().pipe(
+ *   Match.discriminatorEndsWith("kind")("DatasetId", (id) => `dataset ${id.doi}`),
+ *   Match.discriminatorEndsWith("kind")("PreprintId", (id) => `preprint ${id.arxivId}`),
+ *   Match.exhaustive
+ * )
+ *
+ * describe({ kind: "ZenodoDatasetId", doi: "10.5281/zenodo.1" }) // => "dataset 10.5281/zenodo.1"
+ * describe({ kind: "ArxivPreprintId", arxivId: "2401.00001" }) // => "preprint 2401.00001"
+ * ```
+ *
+ * @see {@link discriminator} for matching exact discriminator values
+ * @see {@link discriminatorStartsWith} for matching string discriminator values by prefix
+ *
+ * @stability stable
+ * @category defining patterns
+ * @since 4.3.0
+ */
+export const discriminatorEndsWith: <D extends string>(
+  field: D
+) => <
+  R,
+  P extends string,
+  Ret,
+  Fn extends (_: Extract<R, Record<D, `${string}${P}`>>, ...args: Args) => Ret,
+  Args extends Array<any> = []
+>(
+  pattern: P,
+  f: Fn
+) => <I, F, A, Pr>(
+  self: Matcher<I, F, R, A, Pr, Ret, Args>
+) => Matcher<
+  I,
+  Types.AddWithout<F, Extract<R, Record<D, `${string}${P}`>>>,
+  Types.ApplyFilters<I, Types.AddWithout<F, Extract<R, Record<D, `${string}${P}`>>>>,
+  A | ReturnType<Fn>,
+  Pr,
+  Ret,
+  Args
+> = internal.discriminatorEndsWith
 
 /**
  * Matches values based on a field that serves as a discriminator, mapping each
@@ -1239,6 +1306,8 @@ export const tag: <
  * match({ _tag: "A.A" }) // => 1
  * ```
  *
+ * @see {@link tagEndsWith} for matching `_tag` values by suffix
+ *
  * @stability stable
  * @category defining patterns
  * @since 4.0.0
@@ -1263,6 +1332,69 @@ export const tagStartsWith: <
   Ret,
   Args
 > = internal.tagStartsWith
+
+/**
+ * Matches values where the `_tag` field ends with a given suffix.
+ *
+ * **When to use**
+ *
+ * Use to handle every `_tag` that shares a common suffix, such as
+ * `"DryadDatasetId"` and `"ZenodoDatasetId"`, with a single handler.
+ *
+ * **Details**
+ *
+ * The handler receives the union members whose `_tag` ends with the suffix,
+ * and those members count as handled for `Match.exhaustive`. Values whose
+ * `_tag` is missing or not a string fall through to later cases. Use
+ * {@link discriminatorEndsWith} for a different discriminator field.
+ *
+ * **Example** (Matching tag suffixes)
+ *
+ * ```ts import.meta.vitest
+ * import { Match } from "effect"
+ *
+ * type Id =
+ *   | { _tag: "DryadDatasetId"; doi: string }
+ *   | { _tag: "ZenodoDatasetId"; doi: string }
+ *   | { _tag: "ArxivPreprintId"; arxivId: string }
+ *
+ * const describe = Match.type<Id>().pipe(
+ *   Match.tagEndsWith("DatasetId", (id) => `dataset ${id.doi}`),
+ *   Match.tagEndsWith("PreprintId", (id) => `preprint ${id.arxivId}`),
+ *   Match.exhaustive
+ * )
+ *
+ * describe({ _tag: "DryadDatasetId", doi: "10.5061/dryad.1" }) // => "dataset 10.5061/dryad.1"
+ * describe({ _tag: "ArxivPreprintId", arxivId: "2401.00001" }) // => "preprint 2401.00001"
+ * ```
+ *
+ * @see {@link tag} for matching exact `_tag` values
+ * @see {@link tagStartsWith} for matching `_tag` values by prefix
+ *
+ * @stability stable
+ * @category defining patterns
+ * @since 4.3.0
+ */
+export const tagEndsWith: <
+  R,
+  P extends string,
+  Ret,
+  Fn extends (_: Extract<R, Record<"_tag", `${string}${P}`>>, ...args: Args) => Ret,
+  Args extends Array<any> = []
+>(
+  pattern: P,
+  f: Fn
+) => <I, F, A, Pr>(
+  self: Matcher<I, F, R, A, Pr, Ret, Args>
+) => Matcher<
+  I,
+  Types.AddWithout<F, Extract<R, Record<"_tag", `${string}${P}`>>>,
+  Types.ApplyFilters<I, Types.AddWithout<F, Extract<R, Record<"_tag", `${string}${P}`>>>>,
+  ReturnType<Fn> | A,
+  Pr,
+  Ret,
+  Args
+> = internal.tagEndsWith
 
 /**
  * Matches values based on their `_tag` field, mapping each tag to a
@@ -2363,6 +2495,12 @@ export const option: <I, F, R, A, Pr, Ret, Args extends Array<any>>(
  * If any case is still unmatched, the matcher does not type-check as
  * exhaustive.
  *
+ * **Gotchas**
+ *
+ * Object patterns only match when the key is present, so
+ * `{ key: Match.undefined }` does not cover an absent optional key. Handle it
+ * with {@link not} or {@link orElse}.
+ *
  * **Example** (Ensuring all cases are covered)
  *
  * ```ts import.meta.vitest
@@ -2733,6 +2871,22 @@ export declare namespace Types {
     readonly _X: X
   }
 
+  // `Exclude`, except that members whose optional keys may be absent are kept
+  // unless `X` also covers the absent case. TypeScript ignores optionality when
+  // it relates an object to a union by its discriminants, so
+  // `{ a?: 1 | 2 }` extends `{ a: 1 } | { a: 2 }`.
+  type ExcludeMatched<I, X> = I extends X ? I extends Required<I> ? never
+    : [OmitOptional<I>] extends [X] ? never
+    : [ExtendsMember<I, X>] extends [never] ? I
+    : never
+    : I
+
+  type OmitOptional<A> = { [K in keyof A as {} extends Pick<A, K> ? never : K]: A[K] }
+
+  // Relates `A` to each member of `X` separately, which keeps nominal types, such
+  // as classes with private fields, that `OmitOptional` can not represent.
+  type ExtendsMember<A, X> = X extends unknown ? [A] extends [X] ? true : never : never
+
   /**
    * Adds a type to the exclusion filter, expanding what should be filtered out.
    *
@@ -2761,7 +2915,7 @@ export declare namespace Types {
    * @since 4.0.0
    */
   export type AddWithout<A, X> = [A] extends [Without<infer WX>] ? Without<X | WX>
-    : [A] extends [Only<infer OX>] ? Only<Exclude<OX, X>>
+    : [A] extends [Only<infer OX>] ? Only<ExcludeMatched<OX, X>>
     : never
 
   /**
@@ -2790,7 +2944,7 @@ export declare namespace Types {
    * @category utility types
    * @since 4.0.0
    */
-  export type AddOnly<A, X> = [A] extends [Without<infer WX>] ? [X] extends [WX] ? never
+  export type AddOnly<A, X> = [A] extends [Without<infer WX>] ? [ExcludeMatched<X, WX>] extends [never] ? never
     : Only<X>
     : [A] extends [Only<infer OX>] ? [X] extends [OX] ? Only<X>
       : never
@@ -2828,7 +2982,7 @@ export declare namespace Types {
    * @since 4.0.0
    */
   export type ApplyFilters<I, A> = A extends Only<infer X> ? X
-    : A extends Without<infer X> ? Exclude<I, X>
+    : A extends Without<infer X> ? ExcludeMatched<I, X>
     : never
 
   /**

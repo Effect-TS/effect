@@ -9,8 +9,12 @@ await run("modal", async ({ browser, expect, failures, url }) => {
     state: "attached"
   })
 
-  // Another popover shown above the modal is inert, unlike the inspector.
-  await page.evaluate(() => document.getElementById("other").showPopover())
+  // The modal blocks presses in an unrelated popover above it, leaving the inspector usable.
+  await page.evaluate(() => {
+    const other = document.getElementById("other")
+    other.addEventListener("pointerdown", () => other.dataset.pressed = "")
+    other.showPopover()
+  })
   const action = page.getByRole("button", {
     name: "Background action",
     includeHidden: true
@@ -20,13 +24,14 @@ await run("modal", async ({ browser, expect, failures, url }) => {
     actionBox.x + actionBox.width / 2,
     actionBox.y + actionBox.height / 2
   )
-  const clicked = await action.evaluate((button) =>
-    button.hasAttribute("data-clicked")
-  )
+  const events = await action.evaluate((button) => ({
+    pressed: document.getElementById("other").hasAttribute("data-pressed"),
+    clicked: button.hasAttribute("data-clicked")
+  }))
   expect(
-    !clicked,
-    "an unrelated popover above the modal takes no click",
-    clicked
+    !events.pressed && !events.clicked,
+    "an unrelated popover above the modal takes no press or click",
+    events
   )
 
   await page.getByRole("button", { name: "Menu" }).click()

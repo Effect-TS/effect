@@ -10,7 +10,7 @@ export class HostQueue extends DurableObject<unknown> {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env)
     this.#runtime = ctx.blockConcurrencyWhile(() =>
-      Programs.makeDurableQueueRuntime(ctx.id.name).pipe(
+      Programs.makeDurableQueueRuntime({ name: ctx.id.name }).pipe(
         Effect.provideService(Programs.Sql, ctx.storage),
         Effect.provideService(Programs.Alarms, ctx.storage),
         Effect.runPromise

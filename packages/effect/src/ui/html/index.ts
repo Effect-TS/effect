@@ -6,8 +6,8 @@
  * `HtmlCommand` holds the Commands that take a ref, `HtmlSubscription` the
  * Subscriptions to the page (document, window, animation frames), and
  * `HtmlMount` the mounts that follow one element, such as whether it's on
- * screen. Anything that is none of these, or that groups several kinds
- * around one browser feature, is its own module, such as `HtmlFiles`,
+ * screen or its size. Anything that is none of these, or that groups several
+ * kinds around one browser feature, is its own module, such as `HtmlFiles`,
  * `HtmlImages`, `HtmlKeyboard` or `Canvas`.
  *
  * @stability experimental

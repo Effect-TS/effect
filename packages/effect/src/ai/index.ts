@@ -73,6 +73,12 @@ export * as LanguageModel from "./LanguageModel.ts"
 
 /**
  * @stability experimental
+ * @since 4.2.2
+ */
+export * as McpApps from "./McpApps.ts"
+
+/**
+ * @stability experimental
  * @since 4.0.6
  */
 export * as McpClient from "./McpClient.ts"

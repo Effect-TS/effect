@@ -1933,6 +1933,101 @@ describe("OpenAiLanguageModel", () => {
         )
       }))
 
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{collections: [\"docs\"]}"
+        const requests: Array<HttpClientRequest.HttpClientRequest> = []
+        const client = makeHttpClient((request) => {
+          requests.push(request)
+          return Effect.succeed(sseResponse(request, [
+            {
+              id: "chatcmpl_malformed",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: 0,
+                    id: "call_1",
+                    type: "function",
+                    function: { name: "TestTool", arguments: malformedArgs }
+                  }]
+                },
+                finish_reason: null
+              }]
+            },
+            {
+              id: "chatcmpl_malformed",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: 1,
+                    id: "call_2",
+                    type: "function",
+                    function: { name: "TestTool", arguments: JSON.stringify({ input: "ok" }) }
+                  }]
+                },
+                finish_reason: "tool_calls"
+              }]
+            },
+            {
+              id: "chatcmpl_malformed",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [],
+              usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+            },
+            "[DONE]"
+          ]))
+        })
+
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit: TestToolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+            Effect.provide(TestToolkitLayer),
+            Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+            Effect.provideService(HttpClient.HttpClient, client)
+          )
+        const parts = yield* run("use the tools")
+
+        assert.deepStrictEqual(
+          parts.filter((part) => part.type === "tool-call").map(({ id, name, params }) => ({ id, name, params })),
+          [
+            { id: "call_1", name: "TestTool", params: malformedArgs },
+            { id: "call_2", name: "TestTool", params: { input: "ok" } }
+          ]
+        )
+
+        const finish = parts.find((part) => part.type === "finish")
+        assert.isDefined(finish)
+        if (finish?.type === "finish") {
+          assert.strictEqual(finish.reason, "tool-calls")
+          assert.strictEqual(finish.usage.inputTokens.total, 10)
+          assert.strictEqual(finish.usage.outputTokens.total, 5)
+        }
+
+        // The malformed call can be sent back to the model
+        yield* run(Prompt.fromResponseParts(parts))
+        const body = yield* getRequestBody(requests[1])
+        assert.deepStrictEqual(
+          body.messages[0].tool_calls.map((toolCall: any) => JSON.parse(toolCall.function.arguments)),
+          [{ INVALID_JSON: malformedArgs }, { input: "ok" }]
+        )
+      }))
+
     it.effect("emits text when streamed tool_calls is null", () =>
       Effect.gen(function*() {
         const layer = OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(

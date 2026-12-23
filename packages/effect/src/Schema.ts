@@ -1236,15 +1236,15 @@ export interface Optic<out T, out Iso> extends Schema<T> {
  * @category errors
  * @since 4.0.0
  */
-export class SchemaError extends Data.TaggedError("SchemaError")<{
+export class SchemaError extends Data.TaggedError("SchemaError") {
   readonly issue: SchemaIssue.Issue
-}> {
   readonly [SchemaErrorTypeId]: typeof SchemaErrorTypeId = SchemaErrorTypeId
   constructor(issue: SchemaIssue.Issue) {
     const stackTraceLimit = getStackTraceLimit()
     setStackTraceLimit(0)
     try {
-      super({ issue })
+      super()
+      this.issue = issue
     } finally {
       setStackTraceLimit(stackTraceLimit)
     }
@@ -1290,22 +1290,8 @@ export function isSchemaError(u: unknown): u is SchemaError {
   return isSchemaErrorInternal(u)
 }
 
-function fromIssueEffect<A, R>(
-  self: Effect.Effect<A, SchemaIssue.Issue, R>
-): Effect.Effect<A, SchemaError, R> {
-  if (effectIsExit(self)) {
-    return fromIssueExit(self as Exit_.Exit<A, SchemaIssue.Issue>)
-  }
-  return Effect.catchCause(
-    self,
-    (cause) => Effect.failCauseSync(() => Cause_.map(cause, (issue) => new SchemaError(issue)))
-  )
-}
-
-function fromIssueExit<A>(exit: Exit_.Exit<A, SchemaIssue.Issue>): Exit_.Exit<A, SchemaError> {
-  return Exit_.isSuccess(exit)
-    ? exit as unknown as Exit_.Exit<A, SchemaError>
-    : Exit_.failCause(Cause_.map(exit.cause, (issue) => new SchemaError(issue)))
+function makeSchemaError(issue: SchemaIssue.Issue) {
+  return new SchemaError(issue)
 }
 
 function getSchemaErrorOrThrow(
@@ -1337,9 +1323,8 @@ function runSchemaErrorPromise<A>(
 }
 
 function runSchemaErrorSync<A>(
-  self: Effect.Effect<A, SchemaError>
+  exit: Exit_.Exit<A, SchemaError>
 ): A {
-  const exit = Effect.runSyncExit(self)
   if (Exit_.isSuccess(exit)) {
     return exit.value
   }
@@ -1558,7 +1543,7 @@ export function decodeUnknownEffect<S extends Constraint>(schema: S, options?: S
     input: unknown,
     options?: SchemaAST.ParseOptions
   ): Effect.Effect<S["Type"], SchemaError, S["DecodingServices"]> => {
-    return fromIssueEffect(parser(input, options))
+    return Effect.mapErrorEager(parser(input, options), makeSchemaError)
   }
 }
 /**
@@ -1624,7 +1609,7 @@ export const decodeEffect: <S extends Constraint>(
 export function decodeUnknownExit<S extends ConstraintDecoder<unknown>>(schema: S, options?: SchemaAST.ParseOptions) {
   const parser = SchemaParser.decodeUnknownExit(schema, options)
   return (input: unknown, options?: SchemaAST.ParseOptions): Exit_.Exit<S["Type"], SchemaError> => {
-    return fromIssueExit(parser(input, options))
+    return Exit_.mapError(parser(input, options), makeSchemaError)
   }
 }
 /**
@@ -1756,7 +1741,7 @@ export const decodeOption: <S extends ConstraintDecoder<unknown>>(
 export function decodeUnknownResult<S extends ConstraintDecoder<unknown>>(schema: S, options?: SchemaAST.ParseOptions) {
   const parser = SchemaParser.decodeUnknownResult(schema, options)
   return (input: unknown, options?: SchemaAST.ParseOptions): Result_.Result<S["Type"], SchemaError> => {
-    return Result_.mapError(parser(input, options), (issue) => new SchemaError(issue))
+    return Result_.mapError(parser(input, options), makeSchemaError)
   }
 }
 /**
@@ -1901,7 +1886,7 @@ export const decodePromise: <S extends ConstraintDecoder<unknown>>(
  * @since 4.0.0
  */
 export function decodeUnknownSync<S extends ConstraintDecoder<unknown>>(schema: S, options?: SchemaAST.ParseOptions) {
-  const parser = decodeUnknownEffect(schema, options)
+  const parser = decodeUnknownExit(schema, options)
   return (input: unknown, options?: SchemaAST.ParseOptions): S["Type"] => {
     return runSchemaErrorSync(parser(input, options))
   }
@@ -1975,7 +1960,7 @@ export function encodeUnknownEffect<S extends Constraint>(schema: S, options?: S
     input: unknown,
     options?: SchemaAST.ParseOptions
   ): Effect.Effect<S["Encoded"], SchemaError, S["EncodingServices"]> => {
-    return fromIssueEffect(parser(input, options))
+    return Effect.mapErrorEager(parser(input, options), makeSchemaError)
   }
 }
 /**
@@ -2040,7 +2025,7 @@ export const encodeEffect: <S extends Constraint>(
 export function encodeUnknownExit<S extends ConstraintEncoder<unknown>>(schema: S, options?: SchemaAST.ParseOptions) {
   const parser = SchemaParser.encodeUnknownExit(schema, options)
   return (input: unknown, options?: SchemaAST.ParseOptions): Exit_.Exit<S["Encoded"], SchemaError> => {
-    return fromIssueExit(parser(input, options))
+    return Exit_.mapError(parser(input, options), makeSchemaError)
   }
 }
 /**
@@ -2172,7 +2157,7 @@ export const encodeOption: <S extends ConstraintEncoder<unknown>>(
 export function encodeUnknownResult<S extends ConstraintEncoder<unknown>>(schema: S, options?: SchemaAST.ParseOptions) {
   const parser = SchemaParser.encodeUnknownResult(schema, options)
   return (input: unknown, options?: SchemaAST.ParseOptions): Result_.Result<S["Encoded"], SchemaError> => {
-    return Result_.mapError(parser(input, options), (issue) => new SchemaError(issue))
+    return Result_.mapError(parser(input, options), makeSchemaError)
   }
 }
 /**
@@ -2305,9 +2290,9 @@ export const encodePromise: <S extends ConstraintEncoder<unknown>>(
  * @since 4.0.0
  */
 export function encodeUnknownSync<S extends ConstraintEncoder<unknown>>(schema: S, options?: SchemaAST.ParseOptions) {
-  const parser = encodeUnknownEffect(schema, options)
+  const parser = encodeUnknownExit(schema, options)
   return (input: unknown, options?: SchemaAST.ParseOptions): S["Encoded"] => {
-    return runSchemaErrorSync(parser(input, options) as Effect.Effect<S["Encoded"], SchemaError>)
+    return runSchemaErrorSync(parser(input, options))
   }
 }
 /**
@@ -3214,6 +3199,13 @@ export interface Number extends Bottom<number, number, never, never, SchemaAST.N
  *
  * - Finite numbers are serialized as numbers.
  * - Non-finite values are serialized as strings (`"NaN"`, `"Infinity"`, `"-Infinity"`).
+ *
+ * **Gotchas**
+ *
+ * JSON Schema generation describes the serialized form, so checks such as
+ * `isBetween` or `isMultipleOf` on this schema are enforced when decoding but
+ * do not appear in the generated JSON Schema. Add them to {@link Finite} instead
+ * to include them.
  *
  * @see {@link Finite} for a schema that excludes non-finite values.
  * @stability stable
@@ -9091,8 +9083,8 @@ export function isBetweenProperties(minimum: number, maximum: number, annotation
  * @since 4.0.0
  */
 export function isPropertyNames(keySchema: Constraint, annotations?: Annotations.Filter) {
-  const propertyNames = toEncoded(keySchema)
-  const parser = SchemaParser._issue(propertyNames.ast)
+  const propertyNames = SchemaAST.toEncoded(keySchema.ast)
+  const parser = SchemaParser._issue(propertyNames)
   return new SchemaAST.Filter<object>(
     (input, ast, options) => {
       const keys = InternalRecord.ownEnumerableKeys(input)
@@ -9111,7 +9103,7 @@ export function isPropertyNames(keySchema: Constraint, annotations?: Annotations
       representation: {
         id: "effect/schema/isPropertyNames",
         payload: null,
-        schemas: [propertyNames.ast]
+        schemas: [propertyNames]
       },
       toJsonSchema: ({ schemas, type }) =>
         type === "object" ? { propertyNames: schemas[0] } : [{ propertyNames: schemas[0] }, true],
@@ -9559,8 +9551,8 @@ export interface RegExp extends instanceOf<globalThis.RegExp> {
  * @category schemas
  * @since 4.0.0
  */
-export const RegExp: RegExp = instanceOf(
-  globalThis.RegExp,
+export const RegExp: RegExp = declare(
+  (u): u is globalThis.RegExp => u instanceof globalThis.RegExp,
   {
     representation: {
       id: "effect/schema/RegExp",
@@ -9618,8 +9610,8 @@ const URLString = String.annotate({ expected: "a string that will be decoded as 
  * @category schemas
  * @since 4.0.0
  */
-export const URL: URL = instanceOf(
-  globalThis.URL,
+export const URL: URL = declare(
+  (u): u is globalThis.URL => u instanceof globalThis.URL,
   {
     representation: {
       id: "effect/schema/URL",
@@ -9872,7 +9864,7 @@ export interface File extends instanceOf<globalThis.File> {
  * @category schemas
  * @since 4.0.0
  */
-export const File: File = instanceOf(globalThis.File, {
+export const File: File = declare((u): u is globalThis.File => u instanceof globalThis.File, {
   representation: {
     id: "effect/schema/File",
     payload: null
@@ -10105,21 +10097,24 @@ export interface URLSearchParams extends instanceOf<globalThis.URLSearchParams> 
  * @category schemas
  * @since 4.0.0
  */
-export const URLSearchParams: URLSearchParams = instanceOf(globalThis.URLSearchParams, {
-  representation: {
-    id: "effect/schema/URLSearchParams",
-    payload: null
-  },
-  expected: "URLSearchParams",
-  toCodecJson: () =>
-    link<globalThis.URLSearchParams>()(
-      String.annotate({ expected: "a query string that will be decoded as URLSearchParams" }),
-      SchemaTransformation.transform({
-        decode: (e) => new globalThis.URLSearchParams(e),
-        encode: (params) => params.toString()
-      })
-    )
-})
+export const URLSearchParams: URLSearchParams = declare(
+  (u): u is globalThis.URLSearchParams => u instanceof globalThis.URLSearchParams,
+  {
+    representation: {
+      id: "effect/schema/URLSearchParams",
+      payload: null
+    },
+    expected: "URLSearchParams",
+    toCodecJson: () =>
+      link<globalThis.URLSearchParams>()(
+        String.annotate({ expected: "a query string that will be decoded as URLSearchParams" }),
+        SchemaTransformation.transform({
+          decode: (e) => new globalThis.URLSearchParams(e),
+          encode: (params) => params.toString()
+        })
+      )
+  }
+)
 /**
  * Type-level representation returned by {@link fromURLSearchParams}.
  *
@@ -10614,7 +10609,7 @@ const Base64String = String.annotate({
  * @category schemas
  * @since 4.0.0
  */
-export const Uint8Array: Uint8Array = instanceOf(globalThis.Uint8Array<ArrayBufferLike>, {
+export const Uint8Array: Uint8Array = declare((u): u is globalThis.Uint8Array => u instanceof globalThis.Uint8Array, {
   representation: {
     id: "effect/schema/Uint8Array",
     payload: null
@@ -14501,6 +14496,8 @@ const CryptoJsonWebKey = Struct({
   dp: CryptoJsonWebKeyMember,
   dq: CryptoJsonWebKeyMember,
   qi: CryptoJsonWebKeyMember,
+  pub: CryptoJsonWebKeyMember,
+  priv: CryptoJsonWebKeyMember,
   oth: optionalKey(ArraySchema(Struct({
     r: CryptoJsonWebKeyMember,
     d: CryptoJsonWebKeyMember,
@@ -17367,7 +17364,7 @@ function makeClass<
   identifier: string,
   struct: S,
   annotations: Annotations.Declaration<Self, readonly [S]> | undefined,
-  proto: ((identifier: string) => object) | undefined
+  proto: (identifier: string) => PropertyDescriptorMap
 ): any {
   const ClassTypeId = `~effect/Schema/Class/${identifier}` // HMR support
   type To = declareConstructor<Self, S["Encoded"], readonly [S]>
@@ -17469,9 +17466,8 @@ function makeClass<
     }
   }
 
-  if (proto !== undefined) {
-    Object.assign(out.prototype, proto(identifier))
-  }
+  // Descriptors keep these members out of `for...in`, like native class methods.
+  Object.defineProperties(out.prototype, proto(identifier))
 
   return out
 }
@@ -17632,8 +17628,12 @@ export const Class: {
     struct,
     annotations,
     (identifier) => ({
-      toString() {
-        return `${identifier}(${format({ ...this })})`
+      toString: {
+        value(this: object) {
+          return `${identifier}(${format({ ...this })})`
+        },
+        writable: true,
+        configurable: true
       }
     })
   )
@@ -17755,7 +17755,7 @@ export const Error: {
     struct,
     annotations,
     (identifier) => ({
-      name: identifier
+      name: { value: identifier, writable: true, configurable: true }
     })
   )
   return self

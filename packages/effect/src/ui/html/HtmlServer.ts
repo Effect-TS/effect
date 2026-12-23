@@ -15,7 +15,8 @@
  *
  * Set the budget to what your page's data needs, or 0 for no waiting. A
  * budget miss renders the loading Model, with its title, and the client
- * fetches what missed it.
+ * fetches what missed it. `renderToStream` sends those results in the same
+ * response instead, as they settle.
  *
  * **Example** (Rendering a page)
  *
@@ -60,15 +61,21 @@
  * @stability experimental
  * @since 4.2.0
  */
+import type * as Cause from "../../Cause.ts"
 import * as Context from "../../Context.ts"
-import type * as Duration from "../../Duration.ts"
+import * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
+import * as Queue from "../../Queue.ts"
+import type * as Scope from "../../Scope.ts"
+import * as Stream from "../../Stream.ts"
 import type * as Component from "../Component.ts"
+import { rootPath } from "../internal/paths.ts"
 import * as runtime from "../internal/runtime.ts"
 import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import type * as BrowserHost from "./BrowserHost.ts"
 import * as Html from "./Html.ts"
+import * as markers from "./internal/markers.ts"
 import { noopHost } from "./internal/noopHost.ts"
 import * as server from "./internal/server.ts"
 
@@ -105,6 +112,25 @@ export interface Rendered<out Model> {
   readonly htmlAttributes: string
   readonly bodyAttributes: string
   readonly nonce?: string | undefined
+}
+
+/**
+ * What `renderToStream` returns: the page at the budget, as `renderToHtml`
+ * would render it, and the query results that follow it.
+ *
+ * **Details**
+ *
+ * `late` emits one escaped `<script type="application/json">` for each query
+ * that settles after the page, and ends when none is left or at the deadline.
+ * It is empty when nothing was in flight, and then the state has no
+ * `~pending`. Run it once.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface Streamed<out Model> extends Rendered<Model> {
+  readonly late: Stream.Stream<string>
 }
 
 /**
@@ -186,8 +212,8 @@ export const Nonce: Context.Reference<string | undefined> = Context.Reference<st
  * once in one document. Each key sets the root's path to `/<name>[<key>]`
  * and is saved in `state` for `HtmlHydrate.hydrate` to reuse automatically.
  *
- * Props are omitted by default. Set `includeProps: true` to encode the root's
- * props with its props Schema and read them with `HtmlHydrate.decodeProps`
+ * The root's props are omitted by default. Set `includeProps: true` to encode
+ * them with its props Schema and read them with `HtmlHydrate.decodeProps`
  * on the client. If the Schema contains `Schema.Redacted` or encoding fails,
  * props are omitted with a warning once per component. Skip this option when
  * the client can reconstruct the props, for example with `Router.props`.
@@ -195,8 +221,10 @@ export const Nonce: Context.Reference<string | undefined> = Context.Reference<st
  * **Gotchas**
  *
  * Read data is public: `state` includes every settled entry, including typed
- * Failures and entries no view renders, and with `includeProps` the root's
- * props.
+ * Failures and entries no view renders, the props of each instance whose
+ * component has `onPropsChange`, and with `includeProps` the root's props.
+ * The server ignores `restore`, even `restore: false`. Hold a secret prop in
+ * `Schema.Redacted` to keep it off the page.
  *
  * Route status is the app's: resolve the URL with `AppRoute.resolve` first,
  * answer a `notFound` route with a 404, a `redirected` one with a
@@ -233,32 +261,238 @@ export const renderToHtml = <
   Effect.contextWith((context: Context.Context<never>) => {
     const writer = server.makeWriter()
     // `Renderer.prerender`, with the writer as the tree's sink.
-    return runtime.prerender(component as any, props, {
-      budget: options?.budget ?? "500 millis",
-      elements: [Html.name],
-      key: options?.key,
-      static: options?.static ?? Context.get(context, Static),
-      includeProps: options?.includeProps,
-      sink: writer
-    }).pipe(
+    return runtime.prerender(component as any, props, prerenderOptions(context, writer, options)).pipe(
       Effect.provideService(Html.Host, noopHost),
-      Effect.map((rendered) => {
-        const head = server.htmlHead(rendered.head)
-        const nonce = (options?.nonce ?? Context.get(context, Nonce)) || undefined
-        return {
-          // Written here, after the render's Scope has closed.
-          html: writer.html(),
-          state: rendered.state,
-          model: rendered.model,
-          failures: rendered.failures,
-          head: server.headTags(head, nonce),
-          htmlAttributes: server.attributes(server.htmlOwned(head)),
-          bodyAttributes: server.attributes(server.bodyOwned(head)),
-          nonce
-        }
-      })
+      Effect.map((rendered) => written(context, writer, rendered, options))
     )
   }) as any
+
+type RenderOptions = Parameters<typeof renderToHtml>[2]
+
+const prerenderOptions = (
+  context: Context.Context<never>,
+  sink: ReturnType<typeof server.makeWriter>,
+  options: RenderOptions
+) => ({
+  budget: options?.budget ?? "500 millis",
+  elements: [Html.name],
+  key: options?.key,
+  static: options?.static ?? Context.get(context, Static),
+  includeProps: options?.includeProps,
+  sink
+})
+
+const written = (
+  context: Context.Context<never>,
+  writer: ReturnType<typeof server.makeWriter>,
+  rendered: Renderer.Prerendered<any>,
+  options: RenderOptions
+): Rendered<any> => {
+  const head = server.htmlHead(rendered.head)
+  const nonce = (options?.nonce ?? Context.get(context, Nonce)) || undefined
+  return {
+    // Written here, once the tree no longer changes.
+    html: writer.html(),
+    state: rendered.state,
+    model: rendered.model,
+    failures: rendered.failures,
+    head: server.headTags(head, nonce),
+    htmlAttributes: server.attributes(server.htmlOwned(head)),
+    bodyAttributes: server.attributes(server.bodyOwned(head)),
+    nonce
+  }
+}
+
+/**
+ * Renders a component tree like `renderToHtml`, and keeps the fetches that
+ * miss the budget running, to send their results in the same response.
+ *
+ * **When to use**
+ *
+ * Use when a page has a slow query that shouldn't hold back the rest, and
+ * would otherwise start again in the browser. `HtmlServerHttp.layerHttp` does
+ * this with its `deadline` option.
+ *
+ * **Details**
+ *
+ * The page is what `renderToHtml` gives at `budget`: the same HTML, head,
+ * `model` and `failures`. The options are `renderToHtml`'s too, except that
+ * `budget: 0` renders at once and still fetches. Send the document with
+ * `streamDocument`, which appends `late`.
+ *
+ * `deadline` counts from the start of the render. What hasn't settled by then
+ * is left to the client, which fetches it once the page has loaded. The client
+ * waits no longer than `deadline` itself, in case the connection was cut.
+ *
+ * `HtmlHydrate.hydrate` reads the results on its own. It doesn't fetch a query
+ * the server is still fetching: the view keeps its loading state, and changes
+ * when the result arrives, through the same `update` as after a fetch. A query
+ * invalidated before that is fetched, and its late result ignored.
+ *
+ * The render lives in the caller's `Scope`, which a request's handler has.
+ * Closing it interrupts the fetches still running, as when the client
+ * disconnects.
+ *
+ * Nothing is late in a `static` render, and `deadline` does nothing there.
+ * Stream queries, `server: false` queries and queries with a
+ * `Schema.Redacted` are never sent late: the client fetches them.
+ *
+ * **Gotchas**
+ *
+ * The browser runs a deferred script, as every `<script type="module">` is by
+ * default, only once the response has ended. Make the client's entry `async`
+ * and put it after the state, or the page is inert until the last result.
+ * `document` does this for a template's module scripts.
+ *
+ * `Effect.provide(layer)` around the render closes the Layer when the page is
+ * ready, before its late fetches end, and the client then fetches them. Build
+ * a request's Layers in its Scope instead, with `Layer.build` and
+ * `Effect.provideContext`.
+ *
+ * The tree is rendered once: a query whose args depend on a late result is
+ * fetched by the client. A late failure can't change the response's status.
+ *
+ * A proxy that buffers responses, as nginx does by default, holds back the
+ * page until the last result.
+ *
+ * **Example** (Streaming from a handler)
+ *
+ * ```ts
+ * import { Html, HtmlServer } from "effect/ui/html"
+ * import { Effect, Schema, Stream } from "effect"
+ * import { HttpServerResponse } from "effect/http"
+ *
+ * const App = Html.component({
+ *   name: "App",
+ *   model: Schema.Struct({}),
+ *   message: Schema.Never
+ * }).make({
+ *   init: () => ({}),
+ *   update: ($) => $.model,
+ *   view: (h) => h.h1("Home")
+ * })
+ *
+ * declare const template: string
+ *
+ * const handler = Effect.gen(function*() {
+ *   const page = yield* HtmlServer.renderToStream(App, {}, {
+ *     budget: "100 millis",
+ *     deadline: "5 seconds"
+ *   })
+ *   return HttpServerResponse.stream(
+ *     HtmlServer.streamDocument(HtmlServer.document(template, page), page.late).pipe(Stream.encodeText),
+ *     { contentType: "text/html" }
+ *   )
+ * })
+ * ```
+ *
+ * @see {@link renderToHtml} for a page sent whole
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.2.0
+ */
+export const renderToStream = <
+  Name extends string,
+  Props,
+  Model,
+  Msg,
+  Events,
+  R,
+  V extends View.Elements,
+  RP = never
+>(
+  component:
+    & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & BrowserHost.HtmlRoot<V>,
+  props: Component.PropsInput<Props, never, RP>,
+  options: {
+    readonly deadline: Duration.Input
+    readonly budget?: Duration.Input | undefined
+    readonly key?: string | undefined
+    readonly static?: boolean | undefined
+    readonly includeProps?: boolean | undefined
+    readonly nonce?: string | undefined
+  }
+): Effect.Effect<Streamed<Model>, never, Exclude<R | RP, Html.Host> | Scope.Scope> =>
+  Effect.gen(function*() {
+    const context = yield* Effect.context<never>()
+    const writer = server.makeWriter()
+    const settings = prerenderOptions(context, writer, options)
+    const open = `<script type="application/json" ${markers.late}="${
+      server.escapeAttribute(rootPath(component as any, options.key))
+    }">`
+    const queue = yield* Queue.unbounded<string, Cause.Done>()
+    const deadline = Duration.fromInputUnsafe(options.deadline)
+    let expired = settings.static
+    let settled = 0
+    let pending: number | undefined
+    const end = () => {
+      if (expired || settled === pending) Queue.endUnsafe(queue)
+    }
+    if (!expired) {
+      yield* Effect.forkScoped(Effect.andThen(
+        Effect.sleep(deadline),
+        Effect.sync(() => {
+          expired = true
+          end()
+        })
+      ))
+    }
+    const rendered = yield* runtime.prerenderLate(component as any, props, {
+      ...settings,
+      late: {
+        deadline,
+        open: () => !expired,
+        settled: (query, tuple) => {
+          settled++
+          Queue.offerUnsafe(queue, `${open}${json([query, tuple])}</script>`)
+          end()
+        }
+      }
+    })
+    pending = rendered.state["~pending"]?.queries.length ?? 0
+    end()
+    return { ...written(context, writer, rendered, options), late: Stream.fromQueue(queue) }
+  }).pipe(Effect.provideService(Html.Host, noopHost)) as any
+
+/**
+ * A finished document as a stream, with `late` put before its last `</body>`,
+ * or at its end when it has none.
+ *
+ * **When to use**
+ *
+ * Use to send a `renderToStream` page: `streamDocument(document(template,
+ * page), page.late)`.
+ *
+ * **Example** (Appending late results)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Stream } from "effect"
+ * import { HtmlServer } from "effect/ui/html"
+ *
+ * const late = Stream.make("<script>1</script>", "<script>2</script>")
+ * const page = HtmlServer.streamDocument("<body><h1>Home</h1></body>", late)
+ * const parts = await Effect.runPromise(Stream.runCollect(page))
+ * parts // => ["<body><h1>Home</h1>", "<script>1</script>", "<script>2</script>", "</body>"]
+ * ```
+ *
+ * @stability experimental
+ * @category utils
+ * @since 4.2.0
+ */
+export const streamDocument = <E, R>(
+  document: string,
+  late: Stream.Stream<string, E, R>
+): Stream.Stream<string, E, R> => {
+  const at = document.lastIndexOf("</body>")
+  return at === -1
+    ? Stream.concat(Stream.succeed(document), late)
+    : Stream.succeed(document.slice(0, at)).pipe(
+      Stream.concat(late),
+      Stream.concat(Stream.succeed(document.slice(at)))
+    )
+}
 
 /**
  * The state as JSON that is safe inside `<script type="application/json">`:
@@ -268,8 +502,10 @@ export const renderToHtml = <
  * @category utils
  * @since 4.2.0
  */
-export const serializeState = (state: Renderer.State): string =>
-  JSON.stringify(state).replace(
+export const serializeState = (state: Renderer.State): string => json(state)
+
+const json = (value: unknown): string =>
+  JSON.stringify(value).replace(
     /[<\u2028\u2029]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`
   )
@@ -304,6 +540,10 @@ export interface DocumentOptions {
  * `<!--app-html-->` marker with `html`, and adds the state as
  * `<script type="application/json" id="state">` before `</body>`.
  *
+ * On a page from `renderToStream` with results still to come, it also moves
+ * the template's `<script type="module">` tags after the state and makes them
+ * `async`, so the page hydrates while the response is open.
+ *
  * The CSP nonce, `options.nonce` or else `rendered.nonce`, is escaped and
  * added to the state script, and replaces any non-empty
  * `options.noncePlaceholder` in the static template. Rendered markup,
@@ -315,6 +555,10 @@ export interface DocumentOptions {
  * It throws if the template has no `<!--app-html-->`, `</head>` or
  * `</body>`. Leave attributes the app sets through its head, such as
  * `lang`, out of the template, or the tag gets them twice.
+ *
+ * `async` scripts run in the order they load. If a module script must run
+ * before another one, import it from that one instead. A Vite build already
+ * bundles a page's module scripts into one.
  *
  * **Example** (Filling a template)
  *
@@ -356,16 +600,29 @@ export const document = (
   html = withAttributes(html, /<body(?=[\s/>])/i, rendered.bodyAttributes)
   html = insertBefore(html, "</head>", rendered.head)
   const nonceAttribute = nonce ? ` nonce="${nonce}"` : ""
+  let entries = ""
+  if (rendered.state["~pending"] !== undefined) {
+    // A comment matches first, so a script in one stays where it is.
+    html = html.replace(scripts, (tag, attributes: string | undefined) => {
+      if (attributes === undefined || !moduleType.test(attributes)) return tag
+      entries += asyncAttribute.test(attributes) ? tag : tag.replace(/^<script/i, "$& async")
+      return ""
+    })
+  }
   html = insertBefore(
     html,
     "</body>",
-    `<script type="application/json" id="state"${nonceAttribute}>${serializeState(rendered.state)}</script>`
+    `<script type="application/json" id="state"${nonceAttribute}>${serializeState(rendered.state)}</script>${entries}`
   )
   // Last, so no search above runs over the app's markup.
   return html.replace(appMarker, () => rendered.html)
 }
 
 const appMarker = "<!--app-html-->"
+
+const scripts = /<!--[\s\S]*?-->|<script(?=[\s>])((?:[^>"']|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi
+const moduleType = /\stype\s*=\s*(["']?)module\1(?=[\s/]|$)/i
+const asyncAttribute = /\sasync(?=[\s=/]|$)/i
 
 const withAttributes = (html: string, open: RegExp, attributes: string) =>
   attributes === ""

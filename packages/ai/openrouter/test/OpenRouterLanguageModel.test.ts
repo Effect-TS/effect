@@ -116,6 +116,53 @@ describe("OpenRouterLanguageModel", () => {
       }))
   })
 
+  it.effect("generateObject requests and decodes tuples as arrays for Gemini", () =>
+    Effect.gen(function*() {
+      const response = yield* LanguageModel.generateObject({
+        prompt: "Return a tuple",
+        schema: Schema.Struct({ items: Schema.Tuple([Schema.String, Schema.Number]) })
+      }).pipe(Effect.provide(OpenRouterLanguageModel.model("google/gemini-3.8-flash")))
+
+      const requests = yield* MockHttpClient.requests
+      const body = yield* getRequestBody(requests[0])
+      strictEqual(body.response_format.json_schema.schema.properties.items.type, "array")
+      deepStrictEqual(response.value, { items: ["x", 1] })
+    }).pipe(Effect.provide(makeTestLayer({
+      body: {
+        model: "google/gemini-3.8-flash",
+        choices: [{
+          finish_reason: "stop",
+          index: 0,
+          message: { role: "assistant", content: JSON.stringify({ items: ["x", 1] }) }
+        }]
+      }
+    }))))
+
+  it.effect("generateObject requests and decodes root unions for Anthropic", () =>
+    Effect.gen(function*() {
+      const response = yield* LanguageModel.generateObject({
+        prompt: "Return a shape",
+        schema: Schema.Union([
+          Schema.Struct({ kind: Schema.Literal("circle"), radius: Schema.Number }),
+          Schema.Struct({ kind: Schema.Literal("square"), side: Schema.Number })
+        ])
+      }).pipe(Effect.provide(OpenRouterLanguageModel.model("anthropic/claude-sonnet-4.5")))
+
+      const requests = yield* MockHttpClient.requests
+      const body = yield* getRequestBody(requests[0])
+      strictEqual(body.response_format.json_schema.schema.anyOf.length, 2)
+      deepStrictEqual(response.value, { kind: "square", side: 2 })
+    }).pipe(Effect.provide(makeTestLayer({
+      body: {
+        model: "anthropic/claude-sonnet-4.5",
+        choices: [{
+          finish_reason: "stop",
+          index: 0,
+          message: { role: "assistant", content: JSON.stringify({ kind: "square", side: 2 }) }
+        }]
+      }
+    }))))
+
   describe("strictJsonSchema", () => {
     for (
       const [model, strict] of [
@@ -1379,6 +1426,88 @@ describe("OpenRouterLanguageModel", () => {
         )
 
         strictEqual(error.reason._tag, "ToolParameterValidationError")
+      }))
+
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{a: \"x\"}"
+        const metadata = {
+          id: "response-1",
+          object: "chat.completion.chunk" as const,
+          model: "openai/gpt-4o-mini",
+          created: 1
+        }
+        const toolkit = Toolkit.make(Tool.make("ProbeTool", {
+          parameters: Schema.Struct({ a: Schema.String }),
+          success: Schema.String
+        }))
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(OpenRouterLanguageModel.model(metadata.model)),
+            Effect.provide(toolkit.toLayer({ ProbeTool: () => Effect.succeed("ok") }))
+          )
+
+        yield* Effect.gen(function*() {
+          const parts = yield* run("call the tool")
+          // Malformed arguments are only known to be complete once the response ends
+          deepStrictEqual(
+            parts.filter((part) => part.type === "tool-call").map(({ id, params }) => ({ id, params })),
+            [
+              { id: "call-2", params: { a: "y" } },
+              { id: "call-1", params: malformedArgs }
+            ]
+          )
+          deepStrictEqual(
+            parts.filter((part) => part.type === "tool-params-end").map((part) => part.id),
+            ["call-2", "call-1"]
+          )
+          const finish = parts.find((part) => part.type === "finish")
+          strictEqual(finish?.reason, "tool-calls")
+          strictEqual(finish?.usage.outputTokens.total, 5)
+
+          // The malformed call can be sent back to the model
+          yield* run(Prompt.fromResponseParts(parts))
+          const requests = yield* MockHttpClient.requests
+          const body = yield* getRequestBody(requests[1])
+          deepStrictEqual(
+            body.messages[0].tool_calls.map((toolCall: any) => JSON.parse(toolCall.function.arguments)),
+            [{ a: "y" }, { INVALID_JSON: malformedArgs }]
+          )
+        }).pipe(Effect.provide(makeStreamTestLayer([
+          {
+            ...metadata,
+            choices: [{
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call-1",
+                    type: "function",
+                    function: { name: "ProbeTool", arguments: malformedArgs }
+                  },
+                  {
+                    index: 1,
+                    id: "call-2",
+                    type: "function",
+                    function: { name: "ProbeTool", arguments: "{\"a\":\"y\"}" }
+                  }
+                ]
+              }
+            }]
+          },
+          {
+            ...metadata,
+            choices: [{ index: 0, finish_reason: "tool_calls", delta: {} }],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+          }
+        ])))
       }))
 
     it.effect("ignores an empty fragment after a tool call completes", () =>

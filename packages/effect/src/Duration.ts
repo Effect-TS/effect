@@ -74,6 +74,27 @@ const divideTiesAwayFromZero = (numerator: bigint, denominator: bigint): bigint 
   return numerator < bigint0 ? -rounded : rounded
 }
 
+// Writes a finite number exactly as `numerator / denominator`, where `denominator` is a power of two.
+const toDyadic = (input: number): [numerator: bigint, denominator: bigint] => {
+  let denominator = bigint1
+  while (!Number.isInteger(input)) {
+    input *= 2
+    denominator *= bigint2
+  }
+  return [BigInt(input), denominator]
+}
+
+// Integer divisors truncate; fractional divisors round exactly to the nearest nanosecond like `times`.
+const divideNanos = (nanos: bigint, by: number): Duration => {
+  if (Number.isInteger(by)) return make(nanos / BigInt(by))
+  const [numerator, denominator] = toDyadic(by)
+  return make(
+    numerator < bigint0
+      ? divideTiesAwayFromZero(-nanos * denominator, -numerator)
+      : divideTiesAwayFromZero(nanos * denominator, numerator)
+  )
+}
+
 const fromMillisString = (input: string, scale: number): Duration => {
   const millis = Number(input) * scale
   if (!Number.isFinite(millis)) return make(millis)
@@ -1406,9 +1427,9 @@ export const clamp: {
  *
  * **Details**
  *
- * Returns `Option.none()` for zero, negative zero, or non-finite divisors. For
- * nanosecond-backed durations, also returns `Option.none()` when the divisor
- * cannot be converted to a `bigint`, such as a fractional divisor.
+ * Returns `Option.none()` for zero, negative zero, or non-finite divisors.
+ * For nanosecond-backed durations, integer divisors truncate toward zero and
+ * fractional divisors round to the nearest nanosecond.
  *
  * **Example** (Safely dividing durations)
  *
@@ -1433,13 +1454,7 @@ export const divide: {
     if (by === 0 || Object.is(by, -0)) return Option.none()
     return match(self, {
       onMillis: (millis) => Option.some(make(millis / by)),
-      onNanos: (nanos) => {
-        try {
-          return Option.some(make(nanos / BigInt(by)))
-        } catch {
-          return Option.none()
-        }
-      },
+      onNanos: (nanos) => Option.some(divideNanos(nanos, by)),
       onInfinity: () => Option.some(by > 0 ? infinity : negativeInfinity),
       onNegativeInfinity: () => Option.some(by > 0 ? negativeInfinity : infinity)
     })
@@ -1459,9 +1474,8 @@ export const divide: {
  *
  * Non-finite divisors return `Duration.zero`. Division by positive or negative
  * zero can produce signed infinity for non-zero finite durations, while zero
- * or infinite durations divided by zero produce `Duration.zero`.
- * Nanosecond-backed durations return `Duration.zero` when the divisor cannot
- * be converted to a `bigint`.
+ * or infinite durations divided by zero produce `Duration.zero`. Results are
+ * rounded like `divide`.
  *
  * **Example** (Dividing durations unsafely)
  *
@@ -1493,11 +1507,7 @@ export const divideUnsafe: {
           const positiveZero = Object.is(by, 0)
           return (positiveNanos === positiveZero) ? infinity : negativeInfinity
         }
-        try {
-          return make(nanos / BigInt(by))
-        } catch {
-          return zero
-        }
+        return divideNanos(nanos, by)
       },
       onInfinity: () => by > 0 ? infinity : by < 0 ? negativeInfinity : zero,
       onNegativeInfinity: () => by > 0 ? negativeInfinity : by < 0 ? infinity : zero
@@ -1545,13 +1555,8 @@ export const times: {
         ) {
           return fromNanosNumber(scaled)
         }
-        let numerator = times
-        let denominator = bigint1
-        while (!Number.isInteger(numerator)) {
-          numerator *= 2
-          denominator *= bigint2
-        }
-        return make(divideTiesAwayFromZero(nanos * BigInt(numerator), denominator))
+        const [numerator, denominator] = toDyadic(times)
+        return make(divideTiesAwayFromZero(nanos * numerator, denominator))
       },
       onInfinity: () => times > 0 ? infinity : times < 0 ? negativeInfinity : zero,
       onNegativeInfinity: () => times > 0 ? negativeInfinity : times < 0 ? infinity : zero

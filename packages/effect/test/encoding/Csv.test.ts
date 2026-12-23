@@ -43,6 +43,14 @@ describe("Csv", () => {
       assert.deepStrictEqual(yield* run(["a;\"b;c\""], Csv.decodeString({ delimiter: ";" })), [["a", "b;c"]])
     }))
 
+  it.effect("only escapes quotes with the configured character", () =>
+    Effect.gen(function*() {
+      const channel = Csv.decodeString({ escape: "\\" })
+      // Chunks end with a literal backslash, then with an escape split from its quote.
+      assert.deepStrictEqual(yield* run(["\"C:\\", "dir \\", "\"a\\\"\""], channel), [["C:\\dir \"a\""]])
+      assert.strictEqual((yield* Effect.flip(run(["\"a\"\"b\""], channel))).kind, "Syntax")
+    }))
+
   it.effect("reports syntax errors with record, line and column", () =>
     Effect.gen(function*() {
       for (
@@ -91,6 +99,9 @@ describe("Csv", () => {
     for (const delimiter of ["", ";;", "\"", "\n", "\r"]) {
       assert.throws(() => Csv.decodeString({ delimiter }))
       assert.throws(() => Csv.encodeString({ delimiter }))
+    }
+    for (const escape of ["xx", ",", "\n"]) {
+      assert.throws(() => Csv.decodeString({ escape }))
     }
     assert.throws(() => Csv.decodeString({ maxRecordSize: 0 }))
     assert.throws(() => Csv.encodeString({ headers: true }))

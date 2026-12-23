@@ -533,7 +533,8 @@ export const ssr = <
     // update, such as the message an `onMount` sends, may replace nodes without counting against it.
     const deferred = new Set(state["~deferred"] ?? [])
     let unjudged = before.filter(({ paths }) => paths.length > 0 && !paths.some((path) => deferred.has(path)))
-    const rebuilt = new Map<string, string>()
+    const judged: Array<globalThis.Node> = []
+    const rebuilt = new Set<globalThis.Node>()
     // Collected as recorded, so entries that `logSize` evicts still count.
     const adoptedEntries: Array<MessageLog.Mounted> = []
     const waited = new Map<number, MessageLog.Waiting>()
@@ -555,15 +556,8 @@ export const ssr = <
       adoptedNow = new Set()
       unjudged = unjudged.filter(({ node, paths }) => {
         if (!adopting.has(ownerOf(paths))) return true
-        const path = paths[paths.length - 1]!
-        if (!container.contains(node) && !rebuilt.has(path)) {
-          rebuilt.set(
-            path,
-            node.nodeType === 1
-              ? `<${(node as globalThis.Element).localName}>`
-              : "#text"
-          )
-        }
+        judged.push(node)
+        if (!container.contains(node)) rebuilt.add(node)
         return false
       })
     }
@@ -583,7 +577,25 @@ export const ssr = <
       }
     })
     const emitted: Array<unknown> = []
-    const hydrating = hydrateRun.hydrating(state, HtmlHydrate.adopt)
+    const hydrating = hydrateRun.hydrating(state, (...args) => {
+      const adoption = HtmlHydrate.adopt(...args)
+      const range = adoption.root
+      return {
+        ...adoption,
+        root: range && {
+          ...range,
+          // Removes the top-level nodes hydration left unclaimed, after the first commit judged them. Only
+          // what goes here counts: by now an `onMount` may have changed the nodes that were adopted.
+          done() {
+            const present = judged.filter((node) => container.contains(node))
+            range.done()
+            for (const node of present) {
+              if (!container.contains(node)) rebuilt.add(node)
+            }
+          }
+        }
+      }
+    })
     const mounted = yield* runtime.mount(component as any, props, container, {
       hydrate: hydrating,
       query: options?.query,
@@ -670,7 +682,8 @@ export const ssr = <
         Effect.provideService(
           runtime.stateCodecOf(entry.component).encode(
             at.model,
-            at.queries
+            at.queries,
+            { value: entry.props }
           ),
           queryCore.Shipped,
           shipped
@@ -685,7 +698,12 @@ export const ssr = <
         )
       }
     }
-    for (const [path, first] of rebuilt) {
+    const rebuiltPaths = new Set<string>()
+    for (const { node, paths } of before) {
+      const path = paths[paths.length - 1]!
+      if (!rebuilt.has(node) || rebuiltPaths.has(path)) continue
+      rebuiltPaths.add(path)
+      const first = node.nodeType === 1 ? `<${(node as globalThis.Element).localName}>` : "#text"
       problems.push(
         `${path}: the client rebuilt the server's nodes instead of adopting them, starting at ${first}`
       )

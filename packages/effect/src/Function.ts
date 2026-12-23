@@ -10,7 +10,6 @@
  * @since 2.0.0
  */
 import type { TypeLambda } from "./HKT.ts"
-import { pipeArguments } from "./Pipeable.ts"
 
 /**
  * Type lambda for function types, used for higher-kinded type operations.
@@ -1069,7 +1068,12 @@ export function pipe<
   st: (s: S) => T
 ): T
 export function pipe(a: unknown, ...args: Array<any>): unknown {
-  return pipeArguments(a, args as any)
+  // Keep this loop separate from `pipeArguments`: on Bun 1.4.5, a helper that
+  // receives both rest arrays and `arguments` objects can be miscompiled
+  // and return before the last function (oven-sh/bun#50400).
+  let ret = a
+  for (let i = 0; i < args.length; i++) ret = args[i](ret)
+  return ret
 }
 
 /**

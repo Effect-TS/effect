@@ -1,3 +1,4 @@
+export { HostEntity, HostSingleton, HostWorkflow } from "./HostCluster.ts"
 export { HostQueue } from "./HostQueue.ts"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
 import * as CloudflareDurableObjects from "@effect/platform-cloudflare/CloudflareDurableObjects"
@@ -7,6 +8,7 @@ export {
   ClusterSingleton,
   ClusterWorkflow
 } from "@effect/platform-cloudflare/CloudflareDurableObjects"
+import * as CloudflareWorkflowEngine from "@effect/platform-cloudflare/CloudflareWorkflowEngine"
 import type { Context } from "effect"
 import {
   Cause,
@@ -28,6 +30,7 @@ import {
 import { ClusterCron, ClusterSchema, DeliverAt, Entity, EntityResource, Singleton } from "effect/cluster"
 import { Rpc, RpcSchema } from "effect/rpc"
 import { Activity, DurableClock, DurableDeferred, DurableQueue, Workflow } from "effect/workflow"
+import { handleHostCluster } from "./HostCluster.ts"
 
 // ---------------------------------------------------------------------------
 // Observable module state. It lives in the Worker isolate, is shared with the
@@ -481,6 +484,22 @@ const ClockWorkflowLayer = ClockWorkflow.toLayer(Effect.fnUntraced(function*({ i
   return Date.now()
 }))
 
+const ExpiringWorkflow = Workflow.make("ExpiringWorkflow", {
+  payload: { id: Schema.String },
+  success: Schema.Number,
+  idempotencyKey: ({ id }) => id
+})
+
+const ExpiringWorkflowLayer = Layer.merge(
+  ExpiringWorkflow.toLayer(({ id }) =>
+    Effect.sync(() => {
+      bump(counts.workflowRuns, id)
+      return counts.workflowRuns.get(id)!
+    })
+  ),
+  CloudflareWorkflowEngine.retention({ workflow: ExpiringWorkflow, retention: "1 second" })
+)
+
 const Door = DurableDeferred.make("Door", { success: Schema.String })
 
 const DoorWorkflow = Workflow.make("DoorWorkflow", {
@@ -553,6 +572,7 @@ const makeAppLayer = (env: Record<string, any>) =>
     CoordinatedLayer,
     EmailWorkflowLayer,
     ClockWorkflowLayer,
+    ExpiringWorkflowLayer,
     DoorWorkflowLayer,
     QueueWorkflowLayer,
     SingletonLayer,
@@ -681,6 +701,7 @@ const workflows = {
     })
   },
   clock: { workflow: ClockWorkflow, payload: (params: URLSearchParams) => ({ id: params.get("id")! }) },
+  expiring: { workflow: ExpiringWorkflow, payload: (params: URLSearchParams) => ({ id: params.get("id")! }) },
   door: { workflow: DoorWorkflow, payload: (params: URLSearchParams) => ({ id: params.get("id")! }) },
   queue: { workflow: QueueWorkflow, payload: (params: URLSearchParams) => ({ id: params.get("id")! }) }
 } as Record<string, {
@@ -976,6 +997,9 @@ export default {
       const queue = env.HOST_QUEUE.getByName(CloudflareCluster.encodeName("Jobs", "one"))
       await queue.offer("job", "payload")
       return Response.json(await queue.take())
+    }
+    if (url.pathname.startsWith("/host-cluster/")) {
+      return Response.json(await handleHostCluster(url.pathname, env))
     }
     if (url.pathname === "/initialization/block") {
       blockInitialization()

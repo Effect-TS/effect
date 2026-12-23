@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Context, Effect, Exit, FileSystem, Layer, Option, Path, Redacted, Runtime, Schema, Stdio } from "effect"
+import { Context, Effect, Exit, FileSystem, Layer, Option, Path, Redacted, Runtime, Schema } from "effect"
 import {
   Argument,
   CliConfig,
@@ -12,7 +12,6 @@ import {
   TerminalCapabilities
 } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
-import { ChildProcessSpawner } from "effect/process"
 import { TestConsole, TestTerminal } from "effect/testing"
 import { withIgnoredProperties } from "../utils/structFields.ts"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
@@ -35,12 +34,7 @@ const TestLayer = Layer.mergeAll(
   FileSystemLayer,
   PathLayer,
   TerminalLayer,
-  CliOutputLayer,
-  Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() => Effect.die("Not implemented"))
-  ),
-  Stdio.layerTest({})
+  CliOutputLayer
 )
 
 const TestLayerWithoutFormatter = Layer.mergeAll(
@@ -48,15 +42,35 @@ const TestLayerWithoutFormatter = Layer.mergeAll(
   ConsoleLayer,
   FileSystemLayer,
   PathLayer,
-  TerminalLayer,
-  Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() => Effect.die("Not implemented"))
-  ),
-  Stdio.layerTest({})
+  TerminalLayer
 )
 
 describe("Command", () => {
+  it.effect("evaluates defaults lazily and keeps parser services separate from handler providers", () =>
+    Effect.gen(function*() {
+      class Settings extends Context.Service<Settings, string>()("Settings") {}
+      const results: Array<string> = []
+      let defaults = 0
+      const command = Command.make("app", {
+        name: Flag.String("name").pipe(
+          Flag.withDefault(Effect.map(Settings, (name) => {
+            defaults++
+            return name
+          })),
+          Flag.mapEffect((name) => Effect.map(Settings, (service) => name + "/" + service))
+        )
+      }, ({ name }) =>
+        Effect.gen(function*() {
+          results.push(name + "/" + (yield* Settings))
+        })).pipe(Command.provideSync(Settings, () => "handler"))
+
+      const run = Command.runWith(command, { version: "1" })
+      yield* run([]).pipe(Effect.provideService(Settings, "parser"))
+      yield* run(["--name", "explicit"]).pipe(Effect.provideService(Settings, "parser"))
+      assert.strictEqual(defaults, 1)
+      assert.deepStrictEqual(results, ["parser/parser/handler", "explicit/parser/handler"])
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("omits styles from wizard headings and command blocks when colors are disabled", () =>
     Effect.gen(function*() {
       const command = Command.make("greet", { name: Flag.String("name") }, () => Effect.void)
@@ -192,6 +206,34 @@ describe("Command", () => {
         yield* Command.runWith(command, { version: "1.0.0" })(["--lat", "-40.41", "--lon", "-3.70", "-2"])
 
         assert.deepStrictEqual(captured, [[-40.41, -3.7, -2]])
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should parse leading-dash text values for non-boolean options without triggering built-in flags", () =>
+      Effect.gen(function*() {
+        const captured: Array<string> = []
+        const command = Command.make("note", {
+          text: Flag.String("text")
+        }, ({ text }) => Effect.sync(() => captured.push(text)))
+        const runCommand = Command.runWith(command, { version: "1.0.0" })
+
+        for (const value of ["- check PR #123", "-- check PR #123"]) {
+          yield* runCommand(["--text", value])
+          assert.strictEqual(captured.at(-1), value)
+        }
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should report unrecognized single-dash words as one error instead of triggering built-in flags", () =>
+      Effect.gen(function*() {
+        const command = Command.make("tool", {
+          verbose: Flag.Boolean("verbose")
+        }, () => Effect.void)
+        const runCommand = Command.runWith(command, { version: "1.0.0" })
+
+        const error = yield* Effect.flip(runCommand(["-verbose"]))
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.lengthOf(error.errors, 1)
+        assert.instanceOf(error.errors[0], CliError.UnrecognizedOption)
+        assert.strictEqual(error.errors[0].option, "-verbose")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should run negative integer flag values with --wizard", () =>
@@ -2144,12 +2186,13 @@ describe("Command", () => {
         assert.deepStrictEqual(captured, [[false, false]])
       }).pipe(Effect.provide(TestLayer)))
 
-    it.effect("should reject explicit values for canonical negated flags", () =>
+    it.effect("should reject explicit values for negated flags", () =>
       Effect.gen(function*() {
         let invoked = false
 
         const cmd = Command.make("tool", {
-          open: Flag.Boolean("open")
+          open: Flag.Boolean("open"),
+          validate: Flag.Boolean("validate").pipe(Flag.withNegation("skip-validate"))
         }, () =>
           Effect.sync(() => {
             invoked = true
@@ -2159,11 +2202,17 @@ describe("Command", () => {
 
         yield* runCmd(["--no-open", "false"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
         yield* runCmd(["--no-open=true"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
+        yield* runCmd(["--no-open=false"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
+        yield* runCmd(["--skip-validate=true"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
 
         assert.isFalse(invoked)
 
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(stderr.join("\n").includes("use --no-open by itself to set --open to false"))
+        assert.strictEqual(stderr.length, 4)
+        assert.include(String(stderr[0]), "use --no-open by itself to set --open to false")
+        assert.include(String(stderr[1]), "use --no-open by itself to set --open to false")
+        assert.include(String(stderr[2]), "use --no-open by itself to set --open to false")
+        assert.include(String(stderr[3]), "use --skip-validate by itself to set --validate to false")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should not leak a negated flag literal into subcommand parsing", () =>
@@ -2233,8 +2282,10 @@ describe("Command", () => {
         const runCmd = Command.runWith(cmd, { version: "1.0.0" })
 
         yield* runCmd(["-avp", "cowsay"])
+        yield* runCmd(["-avp=cowsay"])
 
-        assert.deepStrictEqual(captured, [{ all: true, verbose: true, pkg: "cowsay" }])
+        const expected = { all: true, verbose: true, pkg: "cowsay" }
+        assert.deepStrictEqual(captured, [expected, expected])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should honor -- while still applying parent flags", () =>

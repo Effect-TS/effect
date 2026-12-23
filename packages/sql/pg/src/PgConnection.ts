@@ -263,6 +263,24 @@ export interface PgConnection {
   readonly config: Config
   readonly processId: number
   /**
+   * The transaction status from the latest `ReadyForQuery`: `"I"` when idle,
+   * `"T"` in a transaction block, or `"E"` in a failed transaction block.
+   *
+   * **Details**
+   *
+   * This is a snapshot of shared session state. Reading it does not query the
+   * server, and a closed connection keeps its last reported status.
+   *
+   * **Gotchas**
+   *
+   * Without a pin, statements from other fibers can change the status between
+   * your statement and the read. To observe only your own statements, use `pin`
+   * and read the status from the returned connection before the pin is released.
+   * Hold the pin for the whole transaction, because releasing it with an
+   * unfinished transaction it began closes the session.
+   */
+  readonly transactionStatus: PgProtocol.TransactionStatus
+  /**
    * Reserves the session for exclusive use until the scope closes. Pinning is
    * reentrant. Calls through the returned connection skip the
    * ownership queue, while calls through the original connection wait.
@@ -603,9 +621,15 @@ class PgConnectionImpl implements PgConnection {
   private readonly dispatch = (message: PgProtocol.BackendMessage<unknown>): void => {
     if (this.deadWith !== undefined) return
     switch (message._tag) {
-      case "ErrorResponse":
+      case "ErrorResponse": {
+        const severity = message.fields.severityUnlocalized ?? message.fields.severity
+        // A terminating backend will never send ReadyForQuery.
+        if (this.consumer !== undefined && (severity === "FATAL" || severity === "PANIC")) {
+          return this.fatal(queryResponseError(message.fields))
+        }
         if (message.fields.code === queryCanceledCode) this.cancelPending = false
         break
+      }
       case "ReadyForQuery": {
         this.transactionStatus = message.status
         if (!this.cancelPending) break
@@ -929,50 +953,69 @@ class PgConnectionImpl implements PgConnection {
     return reserve === undefined ? this.pinExclusive : Effect.andThen(reserve, this.pinExclusive)
   })
 
+  // Takes the `owner` permit, or nothing if the wait is interrupted. The scope
+  // only guards the claim: on success the caller must release the permit.
+  // `takeIfAvailable` would be cheaper, but lets repeated pins starve queued work.
+  private readonly claimOwner = (
+    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+  ): Effect.Effect<void> => {
+    const claim = Scope.makeUnsafe()
+    return Effect.onError(
+      restore(Scope.provide(this.owner.takeScoped(1), claim)),
+      (cause) => Scope.close(claim, Exit.failCause(cause))
+    )
+  }
+
   // Only the waits are interruptible, so a caller can bound how long it waits
-  // for the connection without leaking the `owner` permit.
-  private readonly pinExclusive: Effect.Effect<PinnedPgConnection, never, Scope.Scope> = Effect.acquireRelease(
-    Effect.uninterruptibleMask((restore) =>
-      Effect.flatMap(restore(this.owner.take(1)), () =>
-        // Holding `owner` stops new submissions; a pipeline already on the wire
-        // still has to drain before this fiber owns the connection.
-        Effect.map(
-          Effect.onInterrupt(restore(this.waitPipelineIdle), () => this.owner.release(1)),
-          () => {
-            this.pinned = true
-            return new PinnedPgConnection(this)
-          }
-        ))
-    ),
-    (view) =>
-      Effect.flatMap(
-        Effect.suspend(() => {
-          view.released = true
-          this.pinned = false
-          // An `UNLISTEN` that took the wire before the release is bounded by its
-          // own timeout, so wait for it rather than treating it as leaked work.
-          return view.unlistening > 0 ? Effect.as(this.wire.take(1), true) : this.wire.takeIfAvailable(1)
-        }),
-        (idle) => {
-          // Retire rather than wait indefinitely for leaked work to finish.
-          if (!idle || view.listeners > 0) {
-            this.fatal(connectionQueryError(
-              new Error("Pinned connection released with work outstanding"),
-              "PgConnection: Pinned connection released with work outstanding"
-            ))
-          } else if (view.startedIdle && this.transactionStatus !== "I") {
-            // An unfinished transaction the pin began would leak into the next
-            // checkout; transactions open before the pin belong to the caller.
-            this.fatal(connectionQueryError(
-              new Error("Pinned connection released inside a transaction"),
-              "PgConnection: Pinned connection released inside a transaction"
-            ))
-          }
-          return idle ? Effect.andThen(this.wire.release(1), this.owner.release(1)) : this.owner.release(1)
-        }
-      ),
-    { interruptible: true }
+  // for the connection. The caller's scope only learns of the pin once it is
+  // complete: closing that scope during a wait must not release `owner` early,
+  // as this fiber would then resume and unpin a connection another pin holds.
+  private readonly pinExclusive: Effect.Effect<PinnedPgConnection, never, Scope.Scope> = Effect.uninterruptibleMask(
+    (restore) =>
+      Effect.flatMap(Effect.scope, (scope) =>
+        Effect.flatMap(this.claimOwner(restore), () =>
+          Effect.flatMap(
+            // Holding `owner` stops new submissions; a pipeline already on the
+            // wire still has to drain before this fiber owns the connection.
+            this.pipelineIsIdle()
+              ? Effect.void
+              : Effect.onInterrupt(restore(this.waitPipelineIdle), () => this.owner.release(1)),
+            () => {
+              this.pinned = true
+              const view = new PinnedPgConnection(this)
+              return Effect.as(Scope.addFinalizer(scope, this.unpin(view)), view)
+            }
+          )))
   )
+
+  // Releases `owner` last, so the next pin never sees a half-finished unpin.
+  private readonly unpin = (view: PinnedPgConnection): Effect.Effect<unknown> =>
+    Effect.flatMap(
+      Effect.suspend(() => {
+        view.released = true
+        this.pinned = false
+        // An `UNLISTEN` that took the wire before the release is bounded by its
+        // own timeout, so wait for it rather than treating it as leaked work.
+        return view.unlistening > 0 ? Effect.as(this.wire.take(1), true) : this.wire.takeIfAvailable(1)
+      }),
+      (idle) => {
+        // Retire rather than wait indefinitely for leaked work to finish.
+        if (!idle || view.listeners > 0) {
+          this.fatal(connectionQueryError(
+            new Error("Pinned connection released with work outstanding"),
+            "PgConnection: Pinned connection released with work outstanding"
+          ))
+        } else if (view.startedIdle && this.transactionStatus !== "I") {
+          // An unfinished transaction the pin began would leak into the next
+          // checkout; transactions open before the pin belong to the caller.
+          this.fatal(connectionQueryError(
+            new Error("Pinned connection released inside a transaction"),
+            "PgConnection: Pinned connection released inside a transaction"
+          ))
+        }
+        return idle ? Effect.andThen(this.wire.release(1), this.owner.release(1)) : this.owner.release(1)
+      }
+    )
 
   private readonly run = (
     encode: EncodeCycle,
@@ -1074,6 +1117,10 @@ class PinnedPgConnection implements PgConnection {
 
   get processId(): number {
     return this.base.processId
+  }
+
+  get transactionStatus(): PgProtocol.TransactionStatus {
+    return this.base.transactionStatus
   }
 
   readonly query = (sql: string, params?: ReadonlyArray<unknown>, prepare = true): Effect.Effect<Result, SqlError> =>
@@ -1904,9 +1951,7 @@ class QueryMachine implements Consumer {
         // Every phase drains the same way: the backend skips the rest of the
         // cycle and sends `ReadyForQuery` after the `Sync` that closes it, so
         // a statement it refused to parse leaves the session usable.
-        this.failure = new SqlError({
-          reason: classifyFields(message.fields, "PgConnection: Query failed", "query")
-        })
+        this.failure = queryResponseError(message.fields)
         this.phase = "error"
         return
       }
@@ -2219,9 +2264,7 @@ const streamRows = (
           phase = "complete"
           return
         case "ErrorResponse": {
-          failure = new SqlError({
-            reason: classifyFields(message.fields, "PgConnection: Query failed", "query")
-          })
+          failure = queryResponseError(message.fields)
           phase = "error"
           return
         }
@@ -2703,6 +2746,9 @@ const connect = (
   })
 
 const ignoreError = (_: Error) => {}
+
+const queryResponseError = (fields: PgProtocol.ErrorFields): SqlError =>
+  new SqlError({ reason: classifyFields(fields, "PgConnection: Query failed", "query") })
 
 const classifyFields = (
   fields: PgProtocol.ErrorFields,

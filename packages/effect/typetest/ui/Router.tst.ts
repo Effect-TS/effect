@@ -15,6 +15,12 @@ const AppRoute = Route.union({
 const SearchRoute = AppRoute.subset(["Search"])
 const search = SearchRoute.Search()
 
+it("restricts masks to the route union", () => {
+  const options = { mask: AppRoute.Home() }
+  expect(Router.patchSearch).type.toBeCallableWith(AppRoute, search, {}, options)
+  expect(Router.patchSearch).type.not.toBeCallableWith(SearchRoute, search, {}, options)
+})
+
 describe("Router.patchSearch", () => {
   it("types the patch by the held route's search fields", () => {
     expect<Router.SearchPatch<typeof search>>().type.toBe<

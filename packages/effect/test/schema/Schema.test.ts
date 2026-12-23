@@ -39,6 +39,7 @@ import { TestSchema } from "effect/testing"
 import { produce } from "immer"
 import { deepStrictEqual, fail, strictEqual } from "node:assert"
 import { inspect } from "node:util"
+import { vi } from "vitest"
 import {
   assertExitSuccess,
   assertFalse,
@@ -104,6 +105,20 @@ describe("Schema", () => {
   })
 
   describe("SchemaError", () => {
+    it.effect("keeps the original issue on deferred decoding and encoding failures", () =>
+      Effect.gen(function*() {
+        const issue = new SchemaIssue.InvalidValue()
+        const fail = SchemaGetter.transformEffect<string, string>(() => Effect.suspend(() => Effect.fail(issue)))
+        const schema = Schema.String.pipe(Schema.decodeTo(Schema.String, { decode: fail, encode: fail }))
+        for (const parse of [Schema.decodeUnknownEffect(schema), Schema.encodeUnknownEffect(schema)]) {
+          const error = yield* Effect.flip(parse("bad", { reportInput: true }))
+          assertTrue(error instanceof Schema.SchemaError)
+          assertTrue(error.issue._tag === "Encoding")
+          strictEqual(error.issue.input, "bad")
+          strictEqual(error.issue.issue, issue)
+        }
+      }))
+
     it("serializes as a tagged formatted message", () => {
       const schema = Schema.Struct({ profile: Schema.Struct({ email: Schema.String }) })
       const result = Schema.decodeUnknownResult(schema)({ profile: { email: null } })
@@ -908,6 +923,21 @@ Missing key
         []
       )
       deepStrictEqual(ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b", "a"])
+    })
+
+    it("clears an earlier default when a later signature omits the same field", () => {
+      const schema = Schema.make<Schema.Codec<unknown>>(
+        new SchemaAST.Objects([
+          new SchemaAST.PropertySignature(
+            "a",
+            Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("x"))).ast
+          ),
+          new SchemaAST.PropertySignature("a", Schema.optionalKey(Schema.Number).ast)
+        ], [])
+      )
+      const decode = Schema.decodeUnknownSync(schema)
+      deepStrictEqual(decode({}), {})
+      deepStrictEqual(decode({}, { errors: "all" }), {})
     })
 
     describe("onExcessProperty", () => {
@@ -6824,6 +6854,16 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  it("File guard accepts files when File is installed after import", async () => {
+    vi.resetModules()
+    vi.stubGlobal("File", undefined)
+    const schema = await import("effect/Schema").finally(() => {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    })
+    assertTrue(schema.is(schema.File)(new File([], "a.txt")))
+  })
+
   it("FormData guard", () => {
     const is = Schema.is(Schema.FormData)
     assertTrue(is(new FormData()))
@@ -8240,6 +8280,17 @@ Expected a value between -2147483648 and 2147483647`
         strictEqual(B.aStatic, "value")
       })
     })
+
+    it("only enumerates own fields in for...in", () => {
+      class A extends Schema.Class<A>("A")({ a: Schema.String }) {}
+      const instance = new A({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in instance) {
+        keys.push(key)
+      }
+      assert.deepStrictEqual(keys, ["a"])
+      assert.strictEqual(String(instance), `A({"a":"x"})`)
+    })
   })
 
   describe("TaggedClass", () => {
@@ -8347,6 +8398,16 @@ Expected a value between -2147483648 and 2147483647`
           parseOptions: { onExcessProperty: "error" }
         })
       )
+    })
+
+    it("only enumerates own fields in for...in", () => {
+      class A extends Schema.TaggedClass<A>()("A", { a: Schema.String }) {}
+      const instance = new A({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in instance) {
+        keys.push(key)
+      }
+      assert.deepStrictEqual(keys, ["_tag", "a"])
     })
   })
 
@@ -8516,6 +8577,17 @@ Expected a value between -2147483648 and 2147483647`
       }) {}
       const err = new E({ message: "my message" })
       strictEqual(String(err), `E: my message`)
+    })
+
+    it("does not expose inherited name to for...in enumeration", () => {
+      class E extends Schema.Error<E>("E")({ a: Schema.String }) {}
+      const err = new E({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in err) {
+        keys.push(key)
+      }
+      assert.strictEqual(err.name, "E")
+      assert.isFalse(keys.includes("name"))
     })
   })
 

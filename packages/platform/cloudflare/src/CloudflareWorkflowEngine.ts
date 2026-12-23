@@ -25,10 +25,11 @@ import * as Schedule from "effect/Schedule"
 import * as Workflow from "effect/workflow/Workflow"
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine"
 import { encodeName } from "./internal/clusterName.ts"
-import { type Registrations, sharedRegistry } from "./internal/clusterRegistry.ts"
+import { CurrentRegistrations, type Registrations, sharedRegistry } from "./internal/clusterRegistry.ts"
 import { callDurableObject } from "./internal/transport.ts"
 import { CurrentExecutionHandle, type WorkflowRegistration, type WorkflowStub } from "./internal/workflowRegistry.ts"
-import { InterruptSignalName } from "./internal/workflowRuntime.ts"
+import { childResultName, detachedChildName, InterruptSignalName } from "./internal/workflowRuntime.ts"
+import { isComplete } from "./internal/workflowStorage.ts"
 import { decodeExit, decodeResult, encodeExit, encodePayload } from "./internal/workflowWire.ts"
 
 /**
@@ -124,17 +125,31 @@ export const makeFromPeers = Effect.fnUntraced(function*(resolve: Resolve, regis
 
     execute: Effect.fnUntraced(function*(workflow, opts) {
       const context = yield* Effect.context<never>()
-      const payload = yield* encodePayload(workflow, opts.payload, context)
-      // A detached child keeps no parent, so neither its completion nor a
-      // failed run wakes the parent.
-      const parent = opts.parent === undefined || opts.detached
+      // A replaying parent reads its own copy of a finished child's result, and
+      // does not start a detached child twice: the child may have expired.
+      const handle = opts.parent === undefined
         ? undefined
-        : { workflowName: opts.parent.workflow._tag, executionId: opts.parent.executionId }
-      const text = yield* callExecution(
-        workflow._tag,
-        opts.executionId,
-        (stub) => stub.run(payload, { discard: opts.discard, parent })
-      )
+        : Option.getOrUndefined(yield* Effect.serviceOption(CurrentExecutionHandle))
+      const detachedName = detachedChildName(workflow._tag, opts.executionId)
+      if (opts.detached && handle?.loadDeferred(detachedName) !== undefined) return undefined
+      const resultName = childResultName(workflow._tag, opts.executionId)
+      let text = handle?.loadDeferred(resultName)
+      if (text === undefined) {
+        const payload = yield* encodePayload(workflow, opts.payload, context)
+        // A detached child keeps no parent, so neither its completion nor a
+        // failed run wakes the parent.
+        const parent = opts.parent === undefined || opts.detached
+          ? undefined
+          : { workflowName: opts.parent.workflow._tag, executionId: opts.parent.executionId }
+        text = yield* callExecution(
+          workflow._tag,
+          opts.executionId,
+          (stub) => stub.run(payload, { discard: opts.discard, parent })
+        )
+        if (opts.detached) handle?.saveDeferred(detachedName, "")
+        // Empty when a discarded child is still running.
+        else if (handle !== undefined && text !== "" && isComplete(text)) handle.saveDeferred(resultName, text)
+      }
       if (opts.discard) return undefined
       return yield* decodeResult(workflow, text, context)
     }) as WorkflowEngine.Encoded["execute"],
@@ -220,3 +235,72 @@ export const makeFromPeers = Effect.fnUntraced(function*(resolve: Resolve, regis
  */
 export const layer = (options: LayerOptions): Layer.Layer<WorkflowEngine.WorkflowEngine> =>
   Layer.effect(WorkflowEngine.WorkflowEngine)(make(options))
+
+/**
+ * Creates a layer that deletes a workflow's finished executions once they are
+ * older than `retention`.
+ *
+ * **When to use**
+ *
+ * Use when a workflow would otherwise keep the Durable Object storage of every
+ * execution it has ever run.
+ *
+ * **Details**
+ *
+ * Each execution deletes its own storage from its Durable Object alarm, once it
+ * succeeded, failed or was interrupted more than `retention` ago. Running and
+ * suspended executions are kept, including ones parked by
+ * `Workflow.SuspendOnFailure`.
+ *
+ * A parent workflow keeps its own copy of its children's results, so a child can
+ * be deleted while the parent is still suspended.
+ *
+ * **Gotchas**
+ *
+ * - Executing a workflow again with the same idempotency key after deletion
+ *   starts a new execution, and polling the old execution returns nothing.
+ * - Choose a `retention` longer than any caller's retry window. A retry that
+ *   arrives after deletion runs the workflow again. So does a caller still
+ *   waiting on `execute`, which by default checks a suspended execution at least
+ *   every 30 seconds.
+ * - A signal that arrives after deletion stays stored, and a new execution with
+ *   the same idempotency key reads it.
+ * - Executions started before version 4.2.2 are never deleted. Ones that
+ *   finished before this layer was added are only deleted after something next
+ *   contacts them, such as a poll.
+ * - With `CloudflareCluster.layerFromPeers`, provide the cluster layer to this
+ *   layer, as for workflow handlers. Otherwise it has no effect on that cluster.
+ *
+ * **Example** (Deleting month-old executions)
+ *
+ * ```ts
+ * import { CloudflareWorkflowEngine } from "@effect/platform-cloudflare"
+ * import { Effect, Layer, Schema } from "effect"
+ * import { Workflow } from "effect/workflow"
+ *
+ * const SendInvoice = Workflow.make("SendInvoice", {
+ *   payload: { id: Schema.String },
+ *   idempotencyKey: ({ id }) => id
+ * })
+ *
+ * export const SendInvoiceLive = Layer.mergeAll(
+ *   SendInvoice.toLayer(() => Effect.void),
+ *   CloudflareWorkflowEngine.retention({ workflow: SendInvoice, retention: "30 days" })
+ * )
+ * ```
+ *
+ * @stability experimental
+ * @category layers
+ * @since 4.2.2
+ */
+export const retention = (options: {
+  readonly workflow: Workflow.Any
+  readonly retention: Duration.Input
+}): Layer.Layer<never> =>
+  Layer.effectDiscard(Effect.gen(function*() {
+    const { retentions } = yield* CurrentRegistrations
+    const name = options.workflow._tag
+    const millis = Duration.toMillis(options.retention)
+    if (!retentions.register(name, millis)) return
+    yield* Effect.addFinalizer(() => Effect.sync(() => retentions.unregister(name, millis)))
+  }))

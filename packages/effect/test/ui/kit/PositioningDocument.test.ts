@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Stream } from "effect"
+import { Effect, Exit, Scope, Stream } from "effect"
 import { Positioning } from "effect/ui/kit"
 import { notWebKit, tick, visualViewport } from "./utils/document.ts"
 
@@ -315,6 +315,80 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(node.style.top, "120px")
     }).pipe(Effect.scoped))
+
+  it.effect("defers and coalesces scroll placement to animation frames without delaying resize or running after cleanup", () =>
+    Effect.gen(function*() {
+      const { visual } = yield* visualViewport
+      yield* notWebKit
+      const { cancelAnimationFrame, requestAnimationFrame } = window
+      const queued = new Map<number, FrameRequestCallback>()
+      let nextFrame = 0
+      window.requestAnimationFrame = (callback) => {
+        const id = ++nextFrame
+        queued.set(id, callback)
+        return id
+      }
+      window.cancelAnimationFrame = (id) => {
+        queued.delete(id)
+      }
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          window.requestAnimationFrame = requestAnimationFrame
+          window.cancelAnimationFrame = cancelAnimationFrame
+        })
+      )
+      const flush = () => {
+        const callbacks = Array.from(queued.values())
+        queued.clear()
+        for (const callback of callbacks) callback(0)
+      }
+
+      const scope = yield* Scope.fork(yield* Effect.scope)
+      const { node } = yield* track(false).pipe(Scope.provide(scope))
+      assert.strictEqual(node.style.left, "140px")
+      assert.strictEqual(node.style.top, "120px")
+
+      // Document scrolls defer placement and coalesce into one animation frame.
+      rects.set("anchor", { x: 200, y: 100, width: 80, height: 20 })
+      document.dispatchEvent(new Event("scroll"))
+      assert.strictEqual(node.style.left, "140px")
+      const pending = Array.from(queued.keys())
+      assert.strictEqual(pending.length, 1)
+      rects.set("anchor", { x: 300, y: 100, width: 80, height: 20 })
+      document.dispatchEvent(new Event("scroll"))
+      assert.strictEqual(node.style.left, "140px")
+      // A later scroll keeps the queued frame instead of replacing it.
+      assert.deepStrictEqual(Array.from(queued.keys()), pending)
+      flush()
+      assert.strictEqual(node.style.left, "340px")
+
+      // Window and visualViewport resize still update immediately.
+      rects.set("anchor", { x: 100, y: 100, width: 80, height: 20 })
+      window.dispatchEvent(new Event("resize"))
+      assert.strictEqual(node.style.left, "140px")
+      assert.strictEqual(queued.size, 0)
+      visual.move({ height: 150 }, "resize")
+      assert.strictEqual(node.style.top, "40px")
+      assert.strictEqual(queued.size, 0)
+
+      // visualViewport scrolls also defer and coalesce until the next animation frame.
+      visual.move({ offsetTop: 40 }, "scroll")
+      assert.strictEqual(node.style.top, "40px")
+      visual.move({ offsetTop: 90 }, "scroll")
+      assert.strictEqual(node.style.top, "40px")
+      assert.strictEqual(queued.size, 1)
+      flush()
+      assert.strictEqual(node.style.top, "120px")
+
+      // Closing the mount cancels any pending scroll frame.
+      rects.set("anchor", { x: 400, y: 100, width: 80, height: 20 })
+      document.dispatchEvent(new Event("scroll"))
+      assert.strictEqual(queued.size, 1)
+      yield* Scope.close(scope, Exit.void)
+      assert.strictEqual(queued.size, 0)
+      flush()
+      assert.strictEqual(node.style.left, "140px")
+    }))
 })
 
 const wrapped = [{ x: 300, y: 200, width: 200, height: 20 }, {

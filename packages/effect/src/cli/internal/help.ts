@@ -13,11 +13,11 @@ import * as Param from "../Param.ts"
 import { toFlagDoc, toImpl } from "./command.ts"
 
 /** @internal */
-export const dedupeGlobalFlags = (
-  flags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
-): ReadonlyArray<GlobalFlag.GlobalFlag<any>> => {
-  const seen = new Set<GlobalFlag.GlobalFlag<any>>()
-  const deduped: Array<GlobalFlag.GlobalFlag<any>> = []
+export const dedupeGlobalFlags = <R>(
+  flags: ReadonlyArray<GlobalFlag.GlobalFlag<any, R>>
+): ReadonlyArray<GlobalFlag.GlobalFlag<any, R>> => {
+  const seen = new Set<GlobalFlag.GlobalFlag<any, R>>()
+  const deduped: Array<GlobalFlag.GlobalFlag<any, R>> = []
   for (const flag of flags) {
     if (seen.has(flag)) {
       continue
@@ -32,8 +32,8 @@ export const dedupeGlobalFlags = (
  * Returns the resolved command lineage for the provided path.
  * Includes the root command as the first element.
  */
-export const getCommandsForCommandPath = <Name extends string, Input, E, R, ContextInput>(
-  command: Command<Name, Input, ContextInput, E, R>,
+export const getCommandsForCommandPath = <Name extends string, Input, E, R, ContextInput, RParse>(
+  command: Command<Name, Input, ContextInput, E, R, RParse>,
   commandPath: ReadonlyArray<string>
 ): ReadonlyArray<Command.Any> => {
   const commands: Array<Command.Any> = [command]
@@ -65,11 +65,11 @@ export const getCommandsForCommandPath = <Name extends string, Input, E, R, Cont
  * Returns active global flags for a command path.
  * Built-ins are prepended and declarations are collected root -> leaf.
  */
-export const getGlobalFlagsForCommandPath = <Name extends string, Input, E, R, ContextInput>(
-  command: Command<Name, Input, ContextInput, E, R>,
+export const getGlobalFlagsForCommandPath = <Name extends string, Input, E, R, ContextInput, RParse>(
+  command: Command<Name, Input, ContextInput, E, R, RParse>,
   commandPath: ReadonlyArray<string>,
-  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
-): ReadonlyArray<GlobalFlag.GlobalFlag<any>> => {
+  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any, RParse>>
+): ReadonlyArray<GlobalFlag.GlobalFlag<any, RParse>> => {
   const commands = getCommandsForCommandPath(command, commandPath)
   const declared = commands.flatMap((current) => toImpl(current).globalFlags)
   return dedupeGlobalFlags([
@@ -78,8 +78,8 @@ export const getGlobalFlagsForCommandPath = <Name extends string, Input, E, R, C
   ])
 }
 
-const collectDeclaredGlobalFlags = (command: Command.Any): ReadonlyArray<GlobalFlag.GlobalFlag<any>> => {
-  const collected: Array<GlobalFlag.GlobalFlag<any>> = []
+const collectDeclaredGlobalFlags = (command: Command.Any): ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>> => {
+  const collected: Array<GlobalFlag.GlobalFlag<any, unknown>> = []
 
   const visit = (current: Command.Any): void => {
     const impl = toImpl(current)
@@ -111,9 +111,8 @@ const getInheritedFlagsForCommandPath = (
   for (const ancestor of commands.slice(0, -1)) {
     const ancestorImpl = toImpl(ancestor)
     for (const flag of ancestorImpl.contextConfig.flags) {
-      const singles = Param.extractSingleParams(flag)
-      const metadata = Param.getParamMetadata(flag)
-      for (const single of singles) {
+      for (const entry of Param.collectEntries(flag)) {
+        const { single } = entry
         if (seen.has(single.name)) {
           continue
         }
@@ -121,7 +120,7 @@ const getInheritedFlagsForCommandPath = (
           continue
         }
         seen.add(single.name)
-        inheritedFlags.push(toFlagDoc(single, metadata))
+        inheritedFlags.push(toFlagDoc(entry))
       }
     }
   }
@@ -133,10 +132,10 @@ const getInheritedFlagsForCommandPath = (
  * Returns all global flags declared in a command tree.
  * Built-ins are prepended and command declarations are deduplicated by identity.
  */
-export const getGlobalFlagsForCommandTree = <Name extends string, Input, E, R, ContextInput>(
-  command: Command<Name, Input, ContextInput, E, R>,
-  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
-): ReadonlyArray<GlobalFlag.GlobalFlag<any>> =>
+export const getGlobalFlagsForCommandTree = (
+  command: Command.Any,
+  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>
+): ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>> =>
   dedupeGlobalFlags([
     ...builtIns,
     ...collectDeclaredGlobalFlags(command)
@@ -147,10 +146,10 @@ export const getGlobalFlagsForCommandTree = <Name extends string, Input, E, R, C
  * Navigates through the command hierarchy to find the right command.
  * Reads active global flags for the path and includes them in the help doc.
  */
-export const getHelpForCommandPath = <Name extends string, Input, E, R, ContextInput>(
-  command: Command<Name, Input, ContextInput, E, R>,
+export const getHelpForCommandPath = <Name extends string, Input, E, R, ContextInput, RParse>(
+  command: Command<Name, Input, ContextInput, E, R, RParse>,
   commandPath: ReadonlyArray<string>,
-  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
+  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any, RParse>>
 ): Effect.Effect<HelpDoc, never, never> =>
   Effect.gen(function*() {
     const commands = getCommandsForCommandPath(command, commandPath)
@@ -163,15 +162,14 @@ export const getHelpForCommandPath = <Name extends string, Input, E, R, ContextI
     const flags = getGlobalFlagsForCommandPath(command, commandPath, builtIns)
     const globalFlagDocs: Array<FlagDoc> = []
     for (const flag of flags) {
-      const singles = Param.extractSingleParams(flag.flag)
-      const metadata = Param.getParamMetadata(flag.flag)
-      for (const single of singles) {
+      for (const entry of Param.collectEntries(flag.flag)) {
         // Same rule as command-local flags: hidden globals are still parsed
         // and still trigger their handlers, they just don't appear under
         // "GLOBAL FLAGS" in --help.
-        if (single.hidden) continue
+        if (entry.single.hidden) continue
         globalFlagDocs.push({
-          ...toFlagDoc(single, metadata),
+          // An Action runs only when present, so its default never applies.
+          ...toFlagDoc(flag._tag === "Action" ? { ...entry, defaultValue: undefined } : entry),
           required: false
         })
       }

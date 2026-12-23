@@ -32,6 +32,8 @@ import * as EntityType from "effect/cluster/EntityType"
 import * as ShardId from "effect/cluster/ShardId"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import type * as Layer from "effect/Layer"
+import type { DurableObjectSqlClient } from "./CloudflareCluster.ts"
 import { ClusterRegistry, defaultRegistry, EntityPeers, getRegistry, WorkflowPeers } from "./CloudflareCluster.ts"
 import { decodeName, encodeName } from "./internal/clusterName.ts"
 import { makeEntityKeepAlive } from "./internal/entityKeepAlive.ts"
@@ -48,8 +50,8 @@ import { makeQueueRuntime } from "./internal/queueRuntime.ts"
 import { earliestLeaseExpiry } from "./internal/queueStorage.ts"
 import { makeSingletonRuntime as makeSingletonDriver } from "./internal/singletonRuntime.ts"
 import { ensureSingletonStorage, loadSingletonState, rememberSingletonName } from "./internal/singletonStorage.ts"
-import { makeWorkflowRuntime as makeWorkflowDriver } from "./internal/workflowRuntime.ts"
-import { earliestClockWakeUp, ensureWorkflowStorage, isComplete, loadExecution } from "./internal/workflowStorage.ts"
+import { expiresAt, makeWorkflowRuntime as makeWorkflowDriver } from "./internal/workflowRuntime.ts"
+import { earliestClockWakeUp, isComplete, loadExecution, openWorkflowStorage } from "./internal/workflowStorage.ts"
 
 /**
  * The native Durable Object capabilities a cluster program is built from.
@@ -75,13 +77,20 @@ export interface DurableObjectProgramState {
 /**
  * SQLite storage for one Durable Object activation.
  *
+ * **Gotchas**
+ *
+ * `CloudflareWorkflowEngine.retention` calls `deleteAll` when an execution
+ * expires, which also deletes any rows the host stored in that object.
+ *
  * @stability experimental
  * @category services
  * @since 4.2.2
  */
-export class Sql extends Context.Service<Sql, Pick<DurableObjectStorage, "sql" | "transactionSync" | "transaction">>()(
-  "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/Sql"
-) {}
+export class Sql
+  extends Context.Service<Sql, Pick<DurableObjectStorage, "sql" | "transactionSync" | "transaction" | "deleteAll">>()(
+    "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/Sql"
+  )
+{}
 
 /**
  * Reads, schedules and clears the single alarm for this object.
@@ -106,7 +115,7 @@ export {
    */
   EntityPeers,
   /**
-   * Resolves parent workflows by canonical object name to resume them after completion.
+   * Resolves parent workflows by canonical object name to deliver a completed child's result.
    *
    * @stability experimental
    * @category services
@@ -139,8 +148,6 @@ const exportedPeers = <Stub>(
     return (jurisdiction === undefined ? namespace : namespace.jurisdiction(jurisdiction)).getByName(name)
   }
 })
-
-type WaitUntil = DurableObjectProgramState["waitUntil"]
 
 /**
  * Delivery options accepted by the cluster entity transport program.
@@ -225,7 +232,10 @@ export type ClusterEntityProgram = {
  * @since 4.1.3
  */
 export const makeClusterEntityProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
-  return yield* makeEntityRuntime(state.id.name, (promise) => state.waitUntil(promise)).pipe(
+  return yield* makeEntityRuntime({
+    name: state.id.name,
+    waitUntil: (promise) => state.waitUntil(promise)
+  }).pipe(
     Effect.provideService(EntityPeers, exportedPeers(state, "ClusterEntity")),
     Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
@@ -234,16 +244,63 @@ export const makeClusterEntityProgram = Effect.fnUntraced(function*(state: Durab
 
 /**
  * Creates the entity mailbox and keep-alive runtime once per activation.
- * Pass the canonical object name or `undefined` on an unnamed alarm wake.
- * Use `waitUntil` to keep the event alive for background work and forward
- * RPCs and alarms to the returned program.
+ * Forward RPCs and alarms to the returned program.
+ *
+ * **Example** (Giving handlers a service from their own Durable Object)
+ *
+ * ```ts
+ * import { CloudflareCluster, CloudflareDurableObjectPrograms } from "@effect/platform-cloudflare"
+ * import { Context, Effect, Layer } from "effect"
+ *
+ * class Counter extends Context.Service<Counter, {
+ *   readonly increment: Effect.Effect<void>
+ * }>()("Counter") {}
+ *
+ * const CounterLive = Layer.effect(
+ *   Counter,
+ *   Effect.gen(function*() {
+ *     const sql = yield* CloudflareCluster.DurableObjectSqlClient
+ *     yield* sql`CREATE TABLE IF NOT EXISTS counts (at INTEGER)`.pipe(Effect.orDie)
+ *     return {
+ *       increment: sql`INSERT INTO counts VALUES (unixepoch())`.pipe(Effect.orDie, Effect.asVoid)
+ *     }
+ *   })
+ * )
+ *
+ * export const makeRuntime = (name: string | undefined, waitUntil: (promise: Promise<unknown>) => void) =>
+ *   CloudflareDurableObjectPrograms.makeEntityRuntime({ name, waitUntil, services: CounterLive })
+ * ```
  *
  * @stability experimental
  * @category constructors
  * @since 4.2.2
  */
 export const makeEntityRuntime = Effect.fnUntraced(
-  function*(objectName: string | undefined, waitUntil: WaitUntil) {
+  function*(options: {
+    /** The canonical object name, or `undefined` on an unnamed alarm wake. */
+    readonly name: string | undefined
+    /** Keeps the current event alive for background work. */
+    readonly waitUntil: (promise: Promise<unknown>) => void
+    /**
+     * Services of this Durable Object for the entity's handlers.
+     *
+     * **Details**
+     *
+     * They are built with the handlers and closed with them, and replace
+     * services of the same key from the application layer. The types cannot see
+     * them, so a handler that requires one still needs it when registered. Use
+     * a `Context.Reference` or `Effect.serviceOption` to avoid that.
+     *
+     * **Gotchas**
+     *
+     * - A defect restarts the handlers and rebuilds this layer. Keep state that
+     *   must survive that, such as accepted WebSockets, outside it.
+     * - Open transactions with `DurableObjectSqlClient.withTransaction`. Rolling
+     *   back one opened on the raw storage can also discard another handler's
+     *   stored reply, so its request runs again.
+     */
+    readonly services?: Layer.Layer<never, never, DurableObjectSqlClient> | undefined
+  }) {
     const registry = getRegistry(yield* ClusterRegistry)
     const storage = yield* Sql
     const { sql } = storage
@@ -253,7 +310,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
     const stored = loadEntityState(sql)
     // An alarm wake may carry no `id.name`; fall back to the name stored by an
     // earlier activation, so heartbeat and `deliverAt` alarms still run.
-    const entityName = objectName ?? stored.name ?? ""
+    const entityName = options.name ?? stored.name ?? ""
     const name = decodeName(entityName)
     if (name === undefined) {
       return yield* Effect.die(new Error("ClusterEntity requires a canonical entity Durable Object name"))
@@ -277,8 +334,9 @@ export const makeEntityRuntime = Effect.fnUntraced(
       }),
       entityName,
       keepAlive,
-      waitUntil: (effect) => waitUntil(Effect.runPromise(effect)),
-      getNamespace: () => peers
+      waitUntil: (effect) => options.waitUntil(Effect.runPromise(effect)),
+      getNamespace: () => peers,
+      services: options.services
     })
     // A stored keep-alive flag arms the heartbeat too. That repairs the chain
     // after Cloudflare dropped an alarm whose retries all failed, or after a
@@ -318,9 +376,8 @@ export interface ClusterWorkflowRunOptions {
 
 /**
  * How a workflow resume was requested. `"explicit"` (the default) always
- * replays the execution; `"automatic"`, used for a child's completion wake,
- * leaves an execution suspended by `Workflow.SuspendOnFailure` parked until
- * an explicit resume.
+ * replays the execution; `"automatic"` leaves an execution suspended by
+ * `Workflow.SuspendOnFailure` parked until an explicit resume.
  *
  * @stability experimental
  * @category models
@@ -359,17 +416,21 @@ export type ClusterWorkflowProgram = {
  *
  * Run the returned Effect once per Durable Object activation, after the
  * Worker application (the workflow handler registrations) is initialized. It
- * ensures the workflow tables and re-arms the single alarm from the earliest
- * pending clock before returning the handler object. The host class must be
- * exported from the Worker entry as `ClusterWorkflow`; child and parent
- * workflow delivery resolves that export through `state.exports`.
+ * upgrades any stored workflow tables and re-arms the single alarm from the
+ * earliest pending clock, or from the expiry of a completed execution, before
+ * returning the handler object. The host class must be exported from the Worker
+ * entry as `ClusterWorkflow`; child and parent workflow delivery resolves that
+ * export through `state.exports`.
  *
  * @stability experimental
  * @category constructors
  * @since 4.1.3
  */
 export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
-  return yield* makeWorkflowRuntime(state.id.name, (promise) => state.waitUntil(promise)).pipe(
+  return yield* makeWorkflowRuntime({
+    name: state.id.name,
+    waitUntil: (promise) => state.waitUntil(promise)
+  }).pipe(
     Effect.provideService(WorkflowPeers, exportedPeers(state, "ClusterWorkflow")),
     Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
@@ -378,33 +439,36 @@ export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: Dur
 
 /**
  * Creates the workflow journal and clock runtime once per activation.
- * Pass the canonical object name or `undefined` on an unnamed alarm wake.
- * Use `waitUntil` to keep the event alive for background work and forward
- * RPCs and alarms to the returned program.
+ * Forward RPCs and alarms to the returned program.
  *
  * @stability experimental
  * @category constructors
  * @since 4.2.2
  */
 export const makeWorkflowRuntime = Effect.fnUntraced(
-  function*(objectName: string | undefined, waitUntil: WaitUntil) {
+  function*(options: {
+    /** The canonical object name, or `undefined` on an unnamed alarm wake. */
+    readonly name: string | undefined
+    /** Keeps the current event alive for background work. */
+    readonly waitUntil: (promise: Promise<unknown>) => void
+  }) {
     const registry = getRegistry(yield* ClusterRegistry)
-    const { sql } = yield* Sql
+    const storage = yield* Sql
+    const { sql } = storage
     const alarm = yield* Alarms
     const peers = yield* WorkflowPeers
     const clock = yield* Clock.Clock
-    ensureWorkflowStorage(sql)
-    let stored: ReturnType<typeof loadExecution>
+    const hasTables = openWorkflowStorage(sql)
+    const stored = hasTables ? loadExecution(sql) : undefined
     let name: string | undefined
-    if (objectName !== undefined) {
-      if (decodeName(objectName) === undefined) {
+    if (options.name !== undefined) {
+      if (decodeName(options.name) === undefined) {
         return yield* Effect.die(new Error("ClusterWorkflow requires a canonical workflow Durable Object name"))
       }
-      name = objectName
+      name = options.name
     } else {
       // An alarm wake carries no `id.name`; recover it from the stored
       // execution so due clocks still fire after eviction.
-      stored = loadExecution(sql)
       name = stored === undefined ? undefined : encodeName(stored.workflowName, stored.executionId)
     }
     let runtime: ReturnType<typeof makeWorkflowDriver> | undefined
@@ -418,15 +482,16 @@ export const makeWorkflowRuntime = Effect.fnUntraced(
         name,
         sql,
         alarm,
+        deleteAll: () => storage.deleteAll(),
         now: () => clock.currentTimeMillisUnsafe(),
-        waitUntil,
+        waitUntil: options.waitUntil,
         getStub: (name) => peers.getByName(name)
       })
       return runtime
     }
-    const wakeUp = earliestClockWakeUp(sql)
-    if (wakeUp !== undefined && !isComplete((stored ?? loadExecution(sql))?.result)) {
-      yield* armAlarm(alarm, wakeUp)
+    if (hasTables) {
+      const wakeUp = isComplete(stored?.result) ? expiresAt(registry.retentions, stored) : earliestClockWakeUp(sql)
+      if (wakeUp !== undefined) yield* armAlarm(alarm, wakeUp)
     }
     const program: ClusterWorkflowProgram = {
       run: (payload, options) => Effect.promise(() => getRuntime().run(payload, options)),
@@ -506,25 +571,27 @@ export type ClusterDurableQueueProgram = {
  * @since 4.1.3
  */
 export const makeClusterDurableQueueProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
-  return yield* makeDurableQueueRuntime(state.id.name).pipe(
+  return yield* makeDurableQueueRuntime({ name: state.id.name }).pipe(
     provideStorage(state.storage)
   )
 })
 
 /**
  * Creates the durable queue and lease runtime once per activation.
- * Pass the canonical object name or `undefined` on an unnamed alarm wake.
  * Forward RPCs and alarms to the returned program.
  *
  * @stability experimental
  * @category constructors
  * @since 4.2.2
  */
-export const makeDurableQueueRuntime = Effect.fnUntraced(function*(objectName?: string) {
+export const makeDurableQueueRuntime = Effect.fnUntraced(function*(options: {
+  /** The canonical object name, or `undefined` on an unnamed alarm wake. */
+  readonly name: string | undefined
+}) {
   const { sql } = yield* Sql
   const alarm = yield* Alarms
   const clock = yield* Clock.Clock
-  if (objectName !== undefined && decodeName(objectName) === undefined) {
+  if (options.name !== undefined && decodeName(options.name) === undefined) {
     return yield* Effect.die(new Error("ClusterDurableQueue requires a canonical queue Durable Object name"))
   }
   const runtime = makeQueueRuntime({
@@ -603,7 +670,7 @@ const wakeSuccess: SingletonWakeResult = { _tag: "Success" }
  * @since 4.1.3
  */
 export const makeClusterSingletonProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
-  return yield* makeSingletonRuntime(state.id.name).pipe(
+  return yield* makeSingletonRuntime({ name: state.id.name }).pipe(
     Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
   )
@@ -611,27 +678,29 @@ export const makeClusterSingletonProgram = Effect.fnUntraced(function*(state: Du
 
 /**
  * Creates the singleton and watchdog runtime once per activation.
- * Pass `Singleton/<name>` or `undefined` on an unnamed alarm wake.
  * Forward RPCs and alarms to the returned program.
  *
  * @stability experimental
  * @category constructors
  * @since 4.2.2
  */
-export const makeSingletonRuntime = Effect.fnUntraced(function*(objectName?: string) {
+export const makeSingletonRuntime = Effect.fnUntraced(function*(options: {
+  /** `Singleton/<name>`, or `undefined` on an unnamed alarm wake. */
+  readonly name: string | undefined
+}) {
   const registry = getRegistry(yield* ClusterRegistry)
   const { sql } = yield* Sql
   const alarm = yield* Alarms
   const clock = yield* Clock.Clock
   ensureSingletonStorage(sql)
-  if (objectName !== undefined) {
-    if (!objectName.startsWith("Singleton/")) {
+  if (options.name !== undefined) {
+    if (!options.name.startsWith("Singleton/")) {
       return yield* Effect.die(new Error("ClusterSingleton requires a Singleton/<name> Durable Object name"))
     }
-    rememberSingletonName(sql, objectName)
+    rememberSingletonName(sql, options.name)
   }
   const stored = loadSingletonState(sql)
-  const name = objectName ?? stored.name
+  const name = options.name ?? stored.name
   let runtime: ReturnType<typeof makeSingletonDriver> | undefined
   const getRuntime = () => {
     if (runtime !== undefined) return runtime

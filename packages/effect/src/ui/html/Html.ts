@@ -278,9 +278,9 @@ export interface SelectOptions {
 export type PointerType = "mouse" | "touch" | "pen" | ""
 
 /**
- * The payload of `click`, `dblclick`, `contextmenu`, `mousedown`,
- * `mouseup` and the pointer events: the button, the position in the
- * viewport, the modifier keys, and the pointer.
+ * The payload of `contextmenu` and the pointer events, and the base of
+ * `ClickPayload`: the button, the position in the viewport, the modifier
+ * keys, and the pointer.
  *
  * **Details**
  *
@@ -306,6 +306,30 @@ export interface PointerPayload {
   readonly meta: boolean
   readonly pointerId: number
   readonly pointerType: PointerType
+}
+
+/**
+ * The payload of `click`, `dblclick`, `mousedown` and `mouseup`: a
+ * `PointerPayload` with `clickCount`, the number of clicks in quick
+ * succession at the same place, this one included.
+ *
+ * **Details**
+ *
+ * `clickCount` is the DOM event's `detail`. A double-click sends `click` with
+ * 1, `click` with 2, then `dblclick` with 2. A click from the keyboard or a
+ * script has 0.
+ *
+ * **Gotchas**
+ *
+ * The browser counts any click that soon follows another, so a handler that
+ * ignores `clickCount > 1` also ignores a deliberate quick second click.
+ *
+ * @stability experimental
+ * @category events
+ * @since 4.2.2
+ */
+export interface ClickPayload extends PointerPayload {
+  readonly clickCount: number
 }
 
 /**
@@ -772,11 +796,11 @@ export interface FocusOutPayload extends FocusWithinPayload, BlurPayload {}
  * @since 4.2.0
  */
 export interface Events {
-  readonly click: PointerPayload
-  readonly dblclick: PointerPayload
+  readonly click: ClickPayload
+  readonly dblclick: ClickPayload
   readonly contextmenu: PointerPayload
-  readonly mousedown: PointerPayload
-  readonly mouseup: PointerPayload
+  readonly mousedown: ClickPayload
+  readonly mouseup: ClickPayload
   readonly pointerdown: PointerPayload
   readonly pointermove: PointerPayload
   readonly pointerup: PointerPayload
@@ -1145,11 +1169,13 @@ export class VoidElement<
    * Declarations written through `element.style` (such as from `onMount`)
    * whose value or priority differs from the previous view's survive when the
    * view's style text changes and win over the view on the same property,
-   * except shorthands set to a `var()` value. A Content Security Policy must
-   * allow inline style attributes (for example,
-   * `style-src-attr 'unsafe-inline'`). Values are not
-   * parsed: a semicolon can start another declaration. Do not pass untrusted
-   * input as a raw value.
+   * except shorthands set to a `var()` value.
+   *
+   * `BrowserHost` applies both `style` and `attr("style", text)` through the
+   * CSS object model, so they work under `style-src-attr 'none'` and the
+   * browser can normalize the style text. Server-rendered HTML still requires
+   * a policy that allows inline style attributes. Only use trusted CSS values.
+   * A semicolon in a value can start another declaration.
    *
    * **Example** (Defining inline styles)
    *

@@ -111,7 +111,7 @@ Then point the agent at `http://127.0.0.1:4774/mcp`, for example in `.mcp.json`:
 
 The plugin adds a `<meta>` tag with the server's URL, `size` and `fields`. Both the plugin's overlay and `DevTools.layer` read these settings.
 
-Without Vite, run `effect-ui-devtools [--port <n>] [--size <n>] [--dispatch] [--field <name>]...` or `DevToolsServer.layer`, and provide `DevTools.layer({ server: "http://127.0.0.1:4774" })`. A server process can add `MessageLog.socket("ws://127.0.0.1:4774/log", { host: "server" })` to show its renders as sessions.
+Without Vite, run `effect-ui-devtools [--port <n>] [--size <n>] [--dispatch] [--field <name>]...` or `DevToolsServer.layer`, and provide `DevTools.layer({ server: "http://127.0.0.1:4774" })`. With `--port 0`, the bin listens on a free port and prints its URL. A server process can add `MessageLog.socket("ws://127.0.0.1:4774/log", { host: "server" })` to show its renders as sessions.
 
 | Tool                 | Does                                                                                          |
 | -------------------- | --------------------------------------------------------------------------------------------- |
@@ -223,6 +223,8 @@ for (const session of inspector.sessions()) {
   }
 }
 ```
+
+`session.state(instance)` gives a mounted instance's current Model and props, encoded, even after its entries leave the buffer.
 
 The inspector reads Wire frames only, and the overlay shows only what it reads, so a `Schema.Redacted` value reaches them, and a copied frame, as the encoder's placeholder. The raw entries the overlay keeps to paint the page stay in memory and are only handed to the app's own views. A Subscription's key and deps and the message text of an error have no Schema to mark them, and are sent in clear: see `MessageLog.Wire`.
 

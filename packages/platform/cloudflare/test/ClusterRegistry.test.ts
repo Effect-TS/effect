@@ -46,7 +46,7 @@ const makeApplication = Effect.fnUntraced(function*(label: string) {
       (database) => Effect.sync(() => database.close())
     )
     const storage = new SqliteStorage(database) as unknown as DurableObjectStorage
-    const runtime = yield* Programs.makeEntityRuntime(name, () => {}).pipe(
+    const runtime = yield* Programs.makeEntityRuntime({ name, waitUntil: () => {} }).pipe(
       Effect.provideService(Programs.Sql, storage),
       Effect.provideService(Programs.Alarms, storage),
       Effect.provideContext(application)

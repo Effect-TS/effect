@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import { identity } from "effect/Function"
+import * as Layer from "effect/Layer"
 import * as Metric from "effect/Metric"
 import * as Option from "effect/Option"
 import * as Pull from "effect/Pull"
@@ -25,6 +26,7 @@ import * as RpcServer from "effect/rpc/RpcServer"
 import type * as Schedule from "effect/Schedule"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
+import type { DurableObjectSqlClient } from "../CloudflareCluster.ts"
 import type { Alarms, EntityDeliveryOptions, EntityInvokeResult, Sql } from "../CloudflareDurableObjectPrograms.ts"
 import { setWithEviction } from "./boundedMap.ts"
 import { encodeName } from "./clusterName.ts"
@@ -106,7 +108,8 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
   entityName = encodeName(address.entityType, address.entityId),
   keepAlive?: EntityKeepAlive,
   replyRegistry?: EntityReplyRegistry,
-  entitySql?: EntitySql
+  entitySql?: EntitySql,
+  services?: EntityManagerOptions["services"]
 ) {
   let cached: CachedHandlers | undefined
   let building: Deferred.Deferred<CachedHandlers> | undefined
@@ -197,24 +200,31 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
 
   const buildHandlers = Effect.fnUntraced(function*() {
     const scope = yield* Scope.make()
-    let context = registration.context.pipe(
-      Context.add(CurrentAddress, address),
-      Context.add(CurrentRunnerAddress, RunnerAddress.make(`${address.entityType}/${address.entityId}`, 0)),
-      Context.add(CurrentEntityName, entityName),
-      Context.add(Scope.Scope, scope)
-    )
-    if (keepAlive !== undefined) {
-      context = Context.add(context, KeepAliveHandler, keepAlive.update)
-    }
-    if (replyRegistry !== undefined) {
-      context = Context.add(context, CurrentReplyRegistry, replyRegistry)
-    }
-    const { handlers, server } = yield* Effect.gen(function*() {
-      if (entitySql !== undefined) {
-        context = Context.merge(
-          context,
-          yield* Scope.provide(entitySql.make(registration.durableObjectSqlClient), scope)
+    const { context, handlers, server } = yield* Effect.gen(function*() {
+      const sql: Context.Context<never> = entitySql === undefined
+        ? Context.empty()
+        : yield* Scope.provide(entitySql.make(registration.durableObjectSqlClient), scope)
+      let context = registration.context
+      if (services !== undefined) {
+        // A new memo map, as the application's would share these services
+        // between Durable Objects. Handlers keep the application's.
+        const built = yield* Layer.buildWithMemoMap(services, Layer.makeMemoMapUnsafe(), scope).pipe(
+          Effect.provideContext(Context.merge(context, sql) as Context.Context<DurableObjectSqlClient>)
         )
+        context = Context.merge(context, Context.omit(Layer.CurrentMemoMap)(built))
+      }
+      context = context.pipe(
+        Context.add(CurrentAddress, address),
+        Context.add(CurrentRunnerAddress, RunnerAddress.make(`${address.entityType}/${address.entityId}`, 0)),
+        Context.add(CurrentEntityName, entityName),
+        Context.add(Scope.Scope, scope),
+        Context.merge(sql)
+      )
+      if (keepAlive !== undefined) {
+        context = Context.add(context, KeepAliveHandler, keepAlive.update)
+      }
+      if (replyRegistry !== undefined) {
+        context = Context.add(context, CurrentReplyRegistry, replyRegistry)
       }
       const handlers = yield* Effect.provideContext(registration.build, context)
       // Capture wrapper flags before the server takes a permit or writes a chunk.
@@ -251,7 +261,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
         Effect.provideContext(Context.add(Context.merge(context, handlersContext), Scope.Scope, serverScope))
       )
       const handle: ServerHandle = { server, scope: serverScope, leases: 0, retired: false, closed: false }
-      return { handlers, server: handle }
+      return { context, handlers, server: handle }
     }).pipe(
       Effect.tapCause((cause) => Scope.close(scope, Exit.failCause(cause)))
     )
@@ -523,6 +533,8 @@ export interface EntityManagerOptions {
       readonly deliverReply: (requestId: string, reply: string) => Promise<boolean>
     }
   } | undefined
+  /** Host services of this Durable Object, built with each handler build. */
+  readonly services?: Layer.Layer<never, never, DurableObjectSqlClient> | undefined
 }
 
 /** @internal */
@@ -653,7 +665,8 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         options.entityName,
         options.keepAlive,
         replyRegistry,
-        entitySql
+        entitySql,
+        options.services
       ),
       (built) => runtime = built
     )

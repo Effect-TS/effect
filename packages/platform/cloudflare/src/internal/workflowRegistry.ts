@@ -48,6 +48,8 @@ export interface WorkflowExecutionHandle extends WorkflowStub {
   readonly loadActivity: (key: string) => string | undefined
   readonly saveActivity: (key: string, exit: string) => void
   readonly loadDeferred: (name: string) => string | undefined
+  /** Stores a deferred without waking the execution. */
+  readonly saveDeferred: (name: string, exit: string) => void
   /** Completes a deferred of this execution from inside its own run. */
   readonly completeOwnDeferred: (name: string, exit: string) => Effect.Effect<void>
 }

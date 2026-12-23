@@ -43,7 +43,9 @@ export const onHover = <Msg, B extends Hovered<Msg>>(
 /**
  * Calls `moved` when a non-touch `pointermove` changes position within `node`,
  * until `signal` aborts. Entry records the position without calling `moved`,
- * so layout changes under a stationary pointer do not count as movement.
+ * so layout changes under a stationary pointer do not count as movement. A
+ * move that enters `node` has the entry's position, so its `movementX` and
+ * `movementY` tell it apart.
  */
 export const watchPointerMoves = (
   node: HTMLElement,
@@ -63,7 +65,8 @@ export const watchPointerMoves = (
     if (!isHover(event)) return
     const x = event.clientX
     const y = event.clientY
-    const changed = last !== null && (last.x !== x || last.y !== y)
+    const changed = event.movementX !== 0 || event.movementY !== 0 ||
+      (last !== null && (last.x !== x || last.y !== y))
     last = { x, y }
     if (changed) moved(event)
   }, options)

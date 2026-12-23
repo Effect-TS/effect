@@ -58,7 +58,8 @@ export const layer = (options: {
   readonly maxQueueSize?: number | undefined
   /** Maximum concurrent export requests for spans/logs, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: OtlpExporter.DropEvent) => void) | undefined
   readonly tracerContext?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
   readonly loggerExportInterval?: Duration.Input | undefined
   readonly loggerExcludeLogSpans?: boolean | undefined
@@ -153,7 +154,8 @@ export const layerFromConfig = (options?: {
   readonly headers?: Headers.Input | undefined
   /** Maximum concurrent export requests for spans/logs, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: OtlpExporter.DropEvent) => void) | undefined
   readonly tracerContext?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
   readonly loggerExcludeLogSpans?: boolean | undefined
   readonly loggerMergeWithExisting?: boolean | undefined
@@ -206,7 +208,8 @@ export const layerJson: (options: {
   readonly maxQueueSize?: number | undefined
   /** Maximum concurrent export requests for spans/logs, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: OtlpExporter.DropEvent) => void) | undefined
   readonly tracerContext?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
   readonly loggerExportInterval?: Duration.Input | undefined
   readonly loggerExcludeLogSpans?: boolean | undefined
@@ -253,7 +256,8 @@ export const layerProtobuf: (options: {
   readonly maxQueueSize?: number | undefined
   /** Maximum concurrent export requests for spans/logs, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: OtlpExporter.DropEvent) => void) | undefined
   readonly tracerContext?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
   readonly loggerExportInterval?: Duration.Input | undefined
   readonly loggerExcludeLogSpans?: boolean | undefined

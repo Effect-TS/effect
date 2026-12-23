@@ -4,7 +4,7 @@
  * Page-wide keyboard shortcuts with `HtmlSubscription.keySequences`, gated on
  * the Model.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"

@@ -6,7 +6,7 @@
   note: "Build the command with Command.make and withDescription, then pass version to Command.run; the old app constructor shape was removed."
 "@effect/cli/CliApp#CliApp.Environment":
   replacement: "Command.Environment"
-  note: "Adds ChildProcessSpawner and Stdio to FileSystem, Path and Terminal; NodeServices.layer and BunServices.layer provide all five."
+  note: "Matches Prompt.Environment (FileSystem, Path, Terminal); Command.run also requires Stdio for arguments. NodeServices.layer and BunServices.layer provide them."
 "@effect/cli/CliApp#make":
   replacement: "Command.make"
   note: "Build the executable Command directly; there is no separate CliApp wrapper."

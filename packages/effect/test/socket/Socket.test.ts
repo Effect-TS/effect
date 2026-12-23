@@ -63,6 +63,14 @@ class TestWebSocket implements Socket.WebSocketLike {
 class PausableTestWebSocket extends TestWebSocket {
   pauseCount = 0
   resumeCount = 0
+  readonly sent: Array<unknown> = []
+  bufferedAmount = 0
+  onSent: ((cause?: Error) => void) | undefined
+
+  override send(data?: unknown, onSent?: (cause?: Error) => void): void {
+    this.sent.push(data)
+    this.onSent = onSent
+  }
 
   pause(): void {
     this.pauseCount++
@@ -292,6 +300,35 @@ describe("Socket", () => {
           assert.deepStrictEqual(ws.closes, closes ?? [[1008, "Inbound message buffer limit exceeded"]])
         }))
     }
+
+    it.effect("waits for a backed up pausable socket to drain", () =>
+      Effect.gen(function*() {
+        const ws = new PausableTestWebSocket(Latch.makeUnsafe(false))
+        ws.readyState = 1
+        const socket = yield* Socket.fromWebSocket(Effect.succeed(ws))
+        yield* socket.reader
+        const { write, writeAll } = yield* socket.writer
+
+        yield* write("a")
+        assert.isUndefined(ws.onSent)
+
+        ws.bufferedAmount = 64 * 1024 + 1
+        const batch = yield* writeAll(["b", "c"]).pipe(Effect.forkChild({ startImmediately: true }))
+        assert.deepStrictEqual(ws.sent, ["a", "b", "c"])
+        assert.isUndefined(batch.pollUnsafe())
+        ws.onSent!()
+        yield* Fiber.join(batch)
+
+        const failed = yield* write("d").pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+        const cause = new Error("write failed")
+        ws.onSent!(cause)
+        assert.deepStrictEqual((yield* Fiber.join(failed)).reason, new Socket.SocketWriteError({ cause }))
+
+        // a closing `ws` drops frames, which the reader reports as a close
+        ws.readyState = 2
+        yield* write("e")
+        assert.isUndefined(ws.onSent)
+      }))
   })
 
   describe("toChannel", () => {

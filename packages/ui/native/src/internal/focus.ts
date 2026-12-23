@@ -39,12 +39,19 @@ export const offScreen = (device: Device, frame: any): boolean => {
     (screen > 0 && frame.screenY >= screen)
 }
 
-const tracked = new WeakSet<Device>()
+const tracked = new WeakMap<Device, any>()
+
+/**
+ * The event that last showed or moved the keyboard, `undefined` once it hides.
+ *
+ * @internal
+ */
+export const lastKeyboardEvent = (device: Device): any => tracked.get(device)
 
 /** Follows the device's keyboard events. @internal */
 export const trackKeyboard = (device: Device): void => {
   if (tracked.has(device)) return
-  tracked.add(device)
+  tracked.set(device, undefined)
   for (
     const event of [
       "keyboardWillShow",
@@ -58,6 +65,7 @@ export const trackKeyboard = (device: Device): void => {
     const shown = event.endsWith("Show")
     const moved = event.endsWith("Frame")
     observe(device, "KeyboardObserver", event, (e) => {
+      tracked.set(device, shown || moved ? e : undefined)
       const frame = e?.endCoordinates
       // A zero-height show event still counts as shown.
       focus.keyboard = shown

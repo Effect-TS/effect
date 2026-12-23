@@ -26,23 +26,23 @@ import type { Command, CommandContext, Environment, ParsedTokens } from "../Comm
 
 interface SubcommandGroup {
   readonly group: string | undefined
-  readonly commands: Arr.NonEmptyReadonlyArray<Command<any, unknown, any, unknown, unknown>>
+  readonly commands: Arr.NonEmptyReadonlyArray<Command<any, unknown, any, unknown, unknown, unknown>>
 }
 
 /**
  * Internal implementation interface with all the machinery.
  * Use toImpl() to access from internal code.
  */
-export interface CommandInternal<Name extends string, Input, E, R, ContextInput>
-  extends Command<Name, Input, ContextInput, E, R>
+export interface CommandInternal<Name extends string, Input, E, R, ContextInput, RParse>
+  extends Command<Name, Input, ContextInput, E, R, RParse>
 {
-  readonly config: ConfigInternal
-  readonly contextConfig: ConfigInternal
+  readonly config: ConfigInternal<RParse>
+  readonly contextConfig: ConfigInternal<RParse>
   readonly service: Context.Key<CommandContext<Name>, ContextInput>
   readonly annotations: Context.Context<never>
-  readonly globalFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
-  readonly parse: (input: ParsedTokens) => Effect.Effect<Input, E | CliError.CliError, Environment>
-  readonly parseContext: (input: ParsedTokens) => Effect.Effect<ContextInput, CliError.CliError, Environment>
+  readonly globalFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any, RParse>>
+  readonly parse: (input: ParsedTokens) => Effect.Effect<Input, E | CliError.CliError, Environment | RParse>
+  readonly parseContext: (input: ParsedTokens) => Effect.Effect<ContextInput, CliError.CliError, Environment | RParse>
   readonly handle: (
     input: Input,
     commandPath: ReadonlyArray<string>
@@ -65,9 +65,10 @@ export const TypeId = "~effect/cli/Command" as const
  * Casts a Command to its internal implementation.
  * For use by internal modules that need access to config, parse, handle, etc.
  */
-export const toImpl = <Name extends string, Input, E, R, ContextInput = {}>(
-  self: Command<Name, Input, ContextInput, E, R>
-): CommandInternal<Name, Input, E, R, ContextInput> => self as CommandInternal<Name, Input, E, R, ContextInput>
+export const toImpl = <Name extends string, Input, E, R, ContextInput = {}, RParse = never>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>
+): CommandInternal<Name, Input, E, R, ContextInput, RParse> =>
+  self as CommandInternal<Name, Input, E, R, ContextInput, RParse>
 
 /* ========================================================================== */
 /* Proto                                                                      */
@@ -89,27 +90,29 @@ export const Proto: Effect.Effect<any, never, any> = {
 /**
  * Internal command constructor. Only accepts already-parsed ConfigInternal.
  */
-export const makeCommand = <const Name extends string, Input, E, R, ContextInput = {}>(options: {
+export const makeCommand = <const Name extends string, Input, E, R, ContextInput = {}, RParse = never>(options: {
   readonly name: Name
   readonly config: ConfigInternal
   readonly contextConfig?: ConfigInternal | undefined
   readonly service?: Context.Key<CommandContext<Name>, ContextInput> | undefined
   readonly annotations?: Context.Context<never> | undefined
-  readonly globalFlags?: ReadonlyArray<GlobalFlag.GlobalFlag<any>> | undefined
+  readonly globalFlags?: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>> | undefined
   readonly description?: string | undefined
   readonly shortDescription?: string | undefined
   readonly alias?: string | undefined
   readonly unlisted?: boolean | undefined
   readonly resolveExamples?: ((commandPath: ReadonlyArray<string>) => ReadonlyArray<Command.Example>) | undefined
   readonly subcommands?: ReadonlyArray<SubcommandGroup> | undefined
-  readonly parse?: ((input: ParsedTokens) => Effect.Effect<Input, E | CliError.CliError, Environment>) | undefined
+  readonly parse?:
+    | ((input: ParsedTokens) => Effect.Effect<Input, E | CliError.CliError, Environment | RParse>)
+    | undefined
   readonly parseContext?:
-    | ((input: ParsedTokens) => Effect.Effect<ContextInput, CliError.CliError, Environment>)
+    | ((input: ParsedTokens) => Effect.Effect<ContextInput, CliError.CliError, Environment | RParse>)
     | undefined
   readonly handle?:
     | ((input: Input, commandPath: ReadonlyArray<string>) => Effect.Effect<void, E, R | Environment>)
     | undefined
-}): Command<Name, Input, ContextInput, E, R> => {
+}): Command<Name, Input, ContextInput, E, R, RParse> => {
   const config = options.config
   const contextConfig = options.contextConfig ?? emptyConfig
   const service = options.service ?? Context.Service<CommandContext<Name>, ContextInput>(`${TypeId}/${options.name}`)
@@ -133,20 +136,6 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
     const args: Array<ArgDoc> = []
     const flags: Array<FlagDoc> = []
 
-    for (const arg of config.arguments) {
-      const singles = Param.extractSingleParams(arg)
-      const metadata = Param.getParamMetadata(arg)
-      for (const single of singles) {
-        args.push({
-          name: single.name,
-          type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
-          description: single.description,
-          required: metadata.isRequired,
-          variadic: metadata.isVariadic
-        })
-      }
-    }
-
     let usage = commandPath.length > 0 ? commandPath.join(" ") : options.name
     // Only render `<subcommand>` in usage when at least one visible subcommand
     // exists; an all-unlisted subcommand tree should look like a leaf command.
@@ -154,19 +143,36 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
       usage += " <subcommand>"
     }
     usage += " [flags]"
-    for (const arg of args) {
-      const argName = arg.variadic ? `<${arg.name}...>` : `<${arg.name}>`
-      usage += ` ${arg.required ? argName : `[${argName}]`}`
+
+    for (const arg of config.arguments) {
+      // Each argument param fills one position; `orElse` alternatives compete
+      // for it, and it may be omitted when any alternative may be.
+      const names: Array<string> = []
+      let required = true
+      for (const entry of Param.collectEntries(arg)) {
+        const { single } = entry
+        const doc: ArgDoc = {
+          name: single.name,
+          type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
+          description: single.description,
+          required: entry.required,
+          variadic: entry.variadic !== undefined,
+          ...toHelpDefault(entry)
+        }
+        args.push(doc)
+        names.push(doc.variadic ? `<${doc.name}...>` : `<${doc.name}>`)
+        required &&= doc.required
+      }
+      const position = names.join(" | ")
+      usage += " " + (required ? (names.length > 1 ? `(${position})` : position) : `[${position}]`)
     }
 
     for (const option of config.flags) {
-      const singles = Param.extractSingleParams(option)
-      const metadata = Param.getParamMetadata(option)
-      for (const single of singles) {
+      for (const entry of Param.collectEntries(option)) {
         // Hidden flags still parse on the command line but are omitted from
         // generated --help output.
-        if (single.hidden) continue
-        flags.push(toFlagDoc(single, metadata))
+        if (entry.single.hidden) continue
+        flags.push(toFlagDoc(entry))
       }
     }
 
@@ -237,14 +243,12 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
 const noExamples = (): ReadonlyArray<Command.Example> => []
 
 /**
- * Converts a single flag param into a FlagDoc for help display.
+ * Converts a flag param entry into a FlagDoc for help display.
  *
  * @internal
  */
-export const toFlagDoc = (
-  single: Param.Single<typeof Param.flagKind, unknown>,
-  metadata: ReturnType<typeof Param.getParamMetadata>
-): FlagDoc => {
+export const toFlagDoc = (entry: Param.ParamEntry): FlagDoc => {
+  const { single } = entry
   const formattedAliases = single.aliases.map((alias) => alias.length === 1 ? `-${alias}` : `--${alias}`)
   const type = single.typeName ?? Primitive.getTypeName(single.primitiveType)
   return {
@@ -252,7 +256,31 @@ export const toFlagDoc = (
     aliases: formattedAliases,
     type: single.optionalValue === undefined ? type : `[=${type}]`,
     description: appendChoiceKeys(single.description, Primitive.getChoiceKeys(single.primitiveType)),
-    required: single.primitiveType._tag !== "Boolean" && !metadata.isOptional
+    required: single.primitiveType._tag !== "Boolean" && entry.required,
+    ...toHelpDefault(entry)
+  }
+}
+
+/**
+ * The static default reported in help. It is omitted when showing it would
+ * leak a secret or describe file contents rather than the path a user passes.
+ * A choice reports the key a user types, not the value it parses to.
+ */
+const toHelpDefault = (entry: Param.ParamEntry): { readonly defaultValue: unknown } | undefined => {
+  if (entry.defaultValue === undefined) return undefined
+  const primitive = entry.single.primitiveType
+  switch (primitive._tag) {
+    case "Redacted":
+    case "FileText":
+    case "FileParse":
+    case "FileSchema":
+      return undefined
+    case "Choice": {
+      const key = Primitive.getChoiceKey(primitive, entry.defaultValue)
+      return key === undefined ? undefined : { defaultValue: key }
+    }
+    default:
+      return { defaultValue: entry.defaultValue }
   }
 }
 
@@ -275,8 +303,8 @@ const appendChoiceKeys = (
  * and `parseContext`, and also by `withSharedFlags` to avoid constructing a
  * full throwaway command.
  */
-export const makeParser = (
-  cfg: ConfigInternal,
+export const makeParser = <R>(
+  cfg: ConfigInternal<R>,
   options?: {
     readonly allowLeftovers?: boolean | undefined
   } | undefined
@@ -294,10 +322,10 @@ export const makeParser = (
  * Parses param values from parsed command arguments into their typed
  * representations.
  */
-const parseParams: (parsedArgs: Param.ParsedArgs, params: ReadonlyArray<Param.Any>) => Effect.Effect<
+const parseParams: <R>(parsedArgs: Param.ParsedArgs, params: ReadonlyArray<Param.Any<R>>) => Effect.Effect<
   readonly [remainingArguments: ReadonlyArray<string>, values: ReadonlyArray<unknown>],
   CliError.CliError,
-  Environment
+  Environment | R
 > = Effect.fnUntraced(function*(parsedArgs, params) {
   const results: Array<unknown> = []
   let currentArguments = parsedArgs.arguments
@@ -321,8 +349,8 @@ const parseParams: (parsedArgs: Param.ParsedArgs, params: ReadonlyArray<Param.An
  * When `contextConfig` is supplied, it is used as the inherited flag set;
  * otherwise the parent's current context config is checked.
  */
-export const checkForDuplicateFlags = <Name extends string, Input, ContextInput, E, R>(
-  parent: Command<Name, Input, ContextInput, E, R>,
+export const checkForDuplicateFlags = <Name extends string, Input, ContextInput, E, R, RParse>(
+  parent: Command<Name, Input, ContextInput, E, R, RParse>,
   subcommands: ReadonlyArray<Command.Any>,
   options?: {
     readonly contextConfig?: ConfigInternal | undefined

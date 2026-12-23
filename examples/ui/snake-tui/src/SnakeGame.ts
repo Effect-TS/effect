@@ -6,8 +6,8 @@ import {
 import { RGBA } from "@opentui/core"
 import { Array } from "effect"
 import { UiSchema } from "effect/ui"
-import * as Position from "snake/domain/position"
-import * as Snake from "snake/domain/snake"
+import * as Position from "snake/domain/snake/position"
+import * as Snake from "snake/domain/snake/snake"
 import {
   GAME_STATE_TEXT,
   keyTable,

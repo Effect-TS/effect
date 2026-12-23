@@ -45,7 +45,12 @@ import * as CloudflarePersistedQueue from "./CloudflarePersistedQueue.ts"
 import * as CloudflareWorkflowEngine from "./CloudflareWorkflowEngine.ts"
 import { setWithEviction } from "./internal/boundedMap.ts"
 import * as Internal from "./internal/clusterName.ts"
-import { makeRegistrations, type Registrations, sharedRegistry } from "./internal/clusterRegistry.ts"
+import {
+  CurrentRegistrations,
+  makeRegistrations,
+  type Registrations,
+  sharedRegistry
+} from "./internal/clusterRegistry.ts"
 import { defaultKeepAliveHeartbeatMillis } from "./internal/entityRegistry.ts"
 import { CurrentEntityName, CurrentReplyRegistry } from "./internal/entityReply.ts"
 import { decodeInvokeResult, decodeReplyFor, encodeRequest } from "./internal/entityWire.ts"
@@ -206,7 +211,7 @@ export class EntityPeers extends Context.Service<EntityPeers, {
 ) {}
 
 /**
- * Resolves parent workflows by canonical object name to resume them after completion.
+ * Resolves parent workflows by canonical object name to deliver a completed child's result.
  *
  * @stability experimental
  * @category services
@@ -214,7 +219,7 @@ export class EntityPeers extends Context.Service<EntityPeers, {
  */
 export class WorkflowPeers extends Context.Service<WorkflowPeers, {
   readonly getByName: (name: string) => {
-    readonly resume: (mode?: Programs.ClusterWorkflowWakeMode) => Promise<void>
+    readonly deferredDone: (name: string, exit: string) => Promise<void>
   }
 }>()(
   "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/WorkflowPeers"
@@ -779,6 +784,7 @@ export const layerFromPeers = (options: PeerOptions): Layer.Layer<
     return Layer.mergeAll(
       clusterLayer({ options, peers, registrations: registry }),
       Layer.succeed(ClusterRegistry, new RegistryHandle(registry)),
+      Layer.succeed(CurrentRegistrations, registry),
       Layer.succeed(EntityPeers, { getByName: (name) => peers.entity(name) }),
       Layer.succeed(WorkflowPeers, { getByName: (name) => peers.workflow(name) })
     )

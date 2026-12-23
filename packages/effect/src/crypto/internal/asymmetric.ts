@@ -285,7 +285,7 @@ const publicOf = async (subtle: SubtleCrypto, privateKey: CryptoKey, spec: Spec)
 export const generateKeyPair = <KP>(
   family: Family,
   crypto: Crypto | undefined,
-  random: SecureRandom.SecureRandom["Service"],
+  random: SecureRandom.SecureRandom,
   algorithm: { readonly name: string },
   params: AlgorithmIdentifier | EcKeyGenParams | RsaHashedKeyGenParams
 ): Effect.Effect<KP, CryptoError.CryptoError> => {

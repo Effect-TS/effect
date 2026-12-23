@@ -220,6 +220,25 @@ describe("MessageStorage", () => {
           .toHaveLength(2)
       }).pipe(Effect.provide(MemoryLayer)))
 
+    it.effect("processedRequests returns nothing for a NaN cutoff or a negative limit", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const completedAt = Date.UTC(2026, 0, 1)
+        for (let id = 1; id <= 2; id++) {
+          const request = yield* makeRequest({ payload: { id } })
+          yield* storage.saveRequest(request)
+          yield* storage.saveReply(yield* makeReply(request, completedAt + id))
+        }
+        const count = (completedBefore: number, limit: number) =>
+          Effect.map(
+            storage.processedRequests({ entityType: "test", tag: GetUserRpc._tag, completedBefore, limit }),
+            (requests) => requests.length
+          )
+        assert.strictEqual(yield* count(completedAt + 3, Infinity), 2)
+        assert.strictEqual(yield* count(NaN, Infinity), 0)
+        assert.strictEqual(yield* count(completedAt + 3, -1), 0)
+      }).pipe(Effect.provide(MemoryLayer)))
+
     it.effect("does not store an AckChunk or Interrupt for a request deleteProcessed removed", () =>
       Effect.gen(function*() {
         const storage = yield* MessageStorage.MessageStorage

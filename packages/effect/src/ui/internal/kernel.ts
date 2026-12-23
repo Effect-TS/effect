@@ -222,6 +222,11 @@ export interface BoundEntry {
 }
 
 /** @internal */
+export interface SavedProps {
+  readonly value: unknown
+}
+
+/** @internal */
 export interface Next {
   readonly model: unknown
   readonly commands: ReadonlyArray<unknown>
@@ -229,6 +234,8 @@ export interface Next {
   readonly lists?: ReadonlyArray<unknown> | undefined
   readonly sends?: ReadonlyArray<unknown> | undefined
   readonly viewTransition?: ReadonlyArray<string> | undefined
+  /** The props an adopted Model was saved under, boxed as they may be `undefined`. */
+  readonly savedProps?: SavedProps | undefined
 }
 
 /** @internal */
@@ -342,7 +349,6 @@ export interface Tree {
   readonly context?: Context.Context<any> | undefined
   closing?: Set<Fiber.Fiber<any, any>> | undefined
   building?: Set<{ readonly flush: number }> | undefined
-  flush?: (() => number) | undefined
   builds?: number | undefined
   failedBuild?: number | undefined
   cached?: (() => void) | undefined
@@ -386,6 +392,8 @@ export interface Tree {
   dirty: Array<Instance>
   scheduled: boolean
   flushing: boolean
+  /** How many flushes began after the mount's. A flush that a view transition holds counts again as it resumes. */
+  flushCount: number
   closed: boolean
 }
 
@@ -434,7 +442,7 @@ export class Instance {
   closed = false
   failure: Cause.Cause<unknown> | undefined = undefined
   live = 0
-  lazy: unknown = undefined
+  lazy: View.Lazies | undefined = undefined
   placed: Map<string, Placed> | undefined = undefined
   closers: Array<() => void> | undefined = undefined
   declare runs: Runs | undefined
@@ -806,11 +814,15 @@ const receive = (
   if (!inst.closed) deliver(inst, message, source)
 }
 
-// Runs `update` and applies its step. Returns whether `applied` synced `inst`.
+// A step and its log entry, to apply with `applied`.
+type Step = readonly [next: Next, seq: number | undefined | void]
+
+// Runs `update` and applies its step, or adds it to `later` to apply. Returns whether `update` stepped.
 const deliver = (
   inst: Instance,
   message: unknown,
-  source: unknown
+  source: unknown,
+  later?: Array<Step>
 ): boolean => {
   const slow = inst.tree.slow
   const from = slow?.update && slow.now()
@@ -850,7 +862,8 @@ const deliver = (
     inst.tree.transitions?.request(next.viewTransition)
   }
   if (next.commands.length > 0) issueAll(inst, next, seq, messageTag(message))
-  applied(inst, next, seq)
+  if (later === undefined) applied(inst, next, seq)
+  else later.push([next, seq])
   return true
 }
 
@@ -977,6 +990,13 @@ export const flush = (
   }
 }
 
+/**
+ * The flush that renders a change made now: the running one, or else the next.
+ *
+ * @internal
+ */
+export const since = (tree: Tree): number => tree.flushing ? tree.flushCount : tree.flushCount + 1
+
 /** @internal */
 export const flushAfter = (tree: Tree, work: () => void): void => {
   tree.scheduled = true
@@ -989,6 +1009,7 @@ export const flushAfter = (tree: Tree, work: () => void): void => {
 
 const flushNow = (tree: Tree, from: bigint | undefined): void => {
   tree.scheduled = true
+  if (!tree.flushing) tree.flushCount++
   tree.flushing = true
   for (;;) {
     if (tree.closed) return
@@ -1082,8 +1103,8 @@ export const authorOf = (inst: Instance): Instance =>
     ? inst.parent!
     : inst
 
-// Inits `inst`: its Model, Commands and first sync, without its view.
-const boot = (inst: Instance): readonly [Next, number | undefined | void] | undefined => {
+// Inits `inst`: its Model and Commands, without its view. Returns the steps to apply once it renders.
+const boot = (inst: Instance): Array<Step> | undefined => {
   let first: Next
   const component = inst.component
   try {
@@ -1105,7 +1126,24 @@ const boot = (inst: Instance): readonly [Next, number | undefined | void] | unde
   component.boot?.(inst)
   issueAll(inst, first, seq, "init")
   component["~first"]?.(inst)
-  return inst.closed ? undefined : [first, seq]
+  const steps: Array<Step> = [[first, seq]]
+  // A Model adopted under other props than it was saved under gets onPropsChange's message before the first render.
+  const saved = first.savedProps
+  const onPropsChange = component.onPropsChange
+  if (saved !== undefined && onPropsChange !== undefined && !inst.closed && !propsEqual(inst.props, saved.value)) {
+    let message: unknown
+    try {
+      message = onPropsChange(inst.props, saved.value)
+    } catch (error) {
+      fail(inst, "props", Cause.die(error))
+    }
+    if (message !== undefined) deliver(inst, message, propsSource, steps)
+  }
+  return inst.closed ? undefined : steps
+}
+
+const applyAll = (inst: Instance, steps: ReadonlyArray<Step>): void => {
+  for (let index = 0; index < steps.length; index++) applied(inst, steps[index][0], steps[index][1])
 }
 
 /**
@@ -1152,7 +1190,7 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
   try {
     const booted = boot(inst)
     const rendered = booted && paint(inst, parent)
-    if (rendered !== undefined) applied(inst, booted![0], booted![1])
+    if (rendered !== undefined) applyAll(inst, booted!)
     return rendered
   } finally {
     busy--
@@ -1190,7 +1228,7 @@ export const bindChild = (
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)
-    if (booted !== undefined) applied(child, booted[0], booted[1])
+    if (booted !== undefined) applyAll(child, booted)
     return child
   } finally {
     busy--
@@ -1554,6 +1592,7 @@ export const settle = (
   wake(owner.tree)
   const old = rec.kids![0]!
   const outer = slot
+  const from = born.length
   slot = at
   try {
     if (
@@ -1586,8 +1625,9 @@ export const settle = (
     unplace(host, parentNode, old)
     release(owner, old)
   } catch (error) {
-    fail(owner, "view", Cause.die(error))
+    fail(owner, "view", Cause.die(error), undefined, from)
   } finally {
+    born.length = from
     slot = outer
   }
 }
@@ -2254,6 +2294,7 @@ export const mount = (
     dirty: [],
     scheduled: true,
     flushing: true,
+    flushCount: 0,
     closed: false,
     entered: 1,
     starts: []
