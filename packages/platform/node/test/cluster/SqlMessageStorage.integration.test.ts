@@ -720,7 +720,7 @@ describe("SqlMessageStorage", () => {
           { timeout: 30_000 }
         )
 
-        for (const cleanup of ["deleteProcessed", "clearReplies"] as const) {
+        for (const cleanup of ["deleteProcessed", "clearReplies", "clearAddress"] as const) {
           it.effect(
             `${cleanup} does not deadlock with a concurrent claim of a late interrupt`,
             () =>
@@ -730,25 +730,15 @@ describe("SqlMessageStorage", () => {
                 const storage = yield* MessageStorage.MessageStorage
                 const snowflake = yield* Snowflake.Generator
                 const cutoff = Date.UTC(2026, 0, 1)
-                // Its id sorts the acknowledgement first in cluster_messages_request_id_idx,
-                // so cleanup waits for it before it reaches the interrupt.
-                const ackId = snowflake.nextUnsafe()
-                const request = yield* makeRequest({ rpc: StreamRpc, payload: StreamRpc.payloadSchema.make({ id: 1 }) })
+                const request = yield* makeRequest()
                 const { address, requestId } = request.envelope
-                const chunk = yield* makeChunkReply(request)
                 yield* storage.saveRequest(request)
-                yield* storage.saveReply(chunk)
-                yield* storage.saveEnvelope(
-                  new Message.OutgoingEnvelope({
-                    envelope: new Envelope.AckChunk({ id: ackId, address, requestId, replyId: chunk.reply.id }),
-                    rpc: StreamRpc
-                  })
-                )
                 yield* storage.saveReply(yield* makeReply(request, cutoff - 1))
                 yield* storage.saveEnvelope(
-                  new Message.OutgoingEnvelope({
-                    envelope: new Envelope.Interrupt({ id: snowflake.nextUnsafe(), address, requestId }),
-                    rpc: StreamRpc
+                  Message.OutgoingEnvelope.interrupt({
+                    id: snowflake.nextUnsafe(),
+                    requestId,
+                    address
                   })
                 )
 
@@ -762,44 +752,65 @@ describe("SqlMessageStorage", () => {
                   }
                 }, Effect.timeout("5 seconds"))
 
+                // Pause cleanup right after it deletes from cluster_replies so a concurrent poll can run.
+                yield* sql`
+                CREATE TRIGGER cluster_test_pause_reply_delete ON cluster_replies AFTER DELETE AS
+                EXEC sp_getapplock @Resource = N'cluster_test_pause', @LockMode = 'Shared', @LockOwner = 'Transaction'
+              `.unprepared
+
                 const holderSpid = yield* Deferred.make<number>()
-                const releaseAck = yield* Latch.make()
+                const releaseGate = yield* Latch.make()
                 const holder = yield* Effect.gen(function*() {
                   const [{ spid }] = yield* sql<{ spid: number }>`SELECT @@SPID AS spid`
-                  yield* sql`SELECT 1 FROM cluster_messages WITH (XLOCK) WHERE id = ${String(ackId)}`.unprepared
+                  yield* sql`
+                  EXEC sp_getapplock @Resource = N'cluster_test_pause', @LockMode = 'Exclusive', @LockOwner = 'Transaction'
+                `.unprepared
                   yield* Deferred.succeed(holderSpid, spid)
-                  yield* releaseAck.await
+                  yield* releaseGate.await
                 }).pipe(sql.withTransaction, Effect.forkChild)
 
                 yield* Effect.gen(function*() {
                   const cleanupFiber = yield* (
                     cleanup === "deleteProcessed"
                       ? storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 100 })
-                      : storage.clearReplies(requestId)
+                      : Effect.as(
+                        cleanup === "clearReplies" ? storage.clearReplies(requestId) : storage.clearAddress(address),
+                        0
+                      )
                   ).pipe(Effect.exit, Effect.forkChild)
                   const cleanupSpid = yield* blockedBy(yield* Deferred.await(holderSpid))
                   const claimFiber = yield* storage.unprocessedMessages([address.shardId]).pipe(
                     Effect.exit,
                     Effect.forkChild
                   )
-                  // Release cleanup once the claim either completes or waits for it
+                  // Release cleanup once the claim either finishes or blocks on it.
                   yield* Effect.race(Fiber.await(claimFiber), blockedBy(cleanupSpid))
-                  yield* releaseAck.open
+                  yield* releaseGate.open
                   yield* Fiber.join(holder)
 
                   const [cleaned, claimed] = yield* Effect.all([Fiber.join(cleanupFiber), Fiber.join(claimFiber)])
                   assert(Exit.isSuccess(cleaned), String(cleaned))
                   assert(Exit.isSuccess(claimed), String(claimed))
-                  assert.deepStrictEqual(claimed.value, [])
-                  const remaining = yield* sql<{ kind: number }>`SELECT kind FROM cluster_messages ORDER BY kind`
-                  assert.deepStrictEqual(
-                    remaining.map((row) => row.kind),
-                    cleanup === "clearReplies" ? [0, 1] : []
-                  )
+                  assert.deepStrictEqual(yield* storage.repliesFor([request]), [])
+                  const remaining = yield* storage.unprocessedMessages([address.shardId])
+                  if (cleanup === "clearReplies") {
+                    const delivered = [...claimed.value, ...remaining]
+                    assert.deepStrictEqual(
+                      delivered.map(({ envelope }) => envelope._tag === "Request" ? envelope.requestId : envelope.id),
+                      [requestId]
+                    )
+                  } else {
+                    if (cleanup === "deleteProcessed") {
+                      assert.strictEqual(cleaned.value, 1)
+                    }
+                    assert.deepStrictEqual(claimed.value, [])
+                    assert.deepStrictEqual(remaining, [])
+                  }
                 }).pipe(Effect.ensuring(
                   Effect.gen(function*() {
-                    yield* releaseAck.open
+                    yield* releaseGate.open
                     yield* Fiber.await(holder)
+                    yield* sql`DROP TRIGGER cluster_test_pause_reply_delete`.unprepared
                     yield* truncate
                   }).pipe(Effect.orDie)
                 ))
