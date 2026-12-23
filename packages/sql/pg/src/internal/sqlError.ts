@@ -40,7 +40,8 @@ export const classifySqlState = (
   props: ErrorProps
 ): SqlErrorReason => {
   if (code !== undefined) {
-    if (code.startsWith("08")) {
+    // too_many_connections and cannot_connect_now
+    if (code.startsWith("08") || code === "53300" || code === "57P03") {
       return new ConnectionError(props)
     }
     if (code.startsWith("28")) {

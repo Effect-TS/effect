@@ -118,26 +118,28 @@ describe("PgPool failed startup", () => {
 
   it.effect("connectRetrySchedule retries connect failures until one is not retryable", () =>
     Effect.scoped(Effect.gen(function*() {
+      // The server is starting, then full, then rejects the password.
+      const refusals = ["57P03", "53300", "28P01"]
       let attempts = 0
       const pool = yield* PgPool.make({
         username: "test",
         maxConnections: 1,
         connectRetrySchedule: Schedule.recurs(5),
         stream: () => {
-          // The first connect drops the socket, the second fails authentication.
-          const attempt = ++attempts
+          // The first connect drops the socket.
+          const refusal = refusals[attempts++ - 1]
           const socket = new Duplex({ read() {}, write() {} })
           queueMicrotask(() =>
-            attempt === 1
+            refusal === undefined
               ? socket.destroy()
-              : socket.push(backendMessage("E", Buffer.from("SFATAL\0C28P01\0Mpassword authentication failed\0\0")))
+              : socket.push(backendMessage("E", Buffer.from(`SFATAL\0C${refusal}\0Mrefused\0\0`)))
           )
           return socket
         }
       })
       const error = yield* Effect.flip(pool.get)
       assert.strictEqual(error.reason._tag, "AuthenticationError")
-      assert.strictEqual(attempts, 2)
+      assert.strictEqual(attempts, 4)
     })))
 })
 
