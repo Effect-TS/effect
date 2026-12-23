@@ -2391,6 +2391,37 @@ describe("Stream", () => {
         )
         assertFailure(result, "Woops")
       }))
+
+    // Reads up to four elements, keeps the first and returns the rest.
+    const takeFirst = Sink.take<number>(4).pipe(
+      Sink.flatMap(([first, ...rest]) => Sink.succeed(first, Array.isArrayNonEmpty(rest) ? rest : undefined))
+    )
+
+    it.effect("processes leftovers after the upstream ends", () =>
+      Effect.gen(function*() {
+        const result = yield* Stream.make(1, 2, 3).pipe(
+          Stream.transduce(takeFirst),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(result, [1, 2, 3])
+      }))
+
+    it.effect("processes leftovers before failing without pulling the upstream again", () =>
+      Effect.gen(function*() {
+        let pulls = 0
+        const failure: Pull.Pull<NonEmptyArray<number>, string> = Effect.suspend(() => {
+          pulls++
+          return Effect.fail("boom")
+        })
+        const result = yield* Stream.make(1, 2, 3).pipe(
+          Stream.concat(Stream.fromPull(Effect.succeed(failure))),
+          Stream.transduce(takeFirst),
+          Stream.catch((error) => Stream.make(error)),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(result, [1, 2, 3, "boom"])
+        assert.strictEqual(pulls, 1)
+      }))
   })
 
   describe("buffer", () => {
