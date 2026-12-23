@@ -629,8 +629,8 @@ export const has: {
  * **Details**
  *
  * In-flight refreshes for this key still return their results to callers
- * without updating the cache. Each closes its own scope when its lookup
- * completes.
+ * without updating the cache. A refresh that started from an existing entry
+ * closes its own scope when its lookup completes.
  *
  * **Gotchas**
  *
@@ -805,7 +805,8 @@ export const refresh: {
  * **Details**
  *
  * In-flight refreshes still return their results to callers without updating the
- * cache. Each closes its own scope when its lookup completes.
+ * cache. A refresh that started from an existing entry closes its own scope when
+ * its lookup completes.
  *
  * If the cache is closed, the effect is interrupted.
  *
