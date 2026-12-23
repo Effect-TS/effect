@@ -160,6 +160,83 @@ describe("HttpApiEndpoint path parameter validation", () => {
   })
 })
 
+describe("HttpApiEndpoint header validation", () => {
+  it("rejects array request and response header schemas", () => {
+    assert.throws(() =>
+      HttpApiEndpoint.get("record", "/e", {
+        headers: { "x-a": Schema.Array(Schema.String) } as any
+      })
+    )
+    assert.throws(() =>
+      HttpApiEndpoint.get("struct", "/e", {
+        headers: Schema.Struct({ "x-a": Schema.Array(Schema.String) }) as any
+      })
+    )
+    assert.throws(() =>
+      HttpApiEndpoint.get("optional", "/e", {
+        headers: { "x-a": Schema.optional(Schema.Array(Schema.String)) } as any
+      })
+    )
+    assert.throws(() =>
+      HttpApiEndpoint.get("disabled", "/e", {
+        disableCodecs: true,
+        headers: { "x-a": Schema.Array(Schema.String) } as any
+      })
+    )
+    assert.throws(() =>
+      HttpApiEndpoint.get("withHeaders", "/e", {
+        success: HttpApiSchema.WithHeaders(Schema.String, {
+          "x-a": Schema.Array(Schema.String)
+        } as any)
+      })
+    )
+    assert.throws(() =>
+      HttpApiEndpoint.get("encodeToWithHeaders", "/e", {
+        error: Schema.String.pipe(
+          HttpApiSchema.encodeToWithHeaders(
+            {
+              body: Schema.String,
+              headers: { "x-a": Schema.Array(Schema.String) } as any
+            },
+            {
+              decode: ({ body }) => body,
+              encode: (body) => ({ body, headers: { "x-a": ["a"] } }) as any
+            }
+          )
+        )
+      })
+    )
+    assert.throws(() =>
+      HttpApiEndpoint.get("upgrade", "/e", {
+        success: HttpApiSchema.Upgrade({
+          protocol: "tcp",
+          headers: { "x-a": Schema.Array(Schema.String) } as any
+        })
+      })
+    )
+  })
+
+  it("allows explicit string codecs for array-valued headers", () => {
+    const JsonArray = Schema.fromJsonString(Schema.Array(Schema.String))
+    const endpoint = HttpApiEndpoint.get("ok", "/e", {
+      headers: {
+        "x-tags": JsonArray,
+        link: Schema.LinkHeaderFromString,
+        "x-count": Schema.Finite,
+        "x-flag": Schema.Boolean,
+        "x-date": Schema.Date,
+        "x-optional": Schema.optional(Schema.String)
+      },
+      success: HttpApiSchema.WithHeaders(Schema.String, {
+        "x-tags": JsonArray,
+        link: Schema.LinkHeaderFromString
+      })
+    })
+
+    assert.isDefined(endpoint.headers)
+  })
+})
+
 describe("HttpApiEndpoint payload schemas", () => {
   it("normalizes payload map keys while preserving the declared content type", () => {
     const contentType = "Application/Vnd.Effect+JSON; Charset=UTF-8"

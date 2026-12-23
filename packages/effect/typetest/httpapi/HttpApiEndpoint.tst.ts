@@ -229,6 +229,32 @@ describe("HttpApiEndpoint", () => {
         >
       >()
     })
+
+    it("rejects array-encoded header schemas while allowing explicit string codecs", () => {
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("a", "/a", {
+        headers: { "x-a": Schema.Array(Schema.String) }
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("a", "/a", {
+        headers: Schema.Struct({ "x-a": Schema.Array(Schema.String) })
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("a", "/a", {
+        headers: { "x-a": Schema.optional(Schema.Array(Schema.String)) }
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("a", "/a", {
+        disableCodecs: true,
+        headers: { "x-a": Schema.Array(Schema.String) }
+      })
+
+      HttpApiEndpoint.get("ok", "/a", {
+        headers: {
+          "x-tags": Schema.fromJsonString(Schema.Array(Schema.String)),
+          link: Schema.LinkHeaderFromString,
+          "x-count": Schema.Finite,
+          "x-flag": Schema.Boolean,
+          "x-date": Schema.Date
+        }
+      })
+    })
   })
 
   describe("payload", () => {
