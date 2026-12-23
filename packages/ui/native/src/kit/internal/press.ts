@@ -1,6 +1,6 @@
 import type * as View from "effect/ui/View"
 import { experimentalProps, isColor, markDirty, mounted } from "../../internal/node.ts"
-import { fire, pointOf, pressed, type Recognizer, rectOf, under, within } from "../../internal/touch.ts"
+import { fire, pointOf, pressed, type Recognizer, touchRectOf, under, within } from "../../internal/touch.ts"
 import type { ViewStyle } from "../../Native.ts"
 import type { NativeNode } from "../../NativeHost.ts"
 
@@ -36,7 +36,7 @@ const none: PressOptions = {}
 
 let owner: NativeNode | undefined
 let options = none
-let rect: ReadonlyArray<number> | null | undefined
+let rect: ReadonlyArray<number> | undefined
 let ripple = false
 let inside = false
 let x0 = 0
@@ -123,7 +123,7 @@ const deactivate = (n: NativeNode, x: number, y: number, now = false) => {
 export const click = (n: NativeNode) => {
   const events = n.events
   if (events?.handlers.pressIn === undefined) return
-  const rect = rectOf(n)
+  const rect = touchRectOf(n)
   const x = rect == null ? 0 : rect[0]! + rect[2]! / 2
   const y = rect == null ? 0 : rect[1]! + rect[3]! / 2
   ;(events.options.pressIn as PressOptions | undefined)?.link?.(n, true)
@@ -142,7 +142,7 @@ export const press: Recognizer = (phase, target, payload) => {
     const n = owner = pressed(target)
     if (n === undefined) return
     options = (n.events!.options.pressIn as PressOptions | undefined) ?? none
-    rect = rectOf(n)
+    rect = touchRectOf(n)
     ripple = options.ripple === true && rect != null && n.host.os === "android"
     longPressed = false
     x0 = x
