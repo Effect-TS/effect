@@ -18,6 +18,7 @@ export interface Template {
   readonly name: string
   readonly description: string
   readonly target: Target
+  readonly component: string
   /** The script that starts the app, such as `dev`. */
   readonly start: string
   /** File contents by path relative to the project root. */
@@ -65,7 +66,91 @@ export const render = (
   const files: Record<string, File> = { ...template.files }
   const { name: _, ...manifest } = JSON.parse(template.files["package.json"] as string)
   files["package.json"] = JSON.stringify({ name: options.name, ...manifest }, null, 2) + "\n"
+  files["README.md"] = readme(template, options.name, options.packageManager, manifest.scripts, {
+    ...manifest.dependencies,
+    ...manifest.devDependencies
+  })
   if (options.packageManager === "pnpm") files["pnpm-workspace.yaml"] = pnpmWorkspace
   if (options.packageManager === "yarn") files[".yarnrc.yml"] = yarnrc
   return files
+}
+
+export const prerequisites = (template: Template): string => {
+  if (template.target === "terminal") return "The start script requires Node.js 26.4+."
+  if (template.name === "native-macos") return "Requires macOS, Xcode and CocoaPods."
+  if (template.name === "native") {
+    return "Android requires the Android SDK and a JDK. iOS requires macOS, Xcode and CocoaPods."
+  }
+  return ""
+}
+
+export const firstRun = (template: Template, manager: PackageManager): Array<string> => {
+  const run = (script: string) => runScript(manager, script)
+  if (template.name === "native-macos") return [run("pods"), run("macos")]
+  if (template.name === "native") return [run("android"), `# Or for iOS: ${run("ios")}`]
+  return [run(template.start)]
+}
+
+const readme = (
+  template: Template,
+  name: string,
+  manager: PackageManager,
+  scripts: Record<string, string>,
+  dependencies: Record<string, string>
+) => {
+  const { component, files, target } = template
+  const run = (script: string) => `\`${runScript(manager, script)}\``
+  const paths = Object.keys(files)
+  const test = paths.find((path) => /\.test\.tsx?$/.test(path))
+  const cases = paths.find((path) => path.endsWith(".cases.ts"))
+  const entry = "src/entry.client.ts" in files ? "src/entry.client.ts" : "src/main.ts"
+  const sections = [
+    `# ${name}`,
+    `${template.description}. [View the original Effect UI project](https://github.com/Effect-TS/effect/tree/main/examples/ui/${template.name}).`,
+    "## Run locally",
+    prerequisites(template),
+    `If you skipped installation, run \`${manager} install\` first.`,
+    `\`\`\`sh\n${firstRun(template, manager).join("\n")}\n\`\`\``,
+    target === "web" ? "Open the local URL printed by Vite." : "",
+    target === "native"
+      ? `The first run builds and launches the app. Once it is installed, ${run("start")} starts Metro on its own.`
+      : "",
+    "start:bun" in scripts ? `With Bun installed, you can also use ${run("start:bun")}.` : "",
+    "## Make a change",
+    `Start in [\`${component}\`](${component}). The model holds the state. The view renders it and sends messages when you interact with the app. The matching update handler computes the next model, and the view refreshes. See [\`${entry}\`](${entry}) for startup.`,
+    template.name === "virtual-list"
+      ? "Open `?demo=chat` to see how loading older messages preserves your scroll position."
+      : "",
+    template.name === "starter"
+      ? "Type your name and follow `ChangedName` from the input to the update handler. Try changing the greeting in `view`."
+      : "",
+    "src/styles.css" in files ? "Edit [`src/styles.css`](src/styles.css) to change the styles." : "",
+    "## Check your changes",
+    test && "test" in scripts ? `Run ${run("test")} for the test suite. Start with [\`${test}\`](${test}).` : "",
+    `Run ${run("typecheck")} to check types and ${run("lint")} to check lint rules and formatting. Use ${
+      run("format")
+    } to format files.`,
+    "bundle" in scripts ? `Run ${run("bundle")} to check the release JavaScript bundle.` : "",
+    "build" in scripts && "preview" in scripts
+      ? `Use ${run("build")} for a production build and ${run("preview")} to serve it locally.`
+      : ""
+  ]
+  if (target === "web" && "@effect/ui-devtools" in dependencies) {
+    sections.push(
+      "## DevTools",
+      "Open the DevTools overlay in the corner of the page during development to inspect messages and model changes."
+    )
+    if (cases) {
+      sections.push(
+        `Open \`/__workbench/\` on the dev server to explore the component states defined in [\`${cases}\`](${cases}).`
+      )
+    }
+  }
+  if ("devtools" in scripts) {
+    sections.push(
+      "## DevTools",
+      `Run ${run("devtools")} in another terminal and open the URL it prints to inspect the app.`
+    )
+  }
+  return sections.filter(Boolean).join("\n\n") + "\n"
 }

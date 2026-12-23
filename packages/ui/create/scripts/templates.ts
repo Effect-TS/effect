@@ -84,6 +84,20 @@ interface Context extends Options {
   readonly shared: Record<Target, Record<string, string>>
 }
 
+// The component to edit first when an example uses a different file than App.ts.
+const components: Record<string, string> = {
+  "canvas-art": "CanvasArt",
+  counter: "Counter",
+  counters: "Counters",
+  "file-preview": "FilePreview",
+  "interrupting-commands": "Uploads",
+  snake: "SnakeGame",
+  "snake-tui": "SnakeGame",
+  "virtual-list": "ChatDemo",
+  weather: "Weather",
+  "web-components": "QrDesigner"
+}
+
 const readTemplate = (options: Context, name: string): Template => {
   const directory = Path.join(options.root, "examples/ui", name)
   const files = readFiles(directory)
@@ -125,6 +139,7 @@ const readTemplate = (options: Context, name: string): Template => {
     format: "dprint fmt"
   })
 
+  if (target === "terminal" && "@effect/ui-devtools" in dependencies) scripts.devtools = "effect-ui-devtools"
   checkDependencies(options, name, files, manifest)
   const fromWorkspace = (record: Record<string, string> | undefined) =>
     record &&
@@ -149,12 +164,17 @@ const readTemplate = (options: Context, name: string): Template => {
     if (file in files) throw new Error(`examples/ui/${name}/${file} would be replaced by the shared ${file}`)
     files[file] = content
   }
-  files["README.md"] ??= readme(name, manifest.description, scripts)
+  // The repository READMEs assume pnpm and include workspace-only commands.
+  delete files["README.md"]
+  files["AGENTS.md"] = agents("test" in scripts)
+  const component = `src/${components[name] ?? "App"}.ts`
+  if (!(component in files)) throw new Error(`Missing README entry point examples/ui/${name}/${component}`)
 
   return {
     name,
     description: manifest.description,
     target,
+    component,
     start: "dev" in scripts ? "dev" : "start",
     files: sortKeys(files)
   }
@@ -339,7 +359,6 @@ const sharedFiles = (root: string, target: Target): Record<string, string> => {
   return {
     ".gitignore": [...outputs, "*.tsbuildinfo", ".DS_Store"].join("\n") + "\n",
     ".oxlintrc.json": json(oxlint),
-    "AGENTS.md": agents,
     "dprint.json": json(dprint),
     "scripts/stack-chains.mjs": read(Path.join(root, "scripts/stack-chains.mjs"))
   }
@@ -352,7 +371,8 @@ const nativeOutputs: Record<Target, ReadonlyArray<string>> = {
   native: [".expo", "android", "ios", "macos/Pods", "macos/Podfile.lock"]
 }
 
-const agents = `# AGENTS.md
+const agents = (tests: boolean) =>
+  `# AGENTS.md
 
 This app is built with Effect UI (\`effect/ui\`). The installed \`effect\` package ships its documentation, which matches the installed version:
 
@@ -361,17 +381,7 @@ This app is built with Effect UI (\`effect/ui\`). The installed \`effect\` packa
 
 Read them before writing Effect UI code, rather than relying on other sources.
 
-After a change, run the \`typecheck\`, \`lint\` and \`test\` scripts. The \`format\` script fixes formatting.
-`
-
-const readme = (name: string, description: string, scripts: Record<string, string>) =>
-  `# ${name}
-
-${description}
-
-This project started from the [\`${name}\` example](https://github.com/Effect-TS/effect/tree/main/examples/ui/${name}) of Effect UI.
-
-## Scripts
-
-${Object.entries(scripts).map(([script, command]) => `- \`${script}\`: \`${command}\``).join("\n")}
+After a change, run \`typecheck\` and \`lint\`.${
+    tests ? " Run `test` to check behavior." : ""
+  } Use \`format\` to fix formatting.
 `

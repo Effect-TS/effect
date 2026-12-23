@@ -17,11 +17,19 @@ import { command } from "../src/main.ts"
 import type * as Template from "../src/Template.ts"
 
 const templates: ReadonlyArray<Template.Template> = [{
-  name: "counter",
-  description: "A counter",
+  name: "starter",
+  description: "A starter app",
   target: "web",
+  component: "src/App.ts",
   start: "dev",
-  files: { "package.json": "{}" }
+  files: { "package.json": "{\"scripts\":{\"dev\":\"vite\"}}", "src/App.ts": "" }
+}, {
+  name: "native-macos",
+  description: "A macOS app",
+  target: "native",
+  component: "src/App.ts",
+  start: "start",
+  files: { "package.json": "{\"scripts\":{\"pods\":\"pod install\",\"macos\":\"react-native run-macos\"}}" }
 }]
 
 // Records the install it is asked to run, and exits with `exitCode`.
@@ -52,13 +60,14 @@ const install = Effect.fnUntraced(function*(exitCode: number) {
   )
   const run = (args: ReadonlyArray<string>) =>
     Command.runWith(command(templates), { version: "0.0.0" })([directory, "--yes", ...args]).pipe(
+      Effect.andThen(TestConsole.logLines),
+      Effect.map((lines) => lines.join("\n")),
       Effect.provide(Layer.mergeAll(
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Stdio.layerTest({}),
         TestTerminal.layer(),
         TestConsole.layer
-      )),
-      Effect.exit
+      ))
     )
   return { directory, spawned, run }
 })
@@ -68,10 +77,26 @@ describe("create-effect-ui", () => {
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
       const { directory, run, spawned } = yield* install(0)
-      assert.isTrue(Exit.isSuccess(yield* run(["--package-manager", "yarn"])))
-      assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(`${directory}/package.json`)), { name: "my-app" })
+      const output = yield* run(["--package-manager", "yarn"])
+      assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(`${directory}/package.json`)), {
+        name: "my-app",
+        scripts: { dev: "vite" }
+      })
+      assert.match(output, /cd '[^'\n]*My App'\s+yarn dev/)
+      assert.include(yield* fs.readFileString(`${directory}/README.md`), "src/App.ts")
       assert.deepStrictEqual(spawned[0]!.options.env, { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" })
       assert.isTrue(spawned[0]!.options.extendEnv)
+    }).pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, Path.layer])))
+
+  it.effect("shows the native build steps for the selected package manager", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const { directory, run } = yield* install(0)
+      const output = yield* run(["--example", "native-macos", "-p", "npm", "--no-install"])
+      assert.match(output, /npm install\s+npm run pods\s+npm run macos/)
+      const readme = yield* fs.readFileString(`${directory}/README.md`)
+      assert.include(readme, "npm run pods\nnpm run macos")
+      assert.notInclude(readme, "npm run test")
     }).pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, Path.layer])))
 
   it.effect("keeps Yarn's lockfile check for an existing lockfile, and fails with Yarn", () =>
@@ -80,7 +105,7 @@ describe("create-effect-ui", () => {
       const { directory, run, spawned } = yield* install(1)
       const lockfile = `${directory}/yarn.lock`
       yield* fs.writeFileString(lockfile, "# locked\n")
-      const exit = yield* run(["--package-manager", "yarn", "--force"])
+      const exit = yield* Effect.exit(run(["--package-manager", "yarn", "--force"]))
       assert.isTrue(Exit.isFailure(exit))
       assert.isUndefined(spawned[0]!.options.env)
       assert.strictEqual(yield* fs.readFileString(lockfile), "# locked\n")

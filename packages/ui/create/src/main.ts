@@ -17,7 +17,29 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Stdio from "effect/Stdio"
 import * as Template from "./Template.ts"
 
-const defaultExample = "counter"
+const selectTemplate = (templates: ReadonlyArray<Template.Template>) =>
+  Prompt.Select({
+    message: "What would you like to create?",
+    choices: [
+      { title: "Starter app", description: "A minimal web app ready to edit", value: "starter" },
+      { title: "Example", description: "Explore an Effect UI feature", value: "example" }
+    ]
+  }).pipe(Prompt.flatMap((choice) => {
+    if (choice === "starter") return Prompt.succeed(choice)
+    return Prompt.Select({
+      message: "Which example?",
+      choices: templates.filter((template) => template.name !== "starter").map((template) => ({
+        title: template.target === "native" ? template.name : `${template.name} (${template.target})`,
+        description: [template.description, Template.prerequisites(template)].filter(Boolean).join(". "),
+        value: template.name
+      }))
+    })
+  }))
+
+const shellPath = (path: string) => {
+  const directory = path.startsWith("-") ? `./${path}` : path
+  return /^[\w./-]+$/.test(directory) ? directory : `'${directory.replaceAll("'", "'\\''")}'`
+}
 
 /**
  * The command, offering `templates`.
@@ -33,7 +55,7 @@ export const command = (templates: ReadonlyArray<Template.Template>) => {
     ),
     example: Flag.Literals("example", names).pipe(
       Flag.withAlias("e"),
-      Flag.withDescription(`The example to start from (default: ${defaultExample})`),
+      Flag.withDescription("Start with the starter app (default) or a named example"),
       Flag.optional
     ),
     packageManager: Flag.Literals("package-manager", Template.packageManagers).pipe(
@@ -79,20 +101,8 @@ export const command = (templates: ReadonlyArray<Template.Template>) => {
         })
       }
 
-      // The default comes first, where the selection starts.
-      const fallback = templates.find((template) => template.name === defaultExample) ?? templates[0]!
-      const template = yield* choose(
-        Option.map(input.example, (name) => templates.find((template) => template.name === name)!),
-        Prompt.Select({
-          message: "Which example should it start from?",
-          choices: [fallback, ...templates.filter((template) => template !== fallback)].map((template) => ({
-            title: `${template.name} (${template.target})`,
-            description: template.description,
-            value: template
-          }))
-        }),
-        fallback
-      )
+      const name = yield* choose(input.example, selectTemplate(templates), "starter")
+      const template = templates.find((template) => template.name === name)!
 
       // The one running `npm create` and the like comes first.
       const detected = Template.detectPackageManager(process.env.npm_config_user_agent) ?? "pnpm"
@@ -119,7 +129,7 @@ export const command = (templates: ReadonlyArray<Template.Template>) => {
           ? fs.writeFileString(target, content)
           : fs.writeFile(target, Buffer.from(content.base64, "base64"))
       }
-      yield* Console.log(`\nCreated ${directory} from the ${template.name} example.\n`)
+      yield* Console.log(`\nCreated ${directory} from the ${name === "starter" ? "starter app" : name + " example"}.\n`)
 
       const install = `${packageManager} install`
       if (input.install) {
@@ -145,10 +155,12 @@ export const command = (templates: ReadonlyArray<Template.Template>) => {
 
       const relative = path.relative(process.cwd(), root)
       const steps = [
-        ...(relative === "" ? [] : [`cd ${relative}`]),
+        ...(relative === "" ? [] : [`cd ${shellPath(relative)}`]),
         ...(input.install ? [] : [install]),
-        Template.runScript(packageManager, template.start)
+        ...Template.firstRun(template, packageManager)
       ]
+      const requirements = Template.prerequisites(template)
+      if (requirements) yield* Console.log(requirements)
       yield* Console.log(`Next:\n\n${steps.map((step) => `  ${step}`).join("\n")}\n`)
     }))
 }

@@ -3,7 +3,7 @@
   "type": "module",
   "version": "4.2.0",
   "license": "MIT",
-  "description": "Create an Effect UI app from one of its examples",
+  "description": "Create an Effect UI app from a minimal starter or a runnable example",
   "homepage": "https://effect.website",
   "repository": {
     "type": "git",

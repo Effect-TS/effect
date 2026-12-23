@@ -62,8 +62,7 @@ for (const example of examples) {
   execFileSync(process.execPath, [
     Path.join(directory, "dist/bin.js"),
     project,
-    "--example",
-    example,
+    ...(example === "starter" ? [] : ["--example", example]),
     "--package-manager",
     packageManager,
     "--no-install",

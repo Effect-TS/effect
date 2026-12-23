@@ -655,6 +655,28 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@edge-runtime/vm@5.0.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
 
+  examples/ui/starter:
+    dependencies:
+      effect:
+        specifier: workspace:*
+        version: link:../../../packages/effect
+    devDependencies:
+      '@effect/platform-node':
+        specifier: workspace:*
+        version: link:../../../packages/platform/node
+      '@effect/ui-devtools':
+        specifier: workspace:*
+        version: link:../../../packages/ui/devtools
+      '@effect/vitest':
+        specifier: workspace:*
+        version: link:../../../packages/vitest
+      vite:
+        specifier: ^8.4.0
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@edge-runtime/vm@5.0.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
+
   examples/ui/virtual-list:
     dependencies:
       effect:
