@@ -880,6 +880,67 @@ describe.concurrent("Sharding", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("a new request for an entity that keeps defecting does not stall other entities", () => {
+    let broken = true
+    const ran: Array<string> = []
+    const Box = Entity.make("RestartingBox", [
+      Rpc.make("Send", { payload: { name: Schema.String } })
+    ]).annotateRpcs(ClusterSchema.Persisted, true)
+    const layer = Box.toLayer({
+      Send: ({ payload }) =>
+        Effect.suspend(() => {
+          if (payload.name === "first" && broken) return Effect.die("boom")
+          ran.push(payload.name)
+          return Effect.void
+        })
+    }).pipe(Layer.provideMerge(TestSharding))
+    return Effect.gen(function*() {
+      yield* TestClock.adjust(1)
+      const client = yield* Box.client
+      const send = (id: string, name: string) =>
+        client(id).Send({ name }).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* send("a", "first")
+      yield* TestClock.adjust(1000)
+      yield* send("a", "second")
+      yield* send("b", "healthy")
+      yield* TestClock.adjust(1000)
+      assert.include(ran, "healthy")
+
+      broken = false
+      yield* TestClock.adjust(60_000)
+      assert.sameMembers(ran, ["first", "second", "healthy"])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("a stream from an entity that keeps defecting does not stall other entities", () => {
+    const Box = Entity.make("RestartingStreamBox", [
+      Rpc.make("Fail"),
+      Rpc.make("Values", { success: Schema.Number, stream: true }),
+      Rpc.make("Ping")
+    ]).annotateRpcs(ClusterSchema.Persisted, true)
+    const layer = Box.toLayer({
+      Fail: () => Effect.die("boom"),
+      Values: ({ lastSentChunk }) => Option.isSome(lastSentChunk) ? Stream.empty : Stream.make(1),
+      Ping: () => Effect.void
+    }).pipe(Layer.provideMerge(TestSharding))
+    return Effect.gen(function*() {
+      yield* TestClock.adjust(1)
+      const client = yield* Box.client
+      yield* client("a").Fail().pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(1000)
+      const values = yield* client("a").Values().pipe(
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* TestClock.adjust(10_000)
+
+      const healthy = yield* client("b").Ping().pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(10_000)
+      assert.deepStrictEqual(healthy.pollUnsafe(), Exit.void)
+      assert.deepStrictEqual(values.pollUnsafe(), Exit.succeed([1]))
+    }).pipe(Effect.provide(layer))
+  })
+
   it.effect("interrupts aren't sent for durable messages on shutdown", () =>
     Effect.gen(function*() {
       let driver!: MessageStorage.MemoryDriver["Service"]
@@ -3049,12 +3110,13 @@ describe.concurrent("Sharding defect recovery", () => {
 
   // Drives an EntityManager whose "defect" request restarts the entity once,
   // holding the replacement handlers in acquisition until `generations.acquired`.
-  // Every other request runs forever and counts its starts per payload.
-  const makeRememberedInterruptManager = Effect.fnUntraced(function*(entityId: string) {
+  // Every other `run` request runs forever and counts its starts per payload.
+  const makeHeldRebuildManager = Effect.fnUntraced(function*(entityId: string) {
     const generations = yield* makeGenerations(2)
     const runs = new Map<string, number>()
     const run = Rpc.make("run", { payload: Schema.String })
-    const entity = Entity.make("RememberedInterrupt", [run])
+    const values = Rpc.make("values", { success: Schema.Number, stream: true })
+    const entity = Entity.make("HeldRebuild", [run, values])
     const sharding = yield* Sharding.Sharding
     const manager = yield* EntityManager.make(
       entity,
@@ -3065,12 +3127,13 @@ describe.concurrent("Sharding defect recovery", () => {
             Effect.suspend(() => {
               runs.set(payload, (runs.get(payload) ?? 0) + 1)
               return payload === "defect" && runs.get(payload) === 1 ? Effect.die("restart") : Effect.never
-            })
+            }),
+          values: () => Stream.make(1, 2).pipe(Stream.rechunk(1))
         })
       ),
       {
         sharding,
-        storage: MessageStorage.noop,
+        storage: yield* MessageStorage.MessageStorage,
         runnerAddress: RunnerAddress.make("localhost", 1234),
         residency: { admitUnsafe: () => true, releaseUnsafe: () => {} },
         abandonUndelivered: () => Effect.void,
@@ -3078,39 +3141,50 @@ describe.concurrent("Sharding defect recovery", () => {
         activeTeardowns: new ActiveTeardowns(),
         maxIdleTime: Infinity,
         concurrency: "unbounded",
+        mailboxCapacity: "unbounded",
         defectRetryPolicy: Schedule.spaced(1)
       }
     )
     const id = EntityId.make(entityId)
     const shardId = sharding.getShardId(id, "default")
     const address = EntityAddress.make({ shardId, entityType: EntityType.make(entity.type), entityId: id })
+    const makeRequest = (
+      tag: "run" | "values",
+      payload: string | undefined,
+      respond: Message.IncomingRequestLocal<any>["respond"],
+      annotations: Context.Context<never> = Context.empty()
+    ) =>
+      Effect.map(sharding.getSnowflake, (requestId) =>
+        new Message.IncomingRequestLocal<any>({
+          envelope: Envelope.makeRequest<any>({ requestId, address, tag, payload, headers: Headers.empty }),
+          lastSentReply: Option.none(),
+          annotations,
+          respond
+        }))
+    const sendLocal = (message: Message.IncomingLocal<any>) =>
+      manager.sendLocal(message).pipe(Effect.forkChild({ startImmediately: true }))
     const send = Effect.fnUntraced(function*(
       payload: string,
-      respond: Message.IncomingRequestLocal<typeof run>["respond"] = () => Effect.void
+      respond: Message.IncomingRequestLocal<any>["respond"] = () => Effect.void,
+      annotations?: Context.Context<never>
     ) {
-      const requestId = yield* sharding.getSnowflake
-      yield* manager.sendLocal(
-        new Message.IncomingRequestLocal<typeof run>({
-          envelope: Envelope.makeRequest<typeof run>({
-            requestId,
-            address,
-            tag: "run",
-            payload,
-            headers: Headers.empty
-          }),
-          lastSentReply: Option.none(),
-          annotations: Context.empty(),
-          respond
-        })
-      ).pipe(Effect.forkChild({ startImmediately: true }))
-      return requestId
+      const request = yield* makeRequest("run", payload, respond, annotations)
+      yield* sendLocal(request)
+      return request.envelope.requestId
     })
     const interrupt = Effect.fnUntraced(function*(requestId: Snowflake.Snowflake) {
-      yield* manager.sendLocal(
+      yield* sendLocal(
         new Message.IncomingEnvelope({
           envelope: new Envelope.Interrupt({ id: yield* sharding.getSnowflake, address, requestId })
         })
-      ).pipe(Effect.forkChild({ startImmediately: true }))
+      )
+    })
+    const ack = Effect.fnUntraced(function*(requestId: Snowflake.Snowflake, replyId: Snowflake.Snowflake) {
+      yield* sendLocal(
+        new Message.IncomingEnvelope({
+          envelope: new Envelope.AckChunk({ id: yield* sharding.getSnowflake, address, requestId, replyId })
+        })
+      )
     })
     // Restarts the entity and waits until the replacement is held in acquisition.
     const holdRebuild = Effect.gen(function*() {
@@ -3118,13 +3192,23 @@ describe.concurrent("Sharding defect recovery", () => {
       yield* TestClock.adjust(10)
       yield* Deferred.await(generations.acquiring)
     })
-    return { generations, runs, send, interrupt, holdRebuild } as const
+    return {
+      generations,
+      runs,
+      isProcessingFor: manager.isProcessingFor,
+      makeRequest,
+      sendLocal,
+      send,
+      interrupt,
+      ack,
+      holdRebuild
+    } as const
   })
 
   it.effect("answers a remembered interrupt once when its queued request is dispatched", () => {
     const replying = Latch.makeUnsafe()
     return Effect.gen(function*() {
-      const { generations, holdRebuild, interrupt, send } = yield* makeRememberedInterruptManager("queued")
+      const { generations, holdRebuild, interrupt, send } = yield* makeHeldRebuildManager("queued")
       yield* TestClock.adjust(1)
       yield* holdRebuild
 
@@ -3145,7 +3229,7 @@ describe.concurrent("Sharding defect recovery", () => {
   it.effect("interrupts a replayed request whose interrupt arrives before the rebuild publishes", () => {
     const replying = Latch.makeUnsafe()
     return Effect.gen(function*() {
-      const { generations, holdRebuild, interrupt, send } = yield* makeRememberedInterruptManager("replayed")
+      const { generations, holdRebuild, interrupt, send } = yield* makeHeldRebuildManager("replayed")
       const exits: Array<Exit.Exit<unknown, unknown>> = []
       yield* TestClock.adjust(1)
       const a = yield* send("a", (reply) => {
@@ -3170,10 +3254,113 @@ describe.concurrent("Sharding defect recovery", () => {
     }).pipe(Effect.ensuring(replying.open), Effect.provide(BlockedRebuildSharding))
   })
 
+  it.effect.each(["failed", "replacement"] as const)(
+    "an ack for a chunk from the %s handlers during a rebuild releases only that chunk",
+    (handlers) => {
+      const replying = Latch.makeUnsafe()
+      return Effect.gen(function*() {
+        const { ack, generations, holdRebuild, interrupt, makeRequest, send, sendLocal } =
+          yield* makeHeldRebuildManager("acked")
+        const chunks: Array<Reply.Chunk<any>> = []
+        yield* TestClock.adjust(1)
+        const values = yield* makeRequest("values", undefined, (reply) => {
+          if (reply._tag === "Chunk") chunks.push(reply)
+          return Effect.void
+        })
+        yield* sendLocal(values)
+        const b = yield* send("b", () => replying.await)
+        yield* TestClock.adjust(1)
+        yield* holdRebuild
+
+        // Replay restarts the stream, then B's held reply keeps the rebuild
+        // preparing while the replacement handlers emit their first chunk.
+        yield* interrupt(b)
+        if (handlers === "failed") yield* ack(values.envelope.requestId, chunks[0].id)
+        yield* Deferred.succeed(generations.acquired, undefined)
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(chunks.map((chunk) => chunk.values), [[1], [1]])
+        if (handlers === "replacement") yield* ack(values.envelope.requestId, chunks[1].id)
+        yield* replying.open
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(
+          chunks.map((chunk) => chunk.values),
+          handlers === "failed" ? [[1], [1]] : [[1], [1], [2]]
+        )
+      }).pipe(Effect.ensuring(replying.open), Effect.provide(BlockedRebuildSharding))
+    }
+  )
+
+  const persisted = Context.make(ClusterSchema.Persisted, true)
+
+  // Suspends the first fiber to yield after `pauseWhen` holds, until `resume`.
+  const makePausingScheduler = () => {
+    let pausing = false
+    let paused: (() => void) | undefined
+    const scheduler = new Scheduler.MixedScheduler("async", (task) => {
+      if (pausing && paused === undefined) paused = task
+      else queueMicrotask(task)
+      return () => {}
+    })
+    const pauseWhen = (predicate: () => boolean) => {
+      scheduler.shouldYield = () => !pausing && (pausing = predicate())
+    }
+    pauseWhen(() => false)
+    return { scheduler, pauseWhen, resume: () => paused?.() } as const
+  }
+
+  it.effect("sends a request once when a rebuild sends it before its sender continues", () =>
+    Effect.gen(function*() {
+      const manager = yield* makeHeldRebuildManager("paused")
+      yield* TestClock.adjust(1)
+      yield* manager.holdRebuild
+
+      const { pauseWhen, resume, scheduler } = makePausingScheduler()
+      const request = yield* manager.makeRequest("run", "a", () => Effect.void, persisted)
+      pauseWhen(() => manager.isProcessingFor(request))
+      const sender = yield* manager.sendLocal(request).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
+      assert.isUndefined(sender.pollUnsafe())
+      yield* Deferred.succeed(manager.generations.acquired, undefined)
+      yield* TestClock.adjust(10)
+      resume()
+      yield* TestClock.adjust(10)
+      assert.deepStrictEqual(sender.pollUnsafe(), Exit.void)
+      assert.strictEqual(manager.runs.get("a"), 1)
+    }).pipe(Effect.provide(BlockedRebuildSharding)))
+
+  it.effect("sends a request that arrives after the replay but before the replacement handlers are ready", () =>
+    Effect.gen(function*() {
+      const lost: Array<string> = []
+      // The rebuild can only yield on some steps, so vary how many it takes and
+      // where it pauses.
+      for (let inFlight = 0; inFlight < 32; inFlight++) {
+        for (let pauseAt = 1; pauseAt <= 4; pauseAt++) {
+          const { pauseWhen, resume, scheduler } = makePausingScheduler()
+          const id = `${inFlight}-${pauseAt}`
+          const manager = yield* makeHeldRebuildManager(id).pipe(
+            Effect.provideService(Scheduler.Scheduler, scheduler)
+          )
+          yield* TestClock.adjust(1)
+          for (let i = 0; i < inFlight; i++) yield* manager.send(`${i}`)
+          yield* manager.holdRebuild
+
+          // The defect is the last request to be replayed.
+          let checks = 0
+          pauseWhen(() => manager.runs.get("defect") === 2 && ++checks === pauseAt)
+          yield* Deferred.succeed(manager.generations.acquired, undefined)
+          yield* TestClock.adjust(10)
+          yield* manager.send("late", undefined, persisted)
+          resume()
+          yield* TestClock.adjust(10)
+          if (manager.runs.get("late") !== 1) lost.push(id)
+        }
+      }
+      assert.deepStrictEqual(lost, [])
+    }).pipe(Effect.provide(BlockedRebuildSharding)))
+
   it.effect("keeps a queued request cancelled when its interrupted reply fails", () => {
     const replying = Latch.makeUnsafe()
     return Effect.gen(function*() {
-      const { generations, holdRebuild, interrupt, runs, send } = yield* makeRememberedInterruptManager("failed-reply")
+      const { generations, holdRebuild, interrupt, runs, send } = yield* makeHeldRebuildManager("failed-reply")
       yield* TestClock.adjust(1)
       const b = yield* send("b", () => replying.await)
       yield* TestClock.adjust(1)

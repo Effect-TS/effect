@@ -112,7 +112,7 @@ export type EntityState = {
     readonly rpc: Rpc.AnyWithProps
     readonly message: Message.IncomingRequestLocal<any>
     sentReply: boolean
-    /** Excludes requests awaiting their first dispatch from replay. */
+    /** Set once the request has been sent to a handler generation. */
     delivered: boolean
     sentExit: boolean
     /** Treat early termination interrupts like shutdown interrupts. */
@@ -127,6 +127,8 @@ export type EntityState = {
     interrupted?: boolean | undefined
     /** The handler generation the remembered interrupt was last sent to. */
     interruptSentTo?: EntityState["write"] | undefined
+    /** The chunk whose ack arrived while no handlers were ready. */
+    ackedChunk?: Reply.Chunk<Rpc.Any> | undefined
   }>
   lastActiveCheck: number
   write: RpcServer.RpcServer<any>["write"]
@@ -348,10 +350,16 @@ export const make = Effect.fnUntraced(function*<
       return write(0, interruptEnvelope(request))
     }
 
-    // Replay previously dispatched requests before admitting new work.
+    // The storage read loop sends persisted requests one at a time, so they are
+    // queued while no handlers are ready. Other requests wait on their own fiber.
+    const isQueued = (request: { readonly delivered: boolean; readonly message: Message.IncomingRequestLocal<any> }) =>
+      !request.delivered && Context.get(request.message.annotations, Persisted)
+
+    // Replay previously dispatched and queued requests before admitting new work.
     const replay = Effect.fnUntraced(function*(write: EntityState["write"]) {
       if (!isActive()) return
       for (const request of activeRequests.values()) {
+        if (isQueued(request)) request.delivered = true
         if (!request.delivered) continue
         request.sentExit = false
         yield* request.interrupted
@@ -662,22 +670,33 @@ export const make = Effect.fnUntraced(function*<
       (release) => options.activeTeardowns.aroundEntity(address, release)
     )
 
-    // Forward interrupts remembered after their request was replayed, which
-    // the replacement handlers have not seen yet.
-    const forwardInterrupts = Effect.suspend(() => {
+    // Forward what arrived between the replay and the replacement handlers
+    // becoming ready: interrupts and chunk acks remembered after their request
+    // was replayed, and requests queued after the replay finished.
+    const forwardPending = Effect.suspend(() => {
       const write = writeRef.getUnsafe()
       if (write === undefined) return Effect.void
-      const interrupts: Array<Effect.Effect<void>> = []
+      const pending: Array<Effect.Effect<void>> = []
       for (const request of activeRequests.values()) {
-        if (request.interrupted) interrupts.push(writeInterrupt(request, write))
+        const queued = isQueued(request)
+        if (queued) request.delivered = true
+        if (request.interrupted) {
+          pending.push(writeInterrupt(request, write))
+        } else if (queued) {
+          pending.push(write(0, requestEnvelope(request), requestWriteOptions(request)))
+        } else if (request.ackedChunk && request.ackedChunk === Option.getOrUndefined(request.lastSentChunk)) {
+          // An ack for an earlier generation's chunk must not release a newer one.
+          pending.push(write(0, { _tag: "Ack", requestId: request.message.envelope.requestId as any }))
+        }
+        request.ackedChunk = undefined
       }
-      return Effect.all(interrupts, { discard: true })
+      return Effect.all(pending, { discard: true })
     })
 
     function restart(cause: Cause.Cause<unknown>, rebuild: Effect.Effect<void>): Effect.Effect<void> {
       return Effect.logError("Defect in entity, restarting", cause).pipe(
         Effect.andThen(restartDelay),
-        Effect.flatMap(() => isActive() ? Effect.andThen(rebuild, forwardInterrupts) : endLatch.open),
+        Effect.flatMap(() => isActive() ? Effect.andThen(rebuild, forwardPending) : endLatch.open),
         Effect.annotateLogs({
           module: "EntityManager",
           address,
@@ -699,12 +718,14 @@ export const make = Effect.fnUntraced(function*<
           if (message._tag !== "Request") {
             // Interrupts, acks and EOF reach the handlers even during shutdown.
             const write = writeRef.getUnsafe()
-            if (write === undefined && message._tag === "Interrupt") {
+            if (write === undefined && (message._tag === "Interrupt" || message._tag === "Ack")) {
               // Waiting could stall the sender indefinitely if every rebuild
-              // fails, so remember the interrupt for the next generation.
-              // Uninterruptible requests ignore it.
+              // fails, so remember the message for the next generation.
+              // Uninterruptible requests ignore interrupts.
               const request = activeRequests.get(Snowflake.Snowflake(message.requestId))
-              if (request && !isUninterruptibleForServer(request.message.annotations)) {
+              if (request && message._tag === "Ack") {
+                request.ackedChunk = Option.getOrUndefined(request.lastSentChunk)
+              } else if (request && !isUninterruptibleForServer(request.message.annotations)) {
                 request.interrupted = true
               }
               return Effect.void
@@ -714,15 +735,18 @@ export const make = Effect.fnUntraced(function*<
               : Effect.flatMap(writeRef.await, (write) => write(clientId, message, writeOptions))
           }
           if (!isActive()) return Effect.interrupt
+          const request = activeRequests.get(Snowflake.Snowflake(message.id))
+          // A rebuild may have sent the request since it was admitted.
+          if (!request || request.delivered) return Effect.void
           const write = writeRef.getUnsafe()
           if (write === undefined) {
+            // Sent by the rebuild.
+            if (isQueued(request)) return Effect.void
             return Effect.flatMap(
               Effect.raceFirst(writeRef.await, retired.await),
               () => state.write(clientId, message, writeOptions)
             )
           }
-          const request = activeRequests.get(Snowflake.Snowflake(message.id))
-          if (!request) return Effect.void
           request.delivered = true
           return request.interrupted ? writeInterrupt(request, write) : write(clientId, message, writeOptions)
         })
