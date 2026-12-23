@@ -514,11 +514,11 @@ export const makeEncodedStorage: (options?: {
         sql`
           DELETE m FROM ${messagesTableSql} m WITH (INDEX(${sql(messagesTable + "_request_id_idx")}))
           WHERE m.request_id IN (${ids})
-        `,
+        `.unprepared,
         sql`
           DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
           WHERE r.request_id IN (${ids})
-        `
+        `.unprepared
       ),
     // A scanning DELETE locks every row it reads and can deadlock. MySQL
     // ignores FORCE INDEX here, so an optimizer hint keeps it on the index.
@@ -538,8 +538,8 @@ export const makeEncodedStorage: (options?: {
       ),
     orElse: () => (ids) =>
       Effect.andThen(
-        sql`DELETE FROM ${repliesTableSql} WHERE request_id IN (${ids})`,
-        sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`
+        sql`DELETE FROM ${repliesTableSql} WHERE request_id IN (${ids})`.unprepared,
+        sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`.unprepared
       )
   })
   const deleteAddress: (
@@ -744,13 +744,13 @@ export const makeEncodedStorage: (options?: {
       UPDATE ${messagesTableSql}
       SET last_read = NULL
       WHERE id IN (SELECT id FROM messages)
-    `,
+    `.unprepared,
     orElse: () => (filter: Fragment) =>
       sql`
       UPDATE ${messagesTableSql}
       SET last_read = NULL
       WHERE processed = ${sqlFalse} AND ${filter}
-    `
+    `.unprepared
   })
 
   const encoded: MessageStorage.Encoded = {
