@@ -629,7 +629,7 @@ const TrackVirtualList = Mount.makeStream(
           }
         }
 
-        const keepAnchor = () => {
+        const keepAnchor = (clamp = false) => {
           if (anchor === null || hidden()) return false
           const { id, placed, top } = anchor
           const item = itemsOf().find((item) => identity(item) === id)
@@ -638,6 +638,8 @@ const TrackVirtualList = Mount.makeStream(
           const target = top + (placed < -0.5 ? 0 : placement(view) - placed)
           const rect = placedAt(item)
           const delta = rect.top - view - target
+          // A clamp stops at the end, so only undoing a real scroll would move forward.
+          if (clamp && delta >= 0.5) return false
           const to = scrollTop() + delta
           scrollBy(delta)
           const nextPlaced = placement(view)
@@ -1092,8 +1094,7 @@ const TrackVirtualList = Mount.makeStream(
           } else {
             // Without input, count only the offset moved back so a regrown clamp stays within threshold.
             const back = seen - scrollTop()
-            // Keep the anchor through a clamp, but never undo a scroll.
-            const steady = back === 0 || clamped()
+            const clamp = clamped()
             if (interrupted()) {
               gap = input ? Infinity : gap + Math.max(0, back)
             }
@@ -1110,7 +1111,8 @@ const TrackVirtualList = Mount.makeStream(
               gap = Infinity
             } else {
               halt()
-              kept = steady && keepAnchor()
+              // Keep the anchor through a clamp, but never undo a scroll.
+              kept = (back === 0 || clamp) && keepAnchor(clamp)
             }
             if (!kept) capture()
             report(null)
