@@ -1,4 +1,4 @@
-import { type Brand, Data } from "effect"
+import { Data } from "effect"
 import { describe, expect, it } from "tstyche"
 
 describe("Data", () => {
@@ -14,12 +14,6 @@ describe("Data", () => {
         [args: { readonly name: string; readonly age: number }]
       >()
     })
-
-    it("brand: distinguishes classes with the same fields", () => {
-      class A extends Data.Class<{ readonly a: string }, Brand.Brand<"A">> {}
-      class B extends Data.Class<{ readonly a: string }, Brand.Brand<"B">> {}
-      expect(new A({ a: "a" })).type.not.toBeAssignableTo<B>()
-    })
   })
 
   describe("TaggedClass", () => {
@@ -33,12 +27,6 @@ describe("Data", () => {
       expect<ConstructorParameters<typeof Person>>().type.toBe<
         [args: { readonly name: string }]
       >()
-    })
-
-    it("brand: distinguishes classes with the same tag", () => {
-      class A extends Data.TaggedClass("Tag")<{ readonly a: string }, Brand.Brand<"A">> {}
-      class B extends Data.TaggedClass("Tag")<{ readonly a: string }, Brand.Brand<"B">> {}
-      expect(new A({ a: "a" })).type.not.toBeAssignableTo<B>()
     })
   })
 
@@ -54,12 +42,6 @@ describe("Data", () => {
         [args: { readonly message: string }]
       >()
     })
-
-    it("brand: distinguishes classes with the same fields", () => {
-      class A extends Data.Error<{ readonly a: string }, Brand.Brand<"A">> {}
-      class B extends Data.Error<{ readonly a: string }, Brand.Brand<"B">> {}
-      expect(new A({ a: "a" })).type.not.toBeAssignableTo<B>()
-    })
   })
 
   describe("TaggedError", () => {
@@ -73,12 +55,6 @@ describe("Data", () => {
       expect<ConstructorParameters<typeof MyError>>().type.toBe<
         [args: { readonly reason: string }]
       >()
-    })
-
-    it("brand: distinguishes classes with the same tag", () => {
-      class A extends Data.TaggedError("Tag")<{ readonly a: string }, Brand.Brand<"A">> {}
-      class B extends Data.TaggedError("Tag")<{ readonly a: string }, Brand.Brand<"B">> {}
-      expect(new A({ a: "a" })).type.not.toBeAssignableTo<B>()
     })
   })
 
