@@ -6141,6 +6141,33 @@ describe("Stream", () => {
         })
     )
 
+    it.effect.each(["timeout", "timeoutOrElse"] as const)(
+      "%s only interrupts when interrupted while the source closes",
+      (kind) =>
+        Effect.gen(function*() {
+          const closing = yield* Deferred.make<void>()
+          const finishClosing = yield* Deferred.make<void>()
+          const source = Stream.fromEffect(Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Deferred.succeed(closing, void 0).pipe(Effect.andThen(Deferred.await(finishClosing)))
+            )
+          ))
+          const fiber = yield* source.pipe(
+            kind === "timeout" ? Stream.timeout("10 millis") : Stream.timeoutOrElse({
+              duration: "10 millis",
+              orElse: () => Stream.empty
+            }),
+            Stream.runDrain,
+            Effect.forkChild({ startImmediately: true })
+          )
+          yield* TestClock.adjust("10 millis")
+          yield* Deferred.await(closing)
+          fiber.interruptUnsafe()
+          yield* Deferred.succeed(finishClosing, void 0)
+          assertExitFailure(yield* Fiber.await(fiber), Cause.interrupt())
+        })
+    )
+
     it.effect("timeoutOrElse - should not apply timeout after switch", () =>
       Effect.gen(function*() {
         const fiber = yield* pipe(
