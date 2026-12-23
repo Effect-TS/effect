@@ -352,10 +352,13 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       rects.set("anchor", { x: 200, y: 100, width: 80, height: 20 })
       document.dispatchEvent(new Event("scroll"))
       assert.strictEqual(node.style.left, "140px")
+      const pending = Array.from(queued.keys())
+      assert.strictEqual(pending.length, 1)
       rects.set("anchor", { x: 300, y: 100, width: 80, height: 20 })
       document.dispatchEvent(new Event("scroll"))
       assert.strictEqual(node.style.left, "140px")
-      assert.strictEqual(queued.size, 1)
+      // A later scroll keeps the queued frame instead of replacing it.
+      assert.deepStrictEqual(Array.from(queued.keys()), pending)
       flush()
       assert.strictEqual(node.style.left, "340px")
 

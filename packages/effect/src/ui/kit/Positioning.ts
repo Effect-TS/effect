@@ -1747,8 +1747,11 @@ export const trackPosition = (
       // The frame callback still runs before the scrolled content paints.
       let scrollFrame = -1
       const schedule = (): void => {
-        view.cancelAnimationFrame(scrollFrame)
-        scrollFrame = view.requestAnimationFrame(update)
+        if (scrollFrame !== -1) return
+        scrollFrame = view.requestAnimationFrame(() => {
+          scrollFrame = -1
+          update()
+        })
       }
       const onScroll = (event: Event): void => {
         if (!node.contains(event.target as Node | null)) schedule()
