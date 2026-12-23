@@ -15,14 +15,17 @@ const Set = UiSchema.TaggedEnum({ Set: { props: Schema.Unknown } })
 // sized by its content and padding instead, and the parent puts it at its
 // top, or at its bottom with `anchor: "bottom"`. `padding` is the
 // consumer's bottom padding, and a percentage is of the surface's width.
+// `style` is the rest of the consumer's style, whose margins and offsets move
+// the view as Yoga moves it: from that place, or on the surface if absolute.
 const setup = async (initial: KeyboardAvoidingViewProps, layout: {
   readonly top?: number
   readonly bottom?: number
   readonly content?: number
   readonly anchor?: "top" | "bottom"
   readonly padding?: number | `${number}%`
+  readonly style?: Native.LayoutStyle
 } = {}) => {
-  const { anchor = "top", content, padding = 8 } = layout
+  const { anchor = "top", content, padding = 8, style } = layout
   let { bottom = 844, top = 44 } = layout
   const fake = FakeDevice.make("ios", {
     KeyboardObserver: FakeDevice.module().module
@@ -41,7 +44,8 @@ const setup = async (initial: KeyboardAvoidingViewProps, layout: {
           avoiding.root(
             h.view.style({
               flex: content === undefined ? 1 : undefined,
-              paddingBottom: padding
+              paddingBottom: padding,
+              ...style
             })
           ).children(
             h.text.children(`inset ${avoiding.inset}`)
@@ -67,7 +71,22 @@ const setup = async (initial: KeyboardAvoidingViewProps, layout: {
       ? bottom - top
       : content + pad
     const y = anchor === "top" ? top : bottom - height
-    return [0, y - (style.bottom ?? 0), 390, height]
+    // The surface is 844 points tall.
+    const points = (value: number | string | undefined) =>
+      typeof value === "string" ? parseFloat(value) / 100 * 844 : value
+    const up = points(style.bottom ?? style.inset)
+    const down = points(style.top ?? style.inset)
+    const { marginBottom = 0, marginTop = 0, position } = style
+    const offset = position === "static"
+      ? marginTop
+      : position !== "absolute"
+      ? marginTop + (down ?? -(up ?? 0))
+      : down !== undefined
+      ? down + marginTop - y
+      : up !== undefined
+      ? 844 - up - marginBottom - height - y
+      : marginTop
+    return [0, y + offset, 390, height]
   }
   const settle = async () => {
     for (let i = 0; i < 4; i++) await mounted.settle()
@@ -153,6 +172,37 @@ describe("KeyboardAvoidingView", () => {
     assert.strictEqual(screen.view().props.bottom, 348)
     await screen.close()
   })
+
+  // Each rests on the surface's bottom edge, at 844 points.
+  it.each([
+    ["relative with top", { top: 0 }],
+    ["relative with inset", { inset: 10 }, 734],
+    ["relative with a percentage", { top: "50%" }, 322],
+    ["static", { position: "static", top: 50 }],
+    ["absolute with bottom", { position: "absolute", bottom: 0 }],
+    ["absolute with top", { position: "absolute", top: 744 }],
+    ["absolute without offsets", { position: "absolute" }]
+  ] as Array<[string, Native.LayoutStyle, top?: number]>)(
+    "puts a view that is %s on the keyboard's edge",
+    async (_, style, top = 744) => {
+      const screen = await setup({ behavior: "position" }, { content: 92, top, style })
+      const edge = () => {
+        const [, y, , height] = screen.fabric.ui.getBoundingClientRect(screen.view(), true)!
+        return y! + height!
+      }
+      await screen.layout()
+      assert.strictEqual(edge(), 844)
+      await screen.keyboard(544)
+      await screen.layout()
+      assert.strictEqual(edge(), 544)
+      // Changing it can blur the focused input, which hides the keyboard.
+      assert.strictEqual(screen.view().props.position, style.position)
+      assert.include(screen.printed(), "inset 300")
+      await screen.keyboard(undefined)
+      assert.strictEqual(edge(), 844)
+      await screen.close()
+    }
+  )
 
   // Alone, as it sets React Native's component registry, a global.
   it.each([false, true])(

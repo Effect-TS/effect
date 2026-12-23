@@ -130,14 +130,14 @@ const Model = Schema.Struct({
   // The bottom edge on screen when last measured, less the movement under
   // a point not yet taken into `bottom`, and the inset then.
   seen: Schema.Struct({ bottom: Schema.Number, inset: Schema.Number }),
-  // Whether the consumer's bottom padding is a percentage, which the
-  // padding replaces.
-  percent: Schema.Boolean
+  // Whether the consumer's padding, or the margins that move the view, can't
+  // be added to.
+  replaces: Schema.Boolean
 })
 
 const Message = UiSchema.TaggedEnum({
   ChangedKeyboard: { top: Schema.NullOr(Schema.Number) },
-  LaidOut: { percent: Schema.Boolean },
+  LaidOut: { replaces: Schema.Boolean },
   Measured: { y: Schema.Number, height: Schema.Number }
 })
 
@@ -190,6 +190,51 @@ const following = Native.defineView(
 // can't be added to, so it's replaced.
 const paddingOf = (style: Native.LayoutStyle) => style.paddingBottom ?? style.paddingVertical ?? style.padding
 
+// The consumer's top and bottom offsets and margins, as Yoga reads them.
+const topOf = (style: Native.LayoutStyle) => style.top ?? style.insetBlockStart ?? style.insetBlock ?? style.inset
+const bottomOf = (style: Native.LayoutStyle) => style.bottom ?? style.insetBlockEnd ?? style.insetBlock ?? style.inset
+const marginTopOf = (style: Native.LayoutStyle) =>
+  style.marginTop ?? style.marginBlockStart ?? style.marginBlock ?? style.marginVertical ?? style.margin
+const marginBottomOf = (style: Native.LayoutStyle) =>
+  style.marginBottom ?? style.marginBlockEnd ?? style.marginBlock ?? style.marginVertical ?? style.margin
+
+// Whether `"position"` moves the view by its margins: Yoga ignores a static
+// view's offsets, a percentage can't be added to, and an absolute view without
+// offsets is where its parent aligns it.
+const byMargins = (style: Native.LayoutStyle) =>
+  style.position === "static" || typeof topOf(style) === "string" || typeof bottomOf(style) === "string" ||
+  style.position === "absolute" && topOf(style) === undefined && bottomOf(style) === undefined
+
+const replacesOf = (props: Props, style: Native.LayoutStyle): boolean =>
+  props.behavior === "position"
+    ? byMargins(style) && (typeof marginTopOf(style) === "string" || typeof marginBottomOf(style) === "string")
+    : typeof paddingOf(style) === "string"
+
+const add = (value: Native.LayoutStyle["top"], by: number) => (Number(value) || 0) + by
+
+// Moves the view up by exactly `inset`, which `Measured` and the native view
+// rely on. It never changes `position`: that can blur the focused `input`, which
+// hides the keyboard. Margins that cancel out move the view without resizing it,
+// and an "auto" margin in the flow already gives way to the other one.
+const raised = (inset: number, style: Native.LayoutStyle): Native.LayoutStyle => {
+  const absolute = style.position === "absolute"
+  if (byMargins(style)) {
+    const margin = (value: Native.LayoutStyle["margin"], by: number) =>
+      value === "auto" && !absolute ? value : add(value, by)
+    return {
+      marginTop: margin(marginTopOf(style), -inset),
+      marginBottom: margin(marginBottomOf(style), inset)
+    }
+  }
+  const top = topOf(style)
+  const bottom = bottomOf(style)
+  // Yoga ignores `bottom` where `top` is set, except to size an absolute view.
+  return {
+    top: top === undefined ? undefined : add(top, -inset),
+    bottom: bottom === undefined && absolute ? undefined : add(bottom, inset)
+  }
+}
+
 const adjusted = (
   props: Props,
   model: Model,
@@ -198,11 +243,11 @@ const adjusted = (
 ): Native.LayoutStyle => {
   switch (props.behavior ?? "padding") {
     case "padding":
-      return { paddingBottom: (Number(paddingOf(style)) || 0) + inset }
+      return { paddingBottom: add(paddingOf(style), inset) }
     case "height":
       return { height: Math.max(0, model.height - inset), flex: 0 }
     case "position":
-      return { position: "relative", bottom: inset }
+      return raised(inset, style)
   }
 }
 
@@ -215,9 +260,11 @@ const adjusted = (
  * `root` measures the view after each change of its layout or of the
  * keyboard. While `inset` is above 0 it sets the adjusting style after the
  * consumer's: `paddingBottom` as the consumer's bottom padding plus
- * `inset`, or for the other behaviors `height` and `flex`, or `bottom`
- * and `position`, which replace the consumer's. Otherwise the view keeps
- * the consumer's style.
+ * `inset`, or `height` and `flex`, which replace the consumer's. For
+ * `"position"` it moves the consumer's `top` and `bottom` by `inset`, or the
+ * vertical margins where those are percentages, an absolute view has neither
+ * or the view is static. A percentage of padding or margin it would add to is
+ * replaced. Otherwise the view keeps the consumer's style.
  *
  * @stability experimental
  * @category components
@@ -235,12 +282,12 @@ export const KeyboardAvoidingView = Native.component({
     bottom: null,
     height: 0,
     seen: { bottom: 0, inset: 0 },
-    percent: false
+    replaces: false
   }),
   update: {
     ChangedKeyboard: ($, { top }) => $.set({ ...$.model, keyboardTop: top }).run(Measure.make()),
-    LaidOut: ($, { percent }) =>
-      (percent === $.model.percent ? $ : $.set({ ...$.model, percent })).run(
+    LaidOut: ($, { replaces }) =>
+      (replaces === $.model.replaces ? $ : $.set({ ...$.model, replaces })).run(
         Measure.make()
       ),
     // The measured frame already includes the committed inset. Exclude
@@ -256,12 +303,13 @@ export const KeyboardAvoidingView = Native.component({
       const reach = (behavior === "padding" ? 1 : -1) *
         (inset - model.seen.inset)
       const moved = edge - model.seen.bottom
-      // `bottom` moves the view by exactly the inset. Replacing a percentage
-      // changes the padding by an amount not known here, at most the inset.
-      const own = behavior === "position"
-        ? reach
-        : behavior === "padding" && model.percent && model.seen.inset === 0
+      // `raised` moves the view by exactly the inset. Replacing a padding or
+      // margin moves it by an amount not known here, so none of it counts as
+      // the parent's unless the view ends up lower than the inset puts it.
+      const own = behavior !== "height" && model.replaces && model.seen.inset === 0
         ? Math.min(moved, reach)
+        : behavior === "position" && !model.replaces
+        ? reach
         : Math.min(Math.max(moved, Math.min(0, reach)), Math.max(0, reach))
       const measured = model.bottom === null || inset === 0
         ? edge
@@ -303,7 +351,7 @@ export const KeyboardAvoidingView = Native.component({
           const laidOut = view.on(
             "layout",
             Message.LaidOut({
-              percent: typeof paddingOf(view.elementProps) === "string"
+              replaces: replacesOf(props, view.elementProps)
             })
           )
           const moved = inset > 0
