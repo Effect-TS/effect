@@ -2821,6 +2821,8 @@ export const timeoutOrElse: {
     const duration = Duration.fromInputUnsafe(options.duration)
     if (!Duration.isFinite(duration)) return self
     if (Duration.isZero(duration)) return suspend(options.orElse)
+    // The source can complete with any done value, so compare by identity.
+    const timeoutSymbol = Symbol()
     return fromChannel(Channel.concatWith(
       Channel.suspend(() => {
         const parent = Fiber.getCurrent()!
@@ -2850,13 +2852,13 @@ export const timeoutOrElse: {
               if (deadline === undefined) continue
               const remaining = deadline - clock.currentTimeMillisUnsafe()
               if (remaining > 0) continue
-              return true
+              return timeoutSymbol
             }
           })
         )
       }),
-      (timedOut): Channel.Channel<Arr.NonEmptyReadonlyArray<B>, E2, void, unknown, unknown, unknown, R2> =>
-        toChannel(timedOut ? options.orElse() : empty)
+      (done): Channel.Channel<Arr.NonEmptyReadonlyArray<B>, E2, void, unknown, unknown, unknown, R2> =>
+        toChannel(done === timeoutSymbol ? options.orElse() : empty)
     ))
   }
 )

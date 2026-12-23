@@ -6181,6 +6181,19 @@ describe("Stream", () => {
         deepStrictEqual(result, [])
       }))
 
+    it.effect("timeoutOrElse - should not switch streams when interruptWhen completes the source", () =>
+      Effect.gen(function*() {
+        const result = yield* Stream.never.pipe(
+          Stream.interruptWhen(Effect.succeed(true)),
+          Stream.timeoutOrElse({
+            duration: "1 hour",
+            orElse: () => Stream.succeed("fallback")
+          }),
+          Stream.runCollect
+        )
+        deepStrictEqual(result, [])
+      }))
+
     it.effect.each(["timeout", "timeoutOrElse"] as const)(
       "%s does not leak internal defect when interrupted during source cleanup",
       (kind) =>
