@@ -3261,7 +3261,7 @@ describe.concurrent("Sharding defect recovery", () => {
       return Effect.gen(function*() {
         const { ack, generations, holdRebuild, interrupt, makeRequest, send, sendLocal } =
           yield* makeHeldRebuildManager("acked")
-        const chunks: Array<Reply.Chunk<any>> = []
+        const chunks: Array<{ readonly id: Snowflake.Snowflake; readonly values: ReadonlyArray<unknown> }> = []
         yield* TestClock.adjust(1)
         const values = yield* makeRequest("values", undefined, (reply) => {
           if (reply._tag === "Chunk") chunks.push(reply)
@@ -3316,7 +3316,7 @@ describe.concurrent("Sharding defect recovery", () => {
 
       const { pauseWhen, resume, scheduler } = makePausingScheduler()
       const request = yield* manager.makeRequest("run", "a", () => Effect.void, persisted)
-      pauseWhen(() => manager.isProcessingFor(request))
+      pauseWhen(() => manager.isProcessingFor(request as any))
       const sender = yield* manager.sendLocal(request).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
       assert.isUndefined(sender.pollUnsafe())
       yield* Deferred.succeed(manager.generations.acquired, undefined)
