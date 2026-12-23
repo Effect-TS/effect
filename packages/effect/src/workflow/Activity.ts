@@ -10,7 +10,7 @@
  * @since 4.0.0
  */
 import type { NonEmptyReadonlyArray } from "../Array.ts"
-import type * as Cause from "../Cause.ts"
+import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
@@ -32,6 +32,7 @@ import * as DurableDeferred from "./DurableDeferred.ts"
 import * as internal from "./internal/activity.ts"
 import { makeHashDigest } from "./internal/crypto.ts"
 import { RetryingExecution } from "./internal/retry.ts"
+import * as Workflow from "./Workflow.ts"
 import type { WorkflowEngine, WorkflowInstance } from "./WorkflowEngine.ts"
 
 const TypeId = internal.TypeId
@@ -174,8 +175,10 @@ export const make: <
  * Replay steps the schedule with recorded attempt times and seeded randomness.
  *
  * Under `Workflow.SuspendOnFailure`, failed attempts reach the retry policy
- * instead of suspending immediately. If the policy is exhausted and the error
- * escapes, the workflow suspends and `resume` replays the stored failures.
+ * instead of suspending immediately. When the outermost policy gives up on a
+ * failed activity, the workflow suspends before the error reaches handlers such
+ * as `Effect.catch`. `resume` starts the policy over, and `CurrentAttempt` keeps
+ * counting up from the previous attempts.
  *
  * **Gotchas**
  *
@@ -231,21 +234,53 @@ export const retry: {
 } = dual(
   2,
   (effect: Effect.Effect<any, any, any>, options: Effect.Retry.Options<any> & { readonly name?: string | undefined }) =>
-    options.schedule ?
-      retryDurable(effect, options, options.name ?? (effect as any as Any).name) :
-      Effect.contextWith((context: Context.Context<never>) => {
-        let attempt = 1
-        return Effect.suspend(() => Effect.provideService(effect, CurrentAttempt, attempt++)).pipe(
-          Effect.provideService(RetryingExecution, Context.getOrUndefined(context, internal.InstanceTag)?.executionId),
-          Effect.retry(options)
-        )
+    Effect.contextWith((context: Context.Context<never>) => {
+      const instance = Context.getOrUndefined(context, internal.InstanceTag)
+      const retrying = { executionId: instance?.executionId, failedActivity: undefined as string | undefined }
+      const attempt = { current: 0 }
+      const self = Effect.suspend(() => Effect.provideService(effect, CurrentAttempt, ++attempt.current)).pipe(
+        Effect.provideService(RetryingExecution, retrying)
+      )
+      const policy = options.schedule
+        ? retryDurable(self, options, options.name ?? (effect as any as Any).name, attempt)
+        : Effect.retry(self, options)
+      if (
+        !instance ||
+        !Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure) ||
+        // An enclosing retry decides what happens to this failure.
+        Context.get(context, RetryingExecution)?.executionId === instance.executionId
+      ) {
+        return policy
+      }
+      const loop: Effect.Effect<any, any, any> = Effect.catchCause(policy, (cause) => {
+        if (
+          // Without a stored failure, replay already runs the effect again.
+          retrying.failedActivity === undefined ||
+          Cause.hasInterruptsOnly(cause) ||
+          // The run has ended, so a finalizer handles the failure itself.
+          instance.scope.state._tag === "Closed"
+        ) {
+          return Effect.failCause(cause)
+        }
+        // The body only runs the first time, which parks the workflow. A replay
+        // finds the stored result, so it was resumed and the policy starts over.
+        return make({
+          name: `Activity.retry/${options.name ?? retrying.failedActivity}/${attempt.current}/exhausted`,
+          execute: Effect.sync(() => {
+            instance.failed = true
+            instance.cause = Cause.die(Cause.squash(cause))
+          })
+        }).pipe(Effect.flatMap(() => instance.failed ? Workflow.suspend(instance) : loop))
       })
+      return loop
+    })
 )
 
 const retryDurable = Effect.fnUntraced(function*(
   effect: Effect.Effect<any, any, any>,
   options: Effect.Retry.Options<any>,
-  name: string
+  name: string,
+  currentAttempt: { readonly current: number }
 ) {
   const instance = yield* internal.InstanceTag
   // Separate seeds prevent skipped draws on replay from shifting later steps.
@@ -255,13 +290,12 @@ const retryDurable = Effect.fnUntraced(function*(
     seededRandom(`${instance.executionId}/Activity.retry/${name}`)
   )
   let meta = Schedule.CurrentMetadata.defaultValue()
-  for (let attempt = 1;; attempt++) {
+  for (let iteration = 1;; iteration++) {
     const exit = yield* effect.pipe(
-      Effect.provideService(CurrentAttempt, attempt),
       Effect.provideService(Schedule.CurrentMetadata, meta),
-      Effect.provideService(RetryingExecution, instance.executionId),
       Effect.exit
     )
+    const attempt = currentAttempt.current
     if (Exit.isSuccess(exit)) return exit.value
     const error = findRecoverableError(exit.cause)
     if (Result.isFailure(error)) return yield* Effect.failCause(error.failure)
@@ -277,7 +311,7 @@ const retryDurable = Effect.fnUntraced(function*(
       input: error.success,
       output: next[0],
       duration: next[1],
-      attempt,
+      attempt: iteration,
       start,
       now,
       elapsed: now - start,

@@ -8,6 +8,7 @@ import type { Scope } from "../../Scope.ts"
 import type { Activity } from "../Activity.ts"
 import * as Workflow from "../Workflow.ts"
 import type { WorkflowEngine, WorkflowInstance } from "../WorkflowEngine.ts"
+import { RetryingExecution } from "./retry.ts"
 
 /** @internal */
 export const TypeId = "~effect/workflow/Activity"
@@ -129,6 +130,10 @@ const makeExecute = Effect.fnUntraced(function*<
   )
   if (result._tag === "Suspended") {
     return yield* Workflow.suspend(instance)
+  }
+  if (result.exit._tag === "Failure") {
+    const retrying = yield* RetryingExecution
+    if (retrying) retrying.failedActivity = activity.name
   }
   return yield* result.exit
 }, (effect, activity) =>

@@ -721,7 +721,7 @@ export const intoResult = <A, E, R>(
     const captureDefects = Context.get(instance.workflow.annotations, CaptureDefects)
     // Inside `Activity.retry` a failure goes to the retry policy instead.
     const suspendOnFailure = Context.get(instance.workflow.annotations, SuspendOnFailure) &&
-      Context.get(context, RetryingExecution) !== instance.executionId
+      Context.get(context, RetryingExecution)?.executionId !== instance.executionId
     return effect.pipe(
       Effect.forkChild({ startImmediately: true }),
       // The outer uninterruptible region protects the fork and cancellation hook.
@@ -1054,8 +1054,8 @@ export const CaptureDefects = Context.Reference<boolean>(
  * method, for example `MyWorkflow.resume(executionId)`.
  *
  * Inside `Activity.retry`, failed attempts reach the retry policy instead of
- * suspending immediately; if the policy is exhausted and the error escapes,
- * the workflow suspends and `resume` replays the stored failures.
+ * suspending immediately. The workflow suspends when the policy gives up, and
+ * `resume` starts the policy over.
  *
  * @stability unstable
  * @category services
