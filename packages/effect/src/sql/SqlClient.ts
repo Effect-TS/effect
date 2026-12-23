@@ -1013,6 +1013,30 @@ export const TransactionConnection = (
  * }, Effect.provideService(SqlClient.SafeIntegers, true))
  * ```
  *
+ * **Example** (Enabling safe integers for an application)
+ *
+ * Merge the reference into the layer that provides the client. Individual
+ * queries can still opt out with `Effect.provideService`.
+ *
+ * ```ts
+ * import { Effect, Layer } from "effect"
+ * import { SqlClient } from "effect/sql"
+ *
+ * declare const SqliteLive: Layer.Layer<SqlClient.SqlClient>
+ *
+ * const SqlLive = Layer.merge(
+ *   SqliteLive,
+ *   Layer.succeed(SqlClient.SafeIntegers, true)
+ * )
+ *
+ * const countEvents = Effect.gen(function*() {
+ *   const sql = yield* SqlClient.SqlClient
+ *   return yield* sql<{ readonly count: number }>`SELECT count(*) AS count FROM events`
+ * }).pipe(Effect.provideService(SqlClient.SafeIntegers, false))
+ *
+ * const program = countEvents.pipe(Effect.provide(SqlLive))
+ * ```
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0
