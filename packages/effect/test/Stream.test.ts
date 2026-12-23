@@ -2391,6 +2391,74 @@ describe("Stream", () => {
         )
         assertFailure(result, "Woops")
       }))
+
+    const takeOneWithLeftover = Sink.take<number>(4).pipe(
+      Sink.mapEnd(([batch]) => {
+        const rest = batch.slice(1)
+        return [batch.slice(0, 1), isReadonlyArrayNonEmpty(rest) ? rest : undefined] as const
+      })
+    )
+
+    it.effect("processes sink leftovers after upstream ends without pulling upstream again", () =>
+      Effect.gen(function*() {
+        let pulls = 0
+        const upstream = Stream.fromPull(
+          Effect.sync(() =>
+            Effect.suspend((): Pull.Pull<Array.NonEmptyReadonlyArray<number>, string> => {
+              pulls++
+              switch (pulls) {
+                case 1:
+                  return Effect.succeed([1, 2, 3])
+                case 2:
+                  return Cause.done()
+                default:
+                  return Effect.fail("pulled after done")
+              }
+            })
+          )
+        )
+
+        const result = yield* upstream.pipe(
+          Stream.transduce(takeOneWithLeftover),
+          Stream.runCollect
+        )
+
+        assert.deepStrictEqual(result, [[1], [2], [3]])
+        assert.strictEqual(pulls, 2)
+      }))
+
+    it.effect("processes sink leftovers before raising an upstream failure", () =>
+      Effect.gen(function*() {
+        let pulls = 0
+        const upstream = Stream.fromPull(Effect.sync(() =>
+          Effect.suspend((): Pull.Pull<Array.NonEmptyReadonlyArray<number>, string> => {
+            pulls++
+            switch (pulls) {
+              case 1:
+                return Effect.succeed([1, 2, 3])
+              case 2:
+                return Effect.fail("boom")
+              default:
+                return Effect.fail("pulled after fail")
+            }
+          })
+        ))
+
+        const emitted: Array<Array<number>> = []
+        const exit = yield* upstream.pipe(
+          Stream.transduce(takeOneWithLeftover),
+          Stream.runForEach((batch) =>
+            Effect.sync(() => {
+              emitted.push(batch)
+            })
+          ),
+          Effect.exit
+        )
+
+        assert.deepStrictEqual(emitted, [[1], [2], [3]])
+        assertExitFailure(exit, Cause.fail("boom"))
+        assert.strictEqual(pulls, 2)
+      }))
   })
 
   describe("buffer", () => {
