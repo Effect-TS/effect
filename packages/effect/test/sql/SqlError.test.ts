@@ -197,6 +197,12 @@ describe("SqlError", () => {
     assert.strictEqual(primaryKeyNumber._tag, "ConstraintError")
   })
 
+  it("classifySqliteError reads the code from the message when the cause has no code or errno", () => {
+    const reason = SqlError.classifySqliteError(new Error("database is locked: SQLITE_BUSY"))
+
+    assert.strictEqual(reason._tag, "LockTimeoutError")
+  })
+
   for (const reasonCase of reasonCases) {
     it.effect(`schema roundtrip for SqlError wrapping ${reasonCase.tag}`, () =>
       Effect.gen(function*() {
