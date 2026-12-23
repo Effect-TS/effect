@@ -602,11 +602,14 @@ export const makeEncodedStorage: (options?: {
   })
 
   // mssql only limits with OFFSET/FETCH, which requires the ORDER BY that
-  // both queries already have
+  // every limited query already has
   const limitFragment = sql.onDialectOrElse({
-    mssql: () => (limit: number) => sql.literal(`OFFSET 0 ROWS FETCH NEXT ${Math.floor(limit)} ROWS ONLY`),
-    orElse: () => (limit: number) => sql.literal(`LIMIT ${Math.floor(limit)}`)
+    mssql: () => (limit: number) => sql.literal(`OFFSET 0 ROWS FETCH NEXT ${rowCount(limit)} ROWS ONLY`),
+    orElse: () => (limit: number) => sql.literal(`LIMIT ${rowCount(limit)}`)
   })
+  // Infinity is not valid SQL, so cap at the largest 32-bit integer, which
+  // every dialect accepts
+  const rowCount = (limit: number) => Math.min(Math.floor(limit), 2 ** 31 - 1)
   // The first id a reply completed at `completedBefore` could have. No signed
   // snowflake id is below `undefined`, which also covers -Infinity and NaN.
   const replyIdCutoff = (completedBefore: number): Snowflake.Snowflake | undefined =>

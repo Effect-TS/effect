@@ -18,6 +18,7 @@ import * as Data from "../Data.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import { constFalse, identity } from "../Function.ts"
+import * as Count from "../internal/count.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -938,8 +939,14 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
     resetRequests: (requestIds) => requestIds.length === 0 ? Effect.void : encoded.resetRequests(requestIds),
     resetAddresses: (addresses) => addresses.length === 0 ? Effect.void : encoded.resetAddresses(addresses),
     clearAddress: encoded.clearAddress,
-    deleteProcessed: encoded.deleteProcessed,
-    processedRequests: encoded.processedRequests,
+    deleteProcessed: (options) => {
+      const limit = Count.normalize(options.limit)
+      return limit === 0 ? Effect.succeed(0) : encoded.deleteProcessed({ ...options, limit })
+    },
+    processedRequests: (options) => {
+      const limit = Count.normalize(options.limit)
+      return limit === 0 ? Effect.succeed([]) : encoded.processedRequests({ ...options, limit })
+    },
     resetShards: (shardIds) => {
       const shards = Array.from(shardIds, (id) => id.toString())
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
@@ -1421,7 +1428,8 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             const exit = replies.find((reply) => reply._tag === "WithExit")
             if (!exit) continue
             const replyId = Snowflake.Snowflake(exit.id)
-            if (Snowflake.timestamp(replyId) >= completedBefore || (after !== undefined && replyId <= after)) continue
+            // Negated so that a NaN cutoff matches nothing, as in deleteProcessed
+            if (!(Snowflake.timestamp(replyId) < completedBefore) || (after !== undefined && replyId <= after)) continue
             out.push({ request: envelope, replyId })
           }
           return out.sort((a, b) => a.replyId < b.replyId ? -1 : 1).slice(0, limit)

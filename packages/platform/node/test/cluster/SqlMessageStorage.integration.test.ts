@@ -899,21 +899,25 @@ describe("SqlMessageStorage", () => {
           const first = yield* save("4", Date.UTC(2025, 5, 1))
           yield* save("5", cutoff)
 
-          const seen: Array<string> = []
-          let after: Snowflake.Snowflake | undefined
-          while (true) {
-            const [next] = yield* storage.processedRequests({
+          const page = (limit: number, after?: Snowflake.Snowflake) =>
+            storage.processedRequests({
               entityType: "test",
               tag: GetUserRpc._tag,
               completedBefore: cutoff,
               after,
-              limit: 1
+              limit
             })
+          const seen: Array<string> = []
+          let after: Snowflake.Snowflake | undefined
+          while (true) {
+            const [next] = yield* page(1, after)
             if (!next) break
             seen.push(next.request.requestId)
             after = next.replyId
           }
           assert.deepStrictEqual(seen, [first, second])
+          assert.deepStrictEqual((yield* page(Infinity)).map(({ request }) => request.requestId), [first, second])
+          assert.deepStrictEqual(yield* page(0.5), [])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
       it.effect("deleteProcessed takes an unbounded, extreme or fractional cutoff", () =>
