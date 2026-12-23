@@ -64,7 +64,8 @@ export class OpenApiGenerator extends Context.Service<
  * `HttpApiEndpoint` headers must encode to a string, so the `httpapi` format
  * generates header parameters whose schemas allow arrays or objects, including
  * schemas without a `type`, as raw strings, with a
- * `header-parameter-approximated` warning.
+ * `header-parameter-approximated` warning. Header parameters described by
+ * `content` instead of `schema` are generated the same way.
  *
  * The `Cookie` header is set before the request reaches the supplied
  * `HttpClient`, so it is subject to that client's request transformations.
@@ -491,21 +492,33 @@ const parseOpenApi = (
         }
 
         const structuredHeaders = findStructured(
-          Object.fromEntries(op.parameters.header.map(({ name, schema }) => [name, schema as JsonSchema.JsonSchema]))
+          Object.fromEntries(
+            op.parameters.header
+              .filter(({ schema }) => schema != null)
+              .map(({ name, schema }) => [name, schema as JsonSchema.JsonSchema])
+          )
         )
-        const headerParameterSchema = buildParameterSchema(op.parameters.header.map((parameter) => {
-          if (!structuredHeaders.has(parameter.name)) return parameter
-          warnForOperation(emitWarning, op, {
-            code: "header-parameter-approximated",
-            message:
-              `Header parameter "${parameter.name}" was approximated as a string because its schema allows arrays or objects, which headers do not support.`
-          })
-          const { description } = resolveReference(parameter.schema, resolveRef, true)
-          return {
-            ...parameter,
-            schema: { type: "string", ...(typeof description === "string" ? { description } : undefined) }
-          }
-        }))
+        const headerParameterSchema = buildParameterSchema(
+          op.parameters.header.map((parameter) => {
+            // Parameters described by `content` have no schema
+            const hasSchema = parameter.schema != null
+            if (hasSchema && !structuredHeaders.has(parameter.name)) return parameter
+            warnForOperation(emitWarning, op, {
+              code: "header-parameter-approximated",
+              message: `Header parameter "${parameter.name}" was approximated as a string because ${
+                hasSchema
+                  ? "its schema allows arrays or objects, which headers do not support"
+                  : "it does not define a schema"
+              }.`
+            })
+            const description = resolveReference(parameter.schema, resolveRef, true)?.description
+            return {
+              ...parameter,
+              schema: { type: "string", ...(typeof description === "string" ? { description } : undefined) }
+            }
+          }),
+          { expandObjects: false }
+        )
         if (headerParameterSchema !== undefined) {
           op.headersSchema = addSchema(`${schemaId}Headers`, headerParameterSchema.schema, op)
           op.headersSchemaOptional = headerParameterSchema.optional
@@ -515,13 +528,15 @@ const parseOpenApi = (
           parameter.in !== "path" && !droppedCookies.has(parameter)
         )
 
-        const combinedParameterSchema = buildParameterSchema(validParameters, (parameter, added) => {
-          if (parameter.in === "query") {
-            Utils.spreadElementsInto(added, op.urlParams)
-          } else if (parameter.in === "header") {
-            Utils.spreadElementsInto(added, op.headers)
-          } else if (parameter.in === "cookie") {
-            Utils.spreadElementsInto(added, op.cookies)
+        const combinedParameterSchema = buildParameterSchema(validParameters, {
+          onAdded(parameter, added) {
+            if (parameter.in === "query") {
+              Utils.spreadElementsInto(added, op.urlParams)
+            } else if (parameter.in === "header") {
+              Utils.spreadElementsInto(added, op.headers)
+            } else if (parameter.in === "cookie") {
+              Utils.spreadElementsInto(added, op.cookies)
+            }
           }
         })
 
@@ -1014,7 +1029,11 @@ const buildParameterSchema = <
   }
 >(
   parameters: ReadonlyArray<Parameter>,
-  onAdded?: ((parameter: Parameter, added: Array<string>) => void) | undefined
+  options?: {
+    readonly onAdded?: ((parameter: Parameter, added: Array<string>) => void) | undefined
+    /** Whether schemas with `properties` become one `name[property]` field per property. Defaults to `true`. */
+    readonly expandObjects?: boolean | undefined
+  }
 ): {
   readonly schema: JsonSchema.JsonSchema
   readonly optional: boolean
@@ -1037,6 +1056,7 @@ const buildParameterSchema = <
     const paramSchema = parameter.schema as any
     const added: Array<string> = []
     if (
+      options?.expandObjects !== false &&
       Predicate.isObject(paramSchema) &&
       "properties" in paramSchema &&
       Predicate.isObject(paramSchema.properties)
@@ -1068,7 +1088,7 @@ const buildParameterSchema = <
       added.push(parameter.name)
     }
 
-    onAdded?.(parameter, added)
+    options?.onAdded?.(parameter, added)
   }
 
   return {

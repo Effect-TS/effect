@@ -3824,6 +3824,10 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
         "x-recursive": { $ref: "#/components/schemas/Recursive" },
         "x-any": {},
         "x-enum": { enum: ["a", "b"] },
+        "x-scalar-properties": {
+          type: "string",
+          properties: { tags: { type: "array", items: { type: "string" } } }
+        },
         "x-narrowed": { allOf: [{ type: "string" }, { minLength: 1 }] }
       }
       const { source, warnings } = yield* generateHttpApi({
@@ -3864,6 +3868,45 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
         )
       })
     }))
+
+  it.effect.each(["3.0.3", "3.1.0"])(
+    "generates header parameters without a schema as strings in OpenAPI %s",
+    (openapi) =>
+      Effect.gen(function*() {
+        const { source, warnings } = yield* generateHttpApi({
+          openapi,
+          info: { title: "Headers API", version: "1.0.0" },
+          paths: {
+            "/items": {
+              get: {
+                operationId: "listItems",
+                parameters: [{
+                  name: "x-a",
+                  in: "header",
+                  required: true,
+                  content: { "application/json": { schema: { type: "array", items: { type: "string" } } } }
+                }],
+                responses: { 200: { description: "OK" } },
+                tags: ["Items"],
+                security: []
+              }
+            }
+          },
+          components: { schemas: {}, securitySchemes: {} },
+          security: [],
+          tags: [{ name: "Items" }]
+        } as any)
+
+        assert.include(source, `Schema.Struct({ "x-a": Schema.String })`)
+        assert.deepStrictEqual(warnings.map(({ code, message }) => [code, message]), [[
+          "header-parameter-approximated",
+          `Header parameter "x-a" was approximated as a string because it does not define a schema.`
+        ]])
+        yield* withReexportedHttpApi(source, (spec) => {
+          assert.deepStrictEqual(spec.paths["/items"].get?.parameters.map(({ name }) => name), ["x-a"])
+        })
+      })
+  )
 
   it.effect("fails instead of hanging on circular parameter references", () =>
     Effect.gen(function*() {
