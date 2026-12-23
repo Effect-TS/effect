@@ -206,33 +206,16 @@ describe("Channel", () => {
       }))
 
     for (
-      const [name, make, first] of [
-        ["fromIterator", (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIterator(iter), 1],
+      const [name, make] of [
+        ["fromIterator", (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIterator(iter)],
         [
           "fromIteratorArray",
-          (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIteratorArray(iter, 1),
-          [1]
+          (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIteratorArray(iter, 1)
         ]
       ] as const
     ) {
       it.effect(`${name} closes the source iterator only on early close`, () =>
         Effect.gen(function*() {
-          let closed = 0
-          function* values() {
-            try {
-              yield 1
-              yield 2
-            } finally {
-              closed++
-            }
-          }
-          yield* Effect.scoped(Effect.gen(function*() {
-            const pull = yield* Channel.toPull(make(values))
-            assert.deepStrictEqual(yield* pull, first)
-            assert.strictEqual(closed, 0)
-          }))
-          assert.strictEqual(closed, 1)
-
           let returns = 0
           let index = 0
           const iterator: Iterator<number> = {

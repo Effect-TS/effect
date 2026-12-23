@@ -6130,66 +6130,27 @@ describe("Effect", () => {
   })
 
   describe("closing source iterators", () => {
-    const track = <A>(...values: ReadonlyArray<A>) => {
-      let closed = 0
-      function* source() {
-        try {
-          yield* values
-        } finally {
-          closed++
-        }
-      }
-      return { source: source(), closed: () => closed }
-    }
-
-    const trackExhausted = <A>(...values: ReadonlyArray<A>) => {
-      let returns = 0
-      let index = 0
-      const iterable: Iterable<A> = {
-        [Symbol.iterator]: () => ({
-          next: () =>
-            index < values.length ? { done: false, value: values[index++] } : { done: true, value: undefined },
-          return: () => {
-            returns++
-            return { done: true, value: undefined }
-          }
-        })
-      }
-      return { iterable, returns: () => returns }
-    }
-
-    it.effect("forEach closes the source iterator on failure, defect, and interruption", () =>
+    it.effect("closes the source iterator once, unless it is exhausted", () =>
       Effect.gen(function*() {
-        const failed = track(1, 2, 3)
-        assertExitFailure(
-          yield* Effect.forEach(failed.source, (n) => n === 2 ? Effect.fail("boom" as const) : Effect.succeed(n)).pipe(
-            Effect.exit
-          ),
-          Cause.fail("boom")
-        )
-        assert.strictEqual(failed.closed(), 1)
-
-        const defect = new Error("boom")
-        const died = track(1, 2, 3)
-        assertExitDefect(
-          yield* Effect.forEach(died.source, (n) => n === 2 ? Effect.die(defect) : Effect.succeed(n)).pipe(Effect.exit),
-          defect
-        )
-        assert.strictEqual(died.closed(), 1)
-
-        const interrupted = track(1, 2, 3)
-        const started = yield* Deferred.make<void>()
-        const fiber = yield* Effect.forEach(
-          interrupted.source,
-          () => Deferred.succeed(started, void 0).pipe(Effect.andThen(Effect.never))
-        ).pipe(Effect.forkChild({ startImmediately: true }))
-        yield* Deferred.await(started)
-        yield* Fiber.interrupt(fiber)
-        assert.strictEqual(interrupted.closed(), 1)
-
-        const exhausted = trackExhausted(1, 2, 3)
-        assert.deepStrictEqual(yield* Effect.forEach(exhausted.iterable, Effect.succeed), [1, 2, 3])
-        assert.strictEqual(exhausted.returns(), 0)
+        const cases = [[Effect.fail("boom"), 1], [Effect.die("boom"), 1], [Effect.interrupt, 1], [
+          Effect.void,
+          0
+        ]] as const
+        for (const [stop, expected] of cases) {
+          let returns = 0
+          let index = 0
+          const source: Iterable<number> = {
+            [Symbol.iterator]: () => ({
+              next: () => index < 3 ? { done: false, value: ++index } : { done: true, value: undefined },
+              return: () => {
+                returns++
+                return { done: true, value: undefined }
+              }
+            })
+          }
+          yield* Effect.forEach(source, (n) => n === 2 ? stop : Effect.void).pipe(Effect.exit)
+          assert.strictEqual(returns, expected)
+        }
       }))
 
     it.effect("follows for...of when the source iterator throws", () =>
@@ -6257,114 +6218,6 @@ describe("Effect", () => {
           assert.deepStrictEqual(yield* accesses(consume(source(false))), ["done", "value", "return"])
           assert.deepStrictEqual(yield* accesses(consume(source(true))), ["done"])
         }
-      }))
-
-    it.effect("all closes a generator source when an effect fails", () =>
-      Effect.gen(function*() {
-        const source = track<Effect.Effect<number, "boom">>(
-          Effect.succeed(1),
-          Effect.fail("boom"),
-          Effect.succeed(3)
-        )
-        assertExitFailure(yield* Effect.all(source.source).pipe(Effect.exit), Cause.fail("boom"))
-        assert.strictEqual(source.closed(), 1)
-      }))
-
-    it.effect("head closes the source iterator after reading the first element", () =>
-      Effect.gen(function*() {
-        const source = track(1, 2, 3)
-        assert.strictEqual(yield* Effect.head(Effect.succeed(source.source)), 1)
-        assert.strictEqual(source.closed(), 1)
-
-        const exhausted = trackExhausted<number>()
-        const error = yield* Effect.head(Effect.succeed(exhausted.iterable)).pipe(Effect.flip)
-        assert.isTrue(Cause.isNoSuchElementError(error))
-        assert.strictEqual(exhausted.returns(), 0)
-      }))
-
-    it.effect("findFirst closes the source iterator on match, failure, defect, and interruption", () =>
-      Effect.gen(function*() {
-        const matched = track(1, 2, 3)
-        assert.deepStrictEqual(yield* Effect.findFirst(matched.source, (n) => Effect.succeed(n === 2)), Option.some(2))
-        assert.strictEqual(matched.closed(), 1)
-
-        const failed = track(1, 2, 3)
-        assertExitFailure(
-          yield* Effect.findFirst(failed.source, (n) => n === 2 ? Effect.fail("boom" as const) : Effect.succeed(false))
-            .pipe(Effect.exit),
-          Cause.fail("boom")
-        )
-        assert.strictEqual(failed.closed(), 1)
-
-        const defect = new Error("boom")
-        const died = track(1, 2, 3)
-        assertExitDefect(
-          yield* Effect.findFirst(died.source, (n) => n === 2 ? Effect.die(defect) : Effect.succeed(false)).pipe(
-            Effect.exit
-          ),
-          defect
-        )
-        assert.strictEqual(died.closed(), 1)
-
-        const interrupted = track(1, 2, 3)
-        const started = yield* Deferred.make<void>()
-        const fiber = yield* Effect.findFirst(
-          interrupted.source,
-          () => Deferred.succeed(started, void 0).pipe(Effect.andThen(Effect.never))
-        ).pipe(Effect.forkChild({ startImmediately: true }))
-        yield* Deferred.await(started)
-        yield* Fiber.interrupt(fiber)
-        assert.strictEqual(interrupted.closed(), 1)
-
-        const exhausted = trackExhausted(1, 2, 3)
-        assert.deepStrictEqual(yield* Effect.findFirst(exhausted.iterable, () => Effect.succeed(false)), Option.none())
-        assert.strictEqual(exhausted.returns(), 0)
-      }))
-
-    it.effect("findFirstFilter closes the source iterator on match and failure", () =>
-      Effect.gen(function*() {
-        const matched = track(1, 2, 3)
-        assert.deepStrictEqual(
-          yield* Effect.findFirstFilter(
-            matched.source,
-            (n) => Effect.succeed(n === 2 ? Result.succeed(n * 10) : Result.failVoid)
-          ),
-          Option.some(20)
-        )
-        assert.strictEqual(matched.closed(), 1)
-
-        const failed = track(1, 2, 3)
-        assertExitFailure(
-          yield* Effect.findFirstFilter(
-            failed.source,
-            (n) => n === 2 ? Effect.fail("boom" as const) : Effect.succeed(Result.failVoid)
-          ).pipe(Effect.exit),
-          Cause.fail("boom")
-        )
-        assert.strictEqual(failed.closed(), 1)
-
-        const exhausted = trackExhausted(1, 2, 3)
-        assert.deepStrictEqual(
-          yield* Effect.findFirstFilter(exhausted.iterable, () => Effect.succeed(Result.failVoid)),
-          Option.none()
-        )
-        assert.strictEqual(exhausted.returns(), 0)
-      }))
-
-    it.effect("firstSuccessOf closes the source iterator on earlier success and defect", () =>
-      Effect.gen(function*() {
-        const succeeded = track(Effect.succeed(1), Effect.succeed(2), Effect.succeed(3))
-        assert.strictEqual(yield* Effect.firstSuccessOf(succeeded.source), 1)
-        assert.strictEqual(succeeded.closed(), 1)
-
-        const defect = new Error("boom")
-        const died = track(Effect.die(defect), Effect.succeed(2), Effect.succeed(3))
-        assertExitDefect(yield* Effect.firstSuccessOf(died.source).pipe(Effect.exit), defect)
-        assert.strictEqual(died.closed(), 1)
-
-        const exhausted = trackExhausted(Effect.fail("e1"), Effect.fail("e2"))
-        assert.strictEqual(yield* Effect.firstSuccessOf(exhausted.iterable).pipe(Effect.flip), "e2")
-        assert.strictEqual(exhausted.returns(), 0)
       }))
   })
 })

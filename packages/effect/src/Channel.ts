@@ -41,11 +41,9 @@ import { constant, constTrue, constVoid, dual, identity as identity_ } from "./F
 import * as Count from "./internal/count.ts"
 import {
   ClockRef,
-  type Cursor,
   endSpan,
   findRecoverableError,
   ignoreCauseLogger,
-  makeCursor,
   scopeAddFinalizerUnsafe,
   scopeRemoveFinalizerUnsafe
 } from "./internal/effect.ts"
@@ -735,34 +733,43 @@ export const acquireRelease: {
  * @since 4.0.0
  */
 export const fromIterator = <A, L>(iterator: LazyArg<Iterator<A, L>>): Channel<A, never, L> =>
-  fromIteratorWith(
-    iterator,
-    (cursor, next) =>
-      Effect.suspend((): Pull.Pull<A, never, L> => next() ? Effect.succeed(cursor.value) : Cause.done(cursor.end.value))
-  )
+  fromIteratorWith(iterator, (iter, end) => {
+    const state = iter.next()
+    return state.done ? end(state.value) : Effect.succeed(state.value)
+  })
 
-// Closes the iterator with the channel scope. The finalizer is removed once the
-// iterator is exhausted, so `flatMap` can reuse the scope for the next channel.
+// Closes the iterator with the channel scope as `for...of` does: not once it
+// is exhausted, and not after `read` throws. The finalizer is removed on
+// exhaustion, so `flatMap` can reuse the scope for the next channel.
 const fromIteratorWith = <A, L, B>(
   iterator: LazyArg<Iterator<A, L>>,
-  makePull: (cursor: Cursor<A, L>, next: () => boolean) => Pull.Pull<B, never, L>
+  read: (iterator: Iterator<A, L>, end: (value: L) => Pull.Pull<never, never, L>) => Pull.Pull<B, never, L>
 ): Channel<B, never, L> =>
   fromTransform((_, scope) =>
     // Acquires and registers in one step, so an interrupt cannot come in between
     Effect.sync(() => {
-      const cursor = makeCursor(iterator())
-      if (scope.state._tag === "Closed") {
-        cursor.close()
-      } else {
-        scopeAddFinalizerUnsafe(scope, cursor, () => {
-          cursor.close()
-          return Exit.void
-        })
+      const iter = iterator()
+      let open = true
+      let done: Pull.Pull<never, never, L> | undefined
+      const close = () => {
+        if (open) iter.return?.()
+        return Exit.void
       }
-      return makePull(cursor, () => {
-        if (cursor.next()) return true
-        scopeRemoveFinalizerUnsafe(scope, cursor)
-        return false
+      if (scope.state._tag === "Closed") {
+        close()
+      } else {
+        scopeAddFinalizerUnsafe(scope, close, close)
+      }
+      const end = (value: L) => {
+        scopeRemoveFinalizerUnsafe(scope, close)
+        return done = Cause.done(value)
+      }
+      return Effect.suspend(() => {
+        if (done) return done
+        open = false
+        const pull = read(iter, end)
+        open = !done
+        return pull
       })
     })
   )
@@ -868,21 +875,18 @@ export const fromIteratorArray = <A, L>(
   chunkSize = DefaultChunkSize
 ): Channel<Arr.NonEmptyReadonlyArray<A>, never, L> => {
   const size = Count.normalizeNonEmpty(chunkSize)
-  return fromIteratorWith(iterator, (cursor, next) => {
-    let done = false
-    let leftover: L
-    return Effect.suspend((): Pull.Pull<Arr.NonEmptyReadonlyArray<A>, never, L> => {
-      const buffer: Array<A> = []
-      while (!done && buffer.length < size) {
-        if (next()) {
-          buffer.push(cursor.value)
-        } else {
-          done = true
-          leftover = cursor.end.value
-        }
+  return fromIteratorWith(iterator, (iter, end) => {
+    const buffer: Array<A> = []
+    while (buffer.length < size) {
+      const state = iter.next()
+      if (state.done) {
+        const done = end(state.value)
+        if (buffer.length === 0) return done
+        break
       }
-      return Arr.isArrayNonEmpty(buffer) ? Effect.succeed(buffer) : Cause.done(leftover)
-    })
+      buffer.push(state.value)
+    }
+    return Effect.succeed(buffer as any as Arr.NonEmptyReadonlyArray<A>)
   })
 }
 
