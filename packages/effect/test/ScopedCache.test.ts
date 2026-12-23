@@ -1074,6 +1074,121 @@ describe("ScopedCache", () => {
           assert.strictEqual(cleanupTracker.cleanedUp.length, 1)
           assert.deepStrictEqual(cleanupTracker.cleanedUp, ["test"])
         }))
+
+      it.effect.each(
+        [
+          [
+            "invalidate",
+            (cache: ScopedCache.ScopedCache<string, number, string>) => ScopedCache.invalidate(cache, "k")
+          ],
+          [
+            "invalidateWhen",
+            (cache: ScopedCache.ScopedCache<string, number, string>) =>
+              Effect.gen(function*() {
+                assert.isTrue(yield* ScopedCache.invalidateWhen(cache, "k", (v) => v === 1))
+              })
+          ],
+          [
+            "invalidateAll",
+            (cache: ScopedCache.ScopedCache<string, number, string>) => ScopedCache.invalidateAll(cache)
+          ]
+        ] as const
+      )(
+        "%s stops only earlier refreshes from updating the cache and releases their scopes",
+        ([, invalidate]) =>
+          Effect.gen(function*() {
+            const { cache, released, startRefresh } = yield* makeGatedResourceCache(
+              (exit) => Exit.isFailure(exit) ? 0 : "1 hour"
+            )
+
+            assert.strictEqual(yield* ScopedCache.get(cache, "k"), 1)
+            const first = yield* startRefresh("k")
+            const second = yield* startRefresh("k")
+            const zeroTtl = yield* startRefresh("k")
+
+            yield* invalidate(cache)
+            assert.isFalse(yield* ScopedCache.has(cache, "k"))
+
+            // Reply-then-read: stale refresh does not restore the removed key
+            yield* Deferred.succeed(first.gate, 2)
+            assert.strictEqual(yield* Fiber.join(first.fiber), 2)
+            assert.isFalse(yield* ScopedCache.has(cache, "k"))
+            assert.isTrue(released.includes(2))
+
+            // Read-then-reply: stale refreshes preserve a newer entry and its scope
+            assert.strictEqual(yield* ScopedCache.get(cache, "k"), 5)
+            const after = yield* startRefresh("k")
+
+            yield* Deferred.succeed(second.gate, 3)
+            assert.strictEqual(yield* Fiber.join(second.fiber), 3)
+            assert.deepStrictEqual(yield* ScopedCache.getSuccess(cache, "k"), Option.some(5))
+            assert.isTrue(released.includes(3))
+            assert.isFalse(released.includes(5))
+
+            yield* Deferred.fail(zeroTtl.gate, "zero TTL")
+            assert.deepStrictEqual(yield* Fiber.await(zeroTtl.fiber), Exit.fail("zero TTL"))
+            assert.deepStrictEqual(yield* ScopedCache.getSuccess(cache, "k"), Option.some(5))
+            assert.isTrue(released.includes(4))
+            assert.isFalse(released.includes(5))
+
+            // Post-invalidation refresh still publishes and releases the entry it replaces
+            yield* Deferred.succeed(after.gate, 6)
+            assert.strictEqual(yield* Fiber.join(after.fiber), 6)
+            assert.deepStrictEqual(yield* ScopedCache.getSuccess(cache, "k"), Option.some(6))
+            assert.isTrue(released.includes(5))
+            assert.isFalse(released.includes(6))
+
+            yield* ScopedCache.invalidate(cache, "k")
+            assert.deepStrictEqual(released.slice().sort((a, b) => a - b), [1, 2, 3, 4, 5, 6])
+          })
+      )
+
+      it.effect("invalidate stops a refresh from restoring an evicted key and releases its scope", () =>
+        Effect.gen(function*() {
+          const { cache, released, startRefresh } = yield* makeGatedResourceCache()
+
+          assert.strictEqual(yield* ScopedCache.get(cache, "a"), 1)
+          const refresh = yield* startRefresh("a")
+          assert.strictEqual(yield* ScopedCache.get(cache, "b"), 3)
+          assert.isFalse(yield* ScopedCache.has(cache, "a"))
+
+          yield* ScopedCache.invalidate(cache, "a")
+          yield* Deferred.succeed(refresh.gate, 2)
+          assert.strictEqual(yield* Fiber.join(refresh.fiber), 2)
+
+          assert.deepStrictEqual(yield* ScopedCache.keys(cache), ["b"])
+          assert.deepStrictEqual(yield* ScopedCache.getSuccess(cache, "b"), Option.some(3))
+          assert.deepStrictEqual(released.slice().sort((a, b) => a - b), [1, 2])
+
+          yield* ScopedCache.invalidateAll(cache)
+          assert.deepStrictEqual(released.slice().sort((a, b) => a - b), [1, 2, 3])
+        }))
+
+      it.effect("non-matching invalidateWhen and interrupted refreshes preserve active refresh tracking", () =>
+        Effect.gen(function*() {
+          const { cache, released, startRefresh } = yield* makeGatedResourceCache()
+
+          assert.strictEqual(yield* ScopedCache.get(cache, "k"), 1)
+          const interruptedBefore = yield* startRefresh("k")
+          const kept = yield* startRefresh("k")
+
+          assert.isFalse(yield* ScopedCache.invalidateWhen(cache, "k", () => false))
+          yield* Fiber.interrupt(interruptedBefore.fiber)
+          yield* Deferred.succeed(kept.gate, 3)
+          assert.strictEqual(yield* Fiber.join(kept.fiber), 3)
+          assert.deepStrictEqual(yield* ScopedCache.getSuccess(cache, "k"), Option.some(3))
+          assert.deepStrictEqual(released.slice().sort((a, b) => a - b), [1, 2])
+
+          const interruptedAfter = yield* startRefresh("k")
+          const suppressed = yield* startRefresh("k")
+          yield* ScopedCache.invalidate(cache, "k")
+          yield* Fiber.interrupt(interruptedAfter.fiber)
+          yield* Deferred.succeed(suppressed.gate, 5)
+          assert.strictEqual(yield* Fiber.join(suppressed.fiber), 5)
+
+          assert.isFalse(yield* ScopedCache.has(cache, "k"))
+          assert.deepStrictEqual(released.slice().sort((a, b) => a - b), [1, 2, 3, 4, 5])
+        }))
     })
 
     describe("invalidateAll", () => {
@@ -2348,4 +2463,38 @@ const makeManagedResourceCache = Effect.fnUntraced(function*(capacity: number, t
   })
 
   return { cache, cleanupTracker }
+})
+
+const makeGatedResourceCache = Effect.fnUntraced(function*(
+  timeToLive?: (exit: Exit.Exit<number, string>, key: string) => Duration.Input
+) {
+  let acquired = 0
+  const released: Array<number> = []
+  const gates = new Map<number, { started: Latch.Latch; gate: Deferred.Deferred<number, string> }>()
+  const cache = yield* ScopedCache.makeWith({
+    capacity: 1,
+    timeToLive,
+    lookup: Effect.fnUntraced(function*(_key: string) {
+      const id = yield* Effect.acquireRelease(
+        Effect.sync(() => ++acquired),
+        (value) => Effect.sync(() => released.push(value))
+      )
+      const pending = gates.get(id)
+      if (pending === undefined) return id
+      yield* pending.started.open
+      return yield* Deferred.await(pending.gate)
+    })
+  })
+  const startRefresh = (key: string) =>
+    Effect.gen(function*() {
+      const started = yield* Latch.make()
+      const gate = yield* Deferred.make<number, string>()
+      gates.set(acquired + 1, { started, gate })
+      const fiber = yield* ScopedCache.refresh(cache, key).pipe(
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* started.await
+      return { fiber, gate }
+    })
+  return { cache, released, startRefresh }
 })
