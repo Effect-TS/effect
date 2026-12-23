@@ -205,6 +205,44 @@ describe("Channel", () => {
         assert.deepStrictEqual(result, [[0, 1, 1], [2, 3]])
       }))
 
+    for (
+      const [name, make, first] of [
+        ["fromIterator", (iter: () => Iterator<number>) => Channel.fromIterator(iter), 1],
+        ["fromIteratorArray", (iter: () => Iterator<number>) => Channel.fromIteratorArray(iter, 1), [1]]
+      ] as const
+    ) {
+      it.effect(`${name} closes the source iterator only on early close`, () =>
+        Effect.gen(function*() {
+          let closed = 0
+          function* values() {
+            try {
+              yield 1
+              yield 2
+            } finally {
+              closed++
+            }
+          }
+          yield* Effect.scoped(Effect.gen(function*() {
+            const pull = yield* Channel.toPull(make(values))
+            assert.deepStrictEqual(yield* pull, first)
+            assert.strictEqual(closed, 0)
+          }))
+          assert.strictEqual(closed, 1)
+
+          let returns = 0
+          let index = 0
+          const iterator: Iterator<number> = {
+            next: () => index < 2 ? { done: false, value: ++index } : { done: true, value: undefined },
+            return: () => {
+              returns++
+              return { done: true, value: undefined }
+            }
+          }
+          yield* Channel.runDrain(make(() => iterator))
+          assert.strictEqual(returns, 0)
+        }))
+    }
+
     it.effect("fromIteratorArray - normalizes the chunk size", () =>
       Effect.gen(function*() {
         const results = yield* Effect.forEach([Number.NaN, -1, 0.5, 1.9], (chunkSize) =>
