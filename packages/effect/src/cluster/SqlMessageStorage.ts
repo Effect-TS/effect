@@ -506,15 +506,18 @@ export const makeEncodedStorage: (options?: {
       `
   })
   const deleteRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    // Messages first: an mssql claim reads replies while it holds message
+    // locks, so the reverse order can deadlock on a late interrupt or
+    // acknowledgement
     mssql: () => (ids) =>
       Effect.andThen(
         sql`
-          DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
-          WHERE r.request_id IN (${ids})
-        `,
-        sql`
           DELETE m FROM ${messagesTableSql} m WITH (INDEX(${sql(messagesTable + "_request_id_idx")}))
           WHERE m.request_id IN (${ids})
+        `,
+        sql`
+          DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
+          WHERE r.request_id IN (${ids})
         `
       ),
     // A scanning DELETE locks every row it reads and can deadlock. MySQL
@@ -537,6 +540,9 @@ export const makeEncodedStorage: (options?: {
         sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`
       )
   })
+  // clearReplies follows the order of deleteRequests. On MySQL, messages first
+  // would make it the victim of more deadlocks with a claim
+  const clearsMessagesFirst = sql.onDialectOrElse({ mssql: () => true, orElse: () => false })
   // Gap locks at MySQL's default REPEATABLE READ let a scanning DELETE
   // deadlock with saveReply. READ COMMITTED takes none, but the server rejects
   // it with binlog_format STATEMENT. A caller's transaction keeps its level.
@@ -821,10 +827,12 @@ export const makeEncodedStorage: (options?: {
         // Lock and check the current reply before mutating any of the request family.
         const current = yield* lockRequest(id, stamped)
         if (expectedReplyId !== undefined && current.length === 0) return
-        yield* sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
+        const deleteExit = sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
+        if (!clearsMessagesFirst) yield* deleteExit
         yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id} AND kind = ${messageKindInterrupt} ${stamped}`
         yield* sql`UPDATE ${messagesTableSql} SET processed = ${sqlFalse}, last_reply_id = NULL, last_read = NULL
           WHERE request_id = ${id} ${stamped}`
+        if (clearsMessagesFirst) yield* deleteExit
       },
       sql.withTransaction,
       PersistenceError.refail,

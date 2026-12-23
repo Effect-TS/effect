@@ -720,6 +720,94 @@ describe("SqlMessageStorage", () => {
           { timeout: 30_000 }
         )
 
+        for (const cleanup of ["deleteProcessed", "clearReplies"] as const) {
+          it.effect(
+            `${cleanup} does not deadlock with a concurrent claim of a late interrupt`,
+            () =>
+              Effect.gen(function*() {
+                yield* truncate
+                const sql = yield* SqlClient.SqlClient
+                const storage = yield* MessageStorage.MessageStorage
+                const snowflake = yield* Snowflake.Generator
+                const cutoff = Date.UTC(2026, 0, 1)
+                // Its id sorts the acknowledgement first in cluster_messages_request_id_idx,
+                // so cleanup waits for it before it reaches the interrupt.
+                const ackId = snowflake.nextUnsafe()
+                const request = yield* makeRequest({ rpc: StreamRpc, payload: StreamRpc.payloadSchema.make({ id: 1 }) })
+                const { address, requestId } = request.envelope
+                const chunk = yield* makeChunkReply(request)
+                yield* storage.saveRequest(request)
+                yield* storage.saveReply(chunk)
+                yield* storage.saveEnvelope(
+                  new Message.OutgoingEnvelope({
+                    envelope: new Envelope.AckChunk({ id: ackId, address, requestId, replyId: chunk.reply.id }),
+                    rpc: StreamRpc
+                  })
+                )
+                yield* storage.saveReply(yield* makeReply(request, cutoff - 1))
+                yield* storage.saveEnvelope(
+                  new Message.OutgoingEnvelope({
+                    envelope: new Envelope.Interrupt({ id: snowflake.nextUnsafe(), address, requestId }),
+                    rpc: StreamRpc
+                  })
+                )
+
+                const blockedBy = Effect.fnUntraced(function*(spid: number) {
+                  while (true) {
+                    const rows = yield* sql<{ session_id: number }>`
+                    SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id = ${spid}
+                  `
+                    if (rows.length > 0) return rows[0].session_id
+                    yield* Effect.sleep("10 millis")
+                  }
+                }, Effect.timeout("5 seconds"))
+
+                const holderSpid = yield* Deferred.make<number>()
+                const releaseAck = yield* Latch.make()
+                const holder = yield* Effect.gen(function*() {
+                  const [{ spid }] = yield* sql<{ spid: number }>`SELECT @@SPID AS spid`
+                  yield* sql`SELECT 1 FROM cluster_messages WITH (XLOCK) WHERE id = ${String(ackId)}`.unprepared
+                  yield* Deferred.succeed(holderSpid, spid)
+                  yield* releaseAck.await
+                }).pipe(sql.withTransaction, Effect.forkChild)
+
+                yield* Effect.gen(function*() {
+                  const cleanupFiber = yield* (
+                    cleanup === "deleteProcessed"
+                      ? storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 100 })
+                      : storage.clearReplies(requestId)
+                  ).pipe(Effect.exit, Effect.forkChild)
+                  const cleanupSpid = yield* blockedBy(yield* Deferred.await(holderSpid))
+                  const claimFiber = yield* storage.unprocessedMessages([address.shardId]).pipe(
+                    Effect.exit,
+                    Effect.forkChild
+                  )
+                  // Release cleanup once the claim either completes or waits for it
+                  yield* Effect.race(Fiber.await(claimFiber), blockedBy(cleanupSpid))
+                  yield* releaseAck.open
+                  yield* Fiber.join(holder)
+
+                  const [cleaned, claimed] = yield* Effect.all([Fiber.join(cleanupFiber), Fiber.join(claimFiber)])
+                  assert(Exit.isSuccess(cleaned), String(cleaned))
+                  assert(Exit.isSuccess(claimed), String(claimed))
+                  assert.deepStrictEqual(claimed.value, [])
+                  const remaining = yield* sql<{ kind: number }>`SELECT kind FROM cluster_messages ORDER BY kind`
+                  assert.deepStrictEqual(
+                    remaining.map((row) => row.kind),
+                    cleanup === "clearReplies" ? [0, 1] : []
+                  )
+                }).pipe(Effect.ensuring(
+                  Effect.gen(function*() {
+                    yield* releaseAck.open
+                    yield* Fiber.await(holder)
+                    yield* truncate
+                  }).pipe(Effect.orDie)
+                ))
+              }).pipe(TestClock.withLive),
+            { timeout: 30_000 }
+          )
+        }
+
         it.effect("a stream acknowledgement does not deadlock with deleteProcessed of another request", () =>
           Effect.gen(function*() {
             yield* truncate
