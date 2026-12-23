@@ -1474,17 +1474,49 @@ describe("VirtualList in a document", { concurrent: false }, () => {
   it.effect("keeps following the end when a clamp and growth below it land during scroll input", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
-      const tall = { index: 33, size: 220 }
-      const { item, scrollTo, setTrailing } = yield* Steps([{ count: 40, followEnd: { threshold: 10 } }], { tall })
+      // Fractional ends fall short of the whole-pixel scroll range.
+      for (const [before, after] of [[0, 40], [0, 40.5], [0.5, 40]] as const) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 33, size: 220 }
+          const { events, item, scrollTo, scrollTop, setTrailing } = yield* Steps(
+            [{ count: 40, followEnd: { threshold: 10 } }],
+            { tall, trailing: before }
+          )
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(viewport.scrollHeight)
+          yield* tick
+          viewport.dispatchEvent(new Event("wheel"))
+          tall.size = 20
+          setTrailing(after)
+          notify(item(33))
+          yield* tick
+          assert.strictEqual(scrollTop(), 40 * itemSize - 100 + after)
+          assert.strictEqual(events.at(-1)?.atEnd, true)
+        }))
+      }
+    }))
+
+  it.effect("keeps the visible row in place when a clamp rounds the end away within the threshold", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const tall = { index: 30, size: 220 }
+      const { item, relayout, scrollTo, setTrailing } = yield* Steps(
+        [{ count: 40, overscan: 40, followEnd: { threshold: 48 } }],
+        { tall }
+      )
       const viewport = document.querySelector<HTMLElement>(".viewport")!
-      const limit = () => viewport.scrollHeight - viewport.clientHeight
-      scrollTo(limit())
+      scrollTo(viewport.scrollHeight)
       yield* tick
-      viewport.dispatchEvent(new Event("wheel"))
+      scrollTo(viewport.scrollTop - 40)
+      yield* tick
+      assert.strictEqual(item(34).getBoundingClientRect().top, 20)
+
       tall.size = 20
-      setTrailing(40)
-      notify(item(33))
+      setTrailing(0.5)
+      notify(item(30))
       yield* tick
-      assert.strictEqual(viewport.scrollTop, limit())
+      relayout()
+      yield* tick
+      assert.strictEqual(item(34).getBoundingClientRect().top, 20)
     }))
 })
