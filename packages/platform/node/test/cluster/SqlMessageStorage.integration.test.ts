@@ -667,6 +667,59 @@ describe("SqlMessageStorage", () => {
             ))
           }).pipe(TestClock.withLive), { timeout: 30_000 })
 
+        it.effect(
+          "unprocessedMessages does not skip messages while another runner claims its own",
+          () =>
+            Effect.gen(function*() {
+              yield* truncate
+              const sql = yield* SqlClient.SqlClient
+              const storage = yield* MessageStorage.MessageStorage
+
+              // With this many processed rows, SQL Server prefers an index that
+              // does not contain shard_id for the claim.
+              yield* sql`
+              WITH n AS (
+                SELECT TOP (20010) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+              )
+              INSERT INTO cluster_messages
+                (id, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, last_reply_id)
+              SELECT
+                i, CONCAT('default:', IIF(i > 20000, i % 2, i % 300) + 1), 'test', CAST(i AS VARCHAR(50)), 0, 'GetUser',
+                '{"id":1}', '{}', IIF(i > 20000, 0, 1), i, IIF(i > 20000, NULL, i)
+              FROM n
+            `.unprepared
+              yield* sql`UPDATE STATISTICS cluster_messages WITH FULLSCAN`.unprepared
+
+              const claimed = yield* Latch.make()
+              const release = yield* Latch.make()
+              const other = yield* storage.unprocessedMessages([ShardId.make("default", 1)]).pipe(
+                Effect.tap(() => Effect.andThen(claimed.open, release.await)),
+                sql.withTransaction,
+                Effect.forkChild
+              )
+              yield* Effect.gen(function*() {
+                yield* Effect.raceFirst(claimed.await, Fiber.join(other))
+                const messages = yield* storage.unprocessedMessages([ShardId.make("default", 2)]).pipe(
+                  Effect.timeout("5 seconds")
+                )
+                assert.deepStrictEqual(
+                  messages.map((message) => String(message.envelope.requestId)),
+                  ["20001", "20003", "20005", "20007", "20009"]
+                )
+                yield* release.open
+                assert.strictEqual((yield* Fiber.join(other)).length, 5)
+              }).pipe(Effect.ensuring(
+                Effect.gen(function*() {
+                  yield* release.open
+                  yield* Fiber.await(other)
+                  yield* truncate
+                }).pipe(Effect.orDie)
+              ))
+            }).pipe(TestClock.withLive),
+          { timeout: 30_000 }
+        )
+
         it.effect("a stream acknowledgement does not deadlock with deleteProcessed of another request", () =>
           Effect.gen(function*() {
             yield* truncate
