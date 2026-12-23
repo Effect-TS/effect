@@ -1270,7 +1270,10 @@ describe("HttpApi", () => {
                 success: [
                   HttpApiSchema.Upgrade({
                     protocol: "tcp",
-                    headers: { "content-type": Schema.Literals(["application/raw", "application/multiplexed"]) }
+                    headers: {
+                      "content-type": Schema.Literals(["application/raw", "application/multiplexed"]),
+                      "x-streams": Schema.Array(Schema.String)
+                    }
                   }),
                   Schema.String
                 ],
@@ -1298,7 +1301,10 @@ describe("HttpApi", () => {
                 // the server may decline the upgrade with an ordinary success
                 if (payload.detach) return `${params.id}:detached`
                 const socket = yield* upgrade({
-                  headers: { "content-type": payload.tty ? "application/raw" : "application/multiplexed" }
+                  headers: {
+                    "content-type": payload.tty ? "application/raw" : "application/multiplexed",
+                    "x-streams": ["stdin", "stdout"]
+                  }
                 })
                 const reader = yield* socket.reader
                 const writer = yield* socket.writer
@@ -1357,7 +1363,10 @@ describe("HttpApi", () => {
 
         const started = yield* client.containers.start({ params: { id: "abc" }, payload: { tty: true, detach: false } })
         if (!HttpApiClient.isUpgraded(started)) return assert.fail("expected an upgrade")
-        assert.deepStrictEqual(started.headers, { "content-type": "application/raw" })
+        assert.deepStrictEqual(started.headers, {
+          "content-type": "application/raw",
+          "x-streams": ["stdin", "stdout"]
+        })
         const startReader = yield* started.socket.reader
         yield* Effect.scoped(Effect.flatMap(started.socket.writer, (writer) => writer.write("ping")))
         assert.strictEqual(yield* readUntilClose(startReader), "abc:true:ping")

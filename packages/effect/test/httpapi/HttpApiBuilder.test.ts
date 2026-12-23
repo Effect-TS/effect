@@ -593,6 +593,48 @@ it.layer(TestServices)("HttpApiBuilder query parameters", (it) => {
     }))
 })
 
+it.layer(TestServices)("HttpApiBuilder array headers", (it) => {
+  it.effect("round trips array request and response headers", () =>
+    Effect.gen(function*() {
+      const Headers = Schema.StructWithRest(
+        Schema.Struct({ ids: Schema.Array(Schema.Finite), tags: Schema.optionalKey(Schema.Array(Schema.String)) }),
+        [Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Array(Schema.String))]
+      )
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("test").add(
+          HttpApiEndpoint.get("buffered", "/buffered", {
+            headers: Headers,
+            success: HttpApiSchema.WithHeaders(Schema.String, Headers)
+          }),
+          HttpApiEndpoint.get("stream", "/stream", {
+            headers: Headers,
+            success: HttpApiSchema.WithHeaders(HttpApiSchema.StreamUint8Array(), Headers)
+          })
+        )
+      )
+      const GroupLayer = HttpApiBuilder.group(
+        Api,
+        "test",
+        (handlers) =>
+          handlers
+            .handle("buffered", ({ headers }) => Effect.succeed(HttpApiSchema.withHeaders({ body: "ok", headers })))
+            .handle(
+              "stream",
+              ({ headers }) => Effect.succeed(HttpApiSchema.withHeaders({ body: Stream.empty, headers }))
+            )
+      )
+
+      const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
+      for (const headers of [{ ids: [] }, { ids: [1], tags: ["a"] }, { ids: [1, 2], "x-rest": ["a", "b"] }]) {
+        const buffered = yield* client.test.buffered({ headers })
+        const stream = yield* client.test.stream({ headers })
+
+        assert.deepStrictEqual(buffered.headers, headers)
+        assert.deepStrictEqual(stream.headers, headers)
+      }
+    }))
+})
+
 it.effect("reuses response schema transformations by source AST", () => {
   const SharedSuccess = Schema.String.pipe(HttpApiSchema.asText())
   const DistinctSuccess = Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/custom" }))

@@ -59,6 +59,7 @@ import * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
 import * as HttpApiSchema from "./HttpApiSchema.ts"
 import type * as HttpApiSecurity from "./HttpApiSecurity.ts"
 import * as HttpApiPath from "./internal/path.ts"
+import { toCodecArrayFromHeader } from "./internal/toCodecArrayFromHeader.ts"
 import * as OpenApi from "./OpenApi.ts"
 
 /**
@@ -950,7 +951,7 @@ function handlerToHttpEffect(
   const decodeParams = UndefinedOr.map(endpoint.params, (schema) => Schema.decodeUnknownEffect(schema, options.params))
   const decodeHeaders = UndefinedOr.map(
     endpoint.headers,
-    (schema) => Schema.decodeUnknownEffect(schema, options.headers)
+    (schema) => Schema.decodeUnknownEffect(toCodecArrayFromHeader(schema), options.headers)
   )
   const decodeQuery = UndefinedOr.map(
     endpoint.query,

@@ -1049,6 +1049,8 @@ curl -H "X-API-Key: 1234567890" -H "X-Request-ID: 1234567890" http://localhost:3
 
 The server validates these headers against the declared schema before handling the request.
 
+A header declared with `Schema.Array` is sent as a comma-separated list, such as `x-ids: 1, 2`. When the header is decoded, the value is split at every comma, each item is trimmed, and empty items are removed. If an item can contain a comma, declare the header as a string or use a specific codec, such as `Schema.LinkHeaderFromString`.
+
 ## Handling Multipart Requests
 
 To accept file uploads, mark the payload as multipart with `HttpApiSchema.asMultipart`. Use `Multipart.FilesSchema` for the file fields — uploaded files will be persisted to disk automatically.

@@ -49,6 +49,7 @@ import * as HttpApiSchema from "./HttpApiSchema.ts"
 import type * as HttpApiSecurity from "./HttpApiSecurity.ts"
 import * as HttpApiPath from "./internal/path.ts"
 import * as internalSecurity from "./internal/securityEncode.ts"
+import { toCodecArrayFromHeader } from "./internal/toCodecArrayFromHeader.ts"
 
 /**
  * The type-safe client shape generated from HTTP API groups, with non-top-level
@@ -1201,7 +1202,7 @@ function toCodecArrayBufferWithHeaders(
     ? { body: schema.schema, headers: schema.headers, toValue: HttpApiSchema.withHeaders }
     : { body: schema, headers: Schema.Unknown, toValue: (pair) => pair.body }
   const decodeBody = Schema.decodeUnknownEffect(toBodyCodec(parts.body), options)
-  const decodeHeaders = Schema.decodeUnknownEffect(parts.headers, headersOptions)
+  const decodeHeaders = Schema.decodeUnknownEffect(toCodecArrayFromHeader(parts.headers), headersOptions)
   return ResponsePair.pipe(Schema.decodeTo(
     HttpApiSchema.isWithHeaders(schema) ? schema : Schema.toType(schema),
     SchemaTransformation.transformEffect<unknown, typeof ResponsePair.Type, unknown, never>({
@@ -1284,7 +1285,7 @@ const makeEndpointDecoder = (options: {
   if (upgrade !== undefined) {
     const decodeHeaders = upgrade.headers === undefined
       ? Effect.succeed
-      : Schema.decodeUnknownEffect(upgrade.headers, parseOptions.headers)
+      : Schema.decodeUnknownEffect(toCodecArrayFromHeader(upgrade.headers), parseOptions.headers)
     decodeMap[101] = (response) =>
       // the cleanup must be in place before an interruption can be observed
       Effect.uninterruptibleMask((restore) =>
@@ -1421,7 +1422,7 @@ function streamToResponse(
       ))
   if (!isWithHeaders) return toStream
 
-  const decodeHeaders = Schema.decodeUnknownEffect(successSchema.headers, headersOptions)
+  const decodeHeaders = Schema.decodeUnknownEffect(toCodecArrayFromHeader(successSchema.headers), headersOptions)
   return (response: HttpClientResponse.HttpClientResponse, sseOptions?: Sse.DecodeOptions) =>
     Effect.flatMap(
       decodeHeaders(response.headers),
