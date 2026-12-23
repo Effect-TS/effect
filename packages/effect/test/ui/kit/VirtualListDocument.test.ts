@@ -406,6 +406,16 @@ const browserResizeObservers = Effect.acquireRelease(
     })
 )
 
+/** Installs the Navigation API's event target, which happy-dom lacks. */
+const navigationEvents = Effect.acquireRelease(
+  Effect.sync(() => {
+    const navigation = new EventTarget()
+    Object.defineProperty(window, "navigation", { configurable: true, value: navigation })
+    return navigation
+  }),
+  () => Effect.sync(() => void Reflect.deleteProperty(window, "navigation"))
+)
+
 /** Holds animation frames. `settle` runs them 16ms apart until none is requested. */
 const frames = Effect.acquireRelease(
   Effect.sync(() => {
@@ -1375,9 +1385,10 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
     }))
 
-  it.effect("keeps a scrollbar, keyboard focus or far script scroll made as content shrinks", () =>
+  it.effect("keeps a scrollbar, keyboard focus, fragment link or far script scroll made as content shrinks", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
+      const navigation = yield* navigationEvents
       const bar = () =>
         document.querySelector(".bar")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -93, cancelable: true }))
       const focus = () => {
@@ -1398,7 +1409,26 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         viewport.scrollTop = 180
         viewport.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))
       }
-      for (const [scroll, top] of [[bar, 180], [hold, 180], [release, 180], [focus, 180], [jump, 100]] as const) {
+      // Browsers announce a fragment navigation, then scroll to its target.
+      const link = () => {
+        navigation.dispatchEvent(
+          Object.assign(new Event("navigate"), {
+            navigationType: "push",
+            destination: { url: "http://localhost/#row" }
+          })
+        )
+        document.querySelector(".viewport")!.scrollTop = 180
+      }
+      for (
+        const [scroll, top] of [
+          [bar, 180],
+          [hold, 180],
+          [release, 180],
+          [focus, 180],
+          [link, 180],
+          [jump, 100]
+        ] as const
+      ) {
         yield* Effect.scoped(Effect.gen(function*() {
           const tall = { index: 5, size: 273 }
           const { events, item, scrollTo, scrollTop } = yield* Steps(
@@ -1417,6 +1447,26 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           assert.strictEqual(events.at(-1)?.atEnd, false)
         }))
       }
+    }))
+
+  it.effect("keeps a script's page scroll made as content below the list shrinks", () =>
+    Effect.gen(function*() {
+      const { events, relayout, scrollTo, scrollTop, setTrailing } = yield* Steps(
+        [{ followEnd: true }],
+        { page: true, trailing: 300 }
+      )
+      const end = 1000 * itemSize - window.innerHeight
+      scrollTo(end)
+      yield* tick
+      assert.strictEqual(events.at(-1)?.atEnd, true)
+
+      // The list's end stays in reach, so the browser had nothing to clamp.
+      document.documentElement.scrollTop = end - 50
+      setTrailing(200)
+      relayout()
+      yield* tick
+      assert.strictEqual(scrollTop(), end - 50)
+      assert.strictEqual(events.at(-1)?.atEnd, false)
     }))
 
   it.effect("keeps a scroll made as content shrinks while a request glides without followEnd", () =>

@@ -588,19 +588,22 @@ const TrackVirtualList = Mount.makeStream(
           range = extent()
         }
         const following = () => args.threshold !== null && (glide !== 0 || gap <= args.threshold)
+        // Content that partly regrew leaves a clamp above the end, where it reads the
+        // same as a script's scroll. While following the end, count a move back by up
+        // to the viewport's size as a clamp. An external scroller also shrinks with
+        // content below the list, which clamps only an offset that went out of reach.
+        // A held scrollbar or text selection can scroll long after its press, so
+        // `:active` counts as input too.
+        const regrown = (top: number, max: number) =>
+          !input && !scroller().matches(":active") && following() &&
+          seen - top <= box().height && (ownViewport !== null || seen > max)
         // Shrinking content can clamp scrollTop near the rounded scroll range.
-        // Record the clamp so subsequent scrolls count as movement. Content that
-        // partly regrew leaves the clamp above the end, where it reads the same as
-        // a script's scroll, so while following the end a move back by up to the
-        // viewport's size counts as a clamp. A held scrollbar or text selection can
-        // scroll long after its press, so `:active` counts as input too.
+        // Record the clamp so subsequent scrolls count as movement.
         const moved = () => {
           const top = scrollTop()
           const max = extent()
           const user = !Virtualizer.same(top, seen) &&
-            (max >= range || top > seen ||
-              (top < max - 1.5 &&
-                (input || scroller().matches(":active") || !following() || seen - top > box().height)))
+            (max >= range || top > seen || (top < max - 1.5 && !regrown(top, max)))
           if (!user) look()
           return user
         }
@@ -1048,6 +1051,11 @@ const TrackVirtualList = Mount.makeStream(
             // The browser scrolls to what keyboard focus reaches, even from outside the viewport.
             target.addEventListener("focusin", (event) => {
               if (focusVisible(event.target as Element)) markInput()
+            }, options)
+            // It also scrolls to a fragment, or back to where a history entry was.
+            // Older browsers lack the Navigation API.
+            window.navigation?.addEventListener("navigate", (event) => {
+              if (event.navigationType === "traverse" || event.destination.url.includes("#")) markInput()
             }, options)
             ;(viewport ?? document).addEventListener(
               "scrollend",
