@@ -25,7 +25,7 @@ import * as Schedule from "effect/Schedule"
 import * as Workflow from "effect/workflow/Workflow"
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine"
 import { encodeName } from "./internal/clusterName.ts"
-import { CurrentRegistrations, type Registrations, sharedRegistry } from "./internal/clusterRegistry.ts"
+import { type Registrations, registrationsOrShared, sharedRegistry } from "./internal/clusterRegistry.ts"
 import { callDurableObject } from "./internal/transport.ts"
 import { CurrentExecutionHandle, type WorkflowRegistration, type WorkflowStub } from "./internal/workflowRegistry.ts"
 import { childResultName, detachedChildName, InterruptSignalName } from "./internal/workflowRuntime.ts"
@@ -66,11 +66,11 @@ const retryPolicy = Schedule.min([
 export const make = (options: LayerOptions) =>
   makeFromPeers((name) => options.workflowNamespace.getByName(name) as unknown as WorkflowStub, sharedRegistry)
 
-type Resolve = (name: string) => WorkflowStub
-
 /** @internal */
-export const makeFromPeers = Effect.fnUntraced(function*(resolve: Resolve, registry: Registrations) {
-  const { workflows } = registry
+export const makeFromPeers = Effect.fnUntraced(function*(
+  resolve: (name: string) => WorkflowStub,
+  { workflows }: Registrations
+) {
   const clock = yield* Clock
 
   // Inside a run the execution's own handle avoids a self-RPC; every other
@@ -298,7 +298,7 @@ export const retention = (options: {
   readonly retention: Duration.Input
 }): Layer.Layer<never> =>
   Layer.effectDiscard(Effect.gen(function*() {
-    const { retentions } = yield* CurrentRegistrations
+    const { retentions } = yield* registrationsOrShared
     const name = options.workflow._tag
     const millis = Duration.toMillis(options.retention)
     if (!retentions.register(name, millis)) return

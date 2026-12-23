@@ -45,12 +45,7 @@ import * as CloudflarePersistedQueue from "./CloudflarePersistedQueue.ts"
 import * as CloudflareWorkflowEngine from "./CloudflareWorkflowEngine.ts"
 import { setWithEviction } from "./internal/boundedMap.ts"
 import * as Internal from "./internal/clusterName.ts"
-import {
-  CurrentRegistrations,
-  makeRegistrations,
-  type Registrations,
-  sharedRegistry
-} from "./internal/clusterRegistry.ts"
+import { ClusterRegistry, makeRegistrations, type Registrations, sharedRegistry } from "./internal/clusterRegistry.ts"
 import { defaultKeepAliveHeartbeatMillis } from "./internal/entityRegistry.ts"
 import { CurrentEntityName, CurrentReplyRegistry } from "./internal/entityReply.ts"
 import { decodeInvokeResult, decodeReplyFor, encodeRequest } from "./internal/entityWire.ts"
@@ -172,59 +167,71 @@ const notImplemented = (method: string) =>
 const notSupported = (method: string) =>
   Effect.die(new Error(`CloudflareCluster: ${method} is not supported on the Cloudflare Durable Object path`))
 
-type Stub<Program> = {
+/**
+ * The RPC methods of a Durable Object that forwards to `Program`, as seen
+ * through its stub. Excludes `alarm`, which only Cloudflare calls.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.2
+ */
+export type PeerStub<Program> = {
   readonly [K in Exclude<keyof Program, "alarm">]: Program[K] extends (...args: infer Args) => Effect.Effect<infer A>
     ? (...args: Args) => Promise<A>
     : never
 }
 
-type EntityStub = Stub<Programs.ClusterEntityProgram>
+type EntityStub = PeerStub<Programs.ClusterEntityProgram>
 
 /**
- * Resolves fresh RPC stubs by canonical Durable Object name within one cluster.
+ * Resolves the Durable Objects of one cluster by canonical name. Each call must
+ * return a fresh stub, as a stub that threw cannot be reused.
  *
  * @stability experimental
- * @category services
+ * @category models
  * @since 4.2.2
  */
-export class ClusterPeers extends Context.Service<ClusterPeers, {
-  readonly entity: (name: string) => EntityStub
-  readonly workflow: (name: string) => Stub<Programs.ClusterWorkflowProgram>
-  readonly queue: (name: string) => Stub<Programs.ClusterDurableQueueProgram>
-  readonly singleton: (name: string) => Stub<Programs.ClusterSingletonProgram>
-}>()("@effect/platform-cloudflare/CloudflareCluster/ClusterPeers") {}
-
-class RegistryHandle {
-  readonly #registry: Registrations
-
-  /** @internal */
-  constructor(registry: Registrations) {
-    this.#registry = registry
-  }
-
-  /** @internal */
-  static get(handle: RegistryHandle) {
-    return handle.#registry
-  }
+export interface Peers {
+  readonly entity: (name: string) => PeerStub<Programs.ClusterEntityProgram>
+  readonly workflow: (name: string) => PeerStub<Programs.ClusterWorkflowProgram>
+  readonly queue: (name: string) => PeerStub<Programs.ClusterDurableQueueProgram>
+  readonly singleton: (name: string) => PeerStub<Programs.ClusterSingletonProgram>
 }
 
-/** @internal */
-export const getRegistry = RegistryHandle.get
-
-/** @internal */
-export const defaultRegistry = new RegistryHandle(sharedRegistry)
-
 /**
- * Identifies the registrations and workflow state shared by the objects of one cluster.
- * Obtain this service from {@link layerFromPeers} when building the application.
+ * Service that gives a cluster its host's {@link Peers}.
  *
  * @stability experimental
  * @category services
  * @since 4.2.2
  */
-export class ClusterRegistry extends Context.Service<ClusterRegistry, RegistryHandle>()(
-  "@effect/platform-cloudflare/CloudflareCluster/ClusterRegistry"
+export class ClusterPeers extends Context.Service<ClusterPeers, Peers>()(
+  "@effect/platform-cloudflare/CloudflareCluster/ClusterPeers"
 ) {}
+
+/**
+ * The registrations and workflow state shared by the objects of one cluster.
+ * Its contents are private to this package.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.2
+ */
+export interface Registry {
+  readonly "~@effect/platform-cloudflare/CloudflareCluster/Registry": true
+}
+
+export {
+  /**
+   * Service that identifies the cluster a Durable Object runtime belongs to.
+   * Obtain it from {@link layerFromPeers} when building the application.
+   *
+   * @stability experimental
+   * @category services
+   * @since 4.2.2
+   */
+  ClusterRegistry
+}
 
 type PeerOptions = Pick<LayerOptions, "entities" | "keepAliveHeartbeat" | "durableObjectSqlClient">
 
@@ -268,13 +275,7 @@ const isClusterCronEntity = (entity: Entity.Entity<any, any>): boolean => {
     Context.get(start.annotations, Persisted)
 }
 
-interface ClusterOptions {
-  readonly options: PeerOptions
-  readonly peers: ClusterPeers["Service"]
-  readonly registrations: Registrations
-}
-
-const make = Effect.fnUntraced(function*({ options, peers, registrations }: ClusterOptions) {
+const make = Effect.fnUntraced(function*(options: PeerOptions, peers: Peers, registry: Registrations) {
   const layerScope = yield* Effect.scope
   const layerContext = yield* Effect.context<never>()
   const entities = new Map<string, Entity.Entity<any, any>>()
@@ -610,11 +611,11 @@ const make = Effect.fnUntraced(function*({ options, peers, registrations }: Clus
       keepAliveHeartbeat,
       durableObjectSqlClient: options.durableObjectSqlClient
     }
-    if (!registrations.entities.register(entity.type, registration)) return
+    if (!registry.entities.register(entity.type, registration)) return
     if (!declared) entities.set(entity.type, entity)
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        registrations.entities.unregister(entity.type, registration)
+        registry.entities.unregister(entity.type, registration)
         if (!declared && entities.get(entity.type) === entity) entities.delete(entity.type)
       })
     )
@@ -632,12 +633,12 @@ const make = Effect.fnUntraced(function*({ options, peers, registrations }: Clus
       run: run as Effect.Effect<void, unknown, never>,
       context
     }
-    if (!registrations.singletons.register(name, registration)) {
+    if (!registry.singletons.register(name, registration)) {
       return yield* Effect.die(`Singleton '${name}' is already registered`)
     }
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        registrations.singletons.unregister(name, registration)
+        registry.singletons.unregister(name, registration)
       })
     )
   })
@@ -694,29 +695,28 @@ const make = Effect.fnUntraced(function*({ options, peers, registrations }: Clus
 export const layer = (
   options: LayerOptions
 ): Layer.Layer<Sharding | WorkflowEngine | PersistedQueue.PersistedQueueFactory> =>
-  clusterLayer({
+  clusterLayer(
     options,
-    peers: {
-      entity: (name) => options.entityNamespace.getByName(name) as unknown as EntityStub,
-      workflow: (name) => options.workflowNamespace.getByName(name) as unknown as Stub<Programs.ClusterWorkflowProgram>,
-      queue: (name) => options.queueNamespace.getByName(name) as unknown as Stub<Programs.ClusterDurableQueueProgram>,
-      singleton: (name) =>
-        options.singletonNamespace.getByName(name) as unknown as Stub<Programs.ClusterSingletonProgram>
+    {
+      entity: (name) => getStub(options.entityNamespace, name),
+      workflow: (name) => getStub(options.workflowNamespace, name),
+      queue: (name) => getStub(options.queueNamespace, name),
+      singleton: (name) => getStub(options.singletonNamespace, name)
     },
-    registrations: sharedRegistry
-  })
+    sharedRegistry
+  )
 
-const clusterLayer = (config: ClusterOptions) =>
+const getStub = <Program>(namespace: DurableObjectNamespace, name: string) =>
+  namespace.getByName(name) as unknown as PeerStub<Program>
+
+const clusterLayer = (options: PeerOptions, peers: Peers, registry: Registrations) =>
   Layer.mergeAll(
-    Layer.effect(Sharding, make(config)),
-    Layer.effect(
-      WorkflowEngine,
-      CloudflareWorkflowEngine.makeFromPeers((name) => config.peers.workflow(name), config.registrations)
-    ),
+    Layer.effect(Sharding, make(options, peers, registry)),
+    Layer.effect(WorkflowEngine, CloudflareWorkflowEngine.makeFromPeers((name) => peers.workflow(name), registry)),
     PersistedQueue.layer.pipe(
       Layer.provide(Layer.succeed(
         PersistedQueue.PersistedQueueStore,
-        CloudflarePersistedQueue.makeFromPeers((name) => config.peers.queue(name))
+        CloudflarePersistedQueue.makeFromPeers((name) => peers.queue(name))
       ))
     )
   )
@@ -750,9 +750,8 @@ export const layerFromPeers = (options: PeerOptions): Layer.Layer<
     const peers = yield* ClusterPeers
     const registry = makeRegistrations()
     return Layer.mergeAll(
-      clusterLayer({ options, peers, registrations: registry }),
-      Layer.succeed(ClusterRegistry, new RegistryHandle(registry)),
-      Layer.succeed(CurrentRegistrations, registry),
+      clusterLayer(options, peers, registry),
+      Layer.succeed(ClusterRegistry, registry),
       Layer.succeed(ClusterPeers, peers)
     )
   }))

@@ -204,16 +204,16 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
       const sql: Context.Context<never> = entitySql === undefined
         ? Context.empty()
         : yield* Scope.provide(entitySql.make(registration.durableObjectSqlClient), scope)
-      let context = registration.context
-      if (services !== undefined) {
-        // A new memo map, as the application's would share these services
-        // between Durable Objects. Handlers keep the application's.
-        const built = yield* Layer.buildWithMemoMap(services, Layer.makeMemoMapUnsafe(), scope).pipe(
-          Effect.provideContext(Context.merge(context, sql) as Context.Context<DurableObjectSqlClient>)
+      // A new memo map, as the application's would share these services between
+      // Durable Objects. Handlers keep the application's.
+      const host: Context.Context<never> = services === undefined
+        ? Context.empty()
+        : yield* Layer.buildWithMemoMap(services, Layer.makeMemoMapUnsafe(), scope).pipe(
+          Effect.map(Context.omit(Layer.CurrentMemoMap)),
+          Effect.provideContext(Context.merge(registration.context, sql) as Context.Context<DurableObjectSqlClient>)
         )
-        context = Context.merge(context, Context.omit(Layer.CurrentMemoMap)(built))
-      }
-      context = context.pipe(
+      let context = registration.context.pipe(
+        Context.merge(host),
         Context.add(CurrentAddress, address),
         Context.add(CurrentRunnerAddress, RunnerAddress.make(`${address.entityType}/${address.entityId}`, 0)),
         Context.add(CurrentEntityName, entityName),

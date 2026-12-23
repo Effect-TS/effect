@@ -33,9 +33,10 @@ import * as ShardId from "effect/cluster/ShardId"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Layer from "effect/Layer"
-import type { DurableObjectSqlClient } from "./CloudflareCluster.ts"
-import { ClusterPeers, ClusterRegistry, defaultRegistry, getRegistry } from "./CloudflareCluster.ts"
+import type { DurableObjectSqlClient, PeerStub } from "./CloudflareCluster.ts"
+import { ClusterPeers } from "./CloudflareCluster.ts"
 import { decodeName, encodeName } from "./internal/clusterName.ts"
+import { ClusterRegistry, registrations, sharedRegistry } from "./internal/clusterRegistry.ts"
 import { makeEntityKeepAlive } from "./internal/entityKeepAlive.ts"
 import { keepAliveHeartbeatMillis } from "./internal/entityRegistry.ts"
 import { makeEntityManager } from "./internal/entityRuntime.ts"
@@ -105,32 +106,35 @@ export class Alarms
   )
 {}
 
-const provideStorage = (storage: DurableObjectStorage) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.provideService(Sql, storage),
-    Effect.provideService(Alarms, storage)
-  )
-
-interface ExportedNamespace<Stub> {
-  readonly getByName: (name: string) => Stub
-  readonly jurisdiction: (jurisdiction: string) => ExportedNamespace<Stub>
+interface ExportedNamespace {
+  readonly getByName: (name: string) => unknown
+  readonly jurisdiction: (jurisdiction: string) => ExportedNamespace
 }
 
-// `ctx.exports` loopback bindings are unrestricted; keep peer lookups in the
-// calling object's jurisdiction so the same name resolves the restricted peer.
-const exportedPeers = (state: DurableObjectProgramState): ClusterPeers["Service"] => {
-  const resolve = <Stub>(className: string) => (name: string): Stub => {
-    const namespace = (state.exports as Record<string, ExportedNamespace<Stub> | undefined>)[className]
+// Runs a program on the native object `state`, in the cluster shared by the
+// bundled classes.
+const provideState = (state: DurableObjectProgramState) => {
+  // `ctx.exports` loopback bindings are unrestricted; keep peer lookups in the
+  // calling object's jurisdiction so the same name resolves the restricted peer.
+  const getStub = <Program>(className: string, name: string) => {
+    const namespace = (state.exports as Record<string, ExportedNamespace | undefined>)[className]
     if (namespace === undefined) throw new Error(`CloudflareCluster: ${className} export is unavailable`)
     const jurisdiction = state.id.jurisdiction
-    return (jurisdiction === undefined ? namespace : namespace.jurisdiction(jurisdiction)).getByName(name)
+    return (jurisdiction === undefined ? namespace : namespace.jurisdiction(jurisdiction))
+      .getByName(name) as PeerStub<Program>
   }
-  return {
-    entity: resolve("ClusterEntity"),
-    workflow: resolve("ClusterWorkflow"),
-    queue: resolve("ClusterDurableQueue"),
-    singleton: resolve("ClusterSingleton")
-  }
+  return Effect.provideContext(
+    Context.make(Sql, state.storage).pipe(
+      Context.add(Alarms, state.storage),
+      Context.add(ClusterRegistry, sharedRegistry),
+      Context.add(ClusterPeers, {
+        entity: (name) => getStub("ClusterEntity", name),
+        workflow: (name) => getStub("ClusterWorkflow", name),
+        queue: (name) => getStub("ClusterDurableQueue", name),
+        singleton: (name) => getStub("ClusterSingleton", name)
+      })
+    )
+  )
 }
 
 /**
@@ -219,11 +223,7 @@ export const makeClusterEntityProgram = (state: DurableObjectProgramState) =>
   makeEntityRuntime({
     name: state.id.name,
     waitUntil: (promise) => state.waitUntil(promise)
-  }).pipe(
-    Effect.provideService(ClusterPeers, exportedPeers(state)),
-    Effect.provideService(ClusterRegistry, defaultRegistry),
-    provideStorage(state.storage)
-  )
+  }).pipe(provideState(state))
 
 /**
  * Creates the entity mailbox and keep-alive runtime once per activation.
@@ -284,7 +284,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
      */
     readonly services?: Layer.Layer<never, never, DurableObjectSqlClient> | undefined
   }) {
-    const registry = getRegistry(yield* ClusterRegistry)
+    const registry = yield* registrations
     const storage = yield* Sql
     const { sql } = storage
     const alarm = yield* Alarms
@@ -413,11 +413,7 @@ export const makeClusterWorkflowProgram = (state: DurableObjectProgramState) =>
   makeWorkflowRuntime({
     name: state.id.name,
     waitUntil: (promise) => state.waitUntil(promise)
-  }).pipe(
-    Effect.provideService(ClusterPeers, exportedPeers(state)),
-    Effect.provideService(ClusterRegistry, defaultRegistry),
-    provideStorage(state.storage)
-  )
+  }).pipe(provideState(state))
 
 /**
  * Creates the workflow journal and clock runtime once per activation.
@@ -434,7 +430,7 @@ export const makeWorkflowRuntime = Effect.fnUntraced(
     /** Keeps the current event alive for background work. */
     readonly waitUntil: (promise: Promise<unknown>) => void
   }) {
-    const registry = getRegistry(yield* ClusterRegistry)
+    const registry = yield* registrations
     const storage = yield* Sql
     const { sql } = storage
     const alarm = yield* Alarms
@@ -553,9 +549,7 @@ export type ClusterDurableQueueProgram = {
  * @since 4.1.3
  */
 export const makeClusterDurableQueueProgram = (state: DurableObjectProgramState) =>
-  makeDurableQueueRuntime({ name: state.id.name }).pipe(
-    provideStorage(state.storage)
-  )
+  makeDurableQueueRuntime({ name: state.id.name }).pipe(provideState(state))
 
 /**
  * Creates the durable queue and lease runtime once per activation.
@@ -651,10 +645,7 @@ const wakeSuccess: SingletonWakeResult = { _tag: "Success" }
  * @since 4.1.3
  */
 export const makeClusterSingletonProgram = (state: DurableObjectProgramState) =>
-  makeSingletonRuntime({ name: state.id.name }).pipe(
-    Effect.provideService(ClusterRegistry, defaultRegistry),
-    provideStorage(state.storage)
-  )
+  makeSingletonRuntime({ name: state.id.name }).pipe(provideState(state))
 
 /**
  * Creates the singleton and watchdog runtime once per activation.
@@ -668,7 +659,7 @@ export const makeSingletonRuntime = Effect.fnUntraced(function*(options: {
   /** `Singleton/<name>`, or `undefined` on an unnamed alarm wake. */
   readonly name: string | undefined
 }) {
-  const registry = getRegistry(yield* ClusterRegistry)
+  const registry = yield* registrations
   const { sql } = yield* Sql
   const alarm = yield* Alarms
   const clock = yield* Clock.Clock
