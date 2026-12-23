@@ -487,8 +487,9 @@ export const makeEncodedStorage: (options?: {
   })
   // Writes to a request's replies lock its row first, in deleteProcessed's
   // order, so they cannot deadlock. An empty result means it was deleted, or
-  // does not match the filter. They also write its other messages before its
-  // replies, as an mssql claim reads replies while it holds message locks.
+  // does not match the filter.
+  // An mssql claim reads replies while it holds message locks, so mssql
+  // writers also write a request's other messages before its replies.
   const lockRequest = (requestId: string, filter: Fragment = emptyFragment) =>
     sql`SELECT 1 FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${filter} ${forUpdate}`
   // mssql can scan the clustered index on small tables and deadlock on other
@@ -507,7 +508,7 @@ export const makeEncodedStorage: (options?: {
       `
   })
   const deleteRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
-    // Messages first, for the reason given on lockRequest
+    // Messages before replies: see lockRequest
     mssql: () => (ids) =>
       Effect.andThen(
         sql`
@@ -542,7 +543,7 @@ export const makeEncodedStorage: (options?: {
   const deleteAddress: (
     address: EntityAddress.EntityAddress
   ) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
-    // Messages first, as in deleteRequests
+    // Messages before replies: see lockRequest
     mssql: () => (address) =>
       sql`
         DECLARE @deleted TABLE (id BIGINT PRIMARY KEY);

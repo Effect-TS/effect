@@ -79,6 +79,18 @@ const waitForMysqlSleep = Effect.gen(function*() {
   }
 }).pipe(Effect.timeout("5 seconds"))
 
+// Waits until another session is blocked by the given one, and returns its id.
+const waitForMssqlBlockedBy = Effect.fnUntraced(function*(spid: number) {
+  const sql = yield* SqlClient.SqlClient
+  while (true) {
+    const rows = yield* sql<{ session_id: number }>`
+      SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id = ${spid}
+    `
+    if (rows.length > 0) return rows[0].session_id
+    yield* Effect.sleep("10 millis")
+  }
+}, Effect.timeout("5 seconds"))
+
 describe("SqlMessageStorage", () => {
   it.effect("preserves ids above 2^53 with a number-returning SQLite driver", () => {
     let id = 9007199254740993n
@@ -616,34 +628,13 @@ describe("SqlMessageStorage", () => {
             yield* Effect.gen(function*() {
               const hSpid = yield* Deferred.await(holderSpid)
               const replyFiber = yield* storage.saveReply(reply).pipe(Effect.exit, Effect.forkChild)
-              const rSpid = yield* Effect.gen(function*() {
-                while (true) {
-                  const rows = yield* sql<{ session_id: number }>`
-                    SELECT session_id FROM sys.dm_exec_requests
-                    WHERE blocking_session_id = ${hSpid}
-                  `
-                  if (rows.length > 0) return rows[0].session_id
-                  yield* Effect.sleep("10 millis")
-                }
-              }).pipe(Effect.timeout("5 seconds"))
+              const rSpid = yield* waitForMssqlBlockedBy(hSpid)
 
               const pollFiber = yield* storage.unprocessedMessages(shards).pipe(Effect.exit, Effect.forkChild)
 
               // Release the holder once the poll either completes (e.g. skipping
               // locked rows) or blocks on saveReply's PK lock.
-              yield* Effect.race(
-                Fiber.await(pollFiber),
-                Effect.gen(function*() {
-                  while (true) {
-                    const rows = yield* sql`
-                      SELECT 1 FROM sys.dm_exec_requests
-                      WHERE blocking_session_id = ${rSpid}
-                    `
-                    if (rows.length > 0) return
-                    yield* Effect.sleep("10 millis")
-                  }
-                }).pipe(Effect.timeout("5 seconds"))
-              )
+              yield* Effect.race(Fiber.await(pollFiber), waitForMssqlBlockedBy(rSpid))
 
               yield* releaseAck.open
               yield* Fiber.join(holder)
@@ -751,51 +742,43 @@ describe("SqlMessageStorage", () => {
                   )
                 }
 
-                const blockedBy = Effect.fnUntraced(function*(spid: number) {
-                  while (true) {
-                    const rows = yield* sql<{ session_id: number }>`
-                    SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id = ${spid}
-                  `
-                    if (rows.length > 0) return rows[0].session_id
-                    yield* Effect.sleep("10 millis")
-                  }
-                }, Effect.timeout("5 seconds"))
-
                 // Pause the write right after it changes cluster_replies so a concurrent claim can run.
                 yield* sql`
-                CREATE TRIGGER cluster_test_pause_replies ON cluster_replies AFTER UPDATE, DELETE AS
-                EXEC sp_getapplock @Resource = N'cluster_test_pause', @LockMode = 'Shared', @LockOwner = 'Transaction'
-              `.unprepared
+                  CREATE TRIGGER cluster_test_pause_replies ON cluster_replies AFTER UPDATE, DELETE AS
+                  EXEC sp_getapplock
+                    @Resource = N'cluster_test_pause', @LockMode = 'Shared', @LockOwner = 'Transaction'
+                `.unprepared
 
                 const holderSpid = yield* Deferred.make<number>()
                 const releaseGate = yield* Latch.make()
                 const holder = yield* Effect.gen(function*() {
                   const [{ spid }] = yield* sql<{ spid: number }>`SELECT @@SPID AS spid`
                   yield* sql`
-                  EXEC sp_getapplock @Resource = N'cluster_test_pause', @LockMode = 'Exclusive', @LockOwner = 'Transaction'
-                `.unprepared
+                    EXEC sp_getapplock
+                      @Resource = N'cluster_test_pause', @LockMode = 'Exclusive', @LockOwner = 'Transaction'
+                  `.unprepared
                   yield* Deferred.succeed(holderSpid, spid)
                   yield* releaseGate.await
                 }).pipe(sql.withTransaction, Effect.forkChild)
 
                 yield* Effect.gen(function*() {
-                  const writeFiber = yield* {
-                    deleteProcessed: storage.deleteProcessed({
-                      entityType: "test",
-                      completedBefore: cutoff,
-                      limit: 100
-                    }),
-                    clearReplies: storage.clearReplies(requestId),
-                    clearAddress: storage.clearAddress(address),
-                    saveEnvelope: storage.saveEnvelope(ack)
-                  }[write].pipe(Effect.exit, Effect.forkChild)
-                  const writeSpid = yield* blockedBy(yield* Deferred.await(holderSpid))
+                  const { run, unprocessed } = {
+                    deleteProcessed: {
+                      run: storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 100 }),
+                      unprocessed: []
+                    },
+                    clearReplies: { run: storage.clearReplies(requestId), unprocessed: [requestId] },
+                    clearAddress: { run: storage.clearAddress(address), unprocessed: [] },
+                    saveEnvelope: { run: storage.saveEnvelope(ack), unprocessed: [requestId, ack.envelope.id] }
+                  }[write]
+                  const writeFiber = yield* run.pipe(Effect.exit, Effect.forkChild)
+                  const writeSpid = yield* waitForMssqlBlockedBy(yield* Deferred.await(holderSpid))
                   const claimFiber = yield* storage.unprocessedMessages([address.shardId]).pipe(
                     Effect.exit,
                     Effect.forkChild
                   )
                   // Release the write once the claim either finishes or blocks on it.
-                  yield* Effect.race(Fiber.await(claimFiber), blockedBy(writeSpid))
+                  yield* Effect.race(Fiber.await(claimFiber), waitForMssqlBlockedBy(writeSpid))
                   yield* releaseGate.open
                   yield* Fiber.join(holder)
 
@@ -808,12 +791,7 @@ describe("SqlMessageStorage", () => {
                     [...claimed.value, ...remaining].map(({ envelope }) =>
                       envelope._tag === "Request" ? envelope.requestId : envelope.id
                     ),
-                    {
-                      deleteProcessed: [],
-                      clearReplies: [requestId],
-                      clearAddress: [],
-                      saveEnvelope: [requestId, ack.envelope.id]
-                    }[write]
+                    unprocessed
                   )
                 }).pipe(Effect.ensuring(
                   Effect.gen(function*() {
