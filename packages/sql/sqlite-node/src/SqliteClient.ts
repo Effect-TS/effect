@@ -221,9 +221,9 @@ export const make = (
             try: () => {
               statement.setReadBigInts(useSafeIntegers)
               if (!raw || statement.columns().length > 0) {
-                return statement.all(...(params as Array<any>)) as ReadonlyArray<any>
+                return statement.all(...toBindings(params)) as ReadonlyArray<any>
               }
-              const result = statement.run(...(params as Array<any>))
+              const result = statement.run(...toBindings(params))
               return { changes: result.changes, lastInsertRowid: result.lastInsertRowid } as any
             },
             catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
@@ -239,7 +239,7 @@ export const make = (
           return Effect.try({
             try: () => {
               statement.setReadBigInts(useSafeIntegers)
-              return statement.all(...(params as Array<any>)) as unknown as ReadonlyArray<ReadonlyArray<unknown>>
+              return statement.all(...toBindings(params)) as unknown as ReadonlyArray<ReadonlyArray<unknown>>
             },
             catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
           })
@@ -255,7 +255,7 @@ export const make = (
             try: () => {
               statement.setReadBigInts(useSafeIntegers)
               statement.setReturnArrays(true)
-              return statement.all(...(params as Array<any>)) as unknown as ReadonlyArray<ReadonlyArray<unknown>>
+              return statement.all(...toBindings(params)) as unknown as ReadonlyArray<ReadonlyArray<unknown>>
             },
             catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
           })
@@ -413,6 +413,17 @@ export const layer = (
   ).pipe(Layer.provide(Reactivity.layer))
 
 // internal
+
+// `node:sqlite` reads a leading object as named parameters. One without keys
+// (a `Date`, `[]`, ...) names nothing, so it would be dropped and the remaining
+// values would shift. Passing empty named parameters first makes the driver treat
+// it as a value. Views always bind as blobs, so skip listing their indices.
+const toBindings = (params: ReadonlyArray<unknown>): Array<any> => {
+  const first = params[0]
+  return typeof first === "object" && first !== null && !ArrayBuffer.isView(first) && Object.keys(first).length === 0
+    ? [{}, ...params]
+    : params as Array<any>
+}
 
 const classifyError = (cause: unknown, message: string, operation: string) =>
   classifySqliteError(sqliteCauseWithErrno(cause), { message, operation })
