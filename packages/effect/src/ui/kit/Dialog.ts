@@ -289,6 +289,7 @@ import {
   byAttribute,
   collectBlockedReturns,
   deepest,
+  deferReturn,
   focusable,
   focusedOf,
   isElement,
@@ -660,16 +661,19 @@ const TrackDialog = Mount.makeStream(
         return isHTMLElement(inner) && !node.contains(focused) ? inner : null
       }
       let before = focusInside ? null : beforeOf(active)
-      // Collect until the next frame because a menubar may restore focus in a
-      // later microtask. Stop on reopen to exclude stale targets, and on disposal
-      // because a removed iframe may never run the frame callback.
+      // Collect through the next frame: a menubar may restore focus in a later
+      // microtask, and a dialog closing as this one opens does so in that
+      // frame, after this one's callbacks. Stop on reopen to exclude stale
+      // targets, and on disposal because a removed iframe may never run the
+      // frame callback.
       let returns: BlockedReturns | undefined
       const collectBlocked = () => {
         returns?.stop()
         returns = current.modal === true
           ? collectBlockedReturns((target) => blocked(node, target))
           : undefined
-        if (returns !== undefined) frame(returns.stop)
+        const stop = returns?.stop
+        if (stop !== undefined) frame(() => frame(stop))
       }
       collectBlocked()
       const visited: Array<HTMLElement> = []
@@ -1111,7 +1115,10 @@ const TrackDialog = Mount.makeStream(
         const marked = closedByFocusOut || (closedByOutsidePress && away)
           ? null
           : byAttribute(rootOf(node), "data-final-focus", popupId)
-        if (marked != null && focusable(marked)) return handOff(marked, visible)
+        if (marked != null && focusable(marked)) {
+          if (!deferReturn(marked)) handOff(marked, visible)
+          return
+        }
         // Focus that left, also out of the page, stays there.
         if (away || closedByFocusOut) return
         // A popup item that opened this dialog may have left its trigger
@@ -1119,7 +1126,7 @@ const TrackDialog = Mount.makeStream(
         const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
-        handOff(back, visible)
+        if (back != null && !deferReturn(back)) handOff(back, visible)
       }
       const restore = (
         parents: ReadonlyArray<typeof entry>,

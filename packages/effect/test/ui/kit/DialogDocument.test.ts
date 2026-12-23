@@ -322,6 +322,59 @@ const Page = Html.component({
   }
 })
 
+// Two modals, where a button in the first closes it and opens the second in
+// one update, as an "Edit" in a sheet of actions does.
+const HandoverMessage = UiSchema.TaggedEnum({ Opened: {}, Swapped: {}, Closed: {} })
+const Handover = Html.component({
+  name: "Handover",
+  props: Schema.Struct({ reversed: Schema.Boolean, finalMark: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.NullOr(Schema.Literals(["actions", "edit"])) }),
+  message: HandoverMessage
+}).make({
+  init: () => ({ open: null }),
+  update: {
+    Opened: () => ({ open: "actions" as const }),
+    Swapped: () => ({ open: "edit" as const }),
+    Closed: () => ({ open: null })
+  },
+  view: (h, model) => {
+    const actions = Dialog(h, {
+      key: "actions",
+      props: { open: model.open === "actions" },
+      onEmit: (event) =>
+        event._tag === "RequestedOpen"
+          ? HandoverMessage.Opened()
+          : event._tag === "RequestedClose"
+          ? HandoverMessage.Closed()
+          : undefined,
+      view: (dialog) =>
+        h.div(
+          dialog.trigger(h.button.attr("id", "trigger")).children("Actions"),
+          h.props.finalMark
+            ? dialog.finalFocus(h.button.attr("id", "final")).children("Final")
+            : null,
+          dialog.portal(h.div)?.children(
+            dialog.popup(h.div).children(
+              h.button.attr("id", "edit").on("click", HandoverMessage.Swapped()).children("Edit")
+            )
+          )
+        )
+    })
+    const edit = Dialog(h, {
+      key: "edit",
+      props: { open: model.open === "edit" },
+      onEmit: (event) => event._tag === "RequestedClose" ? HandoverMessage.Closed() : undefined,
+      view: (dialog) =>
+        h.div(
+          dialog.portal(h.div)?.children(
+            dialog.popup(h.div.attr("id", "edit-popup")).children(h.input.attr("id", "name"))
+          )
+        )
+    })
+    return h.props.reversed ? h.div(edit, actions) : h.div(actions, edit)
+  }
+})
+
 // A shell with document shortcuts, and a modal it opens over itself.
 const ShellMessage = UiSchema.TaggedEnum({
   Shortcut: { name: Schema.String },
@@ -1641,6 +1694,34 @@ describe("Dialog in a document", { concurrent: false }, () => {
       ])
       assert.deepStrictEqual(opens(log()), ["RequestedOpen b trigger-b null"])
       assert.strictEqual(document.activeElement?.id, "b-field")
+    }))
+
+  it.effect("a modal that opens as another closes focuses its field, then gives focus back for both", () =>
+    Effect.gen(function*() {
+      for (const reversed of [false, true]) {
+        for (const finalMark of [false, true]) {
+          yield* Effect.scoped(Effect.gen(function*() {
+            yield* popovers
+            const app = yield* container
+            yield* BrowserHost.mountEffect(Handover, { reversed, finalMark }, app)
+            yield* tick
+            const name = `reversed ${reversed}, final ${finalMark}`
+            byId("trigger").focus()
+            click(byId("trigger"))
+            yield* tick
+            assert.strictEqual(document.activeElement?.id, "edit", name)
+            const focused: Array<string> = []
+            app.addEventListener("focusin", (event) => focused.push((event.target as Element).id))
+            click(byId("edit"))
+            yield* tick
+            assert.strictEqual(document.activeElement?.id, "name", name)
+            assert.deepStrictEqual(focused, ["name"], name)
+            byId("name").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+            yield* tick
+            assert.strictEqual(document.activeElement?.id, finalMark ? "final" : "trigger", name)
+          }))
+        }
+      }
     }))
 
   it.effect("disposing an open dialog leaves focus where the next view puts it", () =>

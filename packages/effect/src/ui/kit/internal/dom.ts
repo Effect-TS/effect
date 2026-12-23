@@ -321,6 +321,18 @@ export const keepFocus = (trigger: HTMLElement | null): void => {
   setTimeout(() => trigger.removeEventListener("mousedown", onMouseDown))
 }
 
+// A dialog opening as this popup closes may already have hidden the trigger.
+// Let it return focus on close without first focusing the hidden page.
+export const deferReturn = (back: HTMLElement): boolean => {
+  for (const collector of collectors) {
+    if (collector.blocks(back)) {
+      collector.backs.push(back)
+      return true
+    }
+  }
+  return false
+}
+
 export const focusFinal = (
   root: Document | ShadowRoot,
   popupId: string,
@@ -331,14 +343,7 @@ export const focusFinal = (
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
-    // A dialog opening from this popup may already have hidden the trigger.
-    // Let it return focus on close without first focusing the hidden page.
-    for (const collector of collectors) {
-      if (collector.blocks(back)) {
-        collector.backs.push(back)
-        return
-      }
-    }
+    if (deferReturn(back)) return
     focusWith(back, safeRing(back, ringFor(method, activeOf(root))))
   }
 }
