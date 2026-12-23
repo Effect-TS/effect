@@ -4050,43 +4050,6 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       }).pipe(Effect.provide(layer))
     }))
 
-  it.effect("parks an exhausted durable Activity.retry under SuspendOnFailure and starts the policy over on resume", () =>
-    Effect.gen(function*() {
-      class Failed extends Schema.TaggedError<Failed>()("Failed", {}) {}
-      let broken = true
-      const attempts: Array<number> = []
-      const workflow = Workflow.make("SuspendOnFailureRetryExhaustedDurable", {
-        payload: { id: Schema.String },
-        error: Failed,
-        idempotencyKey: ({ id }) => id
-      }).annotate(Workflow.SuspendOnFailure, true)
-      const layer = workflow.toLayer(() => {
-        return Activity.make({
-          name: "step",
-          error: Failed,
-          execute: Effect.gen(function*() {
-            const attempt = yield* Activity.CurrentAttempt
-            attempts.push(attempt)
-            if (broken) return yield* new Failed()
-          })
-        }).pipe(Activity.retry({ times: 2, schedule: Schedule.spaced("10 millis") }))
-      }).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
-
-      yield* Effect.gen(function*() {
-        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
-        yield* advanceUntil(() => attempts.length >= 3, "first round")
-        const suspended = yield* pollUntil(workflow, executionId, "Suspended")
-        assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
-        assert.deepStrictEqual(attempts, [1, 2, 3])
-
-        broken = false
-        yield* workflow.resume(executionId)
-        const completed = yield* pollUntil(workflow, executionId, "Complete")
-        assert.deepStrictEqual(completed, new Workflow.Complete({ exit: Exit.void }))
-        assert.deepStrictEqual(attempts, [1, 2, 3, 4])
-      }).pipe(Effect.provide(layer))
-    }))
-
   it.effect("catchCause activity", () =>
     Effect.gen(function*() {
       const flags = yield* Flags

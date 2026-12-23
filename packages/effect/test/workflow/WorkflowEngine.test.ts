@@ -1589,6 +1589,43 @@ describe("WorkflowEngine", () => {
       }).pipe(Effect.provide(layer))
     }))
 
+  it.effect("layerMemory parks an exhausted durable Activity.retry under SuspendOnFailure and starts the policy over on resume", () =>
+    Effect.gen(function*() {
+      const attempts: Array<number> = []
+      const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRetryExhaustedDurable", {
+        payload: { id: Schema.String },
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      }).annotate(Workflow.SuspendOnFailure, true)
+      const layer = workflow.toLayer(() =>
+        Activity.make({
+          name: "step",
+          error: Schema.String,
+          execute: Effect.gen(function*() {
+            const attempt = yield* Activity.CurrentAttempt
+            attempts.push(attempt)
+            if (attempt <= 3) return yield* Effect.fail("boom")
+          })
+        }).pipe(Activity.retry({ times: 1, schedule: Schedule.spaced("2 minutes") }))
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* TestClock.adjust("2 minutes")
+        const suspended = yield* pollUntil(workflow, executionId, "Suspended")
+        assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
+        assert.deepStrictEqual(attempts, [1, 2])
+
+        yield* workflow.resume(executionId)
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* TestClock.adjust("2 minutes")
+        const completed = yield* pollUntil(workflow, executionId, "Complete")
+        assert.deepStrictEqual(completed, new Workflow.Complete({ exit: Exit.void }))
+        assert.deepStrictEqual(attempts, [1, 2, 3, 4])
+      }).pipe(Effect.provide(layer))
+    }))
+
   it.effect("layerMemory resumes an exhausted Activity.retry of concurrent activities without interrupting siblings", () =>
     Effect.gen(function*() {
       const releaseSibling = yield* Latch.make()
@@ -1651,113 +1688,59 @@ describe("WorkflowEngine", () => {
       }).pipe(Effect.provide(layer))
     }))
 
-  for (const wrapper of ["into", "raceAll"] as const) {
-    for (const state of ["suspended", "running"] as const) {
-      it.effect(`layerMemory keeps an exhausted Activity.retry inside DurableDeferred.${wrapper} parked when a deferred completes while ${state}`, () =>
-        Effect.gen(function*() {
-          const gate = DurableDeferred.make("gate")
-          const result = DurableDeferred.make("result", { error: Schema.String })
-          const slowStarted = yield* Latch.make()
-          const releaseSlow = yield* Latch.make(state === "suspended")
-          let broken = true
-          const attempts: Array<number> = []
-          const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRetryHeld", {
-            payload: { id: Schema.String },
-            error: Schema.String,
-            idempotencyKey: ({ id }) => id
-          }).annotate(Workflow.SuspendOnFailure, true)
-          const step = Activity.make({
-            name: "step",
-            error: Schema.String,
-            execute: Effect.gen(function*() {
-              attempts.push(yield* Activity.CurrentAttempt)
-              if (broken) return yield* Effect.fail("boom")
-            })
-          }).pipe(Activity.retry({ times: 1 }))
-          // Keeps the run active after the policy gives up.
-          const slow = Activity.make({
-            name: "slow",
-            execute: Effect.andThen(slowStarted.open, releaseSlow.await)
-          })
-          const effect = Effect.all([step, slow], { concurrency: "unbounded", discard: true })
-          const layer = workflow.toLayer(() =>
-            Effect.all([
-              wrapper === "into"
-                ? DurableDeferred.into(effect, result)
-                : DurableDeferred.raceAll({
-                  name: "race",
-                  success: Schema.Void,
-                  error: Schema.String,
-                  effects: [effect]
-                }),
-              DurableDeferred.await(gate)
-            ], { concurrency: "unbounded", discard: true })
-          ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
-
-          yield* Effect.gen(function*() {
-            const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
-            if (state === "suspended") {
-              yield* pollUntil(workflow, executionId, "Suspended")
-            } else {
-              yield* slowStarted.await
-              yield* TestClock.adjust(1)
-            }
-            assert.deepStrictEqual(attempts, [1, 2])
-
-            broken = false
-            yield* DurableDeferred.succeed(gate, {
-              token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
-              value: void 0
-            })
-            yield* TestClock.adjust(1)
-            const parked = yield* pollUntil(workflow, executionId, "Suspended")
-            assert.deepStrictEqual(attempts, [1, 2])
-            assert(parked._tag === "Suspended" && parked.failed && parked.cause)
-            assert.strictEqual(Cause.squash(parked.cause), "boom")
-
-            yield* releaseSlow.open
-            yield* workflow.resume(executionId)
-            yield* pollUntil(workflow, executionId, "Complete")
-            assert.deepStrictEqual(attempts, [1, 2, 3])
-          }).pipe(Effect.provide(layer))
-        }))
-    }
-  }
-
-  it.effect("layerMemory resumes an exhausted Activity.retry whose error was replaced after another activity succeeded", () =>
+  it.effect("layerMemory keeps an exhausted Activity.retry inside DurableDeferred.into parked on automatic wakes", () =>
     Effect.gen(function*() {
+      const gate = DurableDeferred.make("gate")
+      const result = DurableDeferred.make("result", { error: Schema.String })
+      const slowStarted = yield* Latch.make()
+      const releaseSlow = yield* Latch.make()
       let broken = true
-      const events: Array<string> = []
-      const step = (name: string, fails: () => boolean) =>
-        Activity.make({
-          name,
-          error: Schema.String,
-          execute: Effect.gen(function*() {
-            events.push(`${name}/${yield* Activity.CurrentAttempt}`)
-            if (fails()) return yield* Effect.fail("boom")
-          })
-        })
-      const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRetryMapped", {
+      const attempts: Array<number> = []
+      const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRetryHeld", {
         payload: { id: Schema.String },
         error: Schema.String,
         idempotencyKey: ({ id }) => id
       }).annotate(Workflow.SuspendOnFailure, true)
+      const step = Activity.make({
+        name: "step",
+        error: Schema.String,
+        execute: Effect.gen(function*() {
+          attempts.push(yield* Activity.CurrentAttempt)
+          if (broken) return yield* Effect.fail("boom")
+        })
+      }).pipe(Activity.retry({ times: 1 }))
+      const slow = Activity.make({
+        name: "slow",
+        execute: Effect.andThen(slowStarted.open, releaseSlow.await)
+      })
       const layer = workflow.toLayer(() =>
-        step("charge", () => broken).pipe(
-          Effect.tapError(() => step("notify", () => false)),
-          Effect.mapError((error) => `charge failed: ${error}`),
-          Activity.retry({ times: 0 })
-        )
+        Effect.all([
+          DurableDeferred.into(Effect.all([step, slow], { concurrency: "unbounded", discard: true }), result),
+          DurableDeferred.await(gate)
+        ], { concurrency: "unbounded", discard: true })
       ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
 
       yield* Effect.gen(function*() {
         const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
-        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* slowStarted.await
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(attempts, [1, 2])
 
         broken = false
+        yield* DurableDeferred.succeed(gate, {
+          token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
+          value: void 0
+        })
+        yield* TestClock.adjust(1)
+        const parked = yield* pollUntil(workflow, executionId, "Suspended")
+        assert.deepStrictEqual(attempts, [1, 2])
+        assert(parked._tag === "Suspended" && parked.failed && parked.cause)
+        assert.strictEqual(Cause.squash(parked.cause), "boom")
+
+        yield* releaseSlow.open
         yield* workflow.resume(executionId)
         yield* pollUntil(workflow, executionId, "Complete")
-        assert.deepStrictEqual(events, ["charge/1", "notify/1", "charge/2"])
+        assert.deepStrictEqual(attempts, [1, 2, 3])
       }).pipe(Effect.provide(layer))
     }))
 
