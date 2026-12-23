@@ -580,10 +580,9 @@ export const ssr = <
     const hydrating = hydrateRun.hydrating(state, (...args) => {
       const adoption = HtmlHydrate.adopt(...args)
       const range = adoption.root
-      if (range === undefined) return adoption
       return {
         ...adoption,
-        root: {
+        root: range && {
           ...range,
           // Removes the top-level nodes hydration left unclaimed, after the first commit judged them. Only
           // what goes here counts: by now an `onMount` may have changed the nodes that were adopted.
