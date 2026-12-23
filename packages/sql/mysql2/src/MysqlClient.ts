@@ -457,10 +457,9 @@ export const make = (
       yield* Client.make({
         driver: "mysql2",
         acquirer,
-        begin,
-        // Cancelling a statement returns once it has been killed or its
-        // connection destroyed.
-        interruptibleBegin: true,
+        // Interruptible, as an interrupted statement is killed, or its
+        // connection destroyed, before the interrupt completes.
+        begin: (conn, statement, restore) => restore(begin(conn, statement)),
         // A destroyed connection has no transaction left to roll back.
         isTransaction: (conn) => !destroyedConnections.has((conn as ConnectionImpl).conn),
         // A connection whose ROLLBACK failed may still be in its transaction,
