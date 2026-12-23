@@ -933,49 +933,32 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
 
-  it("replaces links and images with disallowed URLs by their content and reports each one by line", () => {
-    const text = (value: string) => ({ _tag: "Text", value })
+  it("replaces disallowed URLs with their content without merging emails across edges", () => {
+    const text = (value: string) => ({ _tag: "Text" as const, value })
 
     const { document, problems } = parseMarkdownLenient(
       lines(
-        "Read [**the** guide](javascript:a),",
-        "![a *cat* a@b.com](data:b),",
-        "![](data:c)[](javascript:d)<javascript:e>."
+        "Read [**the** guide](javascript:a), ![a *cat* a@b.com](data:b), <javascript:c>.",
+        "cc[sam@example.com](javascript:d).uk a![](data:e)@b.co a[](javascript:f)@b.co"
       )
     )
 
-    expect(document.blocks).toStrictEqual([{
+    assert.deepStrictEqual(document.blocks, [{
       _tag: "Paragraph",
       content: [
         text("Read "),
         { _tag: "Strong", content: [text("the")] },
-        text(" guide,\na cat a@b.com,\njavascript:e.")
+        text(" guide, a cat a@b.com, javascript:c.\ncc"),
+        {
+          _tag: "Link",
+          url: "mailto:sam@example.com",
+          title: Option.none(),
+          content: [text("sam@example.com")]
+        },
+        text(".uk a@b.co a@b.co")
       ]
     }])
-    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 2, 3, 3, 3])
-  })
-
-  it("does not autolink emails across the edges of links and images with disallowed URLs", () => {
-    const text = (value: string) => ({ _tag: "Text", value })
-    const email = {
-      _tag: "Link",
-      url: "mailto:sam@example.com",
-      title: Option.none(),
-      content: [text("sam@example.com")]
-    }
-
-    const { document } = parseMarkdownLenient(
-      lines(
-        "[sam@example.com](javascript:a).uk",
-        "cc[sam@example.com](javascript:b)",
-        "a![](data:c)@b.co a[](javascript:d)@b.co"
-      )
-    )
-
-    expect(document.blocks).toStrictEqual([{
-      _tag: "Paragraph",
-      content: [email, text(".uk\ncc"), email, text("\na@b.co a@b.co")]
-    }])
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [1, 1, 1, 2, 2, 2])
   })
 
   // A quadratic regression exceeds the default timeout. Each family gets its own
