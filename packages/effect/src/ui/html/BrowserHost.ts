@@ -94,7 +94,12 @@
  * A field's `value` isn't written while an input method composes text in it,
  * from `compositionstart`, or an `input` that says it's composing, to
  * `compositionend`, so a patch or a rejected `input` can't replace the text
- * being composed; it's put back after `compositionend` instead.
+ * being composed; it's put back after `compositionend` instead. A field that
+ * loses focus, as when it's removed, is no longer composing: its value is put
+ * back with the next patch, or when it's focused again.
+ * Resetting a form puts the Model's values back in its controls, also while
+ * one is composing and also when the form is outside the container, as long as
+ * both are in the same document or shadow root when the app mounts.
  *
  * Under `HtmlHydrate.hydrate`, a server-rendered control the user changed
  * before its instance adopted keeps what it shows, and the host sends its state to the element's
