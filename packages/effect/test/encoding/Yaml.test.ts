@@ -917,6 +917,81 @@ items:
   // YAML 1.2.2 §10.3: tags of the core schema resolve, and every other tag fails rather than
   // being kept as text. Expected values were checked with yaml 2.9.1, except `!!float 1`:
   // the core schema's float pattern matches it, while yaml 2.9.1 rejects it.
+  describe("failsafe schema", () => {
+    const parseFailsafe = (input: string): unknown => Result.getOrThrow(Yaml.parse(input, { schema: "failsafe" }))
+    const failsafeFailure = (input: string): string =>
+      failureMessage(input, (text) => Yaml.parse(text, { schema: "failsafe" }))
+
+    it("keeps every scalar the string written in the source", () => {
+      const input = [
+        "a: 3",
+        "b: [1, true, ~, 0x10]",
+        "c:",
+        "  - 1.5",
+        "  - null",
+        "d: 'it''s'",
+        "e: \"say \\\"hi\\\"\"",
+        "f: |",
+        "  block",
+        "g: 2024-01-01",
+        "h: 9007199254740993",
+        ""
+      ].join("\n")
+      const expected = {
+        a: "3",
+        b: ["1", "true", "~", "0x10"],
+        c: ["1.5", "null"],
+        d: "it's",
+        e: "say \"hi\"",
+        f: "block\n",
+        g: "2024-01-01",
+        h: "9007199254740993"
+      }
+
+      assert.deepStrictEqual(parseFailsafe(input), expected)
+      assert.deepStrictEqual(YAML.parse(input, { schema: "failsafe" }), expected)
+      assert.deepStrictEqual(
+        Result.getOrThrow(Yaml.parseAll("a: 1\n---\nb: true\n", { schema: "failsafe" })),
+        [{ a: "1" }, { b: "true" }]
+      )
+    })
+
+    it("reads empty nodes as empty strings and an empty document as null", () => {
+      const input = "a:\nb: \nf:\n  -\n  - x\ng: !!str\n"
+      const expected = { a: "", b: "", f: ["", "x"], g: "" }
+
+      assert.deepStrictEqual(parseFailsafe(input), expected)
+      assert.deepStrictEqual(YAML.parse(input, { schema: "failsafe" }), expected)
+      // A flow key without a value is an empty node too; the `yaml` package reads it as null.
+      assert.deepStrictEqual(parseFailsafe("c: {d, e: }\n"), { c: { d: "", e: "" } })
+      assert.strictEqual(parseFailsafe(""), null)
+      assert.strictEqual(parseFailsafe("# comment\n"), null)
+      assert.deepStrictEqual(parse("a:\nc: {d, e: }\n"), { a: null, c: { d: null, e: null } })
+    })
+
+    it("resolves anchors and merge keys", () => {
+      assert.deepStrictEqual(parseFailsafe("base: &b {x: 1}\nd:\n  <<: *b\n  y: 2\ne: *b\n"), {
+        base: { x: "1" },
+        d: { x: "1", y: "2" },
+        e: { x: "1" }
+      })
+    })
+
+    it("accepts the failsafe tags and rejects the other core tags", () => {
+      const input = "a: !!str 1\nb: !!seq [1]\nc: !!map {d: 1}\n"
+      const expected = { a: "1", b: ["1"], c: { d: "1" } }
+
+      assert.deepStrictEqual(parseFailsafe(input), expected)
+      assert.deepStrictEqual(YAML.parse(input, { schema: "failsafe" }), expected)
+      assert.strictEqual(failsafeFailure("a: !!int 1\n"), "Tag !!int is not part of the YAML failsafe schema")
+      assert.match(
+        failsafeFailure("a: [!!null ~]\n"),
+        /^Tag !!null is not part of the YAML failsafe schema at flow offset/
+      )
+      assert.strictEqual(failureMessage("a: !!int x\n"), "Scalar 'x' does not match the YAML tag !!int")
+    })
+  })
+
   describe("tags", () => {
     it.each(
       [
