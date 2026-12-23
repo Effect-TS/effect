@@ -41,7 +41,8 @@ describe("AiError", () => {
           new AiError.ToolConfigurationError({ toolName: "T", description: "Invalid ID" }),
           "ToolConfigurationError",
           false
-        ]
+        ],
+        [new AiError.RequestRejectedError({ description: "Over budget" }), "RequestRejectedError", false]
       ]
       assert.deepStrictEqual(
         cases.map(([error]) => [error._tag, error.isRetryable]),

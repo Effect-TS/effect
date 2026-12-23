@@ -19,7 +19,7 @@ import { makeMcpStdioHarness } from "./TestUtils/McpStdioHarness.ts"
 const protocol = McpProtocol.v2025_03_26
 const testLayer = makeMcpConformanceLayer(protocol)
 const invalidBatchEntries =
-  `{"jsonrpc":"2.0","id":null,"method":"ping"},{"jsonrpc":"2.0","id":4503599627370496.5,"method":"ping"},1`
+  `{"jsonrpc":"2.0","id":null,"method":"ping"},{"jsonrpc":"2.0","id":4503599627370496.5,"method":"ping"},{"jsonrpc":"1.0","id":4,"method":"ping"},1`
 // Valid ids must not collide with the ids that track invalid entries.
 const validBatchEntries =
   `{"jsonrpc":"2.0","id":3,"method":"ping"},{"jsonrpc":"2.0","id":"invalid/json-rpc-request/0","method":"ping"}`
@@ -90,11 +90,13 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           invalidRequestResponse,
           invalidRequestResponse,
           invalidRequestResponse,
+          invalidRequestResponse,
           ...validBatchResponses
         ])
 
         yield* fixture.sendChunk(`[${invalidBatchEntries}]\n`)
         assert.deepStrictEqual(yield* fixture.takeFrame, [
+          invalidRequestResponse,
           invalidRequestResponse,
           invalidRequestResponse,
           invalidRequestResponse
@@ -159,6 +161,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const messages: unknown = yield* Effect.promise(() => response.json())
         assert(Array.isArray(messages))
         assert.sameDeepMembers(messages, [
+          invalidRequestResponse,
           invalidRequestResponse,
           invalidRequestResponse,
           invalidRequestResponse,

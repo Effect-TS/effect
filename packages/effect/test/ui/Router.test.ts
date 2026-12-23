@@ -284,6 +284,8 @@ describe("Router", { concurrent: false }, () => {
       assert.deepStrictEqual(history.entries(), ["/?utm=x"])
       yield* router.navigate("/?page=x&sort=a&utm=y")
       assert.deepStrictEqual(history.entries(), ["/?utm=x", "/?sort=a&utm=y"])
+      yield* router.navigate("/?sort=why?")
+      assert.strictEqual(router.location().url, "/?sort=why?")
     }).pipe(Effect.provide(Router.memory({ routes, history })))
   })
 
@@ -895,6 +897,81 @@ describe("Router", { concurrent: false }, () => {
         assert.isTrue(stopped)
       })
     )
+  })
+
+  describe("route masks", () => {
+    const home = AppRoute.Home()
+    const mask = AppRoute.Person({ params: { id: 1 } })
+
+    it.effect("adds an entry only when the displayed URL changes, and unmasks on a link to the mounted route", () => {
+      const { history, layer } = setup("/")
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* router.push(home, { mask: home })
+        assert.isUndefined(router.location().mask)
+        assert.deepStrictEqual(history.entries(), ["/"])
+        yield* router.push(home, { mask })
+        yield* router.push(home, { mask })
+        assert.deepStrictEqual(history.entries(), ["/", "/people/1"])
+        assert.strictEqual(router.location().url, "/")
+        assert.strictEqual(router.location().mask, AppRoute.Person.href({ params: { id: 1 } }))
+        yield* router.navigate("/")
+        assert.deepStrictEqual(history.entries(), ["/", "/people/1", "/"])
+        assert.isUndefined(router.location().mask)
+        yield* router.back
+        assert.strictEqual(router.location().mask, "/people/1")
+        yield* router.replace(home)
+        assert.isUndefined(router.location().mask)
+        assert.deepStrictEqual(history.entries(), ["/", "/", "/"])
+        assert.strictEqual(router.location().seq, 0)
+      }).pipe(Effect.provide(layer))
+    })
+
+    it.effect("ignores a mask for the mounted route, however its URL is written", () => {
+      const routes = Route.union({ Cafe: Route.make("/café/:id", { params: { id: Schema.Number } }) })
+      const url = "/caf%C3%A9/1?unused=a"
+      const history = Router.memoryHistory(url)
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const cafe = routes.Cafe({ params: { id: 1 } })
+        yield* router.push(cafe, { mask: cafe })
+        assert.isUndefined(router.location().mask)
+        assert.deepStrictEqual(history.entries(), [url])
+      }).pipe(Effect.provide(Router.make({ routes, history })))
+    })
+
+    it.effect("keeps the mask when a blocked push is retried", () => {
+      const { history, layer } = setup("/")
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const attempts: Array<Router.Attempt> = []
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* router.block("draft", (attempt) => attempts.push(attempt))
+          assert.strictEqual(yield* router.push(home, { mask }), "blocked")
+        }))
+        yield* router.retry(attempts[0]!)
+        assert.deepStrictEqual(history.entries(), ["/", "/people/1"])
+        assert.strictEqual(router.location().url, "/")
+      }).pipe(Effect.provide(layer))
+    })
+
+    it.effect("opens the displayed routes of an earlier Router's entries, as after a reload", () => {
+      const { history, layer } = setup("/")
+      return Effect.gen(function*() {
+        yield* Effect.gen(function*() {
+          const router = yield* Router.Router
+          yield* router.push(home, { mask })
+          yield* router.push(home, { mask: AppRoute.Person({ params: { id: 2 } }) })
+        }).pipe(Effect.provide(layer))
+        yield* Effect.gen(function*() {
+          const router = yield* Router.Router
+          assert.strictEqual(router.location().url, "/people/2")
+          yield* router.back
+          assert.strictEqual(router.location().url, "/people/1")
+          assert.isUndefined(router.location().mask)
+        }).pipe(Effect.provide(Router.make({ routes: AppRoute, history })))
+      })
+    })
   })
 
   describe("blocked navigation attempts", () => {
@@ -2165,6 +2242,22 @@ describe("Router.prefetch", { concurrent: false }, () => {
         )
         yield* TestHost.expectFailure("/App/Failing[/failing]")
         assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+      })
+    ))
+
+  it.effect("skips prefetch for a fragment link on the displayed URL, but not for other links to it", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* mountApp
+        yield* router.push(Routes.Home(), { mask: Routes.Person({ params: { id: 42 } }) })
+        yield* TestHost.settle
+        const before = root.fetches().length
+        yield* router.intent("/people/42#bio")
+        assert.strictEqual(root.fetches().length, before)
+        yield* router.intent("/people/42")
+        assert.deepStrictEqual(fetched(root).slice(before), [["GetPerson{\"id\":42}", "prefetch"]])
       })
     ))
 

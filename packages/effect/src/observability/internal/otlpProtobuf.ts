@@ -1,5 +1,6 @@
 /**
- * OTLP Protobuf encoding for traces, metrics, and logs.
+ * OTLP Protobuf encoding for traces, metrics, and logs, and decoding of export
+ * responses.
  *
  * Writes the messages of https://github.com/open-telemetry/opentelemetry-proto
  * with a `ProtobufWriter`. Each `write*` function writes the fields of one
@@ -8,6 +9,7 @@
  */
 
 import * as Hex from "../../encoding/Hex.ts"
+import * as ProtobufReader from "../../protobuf/ProtobufReader.ts"
 import * as ProtobufWriter from "../../protobuf/ProtobufWriter.ts"
 import * as Result from "../../Result.ts"
 import type { AnyValue, ArrayValue, KeyValue, KeyValueList, Resource } from "../OtlpResource.ts"
@@ -690,4 +692,38 @@ export const encodeLogsData = (logsData: LogsData): Uint8Array => {
   const w = ProtobufWriter.make()
   for (const item of logsData.resourceLogs) writeResourceLogs(w.tag(1, LEN).fork(), item).join()
   return w.finish()
+}
+
+// Export responses (opentelemetry.proto.collector.*.v1)
+
+/**
+ * The response messages of all three signals share their field numbers:
+ *
+ * message Export*ServiceResponse {
+ *   Export*PartialSuccess partial_success = 1;
+ * }
+ * message Export*PartialSuccess {
+ *   int64 rejected_* = 1;
+ *   string error_message = 2;
+ * }
+ */
+export const decodePartialSuccess = (body: Uint8Array): { readonly rejected: number; readonly message: string } => {
+  let rejected = 0
+  let message = ""
+  const response = ProtobufReader.make(body)
+  while (!response.isDone()) {
+    const tag = response.tag()
+    if (tag !== (1 << 3 | LEN)) {
+      response.skip(tag)
+      continue
+    }
+    const ack = response.delimited()
+    while (!ack.isDone()) {
+      const tag = ack.tag()
+      if (tag === (1 << 3 | VARINT)) rejected = ack.int64Number()
+      else if (tag === (2 << 3 | LEN)) message = ack.string()
+      else ack.skip(tag)
+    }
+  }
+  return { rejected, message }
 }

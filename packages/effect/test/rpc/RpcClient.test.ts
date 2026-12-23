@@ -1551,6 +1551,32 @@ describe("RpcClient", () => {
       ])
     }))
 
+  it.effect("times out a stalled ping write only once the socket is open", () =>
+    Effect.gen(function*() {
+      let pingTimeouts = 0
+      const write = () => Effect.never
+      const socket = Socket.make({
+        reader: Effect.succeed({ pull: Effect.never, upgrade: Socket.SocketUpgradeError.unsupported }).pipe(
+          Effect.delay("20 seconds")
+        ),
+        writer: Effect.succeed({ write, writeAll: write })
+      })
+      yield* RpcClient.makeProtocolSocket({
+        retryPolicy: Schedule.spaced("1 hour"),
+        onPingTimeout: Effect.sync(() => {
+          pingTimeouts++
+        })
+      }).pipe(
+        Effect.provideService(Socket.Socket, socket),
+        Effect.provide(RpcSerialization.layerNdjson)
+      )
+
+      yield* TestClock.adjust("29 seconds")
+      assert.strictEqual(pingTimeouts, 0)
+      yield* TestClock.adjust("1 second")
+      assert.strictEqual(pingTimeouts, 1)
+    }))
+
   it.effect("does not run onPingTimeout when the ping timeout fires before the socket opens", () =>
     Effect.gen(function*() {
       const events: Array<string> = []

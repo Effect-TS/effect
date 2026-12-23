@@ -152,6 +152,29 @@ vi.mock("tedious", async (importOriginal) => {
 const sql = Statement.make(Effect.void as any, MssqlClient.makeCompiler(), [], undefined)
 
 describe("mssql", () => {
+  it.effect("isolates transactions from other SqlClient instances", () =>
+    Effect.gen(function*() {
+      const execute = (): Effect.Effect<ReadonlyArray<any>> => Effect.succeed([{ value: 1 }])
+      const connection: SqlConnection.Connection = {
+        execute,
+        executeRaw: execute,
+        executeValues: execute,
+        executeUnprepared: execute,
+        executeValuesUnprepared: execute,
+        executeStream: () => Stream.fromEffect(execute())
+      }
+      const mssql = yield* MssqlClient.make({ server: "localhost" })
+      const other = yield* SqlClient.make({
+        driver: "other",
+        acquirer: Effect.succeed(connection),
+        compiler: MssqlClient.makeCompiler(),
+        spanAttributes: []
+      })
+
+      assert.deepStrictEqual(yield* other.withTransaction(mssql`SELECT 1`), [{ value: 42 }])
+      assert.deepStrictEqual(yield* mssql.withTransaction(other`SELECT 1`), [{ value: 1 }])
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
+
   it("preserves fractional JavaScript numbers with the default parameter mapping", () => {
     const value = MssqlClient.defaultParameterTypes.number.validate(1.5, undefined)
 

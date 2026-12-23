@@ -573,7 +573,8 @@ describe("Menu", () => {
   it.effect("the pointer highlights the item it's over, unless highlightItemOnHover is false", () =>
     Effect.gen(function*() {
       const scene = yield* open()
-      scene.fire(item("paste"), "pointerenter").emitted(
+      scene.fire(item("paste"), "pointerenter").expectNone()
+      scene.mounted(tracked(scene), sent("MovedPointer", { value: "paste" })).emitted(
         highlighted("paste", "pointer")
       )
       assert.deepInclude(scene.get(item("paste")).attrs, {
@@ -594,7 +595,7 @@ describe("Menu", () => {
   it.effect("picking an item reports it, a checkbox's new state and a radio's, and closes unless told not to", () =>
     Effect.gen(function*() {
       const scene = yield* open()
-      scene.fire(item("cut"), "pointerenter").emitted(
+      scene.mounted(tracked(scene), sent("MovedPointer", { value: "cut" })).emitted(
         highlighted("cut", "pointer")
       )
       scene.fire(item("cut"), "click", pointer("mouse")).emitted(picked("cut"))
@@ -737,13 +738,18 @@ describe("Menu", () => {
       const scene = yield* HtmlScene.make(Menu, props, {
         elements: Html,
         view: (menu: Parts, h: H) =>
-          menu.popup(h.div.class("popup")).children(
-            menu.input(h.input.class("input")),
-            menu.list(h.div).children(
-              ...h.props.items.map(({ label, value }) => menu.item({ element: entry(h, value), value }).children(label))
+          menu.positioner(h.div.class("positioner")).children(
+            menu.popup(h.div.class("popup")).children(
+              menu.input(h.input.class("input")),
+              menu.list(h.div).children(
+                ...h.props.items.map(({ label, value }) =>
+                  menu.item({ element: entry(h, value), value }).children(label)
+                )
+              )
             )
           )
       })
+      scene.expectMount(tracked(scene))
       assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("api")).attrs?.id)
       assert.deepInclude(scene.get(item("api")).attrs, { "data-highlighted": "" })
 
@@ -757,7 +763,7 @@ describe("Menu", () => {
       scene.props(props).emitted(highlighted("api", "none"))
       assert.strictEqual(partsOf(scene).highlighted, "api")
 
-      scene.fire(item("api"), "pointerenter")
+      scene.mounted(tracked(scene), sent("MovedPointer", { value: "api" }))
       scene.props({ ...props, items: [docs, api, web] })
       assert.strictEqual(partsOf(scene).highlighted, "api")
       scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("web", "keyboard"))

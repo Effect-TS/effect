@@ -64,6 +64,17 @@ describe("HtmlKeyboard.shortcuts", () => {
     assert.strictEqual(handle(key({ key: "x" })), undefined)
   })
 
+  it("matches Option+J while typing even when it produces a symbol", () => {
+    const handle = HtmlKeyboard.shortcuts([
+      { key: "j", alt: true, whileTyping: true, message: "next" }
+    ])
+    const optionJ = key({ key: "j", code: "KeyJ", alt: true, editable: true })
+    assert.strictEqual(handle(optionJ), "next")
+    assert.strictEqual(handle({ ...optionJ, key: "∆" }), "next")
+    assert.strictEqual(handle({ ...optionJ, key: "∆", code: "" }), undefined)
+    assert.strictEqual(handle({ ...optionJ, key: "k" }), undefined)
+  })
+
   it("skips rows while a modal is open, unless they opt in with whileModal", () => {
     const handle = HtmlKeyboard.shortcuts([
       { key: "?", message: "help" },

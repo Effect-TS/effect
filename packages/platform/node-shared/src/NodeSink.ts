@@ -15,7 +15,7 @@ import * as Cause from "effect/Cause"
 import * as Channel from "effect/Channel"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
-import { constVoid, identity, type LazyArg } from "effect/Function"
+import { constVoid, type LazyArg } from "effect/Function"
 import * as Pull from "effect/Pull"
 import * as Sink from "effect/Sink"
 import { finished, type Writable } from "node:stream"
@@ -96,7 +96,8 @@ const releaseWritable = (writable: Writable): Effect.Effect<void> =>
  * **Details**
  *
  * The loop waits for `drain` when needed, fails on writable errors, and ends
- * the writable on upstream completion unless `endOnDone` is `false`.
+ * the writable on upstream completion. When `endOnDone` is `false`, the
+ * writable stays open and the loop completes once every write has been flushed.
  *
  * @stability unstable
  * @category converting
@@ -114,6 +115,8 @@ export const pullIntoWritable = <A, IE, E>(options: {
     const completion = Deferred.makeUnsafe<void>()
     const failure = Deferred.makeUnsafe<never, E>()
     const onError = (error: unknown) => Deferred.doneUnsafe(failure, Effect.failSync(() => options.onError(error)))
+    let flushed: Deferred.Deferred<void> | undefined
+    let pendingWrites = 0
     let errorEmitted = false
     const onStreamError = (error: unknown) => {
       errorEmitted = true
@@ -143,8 +146,12 @@ export const pullIntoWritable = <A, IE, E>(options: {
               if (cancelled) {
                 return
               }
+              pendingWrites++
               const success = options.writable.write(chunk[i++], options.encoding as any, (error) => {
-                if (!error) return
+                if (!error) {
+                  if (--pendingWrites === 0 && flushed) Deferred.doneUnsafe(flushed, Effect.void)
+                  return
+                }
                 if (options.writable.closed) {
                   // Closed streams can reject writes through the callback only;
                   // there is no pending destruction to wait for.
@@ -183,7 +190,11 @@ export const pullIntoWritable = <A, IE, E>(options: {
           options.writable.end()
           return Effect.andThen(Deferred.await(completion), Cause.done(_))
         }) :
-        identity,
+        Pull.catchDone((_) => {
+          if (pendingWrites === 0) return Cause.done(_)
+          flushed = Deferred.makeUnsafe<void>()
+          return Effect.andThen(Deferred.await(flushed), Cause.done(_))
+        }),
       Effect.raceFirst(Deferred.await(failure)),
       Effect.ensuring(Effect.sync(() => {
         cleanup()

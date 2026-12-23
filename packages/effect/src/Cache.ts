@@ -218,6 +218,7 @@ export const makeWith = <
         (input) => Context.merge(context, input)
       )
     self.map = MutableHashMap.make()
+    self.refreshes = MutableHashMap.empty()
     self.capacity = options.capacity
     self.timeToLive = options.timeToLive
       ? (exit: Exit.Exit<A, E>, key: Key) => Duration.fromInputUnsafe(options.timeToLive!(exit, key))
@@ -442,6 +443,30 @@ export const get: {
     })
 )
 
+// In-flight refreshes of existing keys, counted per key. They are tracked apart
+// from `map` because a refresh still publishes after its key is evicted, but not
+// after its key is invalidated.
+const refreshesOf = <Key, A, E, R>(
+  self: Cache<Key, A, E, R>
+): MutableHashMap.MutableHashMap<Key, { pending: number }> => (self as any).refreshes
+
+const startRefresh = <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): () => boolean => {
+  const refreshes = refreshesOf(self)
+  const group = Option.getOrElse(MutableHashMap.get(refreshes, key), () => ({ pending: 0 }))
+  if (group.pending++ === 0) MutableHashMap.set(refreshes, key, group)
+  // Returns false when the key was invalidated after the refresh started.
+  return () => {
+    if (Option.getOrUndefined(MutableHashMap.get(refreshes, key)) !== group) return false
+    if (--group.pending === 0) MutableHashMap.remove(refreshes, key)
+    return true
+  }
+}
+
+const invalidateKey = <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): void => {
+  MutableHashMap.remove(self.map, key)
+  MutableHashMap.remove(refreshesOf(self), key)
+}
+
 const runLookup = <Key, A, E, R>(
   self: Cache<Key, A, E, R>,
   key: Key,
@@ -450,12 +475,14 @@ const runLookup = <Key, A, E, R>(
 ): Effect.Effect<A, E> => {
   const clock = fiber.getRef(effect.ClockRef)
   const entry = new EntryImpl<A, E>(fiber)
+  const finishRefresh = existing ? startRefresh(self, key) : undefined
   entry.onInterrupt = () => removeEntry(self, key, entry)
   let ttl: Duration.Duration | undefined
   // Registered first so it runs before any waiter resumes. It runs after forked children shut
   // down, so a refreshed key keeps its old value until then.
   entry.fiber.addObserver(() => {
     entry.onInterrupt = undefined
+    if (finishRefresh !== undefined && !finishRefresh()) return
     if (ttl === undefined) {
       removeEntry(self, key, entry)
     } else if (Duration.isZero(ttl)) {
@@ -962,6 +989,11 @@ export const has: {
 /**
  * Invalidates the entry associated with the specified key in the cache.
  *
+ * **Details**
+ *
+ * In-flight refreshes for this key still return their results to callers
+ * without updating the cache.
+ *
  * **Example** (Invalidating cached entries)
  *
  * ```ts import.meta.vitest
@@ -1014,12 +1046,17 @@ export const invalidate: {
   <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): Effect.Effect<void>
 } = dual(2, <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): Effect.Effect<void> =>
   effect.sync(() => {
-    MutableHashMap.remove(self.map, key)
+    invalidateKey(self, key)
   }))
 
 /**
  * Invalidates the entry associated with the specified key in the cache when the
  * predicate returns true for the cached value.
+ *
+ * **Details**
+ *
+ * If the entry is invalidated, in-flight refreshes for this key still return
+ * their results to callers without updating the cache.
  *
  * **Example** (Invalidating entries conditionally)
  *
@@ -1101,7 +1138,7 @@ export const invalidateWhen: {
             if (Option.isNone(current) || current.value !== oentry) {
               return false
             }
-            MutableHashMap.remove(self.map, key)
+            invalidateKey(self, key)
             return true
           }
           return false
@@ -1116,8 +1153,9 @@ export const invalidateWhen: {
  *
  * **Details**
  *
- * It will always invoke the lookup function to construct a new value,
- * overwriting any existing value for that key.
+ * It always invokes the lookup function to replace the cached value.
+ * If the key is invalidated during the refresh, the caller still receives
+ * the lookup result, but the refresh leaves the cache unchanged.
  *
  * **Example** (Refreshing cached values)
  *
@@ -1272,6 +1310,7 @@ export const refresh: {
 export const invalidateAll = <Key, A, E, R>(self: Cache<Key, A, E, R>): Effect.Effect<void> =>
   effect.sync(() => {
     MutableHashMap.clear(self.map)
+    MutableHashMap.clear(refreshesOf(self))
   })
 
 /**

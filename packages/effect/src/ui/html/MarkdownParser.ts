@@ -144,6 +144,10 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
  * - Nesting beyond the shared 100-level limit produces a line diagnostic.
  *   Excess block markers and inline delimiters remain text; an inline island
  *   that exceeds the limit becomes literal text.
+ * - Table body rows are padded with empty cells, or cut, to the header's width.
+ *   A document can gain up to 65,536 padding cells. The row that would exceed
+ *   the limit produces a line diagnostic and ends its table, and its text
+ *   continues as a paragraph.
  * - Without a `frontmatter` schema, a frontmatter block is parsed as Markdown
  *   and reported as a problem. With a schema, the block is removed from the
  *   document; valid fields decode through the schema into `frontmatter`, and

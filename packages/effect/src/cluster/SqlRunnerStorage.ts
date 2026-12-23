@@ -21,6 +21,7 @@ import * as Arr from "../Array.ts"
 import * as Cause from "../Cause.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Fnv1a from "../encoding/Fnv1a.ts"
 import * as Fiber from "../Fiber.ts"
 import * as Layer from "../Layer.ts"
 import * as Scope from "../Scope.ts"
@@ -49,16 +50,10 @@ interface LockSession {
 
 // Each shard group gets its own advisory-lock namespace, so a group's lock keys
 // do not depend on which other groups a runner is configured with. This exact
-// FNV-1a hash, including its tag, separator and UTF-8 encoding, is a persistent
-// advisory-lock wire format and must never change.
-const postgresLockNamespace = (prefix: string, group: string): number => {
-  const bytes = new TextEncoder().encode(`effect-cluster:${prefix}\0${group}`)
-  let hash = 0x811c9dc5
-  for (let i = 0; i < bytes.length; i++) {
-    hash = Math.imul(hash ^ bytes[i], 0x01000193)
-  }
-  return hash | 0
-}
+// FNV-1a hash, including its tag, separator, UTF-8 encoding and signed 32-bit
+// result, is a persistent advisory-lock wire format and must never change.
+const postgresLockNamespace = (prefix: string, group: string): number =>
+  Fnv1a.hash32(`effect-cluster:${prefix}\0${group}`) | 0
 
 const makeStorage = Effect.fnUntraced(function*(options: {
   readonly prefix?: string | undefined
@@ -439,7 +434,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       const values = shardIds.map((shardId) => sql`(${stringLiteral(shardId)}, ${stringLiteral(address)}, ${sqlNow})`)
       return sql`
         MERGE ${locksTableSql} WITH (HOLDLOCK) AS target
-        USING (SELECT * FROM (VALUES ${sql.csv(values)})) AS source (shard_id, address, acquired_at)
+        USING (VALUES ${sql.csv(values)}) AS source (shard_id, address, acquired_at)
         ON target.shard_id = source.shard_id
         WHEN MATCHED AND (target.address = source.address OR DATEDIFF(SECOND, target.acquired_at, ${sqlNow}) > ${expiresSeconds}) THEN
           UPDATE SET address = source.address, acquired_at = source.acquired_at

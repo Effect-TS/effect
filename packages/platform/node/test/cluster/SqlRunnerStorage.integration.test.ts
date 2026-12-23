@@ -31,6 +31,7 @@ import {
 } from "effect/cluster"
 import { Migrator, SqlClient, type SqlConnection, SqlError } from "effect/sql"
 import { TestClock } from "effect/testing"
+import { MssqlContainer } from "../fixtures/mssql-utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
 import { PgContainer } from "../fixtures/pg-utils.ts"
 
@@ -905,7 +906,8 @@ describe("SqlRunnerStorage", () => {
     registerAdvisorySuites(it, MysqlContainer.client, MysqlContainer.clientForDatabase("unsharded"))
   })
 
-  // sqlite ignores shardLockDisableAdvisory, so one suite suffices.
+  // mssql and sqlite ignore shardLockDisableAdvisory, so one suite suffices.
+  it.layer(makeStorageLayer(MssqlContainer.layerClient), { timeout: 240_000 })("mssql", registerCoreTests)
   it.layer(makeStorageLayer(SqliteLayer), { timeout: 60_000 })("sqlite", registerCoreTests)
 })
 

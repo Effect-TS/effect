@@ -23,6 +23,13 @@
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
  * root mounted inside a shadow root, open or closed.
  *
+ * With a route mask, GET forms with a missing or empty action submit to the
+ * displayed URL. Give a list's form an explicit `action` to submit back to the
+ * list. Relative links and actions resolve against the displayed URL unless
+ * `<base href>` sets a different base. Fragment links within the displayed
+ * page keep the mask. A link to the mounted route's own URL adds an entry
+ * without the mask, so Back shows it again.
+ *
  * Set `data-scroll="false"` on a link, GET form or enclosing element to
  * preserve the scroll position, even for a hash link. The closest explicit
  * `"true"` or `"false"` wins. This leaves focus and announcements unchanged.
@@ -126,6 +133,7 @@ import * as Layer from "../../Layer.ts"
 import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as base from "../internal/base.ts"
+import { readState } from "../internal/history.ts"
 import * as services from "../internal/services.ts"
 import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
@@ -216,6 +224,7 @@ export interface Options {
  * Effect `Clock`, to stay under the browsers' rate limits. The route changes
  * at once; the address bar gets the latest URL at the end of the interval, or
  * before a navigation, a link click, a form submission or `pagehide`.
+ * Adding, changing or clearing a route mask updates the address bar immediately.
  *
  * @stability experimental
  * @category layers
@@ -284,6 +293,8 @@ const make = (
 
     /** `url.hash`, but `"#"` for a bare `#`, which `hash` reports as `""`. */
     const hashOf = (url: URL | Location) => url.hash || (url.href.endsWith("#") ? "#" : "")
+    /** `url.search`, but `"?"` for a bare `?`, which `search` reports as `""`. */
+    const searchOf = (url: URL) => url.search || (/^[^#]*\?/.test(url.href) ? "?" : "")
     const currentUrl = () =>
       inFragment
         ? (location.hash === "" ? "#/" : location.hash)
@@ -536,11 +547,15 @@ const make = (
       },
       replace: (url, state) => {
         if (!scroll) return history.replaceState(state, "", url)
+        const previous = readState(history.state)?.mask
+        const next = readState(state)?.mask
+        // Discard the background page's scroll position when loading the displayed page.
+        const reset = previous !== undefined && next === undefined
+        let key = reset ? undefined : keyOf(history.state)
         // While a pop is handled, the entry is the one the browser moved to: `activeKey` stays on the
         // one left until `onLeave` has saved it.
-        if (popping) return history.replaceState(withKey(state, keyOf(history.state) ?? newKey()), "", url)
-        let key = keyOf(history.state)
-        if (key === undefined || pathOf(url) !== pathOf(currentUrl())) {
+        if (popping) return history.replaceState(withKey(state, key ?? newKey()), "", url)
+        if (key === undefined || pathOf(next?.url ?? url) !== pathOf(previous?.url ?? currentUrl())) {
           key = newKey()
           // A position still to be restored was the last page's.
           dropReloaded()
@@ -665,7 +680,7 @@ const make = (
     /** The href the routes see for an absolute URL, or undefined when it leaves this app. */
     const local = (url: URL): string | undefined => {
       if (url.origin !== location.origin) return undefined
-      if (!inFragment) return url.pathname + url.search + hashOf(url)
+      if (!inFragment) return url.pathname + searchOf(url) + hashOf(url)
       return url.pathname === location.pathname &&
           url.search === location.search && url.hash !== ""
         ? url.hash
@@ -799,15 +814,17 @@ const make = (
       if (external && !router.reporting()) return
       const action = submitter?.getAttribute("formaction") ??
         submit.attribute(form, "action") ?? ""
-      const url = new URL(action, document.baseURI)
+      const url = action === "" ? new URL(location.href) : new URL(action, document.baseURI)
       const data = new FormData(form, submitter ?? undefined)
       const search = new URLSearchParams()
       // A GET form sends a file's name, and keeps the action's fragment.
       for (const [name, value] of data) {
         search.append(name, typeof value === "string" ? value : value.name)
       }
-      url.search = search.toString()
-      follow(event, form, url, external)
+      // An empty submission still has a query, so a fragment in the action doesn't make it a hash link.
+      // Parsed, as Chromium's `search` setter drops a bare `?`.
+      const submitted = new URL(`${url.href.replace(/[?#].*/, "")}?${search}${hashOf(url)}`)
+      follow(event, form, submitted, external)
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {

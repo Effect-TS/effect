@@ -322,6 +322,36 @@ existing objects or remove unrestricted twins with the same name.
   request. An acknowledgement or a retried call resumes it from the last
   acknowledged chunk.
 
+## Workflow retention
+
+A completed workflow execution keeps its Durable Object storage forever by
+default. Add `CloudflareWorkflowEngine.retention` next to the workflow's
+handler layer to delete it:
+
+```ts
+import { CloudflareWorkflowEngine } from "@effect/platform-cloudflare"
+import { Effect, Layer, Schema } from "effect"
+import { Workflow } from "effect/workflow"
+
+const SendInvoice = Workflow.make("SendInvoice", {
+  payload: { id: Schema.String },
+  idempotencyKey: ({ id }) => id
+})
+
+const SendInvoiceLive = Layer.mergeAll(
+  SendInvoice.toLayer(() => Effect.void),
+  CloudflareWorkflowEngine.retention({ workflow: SendInvoice, retention: "30 days" })
+)
+```
+
+- Each execution deletes itself from its own alarm. Running and suspended
+  executions are kept.
+- After deletion, `poll` returns `None` and reusing the idempotency key runs the
+  workflow again. Choose a retention longer than any caller's retry window.
+- A parent workflow keeps its own copy of its children's results, so a child
+  can be deleted while the parent is still suspended.
+- Executions started before version 4.2.2 are never deleted.
+
 ## Handler concurrency
 
 `Entity.toLayer(..., { concurrency })` applies inside the entity Durable

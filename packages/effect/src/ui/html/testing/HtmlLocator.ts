@@ -224,6 +224,7 @@ interface Entry<N> {
   readonly node: N
   readonly role: string | undefined
   readonly hidden: boolean
+  readonly inert: boolean
   readonly inSection: boolean
 }
 
@@ -393,7 +394,8 @@ const buildIndex = <N>(root: N): Index<N> => {
       role: explicit !== undefined && explicit !== ""
         ? explicit
         : implicitRole(reader, node, inSection),
-      hidden: isHiddenHere || inertHere,
+      hidden: isHiddenHere,
+      inert: inertHere,
       inSection
     }
     entries.push(entry)
@@ -502,11 +504,34 @@ const contentText = <N>(
   return phrasing.has(tag) ? inner : ` ${inner} `
 }
 
+/**
+ * The name a checkbox or radio button contributes where it's referenced, as it has no text of its own. Its
+ * `aria-labelledby` isn't followed, so references can't cycle. Other inputs contribute nothing.
+ */
+const referencedInputText = <N>(index: Index<N>, node: N): string => {
+  const { reader } = index
+  const type = (reader.attr(node, "type") ?? "").toLowerCase()
+  if (type !== "checkbox" && type !== "radio") return ""
+  return [
+    reader.attr(node, "aria-label"),
+    index.labels.get(node)?.filter((label) => !index.byNode.get(label)!.hidden)
+      .map((label) => contentText(index, label, node, false)).join(" "),
+    reader.attr(node, "title")
+  ].find((text) => text !== undefined && text.trim() !== "") ?? ""
+}
+
+/**
+ * The text of the elements `ids` refers to. Hidden parts count only when the referenced element is itself
+ * hidden. An inert one is still visible, so its hidden parts are left out.
+ */
 const textOfIds = <N>(index: Index<N>, ids: string): string =>
   normalize(
     ids.trim().split(/\s+/).map((id) => {
       const node = index.byId.get(id)
-      return node === undefined ? "" : contentText(index, node, undefined, true)
+      if (node === undefined) return ""
+      return index.reader.tag(node) === "input"
+        ? referencedInputText(index, node)
+        : contentText(index, node, undefined, index.byNode.get(node)!.hidden)
     }).join(" ")
   )
 
@@ -657,7 +682,7 @@ const select = <N>(
     : matcher(typeof name === "string" ? normalize(name) : name)
   for (const entry of index.entries) {
     if (entry.role !== role) continue
-    if (entry.hidden && options?.hidden !== true) continue
+    if ((entry.hidden || entry.inert) && options?.hidden !== true) continue
     if (
       options?.checked !== undefined &&
       isChecked(index.reader, entry.node) !== options.checked
@@ -724,10 +749,17 @@ export const getByRole: {
   )
 }
 
+const accessible = <N>(index: Index<N>): ReadonlyArray<AccessibleElement<N>> => {
+  const out: Array<AccessibleElement<N>> = []
+  for (const entry of index.entries) {
+    if (entry.role === undefined || entry.hidden || entry.inert) continue
+    out.push({ node: entry.node, role: entry.role, name: computeName(index, entry) })
+  }
+  return out
+}
+
 const describeIndex = <N>(index: Index<N>): string => {
-  const lines = index.entries
-    .filter((entry) => entry.role !== undefined && !entry.hidden)
-    .map((entry) => `  ${entry.role} ${JSON.stringify(computeName(index, entry))}`)
+  const lines = accessible(index).map(({ name, role }) => `  ${role} ${JSON.stringify(name)}`)
   return lines.length === 0 ? "  (none)" : lines.join("\n")
 }
 
@@ -763,6 +795,53 @@ export const nameOf: {
   const entry = index.byNode.get(node)
   return entry === undefined ? "" : computeName(index, entry)
 }
+
+/**
+ * An element's role and accessible name, as `accessibleElements` read them.
+ *
+ * **Details**
+ *
+ * `node` is the element itself, while `role` and `name` keep the values they
+ * had when the tree was read.
+ *
+ * @see {@link accessibleElements} for listing the elements of a tree
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.2
+ */
+export interface AccessibleElement<N> {
+  readonly node: N
+  readonly role: string
+  readonly name: string
+}
+
+/**
+ * Every element under `root`, `root` included, that has a role, with its role
+ * and accessible name, in document order.
+ *
+ * **When to use**
+ *
+ * Use to check many elements at once, such as that no two controls share a
+ * name. `nameOf` and `roleOf` read the whole tree again on every call.
+ *
+ * **Details**
+ *
+ * Lists the elements `queryAllByRole` finds without `hidden: true`, so hidden
+ * and inert elements are left out. An element without an accessible name has
+ * the name `""`.
+ *
+ * @see {@link queryAllByRole} for the elements with one role
+ * @see {@link nameOf} for the name of one element
+ *
+ * @stability experimental
+ * @category queries
+ * @since 4.2.2
+ */
+export const accessibleElements: {
+  (root: globalThis.Node): ReadonlyArray<AccessibleElement<HTMLElement>>
+  (root: Locator.Node): ReadonlyArray<AccessibleElement<Locator.Node>>
+} = (root: any): ReadonlyArray<AccessibleElement<any>> => accessible(buildIndex(root))
 
 /**
  * A `Locator` for elements with role `role` and matching `options`, to
