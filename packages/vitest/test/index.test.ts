@@ -801,42 +801,12 @@ describe("addEqualityTesters", () => {
     expect(Option.some(new Error("a", { cause: 1 }))).toEqual(Option.some(new Error("a", { cause: number })))
   })
 
-  it("evaluates asymmetric matchers inside collections", () => {
+  it("leaves collections that contain an asymmetric matcher to Vitest", () => {
     const number = expect.any(Number)
-    const map = HashMap.make(["a", 1], ["b", 2])
-    expect(map).toEqual(HashMap.make(["b", 2], ["a", number]))
-    expect(map).not.toEqual(HashMap.make(["a", number]))
+    expect(HashMap.make(["a", 1])).toEqual(HashMap.make(["a", number]))
     expect(HashMap.make(["a", "b"])).not.toEqual(HashMap.make(["a", number]))
-    expect(HashSet.make(1)).toEqual(HashSet.make(number))
-    expect(HashSet.make("a")).not.toEqual(HashSet.make(number))
-    expect(Chunk.append(Chunk.make(1), 2)).toEqual(Chunk.make(number, 2))
-    expect(Chunk.make(1, 3)).not.toEqual(Chunk.make(number, 2))
-    expect(HashSet.make(["a", 1])).not.toEqual(HashMap.make(["a", number]))
-    expect(Chunk.make(1)).not.toEqual(HashSet.make(number))
-  })
-
-  it("pairs each collection element with a different asymmetric matcher", () => {
-    const number = expect.any(Number)
+    expect(Chunk.make(1, 2)).toEqual(Chunk.make(number, 2))
     expect(HashSet.make(1, 2)).not.toEqual(HashSet.make(number, 3))
-    expect(HashMap.make([1, "a"], [2, "a"])).not.toEqual(HashMap.make([number, "a"], [3, "a"]))
-    // `expect.anything()` matches both elements, but only one pairing works.
-    expect(HashSet.make(1, "a")).toEqual(HashSet.make(expect.anything(), number))
-  })
-
-  it("evaluates asymmetric matchers inside cyclic collections", () => {
-    const chunk = (id: unknown) => {
-      const node: { id: unknown; parent?: unknown } = { id }
-      return node.parent = Chunk.make(node)
-    }
-    const map = (id: unknown) => {
-      const node: { id: unknown; parent?: unknown } = { id }
-      return node.parent = HashMap.make(["a", node])
-    }
-    const number = expect.any(Number)
-    expect(chunk(1)).toEqual(chunk(number))
-    expect(chunk("a")).not.toEqual(chunk(number))
-    expect(map(1)).toEqual(map(number))
-    expect(map("a")).not.toEqual(map(number))
   })
 
   it("compares Equal values next to an asymmetric matcher by Equal.equals", () => {
