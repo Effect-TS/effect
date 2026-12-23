@@ -4,7 +4,7 @@ import androidx.annotation.NonNull;
 import com.facebook.react.ReactPackage;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.uimanager.ViewManager;
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
 
 public final class EffectUINativePackage implements ReactPackage {
@@ -12,6 +12,6 @@ public final class EffectUINativePackage implements ReactPackage {
   @Override
   @SuppressWarnings("rawtypes")
   public List<ViewManager> createViewManagers(@NonNull ReactApplicationContext context) {
-    return Collections.singletonList(new EffectUIStickyHeaderManager());
+    return Arrays.asList(new EffectUIStickyHeaderManager(), new EffectUIKeyboardViewManager());
   }
 }

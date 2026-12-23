@@ -21,7 +21,8 @@
  * - `"padding"` (the default): adds `inset` to the view's bottom padding,
  *   or replaces a percentage.
  * - `"height"`: makes the view `inset` shorter than it laid out.
- * - `"position"`: moves the view up by `inset`.
+ * - `"position"`: moves the view up by `inset`, and no closer to the top of
+ *   the surface than `topLimit`.
  *
  * The inset is measured from the view's bottom edge as it would be
  * without the adjustment, so it holds however the parent places the view
@@ -32,7 +33,10 @@
  * top of the surface when the surface doesn't start there, such as in a
  * native screen with a header.
  *
- * The view resizes without animation.
+ * On Android `"position"` follows the keyboard as it slides, moved by the
+ * native `EffectUIKeyboardView` view. That needs a build with
+ * `@effect/ui-native`'s native code, such as a development build. The other
+ * behaviors, other platforms and Expo Go adjust the view in one step.
  *
  * **Example** (A form that stays above the keyboard)
  *
@@ -69,6 +73,7 @@ import * as Command from "effect/ui/Command"
 import * as Component from "effect/ui/Component"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
+import * as View from "effect/ui/View"
 import * as Native from "../Native.ts"
 import * as Keyboard from "./Keyboard.ts"
 
@@ -91,6 +96,8 @@ export type KeyboardAvoidingViewBehavior = "padding" | "height" | "position"
  *   by default.
  * - `offset`: the distance from the top of the screen to the top of the
  *   surface, in points. 0 by default.
+ * - `topLimit`: the closest `"position"` moves the top of the view to the top
+ *   of the surface, in points. No limit by default.
  * - `enabled`: `false` leaves the view as it laid out. `true` by default.
  *
  * @stability experimental
@@ -100,6 +107,7 @@ export type KeyboardAvoidingViewBehavior = "padding" | "height" | "position"
 export const KeyboardAvoidingViewProps = Schema.Struct({
   behavior: Schema.optional(Schema.Literals(["padding", "height", "position"])),
   offset: Schema.optional(Schema.Number),
+  topLimit: Schema.optional(Schema.Number),
   enabled: Schema.optional(Schema.Boolean)
 })
 
@@ -156,11 +164,27 @@ const Measure = Command.make(
 type Props = KeyboardAvoidingViewProps
 type Model = typeof Model.Type
 
-const insetOf = (props: Props, model: Model): number =>
-  props.enabled === false || model.keyboardTop === null ||
+const insetOf = (props: Props, model: Model): number => {
+  if (
+    props.enabled === false || model.keyboardTop === null ||
     model.bottom === null
-    ? 0
-    : Math.max(0, model.bottom + (props.offset ?? 0) - model.keyboardTop)
+  ) return 0
+  const inset = model.bottom + (props.offset ?? 0) - model.keyboardTop
+  return Math.max(
+    0,
+    props.behavior === "position" && props.topLimit !== undefined
+      ? Math.min(inset, model.bottom - model.height - props.topLimit)
+      : inset
+  )
+}
+
+// Android's `EffectUIKeyboardView`, which offsets itself from where Fabric
+// lays it out to follow the keyboard frame by frame. Fabric's layout still
+// has the inset, so presses and measurements are right once it settles.
+const following = Native.defineView(
+  () => new Native.ViewElement("keyboardAvoidingView"),
+  { viewName: "EffectUIKeyboardView" }
+)
 
 // The consumer's bottom padding, which the inset adds to. A percentage
 // can't be added to, so it's replaced.
@@ -232,10 +256,11 @@ export const KeyboardAvoidingView = Native.component({
       const reach = (behavior === "padding" ? 1 : -1) *
         (inset - model.seen.inset)
       const moved = edge - model.seen.bottom
-      // Replacing a percentage changes the padding by an amount not known
-      // here, at most the inset.
-      const own = behavior === "padding" && model.percent &&
-          model.seen.inset === 0
+      // `bottom` moves the view by exactly the inset. Replacing a percentage
+      // changes the padding by an amount not known here, at most the inset.
+      const own = behavior === "position"
+        ? reach
+        : behavior === "padding" && model.percent && model.seen.inset === 0
         ? Math.min(moved, reach)
         : Math.min(Math.max(moved, Math.min(0, reach)), Math.max(0, reach))
       const measured = model.bottom === null || inset === 0
@@ -267,7 +292,10 @@ export const KeyboardAvoidingView = Native.component({
     Keyboard.onChange((keyboard) => Message.ChangedKeyboard({ top: keyboard?.screenY ?? null }))
   ],
   parts: (p, model) => {
-    const inset = insetOf(p.props, model)
+    const { props } = p
+    const inset = insetOf(props, model)
+    const follows: boolean = props.behavior === "position" &&
+      (globalThis as any).__nativeComponentRegistry__hasComponent?.("EffectUIKeyboardView")
     return {
       inset,
       root: p.part("view", (b) =>
@@ -278,9 +306,22 @@ export const KeyboardAvoidingView = Native.component({
               percent: typeof paddingOf(view.elementProps) === "string"
             })
           )
-          return inset > 0
-            ? laidOut.style(adjusted(p.props, model, inset, view.elementProps))
+          const moved = inset > 0
+            ? laidOut.style(adjusted(props, model, inset, view.elementProps))
             : laidOut
+          if (!follows) return moved
+          const native = moved.prop("collapsable", false)
+          return {
+            ...View.build(
+              // Without `keyboardInset` the view stays where Fabric puts it.
+              props.enabled === false ? native : native
+                .prop("keyboardInset", inset)
+                .prop("keyboardOffset", props.offset)
+                .prop("keyboardTopLimit", props.topLimit),
+              []
+            ),
+            tag: following.tag
+          }
         }))
     }
   }

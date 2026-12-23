@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { assert, describe, it, onTestFinished } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
@@ -55,7 +55,7 @@ const setup = async (initial: KeyboardAvoidingViewProps, layout: {
       fake.device
     )
   )
-  const view = () => mounted.find(FakeFabric.byName("RCTView"))
+  const view = () => mounted.find((node) => node.viewName === "RCTView" || node.viewName === "EffectUIKeyboardView")
   mounted.fabric.ui.getBoundingClientRect = (node: any) => {
     const style = node.props
     const pad = typeof style.paddingBottom === "string"
@@ -145,8 +145,53 @@ describe("KeyboardAvoidingView", () => {
     await screen.layout()
     await screen.layout()
     assert.strictEqual(screen.view().props.bottom, 300)
+    // Its parent moves it while the keyboard is hidden, which sends no layout
+    // event, as a Modal does once it knows its size.
+    await screen.keyboard(undefined)
+    screen.move(48)
+    await screen.keyboard(544)
+    assert.strictEqual(screen.view().props.bottom, 348)
     await screen.close()
   })
+
+  // Alone, as it sets React Native's component registry, a global.
+  it.each([false, true])(
+    "moves up to its top limit, and gives the native view what it needs to follow the keyboard where the build has it (native view: %s)",
+    { concurrent: false },
+    async (native) => {
+      const registry = globalThis as {
+        __nativeComponentRegistry__hasComponent?: (name: string) => boolean
+      }
+      if (native) {
+        registry.__nativeComponentRegistry__hasComponent = (name) => name === "EffectUIKeyboardView"
+        onTestFinished(() => {
+          delete registry.__nativeComponentRegistry__hasComponent
+        })
+      }
+      const props = { behavior: "position", offset: 20, topLimit: 100 } as const
+      const screen = await setup(props, { top: 344 })
+      const committed = () => {
+        const { props, viewName } = screen.view()
+        return [viewName, props.bottom ?? 0, props.keyboardInset, props.keyboardOffset, props.keyboardTopLimit]
+      }
+      const expected = (inset: number) =>
+        native
+          ? ["EffectUIKeyboardView", inset, inset, 20, 100]
+          : ["RCTView", inset, undefined, undefined, undefined]
+      await screen.layout()
+      assert.deepStrictEqual(committed(), expected(0))
+      await screen.keyboard(744)
+      assert.deepStrictEqual(committed(), expected(120))
+      await screen.keyboard(544)
+      assert.deepStrictEqual(committed(), expected(244))
+      await screen.keyboard(undefined)
+      assert.deepStrictEqual(committed(), expected(0))
+      await screen.setProps({ ...props, enabled: false })
+      assert.notExists(screen.view().props.keyboardInset)
+      assert.strictEqual(screen.view().viewName, expected(0)[0])
+      await screen.close()
+    }
+  )
 
   // In each, the adjustment moves the view's bottom edge differently, and
   // the inset settles at once.
