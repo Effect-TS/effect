@@ -1672,6 +1672,38 @@ describe("toJsonSchemaDocument", () => {
         }
       )
     })
+
+    it("preserves checks that imply finite numbers", () => {
+      assertJsonSchemaDocument(
+        Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 10 })),
+        {
+          schema: {
+            type: "number",
+            minimum: 0,
+            maximum: 10
+          }
+        }
+      )
+      assertJsonSchemaDocument(
+        Schema.Number.check(Schema.isMultipleOf(2)),
+        {
+          schema: {
+            type: "number",
+            multipleOf: 2
+          }
+        }
+      )
+      assertJsonSchemaDocument(
+        Schema.Number.check(Schema.isGreaterThan(0), Schema.isLessThan(10)),
+        {
+          schema: {
+            type: "number",
+            exclusiveMinimum: 0,
+            exclusiveMaximum: 10
+          }
+        }
+      )
+    })
   })
 
   describe("Finite", () => {
