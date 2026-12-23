@@ -714,6 +714,8 @@ class NodeImpl<A> {
   invalidatedDuringBuild = false
   // a write asked for a rebuild when the batch commits
   refreshed = false
+  // the node lost all observers while a batch was collecting changes
+  lostObserverInBatch = false
   failed = false
 
   // Every parent that holds this node as a child. A stale node keeps the
@@ -756,6 +758,9 @@ class NodeImpl<A> {
     const observed = this.isObserved
     this.observedChildren += delta
     if (observed !== this.isObserved) {
+      if (observed && batchState.phase === BatchPhase.collect) {
+        this.lostObserverInBatch = true
+      }
       this.observedChanged(delta)
     }
   }
@@ -787,6 +792,7 @@ class NodeImpl<A> {
     }
     this.invalidatedDuringBuild = false
     this.refreshed = false
+    this.lostObserverInBatch = false
     this.lifetime = lifetime
     let value: A
     let read = false
@@ -974,7 +980,7 @@ class NodeImpl<A> {
   }
 
   propagate(): void {
-    if (batchState.phase === BatchPhase.collect && (this.isObserved || this.building)) {
+    if (batchState.phase === BatchPhase.collect && (this.isObserved || this.building || this.lostObserverInBatch)) {
       if (this.building) {
         this.invalidatedDuringBuild = true
       }
@@ -1059,6 +1065,9 @@ class NodeImpl<A> {
     }
     return () => {
       if (this.listeners.delete(listener) && !this.isObserved) {
+        if (batchState.phase === BatchPhase.collect) {
+          this.lostObserverInBatch = true
+        }
         this.observedChanged(-1)
       }
     }
@@ -1402,8 +1411,11 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  // as outside a batch, an unobserved node stays stale until it is read
-  if (node.isObserved || node.refreshed) {
+  // as outside a batch, an unobserved node stays stale until it is read, unless
+  // it lost its observers to a batched invalidation and may be mounted again
+  const rebuild = node.isObserved || node.refreshed || node.lostObserverInBatch
+  node.lostObserverInBatch = false
+  if (rebuild) {
     node.value()
   } else {
     try {
