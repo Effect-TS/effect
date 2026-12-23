@@ -2821,16 +2821,15 @@ export const timeoutOrElse: {
     const duration = Duration.fromInputUnsafe(options.duration)
     if (!Duration.isFinite(duration)) return self
     if (Duration.isZero(duration)) return suspend(options.orElse)
-    const timeoutSymbol = Symbol()
-    return catchCause(
-      suspend(() => {
+    return fromChannel(Channel.concatWith(
+      Channel.suspend(() => {
         const parent = Fiber.getCurrent()!
         const clock = parent.getRef(Clock)
         const durationMs = Duration.toMillis(duration)
         let deadline: number | undefined = undefined
         const latch = Latch.makeUnsafe(false)
-        return merge(
-          transformPull(self, (pull, _scope) =>
+        return Channel.interruptWhen(
+          toChannel(transformPull(self, (pull, _scope) =>
             Effect.suspend(() => {
               deadline = clock.currentTimeMillisUnsafe() + durationMs
               latch.openUnsafe()
@@ -2842,8 +2841,8 @@ export const timeoutOrElse: {
                 return arr
               }),
               Effect.succeed
-            )),
-          fromEffectDrain(Effect.gen(function*() {
+            ))),
+          Effect.gen(function*() {
             while (true) {
               yield* latch.await
               if (deadline === undefined) continue
@@ -2851,18 +2850,14 @@ export const timeoutOrElse: {
               if (deadline === undefined) continue
               const remaining = deadline - clock.currentTimeMillisUnsafe()
               if (remaining > 0) continue
-              return yield* Effect.die(timeoutSymbol)
+              return true
             }
-          })),
-          { haltStrategy: "left" }
+          })
         )
       }),
-      (cause): Stream<B, E | E2, R2> => {
-        const isTimeout = cause.reasons.find((r) => r._tag === "Die" && r.defect === timeoutSymbol)
-        if (isTimeout) return options.orElse()
-        return failCause(cause as Cause.Cause<E>)
-      }
-    )
+      (timedOut): Channel.Channel<Arr.NonEmptyReadonlyArray<B>, E2, void, unknown, unknown, unknown, R2> =>
+        toChannel(timedOut ? options.orElse() : empty)
+    ))
   }
 )
 
