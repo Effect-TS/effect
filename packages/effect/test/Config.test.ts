@@ -2458,6 +2458,36 @@ Expected "Infinity" | "-Infinity" | "NaN"
             `Expected object`
           )
         })
+
+        it.effect("decodes structs under env prefixes containing underscores", () =>
+          Effect.gen(function*() {
+            const env = ConfigProvider.fromEnv({ env: { MY_APP_API_KEY: "k" } })
+
+            assert.deepStrictEqual(
+              yield* Config.schema(Schema.Struct({ API_KEY: Schema.String }), "MY_APP").parse(env),
+              { API_KEY: "k" }
+            )
+            assert.deepStrictEqual(
+              yield* Config.schema(Schema.Struct({ apiKey: Schema.String }), "myApp").parse(
+                env.pipe(ConfigProvider.constantCase)
+              ),
+              { apiKey: "k" }
+            )
+
+            const defaulted = Config.schema(
+              Schema.Struct({ HOST: Schema.String, PORT: Schema.Finite }),
+              "MY_APP"
+            ).pipe(Config.withDefault({ HOST: "default", PORT: 80 }))
+
+            assert.deepStrictEqual(
+              yield* defaulted.parse(ConfigProvider.fromEnv({ env: {} })),
+              { HOST: "default", PORT: 80 }
+            )
+            const error = yield* defaulted.parse(
+              ConfigProvider.fromEnv({ env: { MY_APP_HOST: "localhost" } })
+            ).pipe(Effect.flip)
+            assert.strictEqual(error.cause.message, `Missing key\n  at ["MY_APP"]["PORT"]`)
+          }))
       })
 
       it("decodes and validates Record values", async () => {
@@ -2473,6 +2503,22 @@ Expected "Infinity" | "-Infinity" | "NaN"
   at ["b"]`
         )
       })
+
+      it.effect("decodes records and arrays under env prefixes containing underscores", () =>
+        Effect.gen(function*() {
+          assert.deepStrictEqual(
+            yield* Config.Record(Schema.String, Schema.String, "MY_APP").parse(
+              ConfigProvider.fromEnv({ env: { MY_APP_HOST: "localhost", MY_APP_PORT: "5432" } })
+            ),
+            { HOST: "localhost", PORT: "5432" }
+          )
+          assert.deepStrictEqual(
+            yield* Config.schema(Schema.Array(Schema.String), "MY_APP").parse(
+              ConfigProvider.fromEnv({ env: { MY_APP_0: "a", MY_APP_1: "b" } })
+            ),
+            ["a", "b"]
+          )
+        }))
 
       describe("Tuple", () => {
         it("rejects a scalar where an empty tuple is expected", async () => {
