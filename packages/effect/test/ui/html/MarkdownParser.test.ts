@@ -955,6 +955,29 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     expect(problems.map((problem) => problem.line)).toStrictEqual([1, 2, 3, 3, 3])
   })
 
+  it("does not autolink emails across the edges of links and images with disallowed URLs", () => {
+    const text = (value: string) => ({ _tag: "Text", value })
+    const email = {
+      _tag: "Link",
+      url: "mailto:sam@example.com",
+      title: Option.none(),
+      content: [text("sam@example.com")]
+    }
+
+    const { document } = parseMarkdownLenient(
+      lines(
+        "[sam@example.com](javascript:a).uk",
+        "cc[sam@example.com](javascript:b)",
+        "a![](data:c)@b.co a[](javascript:d)@b.co"
+      )
+    )
+
+    expect(document.blocks).toStrictEqual([{
+      _tag: "Paragraph",
+      content: [email, text(".uk\ncc"), email, text("\na@b.co a@b.co")]
+    }])
+  })
+
   // A quadratic regression exceeds the default timeout. Each family gets its own
   // budget, which keeps headroom on loaded CI runners and names the regressing family.
   describe("parses long runs of one construct in linear time", () => {

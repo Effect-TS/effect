@@ -262,6 +262,7 @@ interface ListMarker {
 }
 
 // `literal` marks recovered source and escaped `@`s, which email autolinking skips.
+// Empty literal text marks a removed delimiter, which no email address may span.
 type RawText = { readonly _tag: "Text"; value: string; readonly literal?: true }
 type RawInline =
   | RawText
@@ -340,7 +341,7 @@ const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawIn
       )
     } else if (last?._tag === "Text" && (!keepLiteral || last.literal === node.literal)) {
       last.value += node.value
-    } else if (node.value !== "") {
+    } else if (node.value !== "" || (keepLiteral && node.literal)) {
       out.push(keepLiteral ? { ...node } : { _tag: "Text", value: node.value })
     }
   }
@@ -1504,12 +1505,12 @@ const parse = (
         nodes.pop()
         if (!rejected) {
           nodes.push({ _tag: "Image", url: target.url, alt, title: Option.fromNullOr(target.title) })
-        } else if (alt !== "") {
+        } else {
           text(alt, true)
         }
       } else if (rejected) {
-        // Only the label stays, already in place after the opening bracket.
-        nodes.splice(from, 1)
+        // Only the label stays, between empty literals in place of its delimiters.
+        nodes[from] = text("", true)
       } else {
         const content = nodes.splice(from + 1)
         nodes.pop()
