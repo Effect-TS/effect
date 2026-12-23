@@ -8562,23 +8562,20 @@ const throttleEnforceEffect = <A, E, R, E2, R2>(
       const durationMs = Duration.toMillis(Duration.fromInputUnsafe(duration))
       const max = units + burst < 0 ? Number.POSITIVE_INFINITY : units + burst
       let tokens = units
-      let timestampMs = clock.currentTimeMillisUnsafe()
       let timestampNanos = clock.monotonicTimeNanosUnsafe()
 
       return Effect.succeed(
         Effect.flatMap(pull, function loop(arr): Pull.Pull<Arr.NonEmptyReadonlyArray<A>, E | E2, void, R | R2> {
           return Effect.flatMap(cost(arr), (weight) => {
-            const currentMs = clock.currentTimeMillisUnsafe()
             const currentNanos = clock.monotonicTimeNanosUnsafe()
             // Subtract before converting to avoid rounding errors at refill boundaries.
-            const elapsed = durationMs > 0 ? Number(currentNanos - timestampNanos) / 1_000_000 : currentMs - timestampMs
-            const cycles = elapsed / durationMs
-            const sum = tokens + (cycles * units)
-            const available = sum < 0 ? max : Math.min(sum, max)
+            const elapsed = Number(currentNanos - timestampNanos) / 1_000_000
+            const sum = tokens + (elapsed / durationMs) * units
+            // A nonpositive duration refills the bucket instantly.
+            const available = durationMs <= 0 || sum < 0 ? max : Math.min(sum, max)
 
             if (weight <= available) {
               tokens = available - weight
-              timestampMs = currentMs
               timestampNanos = currentNanos
               return Effect.succeed(arr)
             }
