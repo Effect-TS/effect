@@ -48,6 +48,7 @@ const show = (result: Seen): string =>
 // A query whose fetcher takes 10 ms and does what `db.mode` says.
 const makeUsers = (options: {
   readonly staleTime: Query.StaleTime<{ readonly id: string }, User, string>
+  readonly failureStaleTime?: Query.FailureStaleTime<{ readonly id: string }, User, string>
   readonly refetchOnVisibility?: boolean
   readonly refetchOnConnectivity?: boolean
   readonly idleTimeToLive?: Duration.Input
@@ -592,7 +593,7 @@ describe("Query", () => {
   })
 
   it.effect("a failed prefetch is handed to its first watcher while fresh", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
+    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds", failureStaleTime: 0 })
     return Effect.gen(function*() {
       db.mode = "fail"
       yield* GetUser.prefetch({ id: "1" })
@@ -626,6 +627,40 @@ describe("Query", () => {
       yield* advance(10)
       assert.deepStrictEqual(third.seen, ["Ann"])
       assert.strictEqual(db.calls, 4)
+    }).pipe(provide)
+  })
+
+  it.effect("get and prefetch reuse an unwatched Failure until invalidation or idle eviction", () => {
+    const evaluated: Array<string> = []
+    const { GetUser, db, provide } = makeUsers({
+      staleTime: 0,
+      failureStaleTime: (failure, { id }) => {
+        evaluated.push(id + " " + show(failure))
+        return id === "1" ? "Infinity" : -1
+      },
+      idleTimeToLive: "1 second"
+    })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      db.mode = "fail"
+      const first = yield* Effect.forkScoped(GetUser.get(args))
+      yield* advance(10)
+      assert.deepStrictEqual(yield* Fiber.await(first), Exit.fail("nope"))
+      yield* GetUser.prefetch(args)
+      yield* GetUser.prefetch({ id: "2" })
+      const cached = yield* Effect.forkScoped(GetUser.get(args))
+      yield* advance(10)
+      assert.deepStrictEqual(yield* Fiber.await(cached), Exit.fail("nope"))
+      yield* TestQuery.expectProblem("StaleTimeInvalid")
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "2" }))?.stale)
+      assert.deepStrictEqual(yield* triggers, ["get", "prefetch"])
+
+      yield* GetUser.invalidate(args)
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      assert.deepStrictEqual(evaluated, ["1 Failure(nope)", "2 Failure(nope)", "1 Failure(nope)"])
+      yield* advance("1 second")
+      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
     }).pipe(provide)
   })
 
@@ -1665,6 +1700,7 @@ describe("Query", () => {
   it("a definition and a cache throw on durations that can't be meant", () => {
     const define = (options: {
       readonly staleTime?: Duration.Input
+      readonly failureStaleTime?: Duration.Input
       readonly idleTimeToLive?: Duration.Input
       readonly refetchInterval?: Duration.Input
     }) =>
@@ -1680,6 +1716,7 @@ describe("Query", () => {
       define({ staleTime: -1 }),
       `[Query] "Bad": staleTime can't be negative`
     )
+    assert.throws(define({ failureStaleTime: -1 }), "failureStaleTime can't be negative")
     assert.throws(
       define({ staleTime: "-Infinity" }),
       "staleTime can't be negative"
@@ -2023,6 +2060,38 @@ describe("Query", () => {
       },
       { discard: true }
     ))
+
+  it.effect("an expired failed prefetch over a saved value refetches on its first watch", () => {
+    let online = true
+    class GetNotes extends Query.Service<GetNotes>()("notes/Prefetched", {
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: "30 seconds",
+      persist: true
+    }) {
+      static readonly layer = this.toLayer(() =>
+        Effect.suspend(() => online ? Effect.succeed("ok") : Effect.fail("offline"))
+      )
+    }
+    return Effect.gen(function*() {
+      const session = yield* persisted(GetNotes.layer)
+      yield* GetNotes.get({}).pipe(Effect.provide(session))
+      yield* Effect.gen(function*() {
+        const cache = Query.internals(yield* Query.Cache)
+        cache.hydrate({})
+        online = false
+        yield* GetNotes.prefetch({})
+        yield* flush
+        cache.closeWindow()
+        assert.strictEqual((yield* GetNotes.peek({}))._tag, "Failure")
+        online = true
+        yield* advance("30 seconds")
+        yield* Effect.forkChild(Stream.runDrain(GetNotes.changes({})))
+        yield* flush
+        assert.strictEqual((yield* GetNotes.peek({}))._tag, "Success")
+      }).pipe(Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
 
   it.effect("the startup read only prunes its own entries, and keeps one it can't read", () => {
     class GetNotes extends Query.Service<GetNotes>()("notes/Store", {

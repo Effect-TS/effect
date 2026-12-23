@@ -112,8 +112,9 @@ export type TypeId = "~effect/ui/Query"
  *
  * Zero means immediately stale and `"Infinity"` means fresh until invalidated.
  * A thrown error or invalid duration is reported through `Problems` and
- * makes the entry immediately stale. A failed prefetch has no Success to
- * pass to the function and is immediately stale too.
+ * makes the entry immediately stale. Failures use `failureStaleTime`.
+ * With its default of zero, only a constant `staleTime` can keep a failed
+ * prefetch fresh for its first watcher.
  *
  * @stability experimental
  * @category models
@@ -122,6 +123,26 @@ export type TypeId = "~effect/ui/Query"
 export type StaleTime<Args, A, E> =
   | Duration.Input
   | ((success: AsyncResult.Success<A, E>, args: Args) => Duration.Input)
+
+/**
+ * How long a typed Failure remains fresh from the time the fetch fails,
+ * even when it holds a previous Success. A function receives the Failure
+ * and the query arguments once per settle.
+ *
+ * **Details**
+ *
+ * While fresh, the Failure survives remounts and `get` fails with its
+ * stored cause. Invalidation, polling and idle eviction still apply.
+ * A thrown error or invalid duration is reported through `Problems` and
+ * makes the Failure immediately stale.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.2
+ */
+export type FailureStaleTime<Args, A, E> =
+  | Duration.Input
+  | ((failure: AsyncResult.Failure<A, E>, args: Args) => Duration.Input)
 
 /**
  * The options that stop a query from refetching on a host signal. The
@@ -295,8 +316,8 @@ export interface Service<
       >
   ): Layer.Layer<Self, LE, Exclude<LR, Scope.Scope> | Exclude<R, Cache>>
   /**
-   * Returns the stored value when it's fresh, and fetches otherwise, joining
-   * a fetch already in flight. The result of the fetch is stored.
+   * Returns a fresh value or fails with the cause cached for
+   * `failureStaleTime`. Otherwise starts a fetch or joins one in flight.
    *
    * **Gotchas**
    *
@@ -425,6 +446,10 @@ export declare namespace Service {
  *   arguments. Zero means always stale and `"Infinity"` means never stale
  *   by age. A stale entry is served at once and refetches on first watch,
  *   `get`, `prefetch`, invalidation, its interval or a host signal.
+ * - `failureStaleTime` governs Failures. At the default of zero, a failed
+ *   prefetch with no previous Success can still hand its Failure to the
+ *   first watcher for a constant `staleTime`. A positive duration or a
+ *   function replaces this handoff for all callers, including `get`.
  * - `refetchOnVisibility` and `refetchOnConnectivity` default to `true`.
  *   Once visible and online, a stale watched entry refetches if either
  *   signal rose with refetching enabled. A due poll always runs.
@@ -454,9 +479,9 @@ export declare namespace Service {
  *
  * **Gotchas**
  *
- * - The definition throws on a negative constant `staleTime` or `idleTimeToLive`, and
- *   on a constant `refetchInterval` that is zero, negative or a bare number
- *   under 1000.
+ * - The definition throws on a negative constant `staleTime`,
+ *   `failureStaleTime` or `idleTimeToLive`, and on a constant
+ *   `refetchInterval` that is zero, negative or a bare number under 1000.
  * - Calling a query throws when its arguments don't encode, or encode to
  *   something JSON can't carry.
  * - `{ id }` and `{ id, page: 1 }` are two entries, even when a default makes
@@ -543,6 +568,10 @@ export const Service: <Self>() => <
       readonly success: Success
       readonly error?: Error | undefined
       readonly staleTime: StaleTime<Service.ArgsSchema<Args>["Type"], Success["Type"], Error["Type"]>
+      /** How long to reuse a typed Failure. Defaults to zero. */
+      readonly failureStaleTime?:
+        | FailureStaleTime<Service.ArgsSchema<Args>["Type"], Success["Type"], Error["Type"]>
+        | undefined
       readonly idleTimeToLive?: Duration.Input | undefined
       readonly refetchInterval?:
         | RefetchInterval<
@@ -572,6 +601,7 @@ export const Service: <Self>() => <
     readonly success: Schema.Top
     readonly error?: Schema.Top | undefined
     readonly staleTime: StaleTime<any, any, any>
+    readonly failureStaleTime?: FailureStaleTime<any, any, any> | undefined
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly refetchInterval?: RefetchInterval<any, any, any> | undefined
     readonly tags?: ReadonlyArray<Tag> | undefined
@@ -932,10 +962,10 @@ export interface InfiniteService<
       >
   ): Layer.Layer<Self, LE, Exclude<LR, Scope.Scope> | Exclude<R, Cache>>
   /**
-   * Returns the held pages when they're fresh, and otherwise loads the list
-   * again from the first page, as many pages as it holds, joining a load in
-   * flight. As for any query, a call waiting on a load that reverts is
-   * interrupted.
+   * Returns fresh pages or fails with the cause cached for
+   * `failureStaleTime`. Otherwise loads as many pages as the list holds
+   * from the first page, joining a load in flight. A call waiting on a
+   * load that reverts is interrupted.
    */
   get(
     args: Args["Type"]
@@ -1035,7 +1065,8 @@ export interface InfiniteService<
  * - The other options are a query's. A `staleTime` function receives the
  *   Success holding all pages and the arguments. Freshness counts from the
  *   last load that started at the first page. Appending a page keeps that
- *   timestamp and duration.
+ *   timestamp and duration. `failureStaleTime` applies only to a stored
+ *   Failure. Errors reported through `More` use no failure window.
  *
  * One entry holds every page of one list, and one load runs per list. A
  * refetch loads the pages again from the first one, in sequence, as many as
@@ -1135,6 +1166,10 @@ export const InfiniteService: <Self>() => <
         allPages: readonly [PageSchema["Type"], ...Array<PageSchema["Type"]>]
       ) => Option.Option<CursorSchema["Type"]>
       readonly staleTime: StaleTime<Service.ArgsSchema<Args>["Type"], ReadonlyArray<PageSchema["Type"]>, Error["Type"]>
+      /** How long to reuse a stored Failure. Defaults to zero. Excludes load more errors. */
+      readonly failureStaleTime?:
+        | FailureStaleTime<Service.ArgsSchema<Args>["Type"], ReadonlyArray<PageSchema["Type"]>, Error["Type"]>
+        | undefined
       readonly idleTimeToLive?: Duration.Input | undefined
       readonly refetchInterval?:
         | RefetchInterval<
@@ -1170,6 +1205,7 @@ export const InfiniteService: <Self>() => <
     readonly cursor: Schema.Top
     readonly next: (lastPage: any, allPages: any) => Option.Option<any>
     readonly staleTime: StaleTime<any, any, any>
+    readonly failureStaleTime?: FailureStaleTime<any, any, any> | undefined
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly refetchInterval?: RefetchInterval<any, any, any> | undefined
     readonly tags?: ReadonlyArray<Tag> | undefined
@@ -1368,7 +1404,7 @@ export interface StreamService<
  *
  * **Details**
  *
- * - The options are a query's, without `staleTime` and `refetchInterval`.
+ * - The options are a query's, without `staleTime`, `failureStaleTime` and `refetchInterval`.
  * - The stream opens where a fetch would start: on the first watcher, `get`
  *   or `prefetch` of an entry with no open stream. The entry is `Initial`,
  *   or its last value, with `waiting` until the first element, which
@@ -1486,6 +1522,7 @@ export const StreamService: <Self>() => <
         | undefined
       readonly server?: boolean | undefined
       readonly staleTime?: never
+      readonly failureStaleTime?: never
       readonly refetchInterval?: never
     }
 ) => StreamService<
@@ -1511,7 +1548,7 @@ export const StreamService: <Self>() => <
   queryClass(makeDef(
     name,
     // Override fetch-only options that may still be present in an options variable.
-    { ...options, staleTime: 0, refetchInterval: undefined },
+    { ...options, staleTime: 0, failureStaleTime: 0, refetchInterval: undefined },
     undefined,
     liveOps
   ))
@@ -1902,7 +1939,7 @@ export class DuplicateName extends Data.TaggedClass("DuplicateName")<{
 }> {}
 
 /**
- * A `staleTime` function threw, or returned a negative or invalid duration.
+ * A `staleTime` or `failureStaleTime` function threw or returned a negative or invalid duration.
  * The entry is immediately stale. `error` says which.
  *
  * @stability experimental
@@ -2726,6 +2763,7 @@ interface QueryDef {
   readonly success: Schema.Top
   readonly error: Schema.Top
   readonly staleTime: number | ((success: AsyncResult.Success<any, any>, args: any) => Duration.Input)
+  readonly failureStaleTime: number | ((failure: AsyncResult.Failure<any, any>, args: any) => Duration.Input)
   readonly refetchEdges: number
   readonly idleMs: number | undefined
   /** The constant form in milliseconds (`Infinity` is no interval), or the function form. */
@@ -2835,6 +2873,7 @@ const makeDef = (
     readonly success: Schema.Top
     readonly error?: Schema.Top | undefined
     readonly staleTime: StaleTime<any, any, any>
+    readonly failureStaleTime?: FailureStaleTime<any, any, any> | undefined
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly refetchInterval?: RefetchInterval<any, any, any> | undefined
     readonly tags?: ReadonlyArray<{ readonly name: string }> | undefined
@@ -2848,6 +2887,9 @@ const makeDef = (
   const staleTime = typeof options.staleTime === "function"
     ? options.staleTime
     : nonNegative(name, "staleTime", options.staleTime)
+  const failureStaleTime = typeof options.failureStaleTime === "function"
+    ? options.failureStaleTime
+    : nonNegative(name, "failureStaleTime", options.failureStaleTime ?? 0)
   const idleMs = options.idleTimeToLive === undefined
     ? undefined
     : nonNegative(name, "idleTimeToLive", options.idleTimeToLive)
@@ -2922,6 +2964,7 @@ const makeDef = (
     error,
     codec,
     staleTime,
+    failureStaleTime,
     refetchEdges: (options.refetchOnVisibility === false ? 0 : visibilityEdge) |
       (options.refetchOnConnectivity === false ? 0 : connectivityEdge),
     idleMs,
@@ -4318,11 +4361,6 @@ interface Entry {
    * settles or the entry reverts.
    */
   kept: boolean
-  /**
-   * Holds a bare Failure an unwatched fetch, such as a prefetch, stored. Until its first watcher, the Failure
-   * is fresh for `staleTime` like a Success, so that watcher reads it instead of fetching again.
-   */
-  handoff: boolean
   idle: Idle | undefined
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
@@ -4385,6 +4423,10 @@ const runBody = <A, E, R>(
       }
     )
   })
+
+/** At a `failureStaleTime` of zero, only a failed prefetch has a lifetime. Its first watcher consumes it. */
+const isHandoff = (entry: Entry): boolean =>
+  entry.result?._tag === "Failure" && entry.def.failureStaleTime === 0 && entry.staleMs > 0
 
 const isBareFailure = (result: Settled | undefined): boolean =>
   result !== undefined && result._tag === "Failure" &&
@@ -5596,7 +5638,6 @@ const buildCache = (
       restarts: 0,
       heldRestart: false,
       kept: false,
-      handoff: false,
       idle: undefined,
       interval: undefined,
       intervalDue: undefined,
@@ -5711,12 +5752,12 @@ const buildCache = (
 
   // -- state ------------------------------------------------------------------
   const evaluateStaleTime = (entry: Entry, result: Settled): number => {
-    const { name, staleTime } = entry.def
-    if (typeof staleTime === "number") return staleTime
-    // Only a prefetch's handoff reads a Failure's lifetime, and the function has no Success to ask.
-    if (result._tag === "Failure") return 0
+    const { name } = entry.def
+    const field = result._tag === "Success" ? "staleTime" : "failureStaleTime"
+    const lifetime: number | ((result: any, args: any) => Duration.Input) = entry.def[field]
+    if (typeof lifetime === "number") return lifetime
     try {
-      return nonNegative(name, "staleTime", staleTime(result, entry.args))
+      return nonNegative(name, field, lifetime(result, entry.args))
     } catch (error) {
       const logKey = logKeyOf(entry)
       report(
@@ -5724,30 +5765,36 @@ const buildCache = (
           query: name,
           logKey,
           error,
-          message: "[Query] staleTime of " + quote(name) + " threw or returned an invalid duration at " + logKey +
+          message: "[Query] " + field + " of " + quote(name) + " threw or returned an invalid duration at " + logKey +
             ". The entry is stale."
         })
       )
       return 0
     }
   }
-  const setResult = (entry: Entry, result: Settled, settledAt: number): void => {
+  const setResult = (
+    entry: Entry,
+    result: Settled,
+    settledAt: number,
+    staleMs = evaluateStaleTime(entry, result)
+  ): void => {
     entry.result = result
     entry.settledAt = settledAt
-    entry.staleMs = evaluateStaleTime(entry, result)
+    entry.staleMs = staleMs
     entry.interval = undefined
   }
   const isStale = (entry: Entry): boolean =>
     settleOnce
       ? entry.result === undefined
-      : entry.result === undefined || (entry.result._tag === "Failure" && !entry.handoff) ||
-        entry.invalidated ||
+      : entry.result === undefined || entry.invalidated ||
         // A live stream keeps its entry fresh.
         (entry.live === undefined &&
           now() - entry.settledAt >= entry.staleMs)
   const hasLive = (entry: Entry): boolean => entry.patches.some((patch) => patch.live)
   /** Inside the fetch-free window, a hydrated entry. */
   const inWindow = (entry: Entry): boolean => windowOpen && entry.hydrated
+  /** A bare Failure goes with its last watcher, or on remount if it expired while idle. */
+  const shouldDropFailure = (entry: Entry): boolean => isBareFailure(entry.result) && !inWindow(entry) && isStale(entry)
   /** The server value, waiting during a fetch or stream reconnection but not a list append. */
   const view = (entry: Entry): AsyncResult.AsyncResult<any, any> => {
     const waiting = entry.fetch !== undefined
@@ -6197,32 +6244,41 @@ const buildCache = (
     if (!visibility.get()) persistence.flush()
   }
   /** A settle or a stored write: patches held after success are confirmed and go. */
-  const store = (entry: Entry, result: Settled): void => {
+  const store = (entry: Entry, result: Settled, staleMs?: number): void => {
     save(entry, result)
-    setResult(entry, result, now())
+    setResult(entry, result, now(), staleMs)
     entry.invalidated = false
     entry.restarts = 0
     entry.heldRestart = false
     entry.hydrated = false
-    entry.handoff = false
     confirmHeld(entry)
     scheduleInterval(entry)
   }
-  /**
-   * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry only
-   * holds a Failure with no previous Success on the server, or as a prefetch's handoff to its first watcher.
-   */
+  /** Stores a fetch's Fails over the entry's last Success, and returns whether it did. */
   const storeFailure = (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger): boolean => {
     const previous = entry.result
-    const previousSuccess = previous === undefined
-      ? Option.none<AsyncResult.Success<any, any>>()
-      : previous._tag === "Success"
-      ? Option.some(previous)
-      : previous.previousSuccess
-    const handoff = entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
+    const result = AsyncResult.failure(cause, {
+      previousSuccess: previous === undefined
+        ? Option.none<AsyncResult.Success<any, any>>()
+        : previous._tag === "Success"
+        ? Option.some(previous)
+        : previous.previousSuccess
+    })
+    const { staleTime, failureStaleTime } = entry.def
+    const unwatched = entry.watchers.size === 0 && !settleOnce && isBareFailure(result)
+    const handoff = unwatched && failureStaleTime === 0
     if (handoff && trigger !== "prefetch") return false
-    store(entry, AsyncResult.failure(cause, { previousSuccess }))
-    entry.handoff = handoff
+    const staleMs = handoff
+      ? typeof staleTime === "number" ? staleTime : 0
+      : settleOnce
+      ? 0
+      : evaluateStaleTime(entry, result)
+    if (unwatched && trigger !== "prefetch" && staleMs === 0) {
+      // A function can stop caching a previously retained Failure.
+      entry.result = undefined
+      return false
+    }
+    store(entry, result, staleMs)
     return true
   }
   /** A fetcher's defect is never stored: the previous state stays, marked stale, so a remount fetches fresh. */
@@ -6458,11 +6514,12 @@ const buildCache = (
     const entry = ensureEntry(register(def), args)
     const build = buildOf(fetcher)
     const first = entry.watchers.size === 0
-    // A fresh handed-off Failure is read like a hydrated one. A stale one goes, as if never stored.
-    const handoff = entry.handoff && !isStale(entry)
-    if (entry.handoff && !handoff) entry.result = undefined
-    entry.handoff = false
-    const windowed = inWindow(entry) || handoff
+    // Discard an expired bare Failure before the first watcher can read it.
+    const staleFailure = shouldDropFailure(entry)
+    if (first && staleFailure) entry.result = undefined
+    const handoff = isHandoff(entry)
+    const windowed = inWindow(entry) || (handoff && !isStale(entry))
+    if (handoff) entry.staleMs = 0
     if (holds > 0) {
       // Decided at release. The window is read now, as the decision would have been.
       held.add(entry)
@@ -6476,7 +6533,7 @@ const buildCache = (
     const patched = watchOptions?.patched === true
     // A bare Failure that the last watcher leaving would drop is withheld until release, which drops it if no
     // watcher that has seen it survives, so the order of releases and registrations never shows it.
-    const provisional = holds > 0 && isBareFailure(entry.result) && !settleOnce && !windowed
+    const provisional = holds > 0 && staleFailure
       ? entry.result
       : undefined
     const withheld = (): boolean => watcher.provisional !== undefined && watcher.provisional === entry.result
@@ -6520,7 +6577,7 @@ const buildCache = (
         if (entry.watchers.size > 0) return
         stopInterval(entry)
         entry.moreError = undefined
-        if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {
+        if (shouldDropFailure(entry)) {
           entry.result = undefined
         }
         if (abandon === true) {
@@ -6680,7 +6737,7 @@ const buildCache = (
       return Effect.sync(() => leave(entry, waiter))
     })
 
-  // The order of checks: own target, hydration window, live patch, staleness.
+  // The order of checks: own target, hydration window, staleness, live patch.
   const get: CacheInternals["get"] = (def, args, fetcher, run, parent) =>
     Effect.suspend((): Effect.Effect<any, any> => {
       if (disposed) return Effect.interrupt
@@ -6740,19 +6797,14 @@ const buildCache = (
       }
       const build = buildOf(fetcher)
       if (entry.live?.reconnecting) return getStored(entry, build)
+      if (result !== undefined && !isHandoff(entry) && !isStale(entry)) {
+        resetIdle(entry)
+        return settledEffect(result)
+      }
+      // A live patch only registers over a Success, and no stored fetch runs under it.
       if (hasLive(entry)) {
         resetIdle(entry)
-        // A live patch only registers over a Success, and no stored fetch runs under it.
-        if (
-          result !== undefined && result._tag === "Success" && !isStale(entry)
-        ) return Effect.succeed(result.value)
         return getShared(entry, build)
-      }
-      if (
-        result !== undefined && result._tag === "Success" && !isStale(entry)
-      ) {
-        resetIdle(entry)
-        return Effect.succeed(result.value)
       }
       return getStored(entry, build)
     })

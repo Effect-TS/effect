@@ -26,6 +26,7 @@ type Page = typeof Page.Type
 // the request, so a walk is told apart from the pages it replaces.
 const makeList = (options: {
   readonly staleTime?: Query.StaleTime<{ readonly room: string }, ReadonlyArray<Page>, string>
+  readonly failureStaleTime?: Query.FailureStaleTime<{ readonly room: string }, ReadonlyArray<Page>, string>
   readonly refetchOnVisibility?: boolean
   readonly refetchInterval?: Duration.Input
   readonly reactivityKeys?: (
@@ -56,6 +57,7 @@ const makeList = (options: {
       cursor: Schema.Number,
       next: options.next ?? ((lastPage) => Option.fromNullishOr(lastPage.next)),
       staleTime: options.staleTime ?? "30 seconds",
+      failureStaleTime: options.failureStaleTime,
       refetchOnVisibility: options.refetchOnVisibility,
       refetchInterval: options.refetchInterval,
       reactivityKeys: options.reactivityKeys
@@ -372,7 +374,7 @@ describe("Query lists", () => {
   })
 
   it.effect("a Fail on a held page is a Failure over the held pages, and past them the pages swap in with an append error", () => {
-    const { ListMessages, db, provide } = makeList()
+    const { ListMessages, db, provide } = makeList({ staleTime: 0, failureStaleTime: 10 })
     return Effect.gen(function*() {
       const w = yield* watch(ListMessages.changes(room))
       yield* advance(10)
@@ -383,6 +385,7 @@ describe("Query lists", () => {
       yield* ListMessages.invalidate(room)
       yield* advance(20)
       assert.strictEqual(w.seen.at(-1), "Failure(nope1) over a0,a1")
+      assert.isFalse((yield* TestQuery.entry(ListMessages, room))?.stale)
 
       db.fail = new Set([2])
       db.version = "b"
@@ -401,6 +404,7 @@ describe("Query lists", () => {
       yield* advance(10)
       assert.deepStrictEqual(yield* Fiber.await(again), Exit.fail("nope2"))
       assert.strictEqual(w.seen.at(-1), "b0,b1")
+      assert.isTrue((yield* TestQuery.entry(ListMessages, room))?.stale)
       db.fail.clear()
       yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* advance(10)

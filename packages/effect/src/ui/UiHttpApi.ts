@@ -444,6 +444,13 @@ export const QueryService = <Self>() =>
         Error<Endpoint<Groups, G, E>> | CE["Type"]
       >
       readonly idleTimeToLive?: Duration.Input | undefined
+      readonly failureStaleTime?:
+        | Query.FailureStaleTime<
+          QueryArgs<Endpoint<Groups, G, E>, Args>["Type"],
+          Success<Endpoint<Groups, G, E>>,
+          Error<Endpoint<Groups, G, E>> | CE["Type"]
+        >
+        | undefined
       readonly refetchInterval?:
         | Query.RefetchInterval<
           QueryArgs<Endpoint<Groups, G, E>, Args>["Type"],
