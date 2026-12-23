@@ -496,18 +496,19 @@ describe("HtmlLocator", () => {
       ).toBe(container.querySelector("#edit"))
     })
 
-    it("aria-labelledby keeps every use of a view node shared by references and labels", () => {
+    it("aria-labelledby reads a view node in each place it's used", () => {
       const dollar = el("span", {}, text("$"))
-      const button = el("button", { "aria-labelledby": "fee price" })
+      const label = el("label", { for: "price" }, text("From "), dollar, text("10 to "), dollar, text("20"))
+      const button = el("button", { "aria-labelledby": "summary price" })
       const tree = el(
         "div",
         {},
-        el("span", { id: "fee" }, dollar, text("5 fee")),
-        el("label", { for: "price" }, text("From "), dollar, text("10 to "), dollar, text("20")),
+        el("div", { id: "summary" }, label),
+        label,
         el("input", { id: "price", type: "checkbox" }),
         button
       )
-      expect(HtmlLocator.nameOf(tree, button)).toBe("$5 fee From $10 to $20")
+      expect(HtmlLocator.nameOf(tree, button)).toBe("From $10 to $20 From $10 to $20")
     })
 
     it("aria-labelledby excludes hidden descendants of visible targets, but includes hidden targets", () => {
@@ -658,6 +659,11 @@ describe("HtmlLocator", () => {
         ).toEqual([box])
         expect(root.all(HtmlLocator.role("listitem"))).toHaveLength(1)
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+    it("names include text inside a structural wrapper, such as a scene slot", () => {
+      const button = el("button", {}, { children: [text("Save")] })
+      expect(HtmlLocator.nameOf(button, button)).toBe("Save")
+    })
 
     it("roots that aren't elements: a document, a fragment, a structural wrapper", () => {
       const doc = document.implementation.createHTMLDocument("")
