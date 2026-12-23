@@ -378,9 +378,14 @@ describe("NativeApp", { concurrent: false }, () => {
     const gate = Effect.callback<void>((resume) => {
       release = () => resume(Effect.void)
     })
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
     global.ErrorUtils = {
       reportFatalError: (error: unknown) => fatal.push(error),
-      reportError: (error: unknown) => soft.push(error)
+      // React Native's default handler rethrows.
+      reportError(error: unknown) {
+        soft.push(error)
+        throw error
+      }
     }
     try {
       NativeApp.register(
@@ -421,12 +426,15 @@ describe("NativeApp", { concurrent: false }, () => {
       await settle()
       assert.deepStrictEqual(soft, [failure])
       assert.deepStrictEqual(fatal, [])
+      assert.strictEqual(logged.mock.calls.length, 1)
+      assert.include(String(logged.mock.calls[0]![0]), "props failure")
 
       global.RN$stopSurface(64)
       await settle()
       assert.deepStrictEqual(soft, [failure])
       assert.deepStrictEqual(fatal, [])
     } finally {
+      logged.mockRestore()
       release()
       global.RN$stopSurface(64)
       delete global.ErrorUtils
