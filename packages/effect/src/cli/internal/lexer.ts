@@ -14,6 +14,9 @@
  * defined, and therefore whether `-abc` is a cluster or a mistyped option.
  */
 /**
+ * A lexed argument. For options, `raw` is the option as typed, without any
+ * inline value.
+ *
  * @internal
  */
 export type Token =
@@ -64,9 +67,10 @@ export function lex(argv: ReadonlyArray<string>): LexResult {
  */
 export const formatToken = (token: Token): string => {
   if (token._tag === "Value") return token.value
-  if (token._tag === "LongOption") return token.raw
   // Numeric aliases need long-option syntax to avoid becoming negative numbers.
-  const flag = negativeNumberRegex.test(token.raw) ? `--${token.flag}` : token.raw
+  const flag = token._tag === "ShortOption" && negativeNumberRegex.test(token.raw)
+    ? `--${token.flag}`
+    : token.raw
   return token.value === undefined ? flag : `${flag}=${token.value}`
 }
 
@@ -87,7 +91,7 @@ const lexToken = (arg: string): Token => {
 
   const inline = equalIndex === -1 ? undefined : { value: arg.slice(equalIndex + 1) }
   return isLong
-    ? { _tag: "LongOption", name, raw: arg, ...inline }
+    ? { _tag: "LongOption", name, raw, ...inline }
     : { _tag: "ShortOption", flag: name, raw, ...inline }
 }
 
