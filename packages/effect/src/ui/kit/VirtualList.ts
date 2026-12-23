@@ -221,6 +221,7 @@ import * as View from "../View.ts"
 import * as Virtualizer from "../Virtualizer.ts"
 import { attrSelector, defaults, ownStyle } from "./internal/attributes.ts"
 import { activeOf, focusableSelector } from "./internal/dom.ts"
+import { scrollInputEvent } from "./internal/scrollInput.ts"
 
 const viewportAttr = "data-virtual-list-viewport"
 const itemAttr = "data-virtual-list-item"
@@ -583,13 +584,17 @@ const TrackVirtualList = Mount.makeStream(
           seen = scrollTop()
           range = extent()
         }
+        const following = () => glide !== 0 || (args.threshold !== null && gap <= args.threshold)
         // Shrinking content can clamp scrollTop near the rounded scroll range.
-        // Record the clamp so subsequent scrolls count as movement.
+        // Record the clamp so subsequent scrolls count as movement. Content that
+        // partly regrew leaves the clamp above the end, where it reads the same as
+        // a script's scroll, so while following the end it counts as a clamp.
         const moved = () => {
           const top = scrollTop()
           const max = extent()
           const user = !Virtualizer.same(top, seen) &&
-            (max >= range || top > seen || top < max - 1.5)
+            (max >= range || top > seen ||
+              (top < max - 1.5 && (input || !following())))
           if (!user) look()
           return user
         }
@@ -952,8 +957,9 @@ const TrackVirtualList = Mount.makeStream(
         // moving end. A scroll it didn't make ends it, even one whose scroll
         // event hasn't fired yet, such as from an earlier frame callback.
         const step = (now: number) => {
+          const user = moved()
           glide = 0
-          if (moved()) return onScroll()
+          if (user) return onScroll()
           const delta = toEnd()
           const by = Math.max(
             1,
@@ -1028,6 +1034,7 @@ const TrackVirtualList = Mount.makeStream(
             ) {
               target.addEventListener(type, unpin, options)
             }
+            target.addEventListener(scrollInputEvent, markInput, options)
             ;(viewport ?? document).addEventListener(
               "scrollend",
               () => {
@@ -1100,7 +1107,7 @@ const TrackVirtualList = Mount.makeStream(
             else if (
               !(input && gap >= 0.5) &&
               args.threshold !== null &&
-              (glide !== 0 || gap <= args.threshold) &&
+              following() &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
               follow()

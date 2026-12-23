@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import {
+  ScrollArea,
   VirtualList,
   type VirtualListEvents,
   type VirtualListProps,
@@ -224,7 +225,18 @@ const sideways = (rtl: boolean) =>
 
 const Steps = Effect.fnUntraced(function*(
   steps: ReadonlyArray<Partial<VirtualListProps>>,
-  { footer = false, gap, inline, listTop = 0, ownViewport = false, page = false, roundScroll, tall, trailing }: {
+  {
+    footer = false,
+    gap,
+    inline,
+    listTop = 0,
+    ownViewport = false,
+    page = false,
+    roundScroll,
+    scrollArea = false,
+    tall,
+    trailing
+  }: {
     readonly gap?: number
     readonly footer?: boolean
     readonly listTop?: number
@@ -234,6 +246,8 @@ const Steps = Effect.fnUntraced(function*(
     readonly ownViewport?: boolean
     readonly page?: boolean
     readonly roundScroll?: boolean
+    /** Scrolls the list in a ScrollArea with a vertical `.bar`. */
+    readonly scrollArea?: boolean
     /** Lays the list out sideways, in this direction. */
     readonly inline?: "ltr" | "rtl"
   } = {}
@@ -259,24 +273,35 @@ const Steps = Effect.fnUntraced(function*(
             events.push(event)
             return undefined
           },
-          view: (virtualList) =>
-            (ownViewport || page
+          view: (virtualList) => {
+            const viewport = ownViewport || page
               ? h.div.class("viewport").attr("style", "overflow-y:visible")
-              : virtualList.viewport(h.div.class("viewport"))).children(
-                virtualList.list(h.ul.class("list")).children(
-                  virtualList.items.map((index) =>
-                    virtualList.item({
-                      element: h.li.class("item").key(
-                        steps[model.step]?.keys?.[index] ?? String(index)
-                      ),
-                      index
-                    }).children(
-                      h.button.children("Item " + index)
-                    )
+              : virtualList.viewport(h.div.class("viewport"))
+            const content = [
+              virtualList.list(h.ul.class("list")).children(
+                virtualList.items.map((index) =>
+                  virtualList.item({
+                    element: h.li.class("item").key(
+                      steps[model.step]?.keys?.[index] ?? String(index)
+                    ),
+                    index
+                  }).children(
+                    h.button.children("Item " + index)
                   )
-                ),
-                ...(footer ? [h.div.class("footer").children("Footer")] : [])
-              )
+                )
+              ),
+              ...(footer ? [h.div.class("footer").children("Footer")] : [])
+            ]
+            return scrollArea
+              ? ScrollArea(h, {
+                view: (area) =>
+                  area.root(h.div).children(
+                    area.viewport(viewport).children(...content),
+                    area.scrollbar({ element: h.div.class("bar"), thumb: h.div, keepMounted: true })
+                  )
+              })
+              : viewport.children(...content)
+          }
         })
       )
   })
@@ -1348,6 +1373,26 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           }))
         }
       }
+    }))
+
+  it.effect("keeps a ScrollArea scrollbar scroll made as content shrinks", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const tall = { index: 5, size: 273 }
+      const { events, item, scrollTo, scrollTop } = yield* Steps(
+        [{ count: 6, followEnd: true }],
+        { scrollArea: true, tall }
+      )
+      scrollTo(tall.size)
+      yield* tick
+      assert.strictEqual(events.at(-1)?.atEnd, true)
+
+      document.querySelector(".bar")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -93, cancelable: true }))
+      tall.size = 261
+      notify(item(tall.index))
+      yield* tick
+      assert.strictEqual(scrollTop(), 180)
+      assert.strictEqual(events.at(-1)?.atEnd, false)
     }))
 
   it.effect("disengages on user scroll during growth and rechecks deferred growth when a gesture ends", () =>
