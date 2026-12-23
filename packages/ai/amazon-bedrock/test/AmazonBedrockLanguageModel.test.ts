@@ -512,6 +512,7 @@ describe("AmazonBedrockLanguageModel", () => {
 
         const firstTurn = Prompt.userMessage({
           content: [
+            Prompt.textPart({ text: "Compare these" }),
             document("report.pdf"),
             document("report.csv", "text/csv"),
             document("report (2).pdf"),
@@ -526,6 +527,7 @@ describe("AmazonBedrockLanguageModel", () => {
           Prompt.assistantMessage({ content: [Prompt.textPart({ text: "Hi" })] }),
           Prompt.userMessage({
             content: [
+              Prompt.textPart({ text: "And these" }),
               document("report.pdf"),
               document("document 8.pdf"),
               document(),
