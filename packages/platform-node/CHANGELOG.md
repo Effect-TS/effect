@@ -1,5 +1,18 @@
 # @effect/platform-node
 
+## 0.108.5
+
+### Patch Changes
+
+- [#11777](https://github.com/Effect-TS/effect/pull/11777) [`c889c50`](https://github.com/Effect-TS/effect/commit/c889c5049c5430fcf40e7de847151ae472c83561) Thanks @Magminder! - Fix `NodeHttpServer` requests hanging when `ws` refuses a WebSocket upgrade or the client disconnects before a `HEAD`, `Uint8Array` or `Raw` response finishes; refused upgrades now fail with a `SocketError` with reason `Open`.
+
+- [#12018](https://github.com/Effect-TS/effect/pull/12018) [`e8817e8`](https://github.com/Effect-TS/effect/commit/e8817e81d3c644b82aa1ed4dc7f682690fa27159) Thanks @Magminder! - Abort the connection when a streamed response body fails after its headers are sent, instead of ending it as if the truncated body were complete.
+
+- [#11837](https://github.com/Effect-TS/effect/pull/11837) [`b210ecd`](https://github.com/Effect-TS/effect/commit/b210ecdccb4b9f962d955e5a7b83f027b99ef5df) Thanks @Magminder! - Stop a reset upgrade connection from crashing the process in `NodeHttpServer`.
+
+- Updated dependencies [[`46d885b`](https://github.com/Effect-TS/effect/commit/46d885bbd45a1b2679fe08e3fb54e39ca2853ac5)]:
+  - @effect/platform-node-shared@0.61.3
+
 ## 0.108.4
 
 ### Patch Changes
