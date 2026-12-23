@@ -13,9 +13,11 @@ type Row = HtmlKeyboard.Shortcut<unknown> | HtmlKeyboard.Sequence<unknown>
 type Press =
   & Pick<
     Html.KeyPayload,
-    "key" | "shift" | "ctrl" | "alt" | "meta" | "repeat" | "editable"
+    "key" | "code" | "shift" | "ctrl" | "alt" | "meta" | "repeat" | "editable"
   >
   & { readonly modal?: boolean | undefined }
+
+const asciiLetter = /^[a-zA-Z]$/
 
 /**
  * Whether `payload` presses `key` with `row`'s modifiers and guards.
@@ -27,12 +29,14 @@ export const matches = (
   key: string,
   payload: Press
 ): boolean =>
-  key === payload.key &&
+  payload.alt === (row.alt ?? false) &&
+  (key === payload.key ||
+    (payload.alt && asciiLetter.test(key) && !asciiLetter.test(payload.key) &&
+      payload.code === "Key" + key.toUpperCase())) &&
   (row.mod === true
     ? payload.ctrl !== payload.meta
     : payload.ctrl === (row.ctrl ?? false) &&
       payload.meta === (row.meta ?? false)) &&
-  payload.alt === (row.alt ?? false) &&
   (row.shift === undefined || payload.shift === row.shift) &&
   (!payload.editable || row.whileTyping === true) &&
   (!payload.modal || row.whileModal === true) &&
@@ -82,6 +86,7 @@ export const checkSequences = (table: ReadonlyArray<Row>): void =>
       for (let i = 0; i < 128; i++) {
         const presses = [...run, {
           key: keys[run.length]!,
+          code: "",
           ctrl: (i & 1) > 0,
           meta: (i & 2) > 0,
           alt: (i & 4) > 0,

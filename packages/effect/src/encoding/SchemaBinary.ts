@@ -39,6 +39,7 @@ import * as SchemaAST from "../SchemaAST.ts"
 import * as SchemaIssue from "../SchemaIssue.ts"
 import * as SchemaParser from "../SchemaParser.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
+import * as Fnv1a from "./Fnv1a.ts"
 
 /**
  * Selects the wire mode.
@@ -1227,26 +1228,6 @@ const K = {
   causeReason: 20
 } as const
 
-function fnv32(bytes: ArrayLike<number>): number {
-  let hash = 0x811C9DC5
-  for (let i = 0; i < bytes.length; i++) {
-    hash = Math.imul(hash ^ bytes[i], 0x01000193)
-  }
-  return hash >>> 0
-}
-
-const FNV64_OFFSET_BASIS = BigInt("14695981039346656037")
-const FNV64_PRIME = BigInt("1099511628211")
-const FNV64_MASK = BigInt("18446744073709551615")
-
-function fnv64(bytes: ArrayLike<number>): bigint {
-  let hash = FNV64_OFFSET_BASIS
-  for (let i = 0; i < bytes.length; i++) {
-    hash = ((hash ^ BigInt(bytes[i])) * FNV64_PRIME) & FNV64_MASK
-  }
-  return hash
-}
-
 function pushBytes(out: Array<number>, bytes: ArrayLike<number>) {
   for (let i = 0; i < bytes.length; i++) out.push(bytes[i])
 }
@@ -2267,7 +2248,7 @@ function sentinelSetHash(sentinels: ReadonlyArray<SchemaAST.Sentinel>): number {
     pushU32(out, valueBytes.length)
     pushBytes(out, valueBytes)
   }
-  return fnv32(out)
+  return Fnv1a.hash32(new Uint8Array(out))
 }
 
 function sentinelLiteralKind(literal: SchemaAST.LiteralValue | symbol): number {
@@ -2525,7 +2506,7 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
       const name = String(ps.name)
       const annotations = ps.type.context?.annotations
       const explicit = annotations?.[FIELD_ID_ANNOTATION_KEY]
-      const id = typeof explicit === "number" ? explicit : fnv32(utf8Encode.encode(name))
+      const id = typeof explicit === "number" ? explicit : Fnv1a.hash32(name)
       if (!Number.isInteger(id) || id < 0 || id > 0xFFFFFFFF) {
         throw new Error(`Binary layout: illegal field id for ${name}`)
       }
@@ -2976,7 +2957,7 @@ function layoutFingerprint(root: Layout): bigint {
       if (at < escape) escape = at
       const out: Array<number> = [F.backEdge]
       pushUvarint(out, stack.length - at)
-      return fnv64(out)
+      return Fnv1a.hash64(new Uint8Array(out))
     }
     const cached = cache.get(layout)
     if (cached !== undefined) return cached
@@ -2984,7 +2965,7 @@ function layoutFingerprint(root: Layout): bigint {
     const outerEscape = escape
     escape = Number.MAX_SAFE_INTEGER
     stack.push(layout)
-    const hash = fnv64(structure(layout))
+    const hash = Fnv1a.hash64(new Uint8Array(structure(layout)))
     stack.pop()
     const closed = escape >= self
     if (closed) cache.set(layout, hash)

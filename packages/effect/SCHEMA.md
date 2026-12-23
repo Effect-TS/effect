@@ -173,19 +173,26 @@ live in the same `WeakMap`: there is no separate AOT cache, and a later
 ### What is specialized
 
 Encoding-free graphs of supported primitives, Objects, Arrays, tuples, Unions
-and template literals can use generated validators. Struct and homogeneous Array
-decoding and construction also have generated loops. Pure fixed Struct and
-homogeneous Array constructors can additionally use the synchronous `make` fast
-path; composite children are resolved through the same registry. These loops
-share the interpreter's diagnostic and asynchronous continuation helpers.
-Other detailed traversals and constructors use the existing interpreter with
-registry-resolved children; there is no separate diagnostic interpreter in the
-compiler.
+and template literals can use generated validators. Pure fixed Struct and
+homogeneous Array schemas can use generated synchronous decoding and `make`
+functions. For detailed decoding and construction, the compiler generates
+field handling for each Struct. Homogeneous Arrays share one runtime loop
+that calls the compiled element parser and retains the current item if parsing
+pauses. A Struct that finishes immediately can write its result directly into
+the array. Checks and transformations still receive the complete value.
+Both use the interpreter's helpers for reporting issues and resolve
+child parsers through the same registry.
 
-Transformations and middleware never participate in validation replay. A single
-synchronous transformation between supported leaf types can use generated
-orchestration directly. Other transformations and middleware use the interpreted
-orchestration, while pure child checkpoints can still use generated validators.
+With the default parse options, synchronous decoding and encoding can check
+and transform supported nested objects, records, arrays and unions in one
+pass. If a union fails, the compiler uses the values it already read to report
+the errors without repeating transformations. Other parse options use the
+regular parser, which is initialized on demand.
+
+Transformations and middleware never participate in validation replay. The
+compiler can also generate code for synchronous transformations between
+supported leaf types. Other detailed traversals, constructors and middleware
+use the interpreter with registry-resolved children.
 Suspend is resolved lazily by JIT. AOT does not evaluate Suspend thunks at build
 time, so dynamically reached schemas fall back to the interpreter unless installed
 separately. Declaration callbacks remain runtime code; their type parameters can

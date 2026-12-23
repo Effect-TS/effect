@@ -4,6 +4,7 @@ import * as Hash from "effect/Hash"
 import * as HashMap from "effect/HashMap"
 import * as Option from "effect/Option"
 import { Window } from "happy-dom"
+import { runInNewContext } from "node:vm"
 import { describe, expect, it, vi } from "vitest"
 
 class Key implements Equal.Equal, Hash.Hash {
@@ -1819,6 +1820,71 @@ describe("Equal.equals", () => {
     const custom = (query: string) =>
       Object.assign(new URLSearchParams(query), { [Equal.symbol]: () => true, [Hash.symbol]: () => 0 })
     assert.isTrue(Equal.equals(custom("a=1"), custom("b=2")))
+  })
+
+  it("compares iterators by reference", () => {
+    function* generate() {
+      yield 1
+    }
+    async function* generateAsync() {
+      yield 1
+    }
+    const IteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([].values()))
+    const makes: ReadonlyArray<() => object> = [
+      generate,
+      generateAsync,
+      () => [1].values(),
+      () => new Map([[1, 1]]).entries(),
+      () => new Set([1]).values(),
+      () => "a"[Symbol.iterator](),
+      () => "a".matchAll(/a/g),
+      () => new Intl.Segmenter().segment("a")[Symbol.iterator](),
+      () => ([1].values() as any).map((n: number) => n),
+      () => (globalThis as any).Iterator.from({ next: () => ({ done: true, value: undefined }) }),
+      () => (new ReadableStream() as any).values(),
+      // Iterators that keep their state in own properties are cursors too.
+      () => Object.assign(Object.create(IteratorPrototype), { n: 1 })
+    ]
+    for (const make of makes) {
+      const a = make()
+      assert.isTrue(Equal.equals(a, a))
+      assert.isTrue(Equal.equals({ value: a }, { value: a }))
+      assert.isFalse(Equal.equals(a, make()))
+      assert.isFalse(Equal.equals({ value: a }, { value: make() }))
+    }
+  })
+
+  it("does not walk into Function.prototype", () => {
+    const local = Object.create(Function.prototype)
+    const foreign = runInNewContext("Object.create(Function.prototype)")
+    assert.isTrue(Equal.equals(local, Object.create(Function.prototype)))
+    assert.isTrue(Equal.equals(foreign, runInNewContext("Object.create(Function.prototype)")))
+    assert.isFalse(Equal.equals(Object.assign(local, { a: 1 }), Object.create(Function.prototype)))
+    // Another realm's generators aren't recognised as iterators, but still don't throw.
+    assert.doesNotThrow(() =>
+      Equal.equals(runInNewContext("(function*() {})()"), runInNewContext("(function*() {})()"))
+    )
+  })
+
+  it("walks properties of callable prototypes", () => {
+    const callables: ReadonlyArray<() => object> = [
+      () => () => {},
+      () => async () => {},
+      () => function() {},
+      () => function*() {},
+      () => async function*() {},
+      () =>
+        class {
+          m() {}
+        }
+    ]
+    for (const callable of callables) {
+      const make = (x: number) => Object.create(Object.assign(callable(), { x }))
+      assert.isFalse(Equal.equals(make(1), make(2)))
+    }
+    // Functions with an own `prototype` differ on every copy, so check equality without one.
+    const make = (x: number) => Object.create(Object.assign(async () => {}, { x }))
+    assert.isTrue(Equal.equals(make(1), make(1)))
   })
 
   it("compares Maps without a global URLSearchParams", () => {

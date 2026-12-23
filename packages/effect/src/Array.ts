@@ -642,7 +642,8 @@ export const prepend: {
  * @since 2.0.0
  */
 export const prependAll: {
-  <S extends Iterable<any>, T extends Iterable<any>>(
+  // The `NonEmptyReadonlyArray` member makes array literals infer as tuples, here and in the similar signatures below.
+  <S extends Iterable<any>, T extends Iterable<any> | NonEmptyReadonlyArray<any>>(
     that: T
   ): (self: S) => ReadonlyArray.OrNonEmpty<S, T, ReadonlyArray.Infer<S> | ReadonlyArray.Infer<T>>
   <A, B>(self: Iterable<A>, that: NonEmptyReadonlyArray<B>): NonEmptyArray<A | B>
@@ -709,7 +710,7 @@ export const append: {
  * @since 2.0.0
  */
 export const appendAll: {
-  <S extends Iterable<any>, T extends Iterable<any>>(
+  <S extends Iterable<any>, T extends Iterable<any> | NonEmptyReadonlyArray<any>>(
     that: T
   ): (self: S) => ReadonlyArray.OrNonEmpty<S, T, ReadonlyArray.Infer<S> | ReadonlyArray.Infer<T>>
   <A, B>(self: Iterable<A>, that: NonEmptyReadonlyArray<B>): NonEmptyArray<A | B>
@@ -2711,7 +2712,7 @@ export const contains: {
 export const chop: {
   <S extends Iterable<any>, B>(
     f: (as: NonEmptyReadonlyArray<ReadonlyArray.Infer<S>>) => readonly [B, ReadonlyArray<ReadonlyArray.Infer<S>>]
-  ): (self: S) => ReadonlyArray.With<S, ReadonlyArray.Infer<S>>
+  ): (self: S) => ReadonlyArray.With<S, B>
   <A, B>(
     self: NonEmptyReadonlyArray<A>,
     f: (as: NonEmptyReadonlyArray<A>) => readonly [B, ReadonlyArray<A>]
@@ -3286,7 +3287,7 @@ const hashBucketsHas = (buckets: HashBuckets, value: unknown): boolean => {
  * @since 2.0.0
  */
 export const unionWith: {
-  <S extends Iterable<any>, T extends Iterable<any>>(
+  <S extends Iterable<any>, T extends Iterable<any> | NonEmptyReadonlyArray<any>>(
     that: T,
     isEquivalent: (self: ReadonlyArray.Infer<S>, that: ReadonlyArray.Infer<T>) => boolean
   ): (self: S) => ReadonlyArray.OrNonEmpty<S, T, ReadonlyArray.Infer<S> | ReadonlyArray.Infer<T>>
@@ -3347,7 +3348,7 @@ export const unionWith: {
  * @since 2.0.0
  */
 export const union: {
-  <T extends Iterable<any>>(
+  <T extends Iterable<any> | NonEmptyReadonlyArray<any>>(
     that: T
   ): <S extends Iterable<any>>(
     self: S
@@ -3641,7 +3642,8 @@ export declare namespace ReadonlyArray {
     T extends Iterable<any>,
     A
   > = S extends NonEmptyReadonlyArray<any> ? NonEmptyArray<A>
-    : T extends NonEmptyReadonlyArray<any> ? NonEmptyArray<A>
+    // `Exclude` avoids distributing over `T`, and keeps `any` possibly empty.
+    : [Exclude<T, NonEmptyReadonlyArray<any>>] extends [never] ? NonEmptyArray<A>
     : Array<A>
 
   /**
@@ -3667,7 +3669,7 @@ export declare namespace ReadonlyArray {
     S extends Iterable<any>,
     T extends Iterable<any>,
     A
-  > = S extends NonEmptyReadonlyArray<any> ? T extends NonEmptyReadonlyArray<any> ? NonEmptyArray<A>
+  > = S extends NonEmptyReadonlyArray<any> ? [Exclude<T, NonEmptyReadonlyArray<any>>] extends [never] ? NonEmptyArray<A>
     : Array<A>
     : Array<A>
 
@@ -3754,7 +3756,7 @@ export const map: {
  * @since 2.0.0
  */
 export const flatMap: {
-  <S extends ReadonlyArray<any>, T extends ReadonlyArray<any>>(
+  <S extends ReadonlyArray<any>, T extends ReadonlyArray<any> | NonEmptyReadonlyArray<any>>(
     f: (a: ReadonlyArray.Infer<S>, i: number) => T
   ): (self: S) => ReadonlyArray.AndNonEmpty<S, T, ReadonlyArray.Infer<T>>
   <A, B>(self: NonEmptyReadonlyArray<A>, f: (a: A, i: number) => NonEmptyReadonlyArray<B>): NonEmptyArray<B>

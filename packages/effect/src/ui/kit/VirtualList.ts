@@ -387,7 +387,8 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * height, and `length` is the list's height from its first item's top.
  *
  * `firstOffset` is how far the viewport's top is into `first`, the
- * `offset` of an `Index` or `Key` target that comes back to it.
+ * `offset` of an `Index` or `Key` target that comes back to it. It's
+ * negative when the viewport starts in the gap before `first`.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -422,6 +423,7 @@ const TrackVirtualListArgs = {
   epoch: Schema.Number,
   measure: Schema.Boolean,
   inset: Schema.Number,
+  gap: Schema.Number,
   first: Virtualizer.Bounds,
   last: Virtualizer.Bounds,
   threshold: Schema.NullOr(Schema.Number),
@@ -651,7 +653,9 @@ const TrackVirtualList = Mount.makeStream(
           for (const item of itemsOf()) {
             const rect = placedAt(item)
             const top = rect.top - zero
-            if (top > start + 0.5) return null
+            // In a row gap, keep the next item with a negative offset. Farther away
+            // the viewport may be over items that aren't rendered.
+            if (top > start + args.gap + 0.5) return null
             if (rect.bottom - zero > start) {
               return { ...refOf(item), offset: start - top }
             }
@@ -1421,6 +1425,7 @@ export const VirtualList = Html.component({
             epoch: plan.epoch,
             measure: props.measure !== false,
             inset,
+            gap: plan.gap,
             first: plan.first,
             last: plan.last,
             threshold: Virtualizer.endThreshold(props),

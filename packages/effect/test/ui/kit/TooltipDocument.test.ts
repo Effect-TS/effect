@@ -247,6 +247,40 @@ const mountPage = Effect.fnUntraced(
   }
 )
 
+const SharedMessage = UiSchema.TaggedEnum({
+  RequestedOpenFor: { id: Schema.NullOr(Schema.String) },
+  RequestedClose: {}
+})
+
+// One tooltip for two triggers, open for the first.
+const Shared = Html.component({
+  name: "Shared",
+  model: Schema.Struct({ open: Schema.Boolean, trigger: Schema.NullOr(Schema.String) }),
+  message: SharedMessage
+}).make({
+  init: () => ({ open: true, trigger: "s1" }),
+  update: {
+    RequestedOpenFor: (_, { id }) => ({ open: true, trigger: id }),
+    RequestedClose: ($) => ({ ...$.model, open: false })
+  },
+  view: (h, model) =>
+    Tooltip(h, {
+      // The delay is a minute, so a move can't be the hover waiting.
+      props: { open: model.open, triggerId: model.trigger, side: "top", sideOffset: 8, delay: 60000 },
+      onEmit: (event) =>
+        event._tag === "RequestedOpen"
+          ? SharedMessage.RequestedOpenFor({ id: event.triggerId })
+          : SharedMessage.RequestedClose(),
+      view: (tooltip) =>
+        h.div(
+          ...["s1", "s2"].map((id) => tooltip.trigger(h.button.attr("id", id)).children(id)),
+          tooltip.positioner(h.div.attr("id", "positioner")).children(
+            tooltip.popup(h.div.attr("id", "popup")).children(model.trigger ?? "")
+          )
+        )
+    })
+})
+
 const style = (name: string) => byId("positioner").style.getPropertyValue(name)
 
 describe("Tooltip in a document", { concurrent: false }, () => {
@@ -665,5 +699,24 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(root.model()!.open)
       assert.strictEqual(root.model()!.rowClicks, 1)
+    }).pipe(Effect.scoped))
+
+  it.effect("re-anchors the same popup to another trigger as soon as the pointer moves to it", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      yield* geometry
+      rects.set("s1", { x: 100, y: 400, width: 40, height: 20 })
+      rects.set("s2", { x: 300, y: 400, width: 40, height: 20 })
+      yield* BrowserHost.mountEffect(Shared, {}, yield* container)
+      yield* tick
+      const popup = byId("popup")
+      assert.strictEqual(style("left"), "20px")
+
+      mouse(byId("s1"), "mouseenter", 120, 410)
+      mouse(byId("s1"), "mouseleave", 140, 410)
+      mouse(byId("s2"), "mouseenter", 320, 410)
+      yield* tick
+      assert.strictEqual(byId("popup"), popup)
+      assert.strictEqual(style("left"), "220px")
     }).pipe(Effect.scoped))
 })

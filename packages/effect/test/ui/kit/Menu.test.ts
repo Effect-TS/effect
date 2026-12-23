@@ -155,6 +155,7 @@ const partsOf = (
 
 const opened = (reason: string) => ({ _tag: "RequestedOpen", reason, triggerId: "edit" }) as MenuEvents
 const dismissed = (reason: string) => ({ _tag: "RequestedClose", reason }) as MenuEvents
+const queried = (query: string, reason: string) => ({ _tag: "RequestedQuery", query, reason }) as MenuEvents
 const picked = (value: string, checked?: boolean) =>
   (checked === undefined
     ? { _tag: "Picked", value }
@@ -501,17 +502,19 @@ describe("Menu", () => {
           { _tag: "Settled", open: false },
           highlighted(null, "none")
         )
+      const filtering = { items, query: "", autoHighlight: "always" } as const
+      scene.props({ ...filtering, open: false })
       scene.fire(trigger, "keydown", key("ArrowDown"))
         .expectDefaultPrevented()
         .emitted(highlighted("copy", "none"), opened("list-navigation"))
-      scene.props({ open: true, items }).mounted(
+      scene.props({ ...filtering, open: true }).mounted(
         tracked(scene),
         sent("ShowedPopup")
       )
       scene.fire(popup, "keydown", key("Escape")).emitted(
         dismissed("escape-key")
       )
-      scene.props({ open: false, items })
+      scene.props({ ...filtering, open: false })
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
         .emitted(
           { _tag: "Settled", open: false },
@@ -521,7 +524,7 @@ describe("Menu", () => {
         highlighted("docs", "none"),
         opened("list-navigation")
       )
-      scene.props({ open: true, items }).mounted(
+      scene.props({ ...filtering, open: true }).mounted(
         tracked(scene),
         sent("ShowedPopup")
       )
@@ -570,7 +573,8 @@ describe("Menu", () => {
   it.effect("the pointer highlights the item it's over, unless highlightItemOnHover is false", () =>
     Effect.gen(function*() {
       const scene = yield* open()
-      scene.fire(item("paste"), "pointerenter").emitted(
+      scene.fire(item("paste"), "pointerenter").expectNone()
+      scene.mounted(tracked(scene), sent("MovedPointer", { value: "paste" })).emitted(
         highlighted("paste", "pointer")
       )
       assert.deepInclude(scene.get(item("paste")).attrs, {
@@ -591,7 +595,7 @@ describe("Menu", () => {
   it.effect("picking an item reports it, a checkbox's new state and a radio's, and closes unless told not to", () =>
     Effect.gen(function*() {
       const scene = yield* open()
-      scene.fire(item("cut"), "pointerenter").emitted(
+      scene.mounted(tracked(scene), sent("MovedPointer", { value: "cut" })).emitted(
         highlighted("cut", "pointer")
       )
       scene.fire(item("cut"), "click", pointer("mouse")).emitted(picked("cut"))
@@ -719,6 +723,63 @@ describe("Menu", () => {
       )
     }))
 
+  it.effect("autoHighlight always highlights the first item on open, reconciles after parent filtering, and keeps only visible user choices", () =>
+    Effect.gen(function*() {
+      const api = { value: "api", label: "API" }
+      const docs = { value: "docs", label: "Docs" }
+      const web = { value: "web", label: "Web" }
+      const props: MenuProps = {
+        open: true,
+        query: "",
+        filter: null,
+        autoHighlight: "always",
+        items: [api, web]
+      }
+      const scene = yield* HtmlScene.make(Menu, props, {
+        elements: Html,
+        view: (menu: Parts, h: H) =>
+          menu.positioner(h.div.class("positioner")).children(
+            menu.popup(h.div.class("popup")).children(
+              menu.input(h.input.class("input")),
+              menu.list(h.div).children(
+                ...h.props.items.map(({ label, value }) =>
+                  menu.item({ element: entry(h, value), value }).children(label)
+                )
+              )
+            )
+          )
+      })
+      scene.expectMount(tracked(scene))
+      assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("api")).attrs?.id)
+      assert.deepInclude(scene.get(item("api")).attrs, { "data-highlighted": "" })
+
+      scene.fire(input, "input", { value: "w", checked: false }).emitted(queried("w", "input-change"))
+      scene.props({ ...props, query: "w", items: [web] }).emitted(highlighted("web", "none"))
+      assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("web")).attrs?.id)
+
+      scene.fire(input, "input", { value: "", checked: false }).emitted(queried("", "input-clear"))
+      scene.props({ ...props, items: [web] })
+      assert.strictEqual(partsOf(scene).highlighted, "web")
+      scene.props(props).emitted(highlighted("api", "none"))
+      assert.strictEqual(partsOf(scene).highlighted, "api")
+
+      scene.mounted(tracked(scene), sent("MovedPointer", { value: "api" }))
+      scene.props({ ...props, items: [docs, api, web] })
+      assert.strictEqual(partsOf(scene).highlighted, "api")
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("web", "keyboard"))
+      scene.props({ ...props, items: [docs, web] })
+      assert.strictEqual(partsOf(scene).highlighted, "web")
+
+      scene.props({ ...props, items: [] }).emitted(highlighted(null, "none"))
+      assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
+
+      const { autoHighlight: _, ...manual } = props
+      scene.props({ ...manual, items: [api, docs, web] })
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("api", "keyboard"))
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("docs", "keyboard"))
+      scene.props({ ...manual, items: [api, web] }).emitted(highlighted(null, "none"))
+    }))
+
   it.effect("with a query, an input filters the items, empty and clear show only when they apply, and menuFilter respects options", () =>
     Effect.gen(function*() {
       const scene = yield* open({ query: "", autoHighlight: true })
@@ -753,11 +814,8 @@ describe("Menu", () => {
       assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
       assert.isUndefined(scene.query(clear))
       assert.isUndefined(scene.query(empty))
-      scene.fire(input, "input", { value: "co", checked: false }).emitted(
-        highlighted("copy", "none"),
-        { _tag: "RequestedQuery", query: "co", reason: "input-change" }
-      )
-      scene.props({ open: true, items, query: "co", autoHighlight: true })
+      scene.fire(input, "input", { value: "co", checked: false }).emitted(queried("co", "input-change"))
+      scene.props({ open: true, items, query: "co", autoHighlight: true }).emitted(highlighted("copy", "none"))
       assert.strictEqual(
         scene.get(input).attrs?.["aria-activedescendant"],
         scene.get(item("copy")).attrs?.id
@@ -766,11 +824,8 @@ describe("Menu", () => {
       assert.deepInclude(scene.get(item("cut")).attrs, { hidden: "" })
       assert.isUndefined(scene.query(empty))
       assert.isFalse(partsOf(scene).nothingMatches)
-      scene.click(clear).emitted(highlighted(null, "none"), {
-        _tag: "RequestedQuery",
-        query: "",
-        reason: "clear-press"
-      })
+      scene.click(clear).emitted(queried("", "clear-press"))
+      scene.props({ open: true, items, query: "", autoHighlight: true }).emitted(highlighted(null, "none"))
       scene.props({ open: true, items, query: "zzz", autoHighlight: true })
       assert.isTrue(partsOf(scene).nothingMatches)
       assert.deepInclude(scene.get(empty).attrs, { role: "status" })

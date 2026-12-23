@@ -25,6 +25,11 @@ import * as keys from "./internal/keys.ts"
  * defaults to `false` (ignored on a document listener while a modal is open),
  * and `repeat` defaults to `false` (ignored while the key auto-repeats).
  *
+ * When Alt or Option produces a key other than an ASCII letter, an
+ * `alt: true` row for an ASCII letter also matches its physical `code`.
+ * For example, `"j"` matches `"KeyJ"` when Option+J produces `"∆"`.
+ * If the layout produces an ASCII letter, that letter determines the match.
+ *
  * Set `whileModal: true` on document shortcut rows that should match inside
  * a modal, such as a dialog's own `mod+s` shortcut.
  *

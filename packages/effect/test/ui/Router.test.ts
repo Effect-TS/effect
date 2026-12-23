@@ -897,6 +897,68 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  describe("route masks", () => {
+    const home = AppRoute.Home()
+    const mask = AppRoute.Person({ params: { id: 1 } })
+
+    it.effect("adds an entry only when the displayed URL changes, and unmasks on a link to the mounted route", () => {
+      const { history, layer } = setup("/")
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* router.push(home, { mask: home })
+        assert.isUndefined(router.location().mask)
+        assert.deepStrictEqual(history.entries(), ["/"])
+        yield* router.push(home, { mask })
+        yield* router.push(home, { mask })
+        assert.deepStrictEqual(history.entries(), ["/", "/people/1"])
+        assert.strictEqual(router.location().url, "/")
+        assert.strictEqual(router.location().mask, AppRoute.Person.href({ params: { id: 1 } }))
+        yield* router.navigate("/")
+        assert.deepStrictEqual(history.entries(), ["/", "/people/1", "/"])
+        assert.isUndefined(router.location().mask)
+        yield* router.back
+        assert.strictEqual(router.location().mask, "/people/1")
+        yield* router.replace(home)
+        assert.isUndefined(router.location().mask)
+        assert.deepStrictEqual(history.entries(), ["/", "/", "/"])
+        assert.strictEqual(router.location().seq, 0)
+      }).pipe(Effect.provide(layer))
+    })
+
+    it.effect("keeps the mask when a blocked push is retried", () => {
+      const { history, layer } = setup("/")
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const attempts: Array<Router.Attempt> = []
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* router.block("draft", (attempt) => attempts.push(attempt))
+          assert.strictEqual(yield* router.push(home, { mask }), "blocked")
+        }))
+        yield* router.retry(attempts[0]!)
+        assert.deepStrictEqual(history.entries(), ["/", "/people/1"])
+        assert.strictEqual(router.location().url, "/")
+      }).pipe(Effect.provide(layer))
+    })
+
+    it.effect("opens the displayed routes of an earlier Router's entries, as after a reload", () => {
+      const { history, layer } = setup("/")
+      return Effect.gen(function*() {
+        yield* Effect.gen(function*() {
+          const router = yield* Router.Router
+          yield* router.push(home, { mask })
+          yield* router.push(home, { mask: AppRoute.Person({ params: { id: 2 } }) })
+        }).pipe(Effect.provide(layer))
+        yield* Effect.gen(function*() {
+          const router = yield* Router.Router
+          assert.strictEqual(router.location().url, "/people/2")
+          yield* router.back
+          assert.strictEqual(router.location().url, "/people/1")
+          assert.isUndefined(router.location().mask)
+        }).pipe(Effect.provide(Router.make({ routes: AppRoute, history })))
+      })
+    })
+  })
+
   describe("blocked navigation attempts", () => {
     const GuardRoute = Route.union({
       Home: Route.make("/"),
@@ -1751,6 +1813,87 @@ describe("Router.patchSearch", { concurrent: false }, () => {
     )
   })
 
+  it("keeps the explicit destination when navigation options also contain a route", () => {
+    const navigation = Router.navigable(Routes)
+    const options = { route: Routes.Home(), scroll: false }
+    const route = Routes.Search()
+    for (
+      const command of [
+        Router.push(Routes, route, options),
+        Router.replace(Routes, route, options),
+        navigation.Search.push(undefined, options),
+        navigation.Search.replace(undefined, options)
+      ]
+    ) {
+      assert.deepStrictEqual(command.args, { route, scroll: false })
+    }
+  })
+
+  it.effect("honors scroll options independently of whether a navigation is quiet", () => {
+    const { layer, settled } = searchSetup("/")
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const navigation = Router.navigable(Routes)
+        yield* TestHost.mount(App, Router.props(Routes))
+        yield* TestHost.settle
+        const attempts: Array<Router.Attempt> = []
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* router.block("editor", (attempt) => attempts.push(attempt))
+          assert.strictEqual(yield* Router.push(Routes, Routes.Search(), { scroll: false }).effect, "blocked")
+        }))
+        yield* Router.Retry.make({ attempt: attempts[0]! }).effect
+        yield* TestHost.settle
+        yield* navigation.Search.replace({ search: { page: 2 } }, { scroll: true }).effect
+        yield* TestHost.settle
+        yield* Router.replace(Routes, Routes.Search({ search: { page: 3 } }), { scroll: false }).effect
+        yield* TestHost.settle
+        // A quiet patch joins a pending push and requests a scroll for both.
+        yield* router.navigate("/search?page=2", { scroll: false })
+        yield* router.patchSearch(Routes.Search(), { page: 3 }, { scroll: true })
+        yield* TestHost.settle
+        // A patch that requests no scroll keeps the one a pending patch still owes.
+        yield* router.patchSearch(Routes.Search(), { page: 4 }, { scroll: true })
+        yield* router.patchSearch(Routes.Search(), { page: 5 })
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled.slice(1).map(({ quiet, scroll }) => [quiet, scroll]), [
+          [false, false],
+          [true, true],
+          [true, false],
+          [false, true],
+          [true, true]
+        ])
+      })
+    )
+  })
+
+  it.effect("keeps a pending page scroll across in-page updates but drops it on a new page", () => {
+    const { layer, settled } = searchSetup("/")
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* TestHost.mount(App, Router.props(Routes))
+        yield* TestHost.settle
+        yield* router.navigate("/search")
+        yield* router.navigate("/search?page=2", { scroll: false })
+        yield* TestHost.settle
+        yield* router.navigate("/search?page=3")
+        yield* router.navigate("/search?page=4", { replace: true, scroll: false })
+        yield* TestHost.settle
+        yield* router.navigate("/search?page=5")
+        yield* router.navigate("/", { scroll: false })
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled.slice(1).map(({ location, scroll }) => [location.url, scroll]), [
+          ["/search?page=2", true],
+          ["/search?page=4", true],
+          ["/", false]
+        ])
+      })
+    )
+  })
+
   it.effect("pushes with history push, quietly, and back and forward between search-only entries are quiet", () => {
     const { history, layer, settled } = searchSetup("/search")
     return run(
@@ -2084,6 +2227,22 @@ describe("Router.prefetch", { concurrent: false }, () => {
         )
         yield* TestHost.expectFailure("/App/Failing[/failing]")
         assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+      })
+    ))
+
+  it.effect("skips prefetch for a fragment link on the displayed URL, but not for other links to it", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* mountApp
+        yield* router.push(Routes.Home(), { mask: Routes.Person({ params: { id: 42 } }) })
+        yield* TestHost.settle
+        const before = root.fetches().length
+        yield* router.intent("/people/42#bio")
+        assert.strictEqual(root.fetches().length, before)
+        yield* router.intent("/people/42")
+        assert.deepStrictEqual(fetched(root).slice(before), [["GetPerson{\"id\":42}", "prefetch"]])
       })
     ))
 
@@ -2433,6 +2592,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
     type HeldRoutes = typeof HeldRoutes.Type
     const pending = new Map<number, Deferred.Deferred<string, string>>()
     let fetches = 0
+    let failedKeyFetches = 0
     class LoadPerson extends Query.Service<LoadPerson>()("test/AwaitPrefetchPerson", {
       args: { id: Schema.Number },
       success: Schema.String,
@@ -2442,6 +2602,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       static readonly layer = this.toLayer(({ id }) =>
         Effect.suspend(() => {
           fetches++
+          if (id === 2) failedKeyFetches++
           const gate = Deferred.makeUnsafe<string, string>()
           pending.set(id, gate)
           return Deferred.await(gate)
@@ -2472,11 +2633,15 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).make({
       init: () => ({}),
       update: ($) => $.model,
-      view: (h) =>
-        h.el(
-          "p",
-          AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading"
-        )
+      view: (h) => {
+        const text = AsyncResult.matchWithError(h.queries.person, {
+          onInitial: () => "loading",
+          onError: (error) => error,
+          onDefect: () => "defect",
+          onSuccess: ({ value }) => value
+        })
+        return h.el("p", text)
+      }
     })
     const Msg = UiSchema.TaggedEnum({
       Requested: { route: HeldRoutes },
@@ -2535,12 +2700,17 @@ describe("Router.prefetch", { concurrent: false }, () => {
       assert.strictEqual(root.text(), "Person 1")
       assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
 
-      // A failure settles the wait.
+      // The destination renders the prefetched error immediately without retrying.
+      const beforeFailure = root.frames().length
       yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
       yield* TestHost.settle
       yield* Deferred.fail(pending.get(2)!, "boom")
       yield* TestHost.settle
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
+      assert.deepStrictEqual(
+        { frames: root.frames().slice(beforeFailure), fetches: failedKeyFetches },
+        { frames: ["boom"], fetches: 1 }
+      )
 
       // Back to a stale route refetches and waits for it.
       yield* TestClock.adjust("5 seconds")

@@ -88,6 +88,7 @@ export type OpenApiGeneratorWarningCode =
   | "security-and-downgraded"
   | "no-body-method-request-body-skipped"
   | "streaming-request-body-skipped"
+  | "request-body-media-type-skipped"
   | "naming-collision"
 
 /**
@@ -549,6 +550,36 @@ const parseOpenApi = (
           }
         }
 
+        if (!isHttpApi) {
+          const binaryContentTypes: Array<string> = []
+          const skippedContentTypes: Array<string> = []
+          for (const [contentType, mediaType] of Object.entries(content)) {
+            if (requestSchemaNames.has(contentType)) {
+              continue
+            }
+            if (isBinaryContent(contentType, mediaType, resolveRef)) {
+              binaryContentTypes.push(contentType)
+            } else {
+              skippedContentTypes.push(contentType)
+            }
+          }
+          if (Predicate.isUndefined(op.payload)) {
+            op.payloadBinaryContentTypes = binaryContentTypes
+          } else {
+            skippedContentTypes.push(...binaryContentTypes)
+          }
+          if (skippedContentTypes.length > 0) {
+            warnForOperation(emitWarning, op, {
+              code: "request-body-media-type-skipped",
+              message: `Request body media types ${skippedContentTypes.join(", ")} were skipped because ${
+                Predicate.isUndefined(op.payload)
+                  ? "the generated client cannot encode them"
+                  : "the generated client sends a single structured payload"
+              }.`
+            })
+          }
+        }
+
         if (isHttpApi) {
           const representableRequestBody: Array<ParsedOperation.ParsedOperationMediaTypeSchema> = []
           for (const [contentType, mediaType] of Object.entries(content)) {
@@ -967,6 +998,9 @@ const buildParameterSchema = <
     additionalProperties: false
   }
 
+  // Optional object parameters whose fields are required only when the object is sent
+  const optionalObjects: Array<{ readonly properties: Array<string>; readonly required: Array<string> }> = []
+
   for (const parameter of parameters) {
     const paramSchema = parameter.schema as any
     const added: Array<string> = []
@@ -975,17 +1009,24 @@ const buildParameterSchema = <
       "properties" in paramSchema &&
       Predicate.isObject(paramSchema.properties)
     ) {
-      const required = "required" in paramSchema
+      const requiredNames = "required" in paramSchema
         ? paramSchema.required as Array<string>
         : []
+      const required: Array<string> = []
 
       for (const [name, propertySchema] of Object.entries(paramSchema.properties)) {
         const adjustedName = `${parameter.name}[${name}]`
         Rec.assignProperty(schema.properties, adjustedName, propertySchema as JsonSchema.JsonSchema)
-        if (required.includes(name)) {
-          schema.required.push(adjustedName)
+        if (requiredNames.includes(name)) {
+          required.push(adjustedName)
         }
         added.push(adjustedName)
+      }
+
+      if (parameter.required || required.length === 0) {
+        Utils.spreadElementsInto(required, schema.required)
+      } else {
+        optionalObjects.push({ properties: added, required })
       }
     } else {
       Rec.assignProperty(schema.properties, parameter.name, parameter.schema as JsonSchema.JsonSchema)
@@ -999,9 +1040,31 @@ const buildParameterSchema = <
   }
 
   return {
-    schema,
+    schema: optionalObjects.length === 0 ? schema : { anyOf: presenceVariants(schema, optionalObjects) },
     optional: schema.required.length === 0
   }
+}
+
+// One complete object per combination of omitted and sent objects: an omitted
+// object forbids all of its fields, a sent object requires its required fields.
+const presenceVariants = <
+  Schema extends {
+    readonly properties: Record<string, JsonSchema.JsonSchema>
+    readonly required: ReadonlyArray<string>
+  }
+>(
+  schema: Schema,
+  objects: ReadonlyArray<{ readonly properties: ReadonlyArray<string>; readonly required: ReadonlyArray<string> }>
+): Array<Schema> => {
+  let variants: Array<Schema> = [schema]
+  for (const object of objects) {
+    const omitted = Object.fromEntries(object.properties.map((name) => [name, { not: {} }]))
+    variants = variants.flatMap((variant) => [
+      { ...variant, properties: { ...variant.properties, ...omitted } },
+      { ...variant, required: [...variant.required, ...object.required] }
+    ])
+  }
+  return variants
 }
 
 const mediaTypeToSuffix = (contentType: string): string => {
@@ -1252,6 +1315,25 @@ const isBinarySchema = (schema: unknown): boolean =>
     (typeof schema.format === "string" && schema.format.toLowerCase() === "binary") ||
     (typeof schema.contentEncoding === "string" && schema.contentEncoding.toLowerCase() === "binary")
   )
+
+// A binary schema may sit behind local component references, possibly with
+// `format` or `contentEncoding` as a sibling of `$ref`.
+const isBinaryContent = (
+  contentType: string,
+  mediaType: unknown,
+  resolveRef: (ref: string) => unknown
+): boolean => {
+  if (!Predicate.isObject(mediaType)) return false
+  if (isBinaryMediaType(normalizeMediaType(contentType))) return true
+  const seen = new Set<string>()
+  let schema = mediaType.schema
+  while (!isBinarySchema(schema)) {
+    if (!Predicate.isObject(schema) || !isComponentRef(schema.$ref) || seen.has(schema.$ref)) return false
+    seen.add(schema.$ref)
+    schema = resolveRef(schema.$ref)
+  }
+  return true
+}
 
 const isSuccessStatus = (status: string): boolean => {
   const statusMajorNumber = Number(status[0])

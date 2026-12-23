@@ -113,6 +113,59 @@ describe("AmazonBedrockLanguageModel", () => {
         }))
     }
 
+    it.effect("sends a dynamic tool with its supplied JSON schema", () =>
+      Effect.gen(function*() {
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
+        )
+        const parameters = {
+          type: "object",
+          properties: { q: { type: "string" } },
+          required: ["q"]
+        }
+
+        yield* LanguageModel.generateText({
+          prompt: "Look up effect",
+          toolkit: Toolkit.make(Tool.dynamic("lookup", { parameters })),
+          disableToolCallResolution: true
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(http.layer)
+        )
+
+        const request = http.requests[0]
+        assertDefined(request)
+        const body = yield* getRequestBody(request)
+        const toolSpec = body.toolConfig.tools[0].toolSpec
+        assert.strictEqual(toolSpec.name, "lookup")
+        assert.deepStrictEqual(toolSpec.inputSchema.json, parameters)
+      }))
+
+    it.effect("rejects provider-defined tools", () =>
+      Effect.gen(function*() {
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
+        )
+        const WebSearch = Tool.providerDefined({
+          id: "test.web_search",
+          customName: "WebSearch",
+          providerName: "web_search"
+        })()
+
+        const error = yield* LanguageModel.generateText({
+          prompt: "Search for effect",
+          toolkit: Toolkit.make(WebSearch),
+          disableToolCallResolution: true
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(http.layer),
+          Effect.flip
+        )
+
+        assert.strictEqual(error.reason._tag, "InvalidUserInputError")
+        assert.strictEqual(http.requests.length, 0)
+      }))
+
     it.effect("omits the tool configuration when tool choice is none", () =>
       Effect.gen(function*() {
         const http = makeHttpClient((request) =>
@@ -607,6 +660,68 @@ describe("AmazonBedrockLanguageModel", () => {
           cacheWrite: undefined
         })
         assert.strictEqual(finish.usage.outputTokens.total, 5)
+      }))
+
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{city: \"SF\"}"
+        const http = makeHttpClient((request) =>
+          Effect.succeed(eventStreamResponse(request, [
+            eventFrame("messageStart", { role: "assistant" }),
+            eventFrame("contentBlockStart", {
+              contentBlockIndex: 0,
+              start: { toolUse: { toolUseId: "tooluse_1", name: "Weather" } }
+            }),
+            eventFrame("contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: malformedArgs } } }),
+            eventFrame("contentBlockStop", { contentBlockIndex: 0 }),
+            eventFrame("contentBlockStart", {
+              contentBlockIndex: 1,
+              start: { toolUse: { toolUseId: "tooluse_2", name: "Weather" } }
+            }),
+            eventFrame("contentBlockDelta", {
+              contentBlockIndex: 1,
+              delta: { toolUse: { input: "{\"city\":\"LA\"}" } }
+            }),
+            eventFrame("contentBlockStop", { contentBlockIndex: 1 }),
+            eventFrame("messageStop", { stopReason: "tool_use" }),
+            eventFrame("metadata", {
+              usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+              metrics: { latencyMs: 1 }
+            })
+          ]))
+        )
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(AmazonBedrockLanguageModel.model(model)),
+            Effect.provide(http.layer)
+          )
+
+        const parts = yield* run("What is the weather in SF and LA?")
+        assert.deepStrictEqual(
+          parts.filter((part) => part.type === "tool-call").map(({ id, params }) => ({ id, params })),
+          [
+            { id: "tooluse_1", params: malformedArgs },
+            { id: "tooluse_2", params: { city: "LA" } }
+          ]
+        )
+        const finish = parts.find((part) => part.type === "finish")
+        assertDefined(finish)
+        assert.strictEqual(finish.reason, "tool-calls")
+        assert.strictEqual(finish.usage.outputTokens.total, 5)
+
+        // The malformed call can be sent back to the model
+        yield* run(Prompt.fromResponseParts(parts))
+        const body = yield* getRequestBody(http.requests[1]!)
+        assert.deepStrictEqual(
+          body.messages[0].content.map((block: any) => block.toolUse.input),
+          [{ INVALID_JSON: malformedArgs }, { city: "LA" }]
+        )
       }))
 
     it.effect("joins redacted reasoning streamed as several base64 chunks", () =>

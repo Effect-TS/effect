@@ -132,7 +132,10 @@ import * as Subscription from "./Subscription.ts"
 export interface Location {
   readonly route: { readonly _tag: string }
   readonly url: string
-  /** The displayed URL, excluding the hash, when it differs from the mounted route's URL. */
+  /**
+   * The displayed URL when a route mask is active, printed like `url` and
+   * equal to the mask route's `href`.
+   */
   readonly mask?: string | undefined
   readonly hash: string
   readonly action: Action
@@ -155,7 +158,10 @@ export interface Location {
  */
 export type Action = "initial" | "push" | "replace" | "pop"
 
-type MaskOptions<R = { readonly _tag: string }> = { readonly mask?: R | undefined }
+type NavigationOptions<R = { readonly _tag: string }> = {
+  readonly mask?: R | undefined
+  readonly scroll?: boolean | undefined
+}
 
 /**
  * Schema for {@link Outcome}.
@@ -235,9 +241,14 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * A change to the `#hash` alone within the same route isn't a route change.
  * `navigate` takes an href: one the routes parse is pushed (or replaced), and
  * anything else is a full page load. `navigate` and `load` ignore
- * `javascript:` and `vbscript:` hrefs. Pass `{ form: true }` for a GET
- * submission so a fragment in the action opens the displayed route even
- * when a mask is active.
+ * `javascript:` and `vbscript:` hrefs.
+ *
+ * Pass `{ scroll: false }` to `navigate`, `push` or `replace` to preserve the
+ * scroll position, including when following a hash. A navigation that
+ * requests no scroll, as a quiet replace does by default, leaves a pending
+ * page scroll or restoration intact. To position the page yourself, navigate
+ * first so the Router saves the position you leave.
+ * Use `{ scroll: true }` to scroll even on a quiet replace.
  *
  * A target with the same tag and printed route doesn't start a navigation or
  * advance `seq`. A push preserves undeclared search parameters and writes a
@@ -266,15 +277,18 @@ export interface Router {
   readonly settled: Stream.Stream<Settled>
   readonly navigate: (
     href: string,
-    options?: { readonly replace?: boolean | undefined; readonly form?: boolean | undefined }
+    options?: {
+      readonly replace?: boolean | undefined
+      readonly scroll?: boolean | undefined
+    }
   ) => Effect.Effect<Outcome>
   readonly push: (
     route: { readonly _tag: string },
-    options?: MaskOptions | undefined
+    options?: NavigationOptions
   ) => Effect.Effect<Outcome>
   readonly replace: (
     route: { readonly _tag: string },
-    options?: MaskOptions | undefined
+    options?: NavigationOptions
   ) => Effect.Effect<Outcome>
   /**
    * Applies `patch` to the current route's search, if the Router's path still
@@ -360,8 +374,14 @@ const RouteValue = Schema.declare(
   (u: unknown): u is { readonly _tag: string } => Predicate.hasProperty(u, "_tag") && typeof u._tag === "string"
 )
 
-const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ route, mask }) =>
-  router.push(route, { mask })
+const navigationArgs = (route: Routes["Type"], { mask, scroll }: NavigationOptions = {}) => ({
+  route,
+  ...(mask === undefined ? undefined : { mask }),
+  ...(scroll === undefined ? undefined : { scroll })
+})
+
+const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ route, ...options }) =>
+  router.push(route, options)
 
 /**
  * The Command behind `push`. Use `push`, which types the route value; the
@@ -374,15 +394,15 @@ const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ r
 export class Push extends Command.Service<Push>()(
   "effect/ui/Router/Push",
   {
-    args: { route: RouteValue, mask: Schema.optional(RouteValue) },
+    args: { route: RouteValue, mask: Schema.optional(RouteValue), scroll: Schema.optional(Schema.Boolean) },
     success: Outcome
   }
 ) {
   static readonly layer = this.toLayer(Effect.map(Router, pushHandler))
 }
 
-const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> => ({ route, mask }) =>
-  router.replace(route, { mask })
+const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> => ({ route, ...options }) =>
+  router.replace(route, options)
 
 /**
  * The Command behind `replace`. Use `replace`, which types the route value;
@@ -395,7 +415,7 @@ const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> =
 export class Replace extends Command.Service<Replace>()(
   "effect/ui/Router/Replace",
   {
-    args: { route: RouteValue, mask: Schema.optional(RouteValue) },
+    args: { route: RouteValue, mask: Schema.optional(RouteValue), scroll: Schema.optional(Schema.Boolean) },
     success: Outcome
   }
 ) {
@@ -421,6 +441,8 @@ export class Replace extends Command.Service<Replace>()(
  * also hides a `"blocked"` outcome. The component requires `Push`. For a
  * route whose tag is known, `navigable` is shorter.
  *
+ * Pass `{ scroll: false }` to keep the current scroll position.
+ *
  * @stability experimental
  * @category commands
  * @since 4.2.0
@@ -428,8 +450,8 @@ export class Replace extends Command.Service<Replace>()(
 export const push = <U extends Routes>(
   _routes: U,
   route: U["Type"],
-  options?: MaskOptions<U["Type"]> | undefined
-): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make({ ...options, route })
+  options?: NavigationOptions<U["Type"]>
+): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make(navigationArgs(route, options))
 
 /**
  * Replaces the current history entry with a route value of the given union.
@@ -440,7 +462,9 @@ export const push = <U extends Routes>(
  * `mask` clears a previous mask. Replacing the current route
  * removes undeclared search parameters without emitting a route change.
  * A replace that changes the route but keeps the same tag and pathname
- * settles without announcements or changes to focus or scroll.
+ * settles without announcements or changes to focus or scroll. Pass
+ * `{ scroll: true }` to scroll to the top on such a replace, or
+ * `{ scroll: false }` to preserve the position when changing pages.
  *
  * Use `patchSearch` to update search parameters as the user types while
  * preserving undeclared parameters. The component requires `Replace`.
@@ -453,8 +477,8 @@ export const push = <U extends Routes>(
 export const replace = <U extends Routes>(
   _routes: U,
   route: U["Type"],
-  options?: MaskOptions<U["Type"]> | undefined
-): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make({ ...options, route })
+  options?: NavigationOptions<U["Type"]>
+): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make(navigationArgs(route, options))
 
 /**
  * A route union whose constructors, and those of its subsets, also have
@@ -481,17 +505,19 @@ export type Navigable<Routes extends Record<string, Route.Any>> =
 type NavigableConstructor<C extends (...args: any) => any, R> = C & {
   /** Pushes a history entry for the route, as `push` does. */
   readonly push: (
-    ...args: [...Parameters<C>, options?: MaskOptions<R> | undefined]
+    ...args: [...Parameters<C>, options?: NavigationOptions<R>]
   ) => Command.Issued<Outcome, Push, Outcome, "Effect">
   /** Replaces the current history entry with the route, as `replace` does. */
   readonly replace: (
-    ...args: [...Parameters<C>, options?: MaskOptions<R> | undefined]
+    ...args: [...Parameters<C>, options?: NavigationOptions<R>]
   ) => Command.Issued<Outcome, Replace, Outcome, "Effect">
 }
 
 /**
  * Wraps a route union so each constructor also has `push` and `replace`,
- * which take the constructor's argument followed by optional `{ mask }`.
+ * which take the constructor's argument and optional `mask` and `scroll`
+ * settings. For a route without arguments, use
+ * `Home.push(undefined, { scroll: false })`.
  *
  * **When to use**
  *
@@ -540,8 +566,8 @@ export const navigable = <Routes extends Record<string, Route.Any>>(
     const make = (routes as any)[tag]
     members[tag] = {
       value: Object.assign((args?: object) => make(args), make, {
-        push: (args?: object, options?: MaskOptions) => Push.make({ ...options, route: make(args) }),
-        replace: (args?: object, options?: MaskOptions) => Replace.make({ ...options, route: make(args) })
+        push: (args?: object, options?: NavigationOptions) => Push.make(navigationArgs(make(args), options)),
+        replace: (args?: object, options?: NavigationOptions) => Replace.make(navigationArgs(make(args), options))
       })
     }
   }
@@ -723,10 +749,10 @@ export class Load extends Command.Service<Load>()(
  */
 export const Attempt = Schema.Union([
   Schema.TaggedStruct("Navigate", {
-    form: Schema.optional(Schema.Boolean),
     href: Schema.String,
     mask: Schema.optional(RouteValue),
-    replace: Schema.Boolean
+    replace: Schema.Boolean,
+    scroll: Schema.optional(Schema.Boolean)
   }),
   Schema.TaggedStruct("Load", { href: Schema.String }),
   Schema.TaggedStruct("Go", { index: Schema.Int })
@@ -1752,7 +1778,10 @@ export interface History {
  *
  * A push to the same page, such as a `?page=2` link or a GET form, is loud.
  * A quiet navigation that supersedes a loud one settles loud, under its
- * own `location.seq`.
+ * own `location.seq`. A navigation that requests no scroll, such as a
+ * `patchSearch` or a quiet replace, keeps the scroll that an unsettled
+ * navigation to the same page still owes: `scrollLocation` is that
+ * navigation's location, whose hash or history entry the host scrolls to.
  *
  * **Example** (Logging settled page loads and navigations)
  *
@@ -1787,11 +1816,13 @@ export interface Settled {
   /** Whether the navigation stayed on the page, so it isn't announced and focus stays. */
   readonly quiet: boolean
   /**
-   * Whether the host scrolls: always for a loud navigation and for back and
-   * forward, and for a quiet push or replace only when `patchSearch` was given
-   * `{ scroll: true }`.
+   * Whether the host should scroll. Pushes and replaces default to scrolling
+   * for loud navigations and preserving the position for quiet ones. Back
+   * and forward request restoration.
    */
   readonly scroll: boolean
+  /** The location that requested the scroll, which precedes `location` when later navigations requested none. */
+  readonly scrollLocation?: Location | undefined
 }
 
 /**
@@ -1815,12 +1846,16 @@ export interface Options {
    * pop, `onLeave` runs first so the host can save the current position
    * before restoring the destination's saved position. An href to the
    * current `#hash` also calls it, with the current index and no `onLeave`.
+   * Passing `{ scroll: false }` skips this hook.
    */
   readonly onHash?:
     | ((hash: string, action: "push" | "pop", index: number) => void)
     | undefined
-  /** Called before the Router leaves the history entry at `index`. */
-  readonly onLeave?: ((index: number) => void) | undefined
+  /**
+   * Called before the Router leaves the history entry at `index`. An in-page
+   * push that keeps a pending scroll passes `true` for `preserveScroll`.
+   */
+  readonly onLeave?: ((index: number, preserveScroll?: boolean) => void) | undefined
   /** Called with `true` when the first block is held and `false` when the last is released. */
   readonly onBlocked?: ((blocked: boolean) => void) | undefined
   /**
@@ -1920,12 +1955,8 @@ const splitHash = (href: string): readonly [string, string] => {
   return at < 0 ? [href, ""] : [href.slice(0, at), href.slice(at)]
 }
 
-/** Serialize a local path or hash route like the browser, including literal template segments. */
-const maskAddress = (href: string): string => {
-  if (!href.startsWith("/") && !href.startsWith("#/")) return href
-  const url = new URL("http://localhost" + href)
-  return url.hash || url.pathname + url.search
-}
+/** A path as the browser encodes it. A bare `?` stays: it's what tells an empty GET submission from a fragment link. */
+const encodePath = (path: string): string => new URL("http://localhost" + path).href
 
 /** An href that starts with a URL scheme, such as `https:`. */
 const scheme = /^[a-z][a-z\d+.-]*:/i
@@ -2088,12 +2119,9 @@ const build = (
     const startEntry = readState(start.state)
     let index = startEntry?.index ?? 0
     const stateFor = (url: string, mask: string | undefined, target = index) =>
-      writeState(mask === undefined ? { index: target } : { index: target, mask: { owner, url } })
+      writeState(mask === undefined ? { index: target } : { index: target, mask: { owner, url, href: mask } })
     const maskFor = (url: string, route: Location["route"] | undefined) => {
-      if (route === undefined) return undefined
-      const printed = routes.print(route)
-      if (printed === url) return undefined
-      const mask = maskAddress(printed)
+      const mask = route && routes.print(route)
       return mask === url ? undefined : mask
     }
     const initialUrl = canonical(routes, resolved.value, startUrl)
@@ -2129,7 +2157,7 @@ const build = (
     }
     const snapshots = new Map<number, Record<string, unknown>>()
     const roots = new Set<services.RootHandle>()
-    let restoring: Record<string, unknown> | undefined = restore && startEntry?.mask === undefined
+    let restoring: Record<string, unknown> | undefined = restore
       ? startEntry?.snapshot
       : undefined
     restoring &&= { ...restoring }
@@ -2151,7 +2179,7 @@ const build = (
       readonly from: string
       readonly index: number
       readonly quiet: boolean
-      readonly scroll: boolean
+      readonly scroll: Location | undefined
       since: number | undefined
       /** The checks of the declarations the navigation ran, run when it settles. */
       readonly checks: ReadonlyArray<services.PrefetchCheck>
@@ -2172,8 +2200,8 @@ const build = (
       for (const root of roots) root.snapshot(out)
       return out
     }
-    const leave = () => {
-      options.onLeave?.(index)
+    const leave = (preserveScroll = false) => {
+      options.onLeave?.(index, preserveScroll)
       if (restore) snapshots.set(index, snapshot())
     }
     // A push replaces forward entries and their snapshots.
@@ -2431,7 +2459,7 @@ const build = (
       next: Location,
       mode: {
         readonly quiet: boolean
-        readonly scroll: boolean
+        readonly scroll: boolean | undefined
         readonly animated?: boolean | undefined
         readonly blocks?: ReadonlyArray<string> | undefined
       },
@@ -2452,13 +2480,20 @@ const build = (
         : []
       if (runs) walked = { seq: next.seq, waits }
       const from = pathnameOf(current.url)
-      current = next
       const previous = pending
+      // A navigation that requests no scroll keeps the one an unsettled navigation to the same page still owes.
+      const scroll = (mode.scroll ?? !mode.quiet)
+        ? next
+        : samePage(next.route, next.url)
+        ? previous?.scroll
+        : undefined
+      current = next
       const blocked = [...(previous?.blocks ?? []), ...(mode.blocks ?? [])]
       if (previous !== undefined && !previous.quiet && mode.quiet) {
         // A quiet navigation before a loud one settled stays on the loud one's page: they settle together, loud.
         pending = {
           ...previous,
+          scroll,
           location: next,
           index,
           since: undefined,
@@ -2472,7 +2507,7 @@ const build = (
           from,
           index,
           quiet: mode.quiet,
-          scroll: mode.scroll,
+          scroll,
           since: undefined,
           checks,
           blocks: blocked
@@ -2481,8 +2516,8 @@ const build = (
       publish(next, mode.animated === true)
     }
 
-    const pushEntry = (href: string, url: string, mask: string | undefined) => {
-      leave()
+    const pushEntry = (href: string, url: string, mask: string | undefined, preserveScroll: boolean) => {
+      leave(preserveScroll)
       // The Model snapshot also goes into the entry itself, so it survives a reload. A copy: the one in
       // memory gains the states that encode later, and a history that keeps its state by reference would too.
       // A masked entry can only restore in this instance, so its snapshot stays in memory.
@@ -2503,7 +2538,7 @@ const build = (
       replace: boolean,
       mode: {
         readonly quiet: boolean
-        readonly scroll: boolean
+        readonly scroll: boolean | undefined
         readonly blocks?: ReadonlyArray<string> | undefined
       }
     ) => {
@@ -2516,7 +2551,12 @@ const build = (
         if (mode.quiet && location.mask === current.mask) replaceQuiet(href, state)
         else replaceNow(href, state)
       } else {
-        pushEntry(href, location.url, location.mask)
+        pushEntry(
+          href,
+          location.url,
+          location.mask,
+          mode.scroll === false && samePage(location.route, location.url)
+        )
       }
       set(
         { ...location, action: replace ? "replace" : "push", seq, index },
@@ -2532,18 +2572,16 @@ const build = (
       if (hash !== current.hash) current = { ...current, hash }
     }
 
-    // A direct navigate can carry the printed path, while browser events carry the encoded one.
-    const matchesMask = (address: string) =>
-      current.mask !== undefined && (address === current.mask || maskAddress(address) === current.mask)
-
     // A fragment link resolves against the displayed URL, but targets the mounted document.
-    const isMaskedFragment = (address: string, hash: string) => hash !== "" && matchesMask(address)
+    const isMaskedFragment = (address: string, hash: string) =>
+      hash !== "" && current.mask !== undefined && address.startsWith("/") &&
+      encodePath(address) === encodePath(current.mask)
 
     const navigate = (
       href: string,
       replace: boolean,
-      source: "href" | "form" | "route",
-      maskedBy?: Location["route"]
+      source: "href" | "route",
+      { mask: maskedBy, scroll }: NavigationOptions
     ): Outcome => {
       if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) {
@@ -2551,13 +2589,14 @@ const build = (
           _tag: "Navigate",
           href,
           replace,
-          ...source === "form" && { form: true },
-          ...maskedBy && { mask: maskedBy }
+          ...(maskedBy === undefined ? undefined : { mask: maskedBy }),
+          ...(scroll === undefined ? undefined : { scroll })
         })
       }
       const [address, hash] = split(href)
       const fragment = source === "href" && isMaskedFragment(address, hash)
-      const url = fragment ? current.url : address
+      // The bare `?` of an empty GET submission has done its job once it isn't a fragment link.
+      const url = fragment ? current.url : address.replace(/\?$/, "")
       // An absolute URL, such as another site's, leaves the app.
       const found = scheme.test(href) ? Option.none() : routes.resolve(url)
       if (Option.isNone(found)) return load(href)
@@ -2585,22 +2624,20 @@ const build = (
             // A pending navigation may belong to an earlier entry of the same route.
             if (pending?.index === index) pending = { ...pending, location: { ...pending.location, url: next, mask } }
           } else {
-            pushEntry(address, next, mask)
+            pushEntry(address, next, mask, scroll === false)
           }
           current = { ...current, url: next, mask, hash, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
-        if (hashChanged || (!rewritten && source !== "route" && hash !== "")) {
-          options.onHash?.(hash, "push", index)
-        }
-        // A followed href, or a new entry, delivers the location again with the same sequence: a
-        // navigation that is still settling is left as it is.
-        if (source !== "route" || ((hashChanged || maskChanged) && !replace)) publish(current)
+        const followHash = hashChanged || (!rewritten && source === "href" && hash !== "")
+        if (followHash && scroll !== false) options.onHash?.(hash, "push", index)
+        // A followed href or a new entry delivers the location again with the same sequence.
+        if (source === "href" || ((hashChanged || maskChanged) && !replace)) publish(current)
         return "navigated"
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
       const quiet = replace && samePage(route, printed)
-      go({ route, url: printed, hash, mask: maskFor(printed, maskedBy) }, replace, { quiet, scroll: !quiet })
+      go({ route, url: printed, hash, mask: maskFor(printed, maskedBy) }, replace, { quiet, scroll })
       return "navigated"
     }
 
@@ -2681,19 +2718,18 @@ const build = (
       const target = pushed ? index + 1 : entry.index
       const action = pushed ? "push" : "pop"
       const [address, hash] = split(href)
-      const masked = entry?.mask
-      let url = masked?.owner === owner && typeof masked.url === "string" ? masked.url : address
       // A native fragment change creates an entry without state. Keep the mounted route for Forward too.
-      if (pushed && hash !== current.hash && matchesMask(address)) url = current.url
-      let found = routes.resolve(url)
-      if (url !== address && Option.isNone(found)) {
-        url = address
-        found = routes.resolve(url)
-      }
-      const mask = url === address ? undefined : maskAddress(address)
+      const masked = pushed && hash !== current.hash && isMaskedFragment(address, hash)
+        ? { url: current.url, href: current.mask }
+        : entry?.mask?.owner === owner
+        ? entry.mask
+        : undefined
+      const url = masked?.url ?? address
+      const mask = masked?.href
+      const found = routes.resolve(url)
       if (pushed) prune(target)
       // Number new entries and discard masks that belong to an older Router.
-      if (pushed || (masked !== undefined && mask === undefined)) {
+      if (pushed || (entry.mask !== undefined && masked === undefined)) {
         replaceNow(href, stateFor(url, mask, target))
       }
       const printed = Option.isSome(found)
@@ -2733,7 +2769,7 @@ const build = (
       leave()
       index = target
       const saved = restore
-        ? snapshots.get(target) ?? (masked === undefined ? entry?.snapshot : undefined)
+        ? snapshots.get(target) ?? entry?.snapshot
         : undefined
       set({
         route: found.value.route,
@@ -2847,7 +2883,8 @@ const build = (
           container: root.container,
           title: info.title,
           quiet: done.quiet,
-          scroll: done.scroll
+          scroll: done.scroll !== undefined,
+          scrollLocation: done.scroll
         })
       }
     }
@@ -2857,10 +2894,9 @@ const build = (
       location: () => current,
       changes,
       settled,
-      navigate: (href, options) =>
-        Effect.sync(() => navigate(href, options?.replace === true, options?.form ? "form" : "href")),
-      push: (route, options) => Effect.sync(() => navigate(routes.print(route), false, "route", options?.mask)),
-      replace: (route, options) => Effect.sync(() => navigate(routes.print(route), true, "route", options?.mask)),
+      navigate: (href, options = {}) => Effect.sync(() => navigate(href, options.replace === true, "href", options)),
+      push: (route, options = {}) => Effect.sync(() => navigate(routes.print(route), false, "route", options)),
+      replace: (route, options = {}) => Effect.sync(() => navigate(routes.print(route), true, "route", options)),
       patchSearch: (route, search, patchOptions) =>
         Effect.sync(() =>
           patch(
@@ -2877,7 +2913,7 @@ const build = (
       retry: (attempt) =>
         Effect.sync(() =>
           attempt._tag === "Navigate"
-            ? navigate(attempt.href, attempt.replace, attempt.form ? "form" : "href", attempt.mask)
+            ? navigate(attempt.href, attempt.replace, "href", attempt)
             : attempt._tag === "Load"
             ? load(attempt.href)
             // A direct call skips the Schema, and a fractional delta reloads in the browser.

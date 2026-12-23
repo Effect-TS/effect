@@ -1,7 +1,8 @@
 /** @internal */
 export interface EntryState {
   readonly index: number
-  readonly mask?: { readonly owner: number; readonly url: string } | undefined
+  /** The mounted route's URL and the displayed one, restored only by the Router that wrote them. */
+  readonly mask?: { readonly owner: number; readonly url: string; readonly href: string } | undefined
   readonly snapshot?: Record<string, unknown> | undefined
 }
 

@@ -16,6 +16,10 @@ import {
 } from "@effect/platform-cloudflare/internal/entityStorage"
 import { registerSingleton } from "@effect/platform-cloudflare/internal/singletonRegistry"
 import {
+  registerWorkflowRetention,
+  unregisterWorkflowRetention
+} from "@effect/platform-cloudflare/internal/workflowRegistry"
+import {
   addParent,
   createExecution,
   ensureWorkflowStorage,
@@ -37,7 +41,9 @@ class FakeSql {
 
   exec(query: string) {
     let rows: Array<Record<string, unknown>> = []
-    if (query.includes("min(deliver_at)")) {
+    if (query.includes("FROM sqlite_master")) {
+      rows = [{ sql: "completed_at" }]
+    } else if (query.includes("min(deliver_at)")) {
       rows = [{ deliver_at: this.earliestDeliverAt }]
     } else if (query.includes("min(wake_up)")) {
       rows = [{ wake_up: this.earliestClockWakeUp }]
@@ -108,7 +114,7 @@ const makeExportedState = Effect.fnUntraced(function*(name: string, jurisdiction
       }
       return {
         hold: record("hold", new Promise<void>(() => {})),
-        resume: record("resume", Promise.resolve()),
+        deferredDone: record("deferredDone", Promise.resolve()),
         deliverReply: record("deliverReply", Promise.resolve(true))
       }
     }
@@ -137,6 +143,18 @@ const registerProbe = Effect.fnUntraced(function*(type: string) {
     () => Effect.sync(() => unregisterEntity(type, registration))
   )
 })
+
+// The execution table before `completed_at` was added.
+const legacyExecutionTable = `CREATE TABLE workflow_execution (
+  id INTEGER PRIMARY KEY CHECK (id = 0),
+  workflow_name TEXT NOT NULL,
+  execution_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  parent_name TEXT,
+  parent_execution_id TEXT,
+  result TEXT,
+  resume_pending INTEGER NOT NULL DEFAULT 0
+)`
 
 describe("CloudflareDurableObjectPrograms", () => {
   const constructors = [
@@ -202,7 +220,7 @@ describe("CloudflareDurableObjectPrograms", () => {
         createExecution(storage.sql, "Child", "c1", "{}")
         addParent(storage.sql, { workflowName: "Parent", executionId: "p1" })
         saveClock(storage.sql, "long", "long/deferred", 180_000)
-        saveCompletion(storage.sql, JSON.stringify({ _tag: "Complete" }))
+        saveCompletion(storage.sql, JSON.stringify({ _tag: "Complete" }), 1)
         storage.alarm = 60_000
 
         const program = yield* makeClusterWorkflowProgram(state)
@@ -217,11 +235,30 @@ describe("CloudflareDurableObjectPrograms", () => {
         assert.strictEqual(storage.alarm, null)
       }))
 
+    it.effect("never expires an execution started before retention existed", () =>
+      Effect.gen(function*() {
+        const { state, storage } = yield* makeExportedState(encodeName("LegacyRetention", "c1"))
+        storage.database.exec(legacyExecutionTable)
+        storage.database.exec(`INSERT INTO workflow_execution (id, workflow_name, execution_id, payload)
+          VALUES (0, 'LegacyRetention', 'c1', '{}')`)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => registerWorkflowRetention("LegacyRetention", 0)),
+          () => Effect.sync(() => unregisterWorkflowRetention("LegacyRetention", 0))
+        )
+
+        // No handler is registered, so running it completes it with a defect.
+        const program = yield* makeClusterWorkflowProgram(state)
+        const result = yield* program.run("{}", { discard: false })
+        yield* program.alarm()
+        assert.strictEqual(yield* program.poll(), result)
+      }))
+
     it.effect("re-arms a pending clock on construction and indexes clock lookups over fired rows", () =>
       Effect.gen(function*() {
         const { state, storage } = yield* makeExportedState(encodeName("ClockScan", "c1"))
         const database = storage.database
         // Pre-existing storage without the pending-clock index.
+        database.exec(legacyExecutionTable)
         database.exec(`CREATE TABLE workflow_clocks (
           name TEXT PRIMARY KEY,
           deferred_name TEXT NOT NULL,
@@ -282,7 +319,7 @@ describe("CloudflareDurableObjectPrograms", () => {
           ensureWorkflowStorage(storage.sql)
           createExecution(storage.sql, "Child", "c1", "{}")
           addParent(storage.sql, { workflowName: "Parent", executionId: "p1" })
-          saveCompletion(storage.sql, JSON.stringify({ _tag: "Complete" }))
+          saveCompletion(storage.sql, JSON.stringify({ _tag: "Complete" }), 1)
 
           const program = yield* makeClusterWorkflowProgram(state)
           yield* program.alarm()
@@ -290,7 +327,7 @@ describe("CloudflareDurableObjectPrograms", () => {
           assert.deepStrictEqual(yield* called, {
             scope: jurisdiction ?? "unrestricted",
             name: encodeName("Parent", "p1"),
-            method: "resume"
+            method: "deferredDone"
           })
         }))
     }

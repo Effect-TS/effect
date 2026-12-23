@@ -472,7 +472,7 @@ export const make = Effect.fnUntraced(function*({ config: providerConfig, model 
     streamText: Effect.fnUntraced(function*(options) {
       const request = yield* makeRequest(options)
       annotateRequest(options.span, request)
-      return makeStreamResponse(request, client.converseStream(request), options.tools, options.span)
+      return makeStreamResponse(request, client.converseStream(request), options)
     }, (effect, _options) => effect.pipe(Stream.unwrap))
   })
 })
@@ -790,7 +790,7 @@ const prepareMessages: (options: LanguageModel.ProviderOptions) => Effect.Effect
                     toolUse: {
                       toolUseId: part.id,
                       name: part.name,
-                      input: part.params
+                      input: InternalUtilities.toToolCallInput(part.params)
                     }
                   })
                   pushCachePoint(content, part)
@@ -870,11 +870,12 @@ const prepareTools: (
   const tools: Array<typeof BedrockTool.Encoded> = []
   for (const tool of options.tools) {
     // Provider-defined tools are rejected, and only they go by another name
-    // on the wire, so no `Tool.NameMapper` is needed.
-    if (!Tool.isUserDefined(tool)) {
+    // on the wire, so no `Tool.NameMapper` is needed. Dynamic tools are sent
+    // like user-defined ones, with their supplied JSON Schema when they have one.
+    if (Tool.isProviderDefined(tool)) {
       return yield* invalidUserInput(
         "prepareTools",
-        `Unsupported tool '${(tool as { name: string }).name}' - this provider supports user-defined tools only`
+        `Unsupported tool '${tool.name}' - this provider does not support provider-defined tools`
       )
     }
     const description = Tool.getDescription(tool)
@@ -1051,8 +1052,7 @@ const reasoningBlockInfo = (block: ReasoningBlock): ReasoningInfo => ({
 const makeStreamResponse = (
   request: typeof ConverseRequest.Encoded,
   stream: Stream.Stream<ConverseStreamEvent, AiError.AiError>,
-  tools: ReadonlyArray<Tool.Any>,
-  span: Span
+  { span, toolCallValidation, tools }: LanguageModel.ProviderOptions
 ): Stream.Stream<Response.StreamPartEncoded, AiError.AiError> => {
   // Text and reasoning blocks have no `contentBlockStart` event, so they are
   // started on their first delta.
@@ -1143,18 +1143,25 @@ const makeStreamResponse = (
         const block = toolBlocks.get(index)
         if (Predicate.isNotUndefined(block)) {
           toolBlocks.delete(index)
-          const params = yield* Effect.try({
+          let params: unknown
+          // @effect-diagnostics-next-line tryCatchInEffectGen:off
+          try {
             // A tool taking no arguments streams no deltas at all.
-            try: () => Tool.unsafeSecureJsonParse(block.params.length === 0 ? "{}" : block.params),
-            catch: () =>
-              fail(
+            params = Tool.unsafeSecureJsonParse(block.params.length === 0 ? "{}" : block.params)
+          } catch {
+            // With deferred validation, return arguments that cannot be parsed
+            // as raw text for the caller to handle.
+            if (toolCallValidation !== "deferred") {
+              return yield* fail(
                 "makeStreamResponse",
                 new AiError.InvalidOutputError({
                   description: `Bedrock streamed input for the \`${block.name}\` tool that is not valid JSON: ` +
                     truncate(block.params, 500)
                 })
               )
-          })
+            }
+            params = block.params
+          }
           parts.push({ type: "tool-params-end", id: block.id })
           parts.push({
             type: "tool-call",

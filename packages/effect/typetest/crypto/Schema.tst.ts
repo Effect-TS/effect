@@ -21,7 +21,7 @@ describe("Schema crypto keys", () => {
       Schema.revealCodec(Schema.SignaturePublicKeyFromFormat(KeyFormat.pem(KeyFormat.spki), Signature.ed25519))
     ).type.toBe<Schema.Codec<Signature.PublicKey<Signature.Ed25519>, string>>()
     expect(Schema.revealCodec(Schema.KeyWrapPrivateKeyFromFormat(KeyFormat.jwk, KeyWrap.rsaOaepSha256))).type.toBe<
-      Schema.Codec<KeyWrap.PrivateKey<KeyWrap.RsaOaep>, JsonWebKey>
+      Schema.Codec<KeyWrap.PrivateKey<KeyWrap.RsaOaep>, KeyFormat.JsonWebKey>
     >()
   })
 
