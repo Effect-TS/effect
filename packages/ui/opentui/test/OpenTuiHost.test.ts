@@ -3,8 +3,8 @@ import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import * as OT from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
-import { Effect, Option, Schema } from "effect"
-import { Head, UiSchema } from "effect/ui"
+import { Effect, Option, Schema, Stream } from "effect"
+import { Component, Head, Mount, UiSchema } from "effect/ui"
 
 const ClipboardMessage = UiSchema.TaggedEnum({
   RequestedWrite: { text: Schema.String },
@@ -846,6 +846,15 @@ describe("OpenTuiHost", () => {
         UpdatedValue: { value: Schema.String },
         Quit: {}
       })
+      const Insert = Mount.make(
+        "Insert",
+        { args: { value: Schema.String } },
+        (input: OT.InputRenderable, args, changes) =>
+          Effect.sync(() => input.insertText(args.value)).pipe(
+            Effect.andThen(Stream.runForEach(changes, ({ value }) => Effect.sync(() => input.insertText(value)))),
+            Effect.as(Component.noop)
+          )
+      )
 
       const App = OpenTui.component({
         name: "QuitInput",
@@ -867,7 +876,10 @@ describe("OpenTuiHost", () => {
             h.input.style({ width: 20 }).value(model.value).focused(true)
               .on("input", ({ value }) => Message.UpdatedValue({ value })),
             h.input.style({ width: 20 }).attr("value", model.value),
-            model.value === "before" ? h.text.children("before") : h.box.children(h.text.children("after"))
+            h.input.onMount(Insert({ value: model.value })),
+            model.value === "before"
+              ? h.text.children("before")
+              : h.box.children(h.text.children("after"), h.input.onMount(Insert({ value: model.value })))
           )
       })
 

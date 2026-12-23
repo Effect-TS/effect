@@ -15,6 +15,7 @@ import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
 import type * as AsyncResult from "effect/reactivity/AsyncResult"
 import type * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
 import type * as Component from "effect/ui/Component"
 import * as Renderer from "effect/ui/Renderer"
 import type * as View from "effect/ui/View"
@@ -655,7 +656,8 @@ export const makeHost = (
         })
       }
       // Quitting destroys the native scene before the tree unmounts, so a late
-      // render can't construct a renderable. The destroyed root ignores updates.
+      // render can't construct a renderable. The destroyed root stands in: it
+      // ignores updates, and `runsMounts` keeps it from mounts.
       if (isDestroyed(renderer.root)) return renderer.root
       const Custom = renderables?.[tag]
       const Ctor = Custom ?? builtInCatalogue[tag]
@@ -894,7 +896,18 @@ export const makeHost = (
 
     elements: [OpenTui.name],
     controlled: controlledProps,
-    runsMounts: true,
+
+    // A mount calls its node's methods, which throw once it's destroyed, so a
+    // late one never starts and a running one gets no more args.
+    runsMounts: ({ mount, node }, send, changes) =>
+      isDestroyed(node)
+        ? Effect.interrupt
+        : mount.run(
+          node as never,
+          mount.args,
+          Stream.filter(changes, () => !isDestroyed(node)),
+          send
+        ) as Effect.Effect<void>,
 
     visible: (node) => shown(node, renderer.root),
 
