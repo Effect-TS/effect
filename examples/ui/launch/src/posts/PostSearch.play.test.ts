@@ -1,4 +1,3 @@
-import { PostsApi } from "#posts/PostsApi"
 import { assert, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
@@ -6,7 +5,8 @@ import { Component } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { Posts } from "./Posts.ts"
+import { PostsApi } from "./PostsApi.ts"
+import { PostSearch } from "./PostSearch.ts"
 
 const joins = Locator.text("Effect 4.1 release notes")
 const becomes = Locator.text("Introducing Effect UI")
@@ -19,7 +19,7 @@ const ui = "{\"search\":\"ui\"}"
 
 // The app's root, which provides the service the fetcher uses.
 const mount = (api: Layer.Layer<PostsApi>) =>
-  HtmlPlay.make(Posts.pipe(Component.provide(api)), {})
+  HtmlPlay.make(PostSearch.pipe(Component.provide(api)), {})
 
 // The args of every fetch the cache has started, in order.
 const fetched = (
@@ -41,8 +41,8 @@ const TwoPosts = Html.component({
   update: ($) => $.model,
   view: (h) =>
     h.div.children(
-      Posts(h, { key: "first" }),
-      Posts(h, { key: "second" })
+      PostSearch(h, { key: "first" }),
+      PostSearch(h, { key: "second" })
     )
 }).pipe(Component.provide(PostsApi.layer))
 

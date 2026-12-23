@@ -34,7 +34,7 @@ const sources: {
   ],
   query: [
     ["src/posts/SearchPosts.ts", whole],
-    ["src/components/Posts.ts", whole]
+    ["src/posts/PostSearch.ts", whole]
   ],
   tests: [
     [

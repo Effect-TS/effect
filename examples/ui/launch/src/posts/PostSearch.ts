@@ -1,17 +1,17 @@
-import { SearchPosts } from "#posts/SearchPosts"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { SearchPosts } from "./SearchPosts.ts"
 
-export const PostsMessage = UiSchema.TaggedEnum({
+export const PostSearchMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { search: Schema.String }
 })
 
-export const Posts = Html.component({
-  name: "Posts",
+export const PostSearch = Html.component({
+  name: "PostSearch",
   model: Schema.Struct({ search: Schema.String }),
-  message: PostsMessage,
+  message: PostSearchMessage,
   queries: {
     posts: {
       query: SearchPosts,
@@ -34,7 +34,7 @@ export const Posts = Html.component({
           .attr("aria-label", "Search posts")
           .value(model.search)
           .on("input", ({ value }) =>
-            PostsMessage.UpdatedSearch({ search: value })),
+            PostSearchMessage.UpdatedSearch({ search: value })),
         AsyncResult.match(h.queries.posts, {
           onInitial: () =>
             h.p.children("Loading posts"),

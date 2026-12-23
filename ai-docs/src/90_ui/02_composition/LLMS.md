@@ -23,5 +23,5 @@ events to its own messages. Each component provides its own Layers with
   Load a page from its own chunk with `Component.lazy`, with a fallback and
   preloading.
 - **[Organizing an Effect UI app](./70_project-structure.ts)**:
-  Where to put services and queries, how to group components as an app grows,
-  and where to provide Layers.
+  Where to put services, queries and components, how slices import each
+  other, and where to provide Layers.

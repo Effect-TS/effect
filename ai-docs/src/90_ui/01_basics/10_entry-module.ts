@@ -13,11 +13,11 @@ import { BrowserHost } from "effect/ui/html"
 //
 // - `fixtures/domain/Note.ts`: the Schema, the errors and `NotesTag`
 // - `fixtures/notes/Notes.ts`: the service that loads and saves notes
-// - `fixtures/components/NoteEditor.ts`: a component too large for one
+// - `fixtures/notes/NoteEditor.ts`: a component too large for one
 //   `make` call. Its definition, `NoteEditorDef`, types the update slices,
 //   fragments and view that are written apart and joined by `make`.
-import { NoteEditor } from "#components/NoteEditor"
 import type { Note } from "#domain/Note"
+import { NoteEditor } from "#notes/NoteEditor"
 
 const scratchpad: Note = { id: "scratchpad", title: "Scratchpad", body: "" }
 
