@@ -3764,6 +3764,29 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     })))
 
+  it.effect("ssr() fails when hydration replaces the view's top-level element", () =>
+    hosted(Effect.gen(function*() {
+      let renders = 0
+      const Page = Html.component({
+        name: "Page",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => renders++ === 0 ? h.main("same text") : h.section("same text")
+      })
+      const exit = yield* Effect.exit(ssr(Page, {}))
+      assert.isTrue(Exit.isFailure(exit), "expected ssr() to fail with SsrError")
+      if (Exit.isFailure(exit)) {
+        const error = yield* Effect.flip(exit)
+        assert.strictEqual(error._tag, "SsrError")
+        assert.deepStrictEqual(error.problems, [
+          "/Page: the client rebuilt the server's nodes instead of adopting them, starting at <main>"
+        ])
+      }
+    })))
+
   it.effect("renders deduplicated style tags with escaped CSP nonces from option or Reference", () =>
     Effect.gen(function*() {
       const Appear = Html.component({
