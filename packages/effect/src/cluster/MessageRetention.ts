@@ -48,7 +48,8 @@ const batchSize = 1000
  * - Choose a retention longer than any client retry window or reader of the
  *   stored replies.
  * - Do not use it for workflow or `ClusterCron` entities, which rely on stored
- *   replies to know what already ran.
+ *   replies to know what already ran. For workflows, use
+ *   `ClusterWorkflowEngine.retention`.
  * - Include the layer on every runner that can be assigned `shardGroup`, so it
  *   keeps running when shards move.
  * - SQL storage on MySQL needs MySQL 8.0.1+ or MariaDB 10.6+, and
