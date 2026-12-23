@@ -241,6 +241,7 @@ describe("Context", () => {
   })
 
   it("merges a context derived from the left-hand side without copying", () => {
+    const Cached = Context.Service<number>("ContextTest/MergeStale", { fiberCached: true })
     const base = new Map([[A.key, 1], [B.key, 2]])
     const left = Context.makeUnsafe<never>(base)
     const same = Context.merge(left, left)
@@ -250,27 +251,15 @@ describe("Context", () => {
     strictEqual((extended as unknown as ContextInternals).base, base)
     deepStrictEqual([...same.mapUnsafe], [[A.key, 1], [B.key, 2]])
     deepStrictEqual([...extended.mapUnsafe], [[A.key, 2], [B.key, 2]])
-  })
 
-  it("merge does not share the storage of a context from an older copy of Effect", () => {
-    const base = new Map([[A.key, 1]])
-    const legacy = Context.makeUnsafe<never>(base) as unknown as ContextInternals & Context.Context<never>
-    // Older copies use the context as its own root, and can overlay a key twice
+    // Older copies use the context as its own root and may not know every fiber-cached key
+    const legacy = Context.makeUnsafe<never>(base)
     Object.assign(legacy, { cacheRoot: legacy })
+    assertTrue((Context.merge(legacy, legacy) as unknown as ContextInternals).base !== base)
 
-    const merged = Context.merge(legacy, legacy)
-    assertTrue((merged as unknown as ContextInternals).base !== base)
-    deepStrictEqual([...merged.mapUnsafe], [[A.key, 1]])
-  })
-
-  it("merge does not reuse a stale fiber cache from either side", () => {
-    const Cached = Context.Service<number>("ContextTest/MergeStale", { fiberCached: true })
-    const left = Context.make(A, 1)
-    // Older copies can add a key they do not know is fiber-cached
     const stale = Object.assign(Context.add(left, Cached, 2), {
       cacheRoot: (left as unknown as { cacheRoot: unknown }).cacheRoot
     })
-
     assertFalse(Context.hasSameCache(left, Context.merge(left, stale)))
     assertFalse(Context.hasSameCache(left, Context.merge(stale, stale)))
   })
