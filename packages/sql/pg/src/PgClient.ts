@@ -383,6 +383,14 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     // Postgres prepares transaction control like anything else, and a client
     // with preparation turned off falls back to the unnamed path anyway.
     prepareTransactionControls: true,
+    // Interruptible, as an interrupted statement is cancelled, or its session
+    // retired, before the interrupt completes.
+    begin: (conn, statement, restore) =>
+      restore(
+        statement === undefined
+          ? conn.execute("BEGIN", [], undefined)
+          : conn.executeUnprepared(statement, [], undefined)
+      ),
     commit,
     onCommitFailure,
     // A session the server ended has nothing left to roll back, and its
