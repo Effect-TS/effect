@@ -63,7 +63,7 @@ const nextRequestId = () => `0198bd72-6a80-72f1-8d87-${String(requestCount++).pa
 const makeMailbox = Effect.fnUntraced(function*(
   entityId: string,
   entityType = Mailbox.type,
-  getNamespace: EntityManagerOptions["getNamespace"] = () => undefined
+  getPeer: EntityManagerOptions["getPeer"] = () => ({ deliverReply: () => Promise.resolve(false) })
 ) {
   const database = yield* Effect.acquireRelease(
     Effect.sync(() => new DatabaseSync(":memory:")),
@@ -93,7 +93,7 @@ const makeMailbox = Effect.fnUntraced(function*(
       waitUntil: (effect) => {
         waitUntilFibers.push(Effect.runFork(effect))
       },
-      getNamespace
+      getPeer
     })
   const envelope = (tag: string, payload: unknown = null, requestId = nextRequestId()) =>
     JSON.stringify({ _tag: "Request", requestId, address, tag, payload, headers: {} })
@@ -868,13 +868,11 @@ describe("EntityManager", () => {
     Effect.gen(function*() {
       const { entity, release, started } = yield* makeGatedAsk("ScheduledReplyTargets")
       const pushed: Array<{ readonly replyTo: string; readonly requestId: string; readonly reply: string }> = []
-      const { envelope, exitOf, manager } = yield* makeMailbox("targets", entity.type, () => ({
-        getByName: (replyTo) => ({
-          deliverReply: (requestId, reply) => {
-            pushed.push({ replyTo, requestId, reply })
-            return Promise.resolve(true)
-          }
-        })
+      const { envelope, exitOf, manager } = yield* makeMailbox("targets", entity.type, (replyTo) => ({
+        deliverReply: (requestId, reply) => {
+          pushed.push({ replyTo, requestId, reply })
+          return Promise.resolve(true)
+        }
       }))
       const delivery = { deliverAt: Date.now() + 20, primaryKey: `${entity.type}/targets/Add/same` }
       const callers = [nextRequestId(), nextRequestId(), nextRequestId()]

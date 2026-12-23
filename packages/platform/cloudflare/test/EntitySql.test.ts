@@ -108,7 +108,7 @@ const makeNotes = Effect.fnUntraced(function*(entityId: string) {
     waitUntil: (effect) => {
       Effect.runFork(effect)
     },
-    getNamespace: () => undefined
+    getPeer: () => ({ deliverReply: () => Promise.resolve(false) })
   })
 
   const ask = Effect.fnUntraced(function*(

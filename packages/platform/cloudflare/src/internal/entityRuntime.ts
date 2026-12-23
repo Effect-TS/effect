@@ -528,11 +528,9 @@ export interface EntityManagerOptions {
   readonly entityName: string
   readonly keepAlive: EntityKeepAlive
   readonly waitUntil: (effect: Effect.Effect<unknown>) => void
-  readonly getNamespace: () => {
-    readonly getByName: (name: string) => {
-      readonly deliverReply: (requestId: string, reply: string) => Promise<boolean>
-    }
-  } | undefined
+  readonly getPeer: (name: string) => {
+    readonly deliverReply: (requestId: string, reply: string) => Promise<boolean>
+  }
   /** Host services of this Durable Object, built with each handler build. */
   readonly services?: Layer.Layer<never, never, DurableObjectSqlClient> | undefined
 }
@@ -772,32 +770,22 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
     reply: string,
     replyTos: ReadonlyArray<ReplyTarget> | undefined
   ): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      if (replyTos === undefined) return Effect.void
-      const namespace = options.getNamespace()
-      if (namespace === undefined) {
-        return Effect.logError(
-          "Scheduled entity reply delivery failed",
-          new Error("CloudflareCluster: ClusterEntity export is unavailable for scheduled reply delivery")
-        )
-      }
-      return Effect.forEach(
-        replyTos,
-        ({ replyTo, requestId }) =>
-          Effect.promise(() => namespace.getByName(replyTo).deliverReply(requestId, reply)).pipe(
-            Effect.flatMap((delivered) =>
-              delivered
-                ? Effect.void
-                : Effect.logError(
-                  "Scheduled entity reply delivery failed",
-                  new Error(`Scheduled entity reply target is unavailable: ${replyTo}`)
-                )
-            ),
-            Effect.catchCause((cause) => Effect.logError("Scheduled entity reply delivery failed", cause))
+    replyTos === undefined ? Effect.void : Effect.forEach(
+      replyTos,
+      ({ replyTo, requestId }) =>
+        Effect.promise(() => options.getPeer(replyTo).deliverReply(requestId, reply)).pipe(
+          Effect.flatMap((delivered) =>
+            delivered
+              ? Effect.void
+              : Effect.logError(
+                "Scheduled entity reply delivery failed",
+                new Error(`Scheduled entity reply target is unavailable: ${replyTo}`)
+              )
           ),
-        { concurrency: "unbounded", discard: true }
-      )
-    })
+          Effect.catchCause((cause) => Effect.logError("Scheduled entity reply delivery failed", cause))
+        ),
+      { concurrency: "unbounded", discard: true }
+    )
 
   const deliverScheduledReply = (
     requestId: string,

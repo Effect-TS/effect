@@ -34,7 +34,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Layer from "effect/Layer"
 import type { DurableObjectSqlClient } from "./CloudflareCluster.ts"
-import { ClusterRegistry, defaultRegistry, EntityPeers, getRegistry, WorkflowPeers } from "./CloudflareCluster.ts"
+import { ClusterPeers, ClusterRegistry, defaultRegistry, getRegistry } from "./CloudflareCluster.ts"
 import { decodeName, encodeName } from "./internal/clusterName.ts"
 import { makeEntityKeepAlive } from "./internal/entityKeepAlive.ts"
 import { keepAliveHeartbeatMillis } from "./internal/entityRegistry.ts"
@@ -105,25 +105,6 @@ export class Alarms
   )
 {}
 
-export {
-  /**
-   * Resolves entity peers by canonical object name for keep-alive and scheduled replies.
-   *
-   * @stability experimental
-   * @category services
-   * @since 4.2.2
-   */
-  EntityPeers,
-  /**
-   * Resolves parent workflows by canonical object name to deliver a completed child's result.
-   *
-   * @stability experimental
-   * @category services
-   * @since 4.2.2
-   */
-  WorkflowPeers
-}
-
 const provideStorage = (storage: DurableObjectStorage) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.provideService(Sql, storage),
@@ -137,17 +118,20 @@ interface ExportedNamespace<Stub> {
 
 // `ctx.exports` loopback bindings are unrestricted; keep peer lookups in the
 // calling object's jurisdiction so the same name resolves the restricted peer.
-const exportedPeers = <Stub>(
-  state: DurableObjectProgramState,
-  className: string
-): Pick<ExportedNamespace<Stub>, "getByName"> => ({
-  getByName: (name) => {
+const exportedPeers = (state: DurableObjectProgramState): ClusterPeers["Service"] => {
+  const resolve = <Stub>(className: string) => (name: string): Stub => {
     const namespace = (state.exports as Record<string, ExportedNamespace<Stub> | undefined>)[className]
     if (namespace === undefined) throw new Error(`CloudflareCluster: ${className} export is unavailable`)
     const jurisdiction = state.id.jurisdiction
     return (jurisdiction === undefined ? namespace : namespace.jurisdiction(jurisdiction)).getByName(name)
   }
-})
+  return {
+    entity: resolve("ClusterEntity"),
+    workflow: resolve("ClusterWorkflow"),
+    queue: resolve("ClusterDurableQueue"),
+    singleton: resolve("ClusterSingleton")
+  }
+}
 
 /**
  * Delivery options accepted by the cluster entity transport program.
@@ -231,16 +215,15 @@ export type ClusterEntityProgram = {
  * @category constructors
  * @since 4.1.3
  */
-export const makeClusterEntityProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
-  return yield* makeEntityRuntime({
+export const makeClusterEntityProgram = (state: DurableObjectProgramState) =>
+  makeEntityRuntime({
     name: state.id.name,
     waitUntil: (promise) => state.waitUntil(promise)
   }).pipe(
-    Effect.provideService(EntityPeers, exportedPeers(state, "ClusterEntity")),
+    Effect.provideService(ClusterPeers, exportedPeers(state)),
     Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
   )
-})
 
 /**
  * Creates the entity mailbox and keep-alive runtime once per activation.
@@ -305,7 +288,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
     const storage = yield* Sql
     const { sql } = storage
     const alarm = yield* Alarms
-    const peers = yield* EntityPeers
+    const peers = yield* ClusterPeers
     ensureEntityStorage(sql)
     const stored = loadEntityState(sql)
     // An alarm wake may carry no `id.name`; fall back to the name stored by an
@@ -318,7 +301,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
     // Written only when it changes, so a repeat activation costs no write.
     if (entityName !== stored.name) rememberEntityName(sql, entityName)
     const keepAlive = makeEntityKeepAlive({
-      startHold: () => peers.getByName(entityName).hold(),
+      startHold: () => peers.entity(entityName).hold(),
       wanted: stored.keepAlive,
       persist: (wanted) => manager.saveKeepAlive(wanted),
       retryCapMillis: () => keepAliveHeartbeatMillis(registry.entities, name.type)
@@ -335,7 +318,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
       entityName,
       keepAlive,
       waitUntil: (effect) => options.waitUntil(Effect.runPromise(effect)),
-      getNamespace: () => peers,
+      getPeer: (name) => peers.entity(name),
       services: options.services
     })
     // A stored keep-alive flag arms the heartbeat too. That repairs the chain
@@ -426,16 +409,15 @@ export type ClusterWorkflowProgram = {
  * @category constructors
  * @since 4.1.3
  */
-export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
-  return yield* makeWorkflowRuntime({
+export const makeClusterWorkflowProgram = (state: DurableObjectProgramState) =>
+  makeWorkflowRuntime({
     name: state.id.name,
     waitUntil: (promise) => state.waitUntil(promise)
   }).pipe(
-    Effect.provideService(WorkflowPeers, exportedPeers(state, "ClusterWorkflow")),
+    Effect.provideService(ClusterPeers, exportedPeers(state)),
     Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
   )
-})
 
 /**
  * Creates the workflow journal and clock runtime once per activation.
@@ -456,7 +438,7 @@ export const makeWorkflowRuntime = Effect.fnUntraced(
     const storage = yield* Sql
     const { sql } = storage
     const alarm = yield* Alarms
-    const peers = yield* WorkflowPeers
+    const peers = yield* ClusterPeers
     const clock = yield* Clock.Clock
     const hasTables = openWorkflowStorage(sql)
     const stored = hasTables ? loadExecution(sql) : undefined
@@ -485,7 +467,7 @@ export const makeWorkflowRuntime = Effect.fnUntraced(
         deleteAll: () => storage.deleteAll(),
         now: () => clock.currentTimeMillisUnsafe(),
         waitUntil: options.waitUntil,
-        getStub: (name) => peers.getByName(name)
+        getStub: (name) => peers.workflow(name)
       })
       return runtime
     }
@@ -570,11 +552,10 @@ export type ClusterDurableQueueProgram = {
  * @category constructors
  * @since 4.1.3
  */
-export const makeClusterDurableQueueProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
-  return yield* makeDurableQueueRuntime({ name: state.id.name }).pipe(
+export const makeClusterDurableQueueProgram = (state: DurableObjectProgramState) =>
+  makeDurableQueueRuntime({ name: state.id.name }).pipe(
     provideStorage(state.storage)
   )
-})
 
 /**
  * Creates the durable queue and lease runtime once per activation.
@@ -669,12 +650,11 @@ const wakeSuccess: SingletonWakeResult = { _tag: "Success" }
  * @category constructors
  * @since 4.1.3
  */
-export const makeClusterSingletonProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
-  return yield* makeSingletonRuntime({ name: state.id.name }).pipe(
+export const makeClusterSingletonProgram = (state: DurableObjectProgramState) =>
+  makeSingletonRuntime({ name: state.id.name }).pipe(
     Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
   )
-})
 
 /**
  * Creates the singleton and watchdog runtime once per activation.

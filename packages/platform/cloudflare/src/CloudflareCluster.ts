@@ -194,37 +194,6 @@ export class ClusterPeers extends Context.Service<ClusterPeers, {
   readonly singleton: (name: string) => Stub<Programs.ClusterSingletonProgram>
 }>()("@effect/platform-cloudflare/CloudflareCluster/ClusterPeers") {}
 
-/**
- * Resolves entity peers by canonical object name for keep-alive and scheduled replies.
- *
- * @stability experimental
- * @category services
- * @since 4.2.2
- */
-export class EntityPeers extends Context.Service<EntityPeers, {
-  readonly getByName: (name: string) => {
-    readonly hold: () => Promise<void>
-    readonly deliverReply: (requestId: string, reply: string) => Promise<boolean>
-  }
-}>()(
-  "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/EntityPeers"
-) {}
-
-/**
- * Resolves parent workflows by canonical object name to deliver a completed child's result.
- *
- * @stability experimental
- * @category services
- * @since 4.2.2
- */
-export class WorkflowPeers extends Context.Service<WorkflowPeers, {
-  readonly getByName: (name: string) => {
-    readonly deferredDone: (name: string, exit: string) => Promise<void>
-  }
-}>()(
-  "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/WorkflowPeers"
-) {}
-
 class RegistryHandle {
   readonly #registry: Registrations
 
@@ -773,8 +742,7 @@ export const layerFromPeers = (options: PeerOptions): Layer.Layer<
   | WorkflowEngine
   | PersistedQueue.PersistedQueueFactory
   | ClusterRegistry
-  | EntityPeers
-  | WorkflowPeers,
+  | ClusterPeers,
   never,
   ClusterPeers
 > =>
@@ -785,8 +753,7 @@ export const layerFromPeers = (options: PeerOptions): Layer.Layer<
       clusterLayer({ options, peers, registrations: registry }),
       Layer.succeed(ClusterRegistry, new RegistryHandle(registry)),
       Layer.succeed(CurrentRegistrations, registry),
-      Layer.succeed(EntityPeers, { getByName: (name) => peers.entity(name) }),
-      Layer.succeed(WorkflowPeers, { getByName: (name) => peers.workflow(name) })
+      Layer.succeed(ClusterPeers, peers)
     )
   }))
 
