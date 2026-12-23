@@ -11,6 +11,7 @@ const Config = Schema.Struct({
   modal: Schema.Boolean,
   direction: Schema.Literals(["up", "down", "left", "right"]),
   snapPoints: Schema.optional(Schema.Array(Schema.Number)),
+  disableSwipeDismissal: Schema.optional(Schema.Boolean),
   refuse: Schema.Boolean,
   area: Schema.Boolean,
   provider: Schema.Boolean,
@@ -85,6 +86,7 @@ const Page = Html.component({
         swipeDirection: props.direction,
         snapPoints: props.snapPoints,
         snapPoint: model.snapPoint,
+        disableSwipeDismissal: props.disableSwipeDismissal,
         virtualKeyboard: props.keyboard
       },
       onEmit: {
@@ -284,6 +286,37 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.include(root.model()!.events, "RequestedClose:swipe")
       assert.strictEqual(popup()?.getAttribute("data-swipe-dismiss") ?? "", "")
       assert.isFalse(root.model()!.open)
+    }))
+
+  it.effect("with disableSwipeDismissal, the popup resists past its lowest snap point or toward its edge, and stays open", () =>
+    Effect.gen(function*() {
+      const cases = [
+        [{ snapPoints: [100, 400] }, 1, "10px"],
+        [{ snapPoints: [100, 400], direction: "up" }, -1, "-10px"],
+        [{ snapPoints: [100] }, 1, "10px"],
+        [{}, 1, "10px"]
+      ] as const
+      for (const [overrides, sign, moved] of cases) {
+        const root = yield* mount({ ...overrides, disableSwipeDismissal: true }, yield* container)
+        const node = Array.from(document.querySelectorAll<HTMLElement>("[data-drawer-popup]")).at(-1)!
+        sized(node.parentElement!, 300, 400)
+        sized(node, 300, 400)
+        const handle = node.querySelector("#handle")!
+        drag(handle, [10, 500], [10, 500 + sign * 2])
+        pointer(document, "pointerup", 10, 500 + sign * 2, 0)
+        yield* tick
+        const backdrop = node.closest("[data-dialog-portal]")!.querySelector<HTMLElement>("#backdrop")!
+        const faded = () => backdrop.style.getPropertyValue("--drawer-swipe-progress")
+        const atRest = faded()
+        drag(handle, [10, 500], [10, 500 + sign * 100])
+        assert.strictEqual(node.style.getPropertyValue("--drawer-swipe-movement-y"), moved)
+        assert.strictEqual(faded(), atRest)
+        pointer(document, "pointerup", 10, 500 + sign * 100, 0)
+        yield* tick
+        assert.strictEqual(node.style.getPropertyValue("--drawer-swipe-movement-y"), "0px")
+        assert.notInclude(root.model()!.events, "RequestedClose:swipe")
+        assert.isTrue(root.model()!.open)
+      }
     }))
 
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>

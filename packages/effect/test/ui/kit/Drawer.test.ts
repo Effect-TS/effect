@@ -195,6 +195,30 @@ describe("Drawer", () => {
         .emitted(snapped(1))
     }))
 
+  it.effect("with disableSwipeDismissal, no release dismisses", () =>
+    Effect.gen(function*() {
+      const flickDown = release({ deltaY: 100, velocityY: 1, releaseVelocityY: 2, height: 800 })
+      const plain = yield* Scene.make(Drawer, { open: true, disableSwipeDismissal: true }, standIn)
+      plain.expectMount(tracked(plain)).expectMount(trackedArea(plain))
+        .mounted(tracked(plain), flickDown)
+      assert.deepStrictEqual(plain.current.emitted, [])
+      for (const snapToSequentialPoints of [false, true]) {
+        const props = { open: true, snapPoints: [0.25, 0.5, 1], snapToSequentialPoints, disableSwipeDismissal: true }
+        const scene = yield* Scene.make(Drawer, { ...props, snapPoint: 1 }, standIn)
+        scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
+          .mounted(tracked(scene), measured)
+          .expectMount(tracked(scene))
+          .mounted(tracked(scene), flickDown)
+          .emitted(snapped(snapToSequentialPoints ? 0.5 : 0.25))
+          .props({ ...props, snapPoint: 0.25 })
+          .expectMount(tracked(scene))
+          .mounted(tracked(scene), flickDown)
+          .expectMount(tracked(scene))
+          .mounted(tracked(scene), release({ deltaY: 190, height: 800 }))
+        assert.deepStrictEqual(scene.current.emitted, [])
+      }
+    }))
+
   it.effect("snapTrigger moves to the next snap point and wraps, and snapStatus is a live region", () =>
     Effect.gen(function*() {
       const snapTrigger = Locator.attr("class", "snap")

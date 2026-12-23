@@ -51,7 +51,9 @@
  * A release dismisses the drawer past half its size or faster than 0.5 px
  * per ms, and settles it back otherwise. With `snapPoints`, a release rests
  * on the nearest snap point, pushed further by a fast release, and emits
- * `Snapped` for a new one. Past the lowest, it dismisses.
+ * `Snapped` for a new one. Past the lowest, it dismisses. With
+ * `disableSwipeDismissal`, a release never dismisses: it rests on the nearest
+ * snap point, or settles back without them.
  *
  * A swipe on a swipe area emits `RequestedOpen` with the reason `"swipe"` once
  * it moves, so the drawer opens as the swipe starts. Once `open` is true the
@@ -296,6 +298,10 @@ export type DrawerSnapPoint = typeof DrawerSnapPoint.Type
  * - `snapToSequentialPoints`: disables velocity-based snap skipping so drag
  *   distance determines the next snap point (a long drag can still cross
  *   multiple points).
+ * - `disableSwipeDismissal`: a swipe of the popup never dismisses the drawer.
+ *   Pulled past its lowest snap point, or toward its edge without snap points,
+ *   the popup resists. The other ways to close stay, and a short swipe on a
+ *   swipe area still takes its open back.
  * - `virtualKeyboard`: the viewport follows the software keyboard, as the
  *   module describes. It needs the `viewport` part.
  *
@@ -309,6 +315,7 @@ export const DrawerProps = Schema.Struct({
   snapPoints: Schema.optional(Schema.Array(DrawerSnapPoint)),
   snapPoint: Schema.optional(Schema.NullOr(DrawerSnapPoint)),
   snapToSequentialPoints: Schema.optional(Schema.Boolean),
+  disableSwipeDismissal: Schema.optional(Schema.Boolean),
   virtualKeyboard: Schema.optional(Schema.Boolean)
 })
 
@@ -506,6 +513,7 @@ interface Snapping {
   readonly active: Snap | undefined
   readonly offset: number
   readonly min: number
+  readonly max: number
   readonly range: number
 }
 
@@ -529,6 +537,7 @@ const snappingOf = (props: DrawerProps, sizes: Sizes): Snapping | null => {
     active,
     offset: active?.offset ?? 0,
     min: offsets[0]!,
+    max: offsets[offsets.length - 1]!,
     range: offsets.length > 1 ? offsets[1]! - offsets[0]! : 0
   }
 }
@@ -604,7 +613,10 @@ const decide = (
   const direction = props.swipeDirection ?? "down"
   if (snapping === null) {
     const intended = release.direction
-    if (intended === null || release.reversed) return settle
+    if (
+      intended === null || release.reversed ||
+      props.disableSwipeDismissal === true
+    ) return settle
     const along = displacement(intended, release.deltaX, release.deltaY)
     if (along <= 0) return settle
     const size = isHorizontal(intended) ? release.width : release.height
@@ -639,7 +651,7 @@ const decide = (
       ? settle
       : { _tag: "Snap", snapPoint: snap.value }
   const close = (fallback: Snap): Decision =>
-    release.direction === null
+    release.direction === null || props.disableSwipeDismissal === true
       ? settleOn(fallback)
       : { _tag: "Dismiss", strength: strengthOf(direction, current, release) }
   if (sequential) {
@@ -744,9 +756,16 @@ type DrawerModel = typeof DrawerModel.Type
 
 const frontmostOf = (model: DrawerModel): number => model.nestedHeight > 0 ? model.nestedHeight : model.height
 
-const snapMovement = (base: number, movement: number): number => {
-  const next = base + movement
-  return next >= 0 ? movement : -Math.sqrt(-next) - base
+const snapMovement = (
+  direction: DrawerSwipeDirection,
+  base: number,
+  movement: number,
+  lowest: number
+): number => {
+  const sign = direction === "up" ? -1 : 1
+  const next = base + sign * movement
+  if (next > lowest) return sign * (lowest + Math.sqrt(next - lowest) - base)
+  return next >= 0 || direction === "up" ? movement : -Math.sqrt(-next) - base
 }
 
 const scrollMetrics = (element: HTMLElement, horizontal: boolean) =>
@@ -903,9 +922,11 @@ const TrackSwipeArgs = {
   ...ProgressArgs,
   direction: DrawerSwipeDirection,
   enabled: Schema.Boolean,
+  dismissible: Schema.Boolean,
   snapping: Schema.Boolean,
   snapOffset: Schema.Number,
   snapMin: Schema.Number,
+  snapMax: Schema.Number,
   snapRange: Schema.Number,
   height: Schema.Number,
   dismissed: Schema.Boolean,
@@ -964,8 +985,9 @@ const TrackSwipe = Mount.makeStream(
         const directions = (): ReadonlyArray<DrawerSwipeDirection> =>
           args.snapping
             ? [args.direction, opposite[args.direction]]
-            : [args.direction]
-        const snapDown = () => args.snapping && args.direction === "down"
+            : args.dismissible
+            ? [args.direction]
+            : []
         const inOwn = (target: EventTarget | null): boolean => {
           const element = elementOf(target)
           return element !== null && node.contains(element) &&
@@ -1015,7 +1037,7 @@ const TrackSwipe = Mount.makeStream(
             )
           }
           const direction = args.snapping ? g.intended : args.direction
-          if (direction === null) return 0
+          if (direction === null || !args.dismissible) return 0
           const size = (isHorizontal(direction) ? node.offsetWidth : node.offsetHeight) *
             (g.scale || 1)
           const along = displacement(direction, g.movement.x, g.movement.y)
@@ -1025,8 +1047,13 @@ const TrackSwipe = Mount.makeStream(
           node.style.setProperty(movementX, g.movement.x + "px")
           node.style.setProperty(
             movementY,
-            (snapDown()
-              ? snapMovement(args.snapOffset, g.movement.y)
+            (args.snapping
+              ? snapMovement(
+                args.direction,
+                args.snapOffset,
+                g.movement.y,
+                args.dismissible ? Infinity : args.snapMax
+              )
               : g.movement.y) + "px"
           )
         }
@@ -1709,6 +1736,7 @@ const nestedIn = (
 ): boolean => (parent?.stacked ?? parent?.open) === true && props.nested !== false
 
 const dialogPropsOf = Struct.omit([
+  "disableSwipeDismissal",
   "snapPoint",
   "snapPoints",
   "snapToSequentialPoints",
@@ -1987,9 +2015,11 @@ export const Drawer = Html.component({
               ...progress,
               direction: swipeDirection,
               enabled: nestedDrawers === 0,
+              dismissible: props.disableSwipeDismissal !== true,
               snapping: snapping !== null,
               snapOffset: snapping?.offset ?? 0,
               snapMin: snapping?.min ?? 0,
+              snapMax: snapping?.max ?? 0,
               snapRange: snapping?.range ?? 0,
               height: model.height,
               dismissed: model.dismissed,

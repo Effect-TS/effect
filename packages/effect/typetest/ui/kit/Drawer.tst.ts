@@ -42,6 +42,7 @@ describe("Drawer", () => {
         snapPoints: [0.5, 1, "320px", "20rem"],
         snapPoint: null,
         snapToSequentialPoints: true,
+        disableSwipeDismissal: true,
         virtualKeyboard: true
       },
       onEmit: {
