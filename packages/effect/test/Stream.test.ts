@@ -6168,6 +6168,21 @@ describe("Stream", () => {
         })
     )
 
+    it.effect("timeoutOrElse - should not switch when the source ends in time", () =>
+      Effect.gen(function*() {
+        const result = yield* pipe(
+          Stream.make(1, 2),
+          Stream.timeoutOrElse({
+            duration: "10 millis",
+            orElse: () => Stream.succeed(-1)
+          }),
+          // a slow consumer must not count against the timeout
+          Stream.tap(() => TestClock.adjust("20 millis")),
+          Stream.runCollect
+        )
+        deepStrictEqual(result, [1, 2])
+      }))
+
     it.effect("timeoutOrElse - should not apply timeout after switch", () =>
       Effect.gen(function*() {
         const fiber = yield* pipe(
