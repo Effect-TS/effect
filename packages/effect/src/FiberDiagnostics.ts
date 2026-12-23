@@ -530,29 +530,65 @@ const allBlocked = (live: Map<AnyFiber, LiveRecord>): boolean => {
 
 /**
  * Gives finishing fibers up to 10 scheduler turns before checking for fibers
- * a region left running.
+ * a region left running, and returns whether they settled.
  *
  * **Details**
  *
- * Returns when no observed fibers remain, or after a turn with no lifecycle
- * changes and all remaining fibers {@link Blocked}. Otherwise, it stops
- * after 10 turns, even if fibers are still {@link Running} or {@link Pending}.
+ * Returns `true` when no observed fibers remain, or after a turn with no
+ * lifecycle changes and all remaining fibers {@link Blocked}. Otherwise, it
+ * returns `false` after 10 turns: fibers are still {@link Running},
+ * {@link Pending} or changing state.
  *
  * Each turn waits for a macrotask. On hosts that reject timer setup, such as
  * Cloudflare Workers at module load, it waits for a microtask instead.
+ *
+ * To wait longer for {@link Pending} fibers, repeat until it returns `true`
+ * and bound the loop with `Effect.timeout`. In a test that uses `TestClock`,
+ * apply `TestClock.withLive` to the loop so the timeout runs in real time.
+ *
+ * **Gotchas**
+ *
+ * - `true` does not prove that no external work is left. A fiber waiting on a
+ *   `Deferred` that a `setTimeout` completes is {@link Blocked}.
+ * - A fiber that stays {@link Pending} by design, such as a `Stream.callback`
+ *   producer, keeps the result `false`.
+ * - Call it from a fiber that `self` does not observe. An observed caller sees
+ *   itself as unsettled, so the result is always `false`.
+ * - Do not repeat it where timer setup is rejected: a loop of microtasks can
+ *   keep the timeout from firing.
+ *
+ * **Example** (Waiting for pending fibers up to a time limit)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, FiberDiagnostics } from "effect"
+ *
+ * const program = Effect.gen(function*() {
+ *   const diagnostics = yield* FiberDiagnostics.make()
+ *   const io = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+ *   yield* Effect.withSupervisor(Effect.forkDetach(io), diagnostics)
+ *   yield* FiberDiagnostics.settle(diagnostics).pipe(
+ *     Effect.repeat({ until: (settled) => settled }),
+ *     Effect.timeout("5 seconds")
+ *   )
+ *   return (yield* FiberDiagnostics.snapshot(diagnostics)).length
+ * })
+ *
+ * await Effect.runPromise(program) // => 0
+ * ```
  *
  * @stability experimental
  * @category waiting
  * @since 4.2.1
  */
-export const settle: (self: FiberDiagnostics) => Effect.Effect<void> = Effect.fnUntraced(
+export const settle: (self: FiberDiagnostics) => Effect.Effect<boolean> = Effect.fnUntraced(
   function*(self: FiberDiagnostics) {
     const tracker = impl(self)
     for (let turn = 0; turn < 10 && tracker.live.size > 0; turn++) {
       const changes = tracker.changes
       yield* nextTurn
-      if (tracker.changes === changes && allBlocked(tracker.live)) return
+      if (tracker.changes === changes && allBlocked(tracker.live)) return true
     }
+    return tracker.live.size === 0
   }
 )
 
