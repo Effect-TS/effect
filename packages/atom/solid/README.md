@@ -10,7 +10,7 @@ npm install effect @effect/atom-solid
 
 ## Solid versions
 
-Requires Solid 2 (`solid-js` 2.0 or later). Solid 1 is no longer supported.
+Requires Solid 2 (`solid-js` and `@solidjs/web` 2.0 or later). Solid 1 is no longer supported.
 
 ### Migrating from Solid 1
 
