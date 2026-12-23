@@ -2053,11 +2053,51 @@ export const layerProtocolWorkerRunner: Layer.Layer<
   WorkerRunner.WorkerRunnerPlatform
 > = Layer.effect(Protocol)(makeProtocolWorkerRunner)
 
-// internal
-
-const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
+/**
+ * Creates a server `Protocol` and an `onSocket` handler that serves RPC over
+ * sockets the application has already accepted or upgraded.
+ *
+ * **When to use**
+ *
+ * Use when the application owns the socket, for example to perform the
+ * WebSocket upgrade itself or to wrap a socket before serving RPC over it.
+ *
+ * **Details**
+ *
+ * Provide `protocol` as `RpcServer.Protocol` to one RPC server and call
+ * `onSocket` for each connection. Each call completes when its socket closes,
+ * and the optional `headers` are added to every request from that socket.
+ *
+ * **Gotchas**
+ *
+ * Run each `onSocket` call in its own scope, such as
+ * `Effect.scoped(onSocket(socket))`. The client is only disconnected, and its
+ * running requests interrupted, when that scope closes.
+ *
+ * @see {@link makeProtocolSocketServer} for serving every connection of a `SocketServer`
+ * @see {@link makeProtocolWithHttpEffectWebsocket} for upgrading HTTP requests to WebSockets
+ * @stability unstable
+ * @category protocols
+ * @since 4.2.2
+ */
+export const makeSocketProtocol: (options?: {
+  /**
+   * Closes a connection with code 1001 when no frame, pings included, arrives
+   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
+   * do not ping, so it can cut a slow request. Disabled by default.
+   */
   readonly idleTimeout?: Duration.Input | undefined
-}) {
+}) => Effect.Effect<
+  {
+    readonly protocol: Protocol["Service"]
+    readonly onSocket: (
+      socket: Socket.Socket,
+      headers?: ReadonlyArray<[string, string]> | undefined
+    ) => Effect.Effect<void, never, Scope.Scope>
+  },
+  never,
+  RpcSerialization.RpcSerialization
+> = Effect.fnUntraced(function*(options) {
   const serialization = yield* RpcSerialization.RpcSerialization
   const idleTimeout = options?.idleTimeout === undefined ? undefined : Duration.fromInputUnsafe(options.idleTimeout)
   const idleNanos = idleTimeout !== undefined && Duration.isFinite(idleTimeout) && Duration.isPositive(idleTimeout)
