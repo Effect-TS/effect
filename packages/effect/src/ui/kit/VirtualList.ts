@@ -584,13 +584,15 @@ const TrackVirtualList = Mount.makeStream(
           range = extent()
         }
         // Shrinking content can clamp scrollTop near the rounded scroll range,
-        // when the range no longer reaches the offset it had.
+        // when the range no longer reaches the offset it had. Rounding can hide
+        // under 1px of that.
         // Record the clamp so subsequent scrolls count as movement.
         const moved = () => {
           const top = scrollTop()
           const max = extent()
           const user = !Virtualizer.same(top, seen) &&
-            (max >= range || seen <= max || top > seen || top < max - 1.5)
+            (max >= range || top > seen || top < max - 1.5 ||
+              (seen <= max && max - top >= 1))
           if (!user) look()
           return user
         }

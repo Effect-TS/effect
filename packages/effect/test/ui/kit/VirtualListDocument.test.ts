@@ -1299,6 +1299,38 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("holds a request through a clamp the rounded scroll range hides", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const scrollFirst of [true, false]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { relayout, scrollTop, setTrailing } = yield* Steps(
+            [{ count: 40, scrollTo: { target: VirtualListScrollTarget.Offset({ offset: 700 }) } }],
+            { footer: true, trailing: 40 }
+          )
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          const footer = document.querySelector(".footer")!
+          yield* tick
+          assert.strictEqual(scrollTop(), 700)
+
+          // The end is at 699.5, which the rounded range still reports as 700.
+          setTrailing(-0.5)
+          assert.strictEqual(scrollTop(), 699.5)
+          assert.strictEqual(viewport.scrollHeight - viewport.clientHeight, 700)
+          if (scrollFirst) relayout()
+          notify(footer)
+          yield* tick
+          if (!scrollFirst) relayout()
+          yield* tick
+
+          setTrailing(40)
+          notify(footer)
+          yield* tick
+          assert.strictEqual(scrollTop(), 700, `scroll first: ${scrollFirst}`)
+        }))
+      }
+    }))
+
   it.effect("keeps repeated sub-0.5px scrolls when a layout sync runs before each scroll event", () =>
     Effect.gen(function*() {
       const { scrollTo, scrollTop } = yield* Steps([{}])
