@@ -21,7 +21,6 @@
     "**/coverage",
     "**/*.tsbuildinfo",
     "**/CHANGELOG.md",
-    "packages/tla/vendor/**",
     "packages/effect/src/StandardSchema.ts",
     "packages/tools/graphql-generator/test/generated/**/*.graphql.ts",
     "packages/effect/src/protobuf/ProtobufDescriptorProto.ts",

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
   "extends": "./tsconfig.base.json",
-  "references": [{ "path": "tsconfig.packages.json" }, { "path": "packages/tla/vendor" }],
+  "references": [{ "path": "tsconfig.packages.json" }],
   "include": [
     "./vitest.*.ts",
     "./packages/**/vitest.*.ts",
@@ -13,7 +13,9 @@
     "./packages/**/test/**/*.ts",
     "./packages/**/test/**/*.json",
     "./packages/**/typetest/**/*.ts",
-    "./packages/**/benchmark/**/*.ts"
+    "./packages/**/benchmark/**/*.ts",
+    "./packages/tla/src/**/*.ts",
+    "./packages/tla/effect/**/*.ts"
   ],
   "exclude": [
     "**/node_modules/**",
