@@ -6,9 +6,11 @@ import * as Arbitrary from "effect/Arbitrary"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Equal from "effect/Equal"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import { constVoid, flow, pipe } from "effect/Function"
+import * as HashMap from "effect/HashMap"
 import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
@@ -175,9 +177,31 @@ export type TestContext = TestConsole.TestConsole | TestClock.TestClock
 
 const TestEnv = Layer.mergeAll(TestConsole.layer, TestClock.layer())
 
+const hasAsymmetricMatcher = (root: unknown): boolean => {
+  // A `Set` also iterates the values added during the loop, each only once.
+  const values = new Set([root])
+  for (const value of values) {
+    // Matchers aren't supported in a `HashMap`, which also backs `HashSet`.
+    if (typeof value !== "object" || value === null || HashMap.isHashMap(value)) continue
+    if ("asymmetricMatch" in value) return true
+    const children = value instanceof Map || value instanceof Set
+      ? value
+      // Vitest also compares symbol keys and the non-enumerable `Error.cause`.
+      : Reflect.ownKeys(value).map((key) => value[key as keyof typeof value])
+    for (const child of children) values.add(child)
+  }
+  return false
+}
+
 /** @internal */
 export const addEqualityTesters = () => {
-  V.expect.addEqualityTesters([])
+  V.expect.addEqualityTesters([(actual, expected) => {
+    if (!Equal.isEqual(actual) || !Equal.isEqual(expected)) return undefined
+    // `Equal.equals` doesn't evaluate matchers such as `expect.any`, so Vitest
+    // compares these. Checked first, as `Equal.equals` caches hashes that Vitest
+    // would then compare.
+    return hasAsymmetricMatcher(expected) ? undefined : Equal.equals(actual, expected)
+  }])
 }
 
 /** @internal */

@@ -4714,6 +4714,39 @@ client.convertStream({ payload: bytes })
 `
     })
 
+    itGeneratedClientsCompile("emits compilable clients for JSON request bodies with other media types", {
+      openapi: "3.1.0",
+      info: { title: "JSON request bodies", version: "1.0.0" },
+      paths: {
+        "/articles": {
+          post: {
+            operationId: "createArticle",
+            requestBody: { required: true, content: { "application/vnd.api+json": { schema: { type: "string" } } } },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/export": {
+          post: {
+            operationId: "export",
+            requestBody: { content: { "application/vnd.api+json": { schema: { type: "string" } } } },
+            responses: { 204: { description: "No content" } }
+          }
+        }
+      },
+      components: { schemas: {}, securitySchemes: {} },
+      security: [],
+      tags: []
+    } as unknown as OpenAPISpec, {
+      usage: `declare const client: TestClient
+
+client.createArticle({ payload: "a" })
+// @ts-expect-error A required body requires a payload.
+client.createArticle({})
+client.export(undefined)
+client.export({ payload: "a" })
+`
+    })
+
     itGeneratedClientsCompile("emits compilable open objects with optional properties", {
       openapi: "3.1.0",
       info: {

@@ -957,7 +957,11 @@ class NodeImpl<A> {
     if (this.state === NodeState.valid) {
       this.state = NodeState.stale
       try {
-        this.disposeLifetime()
+        // a batch rebuilds an observed node when it commits, and until then the
+        // atoms it mounted stay observed
+        if (batchState.phase !== BatchPhase.collect || !this.isObserved) {
+          this.disposeLifetime()
+        }
       } finally {
         this.propagate()
       }
@@ -1301,6 +1305,10 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.registry.set(atom, value)
   }
   setSelf(value: any) {
+    // the value replaces a build that is stale until the batch commits
+    if (this.node.state === NodeState.stale && !this.node.building) {
+      this.node.disposeLifetime()
+    }
     return this.node.setValue(value)
   }
   refreshSelf() {
@@ -1398,6 +1406,10 @@ function batchRebuildNode(node: NodeImpl<any>) {
   if (node.isObserved || node.refreshed) {
     node.value()
   } else {
-    node.invalidateChildren()
+    try {
+      node.disposeLifetime()
+    } finally {
+      node.invalidateChildren()
+    }
   }
 }
