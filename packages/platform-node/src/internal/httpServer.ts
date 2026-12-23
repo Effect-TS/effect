@@ -388,7 +388,7 @@ export const layerConfig = (
 const handleResponse = (request: ServerRequest.HttpServerRequest, response: ServerResponse.HttpServerResponse) =>
   Effect.suspend((): Effect.Effect<void, Error.ResponseError> => {
     const nodeResponse = (request as ServerRequestImpl).resolvedResponse
-    if (nodeResponse.writableEnded) {
+    if (nodeResponse.writableEnded || nodeResponse.destroyed) {
       return Effect.void
     }
 
@@ -510,9 +510,9 @@ const handleCause = (
       const headersSent = nodeResponse.headersSent
       if (!headersSent) {
         nodeResponse.writeHead(response.status)
-      }
-      if (!nodeResponse.writableEnded) {
         nodeResponse.end()
+      } else if (!nodeResponse.writableEnded) {
+        nodeResponse.destroy()
       }
       return Effect.failCause(
         headersSent
