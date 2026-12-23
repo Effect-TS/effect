@@ -563,6 +563,21 @@ const parseOpenApi = (
               skippedContentTypes.push(contentType)
             }
           }
+          // Other JSON media types are only used when no other body can be sent,
+          // so they never replace the payload of an existing client.
+          if (Predicate.isUndefined(op.payload) && binaryContentTypes.length === 0) {
+            const jsonContentTypes = skippedContentTypes.filter((contentType) =>
+              isSendableJsonContent(contentType, content[contentType])
+            )
+            const contentType = jsonContentTypes.find((contentType) =>
+              normalizeMediaType(contentType) === "application/json"
+            ) ?? jsonContentTypes[0]
+            if (Predicate.isNotUndefined(contentType)) {
+              op.payload = addSchema(`${schemaId}RequestJson`, content[contentType].schema, op)
+              op.payloadContentType = contentType
+              skippedContentTypes.splice(skippedContentTypes.indexOf(contentType), 1)
+            }
+          }
           if (Predicate.isUndefined(op.payload)) {
             op.payloadBinaryContentTypes = binaryContentTypes
           } else {
@@ -1334,6 +1349,15 @@ const isBinaryContent = (
   }
   return true
 }
+
+// A wildcard is not a valid `content-type`, and streamed bodies are not a single
+// JSON document.
+const isSendableJsonContent = (contentType: string, mediaType: unknown): boolean =>
+  isJsonMediaType(normalizeMediaType(contentType)) &&
+  !contentType.includes("*") &&
+  Predicate.isObject(mediaType) &&
+  Predicate.isNotUndefined(mediaType.schema) &&
+  Predicate.isUndefined(getEffectStreamEncoding(mediaType))
 
 const isSuccessStatus = (status: string): boolean => {
   const statusMajorNumber = Number(status[0])

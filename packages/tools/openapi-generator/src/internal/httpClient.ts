@@ -154,7 +154,8 @@ const renderClient = (
       fields.push(operation.paramsOptional ? `readonly params?: ${type} | undefined` : `readonly params: ${type}`)
     }
     if (operation.payload) {
-      fields.push(`readonly payload: ${typeOnly ? operation.payload : `typeof ${operation.payload}.Encoded`}`)
+      const type = typeOnly ? operation.payload : `typeof ${operation.payload}.Encoded`
+      fields.push(isPayloadRequired(operation) ? `readonly payload: ${type}` : `readonly payload?: ${type} | undefined`)
     } else if (binaryContentTypes(operation).length > 0) {
       const { fallback, type } = binaryContentType(operation)
       const contentType = type === undefined
@@ -188,8 +189,7 @@ const renderClient = (
     if (hasRequiredOptions(operation)) {
       return [`options: ${type}`]
     }
-    // Without params the options only hold an optional binary payload, so
-    // calls without arguments keep compiling.
+    // Without params the options only hold an optional payload, so calls without arguments keep compiling.
     return [operation.params ? `options: ${type} | undefined` : `options?: ${type} | undefined`]
   }
 
@@ -201,8 +201,16 @@ const renderClient = (
     if (operation.payloadFormUrlEncoded) {
       return [`${request}.bodyUrlParams(options.payload as any)`]
     }
+    const root = hasRequiredOptions(operation) ? "options" : "options?"
     if (operation.payload) {
-      return [`${request}.bodyJsonUnsafe(options.payload)`]
+      const options = operation.payloadContentType === undefined
+        ? ""
+        : `, { contentType: ${JSON.stringify(operation.payloadContentType)} }`
+      return [
+        isPayloadRequired(operation)
+          ? `${request}.bodyJsonUnsafe(options.payload${options})`
+          : `(request) => ${root}.payload === undefined ? request : ${request}.bodyJsonUnsafe(request, options.payload${options})`
+      ]
     }
     if (binaryContentTypes(operation).length > 0) {
       const { fallback, type } = binaryContentType(operation)
@@ -214,7 +222,6 @@ const renderClient = (
       if (isPayloadRequired(operation)) {
         return [`${request}.bodyUint8Array(options.payload, ${contentType})`]
       }
-      const root = hasRequiredOptions(operation) ? "options" : "options?"
       return [
         `(request) => ${root}.payload === undefined ? request : ${request}.bodyUint8Array(request, options.payload, ${contentType})`
       ]
@@ -1108,10 +1115,11 @@ const binaryContentTypes = (operation: ParsedOperation): ReadonlyArray<string> =
 const hasPayload = (operation: ParsedOperation): boolean =>
   Predicate.isNotUndefined(operation.payload) || binaryContentTypes(operation).length > 0
 
-// Structured payloads are always required, binary payloads follow `requestBody.required`.
+// Form and `application/json` payloads are always required. Binary payloads and
+// other JSON media types follow `requestBody.required`.
 const isPayloadRequired = (operation: ParsedOperation): boolean =>
-  Predicate.isNotUndefined(operation.payload) ||
-  (binaryContentTypes(operation).length > 0 && operation.requestBody?.required === true)
+  (Predicate.isNotUndefined(operation.payload) && operation.payloadContentType === undefined) ||
+  (hasPayload(operation) && operation.requestBody?.required === true)
 
 const hasRequiredOptions = (operation: ParsedOperation): boolean =>
   (Predicate.isNotUndefined(operation.params) && !operation.paramsOptional) || isPayloadRequired(operation)

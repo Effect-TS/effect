@@ -188,13 +188,13 @@ describe("HttpClient generation", () => {
         const json = {
           schema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] }
         }
-        const post = (operationId: string, contentType: string) => ({
+        const post = (operationId: string, required: boolean, ...contentTypes: ReadonlyArray<string>) => ({
           post: {
             operationId,
             parameters: [],
             tags: ["Articles"],
             security: [],
-            requestBody: { required: true, content: { [contentType]: json } },
+            requestBody: { required, content: Object.fromEntries(contentTypes.map((type) => [type, json])) },
             responses: { "204": { description: "No content" } }
           }
         })
@@ -205,17 +205,18 @@ describe("HttpClient generation", () => {
           security: [],
           tags: [],
           paths: {
-            "/vendor": post("vendor", "application/vnd.api+json"),
-            "/charset": post("charset", "application/json; charset=utf-8")
+            "/vendor": post("vendor", true, "application/vnd.api+json"),
+            "/charset": post("charset", true, "application/merge-patch+json", "application/json; charset=utf-8"),
+            "/optional": post("optional", false, "application/*+json", "application/merge-patch+json")
           }
         } as unknown as OpenAPISpec
         const generator = yield* OpenApiGenerator.OpenApiGenerator
-        const warnings: Array<OpenApiGenerator.OpenApiGeneratorWarning> = []
+        const warnings: Array<readonly [string, string | undefined]> = []
         const source = yield* generator.generate(spec, {
           name: "TestClient",
           format,
-          onWarning: (warning) => {
-            warnings.push(warning)
+          onWarning: ({ code, operationId }) => {
+            warnings.push([code, operationId])
           }
         })
         type Options = { payload: { name: string } }
@@ -223,6 +224,7 @@ describe("HttpClient generation", () => {
           loadClient<{
             vendor: (options: Options) => Effect.Effect<unknown>
             charset: (options: Options) => Effect.Effect<unknown>
+            optional: (options: Options | undefined) => Effect.Effect<unknown>
           }>(source)
         )
         const sent: Array<readonly [string, string | undefined, string | undefined]> = []
@@ -239,11 +241,18 @@ describe("HttpClient generation", () => {
         const payload = { name: "a" }
         yield* client.vendor({ payload })
         yield* client.charset({ payload })
+        yield* client.optional({ payload })
+        yield* client.optional(undefined)
         assert.deepStrictEqual(sent, [
           ["/vendor", "{\"name\":\"a\"}", "application/vnd.api+json"],
-          ["/charset", "{\"name\":\"a\"}", "application/json; charset=utf-8"]
+          ["/charset", "{\"name\":\"a\"}", "application/json; charset=utf-8"],
+          ["/optional", "{\"name\":\"a\"}", "application/merge-patch+json"],
+          ["/optional", undefined, undefined]
         ])
-        assert.deepStrictEqual(warnings, [])
+        assert.deepStrictEqual(warnings, [
+          ["request-body-media-type-skipped", "charset"],
+          ["request-body-media-type-skipped", "optional"]
+        ])
       }).pipe(Effect.provide(
         format === "httpclient" ? OpenApiGenerator.layerTransformerSchema : OpenApiGenerator.layerTransformerTs
       ))
