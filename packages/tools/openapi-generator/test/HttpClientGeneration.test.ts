@@ -181,6 +181,74 @@ describe("HttpClient generation", () => {
       ])
     }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
 
+  it.effect.each(["httpclient", "httpclient-type-only"] as const)(
+    "sends JSON payloads with their declared content types in %s",
+    (format) =>
+      Effect.gen(function*() {
+        const json = {
+          schema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] }
+        }
+        const post = (operationId: string, contentType: string) => ({
+          post: {
+            operationId,
+            parameters: [],
+            tags: ["Articles"],
+            security: [],
+            requestBody: { required: true, content: { [contentType]: json } },
+            responses: { "204": { description: "No content" } }
+          }
+        })
+        const spec = {
+          openapi: "3.1.0",
+          info: { title: "Articles", version: "1.0.0" },
+          components: { schemas: {}, securitySchemes: {} },
+          security: [],
+          tags: [],
+          paths: {
+            "/vendor": post("vendor", "application/vnd.api+json"),
+            "/charset": post("charset", "application/json; charset=utf-8")
+          }
+        } as unknown as OpenAPISpec
+        const generator = yield* OpenApiGenerator.OpenApiGenerator
+        const warnings: Array<OpenApiGenerator.OpenApiGeneratorWarning> = []
+        const source = yield* generator.generate(spec, {
+          name: "TestClient",
+          format,
+          onWarning: (warning) => {
+            warnings.push(warning)
+          }
+        })
+        type Options = { payload: { name: string } }
+        const make = yield* Effect.promise(() =>
+          loadClient<{
+            vendor: (options: Options) => Effect.Effect<unknown>
+            charset: (options: Options) => Effect.Effect<unknown>
+          }>(source)
+        )
+        const sent: Array<readonly [string, string | undefined, string | undefined]> = []
+        const client = make(
+          HttpClient.make((request) => {
+            sent.push([
+              new URL(request.url).pathname,
+              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : undefined,
+              request.headers["content-type"]
+            ])
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })))
+          }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
+        )
+        const payload = { name: "a" }
+        yield* client.vendor({ payload })
+        yield* client.charset({ payload })
+        assert.deepStrictEqual(sent, [
+          ["/vendor", "{\"name\":\"a\"}", "application/vnd.api+json"],
+          ["/charset", "{\"name\":\"a\"}", "application/json; charset=utf-8"]
+        ])
+        assert.deepStrictEqual(warnings, [])
+      }).pipe(Effect.provide(
+        format === "httpclient" ? OpenApiGenerator.layerTransformerSchema : OpenApiGenerator.layerTransformerTs
+      ))
+  )
+
   it.effect("returns only the body when a nullable response config is undefined", () =>
     Effect.gen(function*() {
       const spec: OpenAPISpec = {
