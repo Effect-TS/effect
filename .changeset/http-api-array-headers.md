@@ -15,4 +15,4 @@ headers: { "x-tags": Schema.Array(Schema.String) }
 headers: { "x-tags": Schema.fromJsonString(Schema.Array(Schema.String)) }
 ```
 
-The OpenAPI generator's `httpapi` format now generates array and object header parameters as strings, with a `header-parameter-approximated` warning.
+The OpenAPI generator's `httpapi` format now generates header parameters whose schemas allow arrays or objects as strings, with a `header-parameter-approximated` warning.

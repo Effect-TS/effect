@@ -62,8 +62,9 @@ export class OpenApiGenerator extends Context.Service<
  * The `httpapi` format drops all non-security cookie parameters.
  *
  * `HttpApiEndpoint` headers must encode to a string, so the `httpapi` format
- * generates header parameters with array or object schemas as raw strings, with
- * a `header-parameter-approximated` warning.
+ * generates header parameters whose schemas allow arrays or objects, including
+ * schemas without a `type`, as raw strings, with a
+ * `header-parameter-approximated` warning.
  *
  * The `Cookie` header is set before the request reaches the supplied
  * `HttpClient`, so it is subject to that client's request transformations.
@@ -231,7 +232,17 @@ export const make = Effect.gen(function*() {
 
       const multipart = makeMultipartSchemas(spec, options.format, resolveRef)
 
-      const parsed = parseOpenApi(spec, generator, resolveRef, options.format, emitWarning, multipart.transform)
+      const parsed = parseOpenApi(
+        spec,
+        generator,
+        resolveRef,
+        options.format,
+        emitWarning,
+        multipart.transform,
+        JsonSchemaGenerator.makeFindStructured(getDialect(spec), spec.components?.schemas ?? {}, {
+          onEnter: options.onEnter
+        })
+      )
       multipart.finish(generator.schemas)
 
       // TODO: make a CLI option ?
@@ -305,7 +316,8 @@ const parseOpenApi = (
   resolveRef: (ref: string) => unknown,
   format: OpenApiGeneratorFormat,
   emitWarning: WarningEmitter,
-  transformMultipart: (schema: JsonSchema.JsonSchema) => JsonSchema.JsonSchema
+  transformMultipart: (schema: JsonSchema.JsonSchema) => JsonSchema.JsonSchema,
+  findStructured: ReturnType<typeof JsonSchemaGenerator.makeFindStructured>
 ): ParsedOperation.ParsedOpenApi => {
   const operations: Array<ParsedOperation.ParsedOperation> = []
   const reservedSchemaNames = new Set<string>(Object.keys(spec.components?.schemas ?? {}))
@@ -413,19 +425,6 @@ const parseOpenApi = (
             break
           }
           case "header": {
-            if (isHttpApi && isStructuredSchema(parameter.schema, resolveRef)) {
-              const { description } = resolveReference(parameter.schema, resolveRef, true)
-              op.parameters.header.push({
-                ...parsedParameter,
-                schema: { type: "string", ...(typeof description === "string" ? { description } : undefined) }
-              })
-              warnForOperation(emitWarning, op, {
-                code: "header-parameter-approximated",
-                message:
-                  `Header parameter "${parameter.name}" was approximated as a string because array and object headers are not supported.`
-              })
-              break
-            }
             op.parameters.header.push(parsedParameter)
             break
           }
@@ -491,7 +490,22 @@ const parseOpenApi = (
           op.querySchemaOptional = queryParameterSchema.optional
         }
 
-        const headerParameterSchema = buildParameterSchema(op.parameters.header)
+        const structuredHeaders = findStructured(
+          Object.fromEntries(op.parameters.header.map(({ name, schema }) => [name, schema as JsonSchema.JsonSchema]))
+        )
+        const headerParameterSchema = buildParameterSchema(op.parameters.header.map((parameter) => {
+          if (!structuredHeaders.has(parameter.name)) return parameter
+          warnForOperation(emitWarning, op, {
+            code: "header-parameter-approximated",
+            message:
+              `Header parameter "${parameter.name}" was approximated as a string because its schema allows arrays or objects, which headers do not support.`
+          })
+          const { description } = resolveReference(parameter.schema, resolveRef, true)
+          return {
+            ...parameter,
+            schema: { type: "string", ...(typeof description === "string" ? { description } : undefined) }
+          }
+        }))
         if (headerParameterSchema !== undefined) {
           op.headersSchema = addSchema(`${schemaId}Headers`, headerParameterSchema.schema, op)
           op.headersSchemaOptional = headerParameterSchema.optional
@@ -1547,29 +1561,6 @@ const isPrimitiveSchema = (
   return members.length > 0
 }
 
-const isStructuredSchema = (
-  input: unknown,
-  resolveRef: (ref: string) => unknown,
-  ancestors: Set<unknown> = new Set()
-): boolean => {
-  const schema = resolveReference(input, resolveRef)
-  if (!Predicate.isObject(schema) || ancestors.has(schema)) {
-    return false
-  }
-  const types: ReadonlyArray<unknown> = Array.isArray(schema.type) ? schema.type : [schema.type]
-  if (
-    types.includes("array") || types.includes("object") ||
-    (schema.type === undefined && ("properties" in schema || "items" in schema))
-  ) {
-    return true
-  }
-  ancestors.add(schema)
-  const structured = [schema.anyOf, schema.oneOf, schema.allOf].filter(Array.isArray).flat()
-    .some((member) => isStructuredSchema(member, resolveRef, ancestors))
-  ancestors.delete(schema)
-  return structured
-}
-
 const resolveReference = (
   input: unknown,
   resolveRef: (ref: string) => unknown,
@@ -1577,7 +1568,12 @@ const resolveReference = (
 ): any => {
   let current = input
   let description: string | undefined
+  const seen = new Set<string>()
   while (Predicate.isObject(current) && typeof current.$ref === "string") {
+    if (seen.has(current.$ref)) {
+      throw new Error(`Circular $ref ${JSON.stringify(current.$ref)}`)
+    }
+    seen.add(current.$ref)
     if (preserveDescription && typeof current.description === "string") {
       description ??= current.description
     }

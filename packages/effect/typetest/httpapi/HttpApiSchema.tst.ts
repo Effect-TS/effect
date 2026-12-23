@@ -172,6 +172,9 @@ describe("HttpApiSchema", () => {
     expect(HttpApiSchema.WithHeaders).type.not.toBeCallableWith(Schema.String, Schema.Struct(headers))
     expect(HttpApiSchema.Upgrade).type.not.toBeCallableWith({ protocol: "tcp", headers })
     expect(HttpApiSchema.Upgrade).type.not.toBeCallableWith({ protocol: "tcp", headers: Schema.Struct(headers) })
+    // Variables skip excess property checks, so no overload may ignore `headers`
+    const options = { protocol: "tcp", headers }
+    expect(HttpApiSchema.Upgrade).type.not.toBeCallableWith(options)
     expect(HttpApiSchema.encodeToWithHeaders).type.not.toBeCallableWith(
       { body: Schema.String, headers },
       { decode: () => "", encode: () => ({ body: "", headers: { "x-a": [] } }) }

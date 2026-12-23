@@ -3813,6 +3813,80 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
       }
     ))
 
+  it.effect("loads httpapi output for header parameters without a type", () =>
+    Effect.gen(function*() {
+      const schemas = {
+        "x-min-length": { minLength: 1 },
+        "x-pattern": { pattern: "^abc" },
+        "x-additional": { additionalProperties: { type: "string" } },
+        "x-prefix": { prefixItems: [{ type: "string" }] },
+        "x-untyped-ref": { $ref: "#/components/schemas/Untyped" },
+        "x-recursive": { $ref: "#/components/schemas/Recursive" },
+        "x-any": {},
+        "x-enum": { enum: ["a", "b"] },
+        "x-narrowed": { allOf: [{ type: "string" }, { minLength: 1 }] }
+      }
+      const { source, warnings } = yield* generateHttpApi({
+        openapi: "3.1.0",
+        info: { title: "Headers API", version: "1.0.0" },
+        paths: {
+          "/items": {
+            get: {
+              operationId: "listItems",
+              parameters: Object.entries(schemas).map(([name, schema]) => ({ name, in: "header", schema })),
+              responses: { 200: { description: "OK" } },
+              tags: ["Items"],
+              security: []
+            }
+          }
+        },
+        components: {
+          schemas: {
+            Untyped: { minLength: 1 },
+            Recursive: { anyOf: [{ type: "string" }, { $ref: "#/components/schemas/RecursiveList" }] },
+            RecursiveList: { type: "array", items: { $ref: "#/components/schemas/Recursive" } }
+          },
+          securitySchemes: {}
+        },
+        security: [],
+        tags: [{ name: "Items" }]
+      } as any)
+
+      assert.deepStrictEqual(
+        warnings.map(({ code, message }) => [code, message.split("\"")[1]]),
+        ["x-min-length", "x-pattern", "x-additional", "x-prefix", "x-untyped-ref", "x-recursive"]
+          .map((name) => ["header-parameter-approximated", name])
+      )
+      yield* withReexportedHttpApi(source, (spec) => {
+        assert.deepStrictEqual(
+          spec.paths["/items"].get?.parameters.map(({ name }) => name),
+          Object.keys(schemas)
+        )
+      })
+    }))
+
+  it.effect("fails instead of hanging on circular parameter references", () =>
+    Effect.gen(function*() {
+      const generator = yield* OpenApiGenerator.OpenApiGenerator
+      const exit = yield* generator.generate({
+        ...cookieParameterSpec,
+        paths: {
+          "/greeting": {
+            get: {
+              ...cookieParameterSpec.paths["/greeting"].get!,
+              parameters: [{ name: "locale", in: "cookie", required: true, schema: { $ref: "#/components/schemas/A" } }]
+            }
+          }
+        },
+        components: {
+          schemas: { A: { $ref: "#/components/schemas/B" }, B: { $ref: "#/components/schemas/A" } },
+          securitySchemes: {}
+        }
+      }, { name: "TestClient", format: "httpclient" }).pipe(Effect.exit)
+      assert.isTrue(Exit.isFailure(exit))
+      assert.include(String(Exit.isFailure(exit) && exit.cause), "Circular $ref")
+    }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
+
   describe("QUERY", () => {
     const queryOperation: OpenAPISpecOperation = {
       operationId: "search",

@@ -810,7 +810,10 @@ const upgradeSchema = Schema.declare(Socket.isSocket).pipe(status(101))
  * @category constructors
  * @since 4.0.6
  */
-export function Upgrade(options: { readonly protocol: string }): Upgrade<never>
+export function Upgrade(options: {
+  readonly protocol: string
+  readonly headers?: undefined
+}): Upgrade<never>
 /**
  * @stability unstable
  */
