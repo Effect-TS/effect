@@ -2118,7 +2118,7 @@ export const runWith = <const Name extends string, Input, E, R, ContextInput, RP
   return Effect.fnUntraced(
     function*(args: ReadonlyArray<string>) {
       const { builtIns } = yield* CliConfig.CliConfig
-      const { tokens, trailingOperands } = Lexer.lex(args)
+      const { tokens: lexedTokens, trailingOperands } = Lexer.lex(args)
 
       // 1. Collect known global flags from the command tree
       const allFlags = getGlobalFlagsForCommandTree(command, builtIns)
@@ -2126,8 +2126,8 @@ export const runWith = <const Name extends string, Input, E, R, ContextInput, RP
       // 2. Extract global flag tokens
       const allFlagParams = allFlags.flatMap((f) => Param.extractSingleParams(f.flag))
       const globalRegistry = Parser.createFlagRegistry(allFlagParams.filter(Param.isFlagParam))
-      const { flagMap, remainder, errors: globalFlagErrors } = Parser.consumeGlobalFlags(
-        tokens,
+      const { flagMap, tokens, remainder, errors: globalFlagErrors } = Parser.consumeGlobalFlags(
+        lexedTokens,
         command,
         globalRegistry
       )

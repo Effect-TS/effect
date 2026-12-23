@@ -4,8 +4,8 @@ import { Json5, Jsonc } from "effect/encoding"
 
 const parse = (input: string): unknown => Result.getOrThrow(Jsonc.parse(input))
 
-const failureMessage = (input: string): string => {
-  const error = Result.getOrThrow(Result.flip(Jsonc.parse(input)))
+const failureMessage = (input: string, options?: Parameters<typeof Jsonc.parse>[1]): string => {
+  const error = Result.getOrThrow(Result.flip(Jsonc.parse(input, options)))
   assert.strictEqual(error.kind, "Decode")
   assert.strictEqual(error.module, "Jsonc")
   assert.strictEqual(error.input, input)
@@ -122,5 +122,28 @@ describe("Jsonc", () => {
 
   it("locates errors beyond the JavaScript call-stack limit", () => {
     assert.strictEqual(failureMessage("[".repeat(10_000) + "?"), "Invalid JSONC at line 1, column 10001")
+  })
+
+  it("accepts trailing commas only with allowTrailingComma", () => {
+    const input = "{\"a\": [1, // line\n], \"b\": {\"c\": [2,],}, /* block */ }"
+    assert.deepStrictEqual(Result.getOrThrow(Jsonc.parse(input, { allowTrailingComma: true })), {
+      a: [1],
+      b: { c: [2] }
+    })
+    assert.strictEqual(failureMessage(input, { allowTrailingComma: false }), "Invalid JSONC at line 2, column 1")
+    assert.strictEqual(failureMessage(input), "Invalid JSONC at line 2, column 1")
+  })
+
+  it.each([
+    ["[1,,]", 4],
+    ["{\"a\":1,,}", 8],
+    ["[,]", 2],
+    ["{,}", 2],
+    ["[1,] /* open", 13],
+    ["{a:1,}", 2],
+    ["['a',]", 2]
+  ])("rejects %j even with allowTrailingComma", (input, column) => {
+    assert.strictEqual(failureMessage(input, { allowTrailingComma: true }), `Invalid JSONC at line 1, column ${column}`)
+    failureMessage(input)
   })
 })

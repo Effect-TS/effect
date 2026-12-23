@@ -180,6 +180,54 @@ describe("hydrating under other props", () => {
     }).pipe(Effect.provide(layer), Effect.scoped)
   })
 
+  it.effect("gives a reader of a placed provider its adopted value on the first render", () =>
+    Effect.gen(function*() {
+      const drawn: Array<string> = []
+      const Order = Component.define({
+        name: "Order",
+        props: OrderProps,
+        model: Schema.String,
+        message: Switched,
+        shares: ({ model }) => model
+      }).make({
+        init: ($) => $.props.order,
+        onPropsChange: (props) => Switched.Switched({ order: props.order }),
+        update: (_, { order }) => order
+      })
+      const Reader = Html.component({
+        name: "Reader",
+        props: OrderProps,
+        model: Schema.Null,
+        message: Schema.Never,
+        reads: { order: Order }
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => {
+          const text = `${h.props.order}/${h.reads.order}`
+          drawn.push(text)
+          return h.p(text)
+        }
+      })
+      const Host = Html.component({
+        name: "Host",
+        props: OrderProps,
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.div(Order(h, { props: h.props, view: () => Reader(h, { props: h.props }) }))
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Host, { order: "order-1" })
+      const app = yield* container(rendered.html)
+      drawn.length = 0
+      const root = yield* HtmlHydrate.hydrateEffect(Host, { order: "order-2" }, app, rendered.state)
+      yield* root.adopted
+      assert.strictEqual(app.textContent, "order-2/order-2")
+      assert.deepStrictEqual(drawn, ["order-2/order-2"])
+    }))
+
   it.effect("passes Ssr.ssr", () =>
     Effect.gen(function*() {
       const { Reader } = makeReader()

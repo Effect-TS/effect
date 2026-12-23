@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Route } from "effect/ui"
-import { labelOf } from "./domain/Domain.ts"
+import { labelOf } from "./domain/domains/Domain.ts"
 
 export const AppRoute = Route.union({
   Search: Route.make("/", { search: { q: Schema.optional(Schema.String) } }),

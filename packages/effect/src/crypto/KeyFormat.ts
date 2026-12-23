@@ -33,13 +33,14 @@
  *   uncompressed points.
  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
  *   `d` alone, and other runtimes reject it.
- * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
- *   expanded key, as OpenSSL writes by default, is reduced to the seed without
- *   checking the expanded key. One without the seed fails with an
+ * - ML-DSA JWKs are `AKP` keys (RFC 9964), whose required `alg` names the
+ *   parameter set and whose `priv` is the seed. A PKCS#8 key holding both the
+ *   seed and the expanded key, as OpenSSL writes by default, is reduced to the
+ *   seed without checking the expanded key. One without the seed fails with an
  *   `Unsupported` reason.
  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
- *   material.
+ *   material, or `kty`, `alg`, and the key material for `AKP` keys.
  * - Callers parse and serialize JSON themselves.
  *
  * @stability unstable
@@ -81,8 +82,9 @@ export type Role = "public" | "private" | "secret"
 export type Direction = "decode" | "encode"
 
 /**
- * A JSON Web Key (RFC 7517) with the native Web Crypto field types and
- * mutability, usable without DOM declarations.
+ * A JSON Web Key (RFC 7517), including the RFC 9964 `AKP` members, with the
+ * native Web Crypto field types and mutability, usable without DOM
+ * declarations.
  *
  * @stability unstable
  * @category models
@@ -102,6 +104,8 @@ export interface JsonWebKey {
   n?: string
   oth?: Array<{ d?: string; r?: string; t?: string }>
   p?: string
+  priv?: string
+  pub?: string
   q?: string
   qi?: string
   use?: string
@@ -157,9 +161,11 @@ export const pkcs8: Format<"private", Direction, Uint8Array> = { _tag: "pkcs8", 
  *
  * **Details**
  *
- * `decodePublic` rejects a JWK with `d`, and `decodePrivate` requires it.
- * `kty`, `crv`, and `alg` must match the algorithm when present. Written JWKs
- * contain only `kty`, `crv`, and the key material.
+ * `decodePublic` rejects a JWK with `d` or `priv`, and `decodePrivate`
+ * requires `d`, or `priv` for ML-DSA. `kty`, `crv`, and `alg` must match the
+ * algorithm when present, and ML-DSA keys require `alg`. Written JWKs contain
+ * only `kty`, `crv`, and the key material, with `alg` instead of `crv` for
+ * ML-DSA.
  *
  * Ed25519 and X25519 private JWKs need a correct `x`: Bun and Deno accept `d`
  * alone, but other runtimes reject it.
@@ -290,8 +296,6 @@ const invalidKey = (method: string, description: string) => internal.invalidKey(
 
 const unsupported = (method: string, description: string) =>
   internal.fail("KeyFormat", method, new CryptoError.Unsupported({ description }))
-
-const mlDsaJwk = "ML-DSA keys are not read or written as JWK"
 
 const familyOf = (algorithm: AsymmetricAlgorithm | SecretAlgorithm): Asymmetric.Family | undefined => {
   switch ("_tag" in algorithm ? algorithm._tag : undefined) {
@@ -487,7 +491,7 @@ const secretAlgs: Record<SecretAlgorithm["name"], string> = {
   aes256Kw: "A256KW"
 }
 
-type JoseAlgorithm = Exclude<AsymmetricAlgorithm, Signature.MlDsa> | SecretAlgorithm
+type JoseAlgorithm = AsymmetricAlgorithm | SecretAlgorithm
 
 const joseOf = (algorithm: JoseAlgorithm): Jose => {
   if (!("_tag" in algorithm) || algorithm._tag === "AesKw") {
@@ -512,11 +516,24 @@ const joseOf = (algorithm: JoseAlgorithm): Jose => {
         crv: undefined,
         algs: [algorithm.hash.name === "SHA-1" ? "RSA-OAEP" : `RSA-OAEP-${hashBits(algorithm.hash)}`]
       }
+    case "MlDsa":
+      return { kty: "AKP", crv: undefined, algs: [`ML-DSA-${algorithm.parameterSet}`] }
   }
 }
 
 const publicMembers = ["kty", "crv", "x", "y", "n", "e"] as const
 const privateMembers = [...publicMembers, "d", "p", "q", "dp", "dq", "qi"] as const
+// RFC 9964: an `AKP` key's required `alg` names its parameter set, as `crv`
+// names a curve.
+const akpPublicMembers = ["kty", "alg", "pub"] as const
+const akpPrivateMembers = [...akpPublicMembers, "priv"] as const
+
+const membersOf = (kty: unknown, role: "public" | "private"): ReadonlyArray<string> =>
+  kty === "AKP"
+    ? role === "public" ? akpPublicMembers : akpPrivateMembers
+    : role === "public"
+    ? publicMembers
+    : privateMembers
 
 const pick = (jwk: JsonWebKey, members: ReadonlyArray<string>): JsonWebKey => {
   const out: Record<string, unknown> = {}
@@ -540,16 +557,22 @@ const checkJwk = (data: unknown, algorithm: JoseAlgorithm, role: Role): JsonWebK
       ? `Expected a JWK without crv, not ${String(data.crv)}`
       : `Expected a JWK with crv ${expected.crv}, not ${String(data.crv)}`
   }
-  if (data.alg !== undefined && !expected.algs.includes(data.alg as string)) {
+  if (
+    expected.kty === "AKP"
+      ? data.alg !== expected.algs[0]
+      : data.alg !== undefined && !expected.algs.includes(data.alg as string)
+  ) {
     return `Expected a JWK with alg ${expected.algs.join(" or ")}, not ${String(data.alg)}`
   }
   switch (role) {
     case "public":
-      if (data.d !== undefined) return "A public JWK cannot contain d"
-      return pick({ ...data, kty: expected.kty }, publicMembers)
-    case "private":
-      if (typeof data.d !== "string") return "A private JWK must contain d"
-      return pick({ ...data, kty: expected.kty }, privateMembers)
+      if (data.d !== undefined || data.priv !== undefined) return "A public JWK cannot contain d or priv"
+      return pick({ ...data, kty: expected.kty }, membersOf(expected.kty, role))
+    case "private": {
+      const member = expected.kty === "AKP" ? "priv" : "d"
+      if (typeof data[member] !== "string") return `A private JWK must contain ${member}`
+      return pick({ ...data, kty: expected.kty }, membersOf(expected.kty, role))
+    }
     case "secret":
       if (typeof data.k !== "string") return "A secret JWK must contain k"
       return { kty: "oct", k: data.k }
@@ -570,7 +593,6 @@ const decodeAsymmetric = <K>(
 
     let input: { readonly format: "spki" | "pkcs8" | "jwk"; readonly data: BufferSource | JsonWebKey }
     if (format._tag === "jwk") {
-      if (algorithm._tag === "MlDsa") return unsupported(method, mlDsaJwk)
       const checked = checkJwk(data, algorithm, role)
       if (typeof checked === "string") return invalidKey(method, checked)
       input = { format: "jwk", data: checked }
@@ -628,7 +650,7 @@ const decodeAsymmetric = <K>(
  * The format must hold public keys: {@link spki}, {@link jwk}, or
  * `pem(spki)`. The key is imported on the `WebCrypto` reference and stored as
  * bytes. Malformed data, a key of another algorithm or curve, or a JWK with
- * `d` fails with an `InvalidKey` reason.
+ * `d` or `priv` fails with an `InvalidKey` reason.
  *
  * **Example** (Reading a PEM public key)
  *
@@ -660,7 +682,8 @@ export const decodePublic = <A extends AsymmetricAlgorithm, Data>(
  * The format must hold private keys: {@link pkcs8}, {@link jwk},
  * {@link pkcs1}, {@link sec1}, or their PEM forms. PKCS#1 and SEC1 are
  * converted to PKCS#8 before the import. Malformed data, a key of another
- * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
+ * algorithm or curve, or a JWK without `d` (`priv` for ML-DSA) fails with an
+ * `InvalidKey` reason.
  * An EC private key without its public point fails with an `Unsupported`
  * reason on every runtime, because Safari and Firefox before 132 cannot import
  * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
@@ -720,7 +743,6 @@ const encodeAsymmetric = (
       return internal.notExtractable("KeyFormat", "encode")
     }
     const target = format._tag === "jwk" ? "jwk" : format._tag === "spki" ? "spki" : "pkcs8"
-    if (target === "jwk" && key.algorithm._tag === "MlDsa") return unsupported("encode", mlDsaJwk)
     if (stored._tag === "Bytes") {
       // Stored keys are PKCS#8 or SPKI after the spec's prefix, if any.
       if (target === "pkcs8" && role === "private") {
@@ -737,7 +759,8 @@ const encodeAsymmetric = (
         ? await Asymmetric.importPrivate(subtle, stored.bytes, spec, true)
         : await Asymmetric.importPublic(subtle, stored.bytes, spec)
       if (target === "jwk") {
-        return pick(await subtle.exportKey("jwk", cryptoKey), role === "private" ? privateMembers : publicMembers)
+        const exported = await subtle.exportKey("jwk", cryptoKey)
+        return pick(exported, membersOf(exported.kty, role))
       }
       return new Uint8Array(await subtle.exportKey(target, cryptoKey))
     })
@@ -753,14 +776,14 @@ const encodeAsymmetric = (
  * and the PEM forms of SPKI and PKCS#8. PKCS#1 and SEC1 cannot be written.
  *
  * PEM output uses 64-column lines. JWK output contains only `kty`, `crv`, and
- * the key material. A non-extractable `CryptoKey`-backed key fails with a
- * `NotExtractable` reason.
+ * the key material, with `alg` instead of `crv` for ML-DSA. A
+ * non-extractable `CryptoKey`-backed key fails with a `NotExtractable` reason.
  *
  * **Example** (Writing a public key as JWK)
  *
  * ```ts import.meta.vitest
- * import { Effect, Layer } from "effect"
- * import { KeyFormat, SecureRandom, Signature } from "effect/crypto"
+ * import { Effect } from "effect"
+ * import { KeyFormat, Signature } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
  *   const signature = yield* Signature.Signature
@@ -769,8 +792,7 @@ const encodeAsymmetric = (
  *   return [jwk.kty, jwk.crv]
  * })
  *
- * const layer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
- * await Effect.runPromise(program.pipe(Effect.provide(layer))) // => ["OKP", "Ed25519"]
+ * await Effect.runPromise(program.pipe(Effect.provide(Signature.layerWebCrypto))) // => ["OKP", "Ed25519"]
  * ```
  *
  * @stability unstable

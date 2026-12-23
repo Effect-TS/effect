@@ -79,8 +79,8 @@ export const rfc7515 = {
 const { d: _rsaD, dp: _dp, dq: _dq, p: _p, q: _q, qi: _qi, ...rs256Public } = rfc7515.rs256.jwk
 const { d: _ecD, ...es256Public } = rfc7515.es256.jwk
 
-export const rs256PublicJwk: Jwk.PublicJwk = rs256Public
-export const es256PublicJwk: Jwk.PublicJwk = es256Public
+export const rs256PublicJwk = rs256Public satisfies Jwk.PublicJwk
+export const es256PublicJwk = es256Public satisfies Jwk.PublicJwk
 
 // 32 bytes, the only length `dir`/A256GCM accepts.
 export const secret = new Uint8Array(32).fill(7)

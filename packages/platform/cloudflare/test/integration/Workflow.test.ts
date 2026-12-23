@@ -132,6 +132,27 @@ describe("Cloudflare cluster integration | Workflow", () => {
       assert.strictEqual(state.queueRuns.item, 1, "The durable queue item was processed more than once")
     }), 60_000)
 
+  it.effect(
+    "deletes a completed execution after its retention and runs it again on reuse",
+    () =>
+      Effect.gen(function*() {
+        const cluster = yield* makeCluster
+        const execute = cluster.fetchJson("/workflow/execute?name=expiring&id=short")
+
+        assert.strictEqual((yield* execute).result, 1)
+
+        yield* cluster.waitUntil(
+          "The completed execution was not deleted after its retention",
+          Effect.map(
+            cluster.fetchJson("/workflow/poll?name=expiring&id=short"),
+            (result) => result._tag === "None"
+          )
+        )
+        assert.strictEqual((yield* execute).result, 2, "The expired idempotency key did not start a new execution")
+      }),
+    60_000
+  )
+
   it.effect("persists a workflow interruption", () =>
     Effect.gen(function*() {
       const cluster = yield* makeCluster

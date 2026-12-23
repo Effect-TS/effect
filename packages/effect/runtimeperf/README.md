@@ -88,6 +88,16 @@ always fail.
 
 ## Faster feedback while editing
 
+For the Schema interpreter, start with five cases covering order decoding, an
+encoding failure, synchronous and suspended records, and overlapping union
+members. Run the broader comparison before keeping a change. Both commands
+compare the current working tree with the local `main` branch.
+
+```sh
+pnpm runtimeperf-compare schema --base main --preset interpreter-smoke --quick
+pnpm runtimeperf-compare schema --base main --preset interpreter --time 175 --fail-on-regression
+```
+
 Preview the selection before starting a run. `--list` prints the cases, worker
 and preparation counts, and the configured warmup plus measurement budget. It
 does not create worktrees, compile modules, or run workers. Startup, preparation,

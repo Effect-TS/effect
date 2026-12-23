@@ -363,6 +363,8 @@ Build http clients with the `HttpClient` module.
 
 `HttpApi` gives you schema-first, type-safe HTTP APIs with runtime validation, typed clients, and OpenAPI docs from one definition.
 
+Set response statuses by name, e.g. `{ httpApiStatus: "NotFound" }` or `HttpApiSchema.status("NotFound")`.
+
 - **[Getting started with HttpApi](./ai-docs/src/51_http-server/10_basics.ts)**:
   Define a schema-first API, implement handlers, secure endpoints with
   middleware, serve it over HTTP, and call it using a generated typed client.
@@ -425,6 +427,10 @@ responses.
 - **[Stateful chat sessions](./ai-docs/src/71_ai/30_chat.ts)**:
   The AI `Chat` module maintains conversation history automatically. Build
   AI agents or chat assistants.
+- **[Applying policies to every provider request](./ai-docs/src/71_ai/40_provider-transformer.ts)**:
+  Use `LanguageModel.layerProviderTransformer` to wrap the requests language
+  models send to their providers. This example gives each agent run a token
+  budget. The same hook can track costs, limit request rates, or cache responses.
 
 ## Building distributed applications with cluster
 

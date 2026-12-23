@@ -12,21 +12,47 @@ import * as submit from "./submit.ts"
 import * as url from "./url.ts"
 
 /** @internal */
+export const HTML = "http://www.w3.org/1999/xhtml"
+
+/** @internal */
 export const SVG = "http://www.w3.org/2000/svg"
 
 /** @internal */
-export const inSvg = (parent: globalThis.Node | undefined): boolean => {
-  if ((parent as globalThis.Element | undefined)?.namespaceURI !== SVG) return false
-  const name = (parent as globalThis.Element).localName
-  return name !== "foreignObject" && name !== "desc" && name !== "title"
+export const MathML = "http://www.w3.org/1998/Math/MathML"
+
+/**
+ * The namespace the HTML parser gives a `tag` element under `parent`, or
+ * `undefined` for HTML. Mirrors `namespaceOf` in `server.ts`, except that
+ * `annotation-xml` children stay MathML: browsers don't render them, so the
+ * encoding check isn't worth its bytes.
+ *
+ * @internal
+ */
+export const namespaceIn = (parent: globalThis.Node | undefined, tag: string): string | undefined => {
+  const element = parent as globalThis.Element | undefined
+  const name = element?.localName
+  switch (element?.namespaceURI) {
+    case SVG:
+      if (name !== "foreignObject" && name !== "desc" && name !== "title") return SVG
+      break
+    case MathML:
+      if (
+        !(name === "mi" || name === "mo" || name === "mn" || name === "ms" || name === "mtext") || tag === "mglyph" ||
+        tag === "malignmark"
+      ) {
+        // Text integration points hold HTML, except for these two MathML elements.
+        return MathML
+      }
+  }
+  return tag === "svg" ? SVG : tag === "math" ? MathML : undefined
 }
 
 // An element fits under `parent` if its namespace is the one `createElement` would give it there.
 /** @internal */
 export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
   node.nodeType !== 1 ||
-  ((node as globalThis.Element).localName === "svg" || inSvg(parent)) ===
-    ((node as globalThis.Element).namespaceURI === SVG)
+  (node as globalThis.Element).namespaceURI ===
+    (namespaceIn(parent, (node as globalThis.Element).localName) ?? HTML)
 
 /** @internal */
 export const attributeOf = (
@@ -935,7 +961,8 @@ export const makeHost = (
       }
     },
     createElement(tag, _props, parent) {
-      if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
+      const namespace = namespaceIn(parent, tag)
+      if (namespace !== undefined) return document.createElementNS(namespace, tag)
       const element = document.createElement(tag)
       if (tag.length === 4 && tag.toLowerCase() === "form") form(element)
       return element
@@ -971,6 +998,13 @@ export const makeHost = (
         url.blockedAttribute(element.localName, normalized, value)
       ) {
         value = undefined
+      }
+      // The HTML parser puts `xlink:href` on SVG and MathML elements in the XLink namespace.
+      if (normalized === "xlink:href" && element.namespaceURI !== HTML) {
+        const XLink = "http://www.w3.org/1999/xlink"
+        if (value === undefined) element.removeAttributeNS(XLink, "href")
+        else element.setAttributeNS(XLink, normalized, value)
+        return
       }
       // A control named "style" can shadow the form's native getter.
       const style = normalized === "style"

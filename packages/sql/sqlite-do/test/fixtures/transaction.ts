@@ -11,6 +11,14 @@ export class TransactionObject {
     const program = Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       yield* sql`CREATE TABLE writes (id INTEGER PRIMARY KEY)`
+      if (mode === "/concurrent") {
+        yield* Effect.forEach(
+          [1, 2, 3],
+          (id) => sql.withTransaction(Effect.andThen(sql`INSERT INTO writes VALUES (${id})`, Effect.sleep(0))),
+          { concurrency: "unbounded", discard: true }
+        )
+        return { rows: yield* sql`SELECT count(*) AS n FROM writes` }
+      }
       // Queue an outside timer before the transaction closes the input gate.
       const outside = yield* Effect.forkScoped(sql`SELECT count(*) AS n FROM writes`)
       // Exhaust the operation budget using synchronous SQL, not explicit yieldNow.

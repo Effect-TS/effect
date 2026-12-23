@@ -38,6 +38,8 @@ const guidance = {
 }
 
 const maxNesting = 100
+// Padding is the only output not bounded by the source length, so cap it for the whole document.
+const maxPaddedCells = 0x10000
 
 const unsupported = (
   type: keyof typeof guidance,
@@ -242,6 +244,7 @@ interface BlockNode {
   label: string | undefined
   attributes: Record<string, string>
   header: Array<string>
+  rows: Array<Array<string>>
   alignments: Array<Markdown.Alignment>
   /** The leading reference and footnote definitions, kept as literal text. */
   definitions: string
@@ -414,6 +417,7 @@ const parse = (
       column,
       message: `Markdown nested more than ${maxNesting} levels deep is not supported (line ${line}).`
     })
+  let paddedCells = 0
   const definitions = new Set<string>()
   // Inline wrapper depths, so each wrap checks only its direct children.
   const depths = new Map<RawInline, number>()
@@ -452,6 +456,7 @@ const parse = (
     label: undefined,
     attributes: {},
     header: [],
+    rows: [],
     alignments: [],
     definitions: "",
     source: "",
@@ -543,7 +548,7 @@ const parse = (
     parent.type === "list"
       ? type === "item"
       : isContainer(parent.type) && !parent.leaf && type !== "item"
-  const acceptsLines = (type: BlockType) => type === "paragraph" || type === "code" || type === "table"
+  const acceptsLines = (type: BlockType) => type === "paragraph" || type === "code"
 
   const remove = (block: BlockNode) => {
     const siblings = block.parent?.children ?? []
@@ -713,8 +718,25 @@ const parse = (
           return NO_MATCH
         }
         return MATCHED
-      case "table":
-        return blank || indented || startsBlock() ? NO_MATCH : MATCHED
+      case "table": {
+        if (blank || indented || startsBlock()) {
+          return NO_MATCH
+        }
+        const cells = splitRow(rest())
+        const padding = Math.max(0, block.header.length - cells.length)
+        if (paddedCells + padding > maxPaddedCells) {
+          problems.push({
+            line: lineNumber,
+            column: offset,
+            message:
+              `Markdown table rows missing more than ${maxPaddedCells} cells in total are not supported (line ${lineNumber}).`
+          })
+          return NO_MATCH
+        }
+        paddedCells += padding
+        block.rows.push(cells)
+        return CONSUMED
+      }
       case "directive": {
         if (block.leaf) {
           return NO_MATCH
@@ -1866,14 +1888,15 @@ const parse = (
     )
   }
   const row = (
+    table: BlockNode,
     cells: ReadonlyArray<string>,
-    line: number,
-    depth: number
+    line: number
   ): Markdown.TableRow => ({
     _tag: "TableRow",
-    cells: cells.map((cell) => ({
+    // As in GFM, the header's width pads short rows and drops excess cells.
+    cells: table.header.map((_, column) => ({
       _tag: "TableCell",
-      content: parseInlines(cell, line, depth)
+      content: parseInlines(cells[column] ?? "", line, table.depth)
     }))
   })
   const toListItem = (item: BlockNode): Markdown.ListItem => {
@@ -1929,10 +1952,8 @@ const parse = (
         return {
           _tag: "Table",
           alignments: block.alignments,
-          headerRow: row(block.header, block.line, block.depth),
-          bodyRows: block.text.split("\n").slice(0, -1).map((text, index) =>
-            row(splitRow(text), block.line + 2 + index, block.depth)
-          )
+          headerRow: row(block, block.header, block.line),
+          bodyRows: block.rows.map((cells, index) => row(block, cells, block.line + 2 + index))
         }
       case "directive": {
         const problem = block.problem ??

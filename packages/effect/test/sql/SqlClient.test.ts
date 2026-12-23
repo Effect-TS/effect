@@ -153,6 +153,7 @@ const makeClient = (options: {
   readonly begin?: SqlClient.SqlClient.MakeOptions["begin"]
   readonly borrow?: boolean | undefined
   readonly commit?: Effect.Effect<void, SqlError.SqlError> | undefined
+  readonly isTransaction?: SqlClient.SqlClient.MakeOptions["isTransaction"]
   readonly prepareTransactionControls?: boolean | undefined
   readonly release?: Effect.Effect<void> | undefined
   readonly releaseSavepoint?: boolean | undefined
@@ -185,6 +186,7 @@ const makeClient = (options: {
     spanAttributes: [],
     prepareTransactionControls: options.prepareTransactionControls,
     begin: options.begin,
+    isTransaction: options.isTransaction,
     releaseSavepoint: options.releaseSavepoint ? (name) => `RELEASE SAVEPOINT ${name}` : undefined,
     borrower: options.borrow ? (f) => Effect.andThen(record("borrow"), f(connection)) : undefined,
     commit: commit === undefined ? undefined : () => Effect.andThen(record("COMMIT"), commit)
@@ -347,6 +349,33 @@ describe("SqlClient", () => {
       assert.deepStrictEqual(calls, ["BEGIN", "COMMIT", "release"])
     }))
 
+  it.effect.each([true, false])(
+    "fails statements and nested transactions after the database ends the transaction (driver error: %s)",
+    (driverError) =>
+      Effect.gen(function*() {
+        let open = true
+        const lost = sqlError("connection lost")
+        const { calls, sql } = yield* makeClient({
+          isTransaction: () => open || (driverError && lost)
+        })
+        const [statement, nested] = yield* sql.withTransaction(Effect.gen(function*() {
+          open = false
+          return [
+            yield* Effect.flip(sql`SELECT 'statement'`),
+            yield* Effect.flip(sql.withTransaction(sql`SELECT 'nested'`))
+          ] as const
+        }))
+        if (driverError) {
+          assert.strictEqual(statement, lost)
+          assert.strictEqual(nested, lost)
+        } else {
+          assertEnded(statement)
+          assertEnded(nested)
+        }
+        assert.deepStrictEqual(calls, ["BEGIN", "COMMIT", "release"])
+      })
+  )
+
   it.effect.each([false, true])(
     "leaves the connection alone for savepoints that outlive their outer transaction (fails: %s)",
     (fails) =>
@@ -461,6 +490,21 @@ describe("SqlClient", () => {
         "COMMIT",
         "release"
       ])
+    }))
+
+  it.effect("releases the connection when the driver's begin throws synchronously", () =>
+    Effect.gen(function*() {
+      const defect = new Error("begin threw")
+      const { calls, sql } = yield* makeClient({
+        begin: () => {
+          throw defect
+        }
+      })
+
+      const exit = yield* Effect.exit(sql.withTransaction(Effect.void))
+
+      assert.deepStrictEqual(exit, Exit.die(defect))
+      assert.deepStrictEqual(calls, ["release"])
     }))
 
   it.effect("interrupts a nested transaction waiting for the savepoint, and rolls back the one holding it", () =>

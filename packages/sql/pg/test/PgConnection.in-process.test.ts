@@ -797,6 +797,98 @@ describe("PgConnection in-process server", () => {
       })
   )
 
+  it.live("releases connection ownership when pin is interrupted during acquisition", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+
+      for (let yields = 0; yields < 100; yields++) {
+        const fiber = yield* Effect.forkChild(
+          Effect.provideService(Effect.scoped(connection.pin), Scheduler.MaxOpsBeforeYield, 1)
+        )
+        for (let i = 0; i < yields; i++) {
+          yield* Effect.yieldNow
+        }
+        yield* Fiber.interrupt(fiber)
+
+        const repinned = yield* Effect.scoped(connection.pin).pipe(Effect.timeoutOption("250 millis"))
+        assert.isTrue(Option.isSome(repinned), `pin wedged connection when interrupted after ${yields} yields`)
+      }
+    }))
+
+  it.effect("releases connection ownership when a pin times out before its scope closes", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket, multiplex: true })
+
+      // The unanswered query keeps the pin waiting for the pipeline to drain.
+      const query = yield* Effect.forkChild(connection.query("SELECT 1"), { startImmediately: true })
+      const pin = yield* Effect.forkChild(Effect.timeoutOption(connection.pin, "1 second"), { startImmediately: true })
+      yield* TestClock.adjust("1 second")
+      assert.isTrue(Option.isNone(yield* Fiber.join(pin)))
+
+      socket.push(emptyQueryResult)
+      yield* Fiber.join(query)
+      const repinned = yield* Effect.forkChild(Effect.timeoutOption(connection.pin, "1 second"), {
+        startImmediately: true
+      })
+      yield* TestClock.adjust("1 second")
+      assert.isTrue(Option.isSome(yield* Fiber.join(repinned)), "timed out pin kept the connection")
+    }))
+
+  it.live("keeps the next pin usable when a waiting pin's scope closes", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket, multiplex: true })
+
+      const scope = yield* Scope.make()
+      const start = { startImmediately: true }
+      const query = yield* Effect.forkChild(connection.query("SELECT 1"), start)
+      // Let the first pin reach the pipeline wait, then delay its resumption.
+      const first = yield* Effect.forkChild(
+        Effect.provideService(Scope.provide(connection.pin, scope), Scheduler.MaxOpsBeforeYield, 1),
+        start
+      )
+      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
+      yield* Scope.close(scope, Exit.void)
+
+      const second = yield* Effect.forkChild(Effect.flatMap(connection.pin, (c) => c.query("SELECT 2")), start)
+      socket.push(emptyQueryResult)
+      yield* Fiber.join(query)
+      yield* Fiber.await(first)
+      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
+      socket.push(emptyQueryResult)
+      const result = yield* Fiber.join(second)
+      assert.strictEqual(result.rowCount, 0)
+    }))
+
   describe("TLS servername", () => {
     const cases: ReadonlyArray<{
       readonly name: string

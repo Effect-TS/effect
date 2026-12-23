@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { assert } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Head, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHead, HtmlHydrate, HtmlServer } from "effect/ui/html"
@@ -172,6 +173,18 @@ describe("BrowserHost head", { concurrent: false }, () => {
       expect(target.documentElement.hasAttribute("data-eui")).toBe(false)
       expect(target.body.hasAttribute("data-eui")).toBe(false)
       expect(warnings).toEqual([])
+    }
+  })
+
+  it("renders, updates and removes the fetch priority of an image preload", async () => {
+    const preload = { rel: "preload", as: "image", href: "/lead.webp" }
+    const rendered = await render([HtmlHead.link({ ...preload, fetchpriority: "high" })])
+    assert.include(rendered.head, "fetchpriority=\"high\"")
+
+    const { apply } = sync()
+    for (const fetchpriority of ["high", "low", undefined] as const) {
+      apply(head(HtmlHead.link({ ...preload, fetchpriority })))
+      assert.strictEqual(document.head.querySelector("link")?.getAttribute("fetchpriority"), fetchpriority ?? null)
     }
   })
 

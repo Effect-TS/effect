@@ -325,6 +325,13 @@ describe("Route", () => {
     assert.isTrue(Option.isNone(noCatchAll.resolve("/missing")))
   })
 
+  it("replaces unpaired surrogates with U+FFFD in path params, wildcards and search values", () => {
+    const routes = makeRoutes()
+    assert.strictEqual(routes.PersonBySlug.href({ params: { slug: "\uD83D" } }), "/people/%EF%BF%BD")
+    assert.strictEqual(routes.Files.href({ params: { "*": "docs/\uDE00" } }), "/files/docs/%EF%BF%BD")
+    assert.strictEqual(routes.print(routes.Search({ search: { q: "\uD83D" } })), "/search?q=%EF%BF%BD")
+  })
+
   it("prints through the same Schemas, with no trailing slash", () => {
     const routes = makeRoutes()
     assert.strictEqual(routes.print(routes.Home()), "/")

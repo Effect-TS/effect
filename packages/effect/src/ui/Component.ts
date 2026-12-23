@@ -1926,14 +1926,14 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     decorate: (
       builder: PartBuilder<View.Tags<V, Msg>[K]>,
       ...args: Args
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): View.Part<PartTag<View.Tags<V, Msg>[K]>, Args, R2>
   /** A part for any element, over the host-neutral builder. */
   part<Args extends ReadonlyArray<any>, R2 = never>(
     decorate: (
       builder: View.ContainerBuilder<Msg>,
       ...args: Args
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): View.Part<string, Args, R2>
   /**
    * Decorates an existing part, such as a child's, with this component's
@@ -1950,7 +1950,7 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     decorate: (
       builder: BasePartBuilder<View.Tags<V, Msg>, Msg, BaseTag<P>>,
       ...args: BaseArgs<P>
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): Decorated<P, R2>
   /**
    * Declares a headless child that this component owns, and turns the
@@ -2617,21 +2617,30 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
     queries: unknown,
     _: unknown,
     shared: SharedLookup | undefined,
-    inst: { readonly at: { readonly v: View.Child<any, any> } } & View.Owner
+    inst: Kernel.Instance
   ) {
-    return View.toNode(
-      childCore.expand(
-        (this as any).parts(model, props, {
-          owner: inst,
-          running,
-          queries,
-          shared,
-          collected: (inst as unknown as Kernel.Instance).providing?.collected
-        }),
-        inst.at.v.view!,
-        failed
-      )
-    )
+    const parts = (this as any).parts(model, props, {
+      owner: inst,
+      running,
+      queries,
+      shared,
+      collected: inst.providing?.collected
+    })
+    const view = (inst.at!.v as View.Child<any, any>).view!
+    // The closure uses the parent's helper, but its lazy calls live for the child's
+    // renders. A virtual list can scroll through many rows while its parent is idle.
+    const parent = inst.parent!
+    const saved = parent.lazy
+    parent.lazy = inst.lazy
+    try {
+      inst.lazy?.begin()
+      const node = View.toNode(childCore.expand(parts, view, failed))
+      inst.lazy = parent.lazy
+      inst.lazy?.end()
+      return node
+    } finally {
+      parent.lazy = saved
+    }
   }
 })
 
@@ -2736,6 +2745,10 @@ type SharesValue<Model, Props, SO, SOpt, SA, SV, Rp> = (
       readonly model: Model
       readonly props: Props
       readonly reads: SharesReads<SO, SOpt, SA>
+      readonly isRunning: <Args, G extends string>(
+        command: Command.Definition<Args, any, boolean, any, G>,
+        ...group: Command.GroupArg<Args, G>
+      ) => boolean
     }
     & CollectedHelpers<Rp>
 ) => SV
@@ -2898,6 +2911,10 @@ export interface Definition<
           readonly model: Model
           readonly props: Props
           readonly reads: SharedValues<SR>
+          readonly isRunning: <Args, G extends string>(
+            command: Command.Definition<Args, any, boolean, any, G>,
+            ...group: Command.GroupArg<Args, G>
+          ) => boolean
         }
         & CollectedHelpers<Rp>
     ) => SV)
@@ -3432,6 +3449,10 @@ export declare namespace Definition {
         readonly props: any
         readonly reads: any
         readonly collected: any
+        readonly isRunning: <Args, G extends string>(
+          command: Command.Definition<Args, any, boolean, any, G>,
+          ...group: Command.GroupArg<Args, G>
+        ) => boolean
       }) => unknown)
       | undefined
     /** The Schema of what the component shares, or `undefined` when its `shares` gives none. */

@@ -31,8 +31,8 @@ import * as JoseError from "./JoseError.ts"
 import { type AsymmetricAlgorithm, importPublic, PublicJwk, type PublicKey } from "./Jwk.ts"
 import type * as Jws from "./Jws.ts"
 
-// Any other key family or curve, with any other members. Private and
-// symmetric members, including RSA factors, are still rejected.
+// Any other key family, curve, or `AKP` algorithm, with any other members.
+// Private and symmetric members, including RSA factors, are still rejected.
 const UnsupportedJwk = Schema.StructWithRest(
   Schema.Struct({
     kty: Schema.String,
@@ -44,7 +44,9 @@ const UnsupportedJwk = Schema.StructWithRest(
   jwk.kty !== "oct" && jwk.kty !== "RSA" &&
   (jwk.kty !== "EC" ||
     (jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521")) &&
-  (jwk.kty !== "OKP" || (jwk.crv !== undefined && jwk.crv !== "Ed25519"))
+  (jwk.kty !== "OKP" || (jwk.crv !== undefined && jwk.crv !== "Ed25519")) &&
+  (jwk.kty !== "AKP" ||
+    (typeof jwk.alg === "string" && jwk.alg !== "ML-DSA-44" && jwk.alg !== "ML-DSA-65" && jwk.alg !== "ML-DSA-87"))
 ))
 
 /**
@@ -52,8 +54,8 @@ const UnsupportedJwk = Schema.StructWithRest(
  *
  * **Details**
  *
- * Keys of other families or curves are kept but never selected. Private or
- * symmetric members anywhere in the set fail decoding.
+ * Keys of other families, curves, or `AKP` algorithms are kept but never
+ * selected. Private or symmetric members anywhere in the set fail decoding.
  *
  * @stability unstable
  * @category schemas
@@ -112,7 +114,10 @@ const keyTypes: Record<AsymmetricAlgorithm, { readonly kty: string; readonly crv
   ES256: { kty: "EC", crv: "P-256" },
   ES384: { kty: "EC", crv: "P-384" },
   ES512: { kty: "EC", crv: "P-521" },
-  EdDSA: { kty: "OKP", crv: "Ed25519" }
+  EdDSA: { kty: "OKP", crv: "Ed25519" },
+  "ML-DSA-44": { kty: "AKP" },
+  "ML-DSA-65": { kty: "AKP" },
+  "ML-DSA-87": { kty: "AKP" }
 }
 
 // The keys that can ever be selected, computed once per key set rather than
@@ -158,18 +163,16 @@ const makeImporter = () => {
  * **Example** (Resolving a key by `kid`)
  *
  * ```ts import.meta.vitest
- * import { Effect, Layer } from "effect"
- * import { SecureRandom, Signature } from "effect/crypto"
+ * import { Effect } from "effect"
+ * import { Signature } from "effect/crypto"
  * import { Jwk, Jwks } from "effect/jose"
- *
- * const layer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
  *
  * const kid = await Effect.runPromise(Effect.gen(function*() {
  *   const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: "signing-1" })
  *   const jwks = yield* Jwks.makeLocal({ keys: [pair.publicKey] })
  *   const key = yield* jwks.resolve({ algorithm: "ES256", kid: "signing-1" })
  *   return key.kid
- * }).pipe(Effect.provide(layer)))
+ * }).pipe(Effect.provide(Signature.layerWebCrypto)))
  * kid // => "signing-1"
  * ```
  *

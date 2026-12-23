@@ -2404,6 +2404,13 @@ export const subtractDuration: {
  * The time zone is taken into account when adding days, weeks, months, and
  * years.
  *
+ * Units are applied in a fixed order, regardless of their order in `parts`:
+ *
+ * 1. Hours, minutes, seconds, and milliseconds are added as elapsed time.
+ * 2. Years and months are added together. If the resulting month is too short
+ *    for the day, the last day of that month is used.
+ * 3. Weeks and days are added.
+ *
  * **Example** (Adding date and time parts)
  *
  * ```ts import.meta.vitest
@@ -2413,6 +2420,11 @@ export const subtractDuration: {
  * DateTime.makeUnsafe(0).pipe(
  *   DateTime.add({ minutes: 5 })
  * ) // => DateTime.makeUnsafe(300000)
+ *
+ * // add 1 month, using the last day of February, then 1 day
+ * DateTime.makeUnsafe("2024-01-31T00:00:00Z").pipe(
+ *   DateTime.add({ months: 1, days: 1 })
+ * ) // => DateTime.makeUnsafe("2024-03-01T00:00:00Z")
  * ```
  *
  * @stability stable
@@ -2426,6 +2438,11 @@ export const add: {
 
 /**
  * Subtracts the given `amount` of `unit` from a `DateTime`.
+ *
+ * **Details**
+ *
+ * Units are applied in the same order as `DateTime.add`: elapsed time first,
+ * then years and months together, then weeks and days.
  *
  * **Example** (Subtracting date and time parts)
  *

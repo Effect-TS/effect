@@ -319,6 +319,7 @@ const providersBelow = (
   component: { readonly definition: Component.Definition.Any },
   model: unknown,
   props: unknown,
+  running: View.Running | undefined,
   collected?: ReadonlyArray<unknown>
 ): Providers => {
   const definition = component.definition
@@ -331,6 +332,7 @@ const providersBelow = (
         model,
         props,
         sharedLookup(given, providers),
+        running,
         collected
       )
     )
@@ -395,16 +397,15 @@ export const endKeptSharing = (story: State<any, any, any, any>): State<any, any
   }, story)
 
 /**
- * The values `story` was given, with `entries` set over them.
+ * The values given `before`, with `entries` set over them.
  *
  * @internal
  */
 export const withShared = (
-  story: State<any, any, any, any>,
+  before: Providers | undefined,
   entries: ReadonlyArray<readonly [Component.Shared.Provider, unknown]>,
   step: string
 ): Providers | undefined => {
-  const before = sharedGiven.get(story)
   if (entries.length === 0) return before
   const given = new Map(before)
   for (const [provider, value] of entries) {
@@ -418,6 +419,9 @@ export const withShared = (
   return given
 }
 
+const giveShared = (provider: string): string =>
+  `Give it with .shared(${provider}, value), or in Story.check and Story.explore with the option shared: [[${provider}, value]]`
+
 /**
  * What `provider` shares with no instance of it in the story: from `init` with no props, if it takes none.
  * It stands above the story, so it reads only the given values.
@@ -430,19 +434,24 @@ const sharedDefault = (
   const props = {}
   if (typeof provider !== "function") {
     throw new MissingShared(
-      `Scene: the scene reads the shared state of ${name} by its key, so there is no provider to start and no default. Give it with .shared(key, value)`
+      `No value for the shared state of ${name}: it's read by its key, so there is no provider to start and no default. ${
+        giveShared("key")
+      }`
     )
   }
   if (!Schema.is(provider.props)(props)) {
     throw new MissingShared(
-      `Scene: the scene reads the shared state of ${name}, whose props aren't all optional, so it has no default. Give it with .shared(${name}, value)`
+      `No value for the shared state of ${name}: its props aren't all optional, so it has no default. ${
+        giveShared(name)
+      }`
     )
   }
   return sharedReads.providerValue(
     provider.definition,
     provider.init(props).model,
     props,
-    rootShared(given)
+    rootShared(given),
+    undefined
   )
 }
 
@@ -579,7 +588,8 @@ const expandRoot = <Msg>(
   shared: Providers | undefined,
   root: Providers,
   status: ReadonlyMap<string, SlotResult> | undefined,
-  slotStatus: SlotResult | undefined
+  slotStatus: SlotResult | undefined,
+  running: View.Running | undefined
 ): View.Node<Msg, any> => {
   const replaced: Array<View.Child<any, any>> = []
   const placed: Array<Occurrence> = []
@@ -707,7 +717,7 @@ const expandRoot = <Msg>(
           childPath,
           depth + 1,
           own,
-          providersBelow(shared, providers, component, model, node.props),
+          providersBelow(shared, providers, component, model, node.props, running),
           (label) => checkChildPaths(label, tree),
           reads
         )
@@ -877,8 +887,9 @@ export const update = <Props, Model, Msg, Events>(
  */
 export const expandedView = (
   fields: Fields<any, any, any, any>
-): View.Node<any, any> =>
-  expandRoot(
+): View.Node<any, any> => {
+  const running = fields.running ?? runningOf(fields.pending)
+  return expandRoot(
     viewOfFields(
       fields,
       rootShared(fields.shared),
@@ -895,11 +906,14 @@ export const expandedView = (
       fields.component,
       fields.model,
       fields.props,
+      running,
       fields.collected
     ),
     fields.childStatus,
-    fields.slotStatus
+    fields.slotStatus,
+    running
   )
+}
 
 /**
  * The story's component's own view, before its headless children are expanded.
@@ -1812,11 +1826,8 @@ const checkUnpatched = (
 }
 
 /** @internal */
-export const describe = (
-  command:
-    | Command.Issued<any, any, never, "Effect">
-    | Command.Issued<any, any, never, "Stream">
-): string => `${command.name}(${JSON.stringify(MessageLog.encodeArgs(command.argsSchema, command.args))})`
+export const describe = (command: Command.Data): string =>
+  `${command.name}(${JSON.stringify(MessageLog.encodeArgs(command.argsSchema, command.args))})`
 
 /** @internal */
 export const isWaiting = (entry: Pending<any>): boolean => entry.awaiting !== undefined && entry.awaiting.length > 0
@@ -2526,6 +2537,9 @@ export const rootParts = <Props, Parts>(
 ): Parts => {
   const shared = sharedGiven.get(lookup)
   const given = childModels.get(lookup)
+  const running = "pending" in lookup
+    ? runningOf((lookup as State<any, any, any, any>).pending)
+    : undefined
   const resolve = (
     value: unknown,
     owner: View.Owner,
@@ -2547,7 +2561,7 @@ export const rootParts = <Props, Parts>(
           shared: sharedLookup(shared, providers)
         }),
         at,
-        providersBelow(shared, providers, owned, ownedModel, child.props)
+        providersBelow(shared, providers, owned, ownedModel, child.props, running)
       )
       value = value.parts(parts)
       owner = inner
@@ -2564,7 +2578,7 @@ export const rootParts = <Props, Parts>(
       collected
     }),
     owner,
-    providersBelow(shared, noProviders, component, model, props, collected)
+    providersBelow(shared, noProviders, component, model, props, running, collected)
   )[0] as Parts
 }
 

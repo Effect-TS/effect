@@ -18,6 +18,7 @@ import * as Effect from "../Effect.ts"
 import * as FiberSet from "../FiberSet.ts"
 import { constFalse, identity, pipe } from "../Function.ts"
 import type * as JsonSchema from "../JsonSchema.ts"
+import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Queue from "../Queue.ts"
@@ -129,7 +130,7 @@ export interface LanguageModel {
     // Generic toolkit: preserve caller-supplied `Tools` in helpers like `<Tools>(toolkit: WithHandler<Tools>) => ...`.
     <
       Tools extends Record<string, Tool.Any>,
-      Options extends NoExcessProperties<
+      const Options extends NoExcessProperties<
         GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> },
         Options
       >
@@ -198,7 +199,7 @@ export interface LanguageModel {
     // Generic toolkit: preserve caller-supplied `Tools` in helpers like `<Tools>(toolkit: WithHandler<Tools>) => ...`.
     <
       Tools extends Record<string, Tool.Any>,
-      Options extends NoExcessProperties<
+      const Options extends NoExcessProperties<
         GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> },
         Options
       >
@@ -331,8 +332,10 @@ export interface GenerateTextOptions<Tools extends Record<string, Tool.Any>> {
    *
    * `"deferred"` returns model-generated calls with `unknown` parameters for
    * the caller to validate, including undeclared names and calls without a
-   * toolkit. Provider-executed calls and other response parts remain validated.
-   * Providers must support this option to return undeclared tool calls.
+   * toolkit. When the model emits arguments that are not valid JSON, `params` is
+   * the raw argument text. Provider-executed calls and other response parts
+   * remain validated. Providers must support this option to return undeclared
+   * tool calls.
    *
    * Has no effect when resolution is enabled; `Toolkit` validates parameters
    * according to each tool's `failureMode`.
@@ -849,10 +852,124 @@ export interface ProviderOptions {
 
   /**
    * Defaults to `"strict"`. With `"deferred"`, return calls to tools absent
-   * from `tools` with unchanged parameters instead of `ToolNotFoundError`.
+   * from `tools` with unchanged parameters instead of `ToolNotFoundError`, and
+   * return arguments that are not valid JSON as raw text.
    */
   readonly toolCallValidation?: "strict" | "deferred" | undefined
 }
+
+/**
+ * Wraps every request a language model sends to its provider.
+ *
+ * **When to use**
+ *
+ * Use to apply a policy across providers, such as token budgets, cost tracking,
+ * rate limiting, or caching.
+ *
+ * **Details**
+ *
+ * Each handler receives the provider request, which has not started, and the
+ * options it will be sent with. It can observe the encoded response parts,
+ * replace them, or fail without running the request.
+ *
+ * - `generateText` also handles `generateObject` requests.
+ * - Handlers run before response decoding and tool execution, so usage is seen
+ *   even when decoding fails.
+ * - The full-prompt retry of a rejected incremental request is a separate
+ *   request, with `options.incrementalFallback` set to `true`.
+ *
+ * **Gotchas**
+ *
+ * - Retries made by the provider's HTTP client happen inside a single request.
+ * - `streamText` handlers should keep the chunks of the stream intact, for
+ *   example with `Stream.mapArrayEffect`. Operators that split chunks, such as
+ *   `Stream.tap`, can start tool handlers before an incomplete finish in the
+ *   same chunk is seen.
+ *
+ * @see {@link layerProviderTransformer} for installing a transformer
+ * @see {@link AiError.RequestRejectedError} for the error reason to use when refusing a request
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.3.0
+ */
+export interface ProviderTransformer {
+  /**
+   * Wraps a request that returns the complete response.
+   */
+  readonly generateText: (
+    effect: Effect.Effect<Array<Response.PartEncoded>, AiError.AiError, IdGenerator>,
+    options: ProviderOptions
+  ) => Effect.Effect<Array<Response.PartEncoded>, AiError.AiError, IdGenerator>
+
+  /**
+   * Wraps a request that streams the response.
+   */
+  readonly streamText: (
+    stream: Stream.Stream<Response.StreamPartEncoded, AiError.AiError, IdGenerator>,
+    options: ProviderOptions
+  ) => Stream.Stream<Response.StreamPartEncoded, AiError.AiError, IdGenerator>
+}
+
+/**
+ * Service tag for the `ProviderTransformer` applied to language model requests.
+ *
+ * **Details**
+ *
+ * The service is optional. Requests are sent unchanged when it is not provided.
+ * It is looked up when a request is made, so it applies to every model used in
+ * its scope, including calls from chat sessions, tool handlers, and child
+ * fibers.
+ *
+ * **Gotchas**
+ *
+ * Providing this service directly replaces the active transformer.
+ *
+ * @see {@link layerProviderTransformer} for adding a transformer to the active one
+ *
+ * @stability experimental
+ * @category services
+ * @since 4.3.0
+ */
+export class CurrentProviderTransformer extends Context.Service<CurrentProviderTransformer, ProviderTransformer>()(
+  "effect/ai/LanguageModel/CurrentProviderTransformer"
+) {}
+
+/**
+ * Creates a layer that installs a `ProviderTransformer` inside the transformer
+ * that is already active, if there is one.
+ *
+ * **Gotchas**
+ *
+ * - Provide the layer to the program that calls the model. Providing it only to
+ *   a model's layer has no effect.
+ * - Merged layers do not see each other, so only the last transformer in a
+ *   `Layer.mergeAll` is used. Stack transformers with separate
+ *   `Effect.provide` calls or `Layer.provideMerge`.
+ *
+ * @see {@link CurrentProviderTransformer} for the service this layer provides
+ *
+ * @stability experimental
+ * @category layers
+ * @since 4.3.0
+ */
+export const layerProviderTransformer = (
+  transformer: ProviderTransformer
+): Layer.Layer<CurrentProviderTransformer> =>
+  // The result depends on the surrounding transformer, so it must not be memoized
+  Layer.fresh(Layer.effect(
+    CurrentProviderTransformer,
+    Effect.map(
+      Effect.serviceOption(CurrentProviderTransformer),
+      Option.match({
+        onNone: () => transformer,
+        onSome: (outer): ProviderTransformer => ({
+          generateText: (effect, options) => outer.generateText(transformer.generateText(effect, options), options),
+          streamText: (stream, options) => outer.streamText(transformer.streamText(stream, options), options)
+        })
+      })
+    )
+  ))
 
 /**
  * Creates a LanguageModel service from provider-specific text generation and
@@ -1160,6 +1277,12 @@ export const make: (params: {
       providerOptions.toolCallValidation = "deferred"
     }
 
+    const transformer = yield* Effect.serviceOption(CurrentProviderTransformer)
+    const request = Option.isSome(transformer)
+      ? (options: ProviderOptions) =>
+        transformer.value.generateText(Effect.suspend(() => params.generateText(options)), options)
+      : (options: ProviderOptions) => params.generateText(options)
+
     const generateWithNonIncrementalFallback = () => {
       const requestOptions: ProviderOptions = {
         ...providerOptions
@@ -1173,10 +1296,10 @@ export const make: (params: {
         incrementalFallback: true
       }
       return requestOptions.incrementalPrompt
-        ? params.generateText(requestOptions).pipe(
-          Effect.catchReason("AiError", "InvalidRequestError", (_) => params.generateText(fallbackOptions))
+        ? request(requestOptions).pipe(
+          Effect.catchReason("AiError", "InvalidRequestError", (_) => request(fallbackOptions))
         )
-        : params.generateText(requestOptions)
+        : request(requestOptions)
     }
 
     // Check for pending approvals that need resolution
@@ -1413,6 +1536,12 @@ export const make: (params: {
       providerOptions.toolCallValidation = "deferred"
     }
 
+    const transformer = yield* Effect.serviceOption(CurrentProviderTransformer)
+    const request = Option.isSome(transformer)
+      ? (options: ProviderOptions) =>
+        transformer.value.streamText(Stream.suspend(() => params.streamText(options)), options)
+      : (options: ProviderOptions) => params.streamText(options)
+
     const streamWithNonIncrementalFallback = () => {
       const requestOptions: ProviderOptions = {
         ...providerOptions
@@ -1429,7 +1558,7 @@ export const make: (params: {
       // response-metadata part must not disable the full-prompt fallback.
       let emitted = false
       return requestOptions.incrementalPrompt
-        ? params.streamText(requestOptions).pipe(
+        ? request(requestOptions).pipe(
           Stream.tap((part) =>
             Effect.sync(() => {
               if (part.type !== "response-metadata") emitted = true
@@ -1438,10 +1567,10 @@ export const make: (params: {
           Stream.catchReason(
             "AiError",
             "InvalidRequestError",
-            (_, error) => emitted ? Stream.fail(error) : params.streamText(fallbackOptions)
+            (_, error) => emitted ? Stream.fail(error) : request(fallbackOptions)
           )
         )
-        : params.streamText(requestOptions)
+        : request(requestOptions)
     }
 
     // Check for pending approvals that need resolution
@@ -1913,7 +2042,10 @@ export const generateText: {
   // Generic toolkit: preserve caller-supplied `Tools` in helpers like `<Tools>(toolkit: WithHandler<Tools>) => ...`.
   <
     Tools extends Record<string, Tool.Any>,
-    Options extends NoExcessProperties<GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> }, Options>
+    const Options extends NoExcessProperties<
+      GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> },
+      Options
+    >
   >(
     options: Options & GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> }
   ): Effect.Effect<
@@ -2069,7 +2201,10 @@ export const streamText: {
   // Generic toolkit: preserve caller-supplied `Tools` in helpers like `<Tools>(toolkit: WithHandler<Tools>) => ...`.
   <
     Tools extends Record<string, Tool.Any>,
-    Options extends NoExcessProperties<GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> }, Options>
+    const Options extends NoExcessProperties<
+      GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> },
+      Options
+    >
   >(
     options: Options & GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> }
   ): Stream.Stream<

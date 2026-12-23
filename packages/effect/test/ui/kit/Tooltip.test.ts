@@ -312,6 +312,54 @@ const Deferred = Html.component({
     )
 })
 
+// One tooltip for three segments. `segment` is the trigger it is open for,
+// from the `triggerId` of its `RequestedOpen`, and the popup's text follows
+// it. TestHost runs no mounts, so the popup isn't hoverable and the pointer
+// leaving a trigger starts the close delay.
+const SegmentsMessage = UiSchema.TaggedEnum({
+  RequestedOpenSegment: { id: Schema.NullOr(Schema.String) },
+  RequestedCloseSegments: {}
+})
+
+const Segments = Html.component({
+  name: "Segments",
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    segment: Schema.NullOr(Schema.String)
+  }),
+  message: SegmentsMessage
+}).make({
+  init: () => ({ open: false, segment: null }),
+  update: {
+    RequestedOpenSegment: (_, { id }) => ({ open: true, segment: id }),
+    RequestedCloseSegments: ($) => ({ ...$.model, open: false })
+  },
+  view: (h, model) =>
+    Tooltip(h, {
+      props: {
+        open: model.open,
+        triggerId: model.segment,
+        closeDelay: 100,
+        keepOpenWhenFocused: false,
+        disableHoverablePopup: true,
+        describesTrigger: true
+      },
+      onEmit: (event) =>
+        event._tag === "RequestedOpen"
+          ? SegmentsMessage.RequestedOpenSegment({ id: event.triggerId })
+          : SegmentsMessage.RequestedCloseSegments(),
+      view: (tooltip) =>
+        h.div(
+          ...["a", "b", "c"].map((id) => tooltip.trigger(h.button.attr("id", id)).children(id)),
+          tooltip.positioner(h.div).children(
+            tooltip.popup(h.div.class("popup")).children(
+              "Segment " + (tooltip.triggerId ?? "-")
+            )
+          )
+        )
+    })
+})
+
 const trigger = Locator.tag("button")
 const positioner = Locator.attr("role", "presentation")
 const h = View.makeHelper<never, {}, Html.Elements>({}, Html)
@@ -352,7 +400,7 @@ describe("Tooltip", () => {
       const [opening] = scene.current.pending
       assert.deepStrictEqual(opening?.command.args, { delay: 600 })
       scene.resolve(opening!.command, completed("CompletedWaitBeforeOpening"))
-        .emitted({ _tag: "RequestedOpen" })
+        .emitted({ _tag: "RequestedOpen", triggerId: null })
       assert.isFalse(scene.get(positioner).props?.popoverOpen)
       scene.props({ open: true, side: "bottom", sideOffset: 8 })
       scene.mounted(tracking(scene), placed())
@@ -454,7 +502,7 @@ describe("Tooltip", () => {
         standIn
       )
       scene.focus(trigger)
-        .emitted({ _tag: "RequestedOpen" })
+        .emitted({ _tag: "RequestedOpen", triggerId: null })
         .props({ open: true, closeDelay: 300 })
       // A press elsewhere that leaves focus on the trigger still closes it.
       scene.mounted(tracking(scene), placed())
@@ -500,8 +548,11 @@ describe("Tooltip", () => {
     const tooltip = Story.parts(Tooltip, {
       model: {
         onTrigger: false,
+        hoverTrigger: null,
         inArea: false,
         focused: false,
+        trigger: null,
+        moved: false,
         instant: null,
         turn: 0,
         yieldedTo: null,
@@ -815,5 +866,76 @@ describe("Tooltip", () => {
       assert.isTrue(shows("bold"))
       assert.isFalse(shows("underline"))
       assert.strictEqual(requests(), "2")
+    }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("one tooltip moves between triggers at once, across a gap shorter than closeDelay, and describes only the active one", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(Segments, {})
+      const enter = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "pointerenter")
+      const leave = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "pointerleave")
+      const wait = (millis: number) =>
+        TestHost.settle.pipe(
+          Effect.andThen(TestClock.adjust(`${millis} millis`)),
+          Effect.andThen(TestHost.settle)
+        )
+      const popup = () => root.get(Locator.attr("class", "popup"))
+      const isOpen = () => root.get(positioner).attrs?.["data-open"] !== undefined
+      const moved = () => root.get(positioner).attrs?.["data-moved"]
+      const active = () => root.all(Locator.attr("data-popup-open", "")).map(Locator.textOf)
+      const described = () => root.all(Locator.attr("aria-describedby", popup().attrs!.id!)).map(Locator.textOf)
+      // A null triggerId selects no trigger.
+      assert.deepStrictEqual(described(), [])
+
+      enter("a")
+      yield* wait(600)
+      assert.isTrue(isOpen())
+      assert.isUndefined(moved())
+
+      leave("a")
+      yield* wait(60)
+      enter("c")
+      yield* wait(0)
+      assert.isTrue(isOpen())
+      assert.strictEqual(Locator.textOf(popup()), "Segment c")
+      assert.deepStrictEqual(active(), ["c"])
+      assert.deepStrictEqual(described(), ["c"])
+      assert.strictEqual(moved(), "")
+
+      leave("c")
+      yield* wait(100)
+      assert.isFalse(isOpen())
+      // The consumer can also reopen and move the tooltip directly.
+      root.send(SegmentsMessage.RequestedOpenSegment({ id: "b" }))
+      yield* wait(0)
+      assert.isTrue(isOpen())
+      assert.isUndefined(moved())
+      root.send(SegmentsMessage.RequestedOpenSegment({ id: "a" }))
+      yield* wait(0)
+      assert.deepStrictEqual(active(), ["a"])
+      assert.strictEqual(moved(), "")
+    }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("keyboard focus moves it from trigger to trigger without closing, even when focus doesn't hold it open", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(Segments, {})
+      const focus = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "focus", { focusVisible: true })
+      const blur = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "blur", { disabled: false })
+      const settle = TestHost.settle.pipe(Effect.andThen(TestClock.adjust(0)), Effect.andThen(TestHost.settle))
+      const isOpen = () => root.get(positioner).attrs?.["data-open"] !== undefined
+
+      focus("a")
+      yield* settle
+      // Tab: the browser blurs the first trigger, then focuses the next.
+      blur("a")
+      focus("b")
+      yield* settle
+      assert.isTrue(isOpen())
+      assert.strictEqual(Locator.textOf(root.get(Locator.attr("class", "popup"))), "Segment b")
+      // It moved, rather than closing and opening again.
+      assert.strictEqual(root.get(positioner).attrs?.["data-moved"], "")
+
+      blur("b")
+      yield* settle
+      assert.isFalse(isOpen())
     }).pipe(Effect.provide(TestHost.layer())))
 })
