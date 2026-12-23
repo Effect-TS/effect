@@ -484,21 +484,9 @@ type SqliteClassifyOptions = {
   readonly operation?: string | undefined
 }
 
-// Cloudflare's workerd only exposes the SQLite codes at the end of the message:
-// `<message>: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`
-const sqliteMessageCodes = /: (SQLITE_\w+)(?: \(extended: (SQLITE_\w+)\))?$/
-
-const sqliteCodeFromMessage = (cause: unknown): string | undefined => {
-  if (!Predicate.hasProperty(cause, "message") || typeof cause.message !== "string") {
-    return undefined
-  }
-  const match = sqliteMessageCodes.exec(cause.message)
-  return match === null ? undefined : match[2] ?? match[1]
-}
-
 const sqliteCodeFromCause = (cause: unknown): string | number | undefined => {
   if (!Predicate.hasProperty(cause, "code")) {
-    return Predicate.hasProperty(cause, "errno") ? undefined : sqliteCodeFromMessage(cause)
+    return undefined
   }
   const code = cause.code
   return typeof code === "string" || typeof code === "number" ? code : undefined
@@ -555,19 +543,12 @@ const sqliteUniqueConstraintFromCause = (cause: unknown): string => {
   }
   const prefix = "UNIQUE constraint failed:"
   const index = message.indexOf(prefix)
-  return index === -1
-    ? UNKNOWN_CONSTRAINT
-    : normalizeConstraintIdentifier(message.slice(index + prefix.length).replace(sqliteMessageCodes, ""))
+  return index === -1 ? UNKNOWN_CONSTRAINT : normalizeConstraintIdentifier(message.slice(index + prefix.length))
 }
 
 /**
  * Classifies a native SQLite error cause into a `SqlErrorReason` using its
  * `code` or `errno`, with optional message and operation metadata.
- *
- * **Details**
- *
- * When the cause has neither property, the SQLite code is read from the end of
- * its message, as reported by Cloudflare Durable Objects.
  *
  * @stability unstable
  * @category converting

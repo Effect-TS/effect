@@ -38,7 +38,22 @@ import * as Stream from "effect/Stream"
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 
 const classifyError = (cause: unknown, message: string, operation: string) =>
-  classifySqliteError(cause, { message, operation })
+  classifySqliteError(sqliteCauseWithCode(cause), { message, operation })
+
+// workerd only exposes the SQLite codes at the end of the message:
+// `<message>: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`
+const sqliteCauseWithCode = (cause: unknown): unknown => {
+  if (!(cause instanceof Error) || "code" in cause || "errno" in cause) {
+    return cause
+  }
+  const match = /: (SQLITE_\w+)(?: \(extended: (SQLITE_\w+)\))?$/.exec(cause.message)
+  if (match === null) {
+    return cause
+  }
+  const code = match[2] ?? match[1]
+  const constraint = cause.message.slice(0, match.index).split("UNIQUE constraint failed: ")[1]
+  return Object.assign(cause, constraint === undefined ? { code } : { code, constraint })
+}
 
 /**
  * Runtime type identifier used to mark Cloudflare Durable Object `SqliteClient` values.

@@ -218,6 +218,21 @@ describe("Client", () => {
       assert.strictEqual(error.reason.cause, driverError)
     }))
 
+  it.effect("classifies native errors by the sqlite code at the end of the message", () =>
+    Effect.gen(function*() {
+      const driverError = new Error("database is locked: SQLITE_BUSY")
+      const failingDb = {
+        exec: () => {
+          throw driverError
+        }
+      } as unknown as SqlStorage
+
+      const client = yield* makeClient({ db: failingDb })
+      const error = yield* Effect.flip(client`SELECT 1`)
+      assert.strictEqual(error.reason._tag, "LockTimeoutError")
+      assert.strictEqual(error.reason.cause, driverError)
+    }))
+
   it.effect("db-only clients support normal queries", () =>
     Effect.gen(function*() {
       const db = new FakeSqlStorage()

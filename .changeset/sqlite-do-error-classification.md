@@ -1,5 +1,4 @@
 ---
-"effect": patch
 "@effect/sql-sqlite-do": patch
 ---
 
