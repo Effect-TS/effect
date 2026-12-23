@@ -1724,7 +1724,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       }
     }))
 
-  it.effect("a modal focuses its field when frames run before the closing one hears of its close", () =>
+  it.effect("a modal opened from one still opening focuses its field, then gives focus back for both", () =>
     Effect.gen(function*() {
       const queued: Array<FrameRequestCallback> = []
       yield* Effect.acquireRelease(
@@ -1741,29 +1741,39 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const frame = () => {
         for (const callback of queued.splice(0)) callback(performance.now())
       }
+      const settled = Effect.gen(function*() {
+        for (let i = 0; i < 6; i++) {
+          yield* turns
+          frame()
+        }
+      })
       const shown = (id: string) =>
         Effect.promise(async () => {
           while (document.getElementById(id) === null) await Promise.resolve()
         })
       for (const reversed of [false, true]) {
-        for (const early of [0, 1, 2, 3]) {
-          yield* Effect.scoped(Effect.gen(function*() {
-            yield* popovers
-            const app = yield* container
-            yield* BrowserHost.mountEffect(Handover, { reversed, finalMark: false }, app)
-            yield* turns
-            byId("trigger").focus()
-            click(byId("trigger"))
-            yield* shown("edit")
-            click(byId("edit"))
-            yield* shown("name")
-            for (let i = 0; i < early; i++) frame()
-            for (let i = 0; i < 6; i++) {
+        for (const finalMark of [false, true]) {
+          // Frames that run before the closing dialog hears of its close.
+          for (const early of [0, 1, 2, 3]) {
+            yield* Effect.scoped(Effect.gen(function*() {
+              yield* popovers
+              const app = yield* container
+              yield* BrowserHost.mountEffect(Handover, { reversed, finalMark }, app)
               yield* turns
-              frame()
-            }
-            assert.strictEqual(document.activeElement?.id, "name", `reversed ${reversed}, ${early} early frames`)
-          }))
+              byId("trigger").focus()
+              click(byId("trigger"))
+              yield* shown("edit")
+              click(byId("edit"))
+              yield* shown("name")
+              for (let i = 0; i < early; i++) frame()
+              yield* settled
+              const name = `reversed ${reversed}, final ${finalMark}, ${early} early frames`
+              assert.strictEqual(document.activeElement?.id, "name", name)
+              byId("name").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+              yield* settled
+              assert.strictEqual(document.activeElement?.id, finalMark ? "final" : "trigger", name)
+            }))
+          }
         }
       }
     }))

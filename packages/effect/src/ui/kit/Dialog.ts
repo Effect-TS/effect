@@ -1122,9 +1122,14 @@ const TrackDialog = Mount.makeStream(
         if (away || closedByFocusOut) return
         // A popup item that opened this dialog may have left its trigger
         // for the dialog to focus on close.
-        const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((
-          element
-        ) => element != null && !node.contains(element) && focusable(element))
+        // A return from a dialog that closed as this one opened comes before the
+        // page itself, which had focus if that dialog never took it.
+        const backs = returns?.backs ?? []
+        const back = [
+          trigger,
+          ...before === document.body ? [...backs, before] : [before, ...backs],
+          ...[...visited].reverse()
+        ].find((element) => element != null && !node.contains(element) && focusable(element))
         if (back != null && !deferReturn(back)) handOff(back, visible)
       }
       const restore = (
