@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { type Array as Arr, type Channel, Effect, Schema, SchemaGetter, SchemaIssue, Stream } from "effect"
+import { type Array as Arr, type Channel, Effect, Result, Schema, SchemaGetter, SchemaIssue, Stream } from "effect"
 import { Csv } from "effect/encoding"
 
 const run = <I, A, E>(
@@ -178,6 +178,46 @@ describe("Csv", () => {
       assert.deepStrictEqual(issuePaths(first as Schema.SchemaError), [[4, "age"]])
       const all = yield* Effect.flip(run([text], channel(options, { errors: "all" })))
       assert.deepStrictEqual(issuePaths(all as Schema.SchemaError), [[4, "age"], [5, "age"]])
+    }))
+
+  it.effect("reports invalid records with their position without failing", () =>
+    Effect.gen(function*() {
+      const schema = Schema.Struct({ name: Schema.String, age: Schema.FiniteFromString })
+      const describeRecord = ({ line, record, result }: Csv.RecordResult<typeof schema.Type>) => [
+        record,
+        line,
+        Result.isSuccess(result)
+          ? result.success
+          : Schema.isSchemaError(result.failure)
+          ? issuePaths(result.failure)
+          : result.failure.message
+      ]
+      const bytes = new TextEncoder().encode("name,age\nAlice,32\n\"Bob\n\"\nCarol,unknown\n\"Dan\nSmith\",42\nEve,7\n")
+      for (let i = 0; i <= bytes.length; i++) {
+        const records = yield* run(
+          [bytes.slice(0, i), bytes.slice(i)],
+          Csv.decodeSchemaResult(schema)({ headers: true })
+        )
+        assert.deepStrictEqual(records.map(describeRecord), [
+          [2, 2, { name: "Alice", age: 32 }],
+          [3, 3, "Expected 2 cells, got 1"],
+          [4, 5, [["age"]]],
+          [5, 6, { name: "Dan\nSmith", age: 42 }],
+          [6, 8, { name: "Eve", age: 7 }]
+        ])
+      }
+
+      const emitted: Array<unknown> = []
+      const error = yield* Stream.make("name,age\nBob\nAlice,32\n\"Eve\"x,1\n").pipe(
+        Stream.pipeThroughChannel(Csv.decodeSchemaStringResult(schema)({ headers: true })),
+        Stream.runForEach((record) => Effect.sync(() => emitted.push(describeRecord(record)))),
+        Effect.flip
+      )
+      assert.strictEqual(error.kind, "Syntax")
+      assert.deepStrictEqual(emitted, [
+        [2, 2, "Expected 2 cells, got 1"],
+        [3, 3, { name: "Alice", age: 32 }]
+      ])
     }))
 
   it.effect("encodes schemas with derived columns", () =>
