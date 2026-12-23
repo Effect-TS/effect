@@ -79,11 +79,11 @@ describe("storage transaction scheduling", () => {
   )
 
   it.live(
-    "overlapping transactions across clients on the same storage complete when bodies suspend on timers",
+    "overlapping transactions and statements across clients on the same storage complete when bodies suspend on timers",
     () =>
       Effect.gen(function*() {
         assert.deepStrictEqual(yield* dispatch("concurrent-clients"), {
-          rows: [{ n: 3 }]
+          rows: [{ n: 8 }]
         })
       }),
     { timeout: 40_000 }

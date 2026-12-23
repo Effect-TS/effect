@@ -477,11 +477,12 @@ describe("Client", () => {
       assert.deepStrictEqual(events, ["body", "afterCommit"])
     }))
 
-  it.effect("isolates writes on another client over the same storage from a rolled-back transaction", () =>
+  it.effect("isolates writes on other clients over the same storage from a rolled-back transaction", () =>
     Effect.gen(function*() {
       const storage = new FakeDurableObjectStorage()
       const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
       const sqlB = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlC = yield* makeClient({ db: storage.sql as unknown as SqlStorage })
       const opened = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
 
@@ -499,14 +500,22 @@ describe("Client", () => {
       const write = yield* sqlB`INSERT INTO test (name) VALUES ('committed')`.pipe(
         Effect.forkChild({ startImmediately: true })
       )
+      const streamed = yield* sqlC`INSERT INTO test (name) VALUES ('streamed')`.stream.pipe(
+        Stream.runDrain,
+        Effect.forkChild({ startImmediately: true })
+      )
       yield* Deferred.succeed(release, void 0)
       yield* Fiber.join(tx)
       yield* Fiber.join(write)
+      yield* Fiber.join(streamed)
 
-      assert.deepStrictEqual(yield* sqlB`SELECT * FROM test`, [{ id: 1, name: "committed" }])
+      assert.deepStrictEqual(yield* sqlB`SELECT * FROM test`, [
+        { id: 1, name: "committed" },
+        { id: 2, name: "streamed" }
+      ])
     }))
 
-  it.effect("allows queries on another client over the same storage while a stream is open", () =>
+  it.effect("allows queries and transactions on another client over the same storage while a stream is open", () =>
     Effect.gen(function*() {
       const storage = new FakeDurableObjectStorage()
       const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
@@ -516,11 +525,16 @@ describe("Client", () => {
       yield* sqlA`INSERT INTO test (name) VALUES ('hello')`
 
       const rows = yield* sqlA`SELECT * FROM test`.stream.pipe(
-        Stream.mapEffect((row: any) => sqlB`SELECT * FROM test WHERE id = ${row.id}`),
+        Stream.mapEffect((row: any) =>
+          Effect.andThen(
+            sqlB.withTransaction(sqlB`INSERT INTO test (name) VALUES ('world')`),
+            sqlB`SELECT * FROM test WHERE id = ${row.id + 1}`
+          )
+        ),
         Stream.runCollect
       )
 
-      assert.deepStrictEqual(rows, [[{ id: 1, name: "hello" }]])
+      assert.deepStrictEqual(rows, [[{ id: 2, name: "world" }]])
     }))
 
   it.effect("caught nested failure rolls back only inner writes and lets the outer transaction commit", () =>

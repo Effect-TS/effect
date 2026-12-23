@@ -22,15 +22,17 @@ export class TransactionObject {
         return { rows: yield* sql`SELECT count(*) AS n FROM writes` }
       }
       if (mode === "/concurrent-clients") {
-        const sqlB = yield* SqliteClient.make({ storage }).pipe(Effect.provide(Reactivity.layer))
+        const clients = yield* Effect.replicateEffect(SqliteClient.make({ storage }), 4).pipe(
+          Effect.provide(Reactivity.layer)
+        )
+        // Alternate transactions and plain statements, so both queue on every client.
         yield* Effect.forEach(
-          [
-            [sql, 1],
-            [sqlB, 2],
-            [sql, 3]
-          ] as const,
-          ([client, id]) =>
-            client.withTransaction(Effect.andThen(client`INSERT INTO writes VALUES (${id})`, Effect.sleep(0))),
+          Array.from({ length: 8 }, (_, id) => id),
+          (id) => {
+            const client = clients[id % clients.length]
+            const insert = client`INSERT INTO writes VALUES (${id})`
+            return id % 2 === 0 ? client.withTransaction(Effect.andThen(insert, Effect.sleep(0))) : insert
+          },
           { concurrency: "unbounded", discard: true }
         )
         return { rows: yield* sql`SELECT count(*) AS n FROM writes` }
