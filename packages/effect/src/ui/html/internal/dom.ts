@@ -216,7 +216,12 @@ export const makeHost = (
   // Each host keys its own records, so its listeners skip a nested root's nodes.
   const record = Symbol()
   const listening = new Set<string>()
-  const composing = new WeakSet<globalThis.Node>()
+  // The controls this host writes: `written` also has those of other roots.
+  const owned = new WeakSet<globalThis.Node>()
+  // Each composing field's latest composition event, counted so a reset can
+  // tell a composition that started after it.
+  const composing = new WeakMap<globalThis.Node, number>()
+  let compositionEvents = 0
   const forms = new WeakSet<EventTarget>()
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
   let pending: {
@@ -496,10 +501,6 @@ export const makeHost = (
       for (const option of (node as HTMLSelectElement).options) {
         restoreNode(option)
       }
-    } else if (element.localName === "form") {
-      for (const control of (node as HTMLFormElement).elements) {
-        restoreAffected(control)
-      }
     }
   }
 
@@ -528,14 +529,22 @@ export const makeHost = (
   // heard from the container's root.
   let resetRoot: globalThis.Node | undefined
   const onReset = (event: Event) => {
-    const form = event.composedPath()[0] as HTMLFormElement
-    if (form.localName !== "form" || (event.currentTarget !== container && container.contains(form))) return
+    const form = event.composedPath()[0] as globalThis.Node
+    if (event.currentTarget !== container && container.contains(form)) return
+    // A control named "elements" can shadow the form's native getter.
+    const controls: HTMLFormControlsCollection | undefined = Reflect.get(Object.getPrototypeOf(form), "elements", form)
+    if (controls === undefined) return
+    const before = compositionEvents
     // A handler can still cancel the reset. One that goes through clears the
     // composed text without a `compositionend`.
     later(() => {
       if (event.defaultPrevented || resetRoot === undefined) return
-      for (const control of form.elements) composing.delete(control)
-      restoreAffected(form)
+      for (const control of controls) {
+        if (composing.get(control)! <= before) composing.delete(control)
+        for (const node of [control, ...((control as HTMLSelectElement).options ?? [])]) {
+          if (owned.has(node)) restoreNode(node)
+        }
+      }
     })
   }
   const listenReset = () => {
@@ -885,7 +894,7 @@ export const makeHost = (
             (event as InputEvent).inputType
         ) remember(target, edit.state)
       }
-      if (name === "compositionstart" || composed) composing.add(target)
+      if (name === "compositionstart" || composed) composing.set(target, ++compositionEvents)
       else composing.delete(target)
     } else if (name === "focusin" && composing.delete(target)) restoreSoon(target)
     if (name === "dragstart") startDrag(event as DragEvent, path)
@@ -1106,6 +1115,7 @@ export const makeHost = (
           if (values === undefined) {
             written.set(node, values = new Map())
           }
+          owned.add(node)
           for (const event of restoring) listen(event)
           for (const event of composingEvents) listen(event)
           listenReset()

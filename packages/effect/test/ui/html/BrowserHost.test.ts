@@ -624,6 +624,42 @@ describe("BrowserHost", { concurrent: false }, () => {
       )
     }
 
+    it.effect("a reset keeps a composition that starts right after it", () =>
+      Effect.gen(function*() {
+        const { compose, field, form } = yield* mountComposingForm()
+        compose()
+        form.reset()
+        compose()
+        yield* tick
+        assert.strictEqual(field.value, "fkad")
+        field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
+        yield* tick
+        assert.strictEqual(field.value, "fixed")
+      }))
+
+    it.effect("a reset restores only the controls of the root that owns them", () =>
+      Effect.gen(function*() {
+        const sibling = yield* mountComposingForm()
+        const scope = yield* Scope.make()
+        const { compose, field, form } = yield* mountComposingForm().pipe(Scope.provide(scope))
+        // Happy DOM doesn't let a control named "elements" shadow the form's property, as browsers do.
+        Object.defineProperty(sibling.form, "elements", { value: sibling.field })
+        compose()
+        field.setSelectionRange(1, 3)
+        // The other root's form leaves this composition alone, and gets its own value back.
+        sibling.form.reset()
+        yield* tick
+        assert.strictEqual(sibling.field.value, "fixed")
+        assert.deepStrictEqual([field.value, field.selectionStart, field.selectionEnd], ["fkad", 1, 3])
+        // Once its root is gone, nothing restores the field.
+        yield* Scope.close(scope, Exit.void)
+        document.body.append(form)
+        yield* Effect.addFinalizer(() => Effect.sync(() => form.remove()))
+        form.reset()
+        yield* tick
+        assert.strictEqual(field.value, "")
+      }))
+
     it.effect("a controlled field recovers when removed and reinserted during composition", () =>
       Effect.gen(function*() {
         const { compose, field, form, root } = yield* mountComposingForm()
