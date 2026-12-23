@@ -1273,6 +1273,32 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("keeps a 1px scroll up as the content after the list shrinks to where it started", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const scrollFirst of [true, false]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { relayout, scrollTo, scrollTop, setTrailing } = yield* Steps(
+            [{ count: 40 }],
+            { footer: true, trailing: 40 }
+          )
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(700)
+          yield* tick
+
+          // The new end is still 700, so nothing clamps the scroll.
+          setTrailing(0)
+          viewport.scrollTop = 699
+          if (scrollFirst) relayout()
+          notify(document.querySelector(".footer")!)
+          yield* tick
+          if (!scrollFirst) relayout()
+          yield* tick
+          assert.strictEqual(scrollTop(), 699, `scroll first: ${scrollFirst}`)
+        }))
+      }
+    }))
+
   it.effect("keeps repeated sub-0.5px scrolls when a layout sync runs before each scroll event", () =>
     Effect.gen(function*() {
       const { scrollTo, scrollTop } = yield* Steps([{}])
