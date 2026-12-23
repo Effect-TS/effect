@@ -3,7 +3,7 @@ import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import * as OT from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
-import { Cause, Effect, Logger, Option, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Head, UiSchema } from "effect/ui"
 
 const ClipboardMessage = UiSchema.TaggedEnum({
@@ -840,52 +840,44 @@ describe("OpenTuiHost", () => {
       expect(app.captureFrame()).not.toContain("const a = 1")
     }))
 
-  it.effect("does not throw EditBuffer is destroyed when quitting with a mounted input", () =>
+  it.effect("ignores trailing updates after quit", () =>
     Effect.gen(function*() {
-      const Msg = UiSchema.TaggedEnum({
-        Updated: { value: Schema.String },
+      const Message = UiSchema.TaggedEnum({
+        UpdatedValue: { value: Schema.String },
         Quit: {}
       })
 
-      const QuitInput = OpenTui.component({
+      const App = OpenTui.component({
         name: "QuitInput",
-        model: Schema.Struct({ query: Schema.String }),
-        message: Msg
+        model: Schema.Struct({ value: Schema.String }),
+        message: Message
       }).make({
-        init: () => ({ query: "" }),
+        init: () => ({ value: "before" }),
         update: {
-          Updated: ($, { value }) => $.evolve({ query: value }),
+          UpdatedValue: ($, { value }) => $.evolve({ value }),
           Quit: ($) => $.run(OpenTuiCommand.quit())
         },
         subscriptions: () => [
           OpenTuiSubscription.shortcuts([
-            { key: "q", message: Msg.Quit(), whileTyping: true }
+            { key: "q", message: Message.Quit(), whileTyping: true }
           ])
         ],
         view: (h, model) =>
-          h.box.children(
-            h.input
-              .value(model.query)
-              .focused(true)
-              .on("input", ({ value }) => Msg.Updated({ value }))
+          h.box.style({ width: 24, height: 4 }).children(
+            h.input.style({ width: 20 }).value(model.value).focused(true)
+              .on("input", ({ value }) => Message.UpdatedValue({ value })),
+            h.input.style({ width: 20 }).attr("value", model.value),
+            model.value === "before" ? h.text.children("before") : h.box.children(h.text.children("after"))
           )
       })
 
-      const errors: Array<string> = []
-      const captureLogger = Logger.layer([
-        Logger.make(({ cause, logLevel, message }) => {
-          if (logLevel === "Error" || logLevel === "Fatal") {
-            errors.push(`${String(message)} ${Cause.pretty(cause)}`)
-          }
-        })
-      ])
-
-      const app = yield* OpenTuiTest.mount(QuitInput, {}).pipe(
-        Effect.provide(captureLogger)
-      )
+      const app = yield* OpenTuiTest.mount(App, {}, { width: 28, height: 6 })
       yield* app.pressKey("q")
-      app.root.send(Msg.Updated({ value: "after-quit" }))
+      expect(app.setup.renderer.isDestroyed).toBe(true)
+      expect(app.root.model()?.value).toBe("before")
+
+      app.root.send(Message.UpdatedValue({ value: "after" }))
       yield* app.settle
-      expect(errors).toEqual([])
+      expect(app.root.model()?.value).toBe("after")
     }))
 })

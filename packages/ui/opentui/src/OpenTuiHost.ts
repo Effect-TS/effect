@@ -234,9 +234,10 @@ const defaultSyntaxStyle = (renderer: OT.CliRenderer): OT.SyntaxStyle => {
   return style
 }
 
+const isDestroyed = (node: HostNode): boolean => node instanceof OT.Renderable && node.isDestroyed
+
 const destroyRenderable = (node: OT.BaseRenderable | undefined): void => {
-  if (node === undefined) return
-  if (node instanceof OT.Renderable && node.isDestroyed) return
+  if (node === undefined || isDestroyed(node)) return
   node.destroyRecursively()
 }
 
@@ -653,6 +654,9 @@ export const makeHost = (
           attributes: textTagAttributes[tag]!
         })
       }
+      // Quitting destroys the native scene before the tree unmounts, so a late
+      // render can't construct a renderable. The destroyed root ignores updates.
+      if (isDestroyed(renderer.root)) return renderer.root
       const Custom = renderables?.[tag]
       const Ctor = Custom ?? builtInCatalogue[tag]
       if (Ctor === undefined) {
@@ -690,14 +694,12 @@ export const makeHost = (
     },
 
     setAttr(node, name, value) {
-      if (node instanceof Slot) return
-      if (node instanceof OT.Renderable && node.isDestroyed) return
+      if (node instanceof Slot || isDestroyed(node)) return
       ;(node as unknown as Record<string, unknown>)[name] = value
     },
 
     setProp(node, name, value) {
-      if (node instanceof Slot) return
-      if (node instanceof OT.Renderable && node.isDestroyed) return
+      if (node instanceof Slot || isDestroyed(node)) return
       if (name === "focused") {
         if (node instanceof OT.Renderable) {
           pendingFocus.set(node, Boolean(value))
@@ -773,6 +775,7 @@ export const makeHost = (
     },
 
     insertBefore(parent, node, ref) {
+      if (isDestroyed(renderer.root)) return
       detached.delete(node)
       const child = real(node, parent)
       // A move to another parent. OpenTUI moves a renderable still attached

@@ -2,4 +2,4 @@
 "@effect/ui-opentui": patch
 ---
 
-Ignore `setAttr` and `setProp` updates on destroyed renderables in `OpenTuiHost` so quitting with a mounted input does not throw `EditBuffer is destroyed`.
+Fix OpenTUI apps failing with `EditBuffer is destroyed` or `Native scene is destroyed` when a message updates the view after `OpenTuiCommand.quit()`.
