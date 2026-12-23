@@ -160,15 +160,30 @@ const handleInputErrors = (writable: Writable): void => {
   writable.once("close", () => writable.off("error", onError))
 }
 
-// Buffers output so it stays readable after the child exits. `pipe` does not
-// forward errors or a close before EOF, which would leave readers waiting.
-const bufferOutput = (readable: Readable): PassThrough => {
+// Buffers output so it stays readable after the child exits, until the buffer
+// is destroyed. `pipe` does not forward errors or a close before EOF, which
+// would leave readers waiting.
+const bufferOutput = (
+  readable: Readable,
+  buffers: Array<PassThrough>,
+  onError: (error: unknown) => PlatformError.PlatformError
+): Stream.Stream<Uint8Array, PlatformError.PlatformError> => {
   const passThrough = new PassThrough()
+  buffers.push(passThrough)
+  // An error raised while nobody is reading must not go uncaught. It is
+  // reported to later readers through `errored`.
+  passThrough.on("error", () => {})
   readable.on("error", (error) => passThrough.destroy(error))
   readable.once("close", () => {
     if (!readable.readableEnded) passThrough.destroy()
   })
-  return readable.pipe(passThrough)
+  readable.pipe(passThrough)
+  // Node still returns buffered chunks from a destroyed stream
+  return Stream.suspend(() =>
+    passThrough.errored
+      ? Stream.fail(onError(passThrough.errored))
+      : NodeStream.fromReadable({ evaluate: () => passThrough, onError })
+  )
 }
 
 /** Node has recorded the leader's exit, after which its PID may be reused by an unrelated process. */
@@ -434,7 +449,8 @@ const makeWith = Effect.fnUntraced(function*(
     childProcess: SpawnedProcess,
     additionalFds: ReadonlyArray<ResolvedAdditionalFd>,
     pipeline: Pipeline,
-    forwarded: number | "all" | undefined
+    forwarded: number | "all" | undefined,
+    buffers: Array<PassThrough>
   ) {
     const inputFailure = pipeline.failure
     if (additionalFds.length === 0) {
@@ -484,18 +500,10 @@ const makeWith = Effect.fnUntraced(function*(
       }
       let stream: Stream.Stream<Uint8Array, PlatformError.PlatformError> = Stream.empty
       if (nodeStream && "read" in nodeStream) {
-        const passThrough = bufferOutput(nodeStream)
-        // Retain errors raised before anyone reads, e.g. a failed write on a
-        // duplex fd, so they neither go uncaught nor leave later readers hanging
-        let error: unknown = undefined
-        passThrough.on("error", (cause) => {
-          error ??= cause
-        })
-        const onError = (cause: unknown) => toPlatformError(`fromReadable(fd${fd})`, toError(cause), command)
-        stream = Stream.suspend(() =>
-          error === undefined
-            ? NodeStream.fromReadable({ evaluate: () => passThrough, onError })
-            : Stream.fail(onError(error))
+        stream = bufferOutput(
+          nodeStream,
+          buffers,
+          (error) => toPlatformError(`fromReadable(fd${fd})`, toError(error), command)
         )
       }
 
@@ -573,29 +581,26 @@ const makeWith = Effect.fnUntraced(function*(
     command: ChildProcess.StandardCommand,
     childProcess: SpawnedProcess,
     stdoutConfig: ChildProcess.StdoutConfig,
-    stderrConfig: ChildProcess.StderrConfig
+    stderrConfig: ChildProcess.StderrConfig,
+    buffers: Array<PassThrough>
   ): {
     stdout: Stream.Stream<Uint8Array, PlatformError.PlatformError>
     stderr: Stream.Stream<Uint8Array, PlatformError.PlatformError>
     all: Stream.Stream<Uint8Array, PlatformError.PlatformError>
   } => {
     let stdout = childProcess.stdout ?
-      (() => {
-        const passThrough = bufferOutput(childProcess.stdout!)
-        return NodeStream.fromReadable({
-          evaluate: () => passThrough,
-          onError: (error) => toPlatformError("fromReadable(stdout)", toError(error), command)
-        })
-      })() :
+      bufferOutput(
+        childProcess.stdout,
+        buffers,
+        (error) => toPlatformError("fromReadable(stdout)", toError(error), command)
+      ) :
       Stream.empty
     let stderr = childProcess.stderr ?
-      (() => {
-        const passThrough = bufferOutput(childProcess.stderr!)
-        return NodeStream.fromReadable({
-          evaluate: () => passThrough,
-          onError: (error) => toPlatformError("fromReadable(stderr)", toError(error), command)
-        })
-      })() :
+      bufferOutput(
+        childProcess.stderr,
+        buffers,
+        (error) => toPlatformError("fromReadable(stderr)", toError(error), command)
+      ) :
       Stream.empty
 
     if (Sink.isSink(stdoutConfig.stream)) {
@@ -857,6 +862,7 @@ const makeWith = Effect.fnUntraced(function*(
         // settle a destroyed, backpressured stdin while the child is alive, and
         // a child may wait for stdin EOF before exiting.
         const inputScope = Scope.makeUnsafe()
+        const buffers: Array<PassThrough> = []
         const [childProcess, exitSignal] = yield* Effect.acquireRelease(
           spawn(
             spawnProcess,
@@ -873,6 +879,10 @@ const makeWith = Effect.fnUntraced(function*(
               // Unread output keeps its stream open after the child exits. This
               // includes lost children, since closing their stdio needs no PID.
               if (!isReferenced) return
+              // Output that reached EOF is only held by its buffer. Destroying
+              // the buffers first gives every reader the same error.
+              const error = new globalThis.Error("The scope of the command was closed before its output was read")
+              for (const buffer of buffers) buffer.destroy(error)
               for (const stream of childProcess.stdio) stream?.destroy()
             })))
         )
@@ -898,7 +908,8 @@ const makeWith = Effect.fnUntraced(function*(
           cmd,
           childProcess,
           isDiscarded(forwarded, 1) ? {} : stdoutConfig,
-          isDiscarded(forwarded, 2) ? {} : stderrConfig
+          isDiscarded(forwarded, 2) ? {} : stderrConfig,
+          buffers
         )
         for (
           const [fd, readable, stream, config] of [
@@ -911,7 +922,7 @@ const makeWith = Effect.fnUntraced(function*(
           }
         }
         const { getInputFd, getOutputFd } = yield* Scope.provide(inputScope)(
-          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, pipeline, forwarded)
+          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, pipeline, forwarded, buffers)
         )
         // Fails once the exit status can no longer be observed
         const isRunning = Effect.suspend(() =>

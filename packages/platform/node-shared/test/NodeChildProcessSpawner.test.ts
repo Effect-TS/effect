@@ -1027,7 +1027,8 @@ describe.skipIf(process.platform === "win32")("unread output", { concurrent: fal
   )("stays readable after exit until the scope closes (%s)", ([_, services]) =>
     Effect.gen(function*() {
       const openPipes = () => process.getActiveResourcesInfo().filter((name) => name === "PipeWrap").length
-      // More than Node buffers for a paused stream, so EOF is not reached
+      // More than Node usually buffers for a paused stream, so a pipe is still
+      // open when the scope closes. How much is buffered depends on read sizes.
       const size = 136 * 1024
       const before = openPipes()
       const handle = yield* Effect.scoped(Effect.gen(function*() {
