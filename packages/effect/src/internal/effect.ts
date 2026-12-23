@@ -6210,11 +6210,9 @@ export const makeSpanUnsafe = <XA, XE>(
 ) => {
   const disablePropagation = !fiber.cache.tracerEnabled ||
     (options?.annotations && Context.get(options.annotations, Tracer.DisablePropagation))
-  const parent = options?.parent !== undefined
-    ? Option.some(options.parent)
-    : options?.root
-    ? Option.none<Tracer.AnySpan>()
-    : filterDisablePropagation(fiber.cache.span)
+  const parent = filterDisablePropagation(
+    options?.parent ?? (options?.root ? undefined : fiber.cache.span)
+  )
 
   let span: Tracer.Span
 
