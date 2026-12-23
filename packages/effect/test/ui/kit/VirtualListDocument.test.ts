@@ -1375,24 +1375,48 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
     }))
 
-  it.effect("keeps a ScrollArea scrollbar scroll made as content shrinks", () =>
+  it.effect("keeps a scrollbar, keyboard focus or far script scroll made as content shrinks", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
-      const tall = { index: 5, size: 273 }
-      const { events, item, scrollTo, scrollTop } = yield* Steps(
-        [{ count: 6, followEnd: true }],
-        { scrollArea: true, tall }
-      )
-      scrollTo(tall.size)
-      yield* tick
-      assert.strictEqual(events.at(-1)?.atEnd, true)
+      const bar = () =>
+        document.querySelector(".bar")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -93, cancelable: true }))
+      const focus = () => {
+        document.querySelector<HTMLElement>(".item button")!.focus({ preventScroll: true })
+        // Browsers scroll a focused element into view without a scroll input event.
+        document.querySelector(".viewport")!.scrollTop = 180
+      }
+      const jump = () => void (document.querySelector(".viewport")!.scrollTop = 100)
+      for (const [scroll, top] of [[bar, 180], [focus, 180], [jump, 100]] as const) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 5, size: 273 }
+          const { events, item, scrollTo, scrollTop } = yield* Steps(
+            [{ count: 6, followEnd: true }],
+            { scrollArea: true, tall }
+          )
+          scrollTo(tall.size)
+          yield* tick
+          assert.strictEqual(events.at(-1)?.atEnd, true)
 
-      document.querySelector(".bar")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -93, cancelable: true }))
-      tall.size = 261
-      notify(item(tall.index))
-      yield* tick
-      assert.strictEqual(scrollTop(), 180)
-      assert.strictEqual(events.at(-1)?.atEnd, false)
+          scroll()
+          tall.size = 261
+          notify(item(tall.index))
+          yield* tick
+          assert.strictEqual(scrollTop(), top)
+          assert.strictEqual(events.at(-1)?.atEnd, false)
+        }))
+      }
+    }))
+
+  it.effect("keeps a scroll made as content shrinks while a request glides without followEnd", () =>
+    Effect.gen(function*() {
+      const scrollTo: VirtualListScrollTo = { target: VirtualListScrollTarget.End(), behavior: "smooth" }
+      const { next, scrollTop } = yield* Steps([{}, { scrollTo }, { scrollTo, count: 998 }])
+      const { settle } = yield* frames
+      yield* next
+      document.querySelector(".viewport")!.scrollTop = 4000
+      yield* next
+      yield* settle
+      assert.strictEqual(scrollTop(), 4000)
     }))
 
   it.effect("disengages on user scroll during growth and rechecks deferred growth when a gesture ends", () =>

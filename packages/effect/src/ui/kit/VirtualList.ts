@@ -117,6 +117,9 @@
  * `scrollTo` targeting the end with `behavior: "smooth"` glides the same
  * way, even without `followEnd`.
  * Both jump on initial placement, a `dataset` change or reduced motion.
+ * While the list follows its end, a script that scrolls the viewport element
+ * back by up to the viewport's size just as content shrinks looks like the
+ * browser's own adjustment and is undone, so use `scrollTo` there.
  * `contentAlignment: "end"` places a list shorter than its viewport at the
  * bottom, as a chat does. These options preserve element order.
  *
@@ -220,7 +223,7 @@ import * as Mount from "../Mount.ts"
 import * as View from "../View.ts"
 import * as Virtualizer from "../Virtualizer.ts"
 import { attrSelector, defaults, ownStyle } from "./internal/attributes.ts"
-import { activeOf, focusableSelector } from "./internal/dom.ts"
+import { activeOf, focusableSelector, focusVisible } from "./internal/dom.ts"
 import { scrollInputEvent } from "./internal/scrollInput.ts"
 
 const viewportAttr = "data-virtual-list-viewport"
@@ -584,17 +587,18 @@ const TrackVirtualList = Mount.makeStream(
           seen = scrollTop()
           range = extent()
         }
-        const following = () => glide !== 0 || (args.threshold !== null && gap <= args.threshold)
+        const following = () => args.threshold !== null && (glide !== 0 || gap <= args.threshold)
         // Shrinking content can clamp scrollTop near the rounded scroll range.
         // Record the clamp so subsequent scrolls count as movement. Content that
         // partly regrew leaves the clamp above the end, where it reads the same as
-        // a script's scroll, so while following the end it counts as a clamp.
+        // a script's scroll, so while following the end a move back by up to the
+        // viewport's size counts as a clamp.
         const moved = () => {
           const top = scrollTop()
           const max = extent()
           const user = !Virtualizer.same(top, seen) &&
             (max >= range || top > seen ||
-              (top < max - 1.5 && (input || !following())))
+              (top < max - 1.5 && (input || !following() || seen - top > box().height)))
           if (!user) look()
           return user
         }
@@ -1035,6 +1039,10 @@ const TrackVirtualList = Mount.makeStream(
               target.addEventListener(type, unpin, options)
             }
             target.addEventListener(scrollInputEvent, markInput, options)
+            // The browser scrolls to what keyboard focus reaches, even from outside the viewport.
+            target.addEventListener("focusin", (event) => {
+              if (focusVisible(event.target as Element)) markInput()
+            }, options)
             ;(viewport ?? document).addEventListener(
               "scrollend",
               () => {
@@ -1106,7 +1114,6 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve a small scroll away from the end until the end moves away.
             else if (
               !(input && gap >= 0.5) &&
-              args.threshold !== null &&
               following() &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
