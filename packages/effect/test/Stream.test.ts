@@ -3683,19 +3683,22 @@ describe("Stream", () => {
         deepStrictEqual(result, [1])
       }))
 
-    it.effect("throttleEnforce - emits chunks with zero duration", () =>
+    it.effect.each([
+      { units: 1, duration: Duration.zero },
+      { units: Infinity, duration: Duration.seconds(1) }
+    ])("throttleEnforce - infinite bandwidth %#", ({ duration, units }) =>
       Effect.gen(function*() {
         const result = yield* Stream.make(1, 2, 3, 4).pipe(
           Stream.rechunk(1),
           Stream.throttle({
             cost: () => 1,
-            units: 1,
-            duration: Duration.zero,
+            units,
+            duration,
             strategy: "enforce"
           }),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2, 3, 4])
+        deepStrictEqual(result, [1, 2, 3, 4])
       }))
 
     it.effect("throttleShape", () =>
