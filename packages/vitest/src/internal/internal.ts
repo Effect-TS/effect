@@ -176,44 +176,74 @@ export type TestContext = TestConsole.TestConsole | TestClock.TestClock
 
 const TestEnv = Layer.mergeAll(TestConsole.layer, TestClock.layer())
 
-const isAsymmetricMatcher = (value: unknown): boolean =>
-  typeof value === "object" && value !== null && "asymmetricMatch" in value &&
-  typeof (value as { asymmetricMatch?: unknown }).asymmetricMatch === "function"
+type HashNode = { _hash?: unknown }
 
-const containsAsymmetricMatcher = (value: unknown, seen: WeakSet<object>): boolean => {
-  if (typeof value !== "object" || value === null) return false
-  if (isAsymmetricMatcher(value)) return true
-  if (seen.has(value)) return false
-  seen.add(value)
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      if (containsAsymmetricMatcher(value[i], seen)) return true
+type HashNodeCache = {
+  readonly had: boolean
+  readonly value: unknown
+}
+
+// A hash trie node caches its combined hash as an own `_hash` property.
+const isHashNode = (value: object): boolean => {
+  for (let proto = Object.getPrototypeOf(value); proto !== null; proto = Object.getPrototypeOf(proto)) {
+    if (
+      typeof Object.getOwnPropertyDescriptor(proto, "subtreeHash")?.value === "function" &&
+      typeof Object.getOwnPropertyDescriptor(proto, "canEdit")?.value === "function"
+    ) {
+      return true
     }
-  } else if (value instanceof Map) {
-    for (const [key, entry] of value) {
-      if (containsAsymmetricMatcher(key, seen) || containsAsymmetricMatcher(entry, seen)) return true
-    }
-  } else if (value instanceof Set) {
-    for (const entry of value) {
-      if (containsAsymmetricMatcher(entry, seen)) return true
-    }
-  } else if (!(value instanceof Date) && !(value instanceof RegExp) && !ArrayBuffer.isView(value)) {
-    for (const key of Reflect.ownKeys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key)
-      if (descriptor !== undefined && "value" in descriptor && containsAsymmetricMatcher(descriptor.value, seen)) {
-        return true
-      }
-    }
+    if (proto === Object.prototype || proto === Function.prototype) return false
   }
   return false
 }
 
+// Comparing Equal values hashes nested HashMap and HashSet values, which
+// writes `_hash` onto their nodes. Vitest's structural fallback compares own
+// properties, so restore the previous cache state after the comparison.
+const snapshotHashNodes = (operands: ReadonlyArray<unknown>): Map<HashNode, HashNodeCache> => {
+  const nodes = new Map<HashNode, HashNodeCache>()
+  const seen = new WeakSet<object>()
+  const visit = (value: unknown): void => {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return
+    if (seen.has(value)) return
+    seen.add(value)
+    if (isHashNode(value)) {
+      const node = value as HashNode
+      nodes.set(node, { had: Object.hasOwn(node, "_hash"), value: node._hash })
+    }
+    if (value instanceof Map) {
+      for (const [key, entry] of value) {
+        visit(key)
+        visit(entry)
+      }
+    } else if (value instanceof Set) {
+      for (const entry of value) visit(entry)
+    } else if (!ArrayBuffer.isView(value)) {
+      for (const key of Reflect.ownKeys(value)) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, key)
+        if (descriptor !== undefined && "value" in descriptor) visit(descriptor.value)
+      }
+    }
+  }
+  for (const operand of operands) visit(operand)
+  return nodes
+}
+
+const restoreHashNodes = (nodes: Map<HashNode, HashNodeCache>): void => {
+  for (const [node, state] of nodes) {
+    if (state.had) node._hash = state.value
+    else delete node._hash
+  }
+}
+
 const customTester = (a: unknown, b: unknown): boolean | undefined => {
   if (!Equal.isEqual(a) || !Equal.isEqual(b)) return undefined
-  const seen = new WeakSet<object>()
-  return containsAsymmetricMatcher(a, seen) || containsAsymmetricMatcher(b, seen)
-    ? undefined
-    : Equal.equals(a, b)
+  const nodes = snapshotHashNodes([a, b])
+  try {
+    return Equal.equals(a, b) ? true : undefined
+  } finally {
+    restoreHashNodes(nodes)
+  }
 }
 
 /** @internal */

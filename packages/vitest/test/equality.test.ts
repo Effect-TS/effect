@@ -1,5 +1,5 @@
 import { addEqualityTesters, describe, expect, it } from "@effect/vitest"
-import { Equal, HashMap, HashSet, Option } from "effect"
+import { Chunk, Equal, HashMap, HashSet, Option, Redacted } from "effect"
 
 addEqualityTesters()
 
@@ -31,6 +31,31 @@ describe("addEqualityTesters", () => {
       HashMap.make(["a", expect.objectContaining({ a: 1 })])
     )
     expect(Option.some(1)).toEqual(Option.some(expect.any(Number)))
+  })
+
+  it("keeps asymmetric matchers working after comparing the same Equal value", () => {
+    const map = HashMap.make(["a", { a: 1, b: 2 }])
+    expect(map).toEqual(HashMap.make(["a", { b: 2, a: 1 }]))
+    expect(map).toEqual(HashMap.make(["a", expect.objectContaining({ a: 1 })]))
+    expect(map).not.toEqual(HashMap.make(["a", { a: 9 }]))
+    expect(map).toEqual(HashMap.make(["a", expect.objectContaining({ a: 1 })]))
+    expect([map]).toContainEqual(HashMap.make(["a", expect.objectContaining({ a: 1 })]))
+
+    const chunk = Chunk.make(HashMap.make(["a", { a: 1, b: 2 }]))
+    expect(chunk).toEqual(Chunk.make(HashMap.make(["a", { b: 2, a: 1 }])))
+    expect(chunk).toEqual(Chunk.make(HashMap.make(["a", expect.objectContaining({ a: 1 })])))
+  })
+
+  it("falls back to Vitest's matchers when Equal.equals returns false", () => {
+    expect(Option.some({ a: 1, b: 2 })).toMatchObject(Option.some({ a: 1 }))
+  })
+
+  it("keeps asymmetric matchers behind getters and Redacted values", () => {
+    const expected = Option.some(
+      Object.defineProperty({}, "a", { enumerable: true, get: () => expect.any(Number) })
+    )
+    expect(Option.some({ a: 1 })).toEqual(expected)
+    expect(Redacted.make(1)).toEqual(Redacted.make(expect.any(Number)))
   })
 
   it("keeps unequal Equal values unequal", () => {
