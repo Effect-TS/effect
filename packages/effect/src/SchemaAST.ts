@@ -1942,8 +1942,9 @@ export const string = new String()
  * - Finite numbers are serialized as JSON numbers.
  * - `Infinity`, `-Infinity`, and `NaN` are serialized as JSON strings.
  *
- * If the node has an `isFinite` or `isInt` check, the string fallback is
- * skipped since non-finite values cannot occur.
+ * If the node's checks rule out non-finite values (`isFinite`, `isInt`,
+ * `isBetween`, `isMultipleOf`, or a lower bound combined with an upper bound),
+ * the string fallback is skipped.
  *
  * @see {@link number}
  * @see {@link isNumber}
@@ -2041,7 +2042,8 @@ export function impliesFinite(checks: ReadonlyArray<NumberCheck>): boolean {
   return getFiniteSides(checks) === 3
 }
 
-// Bit 1: `NaN` and `-Infinity` are rejected (`Order.Number` sorts `NaN` first). Bit 2: `Infinity` is rejected.
+// Bitmask. 1: lower-bounded, which rejects `NaN` and `-Infinity` (`Order.Number` sorts `NaN` first).
+// 2: upper-bounded, which rejects `Infinity`.
 function getFiniteSides(checks: ReadonlyArray<NumberCheck>): number {
   let sides = 0
   for (const check of checks) {
