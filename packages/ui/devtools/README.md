@@ -111,7 +111,7 @@ Then point the agent at `http://127.0.0.1:4774/mcp`, for example in `.mcp.json`:
 
 The plugin adds a `<meta>` tag with the server's URL, `size` and `fields`. Both the plugin's overlay and `DevTools.layer` read these settings.
 
-Without Vite, run `effect-ui-devtools [--port <n>] [--size <n>] [--dispatch] [--field <name>]...` or `DevToolsServer.layer`, and provide `DevTools.layer({ server: "http://127.0.0.1:4774" })`. A server process can add `MessageLog.socket("ws://127.0.0.1:4774/log", { host: "server" })` to show its renders as sessions.
+Without Vite, run `effect-ui-devtools [--port <n>] [--size <n>] [--dispatch] [--field <name>]...` or `DevToolsServer.layer`, and provide `DevTools.layer({ server: "http://127.0.0.1:4774" })`. With `--port 0`, the bin listens on a free port and prints its URL. A server process can add `MessageLog.socket("ws://127.0.0.1:4774/log", { host: "server" })` to show its renders as sessions.
 
 | Tool                 | Does                                                                                          |
 | -------------------- | --------------------------------------------------------------------------------------------- |
