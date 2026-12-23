@@ -8,6 +8,14 @@ import type { Simplify } from "../../Struct.ts"
 export const TypeId = "~effect/Schema/Schema"
 
 const RebuildInput = Symbol()
+const RebuildExtra = Symbol()
+
+/** @internal */
+export const assignOptions = <A extends object, B extends object>(self: A, options: B): A & B => {
+  Object.assign(self, options)
+  Object.defineProperty(self, RebuildExtra, { value: options, writable: true, configurable: true })
+  return self as A & B
+}
 
 const SchemaProto = {
   [TypeId]: TypeId,
@@ -44,8 +52,13 @@ const SchemaProto = {
 function makeBuilder<Input>(initialize: (self: any, input: Input) => Input) {
   const proto = {
     __proto__: SchemaProto,
-    rebuild(this: { readonly [RebuildInput]?: Input }, ast: SchemaAST.AST) {
-      return make(ast, this[RebuildInput])
+    rebuild(this: { readonly [RebuildInput]?: Input; readonly [RebuildExtra]?: object }, ast: SchemaAST.AST) {
+      const schema = make(ast, this[RebuildInput])
+      const extra = this[RebuildExtra]
+      if (extra !== undefined) {
+        assignOptions(schema, extra)
+      }
+      return schema
     }
   }
 

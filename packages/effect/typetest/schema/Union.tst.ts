@@ -227,6 +227,31 @@ describe("Union", () => {
 
         expect(schema.discriminants).type.toBe<readonly []>()
       })
+
+      it("should keep the augmented type across rebuilds", () => {
+        const schema = Schema.Union([
+          Schema.TaggedStruct("A", { a: Schema.String }),
+          Schema.TaggedStruct("B", { b: Schema.Number })
+        ]).pipe(Schema.toTaggedUnion("_tag"))
+
+        const rebuilt = [
+          schema.annotate({}),
+          schema.annotateKey({}),
+          schema.check(Schema.isMaxProperties(2)),
+          schema.rebuild(schema.ast)
+        ]
+
+        for (const s of rebuilt) {
+          expect(s).type.toBe<typeof schema>()
+          expect(s.tag).type.toBe<"_tag">()
+          expect(s.discriminants).type.toBe<readonly ["A", "B"]>()
+          expect(s.cases).type.toBe<typeof schema.cases>()
+          expect(s.guards).type.toBe<typeof schema.guards>()
+          expect(s.isAnyOf).type.toBe<typeof schema.isAnyOf>()
+          expect(s.match).type.toBe<typeof schema.match>()
+          expect(s.matchOrElse).type.toBe<typeof schema.matchOrElse>()
+        }
+      })
     })
 
     describe("matching", () => {

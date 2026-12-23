@@ -10604,6 +10604,48 @@ pointed message
         deepStrictEqual(schema.cases.A, A)
         deepStrictEqual(schema.cases.B, B)
       })
+
+      it("should keep helpers across rebuilds", () => {
+        const A = Schema.Struct({ type: Schema.tag("A"), a: Schema.String })
+        const B = Schema.Struct({ type: Schema.tag("B"), b: Schema.Number })
+        const union = Schema.Union([A, B])
+        const schema = union.pipe(Schema.toTaggedUnion("type"))
+
+        strictEqual(schema, union)
+
+        const rebuilt = [
+          schema.annotate({ description: "tagged union" }),
+          schema.annotateKey({ description: "tagged field" }),
+          schema.check(Schema.isMaxProperties(2)),
+          schema.rebuild(schema.ast)
+        ]
+
+        for (const s of rebuilt) {
+          strictEqual(s.tag, "type")
+          deepStrictEqual(s.discriminants, ["A", "B"])
+          deepStrictEqual(Object.keys(s.cases), ["A", "B"])
+          strictEqual(s.cases.A, A)
+          strictEqual(s.cases.B, B)
+          deepStrictEqual(Object.keys(s.guards), ["A", "B"])
+          assertTrue(s.guards.A({ type: "A", a: "a" }))
+          assertFalse(s.guards.A({ type: "A", a: 1 }))
+          assertTrue(s.isAnyOf(["A", "B"])({ type: "B", b: 1 }))
+          assertFalse(s.isAnyOf(["A"])({ type: "B", b: 1 }))
+          strictEqual(s.match({ type: "A", a: "a" }, { A: (a) => a.a, B: (b) => b.b }), "a")
+          strictEqual(s.matchOrElse({ type: "B", b: 1 }, { A: () => "a" }, (b) => b.b), 1)
+        }
+
+        const chained = schema
+          .annotate({ description: "tagged union" })
+          .annotateKey({ description: "tagged field" })
+          .check(Schema.isMaxProperties(2))
+          .rebuild(schema.ast)
+
+        strictEqual(chained.tag, "type")
+        deepStrictEqual(Object.keys(chained.cases), ["A", "B"])
+        deepStrictEqual(Schema.decodeUnknownSync(chained)({ type: "A", a: "a" }), { type: "A", a: "a" })
+        deepStrictEqual(Schema.decodeUnknownSync(chained)({ type: "B", b: 1 }), { type: "B", b: 1 })
+      })
     })
 
     describe("TaggedUnion", () => {
