@@ -148,15 +148,15 @@ export const onScreen = (
 export const OnScreen = Mount.makeStream("OnScreen", { args: OnScreenArgs }, onScreen)
 
 /**
- * Returns a stream of the width and height of `node`'s content box, in CSS
- * pixels: its size once observed, then each size it changes to.
+ * Returns a stream of the width and height of `node`'s content box: its size
+ * once observed, then each size it changes to.
  *
  * **Details**
  *
  * An element takes one mount. To combine `Size` with other behavior, merge
  * this stream with your own inside a `Mount.makeStream` body.
  *
- * @see {@link Size} for the mount, and which sizes it reports
+ * @see {@link Size} for the mount, its units and which sizes it reports
  *
  * @stability experimental
  * @category mounts
@@ -165,7 +165,9 @@ export const OnScreen = Mount.makeStream("OnScreen", { args: OnScreenArgs }, onS
 export const size = (
   node: Element
 ): Stream.Stream<{ readonly width: number; readonly height: number }> =>
-  Stream.callback((queue) => {
+  // The observer also fires when a new writing mode swaps the inline and
+  // block sizes but leaves the width and height alone.
+  Stream.changes(Stream.callback((queue) => {
     const Observer = node.ownerDocument.defaultView?.ResizeObserver
     if (Observer === undefined) {
       return Effect.void
@@ -182,11 +184,11 @@ export const size = (
       }),
       (observer) => Effect.sync(() => observer.disconnect())
     )
-  })
+  }))
 
 /**
- * Reports the width and height of an element's content box, in CSS pixels.
- * Attach it with `onMount` and map the size to a component message.
+ * Reports the width and height of an element's content box. Attach it with
+ * `onMount` and map the size to a component message.
  *
  * **When to use**
  *
@@ -197,7 +199,10 @@ export const size = (
  * **Details**
  *
  * It reports the element's size once it starts, then again each time the
- * width or height changes. Sizes can be fractional and ignore CSS transforms.
+ * width or height changes. Sizes are in CSS pixels, can be fractional and
+ * ignore CSS transforms. An SVG shape reports its bounding box in SVG user
+ * units instead, which a `viewBox` can scale.
+ *
  * An element with `display: none` reports a width and height of 0, and so
  * does an inline text element such as a `span`.
  *
@@ -212,6 +217,10 @@ export const size = (
  * report. A canvas sized from a parent that grows to fit it can resize that
  * parent on every report, without end. Give the parent a size of its own, or
  * take the canvas out of its layout with `position: absolute`.
+ *
+ * The browser compares sizes along the text's direction, so it misses a
+ * change that swaps the width and height together with the writing mode, such
+ * as from 300 × 80 to 80 × 300 when `writing-mode` turns vertical.
  *
  * **Example** (Filling a container with a chart)
  *

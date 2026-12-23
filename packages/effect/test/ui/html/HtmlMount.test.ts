@@ -98,7 +98,7 @@ const runSize = Effect.fnUntraced(function*(ResizeObserver: unknown) {
 })
 
 describe("HtmlMount.Size", () => {
-  it.effect("reports the content box's size and its changes until it ends", () =>
+  it.effect("reports the content box's size and each change once until it ends", () =>
     Effect.gen(function*() {
       const observed = yield* Queue.unbounded<Element>()
       let report!: (width: number, height: number) => void
@@ -119,6 +119,8 @@ describe("HtmlMount.Size", () => {
         }
       )
       assert.strictEqual(yield* Queue.take(observed), node)
+      report(784, 78.25)
+      // As when only the writing mode changes.
       report(784, 78.25)
       report(300, 78.25)
       assert.deepStrictEqual(yield* Queue.takeN(sent, 2), [
