@@ -128,6 +128,22 @@ describe("PgMigrator", () => {
       }
     }))
 
+  it.effect("forwards channel_binding=require from the url to pg_dump", () =>
+    Effect.gen(function*() {
+      const { commands, run } = yield* makeMigrator({
+        url: Redacted.make("postgres://alice:s3cret@db.example.com:6543/app?sslmode=require&channel_binding=require")
+      })
+      yield* run
+
+      assert.strictEqual(commands.length, 2)
+      for (const command of commands) {
+        assert.containsSubset(dumpConnection(command), {
+          sslmode: "verify-full",
+          channel_binding: "require"
+        })
+      }
+    }))
+
   it.effect("matches the client's socket and unverified TLS settings", () =>
     Effect.gen(function*() {
       const cases: ReadonlyArray<readonly [PgClient.PgClientConfig, Record<string, string>]> = [

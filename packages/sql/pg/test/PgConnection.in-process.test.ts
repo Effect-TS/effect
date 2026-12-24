@@ -2,12 +2,13 @@ import { PgConnection } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Option, Redacted, Scheduler, Scope, Stream } from "effect"
 import * as TestClock from "effect/testing/TestClock"
+import { createHash, createHmac, generateKeyPairSync, pbkdf2Sync, sign } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import * as Net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Duplex } from "node:stream"
-import type * as Tls from "node:tls"
+import * as Tls from "node:tls"
 import { vi } from "vitest"
 
 const tlsOptions = new WeakMap<Duplex, Tls.ConnectionOptions | undefined>()
@@ -1197,6 +1198,307 @@ describe("PgConnection in-process server", () => {
       assert.strictEqual(error.reason._tag, "AuthenticationError")
       assert.strictEqual(error.reason.message, "PgConnection: SCRAM exchange did not complete")
     })))
+
+  describe("channel_binding", () => {
+    const derLength = (length: number): Buffer =>
+      length < 0x80
+        ? Buffer.from([length])
+        : length < 0x100
+        ? Buffer.from([0x81, length])
+        : Buffer.from([0x82, length >> 8, length & 0xff])
+
+    const der = (tag: number, ...parts: ReadonlyArray<Buffer>): Buffer => {
+      const body = Buffer.concat(parts)
+      return Buffer.concat([Buffer.from([tag]), derLength(body.length), body])
+    }
+
+    const makeTlsCertificate = () => {
+      const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
+      const spki = publicKey.export({ type: "spki", format: "der" })
+      // ecdsa-with-SHA256 (1.2.840.10045.4.3.2), so RFC 5929 tls-server-end-point uses SHA-256.
+      const algorithm = der(0x30, der(0x06, Buffer.from([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])))
+      const subject = der(
+        0x30,
+        der(0x31, der(0x30, der(0x06, Buffer.from([0x55, 0x04, 0x03])), der(0x0c, Buffer.from("localhost"))))
+      )
+      const san = der(
+        0x30,
+        der(0x06, Buffer.from([0x55, 0x1d, 0x11])),
+        der(0x04, der(0x30, der(0x82, Buffer.from("localhost")), der(0x87, Buffer.from([127, 0, 0, 1]))))
+      )
+      const tbs = der(
+        0x30,
+        der(0xa0, der(0x02, Buffer.from([2]))),
+        der(0x02, Buffer.from([1])),
+        algorithm,
+        subject,
+        der(0x30, der(0x17, Buffer.from("250101000000Z")), der(0x17, Buffer.from("491231235959Z"))),
+        subject,
+        spki,
+        der(0xa3, der(0x30, san))
+      )
+      const signature = sign("sha256", tbs, privateKey)
+      const certDer = der(0x30, tbs, algorithm, der(0x03, Buffer.from([0]), signature))
+      const certPem = `-----BEGIN CERTIFICATE-----\n${
+        certDer.toString("base64").replace(/.{1,64}/g, "$&\n")
+      }-----END CERTIFICATE-----\n`
+      const keyPem = privateKey.export({ type: "pkcs8", format: "pem" })
+      const bindingHash = createHash("sha256").update(certDer).digest()
+      return { certPem, keyPem, bindingHash }
+    }
+
+    const withTlsPgServer = Effect.fnUntraced(function*(
+      certificate: ReturnType<typeof makeTlsCertificate>,
+      onSession: (socket: Tls.TLSSocket) => void
+    ) {
+      const sockets = new Set<Net.Socket>()
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const socket of sockets) socket.destroy()
+        })
+      )
+      return yield* withTcpServer((raw) => {
+        sockets.add(raw)
+        raw.on("error", () => {})
+        raw.once("close", () => sockets.delete(raw))
+        raw.once("data", (chunk: Buffer) => {
+          if (!chunk.equals(sslRequest)) {
+            raw.destroy()
+            return
+          }
+          raw.write(Buffer.from("S"))
+          const tlsSocket = new Tls.TLSSocket(raw, {
+            isServer: true,
+            key: certificate.keyPem,
+            cert: certificate.certPem
+          })
+          sockets.add(tlsSocket)
+          tlsSocket.on("error", () => {})
+          tlsSocket.once("close", () => sockets.delete(tlsSocket))
+          onSession(tlsSocket)
+        })
+      })
+    })
+
+    const parseScramAttributes = (text: string): ReadonlyMap<string, string> => {
+      const attributes = new Map<string, string>()
+      for (const part of text.split(",")) {
+        const separator = part.indexOf("=")
+        if (separator > 0) attributes.set(part.slice(0, separator), part.slice(separator + 1))
+      }
+      return attributes
+    }
+
+    const attachScramServer = (
+      socket: Tls.TLSSocket,
+      options: {
+        readonly password: string
+        readonly mechanisms: ReadonlyArray<string>
+        readonly expectedBindingHash?: Buffer | undefined
+        readonly requirePlus: boolean
+      }
+    ) => {
+      const salt = Buffer.from("0123456789abcdef")
+      const saltBase64 = salt.toString("base64")
+      const iterations = 4096
+      let mechanism: string | undefined
+      let gs2Header = ""
+      let clientFirstBare = ""
+      let serverFirst = ""
+      let serverNonce = ""
+
+      consumeFrontend(socket, (tag, message) => {
+        if (tag === undefined) {
+          socket.write(authentication(10, Buffer.from(`${options.mechanisms.join("\0")}\0\0`)))
+          return
+        }
+        if (tag !== "p") return
+        if (mechanism === undefined) {
+          const nul = message.indexOf(0, 5)
+          mechanism = message.subarray(5, nul).toString("utf8")
+          const responseLength = message.readInt32BE(nul + 1)
+          const initialResponse = responseLength > 0
+            ? message.subarray(nul + 5, nul + 5 + responseLength).toString("utf8")
+            : ""
+          if (!options.mechanisms.includes(mechanism) || (options.requirePlus && mechanism !== "SCRAM-SHA-256-PLUS")) {
+            socket.end(errorResponse([["S", "FATAL"], ["C", "28P01"], ["M", "SCRAM-SHA-256-PLUS required"]]))
+            return
+          }
+          const firstComma = initialResponse.indexOf(",")
+          const secondComma = initialResponse.indexOf(",", firstComma + 1)
+          gs2Header = initialResponse.slice(0, secondComma + 1)
+          clientFirstBare = initialResponse.slice(secondComma + 1)
+          const clientNonce = parseScramAttributes(clientFirstBare).get("r") ?? ""
+          serverNonce = `${clientNonce}servernonce`
+          serverFirst = `r=${serverNonce},s=${saltBase64},i=${iterations}`
+          socket.write(authentication(11, Buffer.from(serverFirst)))
+          return
+        }
+
+        const clientFinal = message.subarray(5).toString("utf8")
+        const attributes = parseScramAttributes(clientFinal)
+        const c = attributes.get("c")
+        const r = attributes.get("r")
+        const p = attributes.get("p")
+        const expectedC = mechanism === "SCRAM-SHA-256-PLUS"
+          ? gs2Header === "p=tls-server-end-point,," && options.expectedBindingHash !== undefined
+            ? Buffer.concat([Buffer.from(gs2Header), options.expectedBindingHash]).toString("base64")
+            : undefined
+          : Buffer.from(gs2Header).toString("base64")
+        if (r !== serverNonce || c === undefined || expectedC === undefined || c !== expectedC || p === undefined) {
+          socket.end(errorResponse([["S", "FATAL"], ["C", "28P01"], ["M", "SCRAM channel binding check failed"]]))
+          return
+        }
+        const saltedPassword = pbkdf2Sync(options.password, salt, iterations, 32, "sha256")
+        const clientKey = createHmac("sha256", saltedPassword).update("Client Key").digest()
+        const storedKey = createHash("sha256").update(clientKey).digest()
+        const serverKey = createHmac("sha256", saltedPassword).update("Server Key").digest()
+        const authMessage = `${clientFirstBare},${serverFirst},c=${c},r=${r}`
+        const clientSignature = createHmac("sha256", storedKey).update(authMessage).digest()
+        const proof = Buffer.from(p, "base64")
+        if (proof.length !== clientSignature.length) {
+          socket.end(errorResponse([["S", "FATAL"], ["C", "28P01"], ["M", "password authentication failed"]]))
+          return
+        }
+        const recoveredClientKey = Buffer.alloc(proof.length)
+        for (let i = 0; i < proof.length; i++) recoveredClientKey[i] = proof[i] ^ clientSignature[i]
+        if (!createHash("sha256").update(recoveredClientKey).digest().equals(storedKey)) {
+          socket.end(errorResponse([["S", "FATAL"], ["C", "28P01"], ["M", "password authentication failed"]]))
+          return
+        }
+        const serverSignature = createHmac("sha256", serverKey).update(authMessage).digest("base64")
+        socket.write(Buffer.concat([
+          authentication(12, Buffer.from(`v=${serverSignature}`)),
+          authenticationOk,
+          backendKeyData,
+          readyForQuery
+        ]))
+      })
+    }
+
+    it.effect.each([
+      {
+        name: "sslmode=disable",
+        url: "postgres://test:secret@localhost/db?sslmode=disable&channel_binding=require",
+        stream: () => {
+          const socket: Duplex = new Duplex({
+            read() {},
+            write(_chunk: Buffer, _encoding, callback) {
+              queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+              callback()
+            }
+          })
+          return socket
+        }
+      },
+      {
+        name: "plaintext TLS fallback",
+        url: "postgres://test:secret@localhost/db?sslmode=prefer&channel_binding=require",
+        stream: () => makeSslStream("N", false).socket
+      }
+    ])("channel_binding=require fails without TLS ($name)", ({ stream, url }) =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(PgConnection.make({
+          url: Redacted.make(url),
+          stream
+        }))
+        assert.isTrue(error.reason._tag === "ConnectionError" || error.reason._tag === "AuthenticationError")
+      }))
+
+    it.live.each([
+      {
+        name: "AuthenticationOk",
+        serve: (socket: Tls.TLSSocket) => {
+          consumeFrontend(socket, (tag) => {
+            if (tag === undefined) socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
+          })
+        }
+      },
+      {
+        name: "cleartext password",
+        serve: (socket: Tls.TLSSocket) => {
+          consumeFrontend(socket, (tag) => {
+            if (tag === undefined) socket.write(authentication(3))
+            else if (tag === "p") socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
+          })
+        }
+      },
+      {
+        name: "MD5 password",
+        serve: (socket: Tls.TLSSocket) => {
+          consumeFrontend(socket, (tag) => {
+            if (tag === undefined) socket.write(authentication(5, Buffer.from([1, 2, 3, 4])))
+            else if (tag === "p") socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
+          })
+        }
+      },
+      {
+        name: "SCRAM-SHA-256 without PLUS",
+        serve: (socket: Tls.TLSSocket) => {
+          attachScramServer(socket, {
+            password: "secret",
+            mechanisms: ["SCRAM-SHA-256"],
+            requirePlus: false
+          })
+        }
+      }
+    ])(
+      "channel_binding=require fails over TLS when authentication is not channel-bound ($name)",
+      ({ serve }) =>
+        Effect.gen(function*() {
+          const cert = makeTlsCertificate()
+          const { port } = yield* withTlsPgServer(cert, serve)
+
+          const error = yield* Effect.flip(PgConnection.make({
+            url: Redacted.make(`postgres://test:secret@127.0.0.1:${port}/db?sslmode=require&channel_binding=require`),
+            ssl: { ca: cert.certPem }
+          }))
+
+          assert.isTrue(error.reason._tag === "AuthenticationError" || error.reason._tag === "ConnectionError")
+        })
+    )
+
+    it.live("channel_binding=require fails through a TLS-terminating proxy", () =>
+      Effect.gen(function*() {
+        const proxyCert = makeTlsCertificate()
+        const backendCert = makeTlsCertificate()
+        const { port } = yield* withTlsPgServer(proxyCert, (socket) => {
+          attachScramServer(socket, {
+            password: "secret",
+            mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
+            expectedBindingHash: backendCert.bindingHash,
+            requirePlus: false
+          })
+        })
+
+        const error = yield* Effect.flip(PgConnection.make({
+          url: Redacted.make(`postgres://test:secret@127.0.0.1:${port}/db?sslmode=require&channel_binding=require`),
+          ssl: { ca: proxyCert.certPem }
+        }))
+
+        assert.strictEqual(error.reason._tag, "AuthenticationError")
+      }))
+
+    it.live("channel_binding=require completes SCRAM-SHA-256-PLUS bound to the TLS certificate", () =>
+      Effect.gen(function*() {
+        const cert = makeTlsCertificate()
+        const { port } = yield* withTlsPgServer(cert, (socket) => {
+          attachScramServer(socket, {
+            password: "secret",
+            mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
+            expectedBindingHash: cert.bindingHash,
+            requirePlus: true
+          })
+        })
+
+        const connection = yield* PgConnection.make({
+          url: Redacted.make(`postgres://test:secret@127.0.0.1:${port}/db?sslmode=require&channel_binding=require`),
+          ssl: { ca: cert.certPem }
+        })
+
+        assert.strictEqual(connection.processId, 1234)
+      }))
+  })
 
   it.live("lets URL query host and port override the authority", () =>
     Effect.scoped(Effect.gen(function*() {
