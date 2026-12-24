@@ -951,17 +951,20 @@ const byDepth = (a: Instance, b: Instance): number => a.depth - b.depth
 export const renderAbove = (inst: Instance): void => {
   const dirty = inst.tree.dirty
   if (busy > 0 || dirty.length === 0) return
-  const above: Array<Instance> = []
+  const above: Array<Drawer> = []
+  let top = -1
   for (let at = inst.under ?? inst.parent; at !== undefined; at = at.under ?? at.parent) {
-    // Only an instance is ever dirty.
-    if (at.dirty) above.push(at as Instance)
+    if (at.dirty) top = above.length
+    above.push(at)
   }
-  if (above.length === 0) return
+  if (top < 0) return
   const outer = receiving
   receiving = inst
   try {
-    for (let index = above.length - 1; index >= 0; index--) {
-      const next = above[index]!
+    // Rendering one can make those below it dirty, so each is checked at its turn.
+    for (let index = top; index >= 0; index--) {
+      // A slot is never closed or dirty.
+      const next = above[index] as Instance
       if (next.closed) return
       if (next.dirty) renderDirty(next)
     }
