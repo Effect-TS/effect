@@ -3140,14 +3140,7 @@ export const catchIf: {
     f: (e: E) => Effect.Effect<A2, E2, R2>,
     orElse?: ((e: E) => Effect.Effect<A3, E3, R3>) | undefined
   ): Effect.Effect<A | A2 | A3, E2 | E3, R | R2 | R3> =>
-    new OnFailureImpl(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
-      const error = findRecoverableError(cause)
-      if (Result.isFailure(error)) return failCause(error.failure)
-      if (!predicate(error.success)) {
-        return orElse ? orElse(error.success as any) : failCause(cause as any as Cause.Cause<E3>)
-      }
-      return f(error.success as any)
-    })
+    catchFilter(self, Filter.fromPredicate(predicate), f, orElse) as any
 )
 
 /** @internal */

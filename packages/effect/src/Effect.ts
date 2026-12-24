@@ -2882,8 +2882,9 @@ export {
  * interruption alongside a typed error does not prevent recovery.
  *
  * If the cause contains several typed errors, such as when a finalizer also
- * fails, only the first one is checked. When it matches, the handler runs and
- * the others are discarded.
+ * fails, only the first one decides whether the handler runs. When it matches,
+ * the others are discarded. When it does not match and there is no `orElse`,
+ * later errors that match are discarded.
  *
  * **Example** (Handling a tagged error)
  *
@@ -3604,8 +3605,8 @@ export const catchDefect: {
  * **Details**
  *
  * Use a `Refinement` for type narrowing or a `Predicate` for simple boolean
- * matching. Non-matching errors re-fail with the original cause. Defects and
- * interrupts are not caught.
+ * matching. Without `orElse`, the effect re-fails with the non-matching errors.
+ * Defects and interrupts are not caught.
  *
  * **Gotchas**
  *
@@ -3614,8 +3615,9 @@ export const catchDefect: {
  * interruption alongside a typed error does not prevent recovery.
  *
  * If the cause contains several typed errors, such as when a finalizer also
- * fails, only the first one is checked. When it matches, the handler runs and
- * the others are discarded.
+ * fails, only the first one decides whether the handler runs. When it matches,
+ * the others are discarded. When it does not match and there is no `orElse`,
+ * later errors that match are discarded.
  *
  * **Example** (Recovering when a predicate matches)
  *

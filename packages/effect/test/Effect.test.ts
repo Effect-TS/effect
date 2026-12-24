@@ -4750,6 +4750,21 @@ describe("Effect", () => {
         }
       }))
 
+    it.effect("a skipped catchTag does not expose the excluded error downstream", () =>
+      Effect.gen(function*() {
+        class CodeError extends Data.TaggedError("CodeError")<{ readonly code: string }> {}
+        const exit = yield* Effect.failCause(Cause.fromReasons<CodeError | MixedError>([
+          Cause.makeFailReason(new CodeError({ code: "a" })),
+          Cause.makeInterruptReason(1),
+          Cause.makeFailReason(error)
+        ])).pipe(
+          Effect.catchTag("MixedError", () => recovered),
+          Effect.catchFilter((e) => Result.fail(e.code.toUpperCase()), Effect.succeed),
+          Effect.exit
+        )
+        assert.deepStrictEqual(reasonsOf(exit), [["Fail", "A"], ["Interrupt", 1]])
+      }))
+
     it.effect("error mapping keeps defects and interrupts", () =>
       Effect.gen(function*() {
         const cause = Cause.fromReasons([
