@@ -107,9 +107,9 @@ export const isFiberMap = (u: unknown): u is FiberMap<unknown> => Predicate.hasP
 
 const Proto = {
   [TypeId]: TypeId,
-  [Symbol.iterator](this: FiberMap<unknown>) {
+  [Symbol.iterator](this: FiberMap<unknown>): Iterator<[unknown, Fiber.Fiber<unknown, unknown>]> {
     if (this.state._tag === "Closed") {
-      return Iterable.empty()
+      return Iterable.empty()[Symbol.iterator]()
     }
     return this.state.backing[Symbol.iterator]()
   },
