@@ -1462,6 +1462,109 @@ describe("Atom", { concurrent: false }, () => {
     assert.strictEqual(count, 2)
   })
 
+  it.each(
+    [
+      "unequal",
+      "unequal-reversed",
+      "equal",
+      "direct-first",
+      "indirect-first"
+    ] as const
+  )(
+    "rebuilds an observed diamond atom once with consistent values on unbatched set (%s)",
+    (shape) => {
+      const registry = AtomRegistry.make()
+      const price = Atom.make(10)
+      const net = Atom.map(price, (p) => p)
+      const tax = shape === "unequal" || shape === "unequal-reversed"
+        ? Atom.map(Atom.map(price, (p) => p), (p) => p / 10)
+        : Atom.map(price, (p) => p / 10)
+      let rebuilds = 0
+      const label = Atom.make((get) => {
+        rebuilds += 1
+        switch (shape) {
+          case "unequal":
+          case "equal":
+            return `net ${get(net)}, tax ${get(tax)}`
+          case "unequal-reversed": {
+            const t = get(tax)
+            return `net ${get(net)}, tax ${t}`
+          }
+          case "direct-first":
+            return `net ${get(price)}, tax ${get(tax)}`
+          case "indirect-first": {
+            const t = get(tax)
+            return `net ${get(price)}, tax ${t}`
+          }
+        }
+      })
+      const seen: Array<string> = []
+
+      try {
+        registry.subscribe(label, (value) => seen.push(value))
+        assert.strictEqual(registry.get(label), "net 10, tax 1")
+        assert.strictEqual(rebuilds, 1)
+
+        registry.set(price, 20)
+
+        assert.deepStrictEqual(seen, ["net 20, tax 2"])
+        assert.strictEqual(rebuilds, 2)
+        assert.strictEqual(registry.get(label), "net 20, tax 2")
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
+
+  it.each(["update", "modify", "refresh", "setSelf"] as const)(
+    "rebuilds an observed diamond atom once with consistent values on unbatched %s",
+    (mode) => {
+      const registry = AtomRegistry.make()
+      let current = 10
+      let publish: ((value: number) => void) | undefined
+      const writable = Atom.make(10)
+      const price: Atom.Atom<number> = mode === "refresh"
+        ? Atom.make(() => current)
+        : mode === "setSelf"
+        ? Atom.make((get) => {
+          publish = (value) => get.setSelf(value)
+          return 10
+        })
+        : writable
+      const net = Atom.map(price, (p) => p)
+      const tax = Atom.map(Atom.map(price, (p) => p), (p) => p / 10)
+      let rebuilds = 0
+      const label = Atom.make((get) => {
+        rebuilds += 1
+        return `net ${get(net)}, tax ${get(tax)}`
+      })
+      const seen: Array<string> = []
+
+      try {
+        registry.subscribe(label, (value) => seen.push(value))
+        assert.strictEqual(registry.get(label), "net 10, tax 1")
+        assert.strictEqual(rebuilds, 1)
+
+        if (mode === "update") {
+          registry.update(writable, (p) => p * 2)
+        } else if (mode === "modify") {
+          registry.modify(writable, (p) => [p, p * 2])
+        } else if (mode === "refresh") {
+          current = 20
+          registry.refresh(price)
+        } else {
+          publish!(20)
+        }
+
+        assert.deepStrictEqual(seen, ["net 20, tax 2"])
+        assert.strictEqual(rebuilds, 2)
+        assert.strictEqual(registry.get(label), "net 20, tax 2")
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
+
   it.each([false, true])(
     "does not rebuild a remounted atom in a batch when its withEquality dependency is unchanged (mountFirst: %s)",
     (mountFirst) => {
