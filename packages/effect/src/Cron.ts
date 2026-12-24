@@ -1000,6 +1000,15 @@ const searchCron = (
     current.setTime(after(inRange))
   }
 
+  // A wall time inside a spring-forward gap resolves one gap length later, so
+  // wall-clock order and instant order differ around a gap: a gap wall time can
+  // resolve after real wall times that follow the gap, and a gap wall time
+  // before the input's wall time can resolve after the input.
+  const resolvedWall = (wallMillis: number) => {
+    const instant = resolve(wallMillis)
+    return instant + dateTime.zonedOffset(dateTime.makeZonedUnsafe(instant, { timeZone: zoned.zone }))
+  }
+
   const result = dateTime.mutate(zoned, (current) => {
     // When the input is in the occurrence the policy excludes, eligible
     // instants of the same fold can lie behind its wall time in the search
@@ -1011,12 +1020,38 @@ const searchCron = (
       current.setTime(current.getTime() + shift)
     }
 
+    // Visit gap wall times that resolve after the input although their wall
+    // time is before it. Candidates that resolve before it are skipped below.
+    let rewound = 0
+    if (!utc && !reverse) {
+      const offsetAt = (millis: number) =>
+        dateTime.zonedOffset(dateTime.makeZonedUnsafe(millis, { timeZone: zoned.zone }))
+      const gapMillis = offsetAt(zoned.epochMilliseconds + 86_400_000) -
+        offsetAt(zoned.epochMilliseconds - 86_400_000)
+      const wall = current.getTime() - gapMillis
+      if (gapMillis > 0 && resolvedWall(wall) !== wall) {
+        rewound = gapMillis
+        current.setTime(wall)
+      }
+    }
+
+    // The first matching wall time found inside a gap, and the wall time it
+    // resolves to. A real matching wall time before that resolves earlier.
+    let gap: { readonly wall: number; readonly resolved: number } | undefined
+
     // Start from the nearest whole second strictly past the input in the search
     // direction. Going backward, a fractional input already has one.
     const offset = reverse && current.getUTCMilliseconds() > 0 ? 0 : tick
     current.setUTCSeconds(current.getUTCSeconds() + offset, 0)
+    // Real wall times before this one resolve before the input.
+    const firstWall = current.getTime() + rewound
 
     for (let i = 0; i < 10_000; i++) {
+      if (gap !== undefined && current.getTime() >= gap.resolved) {
+        current.setTime(gap.wall)
+        return
+      }
+
       if (cron.seconds.size !== 0) {
         const currentSecond = current.getUTCSeconds()
         const nextSecond = table.second[currentSecond]
@@ -1160,6 +1195,28 @@ const searchCron = (
         skipOutOfRange(current)
         i = -1 // skipped fold candidates do not count against the search budget
         continue
+      }
+
+      if (!utc && !reverse) {
+        const wall = current.getTime()
+        const resolved = resolvedWall(wall)
+        if (resolved !== wall) {
+          // Later wall times in the gap resolve later still, so continue from
+          // the first second after the gap, found by binary search.
+          gap ??= { wall, resolved }
+          let inGap = wall
+          let afterGap = resolved
+          while (afterGap - inGap > 1000) {
+            const mid = inGap + Math.floor((afterGap - inGap) / 2000) * 1000
+            if (resolvedWall(mid) === mid) {
+              afterGap = mid
+            } else {
+              inGap = mid
+            }
+          }
+          current.setTime(Math.max(afterGap, firstWall))
+          continue
+        }
       }
 
       return
