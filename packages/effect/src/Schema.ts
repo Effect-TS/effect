@@ -6478,7 +6478,8 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
   return <const Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>>(
     self: Union<Members>
   ): toTaggedUnion<Tag, Members> => {
-    const rebuild = self.rebuild
+    // Read from the prototype so that retagging replaces the previous rebuild instead of wrapping it.
+    const { rebuild } = Object.getPrototypeOf(self)
     const utils = {
       ...taggedUnionInfo(tag, self.members, {}, []),
       rebuild(this: Union<Members>, ast: Union<Members>["ast"]) {
