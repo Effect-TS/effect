@@ -560,15 +560,15 @@ export const makeChannel = <IE>(headers: Record<string, string>): Channel.Channe
           }
           return Effect.void
         }),
-        Effect.catchCause((cause) => {
-          if (Pull.isDoneCause(cause)) {
-            if (!ended) {
-              ended = true
-              parser.end()
-            }
-          } else {
-            exit = Option.some(Exit.failCause(cause)) as any
+        Pull.catchDone(() => {
+          if (!ended) {
+            ended = true
+            parser.end()
           }
+          return Effect.void
+        }),
+        Effect.catchCause((cause) => {
+          exit = Option.some(Exit.failCause(cause))
           return Effect.void
         })
       )

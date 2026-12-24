@@ -939,19 +939,23 @@ function makeStream<A, E>(
         }
       }))
   ).pipe(
-    Effect.catchCause((cause) => {
-      const current = ctx.self<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>>()
-      if (Pull.isDoneCause(cause)) {
-        const value = emitted ? Option.flatMap(current, AsyncResult.value) : Option.none()
+    Pull.matchEffect({
+      onSuccess: () => Effect.void,
+      onFailure(cause: Cause.Cause<E>) {
+        const previous = ctx.self<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>>()
+        ctx.setSelf(AsyncResult.failureWithPrevious(cause, { previous }))
+        return Effect.void
+      },
+      onDone() {
+        const previous = ctx.self<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>>()
+        const value = emitted ? Option.flatMap(previous, AsyncResult.value) : Option.none()
         ctx.setSelf(
           Option.isSome(value)
             ? AsyncResult.success(value.value)
-            : AsyncResult.failWithPrevious(new Cause.NoSuchElementError(), { previous: current })
+            : AsyncResult.failWithPrevious(new Cause.NoSuchElementError(), { previous })
         )
-      } else {
-        ctx.setSelf(AsyncResult.failureWithPrevious(cause as Cause.Cause<E>, { previous: current }))
+        return Effect.void
       }
-      return Effect.void
     })
   )
 
@@ -1373,18 +1377,16 @@ const makeStreamPullEffect = <A, E>(
         },
         Cause.NoSuchElementError | E,
         Registry.AtomRegistry
-      > = Effect.matchCauseEffect(pullChunk, {
-        onFailure(cause): Effect.Effect<
+      > = Pull.matchEffect(pullChunk, {
+        onFailure: Effect.failCause,
+        onDone(): Effect.Effect<
           { done: boolean; items: Arr.NonEmptyArray<A> },
-          Cause.NoSuchElementError | E
+          Cause.NoSuchElementError
         > {
-          if (Pull.isDoneCause(cause)) {
-            if (!Arr.isReadonlyArrayNonEmpty(acc)) {
-              return Effect.fail(new Cause.NoSuchElementError(`Atom.pull: no items`))
-            }
-            return Effect.succeed({ done: true, items: acc as Arr.NonEmptyArray<A> })
+          if (!Arr.isReadonlyArrayNonEmpty(acc)) {
+            return Effect.fail(new Cause.NoSuchElementError(`Atom.pull: no items`))
           }
-          return Effect.failCause(cause as Cause.Cause<E>)
+          return Effect.succeed({ done: true, items: acc as Arr.NonEmptyArray<A> })
         },
         onSuccess(chunk) {
           let items: Arr.NonEmptyArray<A>
