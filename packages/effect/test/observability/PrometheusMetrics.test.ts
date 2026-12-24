@@ -305,26 +305,17 @@ describe("PrometheusMetrics", () => {
           assert.include(output, "metric_with_dashes_and_dots 1")
         }))
 
-      it.effect("does not write an empty metric name when every character is invalid", () =>
+      it.effect("replaces empty metric and label names with an underscore", () =>
         Effect.gen(function*() {
-          yield* Metric.update(Metric.counter("\u8bf7\u6c42\u6570", { description: "Non-ASCII metric" }), 2)
-          yield* Metric.update(Metric.counter(""), 3)
-          yield* Metric.update(Metric.counter("valid_counter"), 5)
+          yield* Metric.update(Metric.counter("请求数"), 2)
+          yield* Metric.update(Metric.counter("valid_counter", { attributes: { "": "x" } }), 5)
 
           const output = yield* PrometheusMetrics.format()
-          const lines = output.split("\n").filter((line) => line.length > 0)
 
-          assert.include(lines, "# TYPE valid_counter counter")
-          assert.include(lines, "valid_counter 5")
-          for (const line of lines) {
-            if (line.startsWith("# HELP ")) {
-              assert.match(line, /^# HELP [a-zA-Z_:][a-zA-Z0-9_:]* /)
-            } else if (line.startsWith("# TYPE ")) {
-              assert.match(line, /^# TYPE [a-zA-Z_:][a-zA-Z0-9_:]* \S+$/)
-            } else {
-              assert.match(line, /^[a-zA-Z_:][a-zA-Z0-9_:]*(\{[^}]*\})? \S+$/)
-            }
-          }
+          assert.strictEqual(
+            output,
+            "# TYPE _ counter\n_ 2\n# TYPE valid_counter counter\nvalid_counter{_=\"x\"} 5\n"
+          )
         }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
       it.effect("handles metric names starting with digits", () =>
