@@ -904,6 +904,7 @@ describe("Cache", () => {
             Effect.forkChild({ startImmediately: true })
           )
           while (!(yield* Cache.has(cache, "test"))) yield* Effect.yieldNow
+          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "test"), Option.some(42))
 
           const reader = yield* Effect.forkChild(Cache.get(cache, "test"), { startImmediately: true })
           yield* Fiber.interrupt(reader)
