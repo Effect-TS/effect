@@ -341,6 +341,28 @@ describe("Pool", () => {
       yield* Effect.timeout(Fiber.joinAll(fibers), Duration.seconds(1))
     }))
 
+  it.effect("a borrower replaces a failed item when another borrower leaves before the pool grows", () =>
+    Effect.gen(function*() {
+      let attempts = 0
+      const pool = yield* Pool.makeWithTTL({
+        acquire: Effect.suspend(() => ++attempts === 1 ? Effect.succeed("item") : Effect.fail("error")),
+        min: 1,
+        max: 2,
+        timeToLive: Duration.infinity
+      })
+      const owner = yield* Scope.make()
+      yield* Pool.get(pool).pipe(Scope.provide(owner))
+      // The replacement fails, and the pool keeps the failure.
+      yield* Pool.invalidate(pool, "item")
+      const second = yield* Effect.forkChild(Effect.flip(Effect.scoped(Pool.get(pool))), { startImmediately: true })
+      strictEqual(pool.state.waiters.size, 1)
+      // The failed item is enough for one borrower, so the resize that
+      // `second` requested has nothing to acquire.
+      yield* Scope.close(owner, Exit.void)
+      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
+      deepStrictEqual(second.pollUnsafe(), Exit.succeed("error"))
+    }))
+
   it.effect("stops acquiring once the last waiting borrower has its failure", () =>
     Effect.gen(function*() {
       let attempts = 0
