@@ -1249,56 +1249,46 @@ describe("OpenAiLanguageModel", () => {
         })
       }))
 
-    for (
-      const { label, completion, reasoning, total, expected } of [
-        {
-          label: "more reasoning than completion tokens",
-          completion: 9,
-          reasoning: 94,
-          total: 135,
-          expected: { total: 103, text: 9, reasoning: 94 }
-        },
-        {
-          label: "less reasoning than completion tokens",
-          completion: 200,
-          reasoning: 94,
-          total: 326,
-          expected: { total: 294, text: 200, reasoning: 94 }
-        },
-        {
-          label: "a total without reasoning tokens",
-          completion: 9,
-          reasoning: 94,
-          total: 41,
-          expected: { total: 103, text: 9, reasoning: 94 }
-        },
-        {
-          label: "a total that already includes most reasoning tokens",
-          completion: 6000,
-          reasoning: 6001,
-          total: 6033,
-          expected: { total: 6001, text: 0, reasoning: 6001 }
-        },
-        {
-          label: "reasoning included in completion tokens",
-          completion: 94,
-          reasoning: 94,
-          total: 126,
-          expected: { total: 94, text: 0, reasoning: 94 }
-        }
-      ]
-    ) {
-      it.effect(`counts output tokens with ${label}`, () =>
-        Effect.gen(function*() {
+    it.effect("counts output tokens when reasoning tokens are reported separately", () =>
+      Effect.gen(function*() {
+        const cases = [
+          {
+            label: "xAI reference (reasoning > completion, included in total)",
+            usage: { prompt_tokens: 32, completion_tokens: 9, total_tokens: 135, reasoning_tokens: 94 },
+            expected: { total: 103, text: 9, reasoning: 94 }
+          },
+          {
+            label: "separate reasoning below completion (included in total)",
+            usage: { prompt_tokens: 32, completion_tokens: 200, total_tokens: 326, reasoning_tokens: 94 },
+            expected: { total: 294, text: 200, reasoning: 94 }
+          },
+          {
+            label: "separate reasoning omitted from total",
+            usage: { prompt_tokens: 32, completion_tokens: 9, total_tokens: 41, reasoning_tokens: 94 },
+            expected: { total: 103, text: 9, reasoning: 94 }
+          },
+          {
+            label: "undercounted completion with reasoning already in total",
+            usage: { prompt_tokens: 951, completion_tokens: 6000, total_tokens: 6952, reasoning_tokens: 6001 },
+            expected: { total: 6001, text: 0, reasoning: 6001 }
+          },
+          {
+            label: "reasoning included in completion at equality",
+            usage: { prompt_tokens: 32, completion_tokens: 94, total_tokens: 126, reasoning_tokens: 94 },
+            expected: { total: 94, text: 0, reasoning: 94 }
+          }
+        ]
+
+        for (const { expected, label, usage } of cases) {
           const client = makeHttpClient((request) =>
             Effect.succeed(jsonResponse(
               request,
               makeChatCompletion({
                 usage: {
-                  prompt_tokens: 32,
-                  completion_tokens: completion,
-                  total_tokens: total,
-                  completion_tokens_details: { reasoning_tokens: reasoning }
+                  prompt_tokens: usage.prompt_tokens,
+                  completion_tokens: usage.completion_tokens,
+                  total_tokens: usage.total_tokens,
+                  completion_tokens_details: { reasoning_tokens: usage.reasoning_tokens }
                 }
               })
             ))
@@ -1320,13 +1310,14 @@ describe("OpenAiLanguageModel", () => {
             Effect.withTracer(tracer)
           )
 
-          assert.deepStrictEqual(result.usage.outputTokens, expected)
+          assert.deepStrictEqual(result.usage.outputTokens, expected, label)
           assert.deepStrictEqual(
             spans.flatMap((span) => span.attributes.get("gen_ai.usage.output_tokens") ?? []),
-            [expected.total]
+            [expected.total],
+            `${label}: gen_ai.usage.output_tokens`
           )
-        }))
-    }
+        }
+      }))
 
     it.effect("maps cache-write token usage", () =>
       Effect.gen(function*() {
@@ -2734,6 +2725,57 @@ describe("OpenAiLanguageModel", () => {
         const requestBody = yield* getRequestBody(capturedRequest)
         assert.strictEqual(requestBody.stream, true)
         assert.isTrue(capturedRequest.url.endsWith("/chat/completions"))
+      }))
+
+    it.effect("counts streamed output tokens when reasoning tokens are reported separately", () =>
+      Effect.gen(function*() {
+        const client = makeHttpClient((request) =>
+          Effect.succeed(sseResponse(request, [
+            {
+              id: "chatcmpl_stream_reasoning",
+              object: "chat.completion.chunk",
+              model: "grok-4",
+              created: 1,
+              choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: "stop" }],
+              usage: {
+                prompt_tokens: 32,
+                completion_tokens: 9,
+                total_tokens: 135,
+                completion_tokens_details: { reasoning_tokens: 94 }
+              }
+            },
+            "[DONE]"
+          ]))
+        )
+
+        const spans: Array<Tracer.Span> = []
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options)
+            spans.push(span)
+            return span
+          }
+        })
+
+        const parts = yield* LanguageModel.streamText({ prompt: "hello" }).pipe(
+          Stream.runCollect,
+          Effect.provide(OpenAiLanguageModel.model("grok-4")),
+          Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+          Effect.provideService(HttpClient.HttpClient, client),
+          Effect.withTracer(tracer)
+        )
+
+        const finish = parts.find((part) => part.type === "finish")
+        assert.isDefined(finish)
+        if (finish?.type !== "finish") {
+          return
+        }
+
+        assert.deepStrictEqual(finish.usage.outputTokens, { total: 103, text: 9, reasoning: 94 })
+        assert.deepStrictEqual(
+          spans.flatMap((span) => span.attributes.get("gen_ai.usage.output_tokens") ?? []),
+          [103]
+        )
       }))
 
     it.effect("assembles streamed tool args when continuation fragments have function.name: null", () =>
