@@ -130,7 +130,7 @@ export interface DecodeOptions {
  * @category configuration
  * @since 4.2.3
  */
-export interface DecodeRowOptions extends DecodeOptions {
+export interface DecodeRecordOptions extends DecodeOptions {
   readonly nullMarker?: string | undefined
 }
 
@@ -453,7 +453,7 @@ interface Decoded {
   readonly error?: CsvError
 }
 
-const decodeRecords = <IE, Done>(options: DecodeRowOptions | undefined, keepWidthErrors = false): Channel.Channel<
+const decodeRecords = <IE, Done>(options: DecodeRecordOptions | undefined, keepWidthErrors = false): Channel.Channel<
   Arr.NonEmptyReadonlyArray<Decoded>,
   IE | CsvError,
   Done,
@@ -596,7 +596,7 @@ interface Decoder<Input> {
     IE,
     Done
   >
-  <IE = never, Done = unknown>(options: DecodeRowOptions & { readonly headers: true }): Channel.Channel<
+  <IE = never, Done = unknown>(options: DecodeRecordOptions & { readonly headers: true }): Channel.Channel<
     Arr.NonEmptyReadonlyArray<Record.ReadonlyRecord<string, string | null>>,
     IE | CsvError,
     Done,
@@ -604,7 +604,9 @@ interface Decoder<Input> {
     IE,
     Done
   >
-  <IE = never, Done = unknown>(options: DecodeRowOptions & { readonly headers?: false | undefined }): Channel.Channel<
+  <IE = never, Done = unknown>(
+    options: DecodeRecordOptions & { readonly headers?: false | undefined }
+  ): Channel.Channel<
     Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null>>,
     IE | CsvError,
     Done,
@@ -612,7 +614,7 @@ interface Decoder<Input> {
     IE,
     Done
   >
-  <IE = never, Done = unknown>(options?: DecodeRowOptions): Channel.Channel<
+  <IE = never, Done = unknown>(options?: DecodeRecordOptions): Channel.Channel<
     Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null> | Record.ReadonlyRecord<string, string | null>>,
     IE | CsvError,
     Done,
@@ -663,7 +665,7 @@ interface Decoder<Input> {
  * @since 4.1.0
  */
 export const decodeString: Decoder<string> =
-  (<IE, Done>(options?: DecodeRowOptions) =>
+  (<IE, Done>(options?: DecodeRecordOptions) =>
     Channel.map(decodeRecords<IE, Done>(options), Arr.map((record) => record.value))) as any
 
 /**
@@ -675,7 +677,7 @@ export const decodeString: Decoder<string> =
  * @since 4.1.0
  */
 export const decode: Decoder<Uint8Array> =
-  (<IE, Done>(options?: DecodeRowOptions) =>
+  (<IE, Done>(options?: DecodeRecordOptions) =>
     Channel.pipeTo(Channel.decodeText<IE, Done>("utf-8", { ignoreBOM: true }), decodeString<IE, Done>(options))) as any
 
 // Rewrites the chunk index at the head of each top-level issue path to the

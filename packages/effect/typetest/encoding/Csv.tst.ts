@@ -44,7 +44,7 @@ describe("Csv", () => {
   })
 
   it("includes null only when a null marker may be set", () => {
-    const options = {} as Csv.DecodeRowOptions
+    const options = {} as Csv.DecodeRecordOptions
     expect(Csv.decode(options)).type.toBe<
       Channel.Channel<
         Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null> | { readonly [x: string]: string | null }>,
