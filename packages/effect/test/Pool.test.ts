@@ -1241,26 +1241,27 @@ describe("Pool", () => {
       assert.isUndefined(closedBeforeSecondRelease)
     }))
 
-  it.effect("shutdown releases a failed acquisition whose cleanup has just started", () =>
+  it.effect("shutdown releases failed acquisitions at every step of their cleanup", () =>
     Effect.gen(function*() {
-      // The pool yields at every step, so each delay closes it at another step
-      // of the cleanup.
-      for (let delay = 0; delay <= 6; delay++) {
-        let open = 0
+      // The pool yields at every step, so each delay closes it at another step.
+      // The slow release keeps the close waiting while the pool acquires again.
+      for (let delay = 0; delay <= 60; delay++) {
+        let acquired = 0
+        let released = 0
         const scope = yield* Scope.make()
-        const pool = yield* Pool.makeWithTTL({
-          acquire: Effect.andThen(
-            Effect.acquireRelease(Effect.sync(() => ++open), () => Effect.sync(() => --open)),
-            Effect.fail("error")
-          ),
-          min: 0,
-          max: 1,
-          timeToLive: Duration.infinity
+        const pool = yield* Pool.make({
+          acquire: Effect.acquireRelease(
+            Effect.sync(() => ++acquired),
+            () => Effect.andThen(Effect.replicateEffect(Effect.yieldNow, 25), Effect.sync(() => ++released))
+          ).pipe(Effect.andThen(Effect.fail("boom"))),
+          size: 1
         }).pipe(Scope.provide(scope), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1))
-        yield* Effect.exit(Pool.use(pool, Effect.succeed))
+        for (let i = 0; i < 3; i++) {
+          yield* Effect.forkChild(Effect.exit(Pool.use(pool, Effect.succeed)), { startImmediately: true })
+        }
         for (let i = 0; i < delay; i++) yield* Effect.yieldNow
         yield* Scope.close(scope, Exit.void)
-        strictEqual(open, 0, `closed after ${delay} yields`)
+        strictEqual(released, acquired, `closed after ${delay} yields`)
       }
     }))
 
