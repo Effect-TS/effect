@@ -99,7 +99,7 @@ describe("Csv", () => {
         unknown
       >
     >()
-    expect(Csv.decodeWithPosition({ nullMarker: undefined as string | undefined })).type.toBe<
+    expect(Csv.decodeWithPosition({} as { readonly nullMarker?: string } | undefined)).type.toBe<
       Channel.Channel<
         Arr.NonEmptyReadonlyArray<Csv.PositionedRow<string | null>>,
         Csv.CsvError,

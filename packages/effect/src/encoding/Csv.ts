@@ -817,7 +817,7 @@ export const decodeWithPosition: {
     Done
   >
   <IE = never, Done = unknown>(
-    options: DecodeRecordOptions & {
+    options?: DecodeRecordOptions & {
       readonly headers?: false | undefined
       readonly from?: Position | undefined
     }
