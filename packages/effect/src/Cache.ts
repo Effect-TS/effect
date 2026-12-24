@@ -541,10 +541,9 @@ class EntryImpl<A, E> implements Entry<A, E> {
     // Register cleanup now: interruption may prevent the join effect from starting.
     effect.onExitUnsafe(fiber, () => {
       this.awaiters--
-      // Only a running lookup has `onInterrupt`.
-      if (this.awaiters > 0 || this.onInterrupt === undefined) return effect.void
+      if (this.awaiters > 0 || this.fiber.pollUnsafe()) return effect.void
       // Remove the entry before new callers can join a fiber shutting down.
-      this.onInterrupt()
+      this.onInterrupt?.()
       return effect.fiberInterrupt(this.fiber)
     })
     return effect.fiberJoin(this.fiber)
