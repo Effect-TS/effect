@@ -27,6 +27,22 @@ describe("FiberMap", () => {
       )
     ))
 
+  for (const child of [false, true]) {
+    it.effect(`a fiber can close the scope${child ? " in a child fiber" : ""}`, () =>
+      Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const container = yield* FiberMap.make<string>().pipe(Scope.provide(scope))
+        // Yield, so that the fiber is added before it closes the scope
+        const close = Effect.andThen(Effect.yieldNow, Scope.close(scope, Exit.void))
+        const fiber = yield* FiberMap.run(
+          container,
+          "key",
+          Effect.as(child ? Effect.timeout(close, "5 seconds") : close, "closed")
+        )
+        assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.succeed("closed"))
+      }))
+  }
+
   it.effect("closing the scope waits for asynchronous cleanup of a replaced fiber", () =>
     Effect.gen(function*() {
       const events: Array<string> = []

@@ -401,7 +401,11 @@ export const make = <R, ER>(
     disposeEffect: Effect.withFiber((fiber) => {
       if (disposed !== undefined) {
         if (fiber.getRef(DisposingRuntimes).has(self)) return Effect.void
-        for (let current = fiber as FiberImpl<any, any> | undefined; current; current = current._parent) {
+        for (
+          let current = fiber as FiberImpl<any, any> | undefined;
+          current;
+          current = current._waiter ?? current._parent
+        ) {
           if (managedFibers.has(current)) return Effect.void
         }
         return Deferred.await(disposed)
@@ -411,9 +415,15 @@ export const make = <R, ER>(
       const done = disposed = Deferred.makeUnsafe<void>()
       // Closing fiberScope interrupts and awaits every managed fiber. Exempt the
       // disposing fiber and its ancestors, which would otherwise await themselves.
-      for (let current = fiber as FiberImpl<any, any> | undefined; current; current = current._parent) {
+      for (
+        let current = fiber as FiberImpl<any, any> | undefined;
+        current;
+        current = current._waiter ?? current._parent
+      ) {
         disposingFibers.add(current)
         scopeRemoveFinalizerUnsafe(fiberScope, current)
+        // Interrupt the build, or its other layers would go on without the runtime
+        if (current === buildFiber) current.interruptUnsafe(fiber.id)
       }
       ;(self as Mutable<ManagedRuntime<R, ER>>).contextEffect = Effect.die("ManagedRuntime disposed")
       self.cachedContext = undefined

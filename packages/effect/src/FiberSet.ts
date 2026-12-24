@@ -132,6 +132,12 @@ const makeUnsafe = <A, E>(
  * `FiberSet.run`, and the fibers will be automatically removed from the
  * FiberSet when they complete.
  *
+ * **Gotchas**
+ *
+ * A fiber of the set that closes this Scope, itself or in a child fiber, is
+ * treated like a fiber from `Effect.forkIn` that closes its own scope. If it does
+ * so before it has been added to the set, it is interrupted.
+ *
  * **Example** (Creating a scoped FiberSet)
  *
  * ```ts import.meta.vitest
@@ -167,7 +173,7 @@ export const make = <A = unknown, E = unknown>(): Effect.Effect<FiberSet<A, E>, 
         if (state._tag === "Closed") return Effect.void
         set.state = { _tag: "Closed" }
         const fibers = state.backing
-        return Fiber.interruptAll(fibers).pipe(
+        return internalEffect.fiberInterruptAllAttached(fibers).pipe(
           Deferred.into(set.deferred)
         )
       })
