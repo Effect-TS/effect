@@ -256,6 +256,22 @@ export const suiteWith = <R>(
         yield* assertNotDelivered(fiber)
       }), testOptions)
 
+    it.effect("stores an offer with a very large finite delay", () =>
+      Effect.gen(function*() {
+        const queue = yield* PersistedQueue.make({
+          name: "test-queue-offer-delay-large",
+          schema: Item
+        })
+
+        // ends after the year 9999, the last one SQLite can represent
+        yield* queue.offer({ n: 1n }, { id: "large-delay-id", delay: Duration.days(4_000_000) })
+
+        // the element is stored, so its id is taken
+        yield* queue.offer({ n: 2n }, { id: "large-delay-id" })
+        const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
+        yield* assertNotDelivered(fiber)
+      }), testOptions)
+
     it.effect("ignores the delay of a duplicate offer", () =>
       Effect.gen(function*() {
         const queue = yield* PersistedQueue.make({
