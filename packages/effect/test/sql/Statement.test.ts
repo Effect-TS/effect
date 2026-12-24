@@ -158,21 +158,16 @@ describe("Statement", () => {
     const sqlite = Statement.make(Effect.void as any, Statement.makeCompilerSqlite(), [], undefined)
 
     assert.strictEqual(
-      pg`SELECT name FROM test WHERE name <> '--' AND id IN ${pg.in([])}`.compile()[0],
-      "SELECT name FROM test WHERE name <> '--' AND id = ANY('{}')"
+      pg`SELECT $$--$$ WHERE '--' <> '' AND id IN ${pg.in([])}`.compile()[0],
+      "SELECT $$--$$ WHERE '--' <> '' AND id = ANY('{}')"
     )
     assert.strictEqual(
-      pg`SELECT name FROM test WHERE "a--b" = 1 AND id NOT IN ${pg.in([])}`.compile()[0],
-      "SELECT name FROM test WHERE \"a--b\" = 1 AND id <> ALL('{}')"
+      pg`SELECT '--', "a--b" /* -- */ WHERE id NOT IN\n${pg.in([])}`.compile()[0],
+      "SELECT '--', \"a--b\" /* -- */ WHERE id <> ALL('{}')"
     )
     assert.strictEqual(
-      pg`SELECT name FROM test WHERE /* -- */ id IN ${pg.in([])}`.compile()[0],
-      "SELECT name FROM test WHERE /* -- */ id = ANY('{}')"
-    )
-    assert.strictEqual(
-      sqlite`SELECT name FROM test WHERE name <> '--' AND \`a--b\` = 1 AND /* -- */ id IN ${sqlite.in([])}`
-        .compile()[0],
-      "SELECT name FROM test WHERE name <> '--' AND `a--b` = 1 AND /* -- */ id IN (SELECT NULL WHERE 1=0)"
+      sqlite`SELECT \`a--b\` WHERE id IN\n${sqlite.in([])}`.compile()[0],
+      "SELECT `a--b` WHERE id IN\n(SELECT NULL WHERE 1=0)"
     )
     assert.strictEqual(
       pg`SELECT '--' -- check in\n${pg.in([])} AS x`.compile()[0],

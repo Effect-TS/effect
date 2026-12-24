@@ -1012,8 +1012,8 @@ const CompilerProto = {
 
         case "ArrayHelper": {
           if (segment.value.length === 0) {
-            const inKeyword = emptyInKeyword.exec(sql)
-            if (inKeyword === null || isInLineComment(sql, inKeyword.index)) {
+            const inKeyword = emptyInKeyword.exec(maskComments(sql))
+            if (inKeyword === null) {
               sql += "()"
             } else if (this.dialect === "pg") {
               // an empty subquery is typed as text in postgres, so compare with an
@@ -1824,4 +1824,10 @@ const neverFragment = fragment([literal("1=0")])
 
 const emptyInKeyword = /\b(NOT\s+)?IN\s*$/i
 
-const isInLineComment = (sql: string, index: number) => sql.lastIndexOf("--", index) > sql.lastIndexOf("\n", index)
+const quotedOrComment = /'[^']*'|"[^"]*"|`[^`]*`|\/\*[^]*?\*\/|--.*\n/g
+
+// Blanks out comments, keeping every index the same. A line comment without a
+// newline is left alone: rewriting a list inside of it is harmless, and the `--`
+// could be part of quoting that is not recognized here, such as `$$--$$`.
+const maskComments = (sql: string) =>
+  sql.replace(quotedOrComment, (match) => /^[-/]/.test(match) ? " ".repeat(match.length) : match)
