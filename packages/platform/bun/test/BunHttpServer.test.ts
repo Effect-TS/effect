@@ -1034,6 +1034,54 @@ describe("BunHttpServer", () => {
       }).pipe(Effect.timeout("5 seconds")), 10000)
   }
 
+  it.live("ends a waiting WebSocket write on interruption and on disconnect", () =>
+    Effect.gen(function*() {
+      const interrupted = yield* Deferred.make<void>()
+      const result = yield* Deferred.make<Exit.Exit<void, Socket.SocketError>>()
+      const server = yield* BunHttpServer.make({
+        hostname: "127.0.0.1",
+        port: 0,
+        gracefulShutdownTimeout: "100 millis"
+      })
+      yield* server.serve(Effect.gen(function*() {
+        const request = yield* HttpServerRequest.HttpServerRequest
+        const socket = yield* request.upgrade
+        const writer = yield* socket.writer
+        // larger than the kernel buffers, so the client has to read for it to drain
+        yield* writer.write(new Uint8Array(32 * 1024 * 1024)).pipe(
+          Effect.interruptible,
+          Effect.timeoutOption("50 millis")
+        )
+        yield* Deferred.succeed(interrupted, undefined)
+        yield* Deferred.succeed(result, yield* Effect.exit(writer.write("waiting")))
+        return HttpServerResponse.empty()
+      }))
+      const port = (server.address as NetAddress.InetAddress).port
+      const client = yield* Effect.acquireRelease(
+        Effect.sync(() => Net.createConnection({ host: "127.0.0.1", port })),
+        (socket) => Effect.sync(() => socket.destroy())
+      )
+      client.on("error", () => {})
+      client.once("data", () => client.pause())
+      client.write([
+        "GET / HTTP/1.1",
+        `Host: 127.0.0.1:${port}`,
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+        "",
+        ""
+      ].join("\r\n"))
+
+      yield* Deferred.await(interrupted)
+      yield* Effect.sleep("50 millis")
+      assert.isFalse(yield* Deferred.isDone(result))
+      client.destroy()
+      const exit = yield* Deferred.await(result)
+      assert.isTrue(Exit.isFailure(exit))
+    }).pipe(Effect.timeout("5 seconds")), 10000)
+
   it.effect("fails upgrades to protocols other than WebSocket", () =>
     Effect.gen(function*() {
       const server = yield* BunHttpServer.make({ hostname: "127.0.0.1", port: 0 })
