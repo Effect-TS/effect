@@ -140,6 +140,35 @@ describe("Pool", () => {
       strictEqual(result, 0)
     }))
 
+  it.effect("shutdown while an item is being published waits for its borrower", () =>
+    Effect.gen(function*() {
+      let open = false
+      const scope = yield* Scope.make()
+      const borrower = yield* Scope.make()
+      // The budget makes the acquiring fiber yield right after it published the
+      // item.
+      const pool = yield* Pool.make({
+        acquire: Effect.acquireRelease(
+          Effect.sync(() => {
+            open = true
+          }),
+          () =>
+            Effect.sync(() => {
+              open = false
+            })
+        ),
+        size: 1
+      }).pipe(Scope.provide(scope), Effect.provideService(Scheduler.MaxOpsBeforeYield, 5))
+      yield* waitUntil(() => pool.state.items.size === 1)
+      yield* Pool.get(pool).pipe(Scope.provide(borrower))
+      const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void), { startImmediately: true })
+      for (let i = 0; i < 20; i++) yield* Effect.yieldNow
+      strictEqual(open, true)
+      yield* Scope.close(borrower, Exit.void)
+      yield* Fiber.join(closing)
+      strictEqual(open, false)
+    }))
+
   it.effect("acquire one item", () =>
     Effect.gen(function*() {
       const count = yield* Ref.make(0)
