@@ -196,12 +196,13 @@ const defaultMediaType = {
  *   round's `finish` part closes the step.
  * - Text parts become `TEXT_MESSAGE_*` events from the `assistant` role, and
  *   reasoning parts become a reasoning span holding one reasoning message.
+ * - Every message gets a fresh id from `IdGenerator`. Part ids are not used as
+ *   message ids, since providers may reuse them across responses.
  * - Streamed tool parameters become `TOOL_CALL_START`, `TOOL_CALL_ARGS`, and
  *   `TOOL_CALL_END`. A tool call that arrives without streamed parameters
  *   becomes the same sequence with its parameters as one JSON fragment. Tool
  *   calls name the step's latest text message as their parent.
- * - Final tool results become `TOOL_CALL_RESULT` events with a fresh message
- *   id from `IdGenerator`. Failed results carry
+ * - Final tool results become `TOOL_CALL_RESULT` events. Failed results carry
  *   `{ "effect/ai": { isFailure: true } }` as metadata.
  * - An `error` part is logged and becomes a `RUN_ERROR` event with a generic
  *   message.
@@ -226,6 +227,22 @@ export const fromStreamParts = <E, R>(
     let inStep = false
     let parentMessageId: string | undefined
     const streamedToolCalls = new Set<string>()
+    // Message ids of the round's open parts by part id. Text and reasoning are
+    // kept apart because a provider may use one part id for both
+    const textIds = new Map<string, string>()
+    const reasoningIds = new Map<string, string>()
+
+    const openMessage = (ids: Map<string, string>, partId: string): Effect.Effect<string> =>
+      Effect.map(idGenerator.generateId(), (messageId) => {
+        ids.set(partId, messageId)
+        return messageId
+      })
+
+    // A custom model may stream deltas without a start part
+    const currentMessage = (ids: Map<string, string>, partId: string): Effect.Effect<string> => {
+      const messageId = ids.get(partId)
+      return messageId === undefined ? openMessage(ids, partId) : Effect.succeed(messageId)
+    }
 
     const toolCallStart = (id: string, name: string): AgUiSchema.ToolCallStartEvent =>
       parentMessageId === undefined
@@ -234,26 +251,37 @@ export const fromStreamParts = <E, R>(
 
     const toEvents = (part: Response.AnyPart): Effect.Effect<ReadonlyArray<AgUiSchema.Event>> => {
       switch (part.type) {
-        case "text-start": {
-          parentMessageId = part.id
-          return Effect.succeed([{ type: "TEXT_MESSAGE_START", messageId: part.id, role: "assistant" }])
-        }
+        case "text-start":
+          return Effect.map(openMessage(textIds, part.id), (messageId) => {
+            parentMessageId = messageId
+            return [{ type: "TEXT_MESSAGE_START", messageId, role: "assistant" }]
+          })
         case "text-delta":
-          return Effect.succeed([{ type: "TEXT_MESSAGE_CONTENT", messageId: part.id, delta: part.delta }])
+          return Effect.map(currentMessage(textIds, part.id), (messageId) => [
+            { type: "TEXT_MESSAGE_CONTENT", messageId, delta: part.delta }
+          ])
         case "text-end":
-          return Effect.succeed([{ type: "TEXT_MESSAGE_END", messageId: part.id }])
+          return Effect.map(currentMessage(textIds, part.id), (messageId) => {
+            textIds.delete(part.id)
+            return [{ type: "TEXT_MESSAGE_END", messageId }]
+          })
         case "reasoning-start":
-          return Effect.succeed([
-            { type: "REASONING_START", messageId: part.id },
-            { type: "REASONING_MESSAGE_START", messageId: part.id, role: "reasoning" }
+          return Effect.map(openMessage(reasoningIds, part.id), (messageId) => [
+            { type: "REASONING_START", messageId },
+            { type: "REASONING_MESSAGE_START", messageId, role: "reasoning" }
           ])
         case "reasoning-delta":
-          return Effect.succeed([{ type: "REASONING_MESSAGE_CONTENT", messageId: part.id, delta: part.delta }])
-        case "reasoning-end":
-          return Effect.succeed([
-            { type: "REASONING_MESSAGE_END", messageId: part.id },
-            { type: "REASONING_END", messageId: part.id }
+          return Effect.map(currentMessage(reasoningIds, part.id), (messageId) => [
+            { type: "REASONING_MESSAGE_CONTENT", messageId, delta: part.delta }
           ])
+        case "reasoning-end":
+          return Effect.map(currentMessage(reasoningIds, part.id), (messageId) => {
+            reasoningIds.delete(part.id)
+            return [
+              { type: "REASONING_MESSAGE_END", messageId },
+              { type: "REASONING_END", messageId }
+            ]
+          })
         case "tool-params-start": {
           streamedToolCalls.add(part.id)
           return Effect.succeed([toolCallStart(part.id, part.name)])
@@ -290,6 +318,8 @@ export const fromStreamParts = <E, R>(
         case "finish": {
           inStep = false
           parentMessageId = undefined
+          textIds.clear()
+          reasoningIds.clear()
           return Effect.succeed([{ type: "STEP_FINISHED", stepName: `step-${step}` }])
         }
         case "error":

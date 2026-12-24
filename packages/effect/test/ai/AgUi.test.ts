@@ -302,6 +302,21 @@ describe("AgUi", () => {
           ["TOOL_CALL_START", "msg-6"]
         ])
       }).pipe(withSequentialIds))
+
+    it.effect("gives deltas streamed without a start part one message id per round", () =>
+      Effect.gen(function*() {
+        const round = [
+          Response.makePart("text-delta", { id: "0", delta: "a" }),
+          Response.makePart("text-delta", { id: "0", delta: "b" }),
+          Response.makePart("finish", { reason: "stop", usage })
+        ]
+        const events = yield* Stream.fromIterable([...round, ...round]).pipe(AgUi.fromStreamParts, Stream.runCollect)
+
+        assert.deepStrictEqual(
+          events.flatMap((event) => event.type === "TEXT_MESSAGE_CONTENT" ? [event.messageId] : []),
+          ["msg-1", "msg-1", "msg-2", "msg-2"]
+        )
+      }).pipe(withSequentialIds))
   })
 
   describe("withRunLifecycle", () => {
