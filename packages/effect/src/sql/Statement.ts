@@ -1824,4 +1824,24 @@ const neverFragment = fragment([literal("1=0")])
 
 const emptyInKeyword = /\b(NOT\s+)?IN\s*$/i
 
-const isInLineComment = (sql: string, index: number) => sql.lastIndexOf("--", index) > sql.lastIndexOf("\n", index)
+const isInLineComment = (sql: string, index: number) => {
+  // closing token of the quoted string or comment being scanned
+  let end: string | undefined
+  for (let i = 0; i < index; i++) {
+    if (end !== undefined) {
+      if (sql.startsWith(end, i)) {
+        i += end.length - 1
+        end = undefined
+      }
+    } else if (sql[i] === "'" || sql[i] === "\"" || sql[i] === "`") {
+      end = sql[i]
+    } else if (sql.startsWith("--", i)) {
+      end = "\n"
+      i++
+    } else if (sql.startsWith("/*", i)) {
+      end = "*/"
+      i++
+    }
+  }
+  return end === "\n"
+}
