@@ -1604,27 +1604,31 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
     }).pipe(provideDb(Db))
   })
 
-  it.effect("lets the event loop run while a fiber outlives withTransaction", () => {
+  it.live("lets the event loop run once the effect or the transaction of withTransaction ends", () => {
     class Db extends IndexedDbDatabase.make(V1, (api) => api.createObjectStore("todo")) {}
+
+    const yieldUntilTimer = Effect.gen(function*() {
+      let timerFired = false
+      setTimeout(() => {
+        timerFired = true
+      }, 0)
+      // Bounded, so that a regression fails instead of blocking the process
+      for (let i = 0; i < 10_000; i++) {
+        if (timerFired) return true
+        yield* Effect.yieldNow
+      }
+      return false
+    })
 
     return Effect.gen(function*() {
       const api = yield* Db
-      const fiber = yield* api.withTransaction({ tables: ["todo"], mode: "readwrite" })(
-        Effect.forkDetach(Effect.gen(function*() {
-          let timerFired = false
-          setTimeout(() => {
-            timerFired = true
-          }, 0)
-          // Bounded, so that a regression fails instead of blocking the process
-          for (let i = 0; i < 10_000; i++) {
-            if (timerFired) return true
-            yield* Effect.yieldNow
-          }
-          return false
-        }))
-      )
+      const withTransaction = api.withTransaction({ tables: ["todo"], mode: "readwrite" })
 
+      const fiber = yield* withTransaction(Effect.forkDetach(yieldUntilTimer))
       assert.isTrue(yield* Fiber.join(fiber))
+
+      // The transaction commits during the sleep
+      assert.isTrue(yield* withTransaction(Effect.andThen(Effect.sleep("20 millis"), yieldUntilTimer)))
     }).pipe(provideDb(Db))
   })
 

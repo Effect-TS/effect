@@ -2026,8 +2026,8 @@ const QueryBuilderProto: Omit<
     return (effect) =>
       Effect.withFiber((fiber) => {
         // The browser commits a transaction without pending requests when control
-        // returns to the event loop, so fibers have to resume in microtasks. Fibers
-        // that outlive the effect go back to the previous scheduler.
+        // returns to the event loop, so fibers have to resume in microtasks. Once
+        // the effect or the transaction ends, they go back to the previous scheduler.
         let running = true
         const dispatcher = fiber.currentDispatcher
         const scheduler = new Scheduler.MixedScheduler("async", (f) => {
@@ -2046,12 +2046,13 @@ const QueryBuilderProto: Omit<
 
           // Listen from the start, as the transaction can finish before the effect
           const finished = Deferred.makeUnsafe<void, IndexedDbQueryError>()
-          transaction.addEventListener("complete", () => Deferred.doneUnsafe(finished, Exit.void))
+          const finish = (exit: Exit.Exit<void, IndexedDbQueryError>) => {
+            running = false
+            Deferred.doneUnsafe(finished, exit)
+          }
+          transaction.addEventListener("complete", () => finish(Exit.void))
           transaction.addEventListener("abort", () =>
-            Deferred.doneUnsafe(
-              finished,
-              Exit.fail(new IndexedDbQueryError({ reason: "TransactionError", cause: transaction.error }))
-            ))
+            finish(Exit.fail(new IndexedDbQueryError({ reason: "TransactionError", cause: transaction.error }))))
 
           return Effect.provideService(effect, IndexedDbTransaction, transaction).pipe(
             Effect.flatMap((value) => {
