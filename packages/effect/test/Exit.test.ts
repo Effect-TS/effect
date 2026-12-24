@@ -39,4 +39,12 @@ describe("Exit", () => {
     assert.deepStrictEqual(Exit.mapError(self, onFailure), expected)
     assert.deepStrictEqual(Exit.mapBoth(self, { onFailure, onSuccess: (a) => a }), expected)
   })
+
+  it("asVoidAll fails if any exit is a failure, even with an empty cause", () => {
+    const empty = Exit.failCause(Cause.empty)
+    assert.deepStrictEqual(Exit.asVoidAll([]), Exit.void)
+    assert.deepStrictEqual(Exit.asVoidAll([Exit.succeed(1), Exit.succeed(2)]), Exit.void)
+    assert.deepStrictEqual(Exit.asVoidAll([Exit.succeed(1), empty]), empty)
+    assert.deepStrictEqual(Exit.asVoidAll([empty, Exit.fail("error")]), Exit.fail("error"))
+  })
 })
