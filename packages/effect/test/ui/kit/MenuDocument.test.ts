@@ -1282,4 +1282,37 @@ describe("Menu in a document", { concurrent: false }, () => {
         "RequestedCloseDialog outside-press"
       ])
     }))
+
+  it.effect("returns focus to the submenu trigger when the pointer moves back from a submenu item", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      mousedown(byId("trigger"))
+      yield* tick
+      const share = item("share")
+      hover(share)
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, share)
+      const email = item("email")
+      mouse(share, "mouseleave")
+      hover(email)
+      yield* tick
+      assert.strictEqual(document.activeElement, email)
+      mouse(email, "mouseleave")
+      hover(share)
+      yield* tick
+      assert.isTrue(share.hasAttribute("data-highlighted"))
+      assert.isFalse(email.hasAttribute("data-highlighted"))
+      assert.strictEqual(document.activeElement, share)
+      keydown(document.activeElement!, "Enter")
+      yield* tick
+      assert.isTrue(shown("positioner"))
+      assert.isTrue(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, email)
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen trigger-press",
+        "share RequestedOpen trigger-hover"
+      ])
+    }))
 })
