@@ -805,10 +805,7 @@ describe("Drawer in a document", { concurrent: false }, () => {
         "0px"
       )
 
-      yield* transitioning(popup(), {
-        y: 200,
-        offsetY: "--drawer-snap-point-offset"
-      })
+      yield* transitioning(popup(), { y: 200 })
       drag(handle, [10, 200], [10, 260])
       assert.strictEqual(movement(), "260px")
       time += 200

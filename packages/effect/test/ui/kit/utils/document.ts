@@ -423,114 +423,33 @@ export const visualViewport = Effect.acquireRelease(
 
 /**
  * Simulates a running CSS transition on `element`, which happy-dom can't
- * interpolate. Before `transition` is frozen to `none`, the element renders
- * displaced by `(x, y)` from its resting box; once frozen, it moves to the
- * resting box plus the inline CSS custom properties that drive its swipe.
+ * interpolate. It shows `x` and `y` px from rest until `transition` is frozen
+ * to `none`, and then where the custom properties of its swipe put it.
  */
 export const transitioning = (
   element: HTMLElement,
-  options: {
+  { x = 0, y = 0, movement = "--drawer-swipe-movement" }: {
     readonly x?: number
     readonly y?: number
-    readonly movementX?: string
-    readonly movementY?: string
-    readonly offsetY?: string
-    readonly property?: "transform" | "translate"
+    readonly movement?: string
   }
 ) =>
   Effect.acquireRelease(
     Effect.sync(() => {
-      const view = element.ownerDocument.defaultView!
-      const originalRect = element.getBoundingClientRect
-      const originalAnimations = element.getAnimations
-      const originalStyle = view.getComputedStyle
-      const movementX = options.movementX ?? "--drawer-swipe-movement-x"
-      const movementY = options.movementY ?? "--drawer-swipe-movement-y"
-      const offsetY = options.offsetY
-      const property = options.property ?? "transform"
-      const restLeft = 400
-      const restTop = 400
-      const px = (value: string) => Number.parseFloat(value) || 0
+      const original = element.getBoundingClientRect
+      const px = (name: string) => Number.parseFloat(element.style.getPropertyValue(name)) || 0
       let running = true
-      const position = () => {
-        const frozen = element.style.getPropertyValue("transition") === "none" ||
-          element.style.getPropertyValue("transition-duration") === "0s"
-        if (frozen) running = false
-        const baseY = offsetY === undefined ? 0 : px(element.style.getPropertyValue(offsetY))
-        return running
-          ? { x: options.x ?? 0, y: baseY + (options.y ?? 0) }
-          : {
-            x: px(element.style.getPropertyValue(movementX)),
-            y: baseY + px(element.style.getPropertyValue(movementY))
-          }
-      }
       element.getBoundingClientRect = () => {
-        const { x, y } = position()
-        const left = restLeft + x
-        const top = restTop + y
-        const width = element.offsetWidth
-        const height = element.offsetHeight
-        const rect = {
-          left,
-          top,
-          width,
-          height,
-          x: left,
-          y: top,
-          right: left + width,
-          bottom: top + height
-        }
-        return { ...rect, toJSON: () => rect } as DOMRect
-      }
-      element.getAnimations = () => {
-        position()
-        return running
-          ? [{
-            playState: "running",
-            cancel: () => {
-              running = false
-            },
-            effect: { getComputedTiming: () => ({ endTime: 3000 }) },
-            finished: new Promise(() => {})
-          } as unknown as Animation]
-          : []
-      }
-      view.getComputedStyle = (target, pseudo) => {
-        const computed = originalStyle.call(view, target, pseudo)
-        if (target !== element) return computed
-        const { x, y } = position()
-        const transform = property === "transform" ? `matrix(1, 0, 0, 1, ${x}, ${y})` : "none"
-        const translate = property === "translate" ? `${x}px ${y}px` : "none"
-        const duration = running ? "3s" : "0s"
-        const prop = running ? property : "none"
-        const override = (name: string): string | undefined =>
-          name === "transform"
-            ? transform
-            : name === "translate"
-            ? translate
-            : name === "transition-duration" || name === "transitionDuration"
-            ? duration
-            : name === "transition-property" || name === "transitionProperty"
-            ? prop
-            : undefined
-        return new Proxy(computed, {
-          get: (inner, key) => {
-            if (typeof key === "string") {
-              const value = override(key)
-              if (value !== undefined) return value
-              if (key === "getPropertyValue") {
-                return (name: string) => override(name) ?? inner.getPropertyValue(name)
-              }
-            }
-            const value = Reflect.get(inner, key, inner)
-            return typeof value === "function" ? value.bind(inner) : value
-          }
-        })
+        if (element.style.transition === "none") running = false
+        return new DOMRect(
+          400 + (running ? x : px(movement + "-x")),
+          400 + (running ? y : px(movement + "-y")),
+          element.offsetWidth,
+          element.offsetHeight
+        )
       }
       return () => {
-        element.getBoundingClientRect = originalRect
-        element.getAnimations = originalAnimations
-        view.getComputedStyle = originalStyle
+        element.getBoundingClientRect = original
       }
     }),
     (restore) => Effect.sync(restore)

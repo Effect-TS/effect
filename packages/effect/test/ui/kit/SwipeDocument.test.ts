@@ -157,19 +157,16 @@ describe("Swipe in a document", { concurrent: false }, () => {
       yield* tick
       const row = byId("row")
       const style = (name: string) => row.style.getPropertyValue(name)
-      yield* transitioning(row, {
-        x: 50,
-        movementX: "--swipe-movement-x",
-        movementY: "--swipe-movement-y",
-        property: "translate"
-      })
+      yield* transitioning(row, { x: 50, y: 30, movement: "--swipe-movement" })
 
       drag(20, 0)
       assert.strictEqual(style("--swipe-movement-x"), "70px")
+      assert.strictEqual(style("--swipe-movement-y"), "30px")
       release(20, 0)
       yield* tick
       assert.deepStrictEqual(root.model()!.log, ["Started", "Cancelled"])
       assert.strictEqual(style("--swipe-movement-x"), "")
+      assert.strictEqual(style("--swipe-movement-y"), "")
       assert.strictEqual(style("transition"), "")
     }))
 })

@@ -54,6 +54,10 @@
  * `Snapped` for a new one. Past the lowest, it dismisses. With
  * `disableSwipeDismissal` it never dismisses, and the popup resists instead.
  *
+ * A popup caught while a transition moves it follows from where it was
+ * caught, and its release counts from there. That distance alone doesn't
+ * dismiss it: the swipe also has to push it toward its edge.
+ *
  * A swipe on a swipe area emits `RequestedOpen` with the reason `"swipe"` once
  * it moves, so the drawer opens as the swipe starts. Once `open` is true the
  * popup follows the finger. A release past half the popup's size, or faster
@@ -220,7 +224,7 @@ import { modalOf } from "./internal/modal.ts"
 import { clamp } from "./internal/range.ts"
 import {
   axisLockSlop,
-  damp,
+  catchAt,
   displacement,
   fastSwipeVelocity,
   freeze,
@@ -232,6 +236,7 @@ import {
   type Point,
   record,
   releaseVelocity,
+  resist,
   SwipeDirection,
   type Velocity,
   velocity
@@ -615,13 +620,14 @@ const decide = (
   if (snapping === null) {
     const intended = release.direction
     if (intended === null || release.reversed || props.disableSwipeDismissal === true) return settle
-    const along = displacement(intended, release.deltaX, release.deltaY)
-    if (along <= 0) return settle
+    const moved = displacement(intended, release.deltaX, release.deltaY)
+    if (moved <= 0) return settle
     const size = isHorizontal(intended) ? release.width : release.height
     const fast = displacement(intended, release.velocityX, release.velocityY) >=
       fastSwipeVelocity
-    return fast || along > Math.max(size * 0.5, minSwipeThreshold)
-      ? { _tag: "Dismiss", strength: strengthOf(intended, 0, release) }
+    return fast || moved >= minSwipeThreshold &&
+        release.caught + moved > Math.max(size * 0.5, minSwipeThreshold)
+      ? { _tag: "Dismiss", strength: strengthOf(intended, release.caught, release) }
       : settle
   }
   const height = release.height
@@ -635,7 +641,7 @@ const decide = (
       velocity = displacement(direction, 0, release.velocityY)
     }
   }
-  const current = snapping.offset
+  const current = snapping.offset + release.caught
   const dragTarget = clamp(current + drag, 0, height)
   const boost = Math.abs(velocity) >= snapVelocityThreshold
     ? clamp(velocity, -maxSnapVelocity, maxSnapVelocity) *
@@ -648,8 +654,11 @@ const decide = (
       Object.is(snap.value, snapping.active.value)
       ? settle
       : { _tag: "Snap", snapPoint: snap.value }
+  // Where a drawer was caught doesn't dismiss it without a push that way.
+  const pushed = release.caught <= 0 || drag >= minSwipeThreshold ||
+    velocity >= fastSwipeVelocity
   const close = (fallback: Snap): Decision =>
-    release.direction === null || props.disableSwipeDismissal === true
+    release.direction === null || props.disableSwipeDismissal === true || !pushed
       ? settleOn(fallback)
       : { _tag: "Dismiss", strength: strengthOf(direction, current, release) }
   if (sequential) {
@@ -663,8 +672,10 @@ const decide = (
       dragSign !== 0 && sign === dragSign &&
       Math.abs(velocity) >= snapVelocityThreshold
     ) {
-      const next = clamp(index + dragSign, 0, ordered.length - 1)
-      if (next !== index) {
+      // Caught between two snap points, the closest can still be ahead.
+      const ahead = (offsets[index]! - target) * dragSign > 0
+      const next = ahead ? index : clamp(index + dragSign, 0, ordered.length - 1)
+      if (ahead || next !== index) {
         const adjacent = ordered[next]!
         if (
           dragSign > 0
@@ -693,6 +704,8 @@ const decide = (
 const ReleaseFields = {
   direction: Schema.NullOr(DrawerSwipeDirection),
   reversed: Schema.Boolean,
+  // How far toward the dismissal from rest the swipe caught the popup.
+  caught: Schema.Number,
   deltaX: Schema.Number,
   deltaY: Schema.Number,
   velocityX: Schema.Number,
@@ -753,14 +766,6 @@ const DrawerModel = Schema.Struct({
 type DrawerModel = typeof DrawerModel.Type
 
 const frontmostOf = (model: DrawerModel): number => model.nestedHeight > 0 ? model.nestedHeight : model.height
-
-// Movement past the tallest snap point, at `min`, or past `limit` resists. An
-// unresolved snap point rests above `min`, so the base bounds it too.
-const snapMovement = (base: number, along: number, min: number, limit: number | null): number => {
-  const next = base + along
-  const end = clamp(next, Math.min(base, min), limit ?? Infinity)
-  return end + damp(next - end, false) - base
-}
 
 const scrollMetrics = (element: HTMLElement, horizontal: boolean) =>
   horizontal
@@ -940,6 +945,7 @@ interface Gesture {
   peak: number
   reversed: boolean
   scale: number
+  caught: number
   movement: Point
   readonly velocity: Velocity
   thaw: (() => void) | null
@@ -1013,17 +1019,21 @@ const TrackSwipe = Mount.makeStream(
           node.style.setProperty(movementX, "0px")
           node.style.setProperty(movementY, "0px")
         }
-        // Where the popup shows. A release decides from `g.movement`, which snap
-        // points don't resist, so resistance never reads as a swipe back.
-        const shownOf = ({ movement }: Gesture): Point => {
-          if (!args.snapping) return movement
-          const along = displacement(args.direction, movement.x, movement.y)
-          const shown = snapMovement(args.snapOffset, along, args.snapMin, args.limit)
-          return { x: 0, y: args.direction === "up" ? -shown : shown }
+        // Where the popup shows, from rest toward its dismissal. It resists past
+        // the tallest snap point, at `snapMin`, and past `limit`. An unresolved
+        // snap point can rest beyond those, and so can a popup that was caught,
+        // so both widen the range.
+        const shownAt = (g: Gesture, moved: number): number => {
+          const base = args.snapOffset
+          const from = base + g.caught
+          return resist(
+            from + moved,
+            Math.min(base, args.snapMin, from),
+            args.limit === null ? Infinity : Math.max(args.limit, from)
+          ) - base
         }
-        const progressOf = (g: Gesture, shown: Point): number => {
+        const progressOf = (g: Gesture, along: number): number => {
           if (args.snapping && args.snapRange > 0 && args.height > 0) {
-            const along = displacement(args.direction, shown.x, shown.y)
             return clamp(
               (clamp(args.snapOffset + along, 0, args.height) - args.snapMin) /
                 args.snapRange,
@@ -1031,22 +1041,21 @@ const TrackSwipe = Mount.makeStream(
               1
             )
           }
-          const direction = args.snapping ? g.intended : args.direction
-          if (direction === null) return 0
-          const size = (isHorizontal(direction) ? node.offsetWidth : node.offsetHeight) *
+          const size = (isHorizontal(args.direction) ? node.offsetWidth : node.offsetHeight) *
             (g.scale || 1)
-          const along = displacement(direction, shown.x, shown.y)
           return size > 0 && along > 0 ? clamp(along / size, 0, 1) : 0
         }
-        const write = (shown: Point) => {
-          node.style.setProperty(movementX, shown.x + "px")
-          node.style.setProperty(movementY, shown.y + "px")
+        const pointOf = (along: number): Point => {
+          const signed = fromStartEdge(args.direction) ? along : 0 - along
+          return isHorizontal(args.direction) ? { x: signed, y: 0 } : { x: 0, y: signed }
         }
         const activate = (g: Gesture, touched: boolean) => {
           measure()
           g.active = true
+          const { caught, thaw } = catchAt(node, rest)
+          g.thaw = thaw
+          g.caught = displacement(args.direction, caught.x, caught.y)
           g.scale = scaleOf(node)
-          g.thaw = freeze(node)
           if (!touched) {
             const selection = document.getSelection?.()
             if (
@@ -1088,32 +1097,26 @@ const TrackSwipe = Mount.makeStream(
               ? node.offsetWidth
               : node.offsetHeight
             g.peak = Math.max(g.peak, along)
-            if (along > Math.max(size * 0.5, minSwipeThreshold)) {
+            if (g.caught + along > Math.max(size * 0.5, minSwipeThreshold)) {
               g.reversed = false
             } else if (g.peak - along >= reverseCancelThreshold) {
               g.reversed = true
             }
           }
-          const horizontal = isHorizontal(args.direction)
-          const movement = {
-            x: horizontal
-              ? damp(dx, allowed.includes(dx < 0 ? "left" : "right"))
-              : 0,
-            y: horizontal
-              ? 0
-              : damp(dy, allowed.includes(dy < 0 ? "up" : "down"))
-          }
-          const changed = movement.x !== g.movement.x ||
-            movement.y !== g.movement.y
-          g.movement = movement
-          if (!g.active && movement.x === 0 && movement.y === 0) {
-            record(g.velocity, movement, time)
+          const moved = displacement(args.direction, dx, dy)
+          if (!g.active && moved === 0) {
+            record(g.velocity, g.movement, time)
             return
           }
           if (!g.active) activate(g, touched)
-          const shown = shownOf(g)
-          if (changed) write(shown)
-          record(g.velocity, movement, time)
+          const shown = shownAt(g, moved)
+          const { x, y } = pointOf(shown)
+          node.style.setProperty(movementX, x + "px")
+          node.style.setProperty(movementY, y + "px")
+          // A release decides from the pointer's movement. Snap points don't
+          // resist it, so resistance never reads as a swipe back.
+          g.movement = pointOf(args.snapping ? moved : shown - g.caught)
+          record(g.velocity, g.movement, time)
           writeProgress(document, args, progressOf(g, shown), node.offsetHeight)
         }
         const end = (g: Gesture) => {
@@ -1139,6 +1142,7 @@ const TrackSwipe = Mount.makeStream(
           send(DrawerMessage.ReleasedSwipe({
             direction: g.intended,
             reversed: g.reversed,
+            caught: g.caught,
             deltaX: g.movement.x,
             deltaY: g.movement.y,
             velocityX: span > 0 ? g.movement.x / span : 0,
@@ -1190,6 +1194,7 @@ const TrackSwipe = Mount.makeStream(
             peak: 0,
             reversed: false,
             scale: 1,
+            caught: 0,
             movement: { x: 0, y: 0 },
             velocity: velocity(),
             thaw: null,
