@@ -193,7 +193,9 @@ export class PersistedQueueFactory extends Context.Service<
  * because of interruption (see `PersistedQueue.take`).
  * `retrySchedule` controls the delay before a failed element becomes visible
  * again, and defaults to an exponential delay starting at 1 second and capped
- * at 5 minutes.
+ * at 5 minutes. If the schedule dies, that retry uses the default delay and a
+ * warning is logged with the cause. `take` still fails with the handler's
+ * error.
  *
  * The schedule's state is the element's persisted attempt count. On each
  * failure the schedule is replayed up to the current attempt, so delays keep
@@ -279,7 +281,17 @@ export const makeFactory = Effect.gen(function*() {
       const takeOptions = {
         name: options.name,
         maxAttempts: options.maxAttempts ?? 10,
-        retryDelay: (attempts: number) => retryDelay(retrySchedule, attempts)
+        // Stores compute the delay while releasing a failed element, so a defect
+        // in the user's schedule would leave the element claimed.
+        retryDelay: (attempts: number) =>
+          Effect.catchCause(retryDelay(retrySchedule, attempts), (cause) =>
+            Effect.andThen(
+              Effect.logWarning(
+                `Retry schedule of persisted queue "${options.name}" failed, using the default schedule`,
+                cause
+              ),
+              retryDelay(defaultRetrySchedule, attempts)
+            ))
       }
 
       return Effect.succeed<PersistedQueue<S["Type"], S["EncodingServices"] | S["DecodingServices"]>>({
