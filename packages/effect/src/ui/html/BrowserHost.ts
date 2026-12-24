@@ -868,19 +868,18 @@ export const defineElement = <
           Context.get(context, Scope.Scope),
           "sequential"
         )
-        this["~root"] = Effect.runSyncWith(
+        Effect.runSyncWith(
           Context.add(context, Scope.Scope, instance)
         )(
-          Effect.andThen(
-            Scope.addFinalizer(
-              instance,
-              Effect.sync(() => {
-                if (this["~scope"] === instance) {
-                  this["~root"] = this["~scope"] = undefined
-                }
-              })
-            ),
-            mountRoot(
+          Scope.addFinalizer(
+            instance,
+            Effect.sync(() => {
+              if (this["~scope"] === instance) {
+                this["~root"] = this["~scope"] = undefined
+              }
+            })
+          ).pipe(
+            Effect.andThen(mountRoot(
               component as unknown as Component.Any,
               this["~props"](),
               container as globalThis.Element,
@@ -900,11 +899,16 @@ export const defineElement = <
               },
               undefined,
               shared
-            )
+            )),
+            Effect.map((root) => {
+              this["~root"] = root
+              // A listener for an event emitted while mounting can have changed the props.
+              this["~update"]()
+            }),
+            // Clears the scope, so the element mounts again the next time it connects.
+            Effect.onError((cause) => Scope.close(instance, Exit.failCause(cause)))
           )
         )
-        // A listener for an event emitted while mounting can have changed the props.
-        this["~update"]()
       }
       // With `moveBefore()`, a move calls only this, so the root stays.
       connectedMoveCallback() {}
