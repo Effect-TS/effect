@@ -1,6 +1,21 @@
 import { assert, describe, it } from "@effect/vitest"
 import { deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Clock, Deferred, Duration, Effect, Exit, Fiber, pipe, Pool, Ref, Schedule, Scheduler, Scope } from "effect"
+import {
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Logger,
+  pipe,
+  Pool,
+  Ref,
+  References,
+  Schedule,
+  Scheduler,
+  Scope
+} from "effect"
 import { TestClock } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
 
@@ -176,6 +191,28 @@ describe("Pool", () => {
         }
       })
   )
+
+  it.effect("shutdown completes when releasing a borrowed item and logging the failure both fail", () =>
+    Effect.gen(function*() {
+      const owner = yield* Scope.make()
+      const borrower = yield* Scope.make()
+      const pool = yield* Pool.make({
+        acquire: Effect.acquireRelease(Effect.void, () => Effect.die("release failed")),
+        size: 1
+      }).pipe(Scope.provide(owner))
+      yield* Pool.get(pool).pipe(Scope.provide(borrower))
+      const closing = yield* Effect.forkChild(Scope.close(owner, Exit.void), { startImmediately: true })
+      yield* Effect.exit(Scope.close(borrower, Exit.void))
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow
+      assert.isDefined(closing.pollUnsafe())
+    }).pipe(
+      Effect.provideService(References.UnhandledLogLevel, "Error"),
+      Effect.provide(Logger.layer([
+        Logger.make(() => {
+          throw new Error("logger failed")
+        })
+      ]))
+    ))
 
   it.effect("a later finalizer of the pool's scope can get an item after idle items expire", () =>
     Effect.gen(function*() {
