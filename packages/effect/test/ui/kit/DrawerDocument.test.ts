@@ -312,14 +312,14 @@ describe("Drawer in a document", { concurrent: false }, () => {
   it.effect("disableSwipeDismissal resists a swipe toward the edge and past either end of the snap points", () =>
     Effect.gen(function*() {
       const cases = [
-        [{}, 100, "10px", "0.05"],
-        [{ snapPoints: [100] }, 100, "10px", "0.05"],
+        [{}, 100, "10px", "0.025"],
+        [{ snapPoints: [100] }, 100, "10px", "0.025"],
         [{ snapPoints: [100, 200], direction: "up" }, 200, "110px", "0"]
       ] as const
       const { resize } = yield* resizeObservers
       for (const [overrides, delta, moved, progress] of cases) {
         const root = yield* mount({ ...overrides, disableSwipeDismissal: true })
-        sized(popup(), 300, 200)
+        sized(popup(), 300, 400)
         sized(document.getElementById("viewport")!, 300, 800)
         resize()
         yield* tick
@@ -335,6 +335,22 @@ describe("Drawer in a document", { concurrent: false }, () => {
         assert.notInclude(root.model()!.events, "RequestedClose:swipe")
         document.body.replaceChildren()
       }
+    }))
+
+  it.effect("a drag back from past the tallest snap point stays there", () =>
+    Effect.gen(function*() {
+      const { resize } = yield* resizeObservers
+      const root = yield* mount({ snapPoints: [200, 100] })
+      sized(popup(), 300, 200)
+      sized(document.getElementById("viewport")!, 300, 800)
+      resize()
+      yield* tick
+      drag(document.getElementById("handle")!, [10, 500], [10, 100])
+      pointer(document, "pointermove", 10, 488)
+      pointer(document, "pointerup", 10, 488, 0)
+      yield* tick
+      assert.strictEqual(movement(), "0px")
+      assert.notInclude(root.model()!.events, "RequestedClose:swipe")
     }))
 
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>

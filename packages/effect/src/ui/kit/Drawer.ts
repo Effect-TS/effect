@@ -754,10 +754,11 @@ type DrawerModel = typeof DrawerModel.Type
 
 const frontmostOf = (model: DrawerModel): number => model.nestedHeight > 0 ? model.nestedHeight : model.height
 
-// Movement past the tallest snap point, or past `limit`, resists.
-const snapMovement = (base: number, along: number, limit: number | null): number => {
+// Movement past the tallest snap point, at `min`, or past `limit` resists. An
+// unresolved snap point rests above `min`, so the base bounds it too.
+const snapMovement = (base: number, along: number, min: number, limit: number | null): number => {
   const next = base + along
-  const end = next < 0 ? 0 : limit !== null && next > limit ? limit : next
+  const end = clamp(next, Math.min(base, min), limit ?? Infinity)
   return end + damp(next - end, false) - base
 }
 
@@ -1012,13 +1013,17 @@ const TrackSwipe = Mount.makeStream(
           node.style.setProperty(movementX, "0px")
           node.style.setProperty(movementY, "0px")
         }
-        const progressOf = (g: Gesture): number => {
+        // Where the popup shows. A release decides from `g.movement`, which snap
+        // points don't resist, so resistance never reads as a swipe back.
+        const shownOf = ({ movement }: Gesture): Point => {
+          if (!args.snapping) return movement
+          const along = displacement(args.direction, movement.x, movement.y)
+          const shown = snapMovement(args.snapOffset, along, args.snapMin, args.limit)
+          return { x: 0, y: args.direction === "up" ? -shown : shown }
+        }
+        const progressOf = (g: Gesture, shown: Point): number => {
           if (args.snapping && args.snapRange > 0 && args.height > 0) {
-            const along = displacement(
-              args.direction,
-              g.movement.x,
-              g.movement.y
-            )
+            const along = displacement(args.direction, shown.x, shown.y)
             return clamp(
               (clamp(args.snapOffset + along, 0, args.height) - args.snapMin) /
                 args.snapRange,
@@ -1030,12 +1035,12 @@ const TrackSwipe = Mount.makeStream(
           if (direction === null) return 0
           const size = (isHorizontal(direction) ? node.offsetWidth : node.offsetHeight) *
             (g.scale || 1)
-          const along = displacement(direction, g.movement.x, g.movement.y)
+          const along = displacement(direction, shown.x, shown.y)
           return size > 0 && along > 0 ? clamp(along / size, 0, 1) : 0
         }
-        const write = (g: Gesture) => {
-          node.style.setProperty(movementX, g.movement.x + "px")
-          node.style.setProperty(movementY, g.movement.y + "px")
+        const write = (shown: Point) => {
+          node.style.setProperty(movementX, shown.x + "px")
+          node.style.setProperty(movementY, shown.y + "px")
         }
         const activate = (g: Gesture, touched: boolean) => {
           measure()
@@ -1090,15 +1095,12 @@ const TrackSwipe = Mount.makeStream(
             }
           }
           const horizontal = isHorizontal(args.direction)
-          const sign = args.direction === "up" ? -1 : 1
           const movement = {
             x: horizontal
               ? damp(dx, allowed.includes(dx < 0 ? "left" : "right"))
               : 0,
             y: horizontal
               ? 0
-              : args.snapping
-              ? sign * snapMovement(args.snapOffset, sign * dy, args.limit)
               : damp(dy, allowed.includes(dy < 0 ? "up" : "down"))
           }
           const changed = movement.x !== g.movement.x ||
@@ -1109,9 +1111,10 @@ const TrackSwipe = Mount.makeStream(
             return
           }
           if (!g.active) activate(g, touched)
-          if (changed) write(g)
+          const shown = shownOf(g)
+          if (changed) write(shown)
           record(g.velocity, movement, time)
-          writeProgress(document, args, progressOf(g), node.offsetHeight)
+          writeProgress(document, args, progressOf(g, shown), node.offsetHeight)
         }
         const end = (g: Gesture) => {
           gesture = null
