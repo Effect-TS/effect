@@ -1681,7 +1681,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
     }).pipe(provideDb(Db))
   })
 
-  it.effect("fails clearAll with TransactionError when withTransaction omits a table", () => {
+  it.effect("fails clearAll without clearing when withTransaction is readonly or omits a table", () => {
     class Db extends IndexedDbDatabase.make(
       V1,
       Effect.fn(function*(api) {
@@ -1699,12 +1699,15 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
 
     return Effect.gen(function*() {
       const api = yield* Db
-      const error = yield* api.withTransaction({ tables: ["todo"], mode: "readwrite" })(
-        Effect.flip(api.clearAll)
-      )
+      const errors = [
+        yield* api.withTransaction({ tables: ["todo"], mode: "readwrite" })(Effect.flip(api.clearAll)),
+        yield* api.withTransaction({ tables: ["todo", "user"], mode: "readonly" })(Effect.flip(api.clearAll))
+      ]
 
-      assert.instanceOf(error, IndexedDbQueryBuilder.IndexedDbQueryError)
-      assert.equal(error.reason, "TransactionError")
+      for (const error of errors) {
+        assert.instanceOf(error, IndexedDbQueryBuilder.IndexedDbQueryError)
+        assert.equal(error.reason, "TransactionError")
+      }
       assert.deepStrictEqual(yield* api.from("todo").select(), [
         { id: 1, title: "keep", count: 1, completed: false }
       ])
