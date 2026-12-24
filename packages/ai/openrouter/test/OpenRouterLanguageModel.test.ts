@@ -414,6 +414,29 @@ describe("OpenRouterLanguageModel", () => {
         ])
       }))
 
+    it.effect("treats empty tool call arguments as no parameters", () =>
+      Effect.gen(function*() {
+        const toolkit = Toolkit.make(Tool.make("Ping", { success: Schema.String }))
+        const response = yield* LanguageModel.generateText({ prompt: "ping", toolkit }).pipe(
+          Effect.provide(OpenRouterLanguageModel.model("anthropic/claude-sonnet-4")),
+          Effect.provide(toolkit.toLayer({ Ping: () => Effect.succeed("pong") })),
+          Effect.provide(makeTestLayer({
+            body: {
+              choices: [{
+                index: 0,
+                finish_reason: "tool_calls",
+                message: {
+                  role: "assistant",
+                  content: null,
+                  tool_calls: [{ id: "call_1", type: "function", function: { name: "Ping", arguments: "" } }]
+                }
+              }]
+            }
+          }))
+        )
+        deepStrictEqual(response.toolResults.map((part) => part.result), ["pong"])
+      }))
+
     describe("message preparation", () => {
       describe("audio file parts", () => {
         it.effect("converts audio bytes to input_audio", () =>
