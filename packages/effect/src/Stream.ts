@@ -4548,6 +4548,9 @@ export const partitionQueue: {
       yield* Effect.gen(function*() {
         while (true) {
           const chunk = yield* pull
+          // One side stopping must not end the other, but nobody is left once
+          // both have stopped.
+          if (passes.state._tag !== "Open" && fails.state._tag !== "Open") return yield* Effect.interrupt
           const excluded: Array<Fail> = []
           const satisfying: Array<Pass> = []
           for (let i = 0; i < chunk.length; i++) {
