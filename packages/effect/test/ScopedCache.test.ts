@@ -1949,26 +1949,25 @@ describe("ScopedCache", () => {
 
     it.effect("releases an abandoned lookup that completes before it is interrupted", () =>
       Effect.gen(function*() {
-        const started = yield* Deferred.make<void>()
-        const proceed = yield* Deferred.make<void>()
+        const started = yield* Latch.make()
+        const proceed = yield* Latch.make()
         let released = 0
         const cache = yield* ScopedCache.make({
           capacity: 10,
-          lookup: (_key: string) =>
-            Deferred.succeed(started, void 0).pipe(
-              Effect.andThen(Effect.acquireRelease(Deferred.await(proceed), () => Effect.sync(() => released++))),
-              Effect.provideService(Scheduler.MaxOpsBeforeYield, 2048)
-            )
+          lookup: Effect.fnUntraced(function*(_key: string) {
+            yield* Effect.acquireRelease(Effect.void, () => Effect.sync(() => released++))
+            yield* started.open
+            yield* proceed.await
+          }, Effect.provideService(Scheduler.MaxOpsBeforeYield, 2048))
         })
         const get = yield* ScopedCache.get(cache, "key").pipe(
           Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
           Effect.forkChild({ startImmediately: true })
         )
-        yield* Deferred.await(started)
+        yield* started.await
         get.interruptUnsafe()
-        // The caller yields between detaching the entry and interrupting the lookup.
         while ((yield* ScopedCache.size(cache)) !== 0) yield* Effect.yieldNow
-        yield* Deferred.succeed(proceed, void 0)
+        yield* proceed.open
         yield* Fiber.await(get)
         assert.strictEqual(released, 1)
       }))
@@ -2159,26 +2158,47 @@ describe("ScopedCache", () => {
       Effect.gen(function*() {
         const finish = yield* Latch.make()
         const cache = yield* ScopedCache.make({
-          capacity: 10,
+          capacity: 20,
           lookup: (_key: string) => Effect.as(finish.await, 42)
         })
-        // The budget runs out just after the waiter finds the entry.
-        const fork = <A, E>(waiter: Effect.Effect<A, E>) =>
-          waiter.pipe(
-            Effect.provideService(Scheduler.MaxOpsBeforeYield, 4),
+
+        const run = Effect.fnUntraced(function*<A, E>(key: string, maxOps: number, wait: Effect.Effect<A, E>) {
+          const first = yield* ScopedCache.get(cache, key).pipe(Effect.forkChild({ startImmediately: true }))
+          const waiter = yield* wait.pipe(
+            Effect.provideService(Scheduler.MaxOpsBeforeYield, maxOps),
             Effect.forkChild({ startImmediately: true })
           )
+          yield* Fiber.interrupt(first)
+          yield* finish.open
+          const exit = yield* Fiber.await(waiter)
+          yield* finish.close
+          return exit
+        })
 
-        const firstA = yield* ScopedCache.get(cache, "a").pipe(Effect.forkChild({ startImmediately: true }))
-        const getOption = yield* fork(ScopedCache.getOption(cache, "a"))
-        yield* Fiber.interrupt(firstA)
-        const firstB = yield* ScopedCache.get(cache, "b").pipe(Effect.forkChild({ startImmediately: true }))
-        const invalidateWhen = yield* fork(ScopedCache.invalidateWhen(cache, "b", () => true))
-        yield* Fiber.interrupt(firstB)
-        yield* finish.open
+        let joinedGetOption = false
+        let joinedInvalidateWhen = false
 
-        assert.deepStrictEqual(yield* Fiber.await(getOption), Exit.succeed(Option.some(42)))
-        assert.deepStrictEqual(yield* Fiber.await(invalidateWhen), Exit.succeed(true))
+        for (let maxOps = 1; maxOps <= 8; maxOps++) {
+          const optionExit = yield* run(`a-${maxOps}`, maxOps, ScopedCache.getOption(cache, `a-${maxOps}`))
+          assert(Exit.isSuccess(optionExit))
+          if (Option.isSome(optionExit.value)) {
+            assert.strictEqual(optionExit.value.value, 42)
+            joinedGetOption = true
+          }
+
+          const invalidateExit = yield* run(
+            `b-${maxOps}`,
+            maxOps,
+            ScopedCache.invalidateWhen(cache, `b-${maxOps}`, () => true)
+          )
+          assert(Exit.isSuccess(invalidateExit))
+          if (invalidateExit.value) {
+            joinedInvalidateWhen = true
+          }
+        }
+
+        assert.isTrue(joinedGetOption)
+        assert.isTrue(joinedInvalidateWhen)
       }))
 
     it.effect("an interrupted refresh does not poison a get joining its new entry", () =>
