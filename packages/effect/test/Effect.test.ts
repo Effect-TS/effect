@@ -4386,6 +4386,31 @@ describe("Effect", () => {
       }))
   })
 
+  describe("catchFilter", () => {
+    it.effect("re-fails with the filter failure", () =>
+      Effect.gen(function*() {
+        const exit = yield* Effect.failCause(Cause.fromReasons<string | number>([
+          Cause.makeFailReason(1),
+          Cause.makeInterruptReason(1),
+          Cause.makeFailReason(2)
+        ])).pipe(
+          Effect.catchFilter(
+            (e) => typeof e === "string" ? Result.succeed(e) : Result.fail(`rejected: ${e}`),
+            () => Effect.succeed("recovered")
+          ),
+          Effect.exit
+        )
+        assertExitFailure(
+          exit,
+          Cause.fromReasons([
+            Cause.makeFailReason("rejected: 1"),
+            Cause.makeInterruptReason(1),
+            Cause.makeFailReason("rejected: 2")
+          ])
+        )
+      }))
+  })
+
   describe("catchIf with predicate", () => {
     it.effect("predicate match recovers", () =>
       Effect.gen(function*() {

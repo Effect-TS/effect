@@ -3177,10 +3177,12 @@ export const catchFilter: {
       const error = findRecoverableError(cause)
       if (Result.isFailure(error)) return failCause(error.failure)
       const result = filter(error.success)
-      if (Result.isFailure(result)) {
-        return orElse ? orElse(result.failure as any) : failCause(cause as any as Cause.Cause<E3>)
-      }
-      return f(result.success)
+      if (Result.isSuccess(result)) return f(result.success)
+      if (orElse) return orElse(result.failure)
+      return failCause(causeMap(cause, (e): any => {
+        const rejected = e === error.success ? result : filter(e)
+        return Result.isFailure(rejected) ? rejected.failure : e
+      }))
     })
 )
 
