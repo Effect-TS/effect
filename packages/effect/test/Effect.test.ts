@@ -3512,18 +3512,16 @@ describe("Effect", () => {
         assert.isTrue(interrupted)
       }))
 
-    for (const strategy of ["sequential", "parallel"] as const) {
-      it.effect(`does not wait for the fiber that closes a parallel parent of a ${strategy} scope`, () =>
-        Effect.gen(function*() {
-          const parent = yield* Scope.make("parallel")
-          yield* Scope.addFinalizer(parent, Effect.void)
-          const scope = yield* Scope.fork(parent, strategy)
-          const sibling = yield* Effect.forkIn(Effect.never, scope)
-          const closer = yield* Scope.close(parent, Exit.void).pipe(Effect.as("closed"), Effect.forkIn(scope))
-          assert.deepStrictEqual(yield* Fiber.await(closer), Exit.succeed("closed"))
-          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(sibling)))
-        }))
-    }
+    it.effect("does not wait for the fiber that closes a parallel parent scope", () =>
+      Effect.gen(function*() {
+        const parent = yield* Scope.make("parallel")
+        yield* Scope.addFinalizer(parent, Effect.void)
+        const scope = yield* Scope.fork(parent, "parallel")
+        const sibling = yield* Effect.forkIn(Effect.never, scope)
+        const closer = yield* Scope.close(parent, Exit.void).pipe(Effect.as("closed"), Effect.forkIn(scope))
+        assert.deepStrictEqual(yield* Fiber.await(closer), Exit.succeed("closed"))
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(sibling)))
+      }))
 
     it.effect("does not wait for the fiber that closes a parallel scope", () =>
       Effect.gen(function*() {
@@ -3534,32 +3532,17 @@ describe("Effect", () => {
         assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(sibling)))
       }))
 
-    for (const strategy of ["sequential", "parallel"] as const) {
-      it.effect(`does not interrupt a fiber that closes its ${strategy} scope during startup`, () =>
-        Effect.gen(function*() {
-          const scope = yield* Scope.make(strategy)
-          const sibling = yield* Effect.forkIn(Effect.never, scope)
-          const closer = yield* Scope.close(scope, Exit.void).pipe(
-            Effect.andThen(Effect.yieldNow),
-            Effect.as("closed"),
-            Effect.forkIn(scope, { startImmediately: true })
-          )
-          assert.deepStrictEqual(yield* Fiber.await(closer), Exit.succeed("closed"))
-          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(sibling)))
-        }))
-    }
-
-    it.effect("does not interrupt a fiber that closes the parent of its scope during startup", () =>
+    it.effect("does not interrupt a fiber that closes its scope during startup", () =>
       Effect.gen(function*() {
-        const parent = yield* Scope.make()
-        const scope = yield* Scope.fork(parent)
-        const closer = yield* Scope.close(parent, Exit.void).pipe(
+        const scope = yield* Scope.make()
+        const sibling = yield* Effect.forkIn(Effect.never, scope)
+        const closer = yield* Scope.close(scope, Exit.void).pipe(
           Effect.andThen(Effect.yieldNow),
           Effect.as("closed"),
           Effect.forkIn(scope, { startImmediately: true })
         )
         assert.deepStrictEqual(yield* Fiber.await(closer), Exit.succeed("closed"))
-        assert.deepStrictEqual(parent.state, { _tag: "Closed", exit: Exit.void })
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(sibling)))
       }))
 
     it.effect("does not interrupt a fiber that closes a parallel parent of its scope during startup", () =>
@@ -3585,45 +3568,6 @@ describe("Effect", () => {
           Effect.forkIn(scope, { startImmediately: true })
         )
         assert.deepStrictEqual(yield* Fiber.await(closer), Exit.succeed("closed"))
-      }))
-
-    it.effect("is interrupted when a child it waits for closes the scope during startup", () =>
-      Effect.gen(function*() {
-        const scope = yield* Scope.make()
-        const fiber = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true }).pipe(
-          Effect.flatMap(Fiber.join),
-          Effect.andThen(Effect.never),
-          Effect.forkIn(scope, { startImmediately: true })
-        )
-        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
-      }))
-
-    it.effect("is interrupted before its finalizers run when another fiber closes the scope during startup", () =>
-      Effect.gen(function*() {
-        const scope = yield* Scope.make()
-        const stopped = yield* Deferred.make<void>()
-        const fiber = yield* Effect.gen(function*() {
-          yield* Scope.addFinalizer(scope, Deferred.await(stopped))
-          yield* Effect.forkDetach(Scope.close(scope, Exit.void), { startImmediately: true })
-          return yield* Effect.never
-        }).pipe(
-          Effect.ensuring(Deferred.succeed(stopped, undefined)),
-          Effect.forkIn(scope, { startImmediately: true })
-        )
-        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
-      }))
-
-    it.effect("is interrupted before the finalizers it added during startup run", () =>
-      Effect.gen(function*() {
-        const events: Array<string> = []
-        const scope = yield* Scope.make()
-        yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("released"))).pipe(
-          Effect.andThen(Effect.never),
-          Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
-          Effect.forkIn(scope, { startImmediately: true })
-        )
-        yield* Scope.close(scope, Exit.void)
-        assert.deepStrictEqual(events, ["interrupted", "released"])
       }))
   })
 

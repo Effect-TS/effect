@@ -573,7 +573,6 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     this._running = false
     this._deferredInterrupt = false
     this._parent = undefined
-    this._closer = undefined
     this._asyncContext = undefined
     this.cache.runtimeMetrics?.recordFiberStart(this.context)
     this.supervisor = this.cache.supervisor
@@ -606,8 +605,6 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   declare _running: boolean
   declare _deferredInterrupt: boolean
   declare _parent: FiberImpl<any, any> | undefined
-  // The fiber that waits for this one to run a finalizer of a scope it closes
-  declare _closer: FiberImpl<any, any> | undefined
   declare _asyncContext: AsyncContext | undefined
 
   // set in setContext
@@ -710,7 +707,6 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
       this._parent._children?.delete(this)
       this._parent = undefined
     }
-    this._closer = undefined
     this.supervisor?.onEnd(this, exit)
     if (this._observers !== undefined) {
       const observers = this._observers
@@ -4108,19 +4104,11 @@ export const scopeClose = <A, E>(self: Scope.Scope, exit_: Exit.Exit<A, E>) =>
     return scopeCloseUnsafe(self, exit_) ?? void_
   })
 
-interface ScopeImpl extends Scope.Closeable {
-  // The id of the fiber that closed the scope, or a scope that contains it
-  closedBy: number | undefined
-}
-
 /** @internal */
 export const scopeCloseUnsafe = <A, E>(self: Scope.Scope, exit_: Exit.Exit<A, E>) => {
   const state = self.state
   if (state._tag === "Closed") return
   self.state = { _tag: "Closed", exit: exit_ }
-  let closer = getCurrentFiber() as FiberImpl | undefined
-  while (closer?._closer !== undefined) closer = closer._closer
-  ;(self as ScopeImpl).closedBy = closer?.id
   if (self.parent !== undefined) {
     scopeRemoveFinalizerUnsafe(self.parent, self)
   }
@@ -4154,19 +4142,6 @@ const combineFinalizerCause = <A, E, XE, XR>(
     ? finalizer
     : new OnFailureImpl(finalizer, (cause) => failCause(causeElectDefects(causeCombine(exit_.cause, cause))))
 
-/**
- * Runs a finalizer in a new fiber. `closer` must wait for that fiber, because the
- * finalizer leaves `closer` alone, even if it is attached to a scope it closes.
- *
- * @internal
- */
-export const forkCloseUnsafe = <A, E>(closer: FiberImpl, finalizer: Effect.Effect<A, E>): FiberImpl<A, E> => {
-  const fiber = new FiberImpl<A, E>(closer.context, closer.interruptible, closer)
-  fiber._closer = closer
-  fiber.evaluate(finalizer as any)
-  return fiber
-}
-
 const scopeCloseFinalizers = fnUntraced(function*<A, E>(
   self: Scope.Scope,
   finalizers: NonNullable<Scope.State.Open["finalizers"]>,
@@ -4174,18 +4149,20 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
 ) {
   const exits: Array<Exit.Exit<any, never> | FiberImpl<any, never>> = []
   const fibers: Array<FiberImpl<any, never>> = []
-  const arr = Array.from(finalizers.values())
-  const parent = getCurrentFiber() as FiberImpl
+  const arr = Array.from(finalizers)
+  const parent = getCurrentFiber()!
   for (let i = arr.length - 1; i >= 0; i--) {
-    const finalizer = arr[i]
+    const [key, finalizer] = arr[i]
     if (self.strategy === "sequential") {
       exits.push(yield* exit(runFinalizer(finalizer, exit_)))
-    } else {
+    } else if (key !== parent) {
+      // Skip the closing fiber's own `forkIn` / `Fiber.runIn` finalizer, as
+      // running it in another fiber would wait for the closing fiber to exit.
       const eff = runFinalizer(finalizer, exit_)
       if (eff != null && effectIsExit(eff)) {
         exits.push(eff)
       } else {
-        const fiber = forkCloseUnsafe(parent, eff)
+        const fiber = forkUnsafe(parent, eff, true, true, "inherit")
         fibers.push(fiber)
         exits.push(fiber)
       }
@@ -4285,13 +4262,12 @@ export const scopeMakeUnsafe = (finalizerStrategy?: "sequential" | "parallel"): 
 const makeScope = (
   finalizerStrategy: "sequential" | "parallel" = "sequential",
   parent: Scope.Scope | undefined
-): ScopeImpl => ({
+): Scope.Closeable => ({
   [ScopeCloseableTypeId]: ScopeCloseableTypeId,
   [ScopeTypeId]: ScopeTypeId,
   strategy: finalizerStrategy,
   parent,
-  state: constScopeEmpty,
-  closedBy: undefined
+  state: constScopeEmpty
 })
 
 const constScopeEmpty = { _tag: "Empty" } as const
@@ -5817,14 +5793,10 @@ export const awaitAllChildren = <A, E, R>(
     )
   })
 
-// Interrupts the attached fiber, unless it is the fiber running the close. That
-// fiber waits for this finalizer, also when a parallel close runs it elsewhere.
+// Interrupts the attached fiber, unless it is the fiber running the close. It is
+// keyed by the fiber, so that parallel scopes can skip it on the closing fiber.
 const fiberScopeFinalizer = (fiber: Fiber.Fiber<any, any>) => (): Effect.Effect<void> =>
-  withFiber((current) => {
-    let closer = current as FiberImpl | undefined
-    while (closer !== undefined && closer !== fiber) closer = closer._closer
-    return closer === fiber ? void_ : fiberInterrupt(fiber)
-  })
+  withFiber((current) => current === fiber ? void_ : fiberInterrupt(fiber))
 
 /** @internal */
 export const forkIn: {
@@ -5864,8 +5836,7 @@ export const forkIn: {
         if (scope.state._tag !== "Closed") {
           scopeAddFinalizerUnsafe(scope, fiber, fiberScopeFinalizer(fiber))
           fiber.addObserver(() => scopeRemoveFinalizerUnsafe(scope, fiber))
-        } else if ((scope as ScopeImpl).closedBy !== fiber.id) {
-          // Like `fiberScopeFinalizer`, leave a fiber alone that closed the scope itself
+        } else {
           fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent))
         }
       }
