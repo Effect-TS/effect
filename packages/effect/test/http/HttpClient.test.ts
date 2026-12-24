@@ -642,23 +642,84 @@ Missing key
       return { client, sent: () => sent }
     }
 
-    it.effect("sends trace headers by default", () =>
+    it.effect("sends trace headers by default when a tracer is installed", () =>
+      Effect.gen(function*() {
+        const { client, sent } = makeCapturingClient()
+        let clientSpan: Tracer.NativeSpan | undefined
+        const tracer = Tracer.make({
+          span(options) {
+            clientSpan = new Tracer.NativeSpan(options)
+            return clientSpan
+          }
+        })
+
+        yield* client.get("http://test/").pipe(Effect.provideService(Tracer.Tracer, tracer))
+
+        const request = sent()
+        assert(request !== undefined)
+        assert(clientSpan !== undefined)
+        assert.strictEqual(request.headers.b3, `${clientSpan.traceId}-${clientSpan.spanId}-1`)
+        assert.strictEqual(request.headers.traceparent, `00-${clientSpan.traceId}-${clientSpan.spanId}-01`)
+      }))
+
+    it.effect("omits trace headers when no tracer is installed", () =>
       Effect.gen(function*() {
         const { client, sent } = makeCapturingClient()
 
         yield* client.get("http://test/")
+        const bare = sent()
+        assert(bare !== undefined)
+        assert.isUndefined(bare.headers.b3)
+        assert.isUndefined(bare.headers.traceparent)
 
-        const request = sent()
-        assert(request !== undefined)
-        assert.strictEqual(typeof request.headers.b3, "string")
-        assert.strictEqual(typeof request.headers.traceparent, "string")
+        yield* client.get("http://test/").pipe(Effect.withSpan("local"))
+        const underLocalSpan = sent()
+        assert(underLocalSpan !== undefined)
+        assert.isUndefined(underLocalSpan.headers.b3)
+        assert.isUndefined(underLocalSpan.headers.traceparent)
+      }))
+
+    it.effect("forwards an upstream external parent unchanged when no tracer is installed", () =>
+      Effect.gen(function*() {
+        const { client, sent } = makeCapturingClient()
+        const upstream = Tracer.externalSpan({
+          traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+          spanId: "00f067aa0ba902b7",
+          sampled: true
+        })
+
+        yield* client.get("http://test/").pipe(Effect.withParentSpan(upstream))
+        const direct = sent()
+        assert(direct !== undefined)
+        assert.strictEqual(direct.headers.b3, "4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1")
+        assert.strictEqual(direct.headers.traceparent, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+
+        yield* client.get("http://test/").pipe(
+          Effect.withSpan("local"),
+          Effect.withParentSpan(upstream)
+        )
+        const throughLocalSpan = sent()
+        assert(throughLocalSpan !== undefined)
+        assert.strictEqual(throughLocalSpan.headers.b3, "4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1")
+        assert.strictEqual(
+          throughLocalSpan.headers.traceparent,
+          "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        )
       }))
 
     it.effect("omits trace headers when tracing is disabled", () =>
       Effect.gen(function*() {
         const { client, sent } = makeCapturingClient()
+        const tracer = Tracer.make({
+          span(options) {
+            return new Tracer.NativeSpan(options)
+          }
+        })
 
-        yield* client.get("http://test/").pipe(Effect.withTracerEnabled(false))
+        yield* client.get("http://test/").pipe(
+          Effect.withTracerEnabled(false),
+          Effect.provideService(Tracer.Tracer, tracer)
+        )
 
         const request = sent()
         assert(request !== undefined)
