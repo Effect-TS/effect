@@ -1524,6 +1524,36 @@ describe("OpenAiLanguageModel", () => {
         assert.strictEqual(result.text, "Hello!")
       }))
 
+    it.effect("treats empty tool call arguments as no parameters", () =>
+      Effect.gen(function*() {
+        const toolkit = Toolkit.make(Tool.make("Ping", { success: Schema.String }))
+        const client = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(
+            request,
+            makeChatCompletion({
+              choices: [{
+                index: 0,
+                finish_reason: "tool_calls",
+                message: {
+                  role: "assistant",
+                  content: null,
+                  tool_calls: [{ id: "call_1", type: "function", function: { name: "Ping", arguments: "" } }]
+                }
+              }]
+            })
+          ))
+        )
+
+        const result = yield* LanguageModel.generateText({ prompt: "ping", toolkit }).pipe(
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(toolkit.toLayer({ Ping: () => Effect.succeed("pong") })),
+          Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+          Effect.provideService(HttpClient.HttpClient, client)
+        )
+
+        assert.deepStrictEqual(result.toolResults.map((part) => part.result), ["pong"])
+      }))
+
     it.effect("returns invalid and undeclared tool calls when tool call validation is deferred", () =>
       Effect.gen(function*() {
         const client = makeHttpClient((request) =>
