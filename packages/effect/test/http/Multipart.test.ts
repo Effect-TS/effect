@@ -528,6 +528,34 @@ describe("Multipart", () => {
     deepStrictEqual(errors, [])
   })
 
+  it("parses a body with a 252-character boundary", () => {
+    const boundary = "b".repeat(252)
+    const value = "x".repeat(256)
+    const fields: Array<string> = []
+    const errors: Array<MultipartParser.MultipartError> = []
+    const parser = MultipartParser.make({
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      onField(_info, chunk) {
+        fields.push(new TextDecoder().decode(chunk))
+      },
+      onFile: () => () => {},
+      onError(error) {
+        errors.push(error)
+      },
+      onDone() {}
+    })
+
+    parser.write(
+      new TextEncoder().encode(
+        `--${boundary}\r\nContent-Disposition: form-data; name="a"\r\n\r\n${value}\r\n--${boundary}--\r\n`
+      )
+    )
+    parser.end()
+
+    deepStrictEqual(errors, [])
+    deepStrictEqual(fields, [value])
+  })
+
   it.effect("returns distinct persisted file paths as non-stream parts", () =>
     Effect.gen(function*() {
       const formData = new FormData()
