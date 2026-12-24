@@ -222,39 +222,45 @@ export const makeWebSocket: (
     const scope = yield* Scope.make()
     const services = Context.omit(Scope.Scope)(yield* Effect.context<R>()) as Context.Context<R>
     const trackFiber = Fiber.runIn(scope)
-    const prevOnConnection = onConnection
-    onConnection = function(conn: NodeWS.WebSocket, req: Http.IncomingMessage) {
+    const accept = (conn: NodeWS.WebSocket, req: Http.IncomingMessage) => {
       let context = services
       context = Context.add(context, IncomingMessage, req)
       context = Context.add(context, Socket.WebSocket, conn)
+      // a protocol error from the peer must not become an uncaught exception
+      // when no reader is attached
+      conn.on("error", Function.constVoid)
+      const close = Effect.sync(() => {
+        conn.close()
+        // the peer's close frame is only read when the connection is flowing
+        conn.resume()
+      })
       pipe(
         Socket.fromWebSocket(
-          Effect.acquireRelease(
-            Effect.succeed(conn),
-            (conn) =>
-              Effect.sync(() => {
-                conn.close()
-              })
-          ),
+          Effect.acquireRelease(Effect.succeed(conn), () => close),
           { disableReconnects: true }
         ),
         Effect.flatMap(handler),
+        // the handler may end without acquiring the socket's reader
+        Effect.ensuring(close),
         Effect.ignoreCause({ log: "Unhandled", message: "Unhandled error in SocketServer" }),
         Effect.runForkWith(context),
         trackFiber
       )
     }
-    pendingConnections.forEach(([req, remove], conn) => {
-      remove()
-      onConnection(conn, req)
-    })
+    // accept connections inside the callback, so interrupting `run` while a
+    // handler starts still restores the listener and closes the scope
     return yield* Effect.callback<never>((_resume) => {
-      return Effect.sync(() => {
-        onConnection = prevOnConnection
+      const prevOnConnection = onConnection
+      onConnection = accept
+      pendingConnections.forEach(([req, remove], conn) => {
+        remove()
+        accept(conn, req)
       })
-    }).pipe(
-      Effect.ensuring(Scope.close(scope, Exit.void))
-    )
+      return Effect.suspend(() => {
+        onConnection = prevOnConnection
+        return Scope.close(scope, Exit.void)
+      })
+    })
   })
 
   const boundAddress = yield* socketAddressFromNode(server.address()!)
@@ -335,11 +341,15 @@ const makeNetServer = Effect.fnUntraced(function*(options: {
     const scope = yield* Scope.make()
     const services = Context.omit(Scope.Scope)(yield* Effect.context<R>()) as Context.Context<R>
     const trackFiber = Fiber.runIn(scope)
-    const prevOnConnection = onConnection
-    onConnection = function(conn: Net.Socket) {
+    const accept = (conn: Net.Socket) => {
       let error: Error | undefined
       conn.on("error", (err) => {
         error = err
+      })
+      const close = Effect.sync(() => {
+        if (conn.closed === false) {
+          conn.destroySoon()
+        }
       })
       pipe(
         NodeSocket.fromDuplex(
@@ -363,26 +373,27 @@ const makeNetServer = Effect.fnUntraced(function*(options: {
               }
               return Effect.succeed(conn)
             }),
-            (conn) =>
-              Effect.sync(() => {
-                if (conn.closed === false) {
-                  conn.destroySoon()
-                }
-              })
+            () => close
           ),
           { tlsServer: true, disableReconnects: true }
         ),
         Effect.flatMap(handler),
+        // the handler may end without acquiring the socket's reader
+        Effect.ensuring(close),
         Effect.ignoreCause({ log: "Unhandled", message: "Unhandled error in SocketServer" }),
         Effect.runForkWith(Context.add(services, NodeSocket.NetSocket, conn)),
         trackFiber
       )
     }
-    pending.forEach((remove, conn) => {
-      remove()
-      onConnection(conn)
-    })
+    // accept connections inside the callback, so interrupting `run` while a
+    // handler starts still restores the listener and closes the scope
     return yield* Effect.callback<never>((_resume) => {
+      const prevOnConnection = onConnection
+      onConnection = accept
+      pending.forEach((remove, conn) => {
+        remove()
+        accept(conn)
+      })
       return Effect.suspend(() => {
         onConnection = prevOnConnection
         return Scope.close(scope, Exit.void)
