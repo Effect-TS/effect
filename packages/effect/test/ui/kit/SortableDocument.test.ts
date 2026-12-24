@@ -90,7 +90,7 @@ const tileList = Effect.fnUntraced(function*(ids: ReadonlyArray<string>) {
       }))
   )
   yield* tick
-  return { ends, list, place, tiles }
+  return { app, ends, list, place, tiles }
 })
 
 // A mouse drag of `tile` from one point to another, released there.
@@ -237,5 +237,70 @@ describe("Sortable in a document", { concurrent: false }, () => {
         { _tag: "Dropped", id: "tile-1", from: { list: "tiles", index: 1 }, to: { list: "tiles", index: 0 } },
         { _tag: "Dropped", id: "tile-4", from: { list: "tiles", index: 4 }, to: { list: "tiles", index: 0 } }
       ])
+    }))
+
+  it.effect("a horizontal drag scrolls sideways, and vertically only when the list wraps", () =>
+    Effect.gen(function*() {
+      const { app: scroller, list, place, tiles } = yield* tileList(Array.from({ length: 6 }, (_, i) => `col-${i}`))
+      scroller.style.overflowX = "auto"
+      scroller.style.overflowY = "auto"
+      let scrollLeft = 0
+      let scrollTop = 1000
+      Object.defineProperties(scroller, {
+        clientWidth: { value: 600 },
+        scrollWidth: { value: 720 },
+        clientHeight: { value: 400 },
+        scrollHeight: { value: 3040 },
+        scrollLeft: {
+          get: () => scrollLeft,
+          set: (value: number) => {
+            scrollLeft = Math.min(120, Math.max(0, value))
+          }
+        },
+        scrollTop: {
+          get: () => scrollTop,
+          set: (value: number) => {
+            scrollTop = Math.min(2640, Math.max(0, value))
+          }
+        }
+      })
+      scroller.scrollBy = ((xOrOptions?: number | ScrollToOptions, y?: number) => {
+        const dx = typeof xOrOptions === "number" ? xOrOptions : (xOrOptions?.left ?? 0)
+        const dy = typeof xOrOptions === "number" ? (y ?? 0) : (xOrOptions?.top ?? 0)
+        scroller.scrollLeft = scrollLeft + dx
+        scroller.scrollTop = scrollTop + dy
+      }) as typeof scroller.scrollBy
+      const frames: Array<FrameRequestCallback> = []
+      const requestFrame = window.requestAnimationFrame
+      window.requestAnimationFrame = (frame) => frames.push(frame)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (window.requestAnimationFrame = requestFrame)))
+
+      // A sticky single-line row of 120x40px columns at the top of a 600x400px scroller.
+      list.style.position = "sticky"
+      list.style.top = "0px"
+      list.style.display = "flex"
+      place(scroller, 0, 0, 600, 400)
+      place(list, 0, 0, 720, 40)
+      tiles.forEach((tile, i) => place(tile, i * 120, 0, 120, 40))
+
+      // Drag the first column a few pixels right near the top edge and hold.
+      pointer(tiles[0], "pointerdown", 60, 20, "mouse")
+      pointer(tiles[0], "pointermove", 70, 20, "mouse")
+      frames.shift()?.(0)
+      assert.strictEqual(scroller.scrollTop, 1000)
+      assert.strictEqual(scroller.scrollLeft, 0)
+
+      // Dragging near the right edge still scrolls sideways without scrolling vertically.
+      pointer(tiles[0], "pointermove", 590, 20, "mouse")
+      frames.shift()?.(0)
+      assert.isTrue(scroller.scrollLeft > 0)
+      assert.strictEqual(scroller.scrollTop, 1000)
+
+      // With its last column wrapped onto a second line, the list scrolls up too.
+      place(tiles[5], 0, 40, 120, 40)
+      frames.shift()?.(0)
+      assert.isTrue(scroller.scrollTop < 1000)
+
+      pointer(tiles[0], "pointerup", 590, 20, "mouse")
     }))
 })

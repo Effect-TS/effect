@@ -197,6 +197,7 @@ import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Struct from "../../Struct.ts"
 import * as Html from "../html/Html.ts"
+import { afterHostCommit } from "../internal/refs.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
@@ -958,16 +959,16 @@ interface TouchState {
 
 const TrackSwipe = Mount.makeStream(
   "TrackSwipe",
-  { args: TrackSwipeArgs },
+  // Takes a release's outcome before the host commit, so a Command that reads
+  // layout after it finds the swipe's movement already reset.
+  { args: TrackSwipeArgs, beforeCommit: true },
   (node: HTMLElement, initial, changes) =>
     Stream.callback<DrawerMessage>((queue) =>
       Effect.gen(function*() {
         const document = node.ownerDocument
         const view = document.defaultView
-        registerSwipeVars(view)
         let args: TrackSwipeArgs = initial
         let gesture: Gesture | null = null
-        let held: Gesture | null = null
         let pending: number | null = null
         let touch: TouchState | null = null
         let lastPointer = ""
@@ -1006,9 +1007,6 @@ const TrackSwipe = Mount.makeStream(
           if (key === measured) return
           measured = key
           send(DrawerMessage.Measured(sizes))
-        }
-        const progress = (value: number | null) => {
-          writeProgress(document, args, value, node.offsetHeight)
         }
         const rest = () => {
           node.style.setProperty(movementX, "0px")
@@ -1113,7 +1111,7 @@ const TrackSwipe = Mount.makeStream(
           if (!g.active) activate(g, touched)
           if (changed) write(g)
           record(g.velocity, movement, time)
-          progress(progressOf(g))
+          writeProgress(document, args, progressOf(g), node.offsetHeight)
         }
         const end = (g: Gesture) => {
           gesture = null
@@ -1130,7 +1128,10 @@ const TrackSwipe = Mount.makeStream(
             ? Math.max(duration, minVelocityDuration)
             : 0
           const last = releaseVelocity(g.velocity, g.movement, time)
-          held = g
+          // Thaw before the outcome renders, so any layout read after it starts
+          // the transition. Reading layout first keeps the last move out of it.
+          const { offsetHeight: height, offsetWidth: width } = node
+          g.thaw?.()
           pending = args.releases + 1
           send(DrawerMessage.ReleasedSwipe({
             direction: g.intended,
@@ -1141,8 +1142,8 @@ const TrackSwipe = Mount.makeStream(
             velocityY: span > 0 ? g.movement.y / span : 0,
             releaseVelocityX: last.x,
             releaseVelocityY: last.y,
-            width: node.offsetWidth,
-            height: node.offsetHeight
+            width,
+            height
           }))
         }
         const cancel = () => {
@@ -1152,7 +1153,7 @@ const TrackSwipe = Mount.makeStream(
           if (!g.active) return
           g.thaw?.()
           rest()
-          progress(null)
+          writeProgress(document, args, null)
           send(DrawerMessage.CancelledSwipe())
         }
         const takeBack = () =>
@@ -1163,9 +1164,7 @@ const TrackSwipe = Mount.makeStream(
           })
         const decided = () => {
           pending = null
-          held?.thaw?.()
-          held = null
-          progress(null)
+          writeProgress(document, args, null)
           if (!args.dismissed) return rest()
           if (args.open) takeBack()
         }
@@ -1392,9 +1391,8 @@ const TrackSwipe = Mount.makeStream(
             Effect.sync(() => {
               listening.abort()
               observer?.disconnect()
-              const g = gesture ?? held
-              g?.stop?.()
-              g?.thaw?.()
+              gesture?.stop?.()
+              gesture?.thaw?.()
               writeProgress(document, { ...args, open: false }, null)
             })
         )
@@ -1421,6 +1419,12 @@ const TrackSwipe = Mount.makeStream(
             }
           })).pipe(Effect.forkScoped)
       })
+    ).pipe(
+      // Measure once the commit has shown the popup.
+      Stream.onStart(Effect.andThen(
+        Effect.sync(() => registerSwipeVars(node.ownerDocument.defaultView)),
+        afterHostCommit
+      ))
     )
 )
 
