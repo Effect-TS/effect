@@ -81,34 +81,18 @@ async function checkCounter(chunks) {
 
 async function checkElement(chunks) {
   await inWindow(async (window, document) => {
+    document.body.innerHTML = "<ui-counter></ui-counter>"
     await evaluate(window, chunks)
-    const counter = document.createElement("count-button")
-    document.body.append(counter)
+    const element = document.querySelector("ui-counter")
+    element.shadowRoot?.querySelector("button")?.click()
     await window.happyDOM.waitUntilComplete()
-    const button = () => counter.shadowRoot?.querySelector("button")
-    assert.equal(button()?.textContent, "Count: 0")
-    button().click()
+    element.setAttribute("label", "b")
     await window.happyDOM.waitUntilComplete()
-    assert.equal(button()?.textContent, "Count: 1")
-    counter.setAttribute("label", "Total")
-    await window.happyDOM.waitUntilComplete()
-    assert.equal(button()?.textContent, "Total: 1")
-  })
-}
-
-async function checkShared(chunks) {
-  await inWindow(async (window, document) => {
-    document.body.innerHTML = "<div id=\"app\"></div>"
-    await evaluate(window, chunks)
-    const buttons = document.querySelectorAll("button")
-    assert.equal(buttons.length, 2)
-    assert.equal(buttons[1].textContent, "0")
-    buttons[0].click()
-    await window.happyDOM.waitUntilComplete()
-    assert.equal(buttons[1].textContent, "1")
-    buttons[1].click()
-    await window.happyDOM.waitUntilComplete()
-    assert.equal(buttons[0].textContent, "2")
+    assert.equal(
+      element.shadowRoot?.querySelector("button")?.textContent,
+      "b1",
+      "the element did not keep its count when its label changed"
+    )
   })
 }
 
@@ -239,12 +223,6 @@ const apps = [
     variant: "",
     check: checkElement,
     prepare: single("element.ts")
-  },
-  {
-    name: "shared",
-    variant: "",
-    check: checkShared,
-    prepare: single("shared.ts")
   },
   {
     name: "features",

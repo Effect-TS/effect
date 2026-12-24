@@ -1,19 +1,22 @@
 import { Effect, Layer, Schema } from "effect"
+import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
+
+const Message = UiSchema.TaggedEnum({ Increment: {} })
 
 const Counter = Html.component({
   name: "Counter",
   props: Schema.Struct({ label: Schema.String }),
   model: Schema.Number,
-  message: Schema.Literal("Increment")
+  message: Message
 }).make({
   init: () => 0,
   update: ($) => $.model + 1,
-  view: (h, n) => h.button.on("click", "Increment").children(`${h.props.label}: ${n}`)
+  view: (h, model) => h.button.on("click", Message.Increment()).children(h.props.label + model)
 })
 
-Layer.launch(BrowserHost.defineElement("count-button", Counter, {
-  props: { label: "Count" },
+Layer.launch(BrowserHost.defineElement("ui-counter", Counter, {
+  props: { label: "a" },
   attributes: { label: Schema.String },
-  shadow: { styles: [] }
+  shadow: true
 })).pipe(Effect.runFork)
