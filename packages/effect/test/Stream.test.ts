@@ -322,6 +322,29 @@ describe("Stream", () => {
         ])
       }))
 
+    it.effect("toAsyncIterable - rejects when a finalizer dies at the end of the stream", () =>
+      Effect.gen(function*() {
+        let closedWith: Exit.Exit<unknown, unknown> | undefined
+        const iterator = Stream.toAsyncIterable(
+          Stream.make(1).pipe(
+            Stream.ensuring(Effect.die("finalizer")),
+            (stream) =>
+              Stream.unwrap(Effect.as(
+                Effect.addFinalizer((exit) =>
+                  Effect.sync(() => {
+                    closedWith = exit
+                  })
+                ),
+                stream
+              ))
+          )
+        )[Symbol.asyncIterator]()
+        deepStrictEqual(yield* Effect.promise(() => iterator.next()), { value: 1, done: false })
+        const error = yield* Effect.flip(Effect.tryPromise({ try: () => iterator.next(), catch: (error) => error }))
+        strictEqual(error, "finalizer")
+        deepStrictEqual(closedWith, Exit.die("finalizer"))
+      }))
+
     it.effect("toAsyncIterable - return interrupts an in-flight pull", () =>
       Effect.gen(function*() {
         const started = yield* Deferred.make<void>()
