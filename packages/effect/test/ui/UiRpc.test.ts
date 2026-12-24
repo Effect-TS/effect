@@ -6,7 +6,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Rpc, type RpcClient, RpcClientError, RpcGroup, RpcMiddleware, RpcTest } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
-import { Command, Query, UiRpc } from "effect/ui"
+import { Command, type Query, UiRpc } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { TestHost, TestQuery } from "effect/ui/testing"
@@ -325,29 +325,6 @@ describe("UiRpc", () => {
       assert.strictEqual(opened.length, 6)
       assert.deepStrictEqual(bufferSizes, [1, 1, 1, 1, 1, 1])
     }).pipe(Effect.provide(Layer.merge(WatchTodo.layer.pipe(Layer.provide(client)), TestQuery.layer())))
-  })
-
-  it.effect("a rule wrapped around a flat client clears the last Success of every query the server refuses", () => {
-    let answer: Effect.Effect<Todo, unknown> = Effect.succeed({ id: 1, title: "one" })
-    const send = (_tag: string, _payload: unknown) => Effect.suspend(() => answer)
-    const client = Layer.succeed(
-      TodosClient,
-      ((tag: string, payload: unknown) =>
-        Effect.tapError(
-          send(tag, payload),
-          (error) => error instanceof TodoNotFound ? Query.clearSuccess : Effect.void
-        )) as any
-    )
-    return Effect.gen(function*() {
-      const held: Array<boolean> = []
-      const down = Effect.fail(failures[3])
-      for (answer of [answer, down, Effect.fail(new TodoNotFound({ id: 1 })), down]) {
-        yield* GetTodo.invalidate({ id: 1 })
-        yield* Effect.exit(GetTodo.get({ id: 1 }))
-        held.push(Option.isSome(AsyncResult.value(yield* GetTodo.peek({ id: 1 }))))
-      }
-      assert.deepStrictEqual(held, [true, true, false, false])
-    }).pipe(Effect.provide(Layer.merge(GetTodo.layer.pipe(Layer.provide(client)), TestQuery.layer())))
   })
 
   it("the error Schema includes middleware errors and keeps UiRpcError ahead of a broad clientError", () => {

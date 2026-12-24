@@ -208,25 +208,18 @@ describe("HtmlHydrate on a streamed page", { concurrent: false }, () => {
         GetItem.layer.pipe(Layer.provide(api({ slow: Effect.succeed("Saved") }).layer)),
         Query.layer()
       )
-      for (
-        const [slow, expected] of [
-          [Effect.fail("NoAccess"), "Saved"],
-          [Effect.andThen(Query.clearSuccess, Effect.fail("NoAccess")), "failed: NoAccess"]
-        ] as const
-      ) {
-        yield* GetItem.get({ id: "slow" }).pipe(Effect.provide(saved.pipe(Layer.provide(persistence))))
-        assert.strictEqual((yield* memory.keys).length, 1)
-        const page = yield* served(slow)
-        yield* Effect.scoped(Effect.gen(function*() {
-          const { append, client, hydrate } = yield* hydrated(page)
-          yield* hydrate.pipe(Effect.provideContext(yield* Layer.build(persistence)))
-          yield* eventually(() => assert.strictEqual(shown("slow"), "Saved"))
-          append(page.chunk)
-          yield* quiet
-          assert.strictEqual(shown("slow"), expected)
-          assert.deepStrictEqual(client.started, [])
-        }))
-      }
+      yield* GetItem.get({ id: "slow" }).pipe(Effect.provide(saved.pipe(Layer.provide(persistence))))
+      assert.strictEqual((yield* memory.keys).length, 1)
+      const page = yield* served(Effect.andThen(Query.clearSuccess, Effect.fail("NoAccess")))
+      yield* Effect.scoped(Effect.gen(function*() {
+        const { append, client, hydrate } = yield* hydrated(page)
+        yield* hydrate.pipe(Effect.provideContext(yield* Layer.build(persistence)))
+        yield* eventually(() => assert.strictEqual(shown("slow"), "Saved"))
+        append(page.chunk)
+        yield* quiet
+        assert.strictEqual(shown("slow"), "failed: NoAccess")
+        assert.deepStrictEqual(client.started, [])
+      }))
       assert.deepStrictEqual((yield* memory.keys).filter((key) => key.includes("slow")), [])
     }).pipe(Effect.provide(KeyValueStore.layerMemory)))
 

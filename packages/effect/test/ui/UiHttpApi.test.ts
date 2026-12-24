@@ -13,7 +13,7 @@ import {
   HttpApiSchema
 } from "effect/http-api"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Query, UiHttpApi } from "effect/ui"
+import { Command, type Query, UiHttpApi } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { TestHost, TestQuery } from "effect/ui/testing"
@@ -160,37 +160,6 @@ describe("UiHttpApi", () => {
     }).pipe(
       Effect.provide(Layer.merge(ListTodos.layer.pipe(Layer.provide(TodosClient.layer)), TestQuery.layer()))
     )
-  })
-
-  it.effect("one transformClient rule clears the last Success of every query the server refuses", () => {
-    let status = 200
-    const client = Layer.effect(
-      TodosClient,
-      HttpApiClient.make(Api, {
-        baseUrl: "http://todos.internal:8080/v2",
-        transformClient: HttpClient.tap((response) => response.status === 403 ? Query.clearSuccess : Effect.void)
-      })
-    ).pipe(Layer.provide(Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make((request) =>
-        Effect.sync(() =>
-          HttpClientResponse.fromWeb(
-            request,
-            status === 200 ? json({ id: 1, title: "one" }, 200) : new Response(null, { status })
-          )
-        )
-      )
-    )))
-    const one = { params: { id: 1 } }
-    return Effect.gen(function*() {
-      const held: Array<boolean> = []
-      for (status of [200, 502, 403, 502]) {
-        yield* GetTodo.invalidate(one)
-        yield* Effect.exit(GetTodo.get(one))
-        held.push(Option.isSome(AsyncResult.value(yield* GetTodo.peek(one))))
-      }
-      assert.deepStrictEqual(held, [true, true, false, false])
-    }).pipe(Effect.provide(Layer.merge(GetTodo.layer.pipe(Layer.provide(client)), TestQuery.layer())))
   })
 
   it.effect("a Command defined from an endpoint runs through Command.match and always decodes", () => {

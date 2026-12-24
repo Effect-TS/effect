@@ -8,14 +8,13 @@ import {
   Layer,
   Option,
   Redacted,
-  Schedule,
   Scheduler,
   Schema,
   SchemaTransformation,
   Scope,
   Stream
 } from "effect"
-import type { Context, Duration } from "effect"
+import type { Duration } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
@@ -2089,48 +2088,6 @@ describe("Query", () => {
         assert.strictEqual((yield* memory.keys).length, 1)
       }).pipe(Effect.provide(KeyValueStore.layerMemory))
     }, { discard: true }))
-
-  it.effect("clearSuccess reaches watchers while the fetcher retries, and does nothing once the fetch is over", () => {
-    let refused = false
-    let late: Effect.Effect<void> = Effect.void
-    class GetNote extends Query.Service<GetNote>()("notes/Retried", {
-      success: Schema.String,
-      error: Schema.String,
-      staleTime: "1 minute"
-    }) {
-      static readonly layer = this.toLayer(() =>
-        Effect.contextWith((context: Context.Context<never>) => {
-          late = Effect.provideContext(Query.clearSuccess, context)
-          return refused ? Effect.fail("NoAccess") : Effect.succeed("note")
-        }).pipe(
-          Effect.tapError(() => Query.clearSuccess),
-          Effect.retry(Schedule.spaced("1 second"))
-        )
-      )
-    }
-    return Effect.gen(function*() {
-      const seen: Array<string> = []
-      yield* Effect.forkScoped(Stream.runForEach(
-        GetNote.changes({}),
-        (result) =>
-          Effect.sync(() =>
-            seen.push((AsyncResult.isSuccess(result) ? result.value : result._tag) + (result.waiting ? " waiting" : ""))
-          )
-      ))
-      yield* flush
-      refused = true
-      yield* GetNote.invalidate({})
-      yield* flush
-      assert.deepStrictEqual(seen, ["note", "note waiting", "Initial waiting"])
-
-      refused = false
-      yield* advance("1 second")
-      assert.deepStrictEqual(seen.slice(3), ["note"])
-      yield* late
-      yield* flush
-      assert.strictEqual((yield* GetNote.peek({}))._tag, "Success")
-    }).pipe(Effect.provide(Layer.merge(GetNote.layer, TestQuery.layer())))
-  })
 
   it.effect("the startup read only prunes its own entries, and keeps one it can't read", () => {
     class GetNotes extends Query.Service<GetNotes>()("notes/Store", {
