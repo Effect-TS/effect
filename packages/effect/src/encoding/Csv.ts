@@ -77,6 +77,46 @@ export const isCsvError = (u: unknown): u is CsvError => Predicate.hasProperty(u
 export type Row = ReadonlyArray<string>
 
 /**
+ * A place in a CSV byte stream where a record starts.
+ *
+ * **Details**
+ *
+ * `offset` is the zero-based byte offset, including a leading BOM. `record` and
+ * `line` are the one-based record and physical line numbers, counted as in
+ * `CsvError`. A position is plain data, so it can be stored as JSON.
+ *
+ * @see decodeWithPosition
+ * @stability unstable
+ * @category models
+ * @since 4.2.3
+ */
+export interface Position {
+  readonly offset: number
+  readonly record: number
+  readonly line: number
+}
+
+/**
+ * A row with its record number, starting line and the position after it.
+ *
+ * **Details**
+ *
+ * `record` and `line` are counted as in `CsvError`. `next` is where decoding
+ * resumes after this row.
+ *
+ * @see decodeWithPosition
+ * @stability unstable
+ * @category models
+ * @since 4.2.3
+ */
+export interface PositionedRow {
+  readonly cells: Row
+  readonly record: number
+  readonly line: number
+  readonly next: Position
+}
+
+/**
  * CSV decoding options.
  *
  * **Details**
@@ -412,6 +452,7 @@ class Parser {
   }
 }
 
+// Validates the options once, when the channel is created.
 const parserFactory = (options: DecodeOptions | undefined) => {
   const delimiter = checkDelimiter(options?.delimiter ?? ",")
   const escape = options?.escape ?? "\""
@@ -423,7 +464,9 @@ const parserFactory = (options: DecodeOptions | undefined) => {
     throw new Error(`Csv: maxRecordSize must be positive, got ${maxRecordSize}`)
   }
   const ignoreEmptyLines = options?.ignoreEmptyLines === true
-  return () => new Parser(delimiter, escape, maxRecordSize, ignoreEmptyLines)
+  return <P extends Parser>(
+    Class: new(delimiter: string, escape: string, maxRecordSize: number, ignoreEmptyLines: boolean) => P
+  ): P => new Class(delimiter, escape, maxRecordSize, ignoreEmptyLines)
 }
 
 interface Decoded {
@@ -443,7 +486,7 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   const useHeaders = options?.headers === true
   return Channel.fromTransform((upstream, _scope) =>
     Effect.sync(() => {
-      const parser = makeParser()
+      const parser = makeParser(Parser)
       let headers: Row | undefined
       // Plain assignment is faster than `Object.fromEntries`, but a `__proto__`
       // header would set the prototype instead of a property.
@@ -618,60 +661,76 @@ export const decode: {
   (<IE, Done>(options?: DecodeOptions) =>
     Channel.pipeTo(Channel.decodeText<IE, Done>("utf-8", { ignoreBOM: true }), decodeString<IE, Done>(options))) as any
 
-/**
- * A CSV record and its position in the input byte stream.
- *
- * **Details**
- *
- * `record` and `line` start at one and include skipped empty lines.
- * `offset` is the zero-based start of the record. `nextOffset` is the byte
- * after its line ending, or the input length for an unterminated final line.
- * `nextLine` is the physical line number to use when resuming at that byte.
- *
- * @see decodeWithMetadata
- * @stability unstable
- * @category models
- * @since 4.2.3
- */
-export interface RecordWithMetadata {
-  readonly cells: Row
-  readonly record: number
-  readonly line: number
-  readonly offset: number
-  readonly nextOffset: number
+interface PositionParsed extends Parsed {
   readonly nextLine: number
 }
 
+class PositionParser extends Parser {
+  override endRecord(size: number, out: Array<PositionParsed>): void {
+    const { cells, line, record, recordLine } = this
+    const length = out.length
+    super.endRecord(size, out)
+    if (out.length > length) out[length] = { cells, record, line: recordLine, nextLine: line + 1 }
+  }
+}
+
 /**
- * Creates a channel that parses UTF-8 CSV bytes into rows with byte offsets
- * and physical line numbers.
+ * Creates a channel that parses UTF-8 byte chunks into CSV rows with positions
+ * to resume from.
  *
  * **When to use**
  *
- * Use to resume a large import at a record boundary without reading the
- * preceding bytes again.
+ * Use to import a large file in batches. Store `next` of the last processed
+ * row, then read the file from `next.offset` and pass `next` as `from`.
  *
  * **Details**
  *
- * Byte offsets include any leading UTF-8 BOM and skipped lines. Header
- * rows are emitted like other records so callers can retain the header
- * when resuming. Positions are relative to the start of each input stream.
+ * `from` is the position of the first input byte. Positions and `CsvError`
+ * locations continue from it, and a BOM is only stripped at offset `0`. The
+ * header is emitted as an ordinary row, because a resumed input does not
+ * contain it.
  *
  * **Gotchas**
  *
- * Like `decode`, each run strips a leading BOM. If the first cell of a
- * resumed record starts with a literal U+FEFF, quote it to preserve it.
+ * When the last record has no line break, its `next` is the end of the input.
+ * If the file grows later, resuming there reads the added line break as an
+ * empty record.
+ *
+ * **Example** (Resuming from a stored position)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Stream } from "effect"
+ * import { Csv } from "effect/encoding"
+ *
+ * const file = new TextEncoder().encode("id,name\n1,Zoë\n2,Bob\n")
+ *
+ * const batch = await Effect.runPromise(Stream.make(file).pipe(
+ *   Stream.pipeThroughChannel(Csv.decodeWithPosition()),
+ *   Stream.take(2),
+ *   Stream.runCollect
+ * ))
+ * const from = batch[1].next
+ * from // => { offset: 15, record: 3, line: 3 }
+ *
+ * const rest = await Effect.runPromise(Stream.make(file.subarray(from.offset)).pipe(
+ *   Stream.pipeThroughChannel(Csv.decodeWithPosition({ from })),
+ *   Stream.runCollect
+ * ))
+ * rest.map((row) => row.cells) // => [["2", "Bob"]]
+ * ```
  *
  * @see decode
- * @see RecordWithMetadata
  * @stability unstable
  * @category decoding
  * @since 4.2.3
  */
-export const decodeWithMetadata = <IE = never, Done = unknown>(
-  options?: DecodeOptions & { readonly headers?: false | undefined }
+export const decodeWithPosition = <IE = never, Done = unknown>(
+  options?: DecodeOptions & {
+    readonly headers?: false | undefined
+    readonly from?: Position | undefined
+  }
 ): Channel.Channel<
-  Arr.NonEmptyReadonlyArray<RecordWithMetadata>,
+  Arr.NonEmptyReadonlyArray<PositionedRow>,
   IE | CsvError,
   Done,
   Arr.NonEmptyReadonlyArray<Uint8Array>,
@@ -679,78 +738,103 @@ export const decodeWithMetadata = <IE = never, Done = unknown>(
   Done
 > => {
   const makeParser = parserFactory(options)
+  const from = options?.from
   return Channel.fromTransform((upstream, _scope) =>
     Effect.sync(() => {
-      const parser = makeParser()
+      const parser = makeParser(PositionParser)
       const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
-      const rows: Array<Parsed> = []
-      let offset = 0
+      // The offset of the current chunk.
       let position = 0
-      let pendingCR = false
+      if (from !== undefined) {
+        position = from.offset
+        parser.started = position > 0
+        parser.record = from.record
+        parser.line = parser.recordLine = from.line
+      }
+      // The last line found in the bytes, and its offset.
+      let line = parser.line
+      let lineStart = position
+      // The input so far ends with a CR, which is held as an LF may complete it.
+      let heldCR = false
       let next: Pull.Pull<never, CsvError, Done> | undefined
 
-      const pull: Pull.Pull<Arr.NonEmptyReadonlyArray<RecordWithMetadata>, IE | CsvError, Done> = Effect.suspend(() => {
+      const push = (out: Array<PositionedRow>, row: Parsed, offset: number, nextLine: number) => {
+        out.push({
+          cells: row.cells,
+          record: row.record,
+          line: row.line,
+          next: { offset, record: row.record + 1, line: nextLine }
+        })
+      }
+
+      const feed = (bytes: Uint8Array, out: Array<PositionedRow>) => {
+        const length = bytes.length
+        if (length === 0) return
+        const rows: Array<PositionParsed> = []
+        const text = (heldCR ? "\r" : "") + decoder.decode(bytes, { stream: true })
+        let i = 0
+        // Line breaks are never part of a multi-byte UTF-8 sequence, so the
+        // parser's line numbers can be located in the bytes.
+        const seek = (target: number) => {
+          while (line < target) {
+            if (!heldCR) {
+              while (i < length && bytes[i] !== LF && bytes[i] !== CR) i++
+              if (i === length) return
+              heldCR = bytes[i++] === CR
+              if (heldCR && i === length) return
+            }
+            if (heldCR && bytes[i] === LF) i++
+            heldCR = false
+            line++
+            lineStart = position + i
+          }
+        }
+        try {
+          parser.feed(bytes[length - 1] === CR ? text.slice(0, -1) : text, rows)
+        } finally {
+          for (const row of rows) {
+            seek(row.nextLine)
+            push(out, row, lineStart, row.nextLine)
+          }
+        }
+        seek(Infinity)
+        position += length
+      }
+
+      const end = (out: Array<PositionedRow>) => {
+        const rows: Array<PositionParsed> = []
+        parser.feed((heldCR ? "\r" : "") + decoder.decode(), rows)
+        parser.end(rows)
+        // At most one record is left. Without a line break, the line number
+        // does not advance.
+        for (const row of rows) push(out, row, position, parser.line)
+      }
+
+      const emit = (
+        run: (out: Array<PositionedRow>) => void
+      ): Pull.Pull<Arr.NonEmptyReadonlyArray<PositionedRow>, IE | CsvError, Done> => {
+        const out: Array<PositionedRow> = []
+        try {
+          run(out)
+        } catch (error) {
+          if (!isCsvError(error)) throw error
+          next = Effect.fail(error)
+        }
+        return Arr.isArrayNonEmpty(out) ? Effect.succeed(out) : pull
+      }
+
+      const pull: Pull.Pull<Arr.NonEmptyReadonlyArray<PositionedRow>, IE | CsvError, Done> = Effect.suspend(() => {
         if (next !== undefined) return next
-        const out: Array<RecordWithMetadata> = []
-
-        const feed = (text: string, last = false) => {
-          const record = parser.record
-          parser.feed(text, rows)
-          if (last) parser.end(rows)
-          if (parser.record === record) return
-          const row = rows.pop()
-          if (row !== undefined) {
-            out.push({ ...row, offset, nextOffset: position, nextLine: parser.line + (last ? 1 : 0) })
-          }
-          offset = position
-        }
-
-        const emit = (
-          run: () => void
-        ): Pull.Pull<Arr.NonEmptyReadonlyArray<RecordWithMetadata>, IE | CsvError, Done> => {
-          try {
-            run()
-          } catch (error) {
-            if (!isCsvError(error)) throw error
-            next = Effect.fail(error)
-          }
-          return Arr.isArrayNonEmpty(out) ? Effect.succeed(out) : pull
-        }
-
         return Pull.matchEffect(upstream, {
           onSuccess: (chunks) =>
-            emit(() => {
-              for (const bytes of chunks) {
-                if (bytes.length === 0) continue
-                let start = pendingCR && bytes[0] === LF ? 1 : 0
-                if (pendingCR) {
-                  position += start
-                  feed(start === 1 ? "\r\n" : "\r")
-                }
-                pendingCR = bytes[bytes.length - 1] === CR
-                const end = pendingCR ? bytes.length - 1 : bytes.length
-                // CR and LF are single bytes in UTF-8. Only the parser knows
-                // whether a physical line ends a record or continues a quoted cell.
-                for (let i = start; i < end; i++) {
-                  if (bytes[i] !== CR && bytes[i] !== LF) continue
-                  if (bytes[i] === CR && bytes[i + 1] === LF) i++
-                  position += i + 1 - start
-                  feed(decoder.decode(bytes.subarray(start, i + 1)))
-                  start = i + 1
-                }
-                position += bytes.length - start
-                if (start < end || pendingCR) {
-                  feed(decoder.decode(bytes.subarray(start, end), { stream: !pendingCR }))
-                }
-              }
+            emit((out) => {
+              for (const bytes of chunks) feed(bytes, out)
             }),
           onFailure: Effect.failCause,
-          onDone: (done) =>
-            emit(() => {
-              next = Cause.done(done)
-              if (pendingCR) feed("\r")
-              feed(decoder.decode(), true)
-            })
+          onDone: (value) => {
+            next = Cause.done(value)
+            return emit(end)
+          }
         })
       })
       return pull

@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `Csv.decodeWithMetadata` to read CSV records with byte offsets and line numbers for resuming a stream.
+Add `Csv.decodeWithPosition`, which emits each row with a byte position that decoding can resume from.
