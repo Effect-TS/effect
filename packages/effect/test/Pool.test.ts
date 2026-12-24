@@ -165,6 +165,36 @@ describe("Pool", () => {
       strictEqual(releases, 1)
     }))
 
+  it.effect("shutdown releases a failed acquisition wherever it is interrupted", () =>
+    Effect.gen(function*() {
+      let acquired = 0
+      let released = 0
+      const acquire = Effect.andThen(
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            acquired++
+          }),
+          () =>
+            Effect.sync(() => {
+              released++
+            })
+        ),
+        Effect.fail("boom")
+      )
+      for (let steps = 0; steps < 40; steps++) {
+        const scope = yield* Scope.make()
+        const pool = yield* Pool.make({ acquire, size: 1 }).pipe(
+          Scope.provide(scope),
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)
+        )
+        yield* Effect.forkChild(Effect.scoped(Pool.get(pool)), { startImmediately: true })
+        for (let i = 0; i < steps; i++) yield* Effect.yieldNow
+        yield* Scope.close(scope, Exit.void)
+        strictEqual(released, acquired)
+      }
+      assert.isAbove(acquired, 0)
+    }))
+
   it.effect("acquire one item", () =>
     Effect.gen(function*() {
       const count = yield* Ref.make(0)
