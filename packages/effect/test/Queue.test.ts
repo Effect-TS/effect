@@ -293,6 +293,23 @@ describe("Queue", () => {
       })
   )
 
+  it.effect("zero-capacity queues keep the offer order when one take frees several slots", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(0)
+      const takers = yield* Effect.forEach(
+        [1, 2],
+        () => Effect.forkChild(Queue.take(queue), { startImmediately: true })
+      )
+      yield* Queue.offerAll(queue, [1, 2])
+      yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 3), Queue.offer(queue, 5)), { startImmediately: true })
+      const last = yield* Effect.forkChild(Queue.offer(queue, 4), { startImmediately: true })
+
+      assert.deepStrictEqual(yield* Queue.takeAll(queue), [1, 2])
+      assert.deepStrictEqual(last.pollUnsafe(), Exit.succeed(true))
+      assert.deepStrictEqual(yield* Fiber.joinAll(takers), [3, 4])
+      assert.strictEqual(yield* Queue.take(queue), 5)
+    }))
+
   it.effect("a resumed producer that waits for several messages gets the ones admitted after it", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.bounded<number>(4)
