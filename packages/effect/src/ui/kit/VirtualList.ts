@@ -117,6 +117,10 @@
  * `scrollTo` targeting the end with `behavior: "smooth"` glides the same
  * way, even without `followEnd`.
  * Both jump on initial placement, a `dataset` change or reduced motion.
+ * If content shrinks just as a script or the browser, such as for a fragment
+ * link, scrolls a list that follows its end, the list can't tell that scroll
+ * from the browser's own adjustment and may go back to the end. A `scrollTo`
+ * is always kept.
  * `contentAlignment: "end"` places a list shorter than its viewport at the
  * bottom, as a chat does. These options preserve element order.
  *
@@ -221,6 +225,7 @@ import * as View from "../View.ts"
 import * as Virtualizer from "../Virtualizer.ts"
 import { attrSelector, defaults, ownStyle } from "./internal/attributes.ts"
 import { activeOf, focusableSelector } from "./internal/dom.ts"
+import { scrollInputEvent } from "./internal/scrollInput.ts"
 
 const viewportAttr = "data-virtual-list-viewport"
 const itemAttr = "data-virtual-list-item"
@@ -238,6 +243,7 @@ const scrollKeys = new Set([
   "PageDown",
   "Home",
   "End",
+  "Tab",
   " "
 ])
 
@@ -583,11 +589,17 @@ const TrackVirtualList = Mount.makeStream(
           seen = scrollTop()
           range = extent()
         }
-        // Shrinking content can clamp scrollTop near the rounded scroll range.
+        const following = () => args.threshold !== null && (glide !== 0 || gap <= args.threshold)
+        // Whether shrinking content made the browser move the offset back. That
+        // leaves it at the scroll limit, which is rounded, or short of the limit
+        // if the content partly regrew. The latter reads the same as a script's
+        // scroll, so it counts only while following the end, without input, and
+        // if the old offset is out of reach.
         const clamped = () => {
           const top = scrollTop()
           const max = extent()
-          return top < seen && max < range && top >= max - 1.5
+          return top < seen && max < range &&
+            (top >= max - 1.5 || (!input && seen > max && following()))
         }
         // Record a clamp so subsequent scrolls count as movement.
         const moved = () => {
@@ -921,7 +933,7 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const isScrollInput = (event: Event) => {
-          if (event.type === "wheel" || event.type === "touchmove") return true
+          if (event.type === "wheel" || event.type === "touchmove" || event.type === scrollInputEvent) return true
           if (event.type === "keydown") {
             const key = (event as Partial<KeyboardEvent>).key
             return key === undefined || scrollKeys.has(key)
@@ -956,8 +968,9 @@ const TrackVirtualList = Mount.makeStream(
         // moving end. A scroll it didn't make ends it, even one whose scroll
         // event hasn't fired yet, such as from an earlier frame callback.
         const step = (now: number) => {
+          const user = moved()
           glide = 0
-          if (moved()) return onScroll()
+          if (user) return onScroll()
           const delta = toEnd()
           const by = Math.max(
             1,
@@ -998,7 +1011,7 @@ const TrackVirtualList = Mount.makeStream(
           // Already-seen scrolls, clamps and input-free shifts (e.g. a regrown clamp) go through sync.
           if (
             scrollTop() === seen || clamped() ||
-            (!input && args.threshold !== null && gap <= args.threshold)
+            (!input && following())
           ) {
             sync()
             return startScroll()
@@ -1028,7 +1041,7 @@ const TrackVirtualList = Mount.makeStream(
             const options = { signal: listening.signal, passive: true }
             const target = viewport ?? window
             for (
-              const type of ["wheel", "touchmove", "keydown", "pointerdown"]
+              const type of ["wheel", "touchmove", "keydown", "pointerdown", scrollInputEvent]
             ) {
               target.addEventListener(type, unpin, options)
             }
@@ -1106,8 +1119,7 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve a small scroll away from the end until the end moves away.
             else if (
               !(input && gap >= 0.5) &&
-              args.threshold !== null &&
-              (glide !== 0 || gap <= args.threshold) &&
+              following() &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
               follow()
