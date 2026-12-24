@@ -234,12 +234,25 @@ export const make = Effect.fnUntraced(
             ws.close(1008, "Inbound message buffer limit exceeded")
           }
         },
+        drain(ws) {
+          const pending = ws.data.pendingDrain
+          ws.data.pendingDrain = undefined
+          if (pending !== undefined) {
+            Deferred.doneUnsafe(
+              pending,
+              ws.data.closeError === undefined ? Effect.void : Effect.fail(ws.data.closeError)
+            )
+          }
+        },
         close(ws, code, closeReason) {
           code = typeof code === "number" ? code : 1001
           const error = new Socket.SocketError({
             reason: new Socket.SocketCloseError({ code, closeReason })
           })
           ws.data.closeError ??= error
+          const pending = ws.data.pendingDrain
+          ws.data.pendingDrain = undefined
+          if (pending !== undefined) Deferred.doneUnsafe(pending, Effect.fail(ws.data.closeError))
           ws.data.onClose(ws.data.closeError)
         }
       }
@@ -506,6 +519,7 @@ interface WebSocketContext {
   buffer: Array<Uint8Array | string>
   bufferedBytes: number
   closeError: Socket.SocketError | undefined
+  pendingDrain: Deferred.Deferred<void, Socket.SocketError> | undefined
   onMessage: () => void
   onClose: (error: Socket.SocketError) => void
 }
@@ -720,6 +734,7 @@ class BunServerRequest extends Inspectable.Class implements ServerRequest.HttpSe
           buffer: [],
           bufferedBytes: 0,
           closeError: undefined,
+          pendingDrain: undefined,
           onMessage: constVoid,
           onClose: constVoid
         }
@@ -740,27 +755,42 @@ class BunServerRequest extends Inspectable.Class implements ServerRequest.HttpSe
       upgradedSources.add(this.source)
       const compressionThreshold = this.compressionThreshold
       resume(Effect.map(Deferred.await(deferred), (ws) => {
-        const write = (chunk: Uint8Array | string | Socket.CloseEvent) =>
-          Effect.sync(() => {
-            if (typeof chunk === "string") {
-              ws.sendText(chunk, chunk.length >= compressionThreshold)
-            } else if (Socket.isCloseEvent(chunk)) {
-              ws.close(chunk.code, chunk.reason)
-            } else {
-              ws.sendBinary(chunk, chunk.byteLength >= compressionThreshold)
+        const writeSemaphore = Semaphore.makeUnsafe(1)
+        const writeError = (cause: unknown) =>
+          new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })
+        const writeFrame = (chunk: Uint8Array | string): Effect.Effect<void, Socket.SocketError> =>
+          Effect.suspend(() => {
+            if (ws.data.closeError !== undefined) return Effect.fail(ws.data.closeError)
+            if (ws.readyState !== 1) return Effect.fail(writeError(new globalThis.Error("socket is not writable")))
+            // Keep the native drain gate even if the fiber that first waited on it is interrupted.
+            if (ws.data.pendingDrain !== undefined) {
+              return Effect.flatMap(Deferred.await(ws.data.pendingDrain), () => writeFrame(chunk))
             }
-          })
-        const writeAll = (chunks: ReadonlyArray<Uint8Array | string>) =>
-          Effect.sync(() => {
-            for (let i = 0; i < chunks.length; i++) {
-              const chunk = chunks[i]
-              if (typeof chunk === "string") {
-                ws.sendText(chunk, chunk.length >= compressionThreshold)
-              } else {
-                ws.sendBinary(chunk, chunk.byteLength >= compressionThreshold)
+            try {
+              const status = typeof chunk === "string"
+                ? ws.sendText(chunk, chunk.length >= compressionThreshold)
+                : ws.sendBinary(chunk, chunk.byteLength >= compressionThreshold)
+              if (status === -1) {
+                // Bun accepted the frame but buffered it. Never send it twice.
+                const pending = Deferred.makeUnsafe<void, Socket.SocketError>()
+                ws.data.pendingDrain = pending
+                return Deferred.await(pending)
               }
+              // Bun also returns zero for a successfully sent empty frame.
+              if (status === 0 && (typeof chunk === "string" ? chunk.length : chunk.byteLength) !== 0) {
+                return Effect.fail(writeError(new globalThis.Error("WebSocket frame was dropped")))
+              }
+              return Effect.void
+            } catch (cause) {
+              return Effect.fail(writeError(cause))
             }
           })
+        const write = (chunk: Uint8Array | string | Socket.CloseEvent): Effect.Effect<void, Socket.SocketError> =>
+          Socket.isCloseEvent(chunk)
+            ? Effect.try({ try: () => ws.close(chunk.code, chunk.reason), catch: writeError })
+            : writeSemaphore.withPermit(writeFrame(chunk))
+        const writeAll = (chunks: ReadonlyArray<Uint8Array | string>) =>
+          writeSemaphore.withPermit(Effect.forEach(chunks, writeFrame, { discard: true }))
         const writer: Socket.Socket["writer"] = Effect.succeed({ write, writeAll })
 
         const reader: Socket.Socket["reader"] = Effect.gen(function*() {
