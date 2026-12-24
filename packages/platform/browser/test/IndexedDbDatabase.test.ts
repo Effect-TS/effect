@@ -1,6 +1,6 @@
 import { IndexedDb, IndexedDbDatabase, IndexedDbTable, IndexedDbVersion } from "@effect/platform-browser"
 import { afterEach, assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Result, Schema } from "effect"
+import { Effect, Fiber, Layer, Result, Schema } from "effect"
 import { IDBKeyRange, indexedDB } from "fake-indexeddb"
 
 const databaseName = "db"
@@ -249,6 +249,42 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       ])
       assert.deepStrictEqual(Array.from(objectStoreNames), ["user"])
     }).pipe(provideMigration(Migration))
+  })
+
+  it.effect("keeps the upgrade transaction open while a migration yields or forks", () => {
+    const Table = IndexedDbTable.make({
+      name: "todo",
+      schema: Schema.Struct({ id: Schema.Number }),
+      keyPath: "id"
+    })
+    class Db extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), (api) =>
+      Effect.gen(function*() {
+        yield* api.createObjectStore("todo")
+        yield* Effect.all(
+          [
+            Effect.andThen(Effect.yieldNow, api.from("todo").insert({ id: 1 })),
+            Effect.andThen(Effect.yieldNow, api.from("todo").insert({ id: 2 }))
+          ],
+          { concurrency: 2 }
+        )
+        const fiber = yield* Effect.forkChild(api.from("todo").insert({ id: 3 }))
+        yield* Fiber.join(fiber)
+        for (let i = 0; i < 2048; i++) {
+          yield* Effect.sync(() => {})
+        }
+        yield* api.from("todo").insert({ id: 4 })
+      }))
+    {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db.getQueryBuilder
+      assert.deepStrictEqual(yield* api.from("todo").select(), [
+        { id: 1 },
+        { id: 2 },
+        { id: 3 },
+        { id: 4 }
+      ])
+    }).pipe(provideMigration(Db))
   })
 
   it.effect("aborts the versionchange transaction when a migration fails", () => {
