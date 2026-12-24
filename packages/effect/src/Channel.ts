@@ -6080,11 +6080,9 @@ export const unwrapReason: {
   InDone,
   Env
 > =>
-  catchFilter(
+  mapError(
     self,
-    (error) =>
-      isTagged(error, errorTag) && hasProperty(error, "reason") ? Result.succeed(error.reason) : Result.fail(error),
-    fail
+    (error: any) => isTagged(error, errorTag) && hasProperty(error, "reason") ? error.reason : error
   ) as any)
 
 /**

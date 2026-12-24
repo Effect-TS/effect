@@ -3140,14 +3140,7 @@ export const catchIf: {
     f: (e: E) => Effect.Effect<A2, E2, R2>,
     orElse?: ((e: E) => Effect.Effect<A3, E3, R3>) | undefined
   ): Effect.Effect<A | A2 | A3, E2 | E3, R | R2 | R3> =>
-    new OnFailureImpl(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
-      const error = findRecoverableError(cause)
-      if (Result.isFailure(error)) return failCause(error.failure)
-      if (!predicate(error.success)) {
-        return orElse ? orElse(error.success as any) : failCause(cause as any as Cause.Cause<E3>)
-      }
-      return f(error.success as any)
-    })
+    catchFilter(self, Filter.fromPredicate(predicate), f, orElse) as any
 )
 
 /** @internal */
@@ -3177,10 +3170,23 @@ export const catchFilter: {
       const error = findRecoverableError(cause)
       if (Result.isFailure(error)) return failCause(error.failure)
       const result = filter(error.success)
-      if (Result.isFailure(result)) {
-        return orElse ? orElse(result.failure as any) : failCause(cause as any as Cause.Cause<E3>)
+      if (Result.isSuccess(result)) return f(result.success)
+      if (orElse) return orElse(result.failure)
+      if (cause.reasons.length === 1 && Object.is(result.failure, error.success)) {
+        return failCause(cause as any as Cause.Cause<E3>)
       }
-      return f(result.success)
+      const reasons: Array<Cause.Reason<any>> = []
+      let first = true
+      for (const reason of cause.reasons) {
+        if (!isFailReason(reason)) {
+          reasons.push(reason)
+          continue
+        }
+        const rejected = first ? result : filter(reason.error)
+        first = false
+        if (Result.isFailure(rejected)) reasons.push(new Fail(rejected.failure, reason.annotations))
+      }
+      return failCause(causeFromReasons(reasons))
     })
 )
 
@@ -3503,16 +3509,7 @@ export const unwrapReason: {
     self: Effect.Effect<A, E, R>,
     errorTag: K
   ): Effect.Effect<A, ExcludeTag<E, K> | ReasonOf<ExtractTag<E, K>>, R> =>
-    catchFilter(
-      self,
-      (e: any) => {
-        if (isTagged(e, errorTag) && hasProperty(e, "reason")) {
-          return Result.succeed(e.reason)
-        }
-        return Result.fail(e)
-      },
-      fail as any
-    ) as any
+    mapError(self, (e: any) => isTagged(e, errorTag) && hasProperty(e, "reason") ? e.reason : e) as any
 )
 
 /** @internal */
