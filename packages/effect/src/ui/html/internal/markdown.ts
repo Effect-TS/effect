@@ -821,7 +821,7 @@ const parse = (
       return LEAF
     },
     () => {
-      const match = indented ? null : /^`{3,}(?!.*`)|^~{3,}/.exec(rest())
+      const match = indented ? null : /^`{3,}(?![^`]*`)|^~{3,}/.exec(rest())
       if (match === null) {
         return NONE
       }

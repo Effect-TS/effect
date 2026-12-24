@@ -1045,6 +1045,10 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       expectProse(":a{".repeat(n / 3))
       expectProse("x ::a{".repeat(n / 6) + "\"}")
     })
+
+    it("a backtick run that is not a code fence", () => {
+      expectProse("`".repeat(n) + "a`")
+    })
   })
 
   it("keeps nesting past 100 levels as text, reports its line, and round-trips the document", () => {
