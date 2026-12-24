@@ -4546,7 +4546,8 @@ export const partitionQueue: {
       const fails = yield* Queue.make<Fail, E | Cause.Done>({ capacity })
 
       yield* Effect.gen(function*() {
-        while (true) {
+        // One side stopping must not end the other.
+        while (passes.state._tag === "Open" || fails.state._tag === "Open") {
           const chunk = yield* pull
           const excluded: Array<Fail> = []
           const satisfying: Array<Pass> = []

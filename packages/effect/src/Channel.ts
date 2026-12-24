@@ -496,6 +496,34 @@ export const toTransform = <OutElem, OutErr, OutDone, InElem, InErr, InDone, Env
  */
 export const DefaultChunkSize: number = 4096
 
+// The background fibers that pull elements for an operator's output queue.
+//
+// A closed queue discards offers, so closing it also interrupts pulls in
+// progress. Fibers waiting on an offer are left alone, as interrupting them
+// would withdraw an element the consumer can still take.
+const makeProducers = <A, E>(queue: Queue.Enqueue<A, E>) => {
+  const pulling = new Set<Fiber.Fiber<unknown, unknown>>()
+  const closeWith = (close: () => void): Effect.Effect<void> =>
+    Effect.withFiber((fiber) => {
+      close()
+      pulling.forEach((producer) => producer.interruptUnsafe(fiber.id))
+      return Effect.void
+    })
+  return {
+    pull: <B, E2, R>(pull: Effect.Effect<B, E2, R>): Effect.Effect<B, E2, R> =>
+      Effect.withFiber((fiber) => {
+        if (queue.state._tag !== "Open") return Effect.interrupt
+        pulling.add(fiber)
+        return Effect.onExitPrimitive(pull, (exit) => {
+          pulling.delete(fiber)
+          return exit._tag === "Success" && queue.state._tag !== "Open" ? Effect.interrupt : undefined
+        })
+      }),
+    failCause: (cause: Cause.Cause<E>) => closeWith(() => Queue.failCauseUnsafe(queue, cause)),
+    shutdown: closeWith(() => Queue.shutdownUnsafe(queue))
+  }
+}
+
 const asyncQueue = <A, E = never, R = never>(
   scope: Scope.Scope,
   f: (queue: Queue.Queue<A, E | Cause.Done>) => Effect.Effect<unknown, E, R | Scope.Scope>,
@@ -2341,14 +2369,15 @@ const mapEffectConcurrent = <
       const trackFiber = Fiber.runIn(forkedScope)
 
       if (options.unordered) {
+        const producers = makeProducers(queue)
         const semaphore = Semaphore.makeUnsafe(concurrencyN)
         const release = constant(semaphore.release(1))
         const handle = Effect.matchCauseEffect({
-          onFailure: (cause: Cause.Cause<EX>) => Effect.flatMap(Queue.failCause(queue, cause), release),
+          onFailure: (cause: Cause.Cause<EX>) => Effect.flatMap(producers.failCause(cause), release),
           onSuccess: (value: OutElem2) => Effect.flatMap(Queue.offer(queue, value), release)
         })
         yield* semaphore.take(1).pipe(
-          Effect.flatMap(() => pull),
+          Effect.flatMap(() => producers.pull(pull)),
           Effect.flatMap((value) => {
             const index = i++
             trackFiber(runFork(handle(Effect.suspend(() => f(value, index)))))
@@ -2357,7 +2386,7 @@ const mapEffectConcurrent = <
           Effect.forever({ disableYield: true }),
           Effect.catchCause((cause) =>
             semaphore.withPermits(concurrencyN - 1)(
-              Queue.failCause(queue, cause)
+              producers.failCause(cause)
             )
           ),
           Effect.forkIn(forkedScope)
@@ -6589,9 +6618,14 @@ export const mergeAll: {
         const queue = yield* Queue.bounded<OutElem, OutErr | OutErr1 | Cause.Done<OutDone>>(
           bufferSize
         )
-        yield* Scope.addFinalizer(forkedScope, Queue.shutdown(queue))
+        const producers = makeProducers(queue)
+        // Workers outlive the outer fiber, so that their waiting offers can still
+        // be taken after it is interrupted. The queue is shut down before they
+        // are interrupted, so that a released permit can't start another one.
+        const workerScope = Scope.forkUnsafe(forkedScope)
+        yield* Scope.addFinalizer(forkedScope, producers.shutdown)
 
-        const pull = yield* toTransform(channels)(upstream, scope)
+        const pull = producers.pull(yield* toTransform(channels)(upstream, scope))
 
         yield* Effect.gen(function*() {
           while (true) {
@@ -6609,8 +6643,8 @@ export const mergeAll: {
             }
             const channel = pullFiber === undefined
               ? yield* pull
-              : yield* Fiber.join(pullFiber)
-            const childScope = Scope.forkUnsafe(forkedScope)
+              : yield* producers.pull(Fiber.join(pullFiber))
+            const childScope = Scope.forkUnsafe(workerScope)
             const childPull = yield* toTransform(channel)(upstream, childScope)
 
             while (fibers.size >= concurrencyN) {
@@ -6624,7 +6658,7 @@ export const mergeAll: {
               yield* Effect.ignoreCause(Scope.close(fiberScope, Exit.interrupt()))
             }
 
-            const fiber = yield* childPull.pipe(
+            const fiber = yield* producers.pull(childPull).pipe(
               Effect.tap(() => Effect.yieldNow),
               Effect.flatMap((value) => Queue.offer(queue, value)),
               Effect.forever({ disableYield: true }),
@@ -6636,12 +6670,12 @@ export const mergeAll: {
                 // permit or opening the latch, so the outer channel cannot
                 // complete ahead of them.
                 const failure = Exit.asVoidAll([exit, closeExit])
-                if (Exit.isFailure(failure)) yield* Queue.failCause(queue, failure.cause)
+                if (Exit.isFailure(failure)) yield* producers.failCause(failure.cause)
                 fibers.delete(fiber)
                 if (semaphore) yield* semaphore.release(1)
                 if (fibers.size === 0) yield* doneLatch.open
               })),
-              Effect.forkChild
+              Effect.forkIn(workerScope)
             )
 
             doneLatch.closeUnsafe()
@@ -6651,11 +6685,11 @@ export const mergeAll: {
           Effect.catchCause((cause) => {
             const halt = Pull.filterDone(cause)
             if (Result.isSuccess(halt)) {
-              return doneLatch.whenOpen(Queue.failCause(queue, cause))
+              return doneLatch.whenOpen(producers.failCause(cause))
             }
-            return Queue.failCause(queue, cause)
+            return producers.failCause(cause)
           }),
-          Effect.forkIn(forkedScope)
+          Effect.forkIn(workerScope)
         )
 
         return Queue.take(queue)
@@ -6786,6 +6820,7 @@ export const merge: {
     const strategy = options?.haltStrategy ?? "both"
     const queue = yield* Queue.bounded<OutElem | OutElem1, OutErr | OutErr1 | Cause.Done<OutDone | OutDone1>>(0)
     yield* Scope.addFinalizer(forkedScope, Queue.shutdown(queue))
+    const producers = makeProducers(queue)
     let done = 0
     function onExit(
       side: "left" | "right",
@@ -6793,18 +6828,18 @@ export const merge: {
     ): Effect.Effect<void> {
       done++
       if (!Pull.isDoneCause(cause)) {
-        return Queue.failCause(queue, cause)
+        return producers.failCause(cause)
       }
       switch (strategy) {
         case "both": {
-          return done === 2 ? Queue.failCause(queue, cause) : Effect.void
+          return done === 2 ? producers.failCause(cause) : Effect.void
         }
         case "left":
         case "right": {
-          return side === strategy ? Queue.failCause(queue, cause) : Effect.void
+          return side === strategy ? producers.failCause(cause) : Effect.void
         }
         case "either": {
-          return Queue.failCause(queue, cause)
+          return producers.failCause(cause)
         }
       }
     }
@@ -6823,7 +6858,7 @@ export const merge: {
     ) =>
       toTransform(channel)(upstream, scope).pipe(
         Effect.flatMap((pull) =>
-          pull.pipe(
+          producers.pull(pull).pipe(
             Effect.flatMap((value) => Queue.offer(queue, value)),
             Effect.forever
           )
@@ -8843,6 +8878,32 @@ export const toPullScoped = <OutElem, OutErr, OutDone, Env>(
   scope: Scope.Scope
 ): Effect.Effect<Pull.Pull<OutElem, OutErr, OutDone, Env>, never, Env> => toTransform(self)(Cause.done(), scope)
 
+const runIntoQueueWith = <OutElem, OutErr, OutDone, Env, A>(
+  self: Channel<OutElem, OutErr, OutDone, unknown, unknown, unknown, Env>,
+  queue: Queue.Queue<A, OutErr | Cause.Done>,
+  offer: (value: OutElem) => Effect.Effect<unknown>
+): Effect.Effect<void, never, Env> =>
+  Effect.uninterruptibleMask((restore) =>
+    runWith(self, (pull) =>
+      Effect.whileLoop({
+        // The queue can also be closed by its other users.
+        while: () => queue.state._tag === "Open",
+        body: constant(Effect.flatMap(pull, offer)),
+        step: constVoid
+      })).pipe(
+        restore,
+        Effect.exit,
+        Effect.flatMap((exit) => {
+          if (Exit.isSuccess(exit)) {
+            Queue.endUnsafe(queue)
+          } else {
+            Queue.failCauseUnsafe(queue, exit.cause)
+          }
+          return Effect.void
+        })
+      )
+  )
+
 /**
  * Runs a channel and offers each output element into a queue.
  *
@@ -8869,21 +8930,7 @@ export const runIntoQueue: {
   <OutElem, OutErr, OutDone, Env>(
     self: Channel<OutElem, OutErr, OutDone, unknown, unknown, unknown, Env>,
     queue: Queue.Queue<OutElem, OutErr | Cause.Done>
-  ): Effect.Effect<void, never, Env> =>
-    Effect.uninterruptibleMask((restore) =>
-      runForEach(self, (value) => Queue.offer(queue, value)).pipe(
-        restore,
-        Effect.exit,
-        Effect.flatMap((exit) => {
-          if (Exit.isSuccess(exit)) {
-            Queue.endUnsafe(queue)
-          } else {
-            Queue.failCauseUnsafe(queue, exit.cause)
-          }
-          return Effect.void
-        })
-      )
-    )
+  ): Effect.Effect<void, never, Env> => runIntoQueueWith(self, queue, (value) => Queue.offer(queue, value))
 )
 
 /**
@@ -8913,21 +8960,7 @@ export const runIntoQueueArray: {
   <OutElem, OutErr, OutDone, Env>(
     self: Channel<Arr.NonEmptyReadonlyArray<OutElem>, OutErr, OutDone, unknown, unknown, unknown, Env>,
     queue: Queue.Queue<OutElem, OutErr | Cause.Done>
-  ): Effect.Effect<void, never, Env> =>
-    Effect.uninterruptibleMask((restore) =>
-      runForEach(self, (value) => Queue.offerAll(queue, value)).pipe(
-        restore,
-        Effect.exit,
-        Effect.flatMap((exit) => {
-          if (Exit.isSuccess(exit)) {
-            Queue.endUnsafe(queue)
-          } else {
-            Queue.failCauseUnsafe(queue, exit.cause)
-          }
-          return Effect.void
-        })
-      )
-    )
+  ): Effect.Effect<void, never, Env> => runIntoQueueWith(self, queue, (value) => Queue.offerAll(queue, value))
 )
 
 /**

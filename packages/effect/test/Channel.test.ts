@@ -760,7 +760,8 @@ describe("Channel", () => {
       Effect.gen(function*() {
         const { channel, state } = makeSource()
         const pull = yield* pullOnce(Channel.interruptWhen(channel, Effect.sleep("15 millis")))
-        assert.isAtMost(state.pulled, 2)
+        // The pull in progress is interrupted.
+        assert.strictEqual(state.pulled, 1)
         assert.isTrue(state.finalized)
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
       }))
@@ -810,12 +811,36 @@ describe("Channel", () => {
         const pull = yield* pullOnce(
           Channel.fromIterable([channel, failing, next, next]).pipe(Channel.mergeAll({ concurrency: 2 }))
         )
-        assert.isAtMost(state.pulled, 3)
+        assert.strictEqual(state.pulled, 2)
         assert.isTrue(state.finalized)
         assert.strictEqual(started, 0)
         // An element offered before the failure is still emitted.
         assert.strictEqual(yield* pull, 2)
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
+    it.effect("mergeAll - delivers waiting offers after the outer source fails", () =>
+      Effect.gen(function*() {
+        const { channel, state } = makeSource()
+        const outer = Channel.concat(
+          Channel.succeed(channel),
+          Channel.fromEffect(Effect.andThen(Effect.sleep("25 millis"), Effect.fail("boom")))
+        )
+        const pull = yield* pullOnce(Channel.mergeAll(outer, { concurrency: 2, bufferSize: 0 }))
+        assert.strictEqual(yield* pull, 2)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+        assert.strictEqual(state.pulled, 2)
+      }))
+
+    it.effect("mergeAll - delivers waiting offers after an inner channel fails during an outer pull", () =>
+      Effect.gen(function*() {
+        const { channel, state } = makeSource()
+        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("25 millis"), Effect.fail("boom")))
+        const outer = Channel.concat(Channel.fromIterable([channel, failing]), Channel.fromEffect(Effect.never))
+        const pull = yield* pullOnce(Channel.mergeAll(outer, { concurrency: "unbounded", bufferSize: 0 }))
+        assert.strictEqual(yield* pull, 2)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+        assert.strictEqual(state.pulled, 2)
       }))
 
     it.effect("runIntoQueue - stops pulling and finalizes after the queue ends", () =>
