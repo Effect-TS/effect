@@ -8,7 +8,7 @@ export interface Outside {
   readonly anyButton?: (() => boolean) | undefined
   readonly inside: (target: Node) => boolean
   readonly pressed: (pointerType: string) => void
-  readonly focused?: (() => void) | undefined
+  readonly focused?: ((target: Node) => void) | undefined
   // Focus left the inside region, even without a focusin event.
   // Skipped when `focused` already reported the move.
   readonly left?: (() => void) | undefined
@@ -56,7 +56,7 @@ export const listenOutside = (
   const onFocusIn = (event: FocusEvent) => {
     if (isOutside(event)) {
       clearTimeout(settle)
-      focused?.()
+      focused?.(event.target as Node)
     }
   }
   const captured = { capture: true, signal }

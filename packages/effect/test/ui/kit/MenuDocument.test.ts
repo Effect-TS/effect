@@ -1283,36 +1283,65 @@ describe("Menu in a document", { concurrent: false }, () => {
       ])
     }))
 
-  it.effect("returns focus to the submenu trigger when the pointer moves back from a submenu item", () =>
+  it.effect("focus follows the pointer out of a submenu, so Enter doesn't pick the item it left", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
       mousedown(byId("trigger"))
       yield* tick
       const share = item("share")
+      const email = item("email")
       hover(share)
       yield* TestClock.adjust("100 millis")
       yield* tick
-      assert.isTrue(shown("share-positioner"))
-      assert.strictEqual(document.activeElement, share)
-      const email = item("email")
       mouse(share, "mouseleave")
       hover(email)
       yield* tick
       assert.strictEqual(document.activeElement, email)
       mouse(email, "mouseleave")
+      yield* tick
+      assert.strictEqual(document.activeElement, popupOf("share-positioner"))
       hover(share)
       yield* tick
       assert.isTrue(share.hasAttribute("data-highlighted"))
       assert.isFalse(email.hasAttribute("data-highlighted"))
       assert.strictEqual(document.activeElement, share)
-      keydown(document.activeElement!, "Enter")
+      keydown(share, "Enter")
       yield* tick
-      assert.isTrue(shown("positioner"))
       assert.isTrue(shown("share-positioner"))
       assert.strictEqual(document.activeElement, email)
       assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "share RequestedOpen trigger-hover"
       ])
+    }))
+
+  it.effect("moving the pointer onto the trigger of a submenu opened by key takes the highlight and focus back, to the filter if there is one", () =>
+    Effect.gen(function*() {
+      for (const filter of [false, true]) {
+        yield* Effect.gen(function*() {
+          const { log } = yield* mountPage({ filter })
+          keydown(byId("trigger"), "ArrowDown")
+          yield* tick
+          keydown(document.activeElement!, "End")
+          yield* tick
+          keydown(document.activeElement!, "ArrowRight")
+          yield* tick
+          const share = item("share")
+          const email = item("email")
+          rest(share, 20)
+          yield* tick
+          assert.strictEqual(document.activeElement, email)
+          mouse(share, "mousemove", 0, 24)
+          yield* tick
+          assert.isTrue(shown("share-positioner"))
+          assert.isTrue(share.hasAttribute("data-highlighted"))
+          assert.isFalse(email.hasAttribute("data-highlighted"))
+          assert.strictEqual(document.activeElement, filter ? item("input") : share)
+          assert.deepStrictEqual(log(), [
+            "root RequestedOpen list-navigation",
+            "share RequestedOpen list-navigation"
+          ])
+        }).pipe(Effect.scoped)
+      }
     }))
 })

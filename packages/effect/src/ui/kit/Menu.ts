@@ -750,6 +750,7 @@ const MenuMessage = UiSchema.TaggedEnum({
   ReleasedSpace: { action: Schema.NullOr(ItemAction) },
   EnteredItem: { value: Schema.String },
   LeftItem: {},
+  ReturnedFocusToParent: { focus: Schema.Number },
   MovedPointer: { value: Schema.String },
   PressedItem: { value: Schema.String },
   ReleasedItem: { action: ItemAction, pointerType: Schema.String },
@@ -1325,15 +1326,23 @@ const enterTrigger = (
 
 const pointAt = ($: MenuUpdate, value: string, highlights = $.props.highlightItemOnHover !== false): Base => {
   if (!$.props.open) return $
-  return highlights && ($.model.active !== value || $.model.activeSource === "none")
+  return highlights
     ? commit(
       $,
       $.model,
-      UiStruct.evolve($.model, { pointer: value, active: value, activeSource: "pointer" }),
+      // A submenu's trigger stays active while focus is in the submenu, so pointing at it must still move focus.
+      UiStruct.evolve($.model, { pointer: value, active: value, activeSource: "pointer", focus: $.model.focus + 1 }),
       "pointer"
     )
     : $.evolve({ pointer: value })
 }
+
+const unhighlight = ($: MenuUpdate, reason: MenuHighlightReason): Base =>
+  $.model.active === null ||
+    $.model.submenus.some((submenu) => submenu.open && submenu.item === $.model.active) ||
+    filteringOf($.props)
+    ? $
+    : commit($, $.model, UiStruct.evolve($.model, { active: null, activeSource: "none" }), reason)
 
 const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>
   commit(
@@ -1540,6 +1549,10 @@ const watch = (
       (node.contains(target) && !blocker.is(target)) ||
       (isElement(target) && target.closest(selectors.any) !== null)
 
+    const parentPopup = () => node.parentElement?.closest<HTMLElement>("[data-menu-popup]") ?? null
+    const inParent = (target: EventTarget | null): boolean =>
+      current.nested && isElement(target) && !node.contains(target) && parentPopup()?.contains(target) === true
+
     const areaOf = (anchor: HTMLElement | null): Element | null =>
       anchor === null || current.context
         ? null
@@ -1589,8 +1602,8 @@ const watch = (
       }
       if (item === null) {
         if (
-          current.initialFocus && document.activeElement !== popup() &&
-          (enter || node.contains(document.activeElement))
+          document.activeElement !== popup() &&
+          (node.contains(document.activeElement) || (enter && current.initialFocus))
         ) {
           focusWith(popup(), visible)
         }
@@ -1813,10 +1826,8 @@ const watch = (
     }
     const blockParent = () => {
       if (!current.nested || unblock !== undefined) return
-      const element = node.parentElement?.closest<HTMLElement>(
-        "[data-menu-popup]"
-      )
-      if (element === null || element === undefined) return
+      const element = parentPopup()
+      if (element === null) return
       const restoreParent = override(element, { "pointer-events": "none" })
       const restoreNode = override(node, { "pointer-events": "auto" })
       unblock = () => {
@@ -2102,8 +2113,9 @@ const watch = (
           anyButton: () => current.context,
           inside,
           pressed: (pointerType) => send(MenuMessage.PressedOutside({ pointerType })),
-          focused: () => {
-            if (tabbing === undefined) {
+          focused: (target) => {
+            // A parent with a filter takes focus back on its input, not on this menu's trigger.
+            if (tabbing === undefined && !inParent(target)) {
               send(MenuMessage.FocusedOutside())
             }
           }
@@ -2147,6 +2159,11 @@ const watch = (
           send(MenuMessage.MovedPointer({ value: item.getAttribute("data-menu-item")! }))
         })
         node.addEventListener("keydown", onKeyDown, { capture: true, signal })
+        node.addEventListener("focusout", (event) => {
+          if (current.open && inParent(event.relatedTarget)) {
+            send(MenuMessage.ReturnedFocusToParent({ focus: current.focus }))
+          }
+        }, { signal })
         node.addEventListener("mousedown", (event) => {
           if (blocker.is(event.target)) {
             event.preventDefault()
@@ -2855,17 +2872,9 @@ export const Menu = Html.component({
         : next
     },
     EnteredItem: ($, { value }) => $.model.pointer === null ? $.model : pointAt($, value),
-    LeftItem: ($) =>
-      $.model.pointer === null || $.model.active === null ||
-        $.model.submenus.some((submenu) => submenu.open && submenu.item === $.model.active) ||
-        filteringOf($.props)
-        ? $.model
-        : commit(
-          $,
-          $.model,
-          UiStruct.evolve($.model, { active: null, activeSource: "none" }),
-          "pointer"
-        ),
+    LeftItem: ($) => $.model.pointer === null ? $.model : unhighlight($, "pointer"),
+    // A key or the pointer can bring focus back here before this arrives.
+    ReturnedFocusToParent: ($, { focus }) => $.props.open && $.model.focus === focus ? unhighlight($, "none") : $.model,
     MovedPointer: ($, { value }) => pointAt($, value),
     PressedItem: ($, { value }) => pointAt($, value, true).evolve({ pressedItem: true }),
     ReleasedItem: ($, { action, pointerType }) =>
