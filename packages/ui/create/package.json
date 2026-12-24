@@ -1,7 +1,7 @@
 {
   "name": "create-effect-ui",
   "type": "module",
-  "version": "4.2.0",
+  "version": "4.2.2",
   "license": "MIT",
   "description": "Create an Effect UI app from a minimal starter or a runnable example",
   "homepage": "https://effect.website",
