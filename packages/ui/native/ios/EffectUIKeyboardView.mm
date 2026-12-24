@@ -126,6 +126,11 @@ static NSHashTable<EffectUIKeyboardView *> *keyboardViews;
   // of 0 seconds would still inherit the timing of the one around it.
   if (duration <= 0 || UIAccessibilityPrefersCrossFadeTransitions()) {
     [UIView performWithoutAnimation:place];
+    // A slide that's still running would be added to the new place, and push
+    // the view off the screen when the keyboard is hidden before it appears.
+    if (hides) {
+      for (EffectUIKeyboardView *view in keyboardViews) [view.layer removeAllAnimations];
+    }
     return;
   }
   // The keyboard's curve isn't a public one, but UIKit takes it as an option.
