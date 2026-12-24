@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prove": "node effect/contracts.ts",
+    "prove": "node proofs/run.ts",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@engine262/engine262": "0.0.1-647dc4ad005057984782ed2047ff3d85b3679392",
     "@types/node": "^26.6.11",
     "effect": "workspace:^",
     "@typescript/typescript6": "6.0.2",

@@ -24,7 +24,7 @@ export type ObligationKind =
 
 export type Obligation = SelectedObligation | "Skipped"
 
-interface SelectedObligation {
+export interface SelectedObligation {
   sequent: Sequent
   location: Locus | undefined
   kind: ObligationKind

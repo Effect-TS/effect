@@ -326,12 +326,28 @@ export interface Scope {
   skip: Scope | undefined
   skipStep: number
   size: number
+  name: string | undefined
+  nextNamed: Scope | undefined
+  namedCount: number
+  nameMap: Map<string, Scope> | undefined
   hypLevel: LevelInfo | undefined
 }
 
 export const adjoin = (scope: Scope | undefined, hyp: Hyp): Scope => {
+  const name = getHypName(hyp)
   if (scope === undefined) {
-    return { hyp, rest: undefined, skip: undefined, skipStep: 0, size: 1, hypLevel: undefined }
+    return {
+      hyp,
+      rest: undefined,
+      skip: undefined,
+      skipStep: 0,
+      size: 1,
+      name,
+      nextNamed: undefined,
+      namedCount: name !== undefined ? 1 : 0,
+      nameMap: undefined,
+      hypLevel: undefined
+    }
   }
   const mid = scope.skip
   const isJumpable = mid !== undefined && mid.skip !== undefined && scope.skipStep === mid.skipStep
@@ -341,6 +357,10 @@ export const adjoin = (scope: Scope | undefined, hyp: Hyp): Scope => {
     skip: isJumpable ? mid.skip : scope,
     skipStep: isJumpable ? 1 + 2 * scope.skipStep : 1,
     size: scope.size + 1,
+    name,
+    nextNamed: scope.name !== undefined ? scope : scope.nextNamed,
+    namedCount: scope.namedCount + (name !== undefined ? 1 : 0),
+    nameMap: undefined,
     hypLevel: undefined
   }
 }
@@ -354,10 +374,34 @@ export const getScopeHyps = (scope: Scope | undefined): Array<Hyp> => {
   return hyps
 }
 
+const getNameMap = (checkpoint: Scope): Map<string, Scope> => {
+  if (checkpoint.nameMap !== undefined) return checkpoint.nameMap
+  const chain: Array<Scope> = []
+  let cur: Scope | undefined = checkpoint
+  while (cur !== undefined && (cur === checkpoint || (cur.namedCount & 31) !== 0)) {
+    chain.push(cur)
+    cur = cur.nextNamed
+  }
+  const map = cur !== undefined ? new Map(getNameMap(cur)) : new Map<string, Scope>()
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const node = chain[i]
+    if (node.name !== undefined) map.set(node.name, node)
+  }
+  checkpoint.nameMap = map
+  return map
+}
+
 export const findNamed = (scope: Scope | undefined, name: string) => {
-  const size = scope?.size ?? 0
-  for (let current = scope; current; current = current.rest) {
-    if (getHypName(current.hyp) === name) return { depth: size - current.size, hyp: current.hyp }
+  if (scope === undefined) return undefined
+  const size = scope.size
+  let current: Scope | undefined = scope.name !== undefined ? scope : scope.nextNamed
+  while (current !== undefined) {
+    if (current.name === name) return { depth: size - current.size, hyp: current.hyp }
+    if ((current.namedCount & 31) === 0) {
+      const hit = getNameMap(current).get(name)
+      return hit === undefined ? undefined : { depth: size - hit.size, hyp: hit.hyp }
+    }
+    current = current.nextNamed
   }
   return undefined
 }
@@ -397,61 +441,42 @@ export const mapAccumulate = <State, Item, Result>(
   return [final, results]
 }
 
-interface MappedPrefix<State> {
-  state: State
-  hyp: Hyp | undefined
-  firstKey: Hyp | undefined
-  firstNext: MappedPrefix<State> | undefined
-  next: WeakMap<Hyp, MappedPrefix<State>> | undefined
-}
-
 export const createContextMap = <State>(
   initial: State,
   step: (state: State, input: Hyp, key: Hyp) => [State, Hyp | undefined]
 ) => {
-  const empty: MappedPrefix<State> = {
-    state: initial,
-    hyp: undefined,
-    firstKey: undefined,
-    firstNext: undefined,
-    next: undefined
-  }
+  let lastKeys: ReadonlyArray<Hyp> = []
+  let lastStates: Array<State> = []
+  let lastHyps: Array<Hyp | undefined> = []
   return (keys: Array<Hyp>, inputs = keys) => {
-    let prefix = empty
     const count = keys.length
+    const shared = Math.min(count, lastKeys.length)
+    let kept = 0
+    while (kept < shared && keys[kept] === lastKeys[kept]) kept++
+    const states: Array<State> = []
+    const hyps: Array<Hyp | undefined> = []
+    states.length = count
+    hyps.length = count
     const context: Array<Hyp> = []
+    let state = initial
     for (let index = 0; index < count; index++) {
-      const key = keys[index]
-      if (prefix.firstKey === key) {
-        prefix = prefix.firstNext as MappedPrefix<State>
-        if (prefix.hyp !== undefined) context.push(prefix.hyp)
-        continue
-      }
-      const known = prefix.next?.get(key)
-      if (known !== undefined) {
-        prefix = known
-        if (prefix.hyp !== undefined) context.push(prefix.hyp)
-        continue
-      }
-      const [state, hyp] = step(prefix.state, inputs[index], key)
-      const mapped: MappedPrefix<State> = {
-        state,
-        hyp,
-        firstKey: undefined,
-        firstNext: undefined,
-        next: undefined
-      }
-      if (prefix.firstKey === undefined) {
-        prefix.firstKey = key
-        prefix.firstNext = mapped
+      let hyp: Hyp | undefined
+      if (index < kept) {
+        state = lastStates[index]
+        hyp = lastHyps[index]
       } else {
-        if (prefix.next === undefined) prefix.next = new WeakMap()
-        prefix.next.set(key, mapped)
+        const mapped = step(state, inputs[index], keys[index])
+        state = mapped[0]
+        hyp = mapped[1]
       }
-      prefix = mapped
+      states[index] = state
+      hyps[index] = hyp
       if (hyp !== undefined) context.push(hyp)
     }
-    return { state: prefix.state, context }
+    lastKeys = keys
+    lastStates = states
+    lastHyps = hyps
+    return { state, context }
   }
 }
 
@@ -582,6 +607,102 @@ export const mapHyp = (hyp: Hyp, map: (inner: Expr) => Expr, hyps: "visible" | "
   return expression === hyp.expression ? hyp : { ...hyp, expression }
 }
 
+const mapBoundDomainsScoped = <State>(
+  state: State,
+  bounds: Array<Bound>,
+  map: (state: State, domain: Expr) => Expr
+): Array<Bound> => {
+  let result: Array<Bound> | undefined
+  for (let index = 0; index < bounds.length; index++) {
+    const bound = bounds[index]
+    if (bound.domain.kind === "Domain") {
+      const mapped = map(state, bound.domain.expression)
+      if (mapped !== bound.domain.expression) {
+        if (result === undefined) result = bounds.slice()
+        result[index] = { ...bound, domain: { kind: "Domain", expression: mapped } }
+      }
+    }
+  }
+  return result ?? bounds
+}
+
+const mapSelectorArgsScoped = <State>(
+  state: State,
+  selector: Selector,
+  map: (state: State, arg: Expr) => Expr
+): Selector => {
+  if (selector.kind !== "Instance" && selector.kind !== "Label") return selector
+  const args = selector.args
+  let result: Array<Expr> | undefined
+  for (let index = 0; index < args.length; index++) {
+    const mapped = map(state, args[index])
+    if (mapped !== args[index]) {
+      if (result === undefined) result = args.slice()
+      result[index] = mapped
+    }
+  }
+  return result === undefined ? selector : { ...selector, args: result }
+}
+
+const mapExceptSpecsScoped = <State>(
+  state: State,
+  specs: Array<ExceptSpec>,
+  map: (state: State, inner: Expr) => Expr
+): Array<ExceptSpec> => {
+  let result: Array<ExceptSpec> | undefined
+  for (let index = 0; index < specs.length; index++) {
+    const spec = specs[index]
+    const value = map(state, spec.value)
+    const trail = spec.trail
+    let mappedTrail: Array<ExceptPoint> | undefined
+    for (let pointIndex = 0; pointIndex < trail.length; pointIndex++) {
+      const point = trail[pointIndex]
+      if (point.kind === "Apply") {
+        const mapped = map(state, point.expression)
+        if (mapped !== point.expression) {
+          if (mappedTrail === undefined) mappedTrail = trail.slice()
+          mappedTrail[pointIndex] = { kind: "Apply", expression: mapped }
+        }
+      }
+    }
+    if (value !== spec.value || mappedTrail !== undefined) {
+      if (result === undefined) result = specs.slice()
+      result[index] = { trail: mappedTrail ?? trail, value }
+    }
+  }
+  return result ?? specs
+}
+
+const mapDefnBodyScoped = <State>(
+  state: State,
+  definition: Defn,
+  map: (state: State, body: Expr) => Expr
+): Defn => {
+  if (definition.kind !== "Operator" && definition.kind !== "Bpragma") return definition
+  const body = map(state, definition.body)
+  return body === definition.body ? definition : { ...definition, body }
+}
+
+const mapHypScoped = <State>(
+  state: State,
+  hyp: Hyp,
+  map: (state: State, inner: Expr) => Expr,
+  hyps: "visible" | "all"
+): Hyp => {
+  if (hyp.kind === "Fresh") {
+    if (!hyp.domain) return hyp
+    const domain = map(state, hyp.domain)
+    return domain === hyp.domain ? hyp : { ...hyp, domain }
+  }
+  if (hyp.kind === "Flex" || (hyps === "visible" && hyp.visibility === "Hidden")) return hyp
+  if (hyp.kind === "Defn") {
+    const definition = mapDefnBodyScoped(state, hyp.definition, map)
+    return definition === hyp.definition ? hyp : { ...hyp, definition }
+  }
+  const expression = map(state, hyp.expression)
+  return expression === hyp.expression ? hyp : { ...hyp, expression }
+}
+
 const mapExprList = <State>(
   state: State,
   items: Array<Expr>,
@@ -633,7 +754,7 @@ export const mapScoped = <State>(
       for (let index = 0; index < oldContext.length; index++) {
         const hyp = oldContext[index]
         const current = inner
-        const mapped = mapHyp(hyp, (child) => map(current, child), hyps)
+        const mapped = mapHypScoped(current, hyp, map, hyps)
         inner = bind(current, mapped)
         if (mapped !== hyp) {
           if (context === undefined) context = oldContext.slice()
@@ -652,7 +773,7 @@ export const mapScoped = <State>(
       for (let index = 0; index < oldDefinitions.length; index++) {
         const definition = oldDefinitions[index]
         const current = inner
-        const mapped = mapDefnBody(definition, (body) => map(current, body))
+        const mapped = mapDefnBodyScoped(current, definition, map)
         inner = bind(current, getLocalDefn(mapped))
         if (mapped !== definition) {
           if (definitions === undefined) definitions = oldDefinitions.slice()
@@ -666,7 +787,7 @@ export const mapScoped = <State>(
     }
     case "Quant":
     case "Fcn": {
-      const bounds = mapBoundDomains(expression.bounds, (inner) => map(state, inner))
+      const bounds = mapBoundDomainsScoped(state, expression.bounds, map)
       let inner = state
       for (let index = 0; index < bounds.length; index++) {
         inner = bind(inner, getBoundFresh(bounds[index]))
@@ -677,7 +798,7 @@ export const mapScoped = <State>(
         : { ...expression, bounds, body }
     }
     case "SetOf": {
-      const bounds = mapBoundDomains(expression.bounds, (inner) => map(state, inner))
+      const bounds = mapBoundDomainsScoped(state, expression.bounds, map)
       let inner = state
       for (let index = 0; index < bounds.length; index++) {
         inner = bind(inner, getBoundFresh(bounds[index]))
@@ -718,7 +839,7 @@ export const mapScoped = <State>(
       let selectors: Array<Selector> | undefined
       for (let index = 0; index < oldSelectors.length; index++) {
         const selector = oldSelectors[index]
-        const mapped = mapSelectorArgs(selector, (inner) => map(state, inner))
+        const mapped = mapSelectorArgsScoped(state, selector, map)
         if (mapped !== selector) {
           if (selectors === undefined) selectors = oldSelectors.slice()
           selectors[index] = mapped
@@ -796,7 +917,7 @@ export const mapScoped = <State>(
       return fields === undefined ? expression : { ...expression, fields }
     }
     case "Except": {
-      const specs = mapExceptSpecs(expression.specs, (inner) => map(state, inner))
+      const specs = mapExceptSpecsScoped(state, expression.specs, map)
       const target = map(state, expression.function)
       return specs === expression.specs && target === expression.function
         ? expression
@@ -831,7 +952,18 @@ export const mapScoped = <State>(
   }
 }
 
-const ignoreBind = () => undefined
+const mapExprListDirect = (items: Array<Expr>, map: (inner: Expr) => Expr): Array<Expr> => {
+  let result: Array<Expr> | undefined
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index]
+    const mapped = map(item)
+    if (mapped !== item) {
+      if (result === undefined) result = items.slice()
+      result[index] = mapped
+    }
+  }
+  return result ?? items
+}
 
 export const mapChildren = (
   expression: Expr,
@@ -846,8 +978,190 @@ export const mapChildren = (
     case "Num":
     case "At":
       return expression
-    default:
-      return mapScoped(undefined, expression, (_state, inner) => map(inner), ignoreBind, hyps)
+    case "Apply": {
+      const args = mapExprListDirect(expression.args, map)
+      const operator = map(expression.operator)
+      return args === expression.args && operator === expression.operator
+        ? expression
+        : { ...expression, operator, args }
+    }
+    case "With":
+    case "Dot":
+    case "Parens": {
+      const innerExpr = map(expression.expression)
+      return innerExpr === expression.expression
+        ? expression
+        : { ...expression, expression: innerExpr }
+    }
+    case "List": {
+      const items = mapExprListDirect(expression.items, map)
+      return items === expression.items ? expression : { ...expression, items }
+    }
+    case "Quant":
+    case "Fcn": {
+      const bounds = mapBoundDomains(expression.bounds, map)
+      const body = map(expression.body)
+      return bounds === expression.bounds && body === expression.body
+        ? expression
+        : { ...expression, bounds, body }
+    }
+    case "FcnApp": {
+      const args = mapExprListDirect(expression.args, map)
+      const target = map(expression.function)
+      return args === expression.args && target === expression.function
+        ? expression
+        : { ...expression, function: target, args }
+    }
+    case "SetEnum":
+    case "Tuple": {
+      const elements = mapExprListDirect(expression.elements, map)
+      return elements === expression.elements ? expression : { ...expression, elements }
+    }
+    case "If": {
+      const alternative = map(expression.alternative)
+      const consequent = map(expression.consequent)
+      const condition = map(expression.condition)
+      return condition === expression.condition &&
+          consequent === expression.consequent &&
+          alternative === expression.alternative
+        ? expression
+        : { ...expression, condition, consequent, alternative }
+    }
+    case "Lambda": {
+      const body = map(expression.body)
+      return body === expression.body ? expression : { ...expression, body }
+    }
+    case "Sequent": {
+      const oldContext = expression.sequent.context
+      let context: Array<Hyp> | undefined
+      for (let index = 0; index < oldContext.length; index++) {
+        const hyp = oldContext[index]
+        const mapped = mapHyp(hyp, map, hyps)
+        if (mapped !== hyp) {
+          if (context === undefined) context = oldContext.slice()
+          context[index] = mapped
+        }
+      }
+      const active = map(expression.sequent.active)
+      return context === undefined && active === expression.sequent.active
+        ? expression
+        : { ...expression, sequent: { context: context ?? oldContext, active } }
+    }
+    case "Let": {
+      const oldDefinitions = expression.definitions
+      let definitions: Array<Defn> | undefined
+      for (let index = 0; index < oldDefinitions.length; index++) {
+        const definition = oldDefinitions[index]
+        const mapped = mapDefnBody(definition, map)
+        if (mapped !== definition) {
+          if (definitions === undefined) definitions = oldDefinitions.slice()
+          definitions[index] = mapped
+        }
+      }
+      const body = map(expression.body)
+      return definitions === undefined && body === expression.body
+        ? expression
+        : { ...expression, definitions: definitions ?? oldDefinitions, body }
+    }
+    case "SetOf": {
+      const bounds = mapBoundDomains(expression.bounds, map)
+      const element = map(expression.element)
+      return bounds === expression.bounds && element === expression.element
+        ? expression
+        : { ...expression, bounds, element }
+    }
+    case "Tquant": {
+      const body = map(expression.body)
+      return body === expression.body ? expression : { ...expression, body }
+    }
+    case "Choose": {
+      const domain = expression.domain && map(expression.domain)
+      const body = map(expression.body)
+      return domain === expression.domain && body === expression.body
+        ? expression
+        : { ...expression, domain, body }
+    }
+    case "SetSt": {
+      const domain = map(expression.domain)
+      const body = map(expression.body)
+      return domain === expression.domain && body === expression.body
+        ? expression
+        : { ...expression, domain, body }
+    }
+    case "Bang": {
+      const oldSelectors = expression.selectors
+      let selectors: Array<Selector> | undefined
+      for (let index = 0; index < oldSelectors.length; index++) {
+        const selector = oldSelectors[index]
+        const mapped = mapSelectorArgs(selector, map)
+        if (mapped !== selector) {
+          if (selectors === undefined) selectors = oldSelectors.slice()
+          selectors[index] = mapped
+        }
+      }
+      const innerExpr = map(expression.expression)
+      return selectors === undefined && innerExpr === expression.expression
+        ? expression
+        : { ...expression, expression: innerExpr, selectors: selectors ?? oldSelectors }
+    }
+    case "Product": {
+      const factors = mapExprListDirect(expression.factors, map)
+      return factors === expression.factors ? expression : { ...expression, factors }
+    }
+    case "Arrow": {
+      const range = map(expression.range)
+      const domain = map(expression.domain)
+      return domain === expression.domain && range === expression.range
+        ? expression
+        : { ...expression, domain, range }
+    }
+    case "Rect":
+    case "Record": {
+      const oldFields = expression.fields
+      let fields: Array<{ name: string; value: Expr }> | undefined
+      for (let index = 0; index < oldFields.length; index++) {
+        const field = oldFields[index]
+        const value = map(field.value)
+        if (value !== field.value) {
+          if (fields === undefined) fields = oldFields.slice()
+          fields[index] = { name: field.name, value }
+        }
+      }
+      return fields === undefined ? expression : { ...expression, fields }
+    }
+    case "Except": {
+      const specs = mapExceptSpecs(expression.specs, map)
+      const target = map(expression.function)
+      return specs === expression.specs && target === expression.function
+        ? expression
+        : { ...expression, function: target, specs }
+    }
+    case "Sub":
+    case "Tsub":
+    case "Fair": {
+      const subscript = map(expression.subscript)
+      const action = map(expression.action)
+      return subscript === expression.subscript && action === expression.action
+        ? expression
+        : { ...expression, subscript, action }
+    }
+    case "Case": {
+      const other = expression.other && map(expression.other)
+      const oldArms = expression.arms
+      let arms: Array<{ condition: Expr; body: Expr }> | undefined
+      for (let index = 0; index < oldArms.length; index++) {
+        const arm = oldArms[index]
+        const body = map(arm.body)
+        const condition = map(arm.condition)
+        if (condition !== arm.condition || body !== arm.body) {
+          if (arms === undefined) arms = oldArms.slice()
+          arms[index] = { condition, body }
+        }
+      }
+      return other === expression.other && arms === undefined
+        ? expression
+        : { ...expression, arms: arms ?? oldArms, other }
+    }
   }
 }
 

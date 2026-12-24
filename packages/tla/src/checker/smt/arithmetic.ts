@@ -80,21 +80,25 @@ export const getUntypedSpec = (name: string): SymbolSpec | undefined => {
           )
         ]
       )
+    // Deviation from tlapm: its axioms put -1 \div 1 in Nat, and 1 % 0 in 0..-1.
     case "IntQuotient":
     case "IntRemainder": {
       const isQuotient = name === "IntQuotient"
+      const value = `(${symbol} x y)`
       return fixed(
         2,
         isQuotient
-          ? ["Mem", "IntSet", "NatSet", "IntLteq", "IntLit_0"]
-          : ["Mem", "IntSet", "NatSet", "IntLteq", "IntLit_0", "IntLit_1", "IntRange", "IntMinus"],
+          ? ["Mem", "IntSet", "NatSet", "IntLit_0"]
+          : ["Mem", "IntSet", "NatSet", "IntLit_0", "IntLit_1", "IntRange", "IntMinus"],
         [
           axiom(
             `${name}Typing`,
             [],
-            `(forall ((x Idv) (y Idv)) (! (=> (and (${MEM} x ${INT_SET}) (${MEM} y ${NAT_SET}) (${INT_LTEQ} ${ZERO} y)) (${MEM} (${symbol} x y) ${
-              isQuotient ? NAT_SET : `(${INT_RANGE} ${ZERO} (${INT_MINUS} y ${ONE}))`
-            })) :pattern ((${symbol} x y))))`
+            `(forall ((x Idv) (y Idv)) (! (=> (and (${MEM} x ${INT_SET}) (${MEM} y ${NAT_SET}) (distinct y ${ZERO})) ${
+              isQuotient
+                ? `(and (${MEM} ${value} ${INT_SET}) (=> (${MEM} x ${NAT_SET}) (${MEM} ${value} ${NAT_SET})))`
+                : `(${MEM} ${value} (${INT_RANGE} ${ZERO} (${INT_MINUS} y ${ONE})))`
+            }) :pattern (${value})))`
           )
         ]
       )

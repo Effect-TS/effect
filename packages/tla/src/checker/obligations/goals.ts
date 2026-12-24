@@ -83,6 +83,17 @@ const parseSource = (source: string, file: string) => {
   ] satisfies Array<SyntaxFailure>
 }
 
+// The same modules are read again and again: most build on the same ones.
+const parsedSources = new Map<string, { readonly source: string; readonly parsed: ReturnType<typeof parseSource> }>()
+
+const parseOnce = (source: string, file: string) => {
+  const known = parsedSources.get(file)
+  if (known?.source === source) return known.parsed
+  const parsed = parseSource(source, file)
+  parsedSources.set(file, { source, parsed })
+  return parsed
+}
+
 const loadMule = (
   input: ObligationSource,
   counter: Counter,
@@ -92,7 +103,7 @@ const loadMule = (
 ): Mule => {
   if (!MODULE_HEADER.test(input.source)) throw new TlaProofError("No tokens in file")
   const source = input.source.replace(/\r\n?/g, "\n")
-  const parsed = parseSource(source, input.file)
+  const parsed = parseOnce(source, input.file)
   if (Array.isArray(parsed)) {
     for (const failure of parsed) {
       const proof = failure.proof
@@ -223,8 +234,9 @@ export const getObligations = (
   const normalized = new Map(order.map((module) => [module.name, module]))
   return order.flatMap((module): Array<ModuleObligations> => {
     if (module.isStandard) return []
-    const result = normalize(pipeline, normalized, undefined, module)
+    // The others are parts of this one already.
     if (!module.isImportant) return []
+    const result = normalize(pipeline, normalized, undefined, module)
     const generated: Array<Obligation> = []
     const summary = generateModule([], result, generated)
     const obligations: Array<PrintedObligation> = []

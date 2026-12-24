@@ -59,8 +59,13 @@ export const getBuiltin = (expression: Expr) =>
     ? expression.operator.builtin
     : undefined
 
-const getFirst = (items: Array<() => Type | undefined>) =>
-  items.reduce<Type | undefined>((found, item) => found ?? item(), undefined)
+const getFirst = <A>(items: Array<A>, get: (item: A, index: number) => Type | undefined) => {
+  for (let index = 0; index < items.length; index++) {
+    const found = get(items[index], index)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
 
 const getAgreed = (left: () => Type | undefined, right: () => Type | undefined) => {
   const found = left()
@@ -99,7 +104,7 @@ const visit = (
     case "Conj":
     case "Disj":
       return (builtin === "Disj") === isPositive
-        ? getFirst(args.map((arg) => () => recurse(arg)))
+        ? getFirst(args, (arg) => recurse(arg))
         : getAgreed(
           () => recurse(args[0]),
           () => recurse(args[1])
@@ -107,13 +112,13 @@ const visit = (
     case "Neg":
       return recurse(args[0], !isPositive)
     case "Implies":
-      return getFirst([() => recurse(args[0], !isPositive), () => recurse(args[1])])
+      return recurse(args[0], !isPositive) ?? recurse(args[1])
   }
   switch (expression.kind) {
     // tlapm's T_hyps folds a list that must agree from None, so it never agrees.
     case "List":
       return expression.bullet !== "Refs" && (expression.bullet === "Or") === isPositive
-        ? getFirst(expression.items.map((item) => () => recurse(item)))
+        ? getFirst(expression.items, (item) => recurse(item))
         : undefined
     case "Quant":
       return (expression.quantifier === "Forall") === isPositive
@@ -127,15 +132,10 @@ const visit = (
 }
 
 const visitSequent = (search: Search, depth: number, sequent: Sequent) =>
-  getFirst([
-    ...sequent.context.map(
-      (hyp, index) => () =>
-        hyp.kind === "Fact" && hyp.visibility === "Visible"
-          ? visit(search, false, depth + index, hyp.expression)
-          : undefined
-    ),
-    () => visit(search, true, depth + sequent.context.length, sequent.active)
-  ])
+  getFirst(sequent.context, (hyp, index) =>
+    hyp.kind === "Fact" && hyp.visibility === "Visible"
+      ? visit(search, false, depth + index, hyp.expression)
+      : undefined) ?? visit(search, true, depth + sequent.context.length, sequent.active)
 
 export const searchType = (search: Search, isPositive: boolean, expression: Expr) =>
   visit(search, isPositive, 0, expression)

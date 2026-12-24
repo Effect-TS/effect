@@ -1,7 +1,7 @@
 import { TlaError, TlaProverError, TlaUnsupportedError } from "../errors.ts"
 import type { Bound, Builtin, Expr, Hyp, Sequent } from "../obligations/expression.ts"
 import { normalizeApply, shiftExpr } from "../obligations/substitution.ts"
-import { getNumeral } from "./axioms.ts"
+import { getNumeral, type RecordFields } from "./axioms.ts"
 import { createContext, type Identifier } from "./context.ts"
 import { getEquality, type Polarity, resolveTriggers } from "./extensionality.ts"
 import { createFlattener, type Entry, getDepth, removeUnprimable, UNPRIMABLE } from "./flatten.ts"
@@ -24,11 +24,15 @@ import {
   INT_SET,
   MEM,
   NAT_SET,
+  PRODUCT_SYMS,
   PROJ_INT,
+  SET_ENUM_SYMS,
   STR_SET,
   SUBSET_EQ,
   tla,
-  TT_IDV
+  tlaStrLit,
+  TT_IDV,
+  TUPLE_SYMS
 } from "./format.ts"
 import { getChooseAxioms, getFunctionAxioms, getSelectSeqAxioms, getSetOfAxioms, getSetStAxioms } from "./instances.ts"
 import { BOOL, getSort, getTypeName, IDV, INT, isSameType, searchType, STRING, type Type } from "./types.ts"
@@ -74,16 +78,27 @@ export type Binding =
   | { kind: "unsupported"; reason: string }
 
 export interface Env {
-  binding: Binding
+  base: ReadonlyArray<Binding> | undefined
+  baseLen: number
+  binding: Binding | undefined
   rest: Env | undefined
+  localLen: number
 }
+
+export const createBaseEnv = (base: ReadonlyArray<Binding>): Env => ({
+  base,
+  baseLen: base.length,
+  binding: undefined,
+  rest: undefined,
+  localLen: 0
+})
 
 export interface Encoder {
   session: EncodingSession
   encoding: SmtEncoding
   flattener: ReturnType<typeof createFlattener>
   anonymous: Map<string, number>
-  recordFields: Map<string, Array<string>>
+  recordFields: Map<string, RecordFields>
   setTypes: Map<string, Type>
   context: ReturnType<typeof createContext>
   declared: Map<string, Identifier>
@@ -188,13 +203,31 @@ const getElementType = (term: Term) => {
 }
 
 const getBinding = (env: Env | undefined, index: number): Binding => {
-  let found = env
-  for (let step = 1; step < index && found !== undefined; step++) found = found.rest
-  if (!found) throw new TlaUnsupportedError("a reference outside the obligation")
-  return found.binding
+  if (env === undefined || index < 1) {
+    throw new TlaUnsupportedError("a reference outside the obligation")
+  }
+  if (index <= env.localLen) {
+    let found: Env | undefined = env
+    for (let step = 1; step < index && found !== undefined; step++) found = found.rest
+    if (!found || !found.binding) {
+      throw new TlaUnsupportedError("a reference outside the obligation")
+    }
+    return found.binding
+  }
+  const baseIndex = env.baseLen - (index - env.localLen)
+  if (env.base === undefined || baseIndex < 0 || baseIndex >= env.baseLen) {
+    throw new TlaUnsupportedError("a reference outside the obligation")
+  }
+  return env.base[baseIndex]
 }
 
-export const push = (env: Env | undefined, binding: Binding): Env => ({ binding, rest: env })
+export const push = (env: Env | undefined, binding: Binding): Env => ({
+  base: env?.base,
+  baseLen: env?.baseLen ?? 0,
+  binding,
+  rest: env,
+  localLen: (env?.localLen ?? 0) + 1
+})
 
 const UNTYPED_DECL_BINDING: Binding = {
   kind: "unsupported",
@@ -253,13 +286,12 @@ const getFree = (text: string, depth: number) =>
     .sort((left, right) => getDepth(left) - getDepth(right))
 
 export const getUniqueName = (encoder: Encoder, name: string) => {
-  const identifier = encoder.context.adjoin(name)
-  encoder.context.enter(identifier)
+  const identifier = encoder.context.adjoinPermanent(name)
   encoder.declared.set(identifier.name, identifier)
   return identifier.name
 }
 
-const clearPolarity = (mode: Mode): Mode => ({ ...mode, polarity: "Neither" })
+const clearPolarity = (mode: Mode): Mode => mode.polarity === "Neither" ? mode : { ...mode, polarity: "Neither" }
 
 const invert = (mode: Mode): Mode => ({
   ...mode,
@@ -708,11 +740,25 @@ const encodeReference = (
 }
 
 const getPrimed = (env: Env | undefined, name: string): Term => {
-  if (!env) throw new TlaUnsupportedError(`a primed declaration that isn't a variable`)
-  const binding = env.binding
-  return binding.kind === "variable" && binding.name === name
-    ? getTyped(binding.primed, binding.primedType)
-    : getPrimed(env.rest, name)
+  if (env === undefined) {
+    throw new TlaUnsupportedError(`a primed declaration that isn't a variable`)
+  }
+  for (let cur: Env | undefined = env; cur !== undefined && cur.localLen > 0; cur = cur.rest) {
+    const binding = cur.binding
+    if (binding !== undefined && binding.kind === "variable" && binding.name === name) {
+      return getTyped(binding.primed, binding.primedType)
+    }
+  }
+  const base = env.base
+  if (base !== undefined) {
+    for (let i = env.baseLen - 1; i >= 0; i--) {
+      const binding = base[i]
+      if (binding.kind === "variable" && binding.name === name) {
+        return getTyped(binding.primed, binding.primedType)
+      }
+    }
+  }
+  throw new TlaUnsupportedError(`a primed declaration that isn't a variable`)
 }
 
 const encodeOpaque = (
@@ -765,6 +811,16 @@ const encodeExcept = (
     },
     encodeIdv(encoder, expression.function, env, mode)
   )
+
+// Deviation from tlapm: it gives [a_b |-> x, c |-> y] and [a |-> x, b_c |-> y] the same symbol.
+const getRecordSuffix = (encoder: Encoder, fields: Array<string>) => {
+  const joined = fields.join("_")
+  const known = encoder.recordFields.get(joined)
+  const isShared = known !== undefined && known.fields.join(" ") !== fields.join(" ")
+  const suffix = isShared ? fields.map((field) => `${field}.`).join("") : joined
+  if (!encoder.recordFields.has(suffix)) encoder.recordFields.set(suffix, { suffix, fields })
+  return suffix
+}
 
 const getCaseError = (encoder: Encoder) => {
   encoder.session.caseErrors++
@@ -878,16 +934,39 @@ const encodeSequent = (
   )
 }
 
+const EMPTY_EXPR_ARGS: Array<Expr> = []
+const BOOL_TRUE_TERM: Term = { isBool: true, text: "true" }
+const BOOL_FALSE_TERM: Term = { isBool: true, text: "false" }
+const INT_LIT_TERMS: Array<Term> = Array.from({ length: 33 }, (_, n) => {
+  const s = String(n)
+  return { isBool: false, text: `(${CAST_INT} ${s})`, integer: s }
+})
+
+const normalizeDecimalInt = (raw: string): string => {
+  const len = raw.length
+  if (len === 1) return raw
+  if (raw.charCodeAt(0) !== 48) return raw
+  let i = 1
+  while (i < len - 1 && raw.charCodeAt(i) === 48) i++
+  return raw.slice(i)
+}
+
 const encode = (encoder: Encoder, expression: Expr, env: Env | undefined, mode: Mode): Term => {
   switch (expression.kind) {
     case "Ix":
-      return encodeReference(encoder, getBinding(env, expression.index), [], env, mode)
+      return encodeReference(
+        encoder,
+        getBinding(env, expression.index),
+        EMPTY_EXPR_ARGS,
+        env,
+        mode
+      )
     case "Internal":
       switch (expression.builtin) {
         case "TRUE":
-          return wrapBool("true")
+          return BOOL_TRUE_TERM
         case "FALSE":
-          return wrapBool("false")
+          return BOOL_FALSE_TERM
         case "BOOLEAN":
           return wrapIdv(BOOL_SET, getTypedOnly(encoder, getSetType(BOOL)))
         case "STRING":
@@ -944,15 +1023,26 @@ const encode = (encoder: Encoder, expression: Expr, env: Env | undefined, mode: 
       }
       return wrapIdv(
         `(ite ${condition} ${toIdv(consequent)} ${toIdv(alternative)})`,
-        isSameType(getType(consequent), getType(alternative)) ? consequent.type : undefined
+        encoder.encoding.isTyped && isSameType(getType(consequent), getType(alternative))
+          ? consequent.type
+          : undefined
       )
     }
     case "List": {
-      const items = expression.items.map((item) => encodeBool(encoder, item, env, mode))
+      const rawItems = expression.items
+      const len = rawItems.length
+      if (len === 2) {
+        const a = encodeBool(encoder, rawItems[0], env, mode)
+        const b = encodeBool(encoder, rawItems[1], env, mode)
+        return wrapBool(expression.bullet === "Or" ? `(or ${a} ${b})` : `(and ${a} ${b})`)
+      }
+      const items: Array<string> = []
+      items.length = len
+      for (let i = 0; i < len; i++) items[i] = encodeBool(encoder, rawItems[i], env, mode)
       return wrapBool(expression.bullet === "Or" ? disjoin(items) : conjoin(items))
     }
     case "Opaque":
-      return encodeOpaque(encoder, expression.name, [], env, mode)
+      return encodeOpaque(encoder, expression.name, EMPTY_EXPR_ARGS, env, mode)
     case "Quant":
       return wrapBool(encodeQuantifier(encoder, expression, env, mode))
     case "Choose":
@@ -962,94 +1052,157 @@ const encode = (encoder: Encoder, expression: Expr, env: Env | undefined, mode: 
     case "SetOf":
       return encodeSetOf(encoder, expression, env, mode)
     case "SetEnum": {
-      const elements = expression.elements.map((element) => encode(encoder, element, env, clearPolarity(mode)))
+      const raw = expression.elements
+      const len = raw.length
+      const sym = len < SET_ENUM_SYMS.length ? SET_ENUM_SYMS[len] : tla(`SetEnum_${len}`)
+      const innerMode = clearPolarity(mode)
+      if (!encoder.encoding.isTyped) {
+        if (len === 0) return wrapIdv(sym)
+        if (len === 1) return wrapIdv(`(${sym} ${toIdv(encode(encoder, raw[0], env, innerMode))})`)
+        const args: Array<string> = []
+        args.length = len
+        for (let i = 0; i < len; i++) args[i] = toIdv(encode(encoder, raw[i], env, innerMode))
+        return wrapIdv(`(${sym} ${args.join(" ")})`)
+      }
+      const elements = raw.map((element) => encode(encoder, element, env, innerMode))
       const types = elements.map(getType)
       return wrapIdv(
-        call(tla(`SetEnum_${elements.length}`), elements.map(toIdv)),
-        getTypedOnly(
-          encoder,
-          types.every((type) => isSameType(type, types[0] ?? IDV))
-            ? getSetType(types[0] ?? IDV)
-            : undefined
-        )
+        call(sym, elements.map(toIdv)),
+        types.every((type) => isSameType(type, types[0] ?? IDV))
+          ? getSetType(types[0] ?? IDV)
+          : undefined
       )
     }
     case "Product": {
-      const factors = expression.factors.map((factor) => encode(encoder, factor, env, clearPolarity(mode)))
+      const raw = expression.factors
+      const len = raw.length
+      const sym = len < PRODUCT_SYMS.length ? PRODUCT_SYMS[len] : tla(`Product_${len}`)
+      const innerMode = clearPolarity(mode)
+      if (!encoder.encoding.isTyped) {
+        const args: Array<string> = []
+        args.length = len
+        for (let i = 0; i < len; i++) args[i] = toIdv(encode(encoder, raw[i], env, innerMode))
+        return wrapIdv(call(sym, args))
+      }
+      const factors = raw.map((factor) => encode(encoder, factor, env, innerMode))
       return wrapIdv(
-        call(tla(`Product_${factors.length}`), factors.map(toIdv)),
+        call(sym, factors.map(toIdv)),
         getSetResult(encoder, factors, (items) => getSetType({ kind: "Product", items }))
       )
     }
     case "Tuple": {
-      const elements = expression.elements.map((element) => encode(encoder, element, env, clearPolarity(mode)))
-      return wrapIdv(
-        call(tla(`Tuple_${elements.length}`), elements.map(toIdv)),
-        getTypedOnly(encoder, { kind: "Product", items: elements.map(getType) })
-      )
+      const raw = expression.elements
+      const len = raw.length
+      const sym = len < TUPLE_SYMS.length ? TUPLE_SYMS[len] : tla(`Tuple_${len}`)
+      const innerMode = clearPolarity(mode)
+      if (!encoder.encoding.isTyped) {
+        if (len === 0) return wrapIdv(sym)
+        if (len === 1) return wrapIdv(`(${sym} ${toIdv(encode(encoder, raw[0], env, innerMode))})`)
+        if (len === 2) {
+          const a = toIdv(encode(encoder, raw[0], env, innerMode))
+          const b = toIdv(encode(encoder, raw[1], env, innerMode))
+          return wrapIdv(`(${sym} ${a} ${b})`)
+        }
+        const args: Array<string> = []
+        args.length = len
+        for (let i = 0; i < len; i++) args[i] = toIdv(encode(encoder, raw[i], env, innerMode))
+        return wrapIdv(`(${sym} ${args.join(" ")})`)
+      }
+      const elements = raw.map((element) => encode(encoder, element, env, innerMode))
+      return wrapIdv(call(sym, elements.map(toIdv)), {
+        kind: "Product",
+        items: elements.map(getType)
+      })
     }
     case "Fcn":
       return encodeFunction(encoder, expression, env, mode)
     case "FcnApp": {
       const encodedFunction = encode(encoder, expression.function, env, clearPolarity(mode))
-      const args = expression.args.map((arg) => encodeIdv(encoder, arg, env, mode))
-      const argument = args.length === 1 ? args[0] : call(tla(`Tuple_${args.length}`), args)
+      const rawArgs = expression.args
+      const argLen = rawArgs.length
+      let argument: string
+      if (argLen === 1) {
+        argument = encodeIdv(encoder, rawArgs[0], env, mode)
+      } else {
+        const args: Array<string> = []
+        args.length = argLen
+        for (let i = 0; i < argLen; i++) args[i] = encodeIdv(encoder, rawArgs[i], env, mode)
+        const sym = argLen < TUPLE_SYMS.length ? TUPLE_SYMS[argLen] : tla(`Tuple_${argLen}`)
+        argument = call(sym, args)
+      }
       const text = `(${FUN_APP} ${toIdv(encodedFunction)} ${argument})`
-      const component = getTypedOnly(
-        encoder,
-        getComponentType(getType(encodedFunction), expression.args)
-      )
+      if (!encoder.encoding.isTyped) return wrapIdv(text)
+      const component = getComponentType(getType(encodedFunction), rawArgs)
       return component === undefined ? wrapIdv(text) : project(text, component)
     }
     case "Arrow": {
-      const sets = [expression.domain, expression.range].map((set) => encode(encoder, set, env, clearPolarity(mode)))
+      const innerMode = clearPolarity(mode)
+      const dom = encode(encoder, expression.domain, env, innerMode)
+      const rng = encode(encoder, expression.range, env, innerMode)
+      const text = `(${FUN_SET} ${toIdv(dom)} ${toIdv(rng)})`
+      if (!encoder.encoding.isTyped) return wrapIdv(text)
       return wrapIdv(
-        call(FUN_SET, sets.map(toIdv)),
-        getSetResult(encoder, sets, (elements) => getSetType({ kind: "Fun", domain: elements[0], range: elements[1] }))
+        text,
+        getSetResult(
+          encoder,
+          [dom, rng],
+          (elements) => getSetType({ kind: "Fun", domain: elements[0], range: elements[1] })
+        )
       )
     }
     case "Record":
     case "Rect": {
-      const names = expression.fields.map((field) => field.name)
-      const suffix = names.join("_")
-      encoder.recordFields.set(`Record_${suffix}`, names)
-      encoder.recordFields.set(`RecordSet_${suffix}`, names)
-      const values = expression.fields.map((field) => encode(encoder, field.value, env, clearPolarity(mode)))
+      const fields = expression.fields
+      const len = fields.length
+      const names: Array<string> = []
+      names.length = len
+      for (let i = 0; i < len; i++) names[i] = fields[i].name
+      const suffix = getRecordSuffix(encoder, names)
+      const innerMode = clearPolarity(mode)
+      const sym = tla(`${expression.kind === "Record" ? "Record" : "RecordSet"}_${suffix}`)
+      if (!encoder.encoding.isTyped) {
+        const vals: Array<string> = []
+        vals.length = len
+        for (let i = 0; i < len; i++) {
+          vals[i] = toIdv(encode(encoder, fields[i].value, env, innerMode))
+        }
+        return wrapIdv(call(sym, vals))
+      }
+      const values = fields.map((field) => encode(encoder, field.value, env, innerMode))
       const type: Type = {
         kind: "Record",
         fields: names.map((name, index) => ({ name, type: getType(values[index]) }))
       }
-      return wrapIdv(
-        call(
-          tla(`${expression.kind === "Record" ? "Record" : "RecordSet"}_${suffix}`),
-          values.map(toIdv)
-        ),
-        expression.kind === "Record" ? getTypedOnly(encoder, type) : undefined
-      )
+      return wrapIdv(call(sym, values.map(toIdv)), expression.kind === "Record" ? type : undefined)
     }
     case "Except":
       return wrapIdv(encodeExcept(encoder, expression, env, mode))
     case "Dot": {
       const record = encode(encoder, expression.expression, env, clearPolarity(mode))
-      const text = `(${FUN_APP} ${toIdv(record)} ${tla(`StrLit_${expression.field}`)})`
-      const component = getTypedOnly(encoder, getFieldType(getType(record), expression.field))
+      const text = `(${FUN_APP} ${toIdv(record)} ${tlaStrLit(expression.field)})`
+      if (!encoder.encoding.isTyped) return wrapIdv(text)
+      const component = getFieldType(getType(record), expression.field)
       return component === undefined ? wrapIdv(text) : project(text, component)
     }
     case "Case":
       return encodeCase(encoder, expression, env, mode)
     case "String":
-      return wrapIdv(tla(`StrLit_${expression.value}`), getTypedOnly(encoder, STRING))
-    case "Num":
+      return wrapIdv(tlaStrLit(expression.value), getTypedOnly(encoder, STRING))
+    case "Num": {
       if (expression.fraction !== "") throw new TlaUnsupportedError("a real number")
       // Deviation from tlapm: int_of_string fails the obligation for a literal above 2^62 - 1.
-      if (!encoder.encoding.isArithmetic) {
-        return wrapIdv(tla(`IntLit_${BigInt(expression.integer)}`))
+      const normalized = normalizeDecimalInt(expression.integer)
+      if (!encoder.encoding.isArithmetic) return wrapIdv(tla(`IntLit_${normalized}`))
+      if (normalized.length <= 2) {
+        const n = Number(normalized)
+        if (n >= 0 && n < INT_LIT_TERMS.length) return INT_LIT_TERMS[n]
       }
       return {
         isBool: false,
-        text: `(${CAST_INT} ${BigInt(expression.integer)})`,
-        integer: String(BigInt(expression.integer))
+        text: `(${CAST_INT} ${normalized})`,
+        integer: normalized
       }
+    }
     case "At":
       if (mode.at === undefined) throw new TlaUnsupportedError("@ outside EXCEPT")
       return wrapIdv(mode.at)

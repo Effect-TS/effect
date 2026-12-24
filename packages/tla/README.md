@@ -1,71 +1,66 @@
-# Contracts for TypeScript, proved from source
+# Proofs of the Effect runtime
 
-This private package proves that TypeScript functions satisfy contracts written in TLA+. It knows nothing about Effect. The Effect runtime is its first client.
+This private package proves what functions of Effect do, from their source and a specification of JavaScript, both in TLA+.
 
 ```sh
 pnpm --filter @effect/tla prove
 ```
 
-It needs the `z3` program, on the PATH or named by `TLA_Z3`. The dev shell has it. The command prints what is proved and what is not, and fails unless everything is. It takes about twenty-three seconds from scratch and four when nothing changed. Proofs are kept in `.proofs` by the text they depend on.
+It needs the `z3` program, on the PATH or named by `TLA_Z3`. The dev shell has it. The command prints what is proved and what is not, and fails unless everything is. From scratch it takes about a minute and a half on six cores.
+
+What was proved before is not proved again while it is the same: the module, all it builds on, the part of the specification they use, the checker and Z3. So the rules about JavaScript are proved once, and a change to a function of Effect proves that function and what uses its contract. A run with no change takes a few seconds. The record is in `node_modules/.cache/proofs`, which is not committed, so a new checkout proves everything. To do that at any time, call `node proofs/run.ts --again`.
 
 ## How it works
 
-1. **Compile.** [src/compiler](src/compiler) runs the real source on every path, with unknown values where the program could receive anything. It cuts each path where other code takes over and at the head of loops. Each piece becomes a step in TLA+: what it starts from, what it depends on, which fields of the program state it changes, and what runs next.
-2. **State.** A contract is a TLA+ operator over such a step. [Values.tla](src/Values.tla) says what a step is made of. A contract with many cases reads "if the step does this, then that holds".
-3. **Prove.** [src/contracts.ts](src/contracts.ts) writes the goals of each step, and [src/checker](src/checker) gives them to Z3, two seconds each. There are no proof scripts for functions.
+1. **The JavaScript specification.** [spec/JS.tla](src/javascript/spec/JS.tla) is ECMAScript written in TLA+, as definitions of what each kind of syntax and each built-in function does to the state of a program. It is a port of engine262.
+2. **The program.** [program.ts](src/javascript/program.ts) blanks out the types of the TypeScript source, parses the rest with engine262 and writes the syntax tree of each function down as it is, each in a module of its own.
+3. **Rules.** The modules in [src/javascript](src/javascript) prove from the specification what the parts of the language do: names, properties, statements, loops, blocks, calls, arrays, whole numbers, assignment, exceptions. Proofs about functions use these.
+4. **Proofs.** Each file in [proofs](proofs) has the contract of one function. Where the function calls another, its proof uses the contract of that one, not its code.
+5. **Checking.** [src/checker](src/checker) turns every step of a proof into a problem for Z3.
 
-A contract says what code does, not what its values are made of. A function that only builds a value, such as `flatMap`, is declared as a constructor: everything else sees `flatMap(e, f)` as a name, and knows only what its contracts say. A call of it from other code is replaced by that name, so its code does not run there. If its contracts are not proved, compilation stops with an error.
+## What is proved
 
-[test/toy](test/toy) is a complete client in three files.
+- [YieldWith.tla](proofs/YieldWith.tla): `fiber.yieldWith(value)` keeps `value` in `_yielded`, changes nothing else, and gives `Yield`.
+- [GetCont.tla](proofs/GetCont.tla): `fiber.getCont(symbol)` takes frames from the stack until one goes on for `symbol`. A frame with a `contAll` is asked first, and what that gives goes on in its place. With no frame left it gives `undefined`. When an interruption waits, it gives `deferredInterruptCont` and takes no frame.
+- [Succeed.tla](proofs/Succeed.tla): running `succeed(value)` calls the function for success of the next frame with `value`. When there is none, the fiber yields this exit. This uses the contracts of `getCont` and `yieldWith`.
+- [Fail.tla](proofs/Fail.tla): running `failCause(cause)` does the same with the function for failure, when the fiber was not interrupted and has no stack frame to note. What is added to the cause in those cases is not proved.
+- [Forward.tla](proofs/Forward.tla): `suspend` and `withFiber` call their function, and the effect it gives goes on. What `flatMap` leaves on the stack calls its function with the value, and what `matchCauseEffect` leaves there calls its function for failure with the cause.
+- [Sync.tla](proofs/Sync.tla): `sync` and `withFiberSucceed` call their function, and pass its value to the next frame without an exit. When there is no frame, the fiber yields what `exitSucceed` gives for the value. They share [HandOn.tla](proofs/HandOn.tla). `exitSucceed` itself is not proved.
+- [SucceedWith.tla](proofs/SucceedWith.tla): `fiber.succeedWith(value)` counts an operation. Every 32nd time it gives what `exitSucceed` gives for the value. Otherwise the value goes to the next frame, as in `Sync.tla`.
+- [Map.tla](proofs/Map.tla): what `map` leaves on the stack calls its function with the value and gives the result to `succeedWith`. What `tap` leaves there while its effect runs gives `succeedWith` the value it holds. For `map` this is about engines where `continuationMarksStack` is true, such as V8. On others the function is called through `internalCall`, which is not proved.
+- [Frames.tla](proofs/Frames.tla): `evaluateCont`, which starts `flatMap`, `catchCause`, `matchCauseEffect` and others, and the start of `exit`, put the effect on the stack and go on with the one inside it.
+- [RunLoop.tla](proofs/RunLoop.tla): `fiber.runLoop(effect)` makes the fiber the current one, takes turns until one returns, and puts back what was there. [LoopTurns.tla](proofs/LoopTurns.tla) says what a turn does, with every branch and with every throw of the code it calls:
+  - A fiber that is to be interrupted fails with the cause of that, instead of running the effect.
+  - The operation is counted. The scheduler is asked whether the fiber should give up its turn, unless the fiber was just resumed, has given up its turn already, or may not.
+  - Otherwise the effect runs, through the tracer if there is one, and what it gives runs in the next turn.
+  - When it gives `Yield`, the loop returns the exit the fiber has yielded, or `Yield` when the fiber waits.
+  - When something throws, the effect that dies with it runs in the next turn. When what should have run is no effect, the loop ends with an exit that says so, and the stack is emptied.
 
-## The Effect runtime
+  The other files that start with `Loop` prove this, each for some statements.
 
-Everything has one contract, whatever its size: what it does, proved from its source and from the contracts of what it uses. [effect/fiber](effect/fiber) has the fiber, [effect/effects](effect/effects) the effects, and [effect/source](effect/source) where the functions are and what they can be given, such as what a fiber looks like ([fiber.ts](effect/source/fiber.ts)). [contracts.ts](effect/contracts.ts) puts them together and is what runs.
+Of the language, `Array.prototype.pop`, `Array.prototype.push` and `Function.prototype.call` are proved from the specification.
 
-**Effects.** A contract of an effect says what happens when it starts on a fiber, and how it ends. For `flatMap(x, f)`: `x` runs. If it succeeds with `v`, `f(v)` is called, once, and the effect it gives runs in its place. If it fails, that is the outcome. An interrupt may cut any of it short. What "starts", "runs for", "in place of" and "ends with" mean is said once, in [Life.tla](effect/fiber/Life.tla) and [Waits.tla](effect/fiber/Waits.tla), about a fiber over its whole life, stops and wake-ups included.
+Everything else of the runtime is not proved: `evaluate`, interruption, observers, the other primitives, the functions that build effects, scopes and fibers together. The contract of `runLoop` is about any effect, and says what it does turn by turn. Nothing yet puts it together with the contracts of the primitives, to say what a whole effect such as `flatMap(succeed(1), f)` does. It also says nothing about a loop that never returns.
 
-- [Endings.tla](effect/fiber/Endings.tla): `succeed` and failures.
-- [Combinators.tla](effect/effects/Combinators.tla): `andThen`, `as`, `flatMap`, `map`, `tap`, `catchCause`, `matchCauseEffect`, `matchCause`, `match` and `exit`.
-- [Effects.tla](effect/effects/Effects.tla): `sync`, `suspend`, `withFiber`, `withFiberSucceed`, `gen`, `uninterruptible`, `interruptible` and their masks, and `Queue.take`. Effects made with `Effectable`, such as services, `Config` and `Prompt`, are no primitives: they work out an ordinary effect, and that runs. One contract says so for all of them.
-- [Finalizers.tla](effect/effects/Finalizers.tla): `onExit` and `callback`. A `callback` goes on with the effect its function is called with, at once or later. The finalizer of `onExit` is called with the exit also when the fiber was interrupted, unless `onExit` was told that an interrupt may keep it from that.
-- [YieldNow.tla](effect/effects/YieldNow.tla) and [Loops.tla](effect/effects/Loops.tla): `yieldNow`, `whileLoop` and `forever`.
+## What a contract asks for
 
-`forever(x)`: `x` runs. If it succeeds, the fiber yields so that others run, and `x` runs again. If it fails, that is the outcome. It ends in no other way, or by an interrupt. This is proved from the contracts of `whileLoop`, `flatMap` and `yieldNow` alone, and so is what is built on `forever`, from its contract. The tool reads from the source what an effect is built from, and fails when the proof of its contract does not use the contracts of the parts: such a contract would say too little.
+A contract says what must be so before the call: that the fiber has its fields, that its stack is an array, that the names the code uses mean what they mean in the module. Five of these are less plain:
 
-**The fiber.**
+- Functions that a contract is given, such as those of a frame, end normally, change no variable but those the contract names, and leave the code of functions alone. What happens when they throw is covered only in the run loop, and not for `hasProperty`, `exitDie` and `String` there.
+- `IsItems`, which says what an array is, includes that the text of each index reads as that number again. This is so for every index, but it is not proved here.
+- `HasRoom`, which `push` needs, says that the array can be extended, has fewer than 134217727 elements, and that no prototype of arrays has the index it writes. It also asks that the text of that index reads as that number.
+- `succeedWith` needs the count of operations to be a whole number from 0 to 2^30 - 2, and `maxInlineSteps` to be 32, which is what the module sets it to.
+- `IsNamed` asks that a property key is not an index of an array and not `length`.
 
-- [Exits.tla](effect/fiber/Exits.tla): it has no exit until the effect it started with has ended, and then its exit is how that ended. When that is a failure and the fiber was interrupted, the interrupts are added. A fiber with children interrupts them first, and then ends with the same exit. So a fiber that runs `forever(x)` has none, unless `x` failed or it was interrupted.
-- [Observers.tla](effect/fiber/Observers.tla): the exit is set at most once. The observers are called with it, each once and in order, unless one throws. After the exit, running, interrupting or observing the fiber changes nothing. A fiber that stopped goes on at most once, whoever resumes it.
+## What is trusted
 
-**The functions of the runtime.** These contracts rest on those of the functions that do the work, each proved from its source, one step at a time:
-
-- [RunLoop.tla](effect/fiber/RunLoop.tla), [GetCont.tla](effect/fiber/GetCont.tla), [Succeed.tla](effect/fiber/Succeed.tla), [Fail.tla](effect/fiber/Fail.tla) and [Lifecycle.tla](effect/fiber/Lifecycle.tla): how the fiber evaluates an effect, who takes its outcome, and what code that holds the fiber can call.
-- [Frames.tla](effect/effects/Frames.tla), [Start.tla](effect/effects/Start.tla), [WhileLoop.tla](effect/effects/WhileLoop.tla), [OnExit.tla](effect/effects/OnExit.tla) and [Interruption.tla](effect/effects/Interruption.tla): the methods of the effects above.
-- [Custom.tla](effect/effects/Custom.tla) and [Modules.tla](effect/effects/Modules.tla): the effects of the package made with `Effectable`, and the primitives of `Queue`, `DatagramSocket` and `HttpEffect`.
-
-All of them also keep to `Every` in [Effect.tla](effect/fiber/Effect.tla): only `evaluate` sets the exit of a fiber, and only what succeeds or fails yields one.
-
-**None is missing.** [covered.ts](effect/source/covered.ts) looks the functions up in the source of the `effect` package: every method an effect or a frame gives the fiber to call, every `evaluate` given to `Effectable`, every function that reaches the stack, and every one that sets what only the fiber may. There are no exceptions. One without a contract is printed as `NO CONTRACT` and fails the run. And the steps of a function leave out nothing its description allows: what the compiler rules out is proved impossible, and it refuses a function that could be left with no step.
-
-Not done yet:
-
-- `DatagramSocket` and `HttpEffect` have frames and `withFiber` functions of their own. These only have the contracts of their functions, not one that says what happens when they start;
-- the code around a fiber: forking, joining and scopes. [Life.tla](effect/fiber/Life.tla) is about one fiber, whichever it is. Joining is about two.
-
-## What is assumed
-
-- Programs are well typed. What JavaScript can do around the types, such as reaching a fiber's private fields, is out of scope.
-- Unknown code does what its description in `fiber.ts` says. The scheduler's `shouldYield` changes nothing, and a task it is given does not run before `scheduleTask` returns.
-- The fiber has no tracer, supervisor, metrics, parent or async context. What interrupts its children, when it has some, gives an effect.
-- Code of users that is given the fiber, the function given to `withFiber` or the `evaluate` of an effect they make with `Effectable`, only adds to the stack (`Outside` in [Effect.tla](effect/fiber/Effect.tla)). Its type does not let it reach the stack.
-- A fiber lives as [Life.tla](effect/fiber/Life.tla) says. Code outside may interrupt it, observe it and change its context while a step calls it or while the fiber is stopped, and does not reach the rest. A fiber that stopped goes on only when code outside calls the function it left behind for that, or interrupts it. What tells that a fiber goes on does not throw.
-- What the ensure continuation of a frame does during `getCont` is what its own contract says, and it calls no outside code.
-- Functions that compute causes, and `Queue`'s buffer, are not looked at: they give some value and leave the fiber alone. How causes are combined is only named. Nor is making a span, or what the fiber's context has for a key: a service a program needs is there.
-- Callbacks are called through the branch taken on engines that keep method names in stack traces. The other branch wraps them in `internalCall`.
-- The evaluator follows JavaScript, the checker turns TLA+ into the right Z3 problems, and Z3 is right.
-- What unknown values can be is described in `fiber.ts`, and the steps cover that. The compiler refuses what it cannot describe, and a step that sets a field to a value the description rules out.
-- No effect and no frame has a method of the fiber as its function, and the function given to `withFiberSucceed` is not a primitive.
+- The JavaScript specification, the checker and Z3.
+- Induction on the natural numbers, and what a power is: `x ^ 0 = 1` for `x` other than 0, and `x ^ (n + 1) = x * x ^ n`. TLA+ defines both, and Z3 is not told them.
+- The rules for recursive definitions, which [recursion.ts](src/javascript/recursion.ts) writes for the recursive operators of the specification, after Gonthier and Lamport. A rule applies only where the recursion is shown to finish.
+- [known.ts](src/checker/known.ts), which decides what is the same as when it was proved. With `--again` it is not used.
+- [slice.ts](src/javascript/slice.ts), which gives each module the part of the specification that it and those it builds on use. The specification leaves its three marks for "nothing here" open and asks only that they differ from all else. Here they are given values for which that can be proved.
+- The specification asks the parser whether code can reach the `arguments` object. That is answered by looking for the words `arguments` and `eval` in the code.
 
 ## Origin
 
-The checker and the evaluator started as [TLA-ts 0.0.23](https://github.com/aidenybai/tla-ts/tree/2a41235b823717ba6a3884cfba96d627ec98bf3a/packages/tla-ts), under the [MIT license](src/checker/LICENSE). Its solvers, model checker and compatibility with the Java tools are gone. `TLAPS.tla` is from the TLA+ Proof System, whose license is in [library.ts](src/checker/library.ts).
+`JS.tla` and the checker started as [TLA-ts](https://github.com/aidenybai/tla-ts), under [its license](src/checker/LICENSE): MIT, except that training AI models on it and selling it as a product or hosted service need permission. `TLAPS.tla` is from the TLA+ Proof System, whose license is in [library.ts](src/checker/library.ts).

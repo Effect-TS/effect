@@ -34,62 +34,198 @@ const SPELLED: Record<string, string> = {
   "`": "graveaccent_"
 }
 
-// Any other character that is not part of an SMT-LIB simple symbol.
-const spell = (character: string) => SPELLED[character] ?? "u" + character.codePointAt(0)!.toString(16) + "_"
+const getHexCode = (character: string) => character.charCodeAt(0).toString(16)
 
-export const formatName = (name: string) => `smt__${name.replace(/[^A-Za-z0-9_~]/gu, spell).replaceAll("_", "__")}`
+// Deviation from tlapm: it leaves the characters it has no word for, such as an apostrophe.
+const spell = (character: string) => SPELLED[character] ?? `u${getHexCode(character)}_`
 
-const TLA_PREFIX = formatName("TLA__")
+// 0 = special, 1 = safe ASCII word/~, 2 = underscore '_'
+const ASCII_CLASS = new Uint8Array(128)
+for (let c = 65; c <= 90; c++) ASCII_CLASS[c] = 1
+for (let c = 97; c <= 122; c++) ASCII_CLASS[c] = 1
+for (let c = 48; c <= 57; c++) ASCII_CLASS[c] = 1
+ASCII_CLASS[126] = 1 // '~'
+ASCII_CLASS[95] = 2 // '_'
+
+export const formatName = (name: string) => {
+  const len = name.length
+  let hasUnderscore = false
+  for (let i = 0; i < len; i++) {
+    const c = name.charCodeAt(i)
+    const cls = c < 128 ? ASCII_CLASS[c] : 0
+    if (cls === 1) continue
+    if (cls === 2) {
+      hasUnderscore = true
+      continue
+    }
+    return `smt__${name.replace(/[^\w~]/g, spell).replaceAll("_", "__")}`
+  }
+  if (!hasUnderscore) return `smt__${name}`
+  let out = "smt__"
+  let last = 0
+  let pos = name.indexOf("_")
+  while (pos !== -1) {
+    out += `${name.slice(last, pos)}__`
+    last = pos + 1
+    pos = name.indexOf("_", last)
+  }
+  return out + name.slice(last)
+}
+
+// Deviation from tlapm: a "|" in a string ends the label early, and the script runs what follows.
+export const formatLabel = (label: string) =>
+  label.includes("|") || label.includes("\\") ? label.replace(/[|\\]/g, spell) : label
+
+export const TLA_PREFIX = formatName("TLA__")
+
+const CODED_PREFIX = `${TLA_PREFIX}!`
 
 const UNSPELLED = new Map(Object.entries(SPELLED).map((entry) => [entry[1], entry[0]]))
 
 const SPELLED_WORDS = new RegExp(`(${[...UNSPELLED.keys()].join("|")})`, "g")
 
-export const tla = (name: string) => formatName(`TLA__${name}`)
+const hasPossibleSpelled = (text: string): boolean => {
+  let idx = text.indexOf("_")
+  while (idx !== -1) {
+    if (idx >= 5) {
+      const c1 = text.charCodeAt(idx - 1)
+      const c2 = text.charCodeAt(idx - 2)
+      if (
+        (c1 === 110 && (c2 === 103 || c2 === 101 || c2 === 111)) || // gn, en, on
+        (c1 === 104 && c2 === 115) || // sh
+        (c1 === 107 && (c2 === 115 || c2 === 114)) || // sk, rk
+        (c1 === 116 && c2 === 110) || // nt
+        (c1 === 100 && (c2 === 110 || c2 === 111)) || // nd, od
+        (c1 === 115 && c2 === 105) || // is
+        (c1 === 114 && c2 === 97) || // ar
+        (c1 === 101 && c2 === 99) // ce
+      ) {
+        return true
+      }
+    }
+    idx = text.indexOf("_", idx + 1)
+  }
+  return false
+}
 
-export const getTlaName = (symbol: string) =>
-  symbol.startsWith(TLA_PREFIX)
+export const KNOWN_TLA_NAMES = new Map<string, string>()
+
+export const getTlaName = (symbol: string) => {
+  const known = KNOWN_TLA_NAMES.get(symbol)
+  if (known !== undefined) return known
+  if (!symbol.startsWith(TLA_PREFIX)) return undefined
+  if (symbol.charCodeAt(TLA_PREFIX.length) === 33) {
+    return symbol
+      .slice(CODED_PREFIX.length)
+      .replace(/\.([0-9a-f]+)\./g, (_match, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
+  }
+  const rest = symbol.slice(TLA_PREFIX.length)
+  if (!rest.includes("_")) return rest
+  const unescaped = rest.replaceAll("__", "_")
+  if (!hasPossibleSpelled(unescaped)) return unescaped
+  return unescaped.replace(SPELLED_WORDS, (word) => UNSPELLED.get(word) ?? word)
+}
+
+export const tla = (name: string) => {
+  const symbol = formatName(`TLA__${name}`)
+  return getTlaName(symbol) === name
     ? symbol
-      .slice(TLA_PREFIX.length)
-      .replaceAll("__", "_")
-      .replace(SPELLED_WORDS, (word) => UNSPELLED.get(word) ?? word)
-    : undefined
+    : `${CODED_PREFIX}${name.replace(/[\W_]/g, (character) => `.${getHexCode(character)}.`)}`
+}
 
-export const MEM = tla("Mem")
-export const SET_EXT_TRIGGER = tla("SetExtTrigger")
-export const SUBSET_EQ = tla("SubsetEq")
-export const CUP = tla("Cup")
-export const CAP = tla("Cap")
-export const SET_MINUS = tla("SetMinus")
-export const SUBSET = tla("Subset")
-export const UNION = tla("Union")
-export const TT_IDV = tla("Tt_Idv")
-export const CAST_BOOL = tla("Cast_Bool")
-export const BOOL_SET = tla("BoolSet")
-export const STR_SET = tla("StrSet")
-export const INT_SET = tla("IntSet")
-export const NAT_SET = tla("NatSet")
-export const CAST_INT = tla("Cast_Int")
-export const PROJ_INT = tla("Proj_Int")
-export const INT_LTEQ = tla("IntLteq")
-export const INT_PLUS = tla("IntPlus")
-export const INT_MINUS = tla("IntMinus")
-export const INT_RANGE = tla("IntRange")
-export const FUN_APP = tla("FunApp")
-export const FUN_DOM = tla("FunDom")
-export const FUN_ISAFCN = tla("FunIsafcn")
-export const FUN_SET = tla("FunSet")
-export const FUN_EXCEPT = tla("FunExcept")
-export const TRIG_EQ = tla("TrigEq_Set$Idv$")
-export const IS_SET_OF = tla("IsSetOf")
-export const SEQ = tla("Seq")
-export const LEN = tla("Len")
-export const CAT = tla("Cat")
-export const APPEND = tla("Append")
-export const HEAD = tla("Head")
-export const TAIL = tla("Tail")
-export const SUB_SEQ = tla("SubSeq")
-export const TUPLE_0 = tla("Tuple_0")
+const registerKnownTla = (name: string) => {
+  const sym = tla(name)
+  KNOWN_TLA_NAMES.set(sym, name)
+  return sym
+}
+
+export const MEM = registerKnownTla("Mem")
+export const SET_EXT_TRIGGER = registerKnownTla("SetExtTrigger")
+export const SUBSET_EQ = registerKnownTla("SubsetEq")
+export const CUP = registerKnownTla("Cup")
+export const CAP = registerKnownTla("Cap")
+export const SET_MINUS = registerKnownTla("SetMinus")
+export const SUBSET = registerKnownTla("Subset")
+export const UNION = registerKnownTla("Union")
+export const TT_IDV = registerKnownTla("Tt_Idv")
+export const CAST_BOOL = registerKnownTla("Cast_Bool")
+export const BOOL_SET = registerKnownTla("BoolSet")
+export const STR_SET = registerKnownTla("StrSet")
+export const INT_SET = registerKnownTla("IntSet")
+export const NAT_SET = registerKnownTla("NatSet")
+export const CAST_INT = registerKnownTla("Cast_Int")
+export const PROJ_INT = registerKnownTla("Proj_Int")
+export const INT_LTEQ = registerKnownTla("IntLteq")
+export const INT_PLUS = registerKnownTla("IntPlus")
+export const INT_MINUS = registerKnownTla("IntMinus")
+export const INT_RANGE = registerKnownTla("IntRange")
+export const FUN_APP = registerKnownTla("FunApp")
+export const FUN_DOM = registerKnownTla("FunDom")
+export const FUN_ISAFCN = registerKnownTla("FunIsafcn")
+export const FUN_SET = registerKnownTla("FunSet")
+export const FUN_EXCEPT = registerKnownTla("FunExcept")
+export const TRIG_EQ = registerKnownTla("TrigEq_Set$Idv$")
+export const IS_SET_OF = registerKnownTla("IsSetOf")
+export const SEQ = registerKnownTla("Seq")
+export const LEN = registerKnownTla("Len")
+export const CAT = registerKnownTla("Cat")
+export const APPEND = registerKnownTla("Append")
+export const HEAD = registerKnownTla("Head")
+export const TAIL = registerKnownTla("Tail")
+export const SUB_SEQ = registerKnownTla("SubSeq")
+export const TUPLE_0 = registerKnownTla("Tuple_0")
+export const TUPLE_SYMS = Array.from({ length: 17 }, (_, n) => n === 0 ? TUPLE_0 : registerKnownTla(`Tuple_${n}`))
+export const SET_ENUM_SYMS = Array.from({ length: 17 }, (_, n) => registerKnownTla(`SetEnum_${n}`))
+export const PRODUCT_SYMS = Array.from({ length: 17 }, (_, n) => registerKnownTla(`Product_${n}`))
+export const STRLIT_PREFIX = `${TLA_PREFIX}StrLit__`
+export const isPlainStrLitSymbol = (sym: string): boolean => {
+  const len = sym.length
+  if (len <= STRLIT_PREFIX.length || !sym.startsWith(STRLIT_PREFIX)) return false
+  for (let i = STRLIT_PREFIX.length; i < len; i++) {
+    const c = sym.charCodeAt(i)
+    if (c >= 128 || ASCII_CLASS[c] !== 1) return false
+  }
+  return true
+}
+export const tlaStrLit = (value: string): string => {
+  const len = value.length
+  for (let i = 0; i < len; i++) {
+    const c = value.charCodeAt(i)
+    if (c >= 128 || ASCII_CLASS[c] !== 1) return tla(`StrLit_${value}`)
+  }
+  return STRLIT_PREFIX + value
+}
+for (
+  const extra of [
+    "IntTimes",
+    "IntExp",
+    "IntQuotient",
+    "IntRemainder",
+    "IntUminus",
+    "BSeq",
+    "TIntPlus",
+    "TIntMinus",
+    "TIntTimes",
+    "TIntUminus",
+    "TIntLteq",
+    "TIntLt",
+    "TIntGteq",
+    "TIntGt",
+    "SetEnum_0",
+    "SetEnum_1",
+    "SetEnum_2",
+    "SetEnum_3",
+    "Tuple_1",
+    "Tuple_2",
+    "Tuple_3",
+    "IntLit_0",
+    "IntLit_1",
+    "TIntLit_0",
+    "TIntLit_1"
+  ]
+) {
+  registerKnownTla(extra)
+}
 
 export const NATIVE_OPERATORS = new Map(
   [
@@ -163,8 +299,14 @@ export const disjoin = (items: Array<string>) =>
 export const call = (symbol: string, args: Array<string>) =>
   args.length === 0 ? symbol : `(${symbol} ${args.join(" ")})`
 
-export const declare = (symbol: string, arity: number, sort = "Idv", argSort = "Idv") =>
-  `(declare-fun ${symbol} (${Array.from({ length: arity }, () => argSort).join(" ")}) ${sort})`
+const IDV_ARG_LISTS = ["()", "(Idv)", "(Idv Idv)", "(Idv Idv Idv)", "(Idv Idv Idv Idv)"]
+
+export const declare = (symbol: string, arity: number, sort = "Idv", argSort = "Idv") => {
+  if (argSort === "Idv" && arity < IDV_ARG_LISTS.length) {
+    return `(declare-fun ${symbol} ${IDV_ARG_LISTS[arity]} ${sort})`
+  }
+  return `(declare-fun ${symbol} (${Array.from({ length: arity }, () => argSort).join(" ")}) ${sort})`
+}
 
 export const getClosing = (text: string, from: number) => {
   let depth = 0
@@ -176,8 +318,68 @@ export const getClosing = (text: string, from: number) => {
   return text.length
 }
 
-export const replaceTokens = (text: string, replacements: Map<string, string>) =>
-  text.replace(/[^\s()]+/g, (found) => replacements.get(found) ?? found)
+export const replaceTokens = (
+  text: string,
+  replacements: Map<string, string>,
+  onlyPrefix?: string
+) => {
+  const len = text.length
+  if (onlyPrefix !== undefined) {
+    let pos = text.indexOf(onlyPrefix)
+    if (pos === -1) return text
+    const prefixLen = onlyPrefix.length
+    let out = ""
+    let lastEnd = 0
+    while (pos !== -1) {
+      if (
+        pos === 0 ||
+        text.charCodeAt(pos - 1) <= 32 ||
+        text.charCodeAt(pos - 1) === 40 ||
+        text.charCodeAt(pos - 1) === 41
+      ) {
+        let end = pos + prefixLen
+        while (end < len) {
+          const ch = text.charCodeAt(end)
+          if (ch <= 32 || ch === 40 || ch === 41) break
+          end++
+        }
+        const tok = text.slice(pos, end)
+        const rep = replacements.get(tok)
+        if (rep !== undefined && rep !== tok) {
+          out += text.slice(lastEnd, pos) + rep
+          lastEnd = end
+        }
+        pos = text.indexOf(onlyPrefix, end)
+      } else {
+        pos = text.indexOf(onlyPrefix, pos + prefixLen)
+      }
+    }
+    return lastEnd === 0 ? text : out + text.slice(lastEnd)
+  }
+  let out = ""
+  let lastEnd = 0
+  let i = 0
+  while (i < len) {
+    const c = text.charCodeAt(i)
+    if (c <= 32 || c === 40 || c === 41) {
+      i++
+      continue
+    }
+    const start = i++
+    while (i < len) {
+      const ch = text.charCodeAt(i)
+      if (ch <= 32 || ch === 40 || ch === 41) break
+      i++
+    }
+    const tok = text.slice(start, i)
+    const rep = replacements.get(tok)
+    if (rep !== undefined && rep !== tok) {
+      out += text.slice(lastEnd, start) + rep
+      lastEnd = i
+    }
+  }
+  return lastEnd === 0 ? text : out + text.slice(lastEnd)
+}
 
 export const replaceToken = (text: string, token: string, replacement: string) =>
   replaceTokens(text, new Map([[token, replacement]]))

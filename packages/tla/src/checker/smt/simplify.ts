@@ -11,13 +11,12 @@ import {
   type Sequent
 } from "../obligations/expression.ts"
 import {
-  bumpBy,
   consSubstitution,
   shift,
   shiftExpr,
   substituteExpr,
   substituteHyp,
-  type Substitution
+  type TableSubstitution
 } from "../obligations/substitution.ts"
 import type { Polarity } from "./extensionality.ts"
 import { getBuiltin } from "./types.ts"
@@ -67,37 +66,56 @@ const elimBoundsQuantifier = (expression: Extract<Expr, { kind: "Quant" }>): Exp
   return { ...expression, bounds, body: guarded }
 }
 
+const EMPTY_TABLE_EXPRS: Array<undefined> = []
+
 const elimBoundsSequent = (sequent: Sequent): Sequent => {
-  const state = sequent.context.reduce<{ substitution: Substitution; context: Array<Hyp> }>(
-    (current, hyp) => {
-      if (hyp.kind !== "Fresh" || hyp.domain === undefined) {
-        const mapped = substituteHyp(current.substitution, hyp)
-        return {
-          substitution: bumpBy(1, current.substitution),
-          context: [...current.context, mapHypExpressions(mapped, elimBounds)]
-        }
-      }
-      const domain = elimBounds(substituteExpr(current.substitution, hyp.domain))
-      const fact: Hyp = {
-        kind: "Fact",
-        expression: builtin("Mem", [variable(1), shiftExpr(1, domain)]),
-        visibility: hyp.domainVisibility,
-        time: "Now"
-      }
-      return {
-        substitution: {
-          kind: "Compose",
-          outer: shift(1),
-          inner: bumpBy(1, current.substitution)
-        },
-        context: [...current.context, { ...hyp, domain: undefined }, fact]
-      }
-    },
-    { substitution: shift(0), context: [] }
-  )
+  const hyps = sequent.context
+  const count = hyps.length
+  const context: Array<Hyp> = []
+  const outPos: Array<number> = []
+  outPos.length = count
+  let outLen = 0
+  let isIdentity = true
+  const sub: TableSubstitution = {
+    kind: "Table",
+    inLen: 0,
+    outLen: 0,
+    outPos,
+    exprs: EMPTY_TABLE_EXPRS,
+    tailDelta: 0,
+    isIdentity: true
+  }
+  for (let index = 0; index < count; index++) {
+    const hyp = hyps[index]
+    sub.inLen = index
+    sub.outLen = outLen
+    sub.tailDelta = outLen - index
+    sub.isIdentity = isIdentity
+    outPos[index] = outLen
+    if (hyp.kind !== "Fresh" || hyp.domain === undefined) {
+      const mapped = isIdentity ? hyp : substituteHyp(sub, hyp)
+      context.push(mapHypExpressions(mapped, elimBounds))
+      outLen++
+      continue
+    }
+    const domain = elimBounds(isIdentity ? hyp.domain : substituteExpr(sub, hyp.domain))
+    const fact: Hyp = {
+      kind: "Fact",
+      expression: builtin("Mem", [variable(1), shiftExpr(1, domain)]),
+      visibility: hyp.domainVisibility,
+      time: "Now"
+    }
+    context.push({ ...hyp, domain: undefined }, fact)
+    outLen += 2
+    isIdentity = false
+  }
+  sub.inLen = count
+  sub.outLen = outLen
+  sub.tailDelta = outLen - count
+  sub.isIdentity = isIdentity
   return {
-    context: state.context,
-    active: elimBounds(substituteExpr(state.substitution, sequent.active))
+    context,
+    active: elimBounds(isIdentity ? sequent.active : substituteExpr(sub, sequent.active))
   }
 }
 

@@ -15,7 +15,7 @@
     "./packages/**/typetest/**/*.ts",
     "./packages/**/benchmark/**/*.ts",
     "./packages/tla/src/**/*.ts",
-    "./packages/tla/effect/**/*.ts"
+    "./packages/tla/proofs/**/*.ts"
   ],
   "exclude": [
     "**/node_modules/**",

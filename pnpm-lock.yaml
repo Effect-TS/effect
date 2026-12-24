@@ -1188,6 +1188,9 @@ importers:
 
   packages/tla:
     devDependencies:
+      '@engine262/engine262':
+        specifier: 0.0.1-647dc4ad005057984782ed2047ff3d85b3679392
+        version: 0.0.1-647dc4ad005057984782ed2047ff3d85b3679392(ws@8.23.1)
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -3019,6 +3022,15 @@ packages:
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
+
+  '@engine262/engine262@0.0.1-647dc4ad005057984782ed2047ff3d85b3679392':
+    resolution: {integrity: sha512-P5wHExd4WvFEBzgvWAX5NEa5rxjVYmM/qzTw5H/ZQizZh7IsyHulhZljvwpsIW/jXs0VJRJnghjUMiHvr0mgqQ==}
+    hasBin: true
+    peerDependencies:
+      ws: ^8.18.0
+    peerDependenciesMeta:
+      ws:
+        optional: true
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -12177,6 +12189,10 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@engine262/engine262@0.0.1-647dc4ad005057984782ed2047ff3d85b3679392(ws@8.23.1)':
+    optionalDependencies:
+      ws: 8.23.1
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

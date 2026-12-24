@@ -2,18 +2,25 @@
 // between, because starting one costs more than most problems do.
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process"
 
-// One that needs more should be stated better.
-const milliseconds = 2000
+// How much z3 may do for one problem, in its own units. One that needs more should be stated better.
+// A limit on time would make what is proved depend on how busy the machine is.
+const limit = 4_000_000
+// For when z3 is stuck.
+const milliseconds = 30_000
+// A field is read through every EXCEPT above it, one after another. By default z3 puts
+// that off after ten.
+const options = "(set-option :smt.qi.eager_threshold 20)"
 const end = "(end of answer)"
 
-let program: string | undefined
-function find(): string {
+let program: { readonly path: string; readonly version: string } | undefined
+export function z3(): { readonly path: string; readonly version: string } {
   if (program) return program
   const path = process.env.TLA_Z3 ?? "z3"
-  if (spawnSync(path, ["--version"]).status !== 0) {
+  const { status, stdout } = spawnSync(path, ["--version"], { encoding: "utf8" })
+  if (status !== 0) {
     throw new Error("The proofs need the z3 program: put it on the PATH or set TLA_Z3 to its location.")
   }
-  return program = path
+  return program = { path, version: stdout }
 }
 
 class Solver {
@@ -24,7 +31,7 @@ class Solver {
     this.process = this.start()
   }
   private start() {
-    const child = spawn(find(), ["-in", "-smt2"])
+    const child = spawn(z3().path, ["-in", "-smt2"])
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
       this.output += text
       const at = this.output.indexOf(end)
@@ -44,7 +51,6 @@ class Solver {
   }
   solve(problem: string) {
     return new Promise<string>((resolve) => {
-      // z3 does not always keep to its own limit.
       const stop = setTimeout(() =>
         // The answer may be there and not read yet, when this process was busy.
         setImmediate(() => {
@@ -53,14 +59,15 @@ class Solver {
           this.process = this.start()
           stuck.kill("SIGKILL")
           this.reply("nothing in time")
-        }), 2 * milliseconds)
+        }), milliseconds)
       const mine = (text: string) => {
         clearTimeout(stop)
         resolve(text)
       }
       this.answer = mine
       this.process.stdin.write(
-        "(reset)\n(set-option :timeout " + milliseconds + ")\n" + problem + "\n(echo \"" + end + "\")\n"
+        "(reset)\n(set-option :rlimit " + limit + ")\n" + options + "\n" + problem + "\n(echo \"" + end +
+          "\")\n"
       )
     })
   }

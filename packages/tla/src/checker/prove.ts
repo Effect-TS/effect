@@ -25,10 +25,10 @@ export interface Proof {
   readonly proved: boolean
 }
 
-function encode(sequent: Sequent, id: number): string {
-  const header = { version: "", id, location: "", logic: "UFNIA" }
-  const options = { isArithmetic: true, rewriteLevel: 0, isSetExtensional: true, isTyped: false } as const
-  return encodeSmt(flatten(processObligation(sequent)), { caseErrors: 0 }, header, options, true)
+// Numbers can be numbers of Z3, which its arithmetic needs, or values like all others.
+function encode(sequent: Sequent, isTyped: boolean): string {
+  const options = { isArithmetic: true, rewriteLevel: 0, isSetExtensional: true, isTyped } as const
+  return encodeSmt(flatten(processObligation(sequent)), { caseErrors: 0 }, options)
 }
 
 // Why the goal is not proved, or undefined when it is.
@@ -38,8 +38,12 @@ async function refute(goal: PrintedObligation): Promise<string | undefined> {
     // That a cited fact is there. Most are, as they stand.
     if (goal.kind.kind === "Support" && isTrivial(goal.sequent)) return undefined
     const sequent = normalizeSequent(expandDefs(withoutUnused(goal.sequent)))
-    const answer = await withSolver((solve) => solve(encode(sequent, goal.id)))
-    return answer === "unsat" ? undefined : "z3 answered " + (answer || "nothing")
+    let answer = ""
+    for (const isTyped of [true, false]) {
+      answer = await withSolver((solve) => solve(encode(sequent, isTyped)))
+      if (answer === "unsat") return undefined
+    }
+    return "z3 answered " + (answer || "nothing")
   } catch (error) {
     if (error instanceof TlaError) return error.message
     throw error
@@ -64,6 +68,10 @@ export async function prove(source: string, load: (module: string) => string | u
   const unproved = goals.flatMap((goal, i) =>
     reasons[i] === undefined ? [] : [{ location: formatLocus(goal.locus), reason: reasons[i]! }]
   )
-  const complete = results.every((r) => r.summary.absent.length === 0 && r.summary.omitted.length === 0)
-  return { module, goals: goals.length, unproved, proved: complete && goals.length > 0 && unproved.length === 0 }
+  for (const { summary } of results) {
+    for (const at of [...summary.absent, ...summary.omitted]) {
+      unproved.push({ location: formatLocus(at), reason: "has no proof" })
+    }
+  }
+  return { module, goals: goals.length, unproved, proved: goals.length > 0 && unproved.length === 0 }
 }

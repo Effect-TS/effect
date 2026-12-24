@@ -2,11 +2,12 @@ import { TlapmBugError, TlaProofError } from "../errors.ts"
 import { lambdify } from "./action.ts"
 import type { Anonymizer } from "./anonymize.ts"
 import { checkEnabledAxioms } from "./enabled-axioms.ts"
-import { isEqualHyp } from "./equality.ts"
+import { isEqualHypShifted } from "./equality.ts"
 import {
   adjoinAll,
   type Defn,
   type Expr,
+  type ExprCore,
   exprifySequent,
   findNamed,
   getAtPrefix,
@@ -22,6 +23,7 @@ import {
   placeAt,
   type Scope,
   type Sequent,
+  stripProps,
   type Warn
 } from "./expression.ts"
 import { hideModule } from "./generate.ts"
@@ -32,6 +34,7 @@ import {
   getUnitHyps,
   type ModuleUnit,
   type Mule,
+  substituteUnit,
   substituteUnitsInPlace
 } from "./module.ts"
 import { type Counter, getUnique, type Proof } from "./proof.ts"
@@ -39,12 +42,14 @@ import type { createSimplifier } from "./simplify.ts"
 import {
   bumpBy,
   consSubstitution,
+  normalizeApply,
   shift,
   shiftExpr,
   substituteExpr,
   substituteHyp,
   substituteSequent,
-  type Substitution
+  type Substitution,
+  type TableSubstitution
 } from "./substitution.ts"
 import { getScopeTime } from "./temporal.ts"
 
@@ -108,12 +113,36 @@ const lambdifyUnits = (
 
 const applyParameters = (units: Array<ModuleUnit>, substitutes: Map<string, Expr>) => {
   const body: Array<ModuleUnit> = []
-  let size = 0
+  const outPos: Array<number> = []
+  const exprs: Array<ExprCore | undefined> = []
+  let inLen = 0
+  let outLen = 0
+  let isIdentity = true
+  const sub: TableSubstitution = {
+    kind: "Table",
+    inLen: 0,
+    outLen: 0,
+    outPos,
+    exprs,
+    tailDelta: 0,
+    isIdentity: true
+  }
   for (let index = 0; index < units.length; index++) {
     const unit = units[index]
     if (unit.kind !== "Constants" && unit.kind !== "Variables") {
-      body.push(unit)
-      size += getHypSize(unit)
+      sub.inLen = inLen
+      sub.outLen = outLen
+      sub.tailDelta = outLen - inLen
+      sub.isIdentity = isIdentity
+      const mapped = isIdentity ? unit : substituteUnit(sub, unit)
+      body.push(mapped)
+      const count = getHypSize(mapped)
+      for (let k = 0; k < count; k++) {
+        outPos[inLen + k] = outLen + k
+        exprs[inLen + k] = undefined
+      }
+      inLen += count
+      outLen += count
       continue
     }
     const count = getHypSize(unit)
@@ -121,8 +150,10 @@ const applyParameters = (units: Array<ModuleUnit>, substitutes: Map<string, Expr
       const name = unit.kind === "Variables" ? unit.names[offset] : unit.declarations[offset].name
       const substitute = substitutes.get(name)
       if (!substitute) throw new TlaProofError(`Parameter ${name} has no substitute`)
-      const substitution = consSubstitution(shiftExpr(size, substitute), shift(0))
-      substituteUnitsInPlace(bumpBy(count - offset - 1, substitution), units, index + 1)
+      outPos[inLen] = ~0
+      exprs[inLen] = stripProps(substitute)
+      inLen++
+      isIdentity = false
     }
   }
   return body
@@ -163,12 +194,6 @@ const localize = (
   const argumentCount = instance.args.length
   const body: Array<ModuleUnit> = []
   let size = 0
-  let isComplained = argumentCount === 0
-  const complain = (text: string) => {
-    if (isComplained) return
-    isComplained = true
-    pipeline.onWarning({ text, channel: "stderr" })
-  }
   for (let index = 0; index < units.length; index++) {
     const unit = units[index]
     const localizeExpr = (expression: Expr) =>
@@ -199,11 +224,6 @@ const localize = (
         continue
       }
       case "Axiom": {
-        complain(
-          `${
-            getLocusPrefix(location)
-          }Instancing produces parametric axioms.\nSuch axioms will be forcibly hidden and cannot be cited.\n(This warning appears at-most once per INSTANCE declaration.)`
-        )
         const axiom: ModuleUnit = {
           ...unit,
           name: unit.name === undefined ? undefined : getLocalizedName(unit.name),
@@ -214,21 +234,22 @@ const localize = (
         continue
       }
       case "Theorem": {
-        complain(
-          `${
-            getAtPrefix(location)
-          }Warning: Instancing produces parametric theorems.\nSuch theorems will be forcibly hidden and cannot be cited.\n(This warning appears at-most once per INSTANCE declaration.)`
+        // It holds for all parameters: they are what it starts with.
+        const expression = substituteExpr(
+          getLocalSubstitution(size, argumentCount, location),
+          placeAt(exprifySequent(unit.sequent), unit)
         )
-        const expression = localizeExpr(placeAt(exprifySequent(unit.sequent), unit))
+        const sequent = expression.kind === "Sequent" ? expression.sequent : { context: [], active: expression }
         body.push({
           ...unit,
           name: unit.name === undefined ? undefined : getLocalizedName(unit.name),
-          sequent: expression.kind === "Sequent"
-            ? expression.sequent
-            : { context: [], active: expression },
+          sequent: {
+            ...sequent,
+            context: [...instance.args.map((name) => getFresh(name, "Constant")), ...sequent.context]
+          },
           proof: { kind: "Omitted", omission: "Elsewhere", location: unit.location }
         })
-        size += 1
+        size += getHypSize(unit)
         continue
       }
       case "Mutate":
@@ -245,7 +266,8 @@ const localize = (
   return body
 }
 
-const localizeAxioms = (units: Array<ModuleUnit>) => {
+// The theorems of an instance suppose its axioms, for the same parameters.
+const localizeAxioms = (units: Array<ModuleUnit>, count: number) => {
   const body: Array<ModuleUnit> = []
   for (let index = 0; index < units.length; index++) {
     const unit = units[index]
@@ -264,10 +286,12 @@ const localizeAxioms = (units: Array<ModuleUnit>) => {
         location
       })
     }
+    const params = Array.from({ length: count }, (_, index) => placeAt({ kind: "Ix", index: count - index }, unit))
+    const axiom = unit.name === undefined
+      ? shiftExpr(1 + count, unit.expression)
+      : placeAt({ kind: "Ix", index: 2 + count }, unit)
     const hyp = getFact(
-      unit.name === undefined
-        ? shiftExpr(1, unit.expression)
-        : placeAt({ kind: "Ix", index: 2 }, unit),
+      count === 0 ? axiom : placeAt(normalizeApply(axiom, params), unit),
       "Visible",
       "Always",
       location
@@ -278,10 +302,14 @@ const localizeAxioms = (units: Array<ModuleUnit>) => {
       const size = distance
       distance += getHypSize(next)
       if (next.kind !== "Theorem") continue
-      const sequent = substituteSequent(shift(1), next.sequent)
+      const [first, rest] = [next.sequent.context.slice(0, count), next.sequent.context.slice(count)]
+      const sequent = substituteSequent(shift(1), { ...next.sequent, context: rest })
       units[offset] = {
         ...next,
-        sequent: { ...sequent, context: [substituteHyp(shift(size), hyp), ...sequent.context] },
+        sequent: {
+          ...sequent,
+          context: [...first, substituteHyp(bumpBy(count, shift(size)), hyp), ...sequent.context]
+        },
         axiomCount: next.axiomCount + 1
       }
     }
@@ -367,7 +395,8 @@ const instantiate = (
       instance,
       isLocal,
       location
-    )
+    ),
+    instance.args.length
   )
 }
 
@@ -457,19 +486,20 @@ export const normalize = (
         const found = findNamed(current, definition.name)
         if (found?.hyp.kind === "Defn") {
           const isMerged = found.hyp.definition.kind === "Recursive" ||
-            isEqualHyp(substituteHyp(shift(found.depth + 1), found.hyp), hyp)
+            isEqualHypShifted(hyp, found.hyp, found.depth + 1)
           if (isMerged) {
-            const rest = queue.slice(index + 1)
-            const substituted = rest.map((entry) => entry.unit)
-            substituteUnitsInPlace(
-              consSubstitution(placeAt({ kind: "Ix", index: found.depth + 1 }, unit), shift(0)),
-              substituted
-            )
-            queue.splice(
-              index + 1,
-              rest.length,
-              ...rest.map((entry, offset) => ({ ...entry, unit: substituted[offset] }))
-            )
+            if (index + 1 < queue.length && queue[index + 1].isAnonymized) {
+              let sub: Substitution = consSubstitution(
+                placeAt({ kind: "Ix", index: found.depth + 1 }, unit),
+                shift(0)
+              )
+              for (let k = index + 1; k < queue.length && queue[k].isAnonymized; k++) {
+                const entry = queue[k]
+                const next = bumpBy(getHypSize(entry.unit), sub)
+                entry.unit = substituteUnit(sub, entry.unit)
+                sub = next
+              }
+            }
             continue
           }
         }
