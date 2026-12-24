@@ -359,6 +359,8 @@ export const make = <R, ER>(
   let buildFiber: Fiber.Fiber<Context.Context<R>, ER> | undefined
   let disposed: Deferred.Deferred<void> | undefined
   const contextEffect = Effect.withFiber<Context.Context<R>, ER>((fiber) => {
+    // A caller can keep this effect, while disposal only replaces the property.
+    if (disposed !== undefined) return self.contextEffect
     if (!buildFiber) {
       buildFiber = Effect.runFork(
         Effect.tap(
