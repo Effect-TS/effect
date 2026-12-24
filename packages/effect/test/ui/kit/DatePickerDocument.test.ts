@@ -465,4 +465,104 @@ describe("DatePicker in a document", { concurrent: false }, () => {
         "picker:close:focus-out"
       ])
     }).pipe(Effect.scoped))
+
+  it.effect("inside a closed shadow root, a press inside the open picker keeps it open and an outside press closes it", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const app = yield* container
+      const host = app.appendChild(document.createElement("div"))
+      const root = host.attachShadow({ mode: "closed" })
+      const into = root.appendChild(document.createElement("div"))
+      yield* BrowserHost.mountEffect(Page, { topLayer: true }, into)
+      yield* tick
+      const byRootId = (id: string) => root.getElementById(id)!
+      // Outside a closed root, a browser shows the host as the target and
+      // leaves the root's contents out of the path. happy-dom doesn't.
+      const send = (target: Element, event: Event) => {
+        const native = Event.prototype.composedPath
+        const inside = () => {
+          const current = event.currentTarget as Node | null
+          return current === null || current === root || root.contains(current)
+        }
+        Object.defineProperties(event, {
+          target: { get: () => inside() ? target : host },
+          composedPath: {
+            value: () => {
+              const path = native.call(event)
+              return inside() ? path : path.slice(path.indexOf(host))
+            }
+          }
+        })
+        target.dispatchEvent(event)
+      }
+      const pressIn = (id: string) => {
+        const target = byRootId(id)
+        send(
+          target,
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            composed: true,
+            isPrimary: true,
+            button: 0,
+            pointerType: "mouse"
+          })
+        )
+      }
+      const clickIn = (id: string) => {
+        pressIn(id)
+        send(
+          byRootId(id),
+          new PointerEvent("click", {
+            bubbles: true,
+            composed: true,
+            detail: 1,
+            pointerType: "mouse"
+          })
+        )
+      }
+      const waitDay = Effect.promise(async () => {
+        for (
+          let i = 0;
+          i < 50 && root.activeElement?.id !== "2026-11-15";
+          i++
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        assert.strictEqual(root.activeElement?.id, "2026-11-15")
+      })
+      const inRootShown = () => {
+        const positioner = byRootId("positioner") as HTMLElement
+        return positioner.hasAttribute("popover")
+          ? positioner.matches(":popover-open")
+          : !positioner.hidden
+      }
+      const logIn = () => byRootId("log").textContent!.split("\n").filter((line) => line !== "")
+      clickIn("trigger")
+      yield* waitDay
+      assert.isTrue(inRootShown())
+      clickIn("input")
+      yield* tick
+      assert.isTrue(inRootShown())
+      assert.deepStrictEqual(logIn(), ["RequestedOpen trigger-press"])
+      clickIn("2026-11-15")
+      yield* tick
+      assert.isFalse(inRootShown())
+      assert.deepStrictEqual(logIn(), [
+        "RequestedOpen trigger-press",
+        "Picked 2026-11-15",
+        "RequestedClose day-press"
+      ])
+      clickIn("trigger")
+      yield* waitDay
+      clickIn("outside")
+      yield* tick
+      assert.isFalse(inRootShown())
+      assert.deepStrictEqual(logIn(), [
+        "RequestedOpen trigger-press",
+        "Picked 2026-11-15",
+        "RequestedClose day-press",
+        "RequestedOpen trigger-press",
+        "RequestedClose outside-press"
+      ])
+    }).pipe(Effect.scoped))
 })

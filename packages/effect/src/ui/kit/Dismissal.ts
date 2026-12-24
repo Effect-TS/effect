@@ -79,7 +79,7 @@ import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Mount from "../Mount.ts"
-import { isElement } from "./internal/dom.ts"
+import { isElement, listenTrees } from "./internal/dom.ts"
 import { onScrollbar } from "./internal/interaction.ts"
 import { claimPress, join, type Layer, listenEscape, rewatch, stackOf, topFor } from "./internal/layers.ts"
 import { inKept } from "./internal/topLayer.ts"
@@ -230,13 +230,8 @@ export const trackDismissal = (
       Effect.sync(() => {
         listenEscape(stack, layer, signal, () => send("escape-key"))
         const capture = { capture: true, signal }
-        document.addEventListener("pointerdown", onPointerDown, capture)
-        document.addEventListener("focusin", onFocusIn, capture)
-        let root = node.getRootNode()
-        while ("host" in root) {
-          root.addEventListener("focusin", onFocusIn as EventListener, capture)
-          root = (root as ShadowRoot).host.getRootNode()
-        }
+        listenTrees(node, "pointerdown", onPointerDown, capture)
+        listenTrees(node, "focusin", onFocusIn, capture)
         join(stack, layer, signal)
       }).pipe(
         Effect.tap(() =>

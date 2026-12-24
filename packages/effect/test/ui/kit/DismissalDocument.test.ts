@@ -277,10 +277,13 @@ describe("Dismissal in a document", { concurrent: false }, () => {
       // happy-dom doesn't retarget, so the document sees the host as a browser
       // does. A move within the root isn't composed and stays inside it.
       const send = (id: string, event: Event) => {
+        const target = root.getElementById(id)!
         if (event.composed) {
-          Object.defineProperty(event, "target", { get: () => host })
+          Object.defineProperty(event, "target", {
+            get: () => (event.currentTarget as Node | null) === root ? target : host
+          })
         }
-        root.getElementById(id)!.dispatchEvent(event)
+        target.dispatchEvent(event)
       }
       const focus = (id: string, composed: boolean) => send(id, new FocusEvent("focusin", { bubbles: true, composed }))
       const tap = (id: string) => {
@@ -309,5 +312,108 @@ describe("Dismissal in a document", { concurrent: false }, () => {
       focus("other", true)
       yield* tick
       assert.deepStrictEqual(log, ["outside-press", "focus-out", "focus-out"])
+    }))
+
+  it.effect("inside a closed shadow root, the layer and its insideSelector stay inside, and another element there is outside", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      const host = app.appendChild(document.createElement("div"))
+      const root = host.attachShadow({ mode: "closed" })
+      root.innerHTML =
+        "<div id=\"editor\"><input id=\"field\"></div><button id=\"anchor\"></button><button id=\"other\"></button>"
+      // Outside a closed root, a browser shows the host as the target and
+      // leaves the root's contents out of the path. happy-dom doesn't.
+      const send = (target: Node, event: Event) => {
+        const native = Event.prototype.composedPath
+        const inside = () => {
+          const current = event.currentTarget as Node | null
+          return current === null || current === root || root.contains(current)
+        }
+        Object.defineProperties(event, {
+          target: { get: () => inside() ? target : host },
+          composedPath: {
+            value: () => {
+              const path = native.call(event)
+              return inside() ? path : path.slice(path.indexOf(host))
+            }
+          }
+        })
+        target.dispatchEvent(event)
+      }
+      const pointer = (id: string, pointerType: string) =>
+        send(
+          root.getElementById(id)!,
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            composed: true,
+            isPrimary: true,
+            button: 0,
+            pointerType
+          })
+        )
+      const tap = (id: string) => {
+        pointer(id, "touch")
+        send(
+          root.getElementById(id)!,
+          new PointerEvent("click", {
+            bubbles: true,
+            composed: true,
+            detail: 1,
+            pointerType: "touch"
+          })
+        )
+      }
+      const focus = (id: string) =>
+        send(root.getElementById(id)!, new FocusEvent("focusin", { bubbles: true, composed: true }))
+      const log: Array<string> = []
+      yield* Effect.forkScoped(
+        Stream.runForEach(
+          Dismissal.trackDismissal(root.getElementById("editor")!, {
+            insideSelector: "#anchor"
+          }),
+          ({ reason }) => Effect.sync(() => log.push(reason))
+        )
+      )
+      yield* tick
+      focus("field")
+      focus("anchor")
+      pointer("anchor", "mouse")
+      tap("anchor")
+      yield* tick
+      assert.deepStrictEqual(log, [])
+      pointer("other", "mouse")
+      tap("other")
+      send(
+        host,
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          composed: true,
+          isPrimary: true,
+          button: 0,
+          pointerType: "mouse"
+        })
+      )
+      send(
+        host,
+        new PointerEvent("click", {
+          bubbles: true,
+          composed: true,
+          detail: 1,
+          pointerType: "mouse"
+        })
+      )
+      yield* tick
+      assert.deepStrictEqual(log, ["outside-press", "outside-press", "outside-press"])
+      focus("other")
+      const outside = app.appendChild(document.createElement("button"))
+      outside.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }))
+      yield* tick
+      assert.deepStrictEqual(log, [
+        "outside-press",
+        "outside-press",
+        "outside-press",
+        "focus-out",
+        "focus-out"
+      ])
     }))
 })
