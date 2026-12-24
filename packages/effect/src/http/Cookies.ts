@@ -1120,13 +1120,10 @@ const scopeCookie = (url: URL, cookie: Cookie, now: number): Cookie | undefined 
       domain,
       hostOnly: hostOnly || undefined,
       path: options.path?.startsWith("/") ? options.path : defaultPath(url.pathname),
-      expires: maxAge !== undefined ? clampedDate(now + Duration.toMillis(maxAge)) : options.expires
+      expires: maxAge !== undefined ? new Date(now + Duration.toMillis(maxAge)) : options.expires
     }
   })
 }
-
-// `Date` is invalid more than 8.64e15 milliseconds away from the epoch
-const clampedDate = (millis: number): Date => new Date(Math.max(-8.64e15, Math.min(millis, 8.64e15)))
 
 /**
  * Parses a cookie header into a record of key-value pairs
