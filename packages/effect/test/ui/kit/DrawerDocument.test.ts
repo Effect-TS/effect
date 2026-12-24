@@ -4,13 +4,23 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Drawer, DrawerProvider } from "effect/ui/kit"
-import { container, holdExits, inIframe, popovers, retarget, tick, visualViewport } from "./utils/document.ts"
+import {
+  container,
+  holdExits,
+  inIframe,
+  popovers,
+  resizeObservers,
+  retarget,
+  tick,
+  visualViewport
+} from "./utils/document.ts"
 
 const Config = Schema.Struct({
   open: Schema.Boolean,
   modal: Schema.Boolean,
   direction: Schema.Literals(["up", "down", "left", "right"]),
   snapPoints: Schema.optional(Schema.Array(Schema.Number)),
+  disableSwipeDismissal: Schema.optional(Schema.Boolean),
   refuse: Schema.Boolean,
   area: Schema.Boolean,
   provider: Schema.Boolean,
@@ -85,6 +95,7 @@ const Page = Html.component({
         swipeDirection: props.direction,
         snapPoints: props.snapPoints,
         snapPoint: model.snapPoint,
+        disableSwipeDismissal: props.disableSwipeDismissal,
         virtualKeyboard: props.keyboard
       },
       onEmit: {
@@ -284,6 +295,34 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.include(root.model()!.events, "RequestedClose:swipe")
       assert.strictEqual(popup()?.getAttribute("data-swipe-dismiss") ?? "", "")
       assert.isFalse(root.model()!.open)
+    }))
+
+  it.effect("disableSwipeDismissal resists a swipe toward the edge and past either end of the snap points", () =>
+    Effect.gen(function*() {
+      const cases = [
+        [{}, 100, "10px", "0.05"],
+        [{ snapPoints: [100] }, 100, "10px", "0.05"],
+        [{ snapPoints: [100, 200], direction: "up" }, 200, "110px", "0"]
+      ] as const
+      const { resize } = yield* resizeObservers
+      for (const [overrides, delta, moved, progress] of cases) {
+        const root = yield* mount({ ...overrides, disableSwipeDismissal: true })
+        sized(popup(), 300, 200)
+        sized(document.getElementById("viewport")!, 300, 800)
+        resize()
+        yield* tick
+        drag(document.getElementById("handle")!, [10, 300], [10, 300 + delta])
+        assert.strictEqual(movement(), moved)
+        assert.strictEqual(
+          document.getElementById("backdrop")!.style.getPropertyValue("--drawer-swipe-progress"),
+          progress
+        )
+        pointer(document, "pointerup", 10, 300 + delta, 0)
+        yield* tick
+        assert.strictEqual(movement(), "0px")
+        assert.notInclude(root.model()!.events, "RequestedClose:swipe")
+        document.body.replaceChildren()
+      }
     }))
 
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>
