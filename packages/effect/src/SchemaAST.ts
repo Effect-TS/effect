@@ -3016,14 +3016,38 @@ export const Objects: new(
           InternalRecord.assignProperty(s.out, outputKey, value)
         }
       }
+      // A declared field converts its own value, so the signature may be unable to
+      // convert the same input. The field's output must still satisfy the signature.
+      const finishValue = (
+        s: ObjectParserState,
+        key: PropertyKey,
+        index: Index,
+        outputKey: PropertyKey | typeof InternalParser.missing,
+        inputValue: unknown,
+        exit: Exit.Exit<unknown, SchemaIssue.Issue>
+      ): Effect.Effect<void, SchemaIssue.Issue, any> => {
+        if (
+          exit._tag === "Success" || !expectedKeys.has(key) || !InternalSchemaCause.getSchemaIssue(exit.cause)
+        ) return finishIndex(s, key, outputKey, inputValue, exit) ?? Exit.void
+        if (!Object.hasOwn(s.out, key)) return Exit.void
+        // Report the original issue, but keep defects from checking the output.
+        const finish = (output: Exit.Exit<unknown, SchemaIssue.Issue>) =>
+          output._tag === "Success"
+            ? Exit.void
+            : wrapPropertyKeyIssue(s, key, InternalSchemaCause.getSchemaIssue(output.cause) ? exit : output) ??
+              Exit.void
+        const output = compile(toType(index.is.type))(s.out[key], s.options)
+        return effectIsExit(output) ? finish(output) : Effect.flatMap(Effect.exit(output), finish)
+      }
       // Keep the delayed callback out of the per-key synchronous path.
       const resumeValue = (
         s: ObjectParserState,
         key: PropertyKey,
+        index: Index,
         outputKey: PropertyKey | typeof InternalParser.missing,
         inputValue: unknown,
         result: Effect.Effect<unknown, SchemaIssue.Issue, any>
-      ) => Effect.flatMap(Effect.exit(result), (exit) => finishIndex(s, key, outputKey, inputValue, exit) ?? Exit.void)
+      ) => Effect.flatMap(Effect.exit(result), (exit) => finishValue(s, key, index, outputKey, inputValue, exit))
       const parseIndex = (
         s: ObjectParserState,
         key: PropertyKey,
@@ -3043,9 +3067,10 @@ export const Objects: new(
         }
         const inputValue = s.input[key]
         const result = index.parserValue(inputValue, s.options, s.mode)
-        return effectIsExit(result)
-          ? finishIndex(s, key, outputKey, inputValue, result) ?? Exit.void
-          : resumeValue(s, key, outputKey, inputValue, result)
+        if (!effectIsExit(result)) return resumeValue(s, key, index, outputKey, inputValue, result)
+        return result._tag === "Failure"
+          ? finishValue(s, key, index, outputKey, inputValue, result)
+          : finishIndex(s, key, outputKey, inputValue, result) ?? Exit.void
       }
       type State = ObjectParserState & {
         indexKeys?: ReadonlyArray<ReadonlyArray<PropertyKey>> | undefined

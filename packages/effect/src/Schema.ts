@@ -4246,7 +4246,8 @@ export interface StructWithRest<
  * TypeScript index signatures also apply to fixed keys. `StructWithRest` does
  * not reject incompatible fixed fields at the call site; use
  * `StructWithRest.ValidateRecords` when you want an explicit type-level
- * compatibility check.
+ * compatibility check. At runtime, a fixed key is accepted when a matching
+ * record accepts either its input or the value produced by its own field.
  *
  * **Example** (Defining structs with string-indexed extra keys)
  *
