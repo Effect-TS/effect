@@ -1172,11 +1172,12 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
           // healthy item beside it may not reach that sleeper.
           wakeWaiters(self, fiber, 1)
         }
+        // A closed scope interrupts new fibers. It waits for this one instead.
+        if (self.state.scope.state._tag === "Closed") return Effect.as(item.finalizer, item)
         // Do not let cleanup delay a replacement acquisition.
-        return Effect.as(
-          Effect.forkIn(Effect.andThen(item.finalizer, onAcquire), self.state.scope, { startImmediately: true }),
-          item
-        )
+        const cleanup = Effect.andThen(item.finalizer, Effect.interruptible(onAcquire))
+        Fiber.runIn(internal.forkUnsafe(fiber, cleanup, true, true, true), self.state.scope)
+        return Effect.succeed(item)
       })
       return internal.onExitPrimitive(
         restore(use) as Effect.Effect<PoolItem<A, E>>,
