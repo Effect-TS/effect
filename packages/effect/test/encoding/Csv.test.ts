@@ -43,6 +43,20 @@ describe("Csv", () => {
       assert.deepStrictEqual(yield* run(["a;\"b;c\""], Csv.decodeString({ delimiter: ";" })), [["a", "b;c"]])
     }))
 
+  it.effect("decodes only unquoted null markers as null", () =>
+    Effect.gen(function*() {
+      const text = ",\"\",,a\r\n\n\"\",\n,\"\""
+      for (let i = 0; i <= text.length; i++) {
+        assert.deepStrictEqual(
+          yield* run([text.slice(0, i), text.slice(i)], Csv.decodeString({ nullMarker: "" })),
+          [[null, "", null, "a"], [null], ["", null], [null, ""]]
+        )
+      }
+      const channel = Csv.decodeString({ headers: true, nullMarker: "\\N" })
+      assert.deepStrictEqual(yield* run(["\\N,b,\n\"\\N\",,\\N"], channel), [{ "\\N": "\\N", b: "", "": null }])
+      assert.strictEqual((yield* Effect.flip(run(["\\N,\"\\N\"\n1,2"], channel))).kind, "Header")
+    }))
+
   it.effect("only escapes quotes with the configured character", () =>
     Effect.gen(function*() {
       const channel = Csv.decodeString({ escape: "\\" })
@@ -102,6 +116,9 @@ describe("Csv", () => {
     }
     for (const escape of ["xx", ",", "\n"]) {
       assert.throws(() => Csv.decodeString({ escape }))
+    }
+    for (const nullMarker of ["a,b", "\"\"", "\n"]) {
+      assert.throws(() => Csv.decodeString({ nullMarker }))
     }
     assert.throws(() => Csv.decodeString({ maxRecordSize: 0 }))
     assert.throws(() => Csv.encodeString({ headers: true }))

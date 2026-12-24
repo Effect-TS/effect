@@ -43,6 +43,44 @@ describe("Csv", () => {
     >()
   })
 
+  it("includes null only when a null marker may be set", () => {
+    const options = {} as Csv.DecodeRecordOptions
+    expect(Csv.decode(options)).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null> | { readonly [x: string]: string | null }>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeString({ nullMarker: "" })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null>>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<string>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeString({ headers: true, nullMarker: "" })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<{ readonly [x: string]: string | null }>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<string>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeSchemaString(person)).type.not.toBeCallableWith(options)
+    expect(Csv.decodeWithPosition).type.not.toBeCallableWith(
+      {} as Csv.DecodeRecordOptions & { readonly headers?: false }
+    )
+  })
+
   it("selects encoded input from literal columns", () => {
     expect(Csv.encodeString()).type.toBe<
       Channel.Channel<
