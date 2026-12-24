@@ -834,6 +834,21 @@ describe("PubSub", () => {
       assert.strictEqual(yield* PubSub.publish(pubsub, 1), false)
     }))
 
+  it.effect("a sliding publish that yields before handling its surplus returns false after shutdown", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.sliding<number>({ capacity: 1, replay: 1 })
+      yield* PubSub.subscribe(pubsub)
+      yield* PubSub.publish(pubsub, 1)
+      const publisher = yield* PubSub.publish(pubsub, 2).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 3),
+        Effect.forkChild({ startImmediately: true })
+      )
+      assert.isUndefined(publisher.pollUnsafe())
+      yield* PubSub.shutdown(pubsub)
+      assert.isFalse(yield* Fiber.join(publisher))
+      assert.strictEqual(pubsub.pubsub.replayWindow().take(), 1)
+    }))
+
   it.effect("publishAll returns false after shutdown", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<number>()
