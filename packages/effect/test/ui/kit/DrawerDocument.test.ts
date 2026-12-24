@@ -20,6 +20,7 @@ const Config = Schema.Struct({
   modal: Schema.Boolean,
   direction: Schema.Literals(["up", "down", "left", "right"]),
   snapPoints: Schema.optional(Schema.Array(Schema.Number)),
+  disableSwipeDismissal: Schema.optional(Schema.Boolean),
   refuse: Schema.Boolean,
   area: Schema.Boolean,
   provider: Schema.Boolean,
@@ -106,6 +107,7 @@ const Page = Html.component({
         swipeDirection: props.direction,
         snapPoints: props.snapPoints,
         snapPoint: model.snapPoint,
+        disableSwipeDismissal: props.disableSwipeDismissal,
         virtualKeyboard: props.keyboard
       },
       onEmit: {
@@ -305,6 +307,53 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.include(root.model()!.events, "RequestedClose:swipe")
       assert.strictEqual(popup()?.getAttribute("data-swipe-dismiss") ?? "", "")
       assert.isFalse(root.model()!.open)
+    }))
+
+  it.effect("disableSwipeDismissal resists a swipe toward the edge and past the lowest snap point", () =>
+    Effect.gen(function*() {
+      for (const overrides of [{}, { snapPoints: [100] }]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { resize } = yield* resizeObservers
+          const root = yield* mount({ ...overrides, disableSwipeDismissal: true })
+          sized(popup(), 300, 400)
+          sized(document.getElementById("viewport")!, 300, 800)
+          resize()
+          yield* tick
+          drag(document.getElementById("handle")!, [10, 300], [10, 400])
+          assert.strictEqual(movement(), "10px")
+          assert.strictEqual(
+            document.getElementById("backdrop")!.style.getPropertyValue("--drawer-swipe-progress"),
+            "0.025"
+          )
+          pointer(document, "pointerup", 10, 400, 0)
+          yield* tick
+          assert.notInclude(root.model()!.events, "RequestedClose:swipe")
+          assert.strictEqual(movement(), "0px")
+        }))
+      }
+    }))
+
+  it.effect("resists past the tallest snap point without turning a drag back into a dismiss", () =>
+    Effect.gen(function*() {
+      const { resize } = yield* resizeObservers
+      const root = yield* mount({ snapPoints: [100, 200], direction: "up" })
+      sized(popup(), 300, 400)
+      sized(document.getElementById("viewport")!, 300, 800)
+      resize()
+      yield* tick
+      const handle = document.getElementById("handle")!
+      drag(handle, [10, 300], [10, 500])
+      assert.strictEqual(movement(), "110px")
+      pointer(document, "pointerup", 10, 500, 0)
+      yield* tick
+      assert.strictEqual(root.model()!.snapPoint, 200)
+      drag(handle, [10, 100], [10, 500])
+      pointer(document, "pointermove", 10, 112)
+      pointer(document, "pointerup", 10, 112, 0)
+      yield* tick
+      assert.isTrue(root.model()!.open)
+      assert.strictEqual(root.model()!.snapPoint, 200)
+      assert.strictEqual(movement(), "0px")
     }))
 
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>
