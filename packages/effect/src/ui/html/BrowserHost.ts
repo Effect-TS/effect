@@ -845,25 +845,9 @@ export const defineElement = <
         this["~root"]?.setProps(this["~props"]())
       }
       connectedCallback() {
-        // The scope is set before the root, so a listener that moves the element while it mounts keeps the root.
+        // Set before anything that runs user code, so moving the element while it mounts keeps the one root.
         if (this["~scope"] !== undefined || live === undefined) return
         const { context, shared } = live
-        // happy-dom's upgrade doesn't report the attributes an element already has, which browsers do.
-        for (const name of observed) {
-          const value = this.getAttribute(name)
-          if (value !== (this["~seen"][name] ?? null)) {
-            this.attributeChangedCallback(name, null, value)
-          }
-        }
-        // Properties set before the upgrade shadow the accessors, and are applied after the attributes.
-        for (const key of keys) {
-          if (!Object.hasOwn(this, key)) continue
-          const value = (this as any)[key]
-          delete (this as any)[key]
-          ;(this as any)[key] = value
-        }
-        const container = this["~shadow"] || this
-        container.textContent = ""
         const instance = this["~scope"] = Scope.forkUnsafe(
           Context.get(context, Scope.Scope),
           "sequential"
@@ -879,27 +863,45 @@ export const defineElement = <
               }
             })
           ).pipe(
-            Effect.andThen(mountRoot(
-              component as unknown as Component.Any,
-              this["~props"](),
-              container as globalThis.Element,
-              {
-                head: false,
-                key: `${tag}:${mounts++}`,
-                fallback: options.fallback,
-                query: options.query,
-                onEmit: (event: Events) =>
-                  this.dispatchEvent(
-                    new view.CustomEvent(event._tag.toLowerCase(), {
-                      detail: event,
-                      bubbles: true,
-                      composed: true
-                    })
-                  )
-              },
-              undefined,
-              shared
-            )),
+            Effect.andThen(() => {
+              // happy-dom's upgrade doesn't report the attributes an element already has, which browsers do.
+              for (const name of observed) {
+                const value = this.getAttribute(name)
+                if (value !== (this["~seen"][name] ?? null)) {
+                  this.attributeChangedCallback(name, null, value)
+                }
+              }
+              // Properties set before the upgrade shadow the accessors, and are applied after the attributes.
+              for (const key of keys) {
+                if (!Object.hasOwn(this, key)) continue
+                const value = (this as any)[key]
+                delete (this as any)[key]
+                ;(this as any)[key] = value
+              }
+              const container = this["~shadow"] || this
+              container.textContent = ""
+              return mountRoot(
+                component as unknown as Component.Any,
+                this["~props"](),
+                container as globalThis.Element,
+                {
+                  head: false,
+                  key: `${tag}:${mounts++}`,
+                  fallback: options.fallback,
+                  query: options.query,
+                  onEmit: (event: Events) =>
+                    this.dispatchEvent(
+                      new view.CustomEvent(event._tag.toLowerCase(), {
+                        detail: event,
+                        bubbles: true,
+                        composed: true
+                      })
+                    )
+                },
+                undefined,
+                shared
+              )
+            }),
             Effect.map((root) => {
               this["~root"] = root
               // A listener for an event emitted while mounting can have changed the props.

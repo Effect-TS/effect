@@ -6006,8 +6006,15 @@ describe("BrowserHost", { concurrent: false }, () => {
           if (ready++ > 0) return
           element.text = "updated"
           element.setAttribute("size", "large")
-          second.appendChild(element)
+          first.appendChild(element)
         })
+        class Fallback extends HTMLElement {
+          disconnectedCallback() {
+            second.appendChild(element)
+          }
+        }
+        customElements.define("ce-ready-fallback", Fallback)
+        element.appendChild(new Fallback())
         first.appendChild(element)
         expect(ready).toBe(1)
         yield* tick
@@ -6017,6 +6024,38 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* tick
         expect(ready).toBe(1)
         expect(closed).toBe(1)
+      }).pipe(Effect.scoped))
+
+    it.effect("an element whose mount threw mounts again when it is moved", () =>
+      Effect.gen(function*() {
+        const Label = Html.component({
+          name: "CeRetry",
+          props: Schema.Struct({ text: Schema.String }),
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.span(h.props.text)
+        })
+        let reads = 0
+        yield* Layer.build(
+          BrowserHost.defineElement("ce-retry", Label, {
+            props: {
+              get text() {
+                if (reads++ === 0) throw new Error("not ready")
+                return "ready"
+              }
+            }
+          })
+        )
+
+        const element = document.createElement("ce-retry")
+        const first = yield* container
+        const second = yield* container
+        expect(() => first.appendChild(element)).toThrow("not ready")
+        second.appendChild(element)
+        expect(element.textContent).toBe("ready")
       }).pipe(Effect.scoped))
 
     it.effect("a click in an element nested in another root reaches each root's handler once", () =>
