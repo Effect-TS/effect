@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest"
-import { ByteSize, Effect, ErrorReporter, FileSystem, identity, Path, Schema, Sink, Stream, Unify } from "effect"
+import { ByteSize, Effect, ErrorReporter, Exit, FileSystem, identity, Path, Schema, Sink, Stream, Unify } from "effect"
 import { HttpClientRequest, HttpIncomingMessage, HttpServerRequest, Multipart, MultipartParser } from "effect/http"
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable"
 import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert"
@@ -235,6 +235,20 @@ describe("Multipart", () => {
       strictEqual(fileParts, 1)
       strictEqual(error._tag, "MultipartError")
       strictEqual(error.reason._tag, "BodyTooLarge")
+    }))
+
+  it.effect("reports the defect of an upstream finalizer after a truncated body", () =>
+    Effect.gen(function*() {
+      const exit = yield* Stream.make(
+        new TextEncoder().encode("--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nx")
+      ).pipe(
+        Stream.ensuring(Effect.die("finalizer")),
+        Stream.pipeThroughChannel(Multipart.makeChannel({ "content-type": "multipart/form-data; boundary=b" })),
+        Stream.runDrain,
+        Effect.exit
+      )
+
+      deepStrictEqual(exit, Exit.die("finalizer"))
     }))
 
   const activeFileParts = (error: Multipart.MultipartError) =>
