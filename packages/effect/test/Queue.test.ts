@@ -1041,6 +1041,37 @@ describe("Queue", () => {
       assert.strictEqual(next, 2)
     }))
 
+  it.effect("zero-capacity takers get pending offers after another take empties the buffer", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(0)
+      const first = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
+      const second = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
+      const producer = yield* Effect.forkChild(Queue.offerAll(queue, [1, 2, 3]), { startImmediately: true })
+
+      // Runs before the scheduled wake-up of the waiting takers
+      assert.strictEqual(yield* Queue.take(queue), 1)
+      const late = yield* Effect.forkChild(Queue.offer(queue, 4), { startImmediately: true })
+      yield* Effect.yieldNow
+
+      assert.deepStrictEqual(first.pollUnsafe(), Exit.succeed(2))
+      assert.deepStrictEqual(second.pollUnsafe(), Exit.succeed(3))
+      assert.deepStrictEqual(producer.pollUnsafe(), Exit.succeed([]))
+      assert.isUndefined(late.pollUnsafe())
+    }))
+
+  it.effect("a zero-capacity batch take leaves pending offers for the next waiting taker", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(0)
+      const batch = yield* Effect.forkChild(Queue.takeAll(queue), { startImmediately: true })
+      const single = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
+      const producer = yield* Effect.forkChild(Queue.offerAll(queue, [1, 2, 3]), { startImmediately: true })
+      yield* Effect.yieldNow
+
+      assert.deepStrictEqual(batch.pollUnsafe(), Exit.succeed([1, 2]))
+      assert.deepStrictEqual(single.pollUnsafe(), Exit.succeed(3))
+      assert.deepStrictEqual(producer.pollUnsafe(), Exit.succeed([]))
+    }))
+
   it.effect("clear preserves a defect merged with Done", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.unbounded<number, Cause.Done>()

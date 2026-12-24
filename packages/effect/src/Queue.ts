@@ -2155,9 +2155,12 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
     }
     return false
   }
+  // At zero capacity the buffer holds one message per waiting taker. Refill it,
+  // or a taker whose message went to another take waits beside these offers.
+  if (self.capacity <= 0) scheduleReleaseTaker(self as Queue<A, E>)
   // Resuming a producer can synchronously take, offer, or shut down this queue.
   for (const entry of self.state.offers) {
-    let n = self.capacity - self.messages.length
+    let n = (self.capacity <= 0 ? self.state.takers.size : self.capacity) - self.messages.length
     if (n <= 0) break
     // A producer resumed earlier in this loop can be waiting for these messages.
     scheduleReleaseTaker(self as Queue<A, E>)
