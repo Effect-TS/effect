@@ -20,7 +20,7 @@ const padding = (element: HTMLElement, side: "start" | "end") =>
 const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x: 0, y: top, width, height })
 
 // The hidden scroller that records the lowest scroll limit.
-const probes = () => document.querySelectorAll<HTMLElement>("body > [aria-hidden]")
+const probes = () => document.querySelectorAll<HTMLElement>("html > [aria-hidden=true]")
 
 /**
  * Places the list at `listTop` with `trailing` pixels after it in the
@@ -37,7 +37,12 @@ const layout = (
   Effect.acquireRelease(
     Effect.sync(() => {
       const original = Element.prototype.getBoundingClientRect
-      const scrollTopOf = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!
+      const scrolls = (["clientHeight", "scrollHeight", "scrollTop"] as const).map((key) =>
+        [
+          key,
+          [HTMLElement.prototype, Element.prototype].find((prototype) => Object.hasOwn(prototype, key))!
+        ] as const
+      ).map(([key, prototype]) => [key, prototype, Object.getOwnPropertyDescriptor(prototype, key)!] as const)
       const windowScrollTo = window.scrollTo
       const height = page ? window.innerHeight : 100
       let stored = 0
@@ -65,20 +70,33 @@ const layout = (
         Number(list().querySelector(".item")?.getAttribute("data-index") ?? 0) * itemSize
       // The hidden scroller, clamped by the same layouts. The viewport here never resizes.
       let probed = 0
-      const probe = () => (probed = Math.min(probed, listHeight()))
-      const isProbe = (element: Element) => (element.firstElementChild as HTMLElement | null)?.style?.height === "200%"
-      Object.defineProperty(Element.prototype, "scrollTop", {
-        configurable: true,
-        get(this: Element) {
-          return isProbe(this) ? probe() : scrollTopOf.get!.call(this)
-        },
-        set(this: Element, value: number) {
-          if (isProbe(this)) {
-            probed = value
-            probe()
-          } else scrollTopOf.set!.call(this, value)
-        }
-      })
+      const probeClient = page ? 0 : height
+      const probeExtent = () => {
+        const content = probes()[0]?.firstElementChild?.firstElementChild as HTMLElement | null | undefined
+        return Math.round(listHeight() + (parseFloat(content?.style.marginTop ?? "") || 0))
+      }
+      const probe = () => (probed = Math.max(0, Math.min(probed, probeExtent() - probeClient)))
+      const probeScrolls = {
+        clientHeight: () => probeClient,
+        scrollHeight: () => Math.max(probeClient, probeExtent()),
+        scrollTop: probe
+      }
+      for (const [key, prototype, original] of scrolls) {
+        const isProbe = (element: Element) =>
+          element.parentElement !== null && [...probes()].includes(element.parentElement)
+        Object.defineProperty(prototype, key, {
+          configurable: true,
+          get(this: Element) {
+            return isProbe(this) ? probeScrolls[key]() : original.get!.call(this)
+          },
+          set(this: Element, value: number) {
+            if (isProbe(this)) {
+              probed = value
+              probe()
+            } else original.set?.call(this, value)
+          }
+        })
+      }
       const top = () => {
         if (hidden) return 0
         probe()
@@ -140,14 +158,14 @@ const layout = (
         setTrailing: (value: number) => void (after = value),
         scrollTop: top,
         original,
-        scrollTopOf,
+        scrolls,
         windowScrollTo
       }
     }),
-    ({ original, scrollTopOf, windowScrollTo }) =>
+    ({ original, scrolls, windowScrollTo }) =>
       Effect.sync(() => {
         Element.prototype.getBoundingClientRect = original
-        Object.defineProperty(Element.prototype, "scrollTop", scrollTopOf)
+        for (const [key, prototype, original] of scrolls) Object.defineProperty(prototype, key, original)
         window.scrollTo = windowScrollTo
         for (const key of ["clientHeight", "scrollHeight", "scrollTop"]) {
           Reflect.deleteProperty(document.documentElement, key)
@@ -1394,6 +1412,30 @@ describe("VirtualList in a document", { concurrent: false }, () => {
             assert.strictEqual(events.at(-1)?.atEnd, false)
           }))
         }
+      }
+    }))
+
+  it.effect("keeps a script's scroll next to, or in place of, a clamp", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const beside of [0, 24]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 5, size: 273 }
+          const { item, scrollTo, scrollTop, setTrailing } = yield* Steps([{ count: 6, followEnd: true }], { tall })
+          scrollTo(tall.size)
+          yield* tick
+
+          // Without content beside the list to make up for it, the row's shrink clamps the offset to 237.
+          setTrailing(beside)
+          tall.size = 237
+          assert.strictEqual(scrollTop(), 237 + beside)
+          if (beside === 0) tall.size = 261
+          const to = beside === 0 ? 236 : 237
+          document.querySelector<HTMLElement>(".viewport")!.scrollTop = to
+          notify(item(tall.index))
+          yield* tick
+          assert.strictEqual(scrollTop(), to)
+        }))
       }
     }))
 

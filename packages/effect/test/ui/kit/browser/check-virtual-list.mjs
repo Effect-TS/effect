@@ -25,7 +25,18 @@ const cases = [
     name: "script scrolls as content and viewport shrink",
     steps: [{ ...tall(237), ...viewport(76) }, scroll(237)],
     kept: 237
-  }
+  },
+  {
+    name: "script scrolls as content shrinks and the viewport's padding grows",
+    steps: [{ ...tall(237), "--padding": 24 }, scroll(237)],
+    kept: 237
+  },
+  {
+    name: "script scrolls as content shrinks and a footer grows",
+    steps: [{ ...tall(237), "--footer": 24 }, scroll(237)],
+    kept: 237
+  },
+  { name: "script scrolls 1px from a clamp", steps: [tall(237), tall(261), scroll(236)], kept: 236 }
 ]
 
 await run("virtual-list", async ({ browser, expect, failures, url }) => {
@@ -43,9 +54,15 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
         ? { at: Math.abs(element.scrollLeft), limit: element.scrollWidth - element.clientWidth }
         : { at: element.scrollTop, limit: element.scrollHeight - element.clientHeight }
     })
-  const isAt = ({ at, limit }, offset = limit) => Math.abs(at - offset) <= 1
+  // Zoomed offsets land on whole physical pixels.
+  const isAt = ({ at, limit }, offset = limit) => Math.abs(at - offset) < 1
+  const pageSize = () =>
+    page.evaluate(() => {
+      const { scrollHeight, scrollWidth } = document.scrollingElement
+      return { scrollHeight, scrollWidth }
+    })
 
-  for (const query of ["", "?horizontal", "?horizontal&rtl", "?dialog", "?zoom=2"]) {
+  for (const query of ["", "?horizontal", "?horizontal&rtl", "?dialog", "?zoom=2", "?horizontal&rtl&contained"]) {
     for (const { kept, name, steps } of cases) {
       const what = `${name} (${query})`
       await page.goto(url + "virtual-list.html" + query)
@@ -57,6 +74,8 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
       await settle()
       const start = await state()
       expect(start.limit > 0 && isAt(start), what + ": starts at the end", start)
+      const size = await pageSize()
+      expect(size.scrollWidth <= 800 && size.scrollHeight <= 600, what + ": doesn't extend the page", size)
 
       await page.evaluate((steps) => {
         const element = document.querySelector(".viewport")

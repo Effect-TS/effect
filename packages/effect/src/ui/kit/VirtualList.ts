@@ -153,11 +153,12 @@
  * (width when horizontal) and an `overflow` that scrolls.
  *
  * With `followEnd`, `viewport` and `list` also write an `anchor-name`, and a
- * hidden element in the page's body, or the dialog or popover around the list,
- * follows their sizes. This lets the list tell the browser moving the scroll
- * position back as content shrinks from a scroll by a script. Without CSS
- * anchor positioning, the list can lose its end if content shrinks and regrows
- * at once.
+ * hidden element in the `<html>` element, or the dialog or popover around the
+ * list, follows their sizes. This lets the list tell the browser moving the
+ * scroll position back as content shrinks from a scroll by a script. Without
+ * CSS anchor positioning, or if anything else in the viewport changes size at
+ * the same time, the list can lose its end when content shrinks and regrows at
+ * once.
  *
  * **Limits**
  *
@@ -450,47 +451,57 @@ const TrackVirtualListArgs = {
 type TrackVirtualListArgs = Schema.Struct<typeof TrackVirtualListArgs>["Type"]
 
 /**
- * Records the lowest scroll limit the list and its viewport have had, even if
- * it has since moved back up. Reading their sizes later would miss that, but
- * the browser clamps the offset of a hidden scroller, whose limit is the list's
- * size less the viewport's, in the same layout as the viewport's own. Without
- * anchor positioning it never moves.
+ * Records the lowest scroll limit the viewport has had, even if it has since
+ * moved back up. Reading sizes later would miss that, but a hidden scroller as
+ * tall as the viewport, around content as tall as the list, is clamped in the
+ * same layouts. Without anchor positioning it never moves.
  */
 const limitProbe = (list: HTMLElement, viewport: HTMLElement | null, horizontal: boolean) => {
   const document = list.ownerDocument
-  const element = document.createElement("div")
-  const content = element.appendChild(document.createElement("div"))
-  const size = horizontal ? "width" : "height"
-  const scroll = horizontal ? "scrollLeft" : "scrollTop"
+  const append = (parent: Node, style: string) => {
+    const element = document.createElement("div")
+    element.style.cssText = style
+    return parent.appendChild(element)
+  }
   const sizeOf = (host: HTMLElement | null, fallback: string) =>
     host === null
       ? "0px"
-      : `anchor-size(${
-        document.defaultView!.getComputedStyle(host).getPropertyValue("anchor-name").split(",")[0]
-      } ${size},${fallback})`
-  element.setAttribute("aria-hidden", "true")
-  // WebKit lays out the fallback sizes first, so they must leave room to
-  // scroll. The extra length keeps a list shorter than its viewport measurable.
-  element.style.cssText = `position:fixed;right:100%;bottom:100%;width:1px;height:1px;${size}:calc(${
-    sizeOf(list === viewport ? null : list, "10000000px")
-  } - ${sizeOf(viewport, "0px")} + 100000px);overflow:hidden;overflow-anchor:none;visibility:hidden;direction:ltr`
-  content.style.cssText = `width:1px;height:1px;${size}:200%`
+      : `anchor-size(${document.defaultView!.getComputedStyle(host).getPropertyValue("anchor-name").split(",")[0]} ${
+        horizontal ? "width" : "height"
+      },${fallback})`
   // An anchor in the top layer only sizes what is in there with it.
   const root = list.getRootNode()
-  ;(list.closest("dialog,[popover]") ?? (root === document ? document.body : root)).appendChild(element)
+  // Only a positioned element can take an anchor's size, so this one passes the
+  // list's on as its width, which percentage padding resolves against. Scaled to
+  // nothing, it can't extend a page. WebKit lays out the fallback sizes first,
+  // so they must leave room to scroll.
+  const element = append(
+    list.closest("dialog,[popover]") ?? (root === document ? document.documentElement : root),
+    `position:fixed;left:0;top:0;transform:scale(0);writing-mode:horizontal-tb;visibility:hidden;width:${
+      sizeOf(list === viewport ? null : list, "10000000px")
+    };height:${sizeOf(viewport, "0px")}`
+  )
+  element.setAttribute("aria-hidden", "true")
+  const scroller = append(element, "height:100%;overflow:hidden;overflow-anchor:none")
+  const content = append(scroller, "padding-top:100%")
   // Scroll offsets are in the zoomed pixels of their own scroller.
   element.style.setProperty("zoom", String(list.currentCSSZoom / element.currentCSSZoom))
+  const room = () => scroller.scrollHeight - scroller.clientHeight
+  // The size of everything else in the viewport, such as its padding.
+  let rest = 0
   let armed = 0
-  let range = 0
   return {
     viewport,
     element,
     arm: (limit: number) => {
-      range = limit
-      element[scroll] = 1e9
-      armed = element[scroll]
+      const next = rest + limit - room()
+      if (next !== rest) content.style.marginTop = (rest = next) + "px"
+      scroller.scrollTop = 1e9
+      armed = scroller.scrollTop
     },
-    lowest: () => Math.max(0, range - armed + element[scroll])
+    // If anything else changed size, the viewport may never have had this limit.
+    clamped: (top: number, limit: number) =>
+      scroller.scrollTop < armed && Math.abs(top - scroller.scrollTop) < 1 && Math.abs(room() - limit) < 1
   }
 }
 
@@ -641,8 +652,8 @@ const TrackVirtualList = Mount.makeStream(
         // rounded scroll limit, even if the limit has moved back up since.
         const clamped = () => {
           const top = scrollTop()
-          return top < seen &&
-            [extent(), probe?.lowest() ?? range].some((limit) => limit < range && Math.abs(top - limit) <= 1.5)
+          const limit = extent()
+          return top < seen && ((limit < range && top >= limit - 1.5) || probe?.clamped(top, limit) === true)
         }
         // Record a clamp so subsequent scrolls count as movement.
         const moved = () => {

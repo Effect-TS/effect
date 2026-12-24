@@ -8,6 +8,11 @@ const horizontal = search.has("horizontal")
 const root = document.getElementById("root")!
 root.classList.toggle("horizontal", horizontal)
 if (search.has("rtl")) root.dir = "rtl"
+// `?contained` makes an RTL body the containing block of fixed elements.
+if (search.has("contained")) {
+  document.body.dir = "rtl"
+  document.body.style.transform = "translateZ(0)"
+}
 // `?zoom` zooms an ancestor of the list, but not the page's body.
 root.style.zoom = search.get("zoom") ?? ""
 const target = search.has("dialog") ? root.appendChild(document.createElement("dialog")) : root
@@ -28,13 +33,14 @@ const Page = Html.component({
         props: { count: 6, itemSize: 20, followEnd: true, ...(horizontal ? { horizontal } : {}) },
         onEmit: () => undefined,
         view: (list) =>
-          list.viewport(h.div.class("viewport")).children(
+          list.viewport(h.div.class("viewport")).children([
             list.list(h.ul.class("list")).children(
               list.items.map((index) =>
                 list.item({ element: h.li.class("item").key(String(index)), index }).children("Item " + index)
               )
-            )
-          )
+            ),
+            h.div.class("footer")
+          ])
       })
     )
 })

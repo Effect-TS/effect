@@ -5,11 +5,13 @@
     <style>
       body, dialog { margin: 0; border: 0; padding: 0 }
       ul { margin: 0; list-style: none }
-      .viewport { height: var(--viewport, 100px); width: 300px; overflow-y: auto }
+      .viewport { height: var(--viewport, 100px); width: 300px; overflow-y: auto; box-sizing: border-box; padding-bottom: var(--padding, 0) }
+      .footer { height: var(--footer, 0) }
       .item { height: var(--row, 20px); overflow: hidden }
       .item[data-index="5"] { height: var(--tall, 273px) }
-      .horizontal .viewport { height: 60px; width: var(--viewport, 100px); overflow: auto hidden }
-      .horizontal .list { display: flex; width: max-content }
+      .horizontal .viewport { height: 60px; width: var(--viewport, 100px); overflow: auto hidden; display: flex; padding: 0; padding-inline-end: var(--padding, 0) }
+      .horizontal .footer { flex: none; height: auto; width: var(--footer, 0) }
+      .horizontal .list { display: flex; flex: none; width: max-content }
       .horizontal .item { flex: none; height: 20px; width: var(--row, 20px) }
       .horizontal .item[data-index="5"] { width: var(--tall, 273px) }
     </style>
