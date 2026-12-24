@@ -151,3 +151,14 @@ it("parametric case insensitive with multiple routes", () => {
     assert.deepStrictEqual(result.params, params)
   })
 })
+
+it("keeps parameters aligned when lower case is longer than the original", () => {
+  const router = make()
+  router.on("GET", "/users/:name/Posts", true)
+  router.on("GET", "/İ/:id", true)
+  router.on("GET", "/İ/Static", true)
+
+  assert.deepEqual(router.find("GET", "/USERS/%C4%B0stanbul/POSTS")?.params, { name: "İstanbul" })
+  assert.deepEqual(router.find("GET", "/%C4%B0/aBc")?.params, { id: "aBc" })
+  assert.deepEqual(router.find("GET", "/%C4%B0/STATIC")?.params, {})
+})

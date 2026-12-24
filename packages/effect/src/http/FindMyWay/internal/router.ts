@@ -168,7 +168,7 @@ class RouterImpl<A> implements Router.Router<A> {
       ) {
         let staticNodePath = pattern.slice(parentNodePathIndex, i)
         if (!this.options.caseSensitive) {
-          staticNodePath = staticNodePath.toLowerCase()
+          staticNodePath = toLowerCase(staticNodePath)
         }
         staticNodePath = this.escapePercent(staticNodePath.split("::").join(":"))
         // add the static part of the route to the tree
@@ -268,7 +268,7 @@ class RouterImpl<A> implements Router.Router<A> {
     }
 
     if (!this.options.caseSensitive) {
-      pattern = pattern.toLowerCase() as Router.PathInput
+      pattern = toLowerCase(pattern) as Router.PathInput
     }
 
     if (pattern === "*") {
@@ -306,7 +306,7 @@ class RouterImpl<A> implements Router.Router<A> {
       if (this.singleParamDisabled[method] !== true) {
         let prefix = path.slice(0, path.indexOf(":"))
         if (!this.options.caseSensitive) {
-          prefix = prefix.toLowerCase()
+          prefix = toLowerCase(prefix)
         }
         prefix = this.escapePercent(prefix)
         const store = this.singleParamRoutes[method] ??= new Map()
@@ -404,7 +404,7 @@ class RouterImpl<A> implements Router.Router<A> {
     const originPath = path
 
     if (!clean && this.options.caseSensitive === false) {
-      path = path.toLowerCase()
+      path = toLowerCase(path)
     }
 
     const maxParamLength = this.options.maxParamLength
@@ -869,6 +869,15 @@ function removeDuplicateSlashes(path: string): Router.PathInput {
     return path as Router.PathInput
   }
   return path.replace(/\/\/+/g, "/") as Router.PathInput
+}
+
+// Parameters are cut from the original path at offsets into the lower-cased one,
+// so the length has to stay the same. Only "İ" (U+0130) gets longer: keep it.
+function toLowerCase(path: string): string {
+  const lower = path.toLowerCase()
+  return lower.length === path.length
+    ? lower
+    : path.replace(/[^İ]+/g, (text) => text.toLowerCase())
 }
 
 function trimLastSlash(path: string): Router.PathInput {
