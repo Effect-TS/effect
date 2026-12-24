@@ -54,21 +54,27 @@ it.layer(
 )("PersistedQueue.retrySchedule defects", (it) => {
   it.effect("retries with the default schedule when the retry schedule throws or dies", () =>
     Effect.gen(function*() {
+      let calls = 0
       const queue = yield* PersistedQueue.make({
         name: "retry-schedule-defect",
         schema: Item,
-        retrySchedule: Schedule.modifyDelay(Schedule.spaced(10), ({ attempt }) => {
-          if (attempt === 1) throw new Error("bad schedule")
+        retrySchedule: Schedule.modifyDelay(Schedule.spaced(10), () => {
+          // the schedule is replayed on every failure, so its own attempt is always 1 here
+          if (++calls === 1) throw new Error("bad schedule")
           return Effect.die("bad schedule")
         })
       })
+      const takeFail = queue.take((_, { attempts }) => Effect.fail(attempts)).pipe(Effect.flip)
       yield* queue.offer({ n: 1n })
+      assert.strictEqual(yield* takeFail, 1)
 
-      for (const delay of [1000, 2000]) {
-        assert.strictEqual(yield* queue.take(() => Effect.fail("boom")).pipe(Effect.flip), "boom")
-        yield* TestClock.adjust(delay)
+      for (const [delay, attempts] of [[1000, 2], [2000, 3]]) {
+        const fiber = yield* Effect.forkScoped(takeFail)
+        yield* TestClock.adjust(delay - 1)
+        assert.isUndefined(fiber.pollUnsafe())
+        yield* TestClock.adjust(1)
+        assert.strictEqual(yield* Fiber.join(fiber), attempts)
       }
-      assert.strictEqual(yield* queue.take((_, { attempts }) => Effect.succeed(attempts)), 3)
     }))
 })
 
