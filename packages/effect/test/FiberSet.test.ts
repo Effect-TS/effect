@@ -5,6 +5,52 @@ import { TestClock } from "effect/testing"
 import { assertRegistersDuringStartup } from "./utils/forkRegistration.ts"
 
 describe("FiberSet", () => {
+  it.effect("iterates open and closed containers", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const set = yield* FiberSet.make().pipe(Scope.provide(scope))
+      const fiber = yield* FiberSet.run(set, Effect.never)
+      assert.deepStrictEqual([...set], [fiber])
+      strictEqual(yield* FiberSet.size(set), 1)
+
+      yield* Scope.close(scope, Exit.void)
+
+      strictEqual(yield* FiberSet.size(set), 0)
+      assert.deepStrictEqual([...set], [])
+      assert.deepStrictEqual(globalThis.Array.from(set), [])
+      const iterator = set[Symbol.iterator]()
+      strictEqual(iterator.next().done, true)
+      strictEqual(iterator.next().done, true)
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+    }))
+
+  it.effect("iterates while interrupting fibers and running scope finalizers", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const observed: Array<number> = []
+      const ready = yield* Deferred.make<void>()
+      let observe: () => void = () => {}
+      yield* Scope.addFinalizer(scope, Effect.sync(() => observe()))
+      const set = yield* FiberSet.make().pipe(Scope.provide(scope))
+      observe = () => {
+        observed.push([...set].length)
+      }
+      const fiber = yield* FiberSet.run(
+        set,
+        Deferred.succeed(ready, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Effect.sync(observe))
+        )
+      )
+      yield* Deferred.await(ready)
+      strictEqual(yield* FiberSet.size(set), 1)
+
+      yield* Scope.close(scope, Exit.void)
+
+      assert.deepStrictEqual(observed, [0, 0])
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+    }))
+
   it.effect("run registers a fiber even when it interrupts its forker during startup", () =>
     assertRegistersDuringStartup((work, scope) =>
       FiberSet.make().pipe(
