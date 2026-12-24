@@ -1575,56 +1575,32 @@ export const reconnecting: Effect.Effect<void> = Effect.contextWith((context) =>
 })
 
 /**
- * Removes the last Success of the entry being fetched, from the cache and from
- * `QueryPersistence`. It stays gone until the next Success.
- *
- * **When to use**
- *
- * Use when an error means the data must no longer be shown, such as lost
- * access or a deleted record. By default a Failure keeps the last Success as
- * `previousSuccess`, which suits an outage.
+ * Clears the current query entry's last Success from the cache and
+ * `QueryPersistence`. Run it in the fetcher when access is revoked or a
+ * record is deleted.
  *
  * **Details**
  *
- * - Run it in the fetcher, before the error. The Failure is then stored without
- *   `previousSuccess`, and a later Failure has nothing to carry along.
- * - It applies at once: while the fetcher goes on, such as to retry, watchers
- *   read `Initial`, or the last Failure without its `previousSuccess`.
- * - On an infinite query it removes every page, also when a `loadMore` runs it.
- *   Check the cursor first to keep the pages.
- * - On a stream query the stream stays open, and its next element is stored as
- *   usual. One that ends before that is a defect.
- * - In a server render, the client removes the entry it persisted.
- * - It does nothing in a `get` that calls the fetcher for its callers alone,
- *   while a patch is live. The refetch that follows the patch runs it again.
+ * - The value disappears immediately, even during retries. If the fetch
+ *   fails, watchers see the error without `previousSuccess`.
+ * - Infinite queries drop all pages, even during `loadMore`.
+ * - Streams stay open and cache the next element. Ending before that
+ *   element is a defect.
  *
  * **Gotchas**
  *
- * - It must run on the fetch's own fibers. Called anywhere else, such as from a
- *   connection shared through a layer, it does nothing.
- * - It only reaches the entry being fetched. For sign-out, build a new cache and
- *   put the user id in the persistence `prefix`.
- * - Copies outside the cache stay, such as a value put in a Model.
+ * This has no effect outside the active fetch's fibers or when `get`
+ * bypasses the cache.
  *
- * **Example** (Remove the notes once access is lost)
+ * **Example** (Clear notes when access is revoked)
  *
  * ```ts
- * import { Effect, Schema } from "effect"
+ * import { Effect } from "effect"
  * import { Query } from "effect/ui"
  *
- * class ListNotes extends Query.Service<ListNotes>()("notes/ListNotes", {
- *   success: Schema.Array(Note),
- *   error: Schema.Union([NoAccess, Unavailable]),
- *   staleTime: "30 seconds",
- *   persist: true
- * }) {
- *   static readonly layer = this.toLayer(() =>
- *     client.listNotes.pipe(
- *       // `Unavailable` keeps the last notes on screen.
- *       Effect.tapErrorTag("NoAccess", () => Query.clearSuccess)
- *     )
- *   )
- * }
+ * client.listNotes.pipe(
+ *   Effect.tapErrorTag("NoAccess", () => Query.clearSuccess)
+ * )
  * ```
  *
  * @see {@link reconnecting} to keep a stream's last value while it reconnects

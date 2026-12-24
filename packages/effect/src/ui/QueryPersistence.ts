@@ -13,7 +13,7 @@
  * - Restored entries start stale with their original timestamp: a watch or
  *   `get` refetches immediately, and a failed refetch keeps the saved value as
  *   `previousSuccess` (including fetches that fail before hydration adoption).
- * - A fetcher that runs `Query.clearSuccess` removes its saved entry at once.
+ * - `Query.clearSuccess` removes the saved entry without the write delay.
  * - Successes from fetches, stream emissions, Command `writes`, and infinite
  *   query `loadMore`/`reset` are saved. Optimistic patches and Failures are not.
  *   Writes batch for one second while visible. Hiding the app or saving while
