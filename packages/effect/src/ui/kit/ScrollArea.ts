@@ -125,7 +125,6 @@ import { isRtl } from "./internal/direction.ts"
 import { override, registerProperties } from "./internal/dom.ts"
 import { isWebKit } from "./internal/platform.ts"
 import { clamp } from "./internal/range.ts"
-import { scrollInputEvent } from "./internal/scrollInput.ts"
 import { finite } from "./internal/transition.ts"
 
 const SCROLL_TIMEOUT = 500
@@ -377,7 +376,6 @@ const axisOf = (orientation: ScrollAreaOrientation): Axis => ({
 const scrollOf = (axis: Axis, viewport: HTMLElement): number => axis.vertical ? viewport.scrollTop : viewport.scrollLeft
 
 const setScroll = (axis: Axis, viewport: HTMLElement, value: number): void => {
-  viewport.dispatchEvent(new Event(scrollInputEvent))
   if (axis.vertical) viewport.scrollTop = value
   else viewport.scrollLeft = value
 }

@@ -117,10 +117,6 @@
  * `scrollTo` targeting the end with `behavior: "smooth"` glides the same
  * way, even without `followEnd`.
  * Both jump on initial placement, a `dataset` change or reduced motion.
- * If content shrinks just as a script or the browser, such as for a fragment
- * link, scrolls a list that follows its end, the list can't tell that scroll
- * from the browser's own adjustment and may go back to the end. A `scrollTo`
- * is always kept.
  * `contentAlignment: "end"` places a list shorter than its viewport at the
  * bottom, as a chat does. These options preserve element order.
  *
@@ -155,6 +151,13 @@
  * `top` and `transform`. A horizontal list writes the inline padding and
  * margin in place of the block ones. A `viewport` needs a bounded height
  * (width when horizontal) and an `overflow` that scrolls.
+ *
+ * With `followEnd`, `viewport` and `list` also write an `anchor-name`, and a
+ * hidden element in the page's body, or the dialog or popover around the list,
+ * follows their sizes. This lets the list tell the browser moving the scroll
+ * position back as content shrinks from a scroll by a script. Without CSS
+ * anchor positioning, the list can lose its end if content shrinks and regrows
+ * at once.
  *
  * **Limits**
  *
@@ -225,7 +228,6 @@ import * as View from "../View.ts"
 import * as Virtualizer from "../Virtualizer.ts"
 import { attrSelector, defaults, ownStyle } from "./internal/attributes.ts"
 import { activeOf, focusableSelector } from "./internal/dom.ts"
-import { scrollInputEvent } from "./internal/scrollInput.ts"
 
 const viewportAttr = "data-virtual-list-viewport"
 const itemAttr = "data-virtual-list-item"
@@ -243,7 +245,6 @@ const scrollKeys = new Set([
   "PageDown",
   "Home",
   "End",
-  "Tab",
   " "
 ])
 
@@ -448,6 +449,42 @@ const TrackVirtualListArgs = {
 
 type TrackVirtualListArgs = Schema.Struct<typeof TrackVirtualListArgs>["Type"]
 
+/**
+ * Records how far a box's size has moved toward a lower scroll limit, down for
+ * the list and up for its viewport, even if it has since moved back. Reading
+ * the size later would miss that, but the browser clamps the offset of a hidden
+ * scroller sized by the box in the same layout as the viewport's own. Without
+ * anchor positioning it never moves.
+ */
+const sizeProbe = (host: HTMLElement, grows: boolean, horizontal: boolean) => {
+  const document = host.ownerDocument
+  const element = document.createElement("div")
+  const content = element.appendChild(document.createElement("div"))
+  const size = horizontal ? "width" : "height"
+  const scroll = horizontal ? "scrollLeft" : "scrollTop"
+  const name = document.defaultView!.getComputedStyle(host).getPropertyValue("anchor-name").split(",")[0]
+  element.setAttribute("aria-hidden", "true")
+  // WebKit lays out the fallback size first, so it must leave room to scroll.
+  element.style.cssText =
+    `position:fixed;right:100%;bottom:100%;width:1px;height:1px;${size}:anchor-size(${name} ${size},${
+      grows ? "0px" : "1000000px"
+    });overflow:hidden;overflow-anchor:none;visibility:hidden;direction:ltr`
+  content.style.cssText = `width:1px;height:1px;${size}:${grows ? "1000000px" : "200%"}`
+  // An anchor in the top layer only sizes what is in there with it.
+  const root = host.getRootNode()
+  ;(host.closest("dialog,[popover]") ?? (root === document ? document.body : root)).appendChild(element)
+  let armed = 0
+  return {
+    host,
+    element,
+    arm: () => {
+      element[scroll] = 1e9
+      armed = element[scroll]
+    },
+    moved: () => armed - element[scroll]
+  }
+}
+
 const TrackVirtualList = Mount.makeStream(
   "TrackVirtualList",
   { args: TrackVirtualListArgs },
@@ -483,6 +520,7 @@ const TrackVirtualList = Mount.makeStream(
         let pinned: Virtualizer.ScrollRequest | null = null
         let seen = 0
         let range = 0
+        let probes: ReadonlyArray<ReturnType<typeof sizeProbe>> = []
         let focused: {
           readonly item: Element
           readonly ref: Virtualizer.ItemRef
@@ -588,18 +626,15 @@ const TrackVirtualList = Mount.makeStream(
           if (hidden()) return
           seen = scrollTop()
           range = extent()
+          for (const probe of probes) probe.arm()
         }
-        const following = () => args.threshold !== null && (glide !== 0 || gap <= args.threshold)
-        // Whether shrinking content made the browser move the offset back. That
-        // leaves it at the scroll limit, which is rounded, or short of the limit
-        // if the content partly regrew. The latter reads the same as a script's
-        // scroll, so it counts only while following the end, without input, and
-        // if the old offset is out of reach.
+        // The scroll limit now, and the lowest it has been since the last look.
+        const limits = () => [extent(), probes.reduce((limit, probe) => limit - probe.moved(), range)]
+        // Shrinking content or a growing viewport clamps scrollTop near the
+        // rounded scroll limit, even if the limit has moved back up since.
         const clamped = () => {
           const top = scrollTop()
-          const max = extent()
-          return top < seen && max < range &&
-            (top >= max - 1.5 || (!input && seen > max && following()))
+          return top < seen && limits().some((limit) => limit < range && Math.abs(top - limit) <= 1.5)
         }
         // Record a clamp so subsequent scrolls count as movement.
         const moved = () => {
@@ -933,7 +968,7 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const isScrollInput = (event: Event) => {
-          if (event.type === "wheel" || event.type === "touchmove" || event.type === scrollInputEvent) return true
+          if (event.type === "wheel" || event.type === "touchmove") return true
           if (event.type === "keydown") {
             const key = (event as Partial<KeyboardEvent>).key
             return key === undefined || scrollKeys.has(key)
@@ -968,9 +1003,8 @@ const TrackVirtualList = Mount.makeStream(
         // moving end. A scroll it didn't make ends it, even one whose scroll
         // event hasn't fired yet, such as from an earlier frame callback.
         const step = (now: number) => {
-          const user = moved()
           glide = 0
-          if (user) return onScroll()
+          if (moved()) return onScroll()
           const delta = toEnd()
           const by = Math.max(
             1,
@@ -1011,7 +1045,7 @@ const TrackVirtualList = Mount.makeStream(
           // Already-seen scrolls, clamps and input-free shifts (e.g. a regrown clamp) go through sync.
           if (
             scrollTop() === seen || clamped() ||
-            (!input && following())
+            (!input && args.threshold !== null && gap <= args.threshold)
           ) {
             sync()
             return startScroll()
@@ -1021,6 +1055,23 @@ const TrackVirtualList = Mount.makeStream(
           capture()
           gap = Infinity
           report(null)
+        }
+
+        // Only following the end depends on telling a regrown clamp from a scroll.
+        const probe = () => {
+          const hosts = args.threshold === null
+            ? []
+            : [
+              ...(list === viewport ? [] : [list]),
+              ...(ownViewport === null ? [] : [ownViewport])
+            ]
+          if (
+            hosts.length === probes.length &&
+            probes.every(({ element, host }, i) => host === hosts[i] && element.isConnected)
+          ) return
+          for (const { element } of probes) element.remove()
+          probes = hosts.map((host) => sizeProbe(host, host === ownViewport, args.horizontal))
+          for (const probe of probes) probe.arm()
         }
 
         const bind = () => {
@@ -1041,7 +1092,7 @@ const TrackVirtualList = Mount.makeStream(
             const options = { signal: listening.signal, passive: true }
             const target = viewport ?? window
             for (
-              const type of ["wheel", "touchmove", "keydown", "pointerdown", scrollInputEvent]
+              const type of ["wheel", "touchmove", "keydown", "pointerdown"]
             ) {
               target.addEventListener(type, unpin, options)
             }
@@ -1075,6 +1126,7 @@ const TrackVirtualList = Mount.makeStream(
         const sync = () => {
           if (disposed) return
           bind()
+          probe()
           refocus()
           const request = args.request
           const fresh = args.fresh
@@ -1119,7 +1171,8 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve a small scroll away from the end until the end moves away.
             else if (
               !(input && gap >= 0.5) &&
-              following() &&
+              args.threshold !== null &&
+              (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
               follow()
@@ -1247,6 +1300,7 @@ const TrackVirtualList = Mount.makeStream(
             clearTimeout(endTimer)
             clearTimeout(inputTimer)
             clearTimeout(rebind)
+            for (const { element } of probes) element.remove()
             resizeObserver?.disconnect()
             mutationObserver?.disconnect()
             structureObserver?.disconnect()
@@ -1407,6 +1461,10 @@ export const VirtualList = Html.component({
       ...spacer("after", after)
     ]
 
+    // Names what `sizeProbe` follows.
+    const anchor = (part: string) =>
+      Virtualizer.endThreshold(props) === null ? "" : `anchor-name:--${id.replace(/[^\w-]/g, "_")}-${part};`
+
     return {
       items: plan.items,
       count,
@@ -1418,7 +1476,7 @@ export const VirtualList = Html.component({
         b.attrs({
           [viewportAttr]: id,
           tabindex: model.overflowing ? "0" : "-1"
-        }).forward(ownStyle("overflow-anchor:none"))),
+        }).forward(ownStyle(anchor("viewport") + "overflow-anchor:none"))),
       table: p.part(
         ["table", "div"],
         (b) =>
@@ -1465,14 +1523,14 @@ export const VirtualList = Html.component({
           .forward((node) => {
             if (table) {
               const built = View.build(
-                ownStyle("overflow-anchor:none")(node),
+                ownStyle(anchor("list") + "overflow-anchor:none")(node),
                 []
               )
               return { ...built, children: withSpacers(built.children) }
             }
             const style = absolute
-              ? `position:relative;padding-block-start:0px;padding-block-end:${inset + total}px`
-              : `padding-${axis}-start:${before + inset}px;padding-${axis}-end:${after}px`
+              ? `${anchor("list")}position:relative;padding-block-start:0px;padding-block-end:${inset + total}px`
+              : `${anchor("list")}padding-${axis}-start:${before + inset}px;padding-${axis}-end:${after}px`
             return ownStyle(style + ";overflow-anchor:none")(
               defaults(node, { role: "list" })
             )
