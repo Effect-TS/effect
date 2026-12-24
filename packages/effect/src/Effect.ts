@@ -3604,9 +3604,8 @@ export const catchDefect: {
  * **Details**
  *
  * Use a `Refinement` for type narrowing or a `Predicate` for simple boolean
- * matching. When the first error does not match and there is no `orElse`, the
- * effect re-fails with every non-matching error. Defects and interrupts are not
- * caught.
+ * matching. Non-matching errors re-fail with the original cause. Defects and
+ * interrupts are not caught.
  *
  * **Gotchas**
  *
@@ -3692,8 +3691,8 @@ export const catchIf: {
  *
  * The filter runs on typed failures extracted from the `Cause`. Successful
  * filter results are passed to `f`; failed filter results are passed to
- * `orElse` when provided. Without `orElse`, the effect re-fails with the
- * filter's failure for every non-matching error, keeping any interrupts.
+ * `orElse` when provided. Without `orElse`, the original failure cause is
+ * preserved.
  *
  * **Gotchas**
  *

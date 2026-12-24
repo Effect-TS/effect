@@ -4745,24 +4745,6 @@ describe("Effect", () => {
           }
         }
       }))
-
-    it.effect("skipped handlers re-fail with only the unmatched errors", () =>
-      Effect.gen(function*() {
-        const self = Effect.failCause(Cause.fromReasons<MixedError | "other">([
-          Cause.makeFailReason("other"),
-          Cause.makeInterruptReason(1),
-          Cause.makeFailReason(error)
-        ]))
-        const tagged = yield* Effect.exit(Effect.catchTag(self, "MixedError", () => recovered))
-        assert.deepStrictEqual(reasonsOf(tagged), [["Fail", "other"], ["Interrupt", 1]])
-
-        const filtered = yield* Effect.exit(Effect.catchFilter(
-          self,
-          (e) => e === "other" ? Result.fail("rejected") : Result.succeed(e),
-          () => recovered
-        ))
-        assert.deepStrictEqual(reasonsOf(filtered), [["Fail", "rejected"], ["Interrupt", 1]])
-      }))
   })
 
   describe("firstSuccessOf", () => {

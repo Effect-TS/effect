@@ -3140,7 +3140,14 @@ export const catchIf: {
     f: (e: E) => Effect.Effect<A2, E2, R2>,
     orElse?: ((e: E) => Effect.Effect<A3, E3, R3>) | undefined
   ): Effect.Effect<A | A2 | A3, E2 | E3, R | R2 | R3> =>
-    catchFilter(self, (e: E) => predicate(e) ? Result.succeed(e) : Result.fail(e), f, orElse) as any
+    new OnFailureImpl(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
+      const error = findRecoverableError(cause)
+      if (Result.isFailure(error)) return failCause(error.failure)
+      if (!predicate(error.success)) {
+        return orElse ? orElse(error.success as any) : failCause(cause as any as Cause.Cause<E3>)
+      }
+      return f(error.success as any)
+    })
 )
 
 /** @internal */
@@ -3171,32 +3178,11 @@ export const catchFilter: {
       if (Result.isFailure(error)) return failCause(error.failure)
       const result = filter(error.success)
       if (Result.isFailure(result)) {
-        return orElse ? orElse(result.failure) : failCause(causeRejected(cause, filter, result) as Cause.Cause<any>)
+        return orElse ? orElse(result.failure as any) : failCause(cause as any as Cause.Cause<E3>)
       }
       return f(result.success)
     })
 )
-
-// Keeps the errors rejected by the filter, along with every other reason.
-// `first` is the result for the first error, so the filter runs once per error.
-const causeRejected = <E, EB, X>(
-  self: Cause.Cause<E>,
-  filter: Filter.Filter<E, EB, X>,
-  first: Result.Result<EB, X>
-): Cause.Cause<X> => {
-  const reasons: Array<Cause.Reason<X>> = []
-  let next: Result.Result<EB, X> | undefined = first
-  for (const reason of self.reasons) {
-    if (reason._tag !== "Fail") {
-      reasons.push(reason)
-      continue
-    }
-    const result = next ?? filter(reason.error)
-    next = undefined
-    if (Result.isFailure(result)) reasons.push(new Fail(result.failure, reason.annotations))
-  }
-  return causeFromReasons(reasons)
-}
 
 /** @internal */
 export const catchTag: {
