@@ -1127,14 +1127,19 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
       const scope = internal.scopeMakeUnsafe()
       const previousContext = fiber.context
       fiber.setContext(Context.add(impl[AcquireContext], Scope.Scope, scope))
+      // Set until the item's finalizer takes over the scope. From then on a
+      // borrower may hold the item, so nothing here may close it.
+      let acquiring = true
       impl[Acquiring]++
-      // Only the acquisition and `onAcquire` are interruptible. Once the item is
-      // published its finalizer owns the scope, as a borrower may hold the item.
+      // Only the acquisition and `onAcquire` are interruptible.
       const use = Effect.flatMap(Effect.exit(restore(impl[Acquire])), (exit): Effect.Effect<PoolItem<A, E>> => {
-        // Publish completion and the item without yielding between them.
-        impl[Acquiring]--
-        if ((fiber as internal.FiberImpl)._interruptedCause !== undefined) {
-          return Effect.andThen(Scope.close(scope, exit), Effect.interrupt)
+        // Shutdown waits for this fiber, but not for cleanup forked into a scope
+        // that is already closed, so let the exit handler clean up instead.
+        if (
+          (fiber as internal.FiberImpl)._interruptedCause !== undefined ||
+          self.state.scope.state._tag === "Closed"
+        ) {
+          return internal.interrupt
         }
         const item: PoolItemImpl<A, E> = {
           exit,
@@ -1157,6 +1162,9 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
           // A borrower may have removed the item before the callback runs.
           self.state.items.has(item) ? restore(self.config.strategy.onAcquire(item)) : Effect.void
         )
+        // Publish completion and the item without yielding between them.
+        acquiring = false
+        impl[Acquiring]--
         if (exit._tag === "Success") {
           self.state.items.add(item)
           addAvailable(self, item)
@@ -1185,9 +1193,11 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
       })
       return internal.onExitPrimitive(
         use as Effect.Effect<PoolItem<A, E>>,
-        () => {
+        (exit) => {
           fiber.setContext(previousContext)
-          return undefined
+          if (!acquiring) return undefined
+          impl[Acquiring]--
+          return internal.scopeCloseUnsafe(scope, exit)
         },
         true
       )

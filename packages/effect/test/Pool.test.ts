@@ -175,9 +175,12 @@ describe("Pool", () => {
             acquired++
           }),
           () =>
-            Effect.sync(() => {
-              released++
-            })
+            Effect.andThen(
+              Effect.repeat(Effect.yieldNow, { times: 20 }),
+              Effect.sync(() => {
+                released++
+              })
+            )
         ),
         Effect.fail("boom")
       )
@@ -189,10 +192,32 @@ describe("Pool", () => {
         )
         yield* Effect.forkChild(Effect.scoped(Pool.get(pool)), { startImmediately: true })
         for (let i = 0; i < steps; i++) yield* Effect.yieldNow
-        yield* Scope.close(scope, Exit.void)
+        yield* Scope.close(scope, Exit.void).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1))
         strictEqual(released, acquired)
       }
       assert.isAbove(acquired, 0)
+    }))
+
+  it.effect("releases an acquisition that dies before its item is available", () =>
+    Effect.gen(function*() {
+      const clock = yield* Clock.Clock
+      let released = 0
+      yield* Pool.make({
+        acquire: Effect.acquireRelease(Effect.void, () =>
+          Effect.sync(() => {
+            released++
+          })),
+        size: 1
+      }).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          currentTimeMillisUnsafe: () => {
+            throw new Error("boom")
+          }
+        }),
+        Effect.scoped
+      )
+      strictEqual(released, 1)
     }))
 
   it.effect("acquire one item", () =>
