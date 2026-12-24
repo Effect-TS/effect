@@ -1289,6 +1289,9 @@ const applyClearAll = (options: {
 }) =>
   transactionCallback<void>((resume) => {
     const tables = Array.from(options.database.objectStoreNames)
+    if (tables.length === 0) {
+      return resume(Effect.void)
+    }
     const transaction = getOrCreateTransaction(options.database, tables, "readwrite")
     const fail = (cause: unknown) => resume(Effect.fail(new IndexedDbQueryError({ reason: "TransactionError", cause })))
 

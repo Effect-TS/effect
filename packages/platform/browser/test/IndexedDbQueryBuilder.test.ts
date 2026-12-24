@@ -1658,6 +1658,15 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
     }).pipe(provideDb(Db))
   })
 
+  it.effect("clearAll succeeds when the database has no tables", () => {
+    class Db extends IndexedDbDatabase.make(V1, (api) => api.clearAll) {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      yield* api.clearAll
+    }).pipe(provideDb(Db))
+  })
+
   it.effect("rolls back clearAll when withTransaction fails", () => {
     class Db extends IndexedDbDatabase.make(
       V1,
