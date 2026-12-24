@@ -11,7 +11,8 @@ const Item = Schema.Struct({
 })
 
 it.layer(
-  PersistedQueue.layer.pipe(Layer.provideMerge(PersistedQueue.layerStoreMemory))
+  PersistedQueue.layer.pipe(Layer.provideMerge(PersistedQueue.layerStoreMemory)),
+  { concurrent: false }
 )("PersistedQueue.retrySchedule", (it) => {
   it.effect("derives growing delays from the persisted attempt count", () =>
     Effect.gen(function*() {
@@ -45,6 +46,51 @@ it.layer(
       yield* TestClock.adjust(600)
       assert.strictEqual(yield* Fiber.join(fiber2), "boom")
 
+      assert.deepStrictEqual(attempts, [1, 2, 3])
+    }))
+
+  it.effect("releases failed elements and respects maxAttempts when the retry schedule dies", () =>
+    Effect.gen(function*() {
+      let calls = 0
+      const queue = yield* PersistedQueue.make({
+        name: "retry-schedule-defect",
+        schema: Item,
+        maxAttempts: 3,
+        retrySchedule: Schedule.modifyDelay(Schedule.spaced(10), () => {
+          calls += 1
+          if (calls === 1) {
+            throw new Error("bad schedule")
+          }
+          return Effect.die("bad schedule")
+        })
+      })
+      const attempts: Array<number> = []
+      const takeFail = queue.take((_val, metadata) => {
+        attempts.push(metadata.attempts)
+        return Effect.fail("boom")
+      }).pipe(Effect.flip)
+
+      yield* queue.offer({ n: 1n })
+
+      // attempt 1: schedule callback throws synchronously
+      assert.strictEqual(yield* takeFail, "boom")
+
+      // attempt 2: element is released and redelivered; schedule callback returns Effect.die
+      const second = yield* takeFail.pipe(Effect.forkScoped)
+      yield* TestClock.adjust("1 second")
+      assert.isDefined(second.pollUnsafe(), "the element was not released after a throwing retry schedule")
+      assert.strictEqual(yield* Fiber.join(second), "boom")
+
+      // attempt 3: element is released and redelivered, then hits maxAttempts
+      const third = yield* takeFail.pipe(Effect.forkScoped)
+      yield* TestClock.adjust("2 seconds")
+      assert.isDefined(third.pollUnsafe(), "the element was not released after a dying retry schedule")
+      assert.strictEqual(yield* Fiber.join(third), "boom")
+
+      // maxAttempts exhausted: element is marked failed and not delivered again
+      const fourth = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
+      yield* TestClock.adjust("10 seconds")
+      assert.isUndefined(fourth.pollUnsafe())
       assert.deepStrictEqual(attempts, [1, 2, 3])
     }))
 })
