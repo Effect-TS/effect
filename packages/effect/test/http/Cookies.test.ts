@@ -452,5 +452,20 @@ describe("Cookies", () => {
       assert.strictEqual(header(removed, "https://api.example.com/"), undefined)
       assert.strictEqual(header(expired, "https://api.example.com/"), undefined)
     })
+
+    it("keeps or deletes cookies whose Max-Age is out of range for a Date", () => {
+      const url = "https://api.example.com/"
+      for (const maxAge of ["9999999999999", "9".repeat(400)]) {
+        const stored = Cookies.mergeIntoArray([], url, Cookies.fromSetCookie(`session=1; Max-Age=${maxAge}`), now)
+        assert.strictEqual(header(stored, url), "session=1")
+        const removed = Cookies.mergeIntoArray(
+          stored,
+          url,
+          Cookies.fromSetCookie(`session=2; Max-Age=-${maxAge}`),
+          now
+        )
+        assert.deepStrictEqual(removed, [])
+      }
+    })
   })
 })
