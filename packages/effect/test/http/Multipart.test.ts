@@ -2,6 +2,7 @@ import { describe, it } from "@effect/vitest"
 import { ByteSize, Effect, ErrorReporter, FileSystem, identity, Path, Schema, Sink, Stream, Unify } from "effect"
 import { HttpClientRequest, HttpIncomingMessage, HttpServerRequest, Multipart, MultipartParser } from "effect/http"
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable"
+import * as Search from "effect/http/MultipartParser/Search"
 import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert"
 
 describe("Multipart", () => {
@@ -526,6 +527,20 @@ describe("Multipart", () => {
 
     deepStrictEqual(fields, [["field", "value"]])
     deepStrictEqual(errors, [])
+  })
+
+  it("finds a boundary split after bytes that could start it in two places", () => {
+    const encoder = new TextEncoder()
+    const decoder = new TextDecoder()
+    const chunks: Array<readonly [number, string]> = []
+    const search = Search.make("aabba", (index, chunk) => {
+      chunks.push([index, decoder.decode(chunk)])
+    })
+    search.write(encoder.encode("xaabb"))
+    search.write(encoder.encode("ay"))
+    search.end()
+
+    deepStrictEqual(chunks, [[0, "x"], [1, "y"]])
   })
 
   it.effect("returns distinct persisted file paths as non-stream parts", () =>
