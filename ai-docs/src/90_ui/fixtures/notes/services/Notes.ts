@@ -1,6 +1,6 @@
 import { Note, NoteLoadError, NoteNotFound, NoteResults, NoteSaveError, type NoteSearch } from "#domain/notes/Note"
 import { Context, Effect, Layer, Schema } from "effect"
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpStatus } from "effect/http"
 
 // The number of notes on one page of search results.
 const pageSize = 20
@@ -46,7 +46,7 @@ export class Notes extends Context.Service<Notes, {
         const response = yield* api.get(notePath(id)).pipe(
           Effect.mapError((error) => new NoteLoadError({ id, reason: error.message }))
         )
-        if (response.status === 404) {
+        if (response.status === HttpStatus.fromLiteral("NotFound")) {
           return yield* new NoteNotFound({ id })
         }
         return yield* HttpClientResponse.filterStatusOk(response).pipe(

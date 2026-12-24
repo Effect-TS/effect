@@ -363,6 +363,8 @@ Build http clients with the `HttpClient` module.
 
 `HttpApi` gives you schema-first, type-safe HTTP APIs with runtime validation, typed clients, and OpenAPI docs from one definition.
 
+Write HTTP status codes by name instead of as numbers. Pass a name such as `"NotFound"` to `HttpApiSchema.status`, and use `HttpStatus.fromLiteral("NotFound")` from `effect/http` where a number is expected, such as the `httpApiStatus` annotation.
+
 - **[Getting started with HttpApi](./ai-docs/src/51_http-server/10_basics.ts)**:
   Define a schema-first API, implement handlers, secure endpoints with
   middleware, serve it over HTTP, and call it using a generated typed client.
