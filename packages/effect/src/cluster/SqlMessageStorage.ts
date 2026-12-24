@@ -507,21 +507,6 @@ export const makeEncodedStorage: (options?: {
         WHERE processed = ${sqlFalse} AND request_id = ${requestId} AND kind = ${messageKindAckChunk}
       `
   })
-  // Kept on the request_id index, because a scan or a range over the unique
-  // indexes can deadlock with concurrent replies to other requests
-  const deleteReplies: (requestId: string) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
-    mssql: () => (requestId) =>
-      sql`
-        DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
-        WHERE r.request_id = ${requestId}
-      `,
-    mysql: () => (requestId) =>
-      sql`
-        DELETE /*+ INDEX(${repliesTableSql} ${sql(repliesTable + "_request_lookup_idx")}) */
-        FROM ${repliesTableSql} WHERE request_id = ${requestId}
-      `,
-    orElse: () => (requestId) => sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${requestId}`
-  })
   const deleteRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
     // Messages before replies: see lockRequest
     mssql: () => (ids) =>
@@ -871,12 +856,10 @@ export const makeEncodedStorage: (options?: {
         // Lock and check the current reply before mutating any of the request family.
         const current = yield* lockRequest(id, stamped)
         if (expectedReplyId !== undefined && current.length === 0) return
-        // Every chunk is deleted, so an ack is stale even if it arrived after the final reply.
-        yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id}
-          AND (kind = ${messageKindAckChunk} OR (kind = ${messageKindInterrupt} ${stamped}))`
+        yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id} AND kind = ${messageKindInterrupt} ${stamped}`
         yield* sql`UPDATE ${messagesTableSql} SET processed = ${sqlFalse}, last_reply_id = NULL, last_read = NULL
           WHERE request_id = ${id} ${stamped}`
-        yield* deleteReplies(id)
+        yield* sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
       },
       sql.withTransaction,
       PersistenceError.refail,
