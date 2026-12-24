@@ -28,7 +28,7 @@ import * as effect from "./internal/effect.ts"
 import * as MutableHashMap from "./MutableHashMap.ts"
 import * as Option from "./Option.ts"
 import type { Pipeable } from "./Pipeable.ts"
-import * as Predicate from "./Predicate.ts"
+import type * as Predicate from "./Predicate.ts"
 import * as Scope from "./Scope.ts"
 import * as Tracer from "./Tracer.ts"
 
@@ -363,7 +363,11 @@ const awaitEntry = <Key, A, E, R>(
     removeEntry(self, key, entry)
     return effect.flatMap(effect.fiberInterrupt(fiber), () => {
       const exit = fiber.pollUnsafe()!
-      return Exit.isFailure(exit) && Cause.hasDies(exit.cause) ? effect.failCause(exit.cause) : effect.void
+      return effect.ensuring(
+        Exit.isFailure(exit) && Cause.hasDies(exit.cause) ? effect.failCause(exit.cause) : effect.void,
+        // The lookup may have completed before the interrupt reached it, leaving its scope open.
+        Scope.close(entry.scope, effect.exitVoid)
+      )
     })
   })
 }
@@ -455,38 +459,41 @@ export const getOption: {
   <Key, A, E, R>(self: ScopedCache<Key, A, E, R>, key: Key): Effect.Effect<Option.Option<A>, E> =>
     effect.uninterruptibleMask((restore) =>
       core.withFiber((fiber) =>
-        effect.flatMap(
-          getImpl(self, key, fiber),
+        getImpl(
+          self,
+          key,
+          fiber,
+          true,
           (entry) => entry ? effect.asSome(awaitEntry(self, key, entry, restore)) : effect.succeedNone
         )
       )
     )
 )
 
-const getImpl = <Key, A, E, R>(
+// Calls `f` in the same step that finds the entry, so that a caller awaiting it
+// is counted before another caller can abandon the lookup.
+const getImpl = <Key, A, E, R, B, E2>(
   self: ScopedCache<Key, A, E, R>,
   key: Key,
   fiber: Fiber.Fiber<any, any>,
-  isRead = true
-): Effect.Effect<Entry<A, E> | undefined> => {
+  isRead: boolean,
+  f: (entry: Entry<A, E> | undefined) => Effect.Effect<B, E2>
+): Effect.Effect<B, E2> => {
   if (self.state._tag === "Closed") {
     return effect.interrupt
   }
   const state = self.state
   const oentry = MutableHashMap.get(state.map, key)
   if (Option.isNone(oentry)) {
-    return effect.undefined
+    return f(undefined)
   } else if (hasExpired(oentry.value, fiber)) {
     MutableHashMap.remove(state.map, key)
-    return effect.as(
-      closeEvicted(oentry.value),
-      undefined
-    )
+    return effect.flatMap(closeEvicted(oentry.value), () => f(undefined))
   } else if (isRead) {
     MutableHashMap.remove(state.map, key)
     MutableHashMap.set(state.map, key, oentry.value)
   }
-  return effect.succeed(oentry.value)
+  return f(oentry.value)
 }
 
 /**
@@ -518,16 +525,10 @@ export const getSuccess: {
   <Key, A, E, R>(self: ScopedCache<Key, A, E, R>, key: Key): Effect.Effect<Option.Option<A>> =>
     effect.uninterruptible(
       core.withFiber((fiber) =>
-        effect.map(
-          getImpl(self, key, fiber),
-          (entry) => {
-            const exit = entry?.deferred.effect as Exit.Exit<A, E> | undefined
-            if (exit && effect.exitIsSuccess(exit)) {
-              return Option.some(exit.value)
-            }
-            return Option.none()
-          }
-        )
+        getImpl(self, key, fiber, true, (entry) => {
+          const exit = entry?.deferred.effect as Exit.Exit<A, E> | undefined
+          return exit && effect.exitIsSuccess(exit) ? effect.succeedSome(exit.value) : effect.succeedNone
+        })
       )
     )
 )
@@ -614,7 +615,7 @@ export const has: {
   2,
   <Key, A, E>(self: ScopedCache<Key, A, E>, key: Key): Effect.Effect<boolean> =>
     effect.uninterruptible(
-      core.withFiber((fiber) => effect.map(getImpl(self, key, fiber, false), Predicate.isNotUndefined))
+      core.withFiber((fiber) => getImpl(self, key, fiber, false, (entry) => effect.succeed(entry !== undefined)))
     )
 )
 
@@ -699,7 +700,7 @@ export const invalidateWhen: {
   <Key, A, E, R>(self: ScopedCache<Key, A, E, R>, key: Key, f: Predicate.Predicate<A>): Effect.Effect<boolean> =>
     effect.uninterruptibleMask((restore) =>
       core.withFiber((fiber) =>
-        effect.flatMap(getImpl(self, key, fiber, false), (entry) => {
+        getImpl(self, key, fiber, false, (entry) => {
           if (entry === undefined) {
             return effect.succeed(false)
           }
