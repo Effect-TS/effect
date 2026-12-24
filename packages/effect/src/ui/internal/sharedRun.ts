@@ -219,7 +219,7 @@ export const first = (inst: Inst): void => {
     const providers = sharedOf(inst.tree).providers
     const prefix = readersPrefix(inst)
     providers.set(prefix, (providers.get(prefix) ?? new Set()).add(inst))
-    refresh(inst, undefined)
+    refreshValue(inst, undefined)
     if (saved?.collected !== undefined && !saved.held) due(inst)
   }
   report(inst)
@@ -264,13 +264,13 @@ export const sync = (
   seq: number | undefined | void
 ): void => {
   inst.reselect?.()
-  if (inst.providing !== undefined && !refresh(inst, seq)) return
+  if (inst.providing !== undefined && !refreshValue(inst, seq)) return
   report(inst)
   const sends = next?.sends as ReadonlyArray<Component.Send> | undefined
   if (sends !== undefined && sends.length > 0) send(inst, sends, seq)
 }
 
-const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
+const refreshValue = (inst: Inst, seq: number | undefined | void): boolean => {
   const providing = inst.providing as Providing
   let value: unknown
   try {
@@ -279,6 +279,7 @@ const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
       inst.model,
       inst.props,
       inst.look,
+      inst.runs?.running,
       providing.collected
     )
   } catch (error) {
@@ -301,15 +302,26 @@ const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
   return true
 }
 
+/** @internal */
+export const refresh = (inst: Inst): void => {
+  if (inst.providing !== undefined && !inst.closed) refreshValue(inst, undefined)
+}
+
 /**
  * @internal
  *
  * A provider that reads others refreshes as it renders, once its props are final. Refreshing when a provider above
- * changes would give its readers' `onChange` a value made from old props.
+ * changes would give its readers' `onChange` a value made from old props. A placed provider also refreshes before its
+ * first render, so readers placed in it see the Model `onPropsChange` gave it, not the one `init` did. A bound child
+ * has refreshed before it is placed, and one no view places never renders.
  */
 export const rendered = (inst: Inst): void => {
-  if (inst.providing !== undefined && inst.reading !== undefined) {
-    refresh(inst, undefined)
+  if (
+    inst.providing !== undefined &&
+    (inst.reading !== undefined ||
+      inst.rendered === undefined && (inst.at?.v as View.Child<any, any> | undefined)?.bound === undefined)
+  ) {
+    refreshValue(inst, undefined)
   }
 }
 
@@ -418,7 +430,7 @@ const collect = (provider: Inst): void => {
   providing.collected = reports
   // Its parts read `p.collected`, and its shared value may derive from it.
   Kernel.markDirty(provider)
-  if (!refresh(provider, undefined) || collects.onChange === undefined) return
+  if (!refreshValue(provider, undefined) || collects.onChange === undefined) return
   let message: unknown
   try {
     message = collects.onChange(reports as Array<never>)

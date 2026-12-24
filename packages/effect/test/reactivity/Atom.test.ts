@@ -5,6 +5,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Equivalence,
   Fiber,
   Hash,
   Latch,
@@ -176,6 +177,19 @@ describe("Atom", { concurrent: false }, () => {
     r.set(point, { x: 2, y: 0 })
     expect(r.get(x)).toEqual(2)
     expect(builds).toEqual(2)
+  })
+
+  it("withEquality retries a derived atom on the next read when equality throws", () => {
+    const source = Atom.make(0)
+    const derived = Atom.withEquality(Atom.make((get) => get(source)), () => {
+      throw new Error("equality failed")
+    })
+    const r = AtomRegistry.make()
+
+    assert.strictEqual(r.get(derived), 0)
+    r.set(source, 1)
+    assert.throws(() => r.get(derived), /equality failed/)
+    assert.throws(() => r.get(derived), /equality failed/)
   })
 
   it("searchParam with schema reads initial query value", () => {
@@ -1428,7 +1442,7 @@ describe("Atom", { concurrent: false }, () => {
     assert.match(inspect(atom), /makeCounter .*Atom\.test\.ts:\d+:\d+/)
   })
 
-  it("batching", async () => {
+  it("defers recomputing an unobserved lazy atom after a batch until the next read", () => {
     const r = AtomRegistry.make()
     const state = Atom.make(1).pipe(Atom.keepAlive)
     const state2 = Atom.make("a").pipe(Atom.keepAlive)
@@ -1436,15 +1450,102 @@ describe("Atom", { concurrent: false }, () => {
     const derived = Atom.readable((get) => {
       count++
       return get(state) + get(state2)
-    })
-    expect(r.get(derived)).toEqual("1a")
-    expect(count).toEqual(1)
+    }).pipe(Atom.keepAlive)
+    assert.strictEqual(r.get(derived), "1a")
+    assert.strictEqual(count, 1)
     Atom.batch(() => {
       r.set(state, 2)
       r.set(state2, "b")
     })
-    expect(count).toEqual(2)
-    expect(r.get(derived)).toEqual("2b")
+    assert.strictEqual(count, 1)
+    assert.strictEqual(r.get(derived), "2b")
+    assert.strictEqual(count, 2)
+  })
+
+  it.each([false, true])(
+    "does not rebuild a remounted atom in a batch when its withEquality dependency is unchanged (mountFirst: %s)",
+    (mountFirst) => {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(["a"])
+      const ids = Atom.make((get) => [...get(source)]).pipe(
+        Atom.withEquality(Equivalence.Array(Equivalence.String))
+      )
+      let rebuilds = 0
+      const inner = Atom.make((get) => {
+        rebuilds += 1
+        return get(ids)
+      })
+      const outer = Atom.make((get) => {
+        if (mountFirst) {
+          get.mount(inner)
+          get(source)
+        } else {
+          get(source)
+          get.mount(inner)
+        }
+        return {}
+      })
+
+      try {
+        registry.mount(outer)
+        assert.strictEqual(rebuilds, 1)
+
+        Atom.batch(() => registry.set(source, ["a"]))
+        assert.strictEqual(rebuilds, 1)
+
+        Atom.batch(() => registry.set(source, ["b"]))
+        assert.strictEqual(rebuilds, 2)
+        assert.deepStrictEqual(registry.get(inner), ["b"])
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
+
+  it("releases an atom that stops being observed before a batch commits", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    let finalized = 0
+    const derived = Atom.make((get) => {
+      get.addFinalizer(() => {
+        finalized += 1
+      })
+      return get(source)
+    }).pipe(Atom.keepAlive)
+
+    try {
+      const unmount = registry.mount(derived)
+      Atom.batch(() => {
+        registry.set(source, 2)
+        unmount()
+      })
+      assert.strictEqual(finalized, 1)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("does not let a stale build replace a value written in the same batch", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    let settle = () => {}
+    const derived = Atom.writable((get) => {
+      const value = get(source)
+      settle = () => get.setSelf(value)
+      return value
+    }, (ctx, value: number) => ctx.setSelf(value))
+
+    try {
+      registry.mount(derived)
+      Atom.batch(() => {
+        registry.set(source, 2)
+        registry.set(derived, 10)
+      })
+      settle()
+      assert.strictEqual(registry.get(derived), 10)
+    } finally {
+      registry.dispose()
+    }
   })
 
   it.effect("retains method-form dependencies added during a batch rebuild", () =>
@@ -1514,6 +1615,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {
@@ -1535,6 +1637,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {
@@ -1711,6 +1814,30 @@ describe("Atom", { concurrent: false }, () => {
     expect(r.get(state3)).toEqual(0)
   })
 
+  it("idleTTL unrefs sweep timers", async () => {
+    const originalSetTimeout = globalThis.setTimeout
+    const handles: Array<{ readonly hasRef?: () => boolean }> = []
+    globalThis.setTimeout = ((...args: Parameters<typeof originalSetTimeout>) => {
+      const handle = originalSetTimeout(...args)
+      handles.push(handle as { readonly hasRef?: () => boolean })
+      return handle
+    }) as typeof globalThis.setTimeout
+    const atom = Atom.make(0)
+    const r = AtomRegistry.make({ defaultIdleTTL: 60_000 })
+    try {
+      r.set(atom, 1)
+      await Effect.runPromise(Effect.yieldNow)
+
+      assert.deepStrictEqual(handles.map((handle) => handle.hasRef?.()), [false])
+
+      await vitest.advanceTimersByTimeAsync(120_000)
+      assert.strictEqual(r.get(atom), 0)
+    } finally {
+      r.dispose()
+      globalThis.setTimeout = originalSetTimeout
+    }
+  })
+
   it("releases a stream-backed atom consumed through a derived atom after idleTTL", async () => {
     let released = false
     const source = Stream.callback<number>((queue) =>
@@ -1787,6 +1914,24 @@ describe("Atom", { concurrent: false }, () => {
 
     r.set(count, 1)
     assert.deepEqual(r.get(count), Option.some(1))
+  })
+
+  it("fn runs a write without subscribers when the previous run's finalizer throws", () => {
+    const runs: Array<number> = []
+    const fn = Atom.fnSync((n: number, get) => {
+      runs.push(n)
+      if (n === 1) {
+        get.addFinalizer(() => {
+          throw new Error("finalizer")
+        })
+      }
+      return n
+    })
+    const r = AtomRegistry.make()
+    r.set(fn, 1)
+
+    assert.throws(() => r.set(fn, 2), /finalizer/)
+    assert.deepStrictEqual(runs, [1, 2])
   })
 
   it("fn initial", async () => {

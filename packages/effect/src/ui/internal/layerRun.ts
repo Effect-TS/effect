@@ -130,10 +130,11 @@ const build = (
         : made
     )
     const done = (exit: Built): void => {
-      if (Exit.isSuccess(exit)) return onExit(exit)
+      // A streamed server render outlives its tree, which nothing may wake.
+      if (Exit.isSuccess(exit)) return tree.closed ? undefined : onExit(exit)
       const closed = runNow(tree, context, Scope.close(buildScope, Exit.void))
       if (closed !== undefined) track(cleanups, closed)
-      if (waiting) return
+      if (waiting || tree.closed) return
       if (
         scope.state._tag === "Closed" || !Cause.hasInterruptsOnly(exit.cause) ||
         !Cause.interruptors(exit.cause).has(interrupter)
@@ -189,7 +190,7 @@ const counted = (
   env: Kernel.Env,
   scope: Scope.Scope
 ) => {
-  const stamp = { flush: tree.flush?.() ?? 0 }
+  const stamp = { flush: Kernel.since(tree) }
   const building = tree.building ??= new Set()
   building.add(stamp)
   const done = () => building.delete(stamp)

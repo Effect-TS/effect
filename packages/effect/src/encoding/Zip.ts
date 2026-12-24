@@ -33,6 +33,7 @@ import * as Pull from "../Pull.ts"
 import * as Scope from "../Scope.ts"
 import * as Semaphore from "../Semaphore.ts"
 import * as Stream from "../Stream.ts"
+import * as Crc32 from "./Crc32.ts"
 
 const ZipErrorTypeId = "~effect/encoding/Zip/ZipError"
 
@@ -837,62 +838,6 @@ const decodeName = (bytes: Uint8Array, utf8: boolean): string => {
   }
 }
 
-// CRC-32 (IEEE) lookup tables for sixteen bytes at a time
-const CRC_TABLE = (() => {
-  const table = new Int32Array(16 * 256)
-  for (let n = 0; n < 256; n++) {
-    let c = n
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-    table[n] = c
-  }
-  for (let n = 0; n < 256; n++) {
-    let c = table[n]
-    for (let k = 1; k < 16; k++) {
-      c = table[c & 0xff] ^ (c >>> 8)
-      table[k * 256 + n] = c
-    }
-  }
-  return table
-})()
-
-const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1
-
-const crc32 = (crc: number, bytes: Uint8Array): number => {
-  const t = CRC_TABLE
-  let c = ~crc
-  let i = 0
-  const length = bytes.length
-  // Reading whole words is faster than combining bytes, but needs aligned,
-  // little-endian words
-  if (littleEndian && length >= 64) {
-    for (; ((bytes.byteOffset + i) & 3) !== 0; i++) c = t[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
-    const count = ((length - i) >>> 4) << 2
-    const words = new Int32Array(bytes.buffer, bytes.byteOffset + i, count)
-    for (let j = 0; j < count; j += 4) {
-      const a = c ^ words[j]
-      const b = words[j + 1]
-      const d = words[j + 2]
-      const e = words[j + 3]
-      c = t[3840 + (a & 0xff)] ^ t[3584 + ((a >>> 8) & 0xff)] ^ t[3328 + ((a >>> 16) & 0xff)] ^
-        t[3072 + (a >>> 24)] ^ t[2816 + (b & 0xff)] ^ t[2560 + ((b >>> 8) & 0xff)] ^
-        t[2304 + ((b >>> 16) & 0xff)] ^ t[2048 + (b >>> 24)] ^ t[1792 + (d & 0xff)] ^
-        t[1536 + ((d >>> 8) & 0xff)] ^ t[1280 + ((d >>> 16) & 0xff)] ^ t[1024 + (d >>> 24)] ^
-        t[768 + (e & 0xff)] ^ t[512 + ((e >>> 8) & 0xff)] ^ t[256 + ((e >>> 16) & 0xff)] ^ t[e >>> 24]
-    }
-    i += count * 4
-  }
-  for (; i + 16 <= length; i += 16) {
-    const a = c ^ (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24))
-    c = t[3840 + (a & 0xff)] ^ t[3584 + ((a >>> 8) & 0xff)] ^ t[3328 + ((a >>> 16) & 0xff)] ^
-      t[3072 + (a >>> 24)] ^ t[2816 + bytes[i + 4]] ^ t[2560 + bytes[i + 5]] ^ t[2304 + bytes[i + 6]] ^
-      t[2048 + bytes[i + 7]] ^ t[1792 + bytes[i + 8]] ^ t[1536 + bytes[i + 9]] ^ t[1280 + bytes[i + 10]] ^
-      t[1024 + bytes[i + 11]] ^ t[768 + bytes[i + 12]] ^ t[512 + bytes[i + 13]] ^ t[256 + bytes[i + 14]] ^
-      t[bytes[i + 15]]
-  }
-  for (; i < length; i++) c = t[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
-  return ~c >>> 0
-}
-
 const validate = (header: Header): void => {
   const { method, mode, mtime, path, size, type } = header
   if (path === "") throw invalidHeader("path is empty")
@@ -1123,7 +1068,7 @@ class Writer {
     const size = header.type === "Directory" ? 0 : header.size
     if (size !== undefined && size !== content.length) throw sizeMismatch(header.path, content.length, size)
     const record = this.record(header, 0)
-    record.crc = crc32(0, content)
+    record.crc = Crc32.compute(content)
     record.size = content.length
     record.compressedSize = data.length
     record.zip64 = record.size >= MAX32 || record.compressedSize >= MAX32
@@ -1162,7 +1107,7 @@ class Writer {
   update(chunks: ReadonlyArray<Uint8Array>): void {
     const { record } = this.current!
     for (const chunk of chunks) {
-      record.crc = crc32(record.crc, chunk)
+      record.crc = Crc32.update(record.crc, chunk)
       record.size += chunk.length
     }
   }
@@ -1348,7 +1293,7 @@ class Decoder {
           while (current.remaining > 0 && queue.length > 0) {
             const chunk = queue.takeSome(current.remaining)
             current.remaining -= chunk.length
-            current.actualCrc = crc32(current.actualCrc, chunk)
+            current.actualCrc = Crc32.update(current.actualCrc, chunk)
             current.actualSize += chunk.length
             chunks.push(chunk)
           }
@@ -1369,7 +1314,7 @@ class Decoder {
           // consumers can limit what a small compressed entry inflates to
           const { path, size } = current.header
           if (size !== undefined && current.actualSize > size) throw sizeMismatch(path, current.actualSize, size)
-          current.actualCrc = crc32(current.actualCrc, chunk)
+          current.actualCrc = Crc32.update(current.actualCrc, chunk)
           return [chunk]
         }
         current.actualCompressedSize = queue.consumed - current.start
@@ -1491,7 +1436,7 @@ class Decoder {
         seconds = value >= 0x80000000 && (date >> 9) + 1980 < 2038 ? value - 0x100000000 : value
       } else if (id === EXTRA_UNICODE_PATH && readUnicodePath) {
         readUnicodePath = false
-        if (end - start >= 5 && bytes[start] === 1 && view.getUint32(start + 1, true) === crc32(0, rawName)) {
+        if (end - start >= 5 && bytes[start] === 1 && view.getUint32(start + 1, true) === Crc32.compute(rawName)) {
           path = textDecoder.decode(bytes.subarray(start + 5, end))
         }
       }

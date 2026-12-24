@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
 import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -11,7 +11,7 @@ import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/do
 
 // The first post is a loading toast; Complete turns it into a timed success.
 const PosterMessage = UiSchema.TaggedEnum({
-  ClickedPost: {},
+  ClickedPost: { dismissible: Schema.optional(Schema.Boolean) },
   ClickedDrop: {},
   CompletedUpload: {}
 })
@@ -24,12 +24,13 @@ const Poster = Html.component({
   .make({
     init: () => 0,
     update: {
-      ClickedPost: ($) =>
+      ClickedPost: ($, { dismissible }) =>
         $.set($.model + 1).send(ToastProvider, {
           _tag: "RequestedAdd",
           toast: {
             id: "t" + ($.model + 1),
             title: "Toast",
+            dismissible,
             priority: $.model === 0 ? "high" : "low",
             type: $.model === 0 ? "loading" : "success"
           }
@@ -44,8 +45,10 @@ const Poster = Html.component({
     },
     view: (h) =>
       h.div(
-        h.button.attr("id", "post").on("click", PosterMessage.ClickedPost())
+        h.button.attr("id", "post").on("click", PosterMessage.ClickedPost({}))
           .children("Post"),
+        h.button.attr("id", "pin").on("click", PosterMessage.ClickedPost({ dismissible: false }))
+          .children("Pin"),
         h.button.attr("id", "complete").on(
           "click",
           PosterMessage.CompletedUpload()
@@ -182,6 +185,23 @@ const tap = (target: HTMLElement, pointerType = "touch") => {
   target.click()
 }
 
+// Stub happy-dom's document focus and visibility until the scope closes.
+const pageState = Effect.acquireRelease(
+  Effect.sync(() => {
+    const page = { focused: true, visible: true }
+    Object.defineProperties(document, {
+      hasFocus: { value: () => page.focused, configurable: true },
+      visibilityState: { get: () => (page.visible ? "visible" : "hidden"), configurable: true }
+    })
+    return page
+  }),
+  () =>
+    Effect.sync(() => {
+      delete (document as any).hasFocus
+      delete (document as any).visibilityState
+    })
+)
+
 describe("ToastProvider", { concurrent: false }, () => {
   it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
     Effect.gen(function*() {
@@ -248,9 +268,83 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
+
+      // A custom GlobalEvents host omitting `within` still compiles and pauses toasts.
+      let blurLegacy = () => {}
+      const legacyBlur: HtmlSubscription.WindowEvents["blur"] = {}
+      const legacyRoot = yield* TestHost.mount(Page, { timeout: 1000 }).pipe(
+        Effect.provideService(HtmlSubscription.GlobalEvents, {
+          listen: (target, event, _, listener) => {
+            if (target === "window" && event === "blur") {
+              blurLegacy = () =>
+                listener({ ...legacyBlur, defaultPrevented: false, timeStamp: 0, modal: false }, () => {})
+            }
+            return () => {}
+          }
+        })
+      )
+      Locator.fire(legacyRoot.get(Locator.attr("id", "post")), "click")
+      Locator.fire(legacyRoot.get(Locator.attr("id", "complete")), "click")
+      yield* wait(500)
+      blurLegacy()
+      yield* wait(2000)
+      assert.strictEqual(Locator.textOf(legacyRoot.get(Locator.tag("output"))), "")
     }).pipe(
       Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))
     ))
+
+  it.effect("focus in an iframe on the page leaves the timers running, and a return straight to it after switching away resumes them", () =>
+    Effect.gen(function*() {
+      const { byId, host } = yield* mountPage(1000)
+      const dismissed = () => host.querySelector("output")!.textContent
+      const wait = (millis: number) => TestClock.adjust(`${millis} millis`).pipe(Effect.andThen(tick))
+      const page = yield* pageState
+      const iframe = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const frame = document.createElement("iframe")
+          frame.srcdoc = ""
+          return document.body.appendChild(frame)
+        }),
+        (iframe) => Effect.sync(() => iframe.remove())
+      )
+
+      byId("post")!.click()
+      byId("complete")!.click()
+      yield* wait(500)
+      // Entering an iframe blurs the window while the document keeps focus.
+      iframe.focus()
+      window.dispatchEvent(new FocusEvent("blur"))
+      yield* wait(500)
+      assert.strictEqual(dismissed(), "t1")
+
+      // Hiding from the frame sends no blur; returning visible while unfocused
+      // keeps the timer paused.
+      byId("post")!.click()
+      yield* wait(500)
+      page.focused = page.visible = false
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "t1")
+      page.visible = true
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "t1")
+
+      // After a genuine blur and hide, returning straight to the frame sends
+      // only visibilitychange; Chromium updates hasFocus() on the next frame.
+      window.dispatchEvent(new FocusEvent("blur"))
+      page.visible = false
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* tick
+      page.visible = true
+      document.dispatchEvent(new Event("visibilitychange"))
+      page.focused = true
+      yield* tick
+      yield* wait(999)
+      assert.strictEqual(dismissed(), "t1")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t2")
+    }))
 
   it.effect("toasts and their Close stay exposed to screen readers, and only user dismissals are reported", () =>
     Effect.gen(function*() {
@@ -509,7 +603,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t2"))
     }))
 
-  it.effect("any tap in the viewport holds toasts open and paused until a press outside or none remain", () =>
+  it.effect("a tap pauses even a lone toast, but reducing a stack to one releases it", () =>
     Effect.gen(function*() {
       const { byId, region, root } = yield* mountPage(200, { limit: 3 })
       const expanded = () => region.hasAttribute("data-expanded")
@@ -533,7 +627,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait
       assert.isNull(byId("t1"))
 
-      // Dismissing through an action holds the remaining toasts open, even just one.
+      // Dismissing through an action keeps the stack open while two remain.
       post.click()
       post.click()
       post.click()
@@ -546,38 +640,148 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNotNull(byId("t3"))
       assert.isNotNull(byId("t2"))
 
-      tap(byId("close-t3")!)
+      tap(byId("undo-t3")!)
       yield* tick
       assert.isNull(byId("t3"))
-      assert.isTrue(expanded())
+      assert.isFalse(expanded())
+      assert.isNotNull(byId("t2"))
+      yield* wait
+      assert.isNull(byId("t2"))
 
       // Closing the last toast must not leave the next toast paused.
-      tap(byId("close-t2")!)
+      post.click()
       yield* tick
-      assert.isNull(byId("t2"))
+      tap(byId("close-t5")!)
+      yield* tick
+      assert.isNull(byId("t5"))
       assert.isFalse(expanded())
       post.click()
       yield* tick
       assert.isFalse(expanded())
-      byId("t5")!.click()
+      byId("t6")!.click()
       yield* tick
       assert.isFalse(expanded())
 
-      // An outside touch or a zero limit releases tap expansion.
-      tap(byId("t5")!)
-      yield* tick
-      assert.isTrue(expanded())
-      pointer(document.body, "pointerdown", 0)
-      yield* tick
-      assert.isFalse(expanded())
-      tap(byId("t5")!)
+      // A zero limit releases tap expansion.
+      tap(byId("t6")!)
       yield* tick
       assert.isTrue(expanded())
       root.setProps({ timeout: 200, limit: 0 })
       yield* tick
       assert.isFalse(expanded())
       yield* wait
-      assert.isNull(byId("t5"))
+      assert.isNull(byId("t6"))
+    }))
+
+  it.effect("tapping Undo on a collapsed pair lets the other toast time out", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(200, { limit: 3 })
+      byId("post")!.click()
+      byId("complete")!.click()
+      byId("post")!.click()
+      yield* tick
+      tap(byId("undo-t2")!)
+      yield* tick
+      assert.isNull(byId("t2"))
+      assert.isFalse(region.hasAttribute("data-expanded"))
+      assert.isNotNull(byId("t1"))
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isNull(byId("t1"))
+    }))
+
+  it.effect("a limit change that leaves one visible toast releases a stack's tap hold, but not a lone toast's", () =>
+    Effect.gen(function*() {
+      const { byId, region, root } = yield* mountPage(200, { limit: 3 })
+      const expanded = () => region.hasAttribute("data-expanded")
+      const setLimit = (limit: number) => root.setProps({ timeout: 200, limit })
+      byId("post")!.click()
+      byId("complete")!.click()
+      byId("post")!.click()
+      yield* tick
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      setLimit(1)
+      yield* tick
+      assert.isFalse(expanded())
+
+      // Under the limit, t2 is alone, so a tap holds it.
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      setLimit(0)
+      yield* tick
+      assert.isFalse(expanded())
+      setLimit(1)
+      yield* tick
+      tap(byId("t2")!)
+      yield* tick
+      // Revealing t1 turns the hold into a stack's, which a lower limit releases.
+      setLimit(3)
+      yield* tick
+      assert.isTrue(expanded())
+      setLimit(1)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isNull(byId("t2"))
+    }))
+
+  for (const action of ["undo", "close"] as const) {
+    it.effect(`with a limit of 1, a revealed toast doesn't inherit the hold after ${action}`, () =>
+      Effect.gen(function*() {
+        const { byId, region } = yield* mountPage(200, { limit: 1 })
+        byId("post")!.click()
+        byId("complete")!.click()
+        byId("post")!.click()
+        yield* tick
+        tap(byId(`${action}-t2`)!)
+        yield* tick
+        assert.isFalse(region.hasAttribute("data-expanded"))
+        assert.isNotNull(byId("t1"))
+        yield* TestClock.adjust("200 millis")
+        yield* tick
+        assert.isNull(byId("t1"))
+      }))
+  }
+
+  it.effect("an outside scroll keeps the stack paused until an outside tap ends", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(200, { limit: 3 })
+      byId("post")!.click()
+      byId("complete")!.click()
+      byId("post")!.click()
+      yield* tick
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(region.hasAttribute("data-expanded"))
+
+      pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointermove", 0, 1, 40)
+      pointer(document.body, "pointercancel", 0, 0, 40)
+      pointer(document.body, "pointerdown", 0, 1, 0, "pen")
+      pointer(document.body, "pointermove", 0, 1, 40, "pen")
+      pointer(document.body, "pointerup", 0, 0, 0, "pen")
+      // The release can be the first event to cross the swipe threshold.
+      pointer(document.body, "pointerdown", 0)
+      release(document.body, 6)
+      yield* tick
+      assert.isTrue(region.hasAttribute("data-expanded"))
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isNotNull(byId("t2"))
+
+      pointer(document.body, "pointerdown", 0)
+      yield* tick
+      assert.isTrue(region.hasAttribute("data-expanded"))
+      release(document.body, 5)
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isNull(byId("t2"))
     }))
 
   it.effect("a swipe that snaps back, a cancelled press or a release with no click isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
@@ -647,6 +851,21 @@ describe("ToastProvider", { concurrent: false }, () => {
       t2.dispatchEvent(down)
       yield* tick
       assert.isTrue(expanded())
+    }))
+
+  it.effect("a toast with dismissible: false ignores Escape and swipes and leaves touch-action alone", () =>
+    Effect.gen(function*() {
+      yield* holdExits
+      const { byId } = yield* mountPage(0, { swipeDirections: ["right"] })
+      byId("pin")!.click()
+      yield* tick
+      const toast = byId("t1")!
+      assert.strictEqual(toast.style.getPropertyValue("touch-action"), "")
+      press(toast, "Escape")
+      drag(toast, 60, 5)
+      release(toast, 60)
+      yield* tick
+      assert.isFalse(toast.hasAttribute("data-ending-style"))
     }))
 
   it.effect("a drag writes its movement and pauses the timers, and a release at 40px or 0.5px/ms in an allowed direction dismisses", () =>

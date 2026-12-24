@@ -2,8 +2,28 @@
 import { assert, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, SchemaGetter } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import type { Query } from "effect/ui"
+import * as Command from "effect/ui/Command"
+import * as Component from "effect/ui/Component"
+import * as BrowserHost from "effect/ui/html/BrowserHost"
+import * as Html from "effect/ui/html/Html"
+import * as HtmlHydrate from "effect/ui/html/HtmlHydrate"
+import * as HtmlServer from "effect/ui/html/HtmlServer"
+import * as queryCore from "effect/ui/internal/queryCore"
+import type * as Query from "effect/ui/Query"
+import * as UiSchema from "effect/ui/UiSchema"
 import { describe, vi } from "vitest"
+
+// Cached Query registration; later tests re-register it after `withoutQuery`.
+let loadedQuery: queryCore.Loaded | undefined
+
+const loadQuery = async (): Promise<typeof Query> => {
+  const Query = await import("effect/ui/Query")
+  loadedQuery ??= queryCore.loaded
+  queryCore.load(loadedQuery)
+  return Query
+}
+
+const withoutQuery = Effect.sync(() => queryCore.load(undefined))
 
 const eventually = (assertion: () => void) =>
   Effect.promise(() => vi.waitFor(assertion, { timeout: 2000, interval: 5 }))
@@ -19,17 +39,7 @@ const container = Effect.acquireRelease(
  * child reads, which Show mounts, and whose fetch never settles.
  */
 const lateSave = Effect.gen(function*() {
-  vi.resetModules()
-  const [Command, Component, UiSchema, BrowserHost, Html, queryCore] = yield* Effect.promise(() =>
-    Promise.all([
-      import("effect/ui/Command"),
-      import("effect/ui/Component"),
-      import("effect/ui/UiSchema"),
-      import("effect/ui/html/BrowserHost"),
-      import("effect/ui/html/Html"),
-      import("effect/ui/internal/queryCore")
-    ])
-  )
+  yield* withoutQuery
   let release!: () => void
   const released = new Promise<void>((resolve) => {
     release = resolve
@@ -43,7 +53,7 @@ const lateSave = Effect.gen(function*() {
   ) {
     static readonly layer = this.toLayer(() =>
       Effect.promise(async () => {
-        const Query = await import("effect/ui/Query")
+        const Query = await loadQuery()
         class GetNote extends Query.Service<GetNote>()(
           "lazy/LateNote",
           {
@@ -143,17 +153,7 @@ const lateSave = Effect.gen(function*() {
  */
 const savedWith = Effect.fnUntraced(
   function*(writes: (saved: string) => ReadonlyArray<never>) {
-    vi.resetModules()
-    const [Command, Component, UiSchema, BrowserHost, Html] = yield* Effect
-      .promise(() =>
-        Promise.all([
-          import("effect/ui/Command"),
-          import("effect/ui/Component"),
-          import("effect/ui/UiSchema"),
-          import("effect/ui/html/BrowserHost"),
-          import("effect/ui/html/Html")
-        ])
-      )
+    assert.isUndefined(queryCore.loaded)
     class Save extends Command.Service<Save>()(
       "lazy/PlainSave",
       { args: {}, success: Schema.String, writes }
@@ -191,21 +191,46 @@ const savedWith = Effect.fnUntraced(
   }
 )
 
-// Each test starts a module graph of its own, so they run one at a time.
-describe("Query loaded after the mount", { concurrent: false }, () => {
+// Tests run in order so the late-child test performs the first real `effect/ui/Query` import.
+describe("Query loaded after the mount", { concurrent: false, shuffle: false }, () => {
+  it.effect("a captured root cache invalidates nothing before anything imports Query", () =>
+    Effect.gen(function*() {
+      // `Query.Cache`'s key, without importing Query.
+      const Cache = Context.Service<Query.Cache, Query.Cache["Service"]>("effect/ui/Query/Cache")
+      let cache: Query.Cache["Service"] | undefined
+      const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.p.children("app")
+      }).pipe(Component.provide(Layer.effectDiscard(Cache.useSync((captured) => (cache = captured)))))
+      yield* BrowserHost.mountEffect(App, {}, yield* container)
+      yield* cache!.invalidate({ _tag: "Tag", name: "users" })
+      assert.isUndefined(queryCore.loaded)
+    }))
+
+  it.effect("a Command's writes run when nothing has loaded Query", () =>
+    Effect.gen(function*() {
+      let calls = 0
+      const text = yield* savedWith(() => {
+        calls++
+        return []
+      })
+      assert.deepStrictEqual({ calls, text }, {
+        calls: 1,
+        text: "saved in app"
+      })
+    }))
+
+  it.effect("a Command whose writes throw fails its instance when nothing has loaded Query", () =>
+    Effect.gen(function*() {
+      const text = yield* savedWith(() => {
+        throw new Error("writes broke")
+      })
+      assert.strictEqual(text, " in app")
+    }))
+
   it.effect("a root mounted before the app imports Query runs the queries of a child that loads later", () =>
     Effect.gen(function*() {
-      // A module graph of its own, as in an app whose entry chunk has no query: nothing has imported Query.
-      vi.resetModules()
-      const [Component, UiSchema, BrowserHost, Html] = yield* Effect.promise(
-        () =>
-          Promise.all([
-            import("effect/ui/Component"),
-            import("effect/ui/UiSchema"),
-            import("effect/ui/html/BrowserHost"),
-            import("effect/ui/html/Html")
-          ])
-      )
       let child: ((h: any) => any) | undefined
       const Message = UiSchema.TaggedEnum({ Opened: {} })
       const App = Html.component({
@@ -224,9 +249,12 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       const app = yield* container
       yield* BrowserHost.mountEffect(App, {}, app)
       assert.strictEqual(app.querySelector("p")?.textContent, "closed")
+      assert.isUndefined(loadedQuery)
+      assert.isUndefined(queryCore.loaded)
 
       // The lazy chunk: it imports Query, and defines a query and the component that reads it.
-      const Query = yield* Effect.promise(() => import("effect/ui/Query"))
+      const Query = yield* Effect.promise(loadQuery)
+      assert.isDefined(queryCore.loaded)
       class GetNote extends Query.Service<GetNote>()(
         "lazy/GetNote",
         {
@@ -259,43 +287,9 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       yield* eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, "Note 1"))
     }))
 
-  it.effect("a captured root cache invalidates nothing before anything imports Query", () =>
-    Effect.gen(function*() {
-      vi.resetModules()
-      const [Component, BrowserHost, Html, queryCore] = yield* Effect.promise(() =>
-        Promise.all([
-          import("effect/ui/Component"),
-          import("effect/ui/html/BrowserHost"),
-          import("effect/ui/html/Html"),
-          import("effect/ui/internal/queryCore")
-        ])
-      )
-      // `Query.Cache`'s key, without importing Query.
-      const Cache = Context.Service<Query.Cache, Query.Cache["Service"]>("effect/ui/Query/Cache")
-      let cache: Query.Cache["Service"] | undefined
-      const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.p.children("app")
-      }).pipe(Component.provide(Layer.effectDiscard(Cache.useSync((captured) => (cache = captured)))))
-      yield* BrowserHost.mountEffect(App, {}, yield* container)
-      yield* cache!.invalidate({ _tag: "Tag", name: "users" })
-      assert.isUndefined(queryCore.loaded)
-    }))
-
   it.effect("an unread async ~query decode is interrupted when Query loads after adoption", () =>
     Effect.gen(function*() {
-      vi.resetModules()
-      const [Component, UiSchema, Html, HtmlServer, HtmlHydrate, queryCore] = yield* Effect.promise(() =>
-        Promise.all([
-          import("effect/ui/Component"),
-          import("effect/ui/UiSchema"),
-          import("effect/ui/html/Html"),
-          import("effect/ui/html/HtmlServer"),
-          import("effect/ui/html/HtmlHydrate"),
-          import("effect/ui/internal/queryCore")
-        ])
-      )
+      yield* withoutQuery
       let child: ((h: any) => any) | undefined
       const Message = UiSchema.TaggedEnum({ Opened: {} })
       const App = Html.component({
@@ -326,7 +320,7 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       yield* root.adopted
       assert.isUndefined(queryCore.loaded)
 
-      const Query = yield* Effect.promise(() => import("effect/ui/Query"))
+      const Query = yield* Effect.promise(loadQuery)
       let orphanCancelled = false
       const Body = Schema.String.pipe(Schema.decode({
         decode: SchemaGetter.transformEffect((body: string) =>
@@ -373,17 +367,7 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
 
   it.effect("a Command that imports Query while it runs still writes its result to the cache", () =>
     Effect.gen(function*() {
-      vi.resetModules()
-      const [Command, Component, UiSchema, BrowserHost, Html] = yield* Effect
-        .promise(() =>
-          Promise.all([
-            import("effect/ui/Command"),
-            import("effect/ui/Component"),
-            import("effect/ui/UiSchema"),
-            import("effect/ui/html/BrowserHost"),
-            import("effect/ui/html/Html")
-          ])
-        )
+      yield* withoutQuery
       const calls = { writes: 0, fetches: 0 }
       // Both are set by the Command's work, which is what loads Query.
       let child: ((h: any) => any) | undefined
@@ -401,7 +385,7 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       ) {
         static readonly layer = this.toLayer(() =>
           Effect.promise(async () => {
-            const Query = await import("effect/ui/Query")
+            const Query = await loadQuery()
             class GetNote extends Query.Service<GetNote>()(
               "lazy/SavedNote",
               {
@@ -486,26 +470,5 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       release()
       yield* noteIs("old")
       assert.deepStrictEqual(problems, [])
-    }))
-
-  it.effect("a Command's writes run when nothing has loaded Query", () =>
-    Effect.gen(function*() {
-      let calls = 0
-      const text = yield* savedWith(() => {
-        calls++
-        return []
-      })
-      assert.deepStrictEqual({ calls, text }, {
-        calls: 1,
-        text: "saved in app"
-      })
-    }))
-
-  it.effect("a Command whose writes throw fails its instance when nothing has loaded Query", () =>
-    Effect.gen(function*() {
-      const text = yield* savedWith(() => {
-        throw new Error("writes broke")
-      })
-      assert.strictEqual(text, " in app")
     }))
 })

@@ -36,7 +36,7 @@ import * as Stream from "effect/Stream"
 import type { Span } from "effect/Tracer"
 import type { DeepMutable, Mutable, Simplify } from "effect/Types"
 import type * as Generated from "./Generated.ts"
-import { ReasoningDetailsDuplicateTracker, resolveFinishReason } from "./internal/utilities.ts"
+import { ReasoningDetailsDuplicateTracker, resolveFinishReason, toToolCallInput } from "./internal/utilities.ts"
 import { type ChatStreamingResponseChunkData, OpenRouterClient } from "./OpenRouterClient.ts"
 
 // =============================================================================
@@ -608,7 +608,7 @@ export const make = Effect.fnUntraced(function*({ model, config: providerConfig 
   )
 
   return yield* LanguageModel.make({
-    codecTransformer: toCodecOpenAI,
+    codecTransformer,
     generateText: Effect.fnUntraced(
       function*(options) {
         const config = yield* makeConfig
@@ -616,7 +616,7 @@ export const make = Effect.fnUntraced(function*({ model, config: providerConfig 
         annotateRequest(options.span, request)
         const [rawResponse, response] = yield* client.createChatCompletion(request)
         annotateResponse(options.span, rawResponse)
-        return yield* makeResponse({ rawResponse, response, toolCodecs })
+        return yield* makeResponse({ options, rawResponse, response, toolCodecs })
       }
     ),
     streamText: Effect.fnUntraced(
@@ -625,7 +625,7 @@ export const make = Effect.fnUntraced(function*({ model, config: providerConfig 
         const { request, toolCodecs } = yield* makeRequest({ config, options })
         annotateRequest(options.span, request)
         const [response, stream] = yield* client.createChatCompletionStream(request)
-        return yield* makeStreamResponse({ response, stream, toolCodecs })
+        return yield* makeStreamResponse({ options, response, stream, toolCodecs })
       },
       (effect, options) =>
         effect.pipe(
@@ -789,7 +789,7 @@ const prepareMessages = Effect.fnUntraced(
                 toolCalls.push({
                   type: "function",
                   id: part.id,
-                  function: { name: part.name, arguments: JSON.stringify(part.params) }
+                  function: { name: part.name, arguments: JSON.stringify(toToolCallInput(part.params)) }
                 })
                 break
               }
@@ -980,7 +980,8 @@ const buildHttpResponseDetails = (
 // =============================================================================
 
 const makeResponse = Effect.fnUntraced(
-  function*({ rawResponse, response, toolCodecs }: {
+  function*({ options, rawResponse, response, toolCodecs }: {
+    readonly options: LanguageModel.ProviderOptions
     readonly rawResponse: Generated.SendChatCompletionRequest200
     readonly response: HttpClientResponse.HttpClientResponse
     readonly toolCodecs: ToolCodecs
@@ -1080,10 +1081,15 @@ const makeResponse = Effect.fnUntraced(
         const toolCall = toolCalls[index]
         const toolName = toolCall.function.name
         const toolParams = toolCall.function.arguments ?? "{}"
-        const params = yield* Effect.try({
-          try: () => Tool.unsafeSecureJsonParse(toolParams),
-          catch: (cause) =>
-            AiError.make({
+        let params: unknown
+        // @effect-diagnostics-next-line tryCatchInEffectGen:off
+        try {
+          params = Tool.unsafeSecureJsonParse(toolParams)
+        } catch (cause) {
+          // With deferred validation, return arguments that cannot be parsed as
+          // raw text for the caller to handle
+          if (options.toolCallValidation !== "deferred") {
+            return yield* AiError.make({
               module: "OpenRouterLanguageModel",
               method: "makeResponse",
               reason: new AiError.ToolParameterValidationError({
@@ -1091,7 +1097,9 @@ const makeResponse = Effect.fnUntraced(
                 description: `Failed to securely JSON parse tool parameters: ${cause}`
               })
             })
-        })
+          }
+          params = toolParams
+        }
         parts.push({
           type: "tool-call",
           id: toolCall.id ?? `${rawResponse.id}_tool_${index}`,
@@ -1192,7 +1200,8 @@ const makeResponse = Effect.fnUntraced(
 )
 
 const makeStreamResponse = Effect.fnUntraced(
-  function*({ response, stream, toolCodecs }: {
+  function*({ options, response, stream, toolCodecs }: {
+    readonly options: LanguageModel.ProviderOptions
     readonly response: HttpClientResponse.HttpClientResponse
     readonly stream: Stream.Stream<ChatStreamingResponseChunkData, AiError.AiError>
     readonly toolCodecs: ToolCodecs
@@ -1585,7 +1594,11 @@ const makeStreamResponse = Effect.fnUntraced(
             try {
               params = Tool.unsafeSecureJsonParse(toolCall.params)
             } catch {
-              if (finishReason !== "tool-calls") {
+              // With deferred validation, return arguments that cannot be parsed
+              // as raw text for the caller to handle
+              if (options.toolCallValidation === "deferred" && toolCall.params.length > 0) {
+                params = toolCall.params
+              } else if (finishReason !== "tool-calls") {
                 return yield* AiError.make({
                   module: "OpenRouterLanguageModel",
                   method: "makeStreamResponse",
@@ -1595,9 +1608,15 @@ const makeStreamResponse = Effect.fnUntraced(
                       `Response finished with reason "${finishReason}" before the tool call parameters were complete`
                   })
                 })
+              } else {
+                params = {}
               }
-              params = {}
             }
+
+            parts.push({
+              type: "tool-params-end",
+              id: toolCall.id
+            })
 
             // Only attach reasoning_details to the first tool call to avoid
             // duplicating thinking blocks for parallel tool calls (Claude)

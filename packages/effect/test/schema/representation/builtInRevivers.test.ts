@@ -796,14 +796,15 @@ describe("SchemaRepresentation built-in object revivers", () => {
     })
   })
 
-  it("persists the encoded key schema for isPropertyNames", () => {
-    const names = Schema.String.check(Schema.isPattern(/^[A-Z]/))
+  it("validates and persists the encoded key schema for isPropertyNames", () => {
+    const names = Schema.NumberFromString
     const check = Schema.isPropertyNames(names)
 
+    assert.isTrue(Schema.is(Schema.ObjectKeyword.check(check))({ label: 1 }))
     assert.deepStrictEqual(check.annotations?.representation, {
       id: "effect/schema/isPropertyNames",
       payload: null,
-      schemas: [names.ast]
+      schemas: [Schema.toEncoded(names).ast]
     })
   })
 

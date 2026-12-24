@@ -1,12 +1,13 @@
 import { assert, it } from "@effect/vitest"
-import { Digest, Signature } from "effect/crypto"
+import { CryptoError, Digest, Signature } from "effect/crypto"
 import * as Effect from "effect/Effect"
-import { Jwk, Jwks, Jws } from "effect/jose"
+import { JoseError, Jwk, Jwks, Jws } from "effect/jose"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as jose from "jose"
 import * as NodeCrypto from "node:crypto"
-import { assertReason, es256PublicJwk, layer, rfc7515, rs256PublicJwk, secretJwk, utf8 } from "./utils.ts"
+import { fakeSubtle } from "../utils/crypto.ts"
+import { assertReason, base64url, es256PublicJwk, layer, rfc7515, rs256PublicJwk, secretJwk, utf8 } from "./utils.ts"
 
 it.effect("generates algorithm-bound key pairs that import for signing and verification", () =>
   Effect.gen(function*() {
@@ -232,3 +233,32 @@ it.effect("rejects invalid thumbprint members and unsupported hashes without exp
     }
     assertReason(yield* Jwk.thumbprint(rs256PublicJwk, Digest.sha1).pipe(Effect.flip), "InvalidArgument")
   }).pipe(Effect.provide(layer)))
+
+it.effect("reports unsupported public-key imports as crypto failures and keeps invalid-key diagnostics", () =>
+  Effect.gen(function*() {
+    // RFC 8037, Appendix A.2, in JWK and SPKI form.
+    const jwk = { kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" } as const
+    const spki = base64url("MCowBQYDK2VwAyEA11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo")
+    const resolver = yield* Jwks.makeLocal({ keys: [jwk] })
+    const rejectImport = (name: string) =>
+      fakeSubtle({ importKey: () => Promise.reject(new DOMException("Ed25519", name)) })
+
+    for (
+      const [effect, description] of [
+        [Jwk.importPublic(jwk, "EdDSA"), "Could not import the public JWK for EdDSA"],
+        [Jwk.importSpki(spki, "EdDSA"), "Could not import the SPKI key for EdDSA"],
+        [resolver.resolve({ algorithm: "EdDSA" }), "Could not import the public JWK for EdDSA"]
+      ] as const
+    ) {
+      const unsupported = yield* effect.pipe(Effect.provide(rejectImport("NotSupportedError")), Effect.flip)
+      assert.deepStrictEqual(
+        unsupported.reason,
+        new JoseError.CryptoFailed({ description, module: "KeyFormat", method: "decodePublic", reason: "Unsupported" })
+      )
+
+      const invalid = yield* effect.pipe(Effect.provide(rejectImport("DataError")), Effect.flip)
+      assertReason(invalid, "InvalidKey")
+      assert.strictEqual(invalid.reason.description, "KeyFormat.decodePublic: Invalid key data")
+      assert.instanceOf(invalid.cause, CryptoError.CryptoError)
+    }
+  }))

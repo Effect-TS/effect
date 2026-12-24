@@ -11,6 +11,7 @@
 import type * as Duration from "../Duration.ts"
 import type * as Effect from "../Effect.ts"
 import type * as Exit from "../Exit.ts"
+import { memoize } from "../Function.ts"
 import * as InternalRecord from "../internal/record.ts"
 import * as PrimaryKey from "../PrimaryKey.ts"
 import * as Request from "../Request.ts"
@@ -222,15 +223,19 @@ export const Class = <
  */
 export const exitSchema = <A extends Schema.Constraint, E extends Schema.Constraint>(
   self: Persistable<A, E>
-): Schema.Exit<A, E, Schema.Defect> => {
-  let schema = exitSchemaCache.get(self)
-  if (schema) return schema as Schema.Exit<A, E, Schema.Defect>
-  schema = Schema.Exit(self[symbol].success, self[symbol].error, Schema.Defect())
-  exitSchemaCache.set(self, schema)
-  return schema as Schema.Exit<A, E, Schema.Defect>
-}
+): Schema.Exit<A, E, Schema.Defect> => exitSchemaOf(self[symbol]) as Schema.Exit<A, E, Schema.Defect>
 
-const exitSchemaCache = new WeakMap<Persistable<any, any>, Schema.Exit<any, any, Schema.Defect>>()
+const exitSchemaOf = memoize((descriptor: Any[typeof symbol]): Schema.Exit<any, any, Schema.Defect> =>
+  Schema.Exit(descriptor.success, descriptor.error, Schema.Defect())
+)
+
+const exitEncoderOf = memoize((descriptor: Any[typeof symbol]) =>
+  Schema.encodeEffect(Schema.toCodecJson(exitSchemaOf(descriptor)))
+)
+
+const exitDecoderOf = memoize((descriptor: Any[typeof symbol]) =>
+  Schema.decodeUnknownEffect(Schema.toCodecJson(exitSchemaOf(descriptor)))
+)
 
 /**
  * Encodes an `Exit` for a persistable request using its success and error
@@ -244,8 +249,7 @@ export const serializeExit = <A extends Schema.Constraint, E extends Schema.Cons
   self: Persistable<A, E>,
   exit: Exit.Exit<A["Type"], E["Type"]>
 ): Effect.Effect<unknown, Schema.SchemaError, A["EncodingServices"] | E["EncodingServices"]> => {
-  const schema = Schema.toCodecJson(exitSchema(self))
-  return Schema.encodeEffect(schema)(exit)
+  return exitEncoderOf(self[symbol])(exit)
 }
 
 /**
@@ -264,6 +268,5 @@ export const deserializeExit = <A extends Schema.Constraint, E extends Schema.Co
   Schema.SchemaError,
   A["DecodingServices"] | E["DecodingServices"]
 > => {
-  const schema = Schema.toCodecJson(exitSchema(self))
-  return Schema.decodeUnknownEffect(schema)(encoded)
+  return exitDecoderOf(self[symbol])(encoded)
 }

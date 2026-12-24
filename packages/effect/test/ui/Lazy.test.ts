@@ -6,20 +6,24 @@ import { HtmlServer } from "effect/ui/html"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Frame } from "./fixtures/prefetch.ts"
 import { Dialog } from "./html/fixtures/headless.ts"
+import { collectGarbage } from "./utils/gc.ts"
 
 const PageEvents = UiSchema.TaggedEnum({ Saved: { title: Schema.String } })
 
-const Page = Component.define({
-  name: "Page",
-  props: Schema.Struct({ title: Schema.String }),
-  model: Schema.Null,
-  message: Schema.Never,
-  events: PageEvents
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) => h.text(`page:${h.props.title}`)
-})
+const makePage = () =>
+  Component.define({
+    name: "Page",
+    props: Schema.Struct({ title: Schema.String }),
+    model: Schema.Null,
+    message: Schema.Never,
+    events: PageEvents
+  }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => h.text(`page:${h.props.title}`)
+  })
+
+const Page = makePage()
 
 const AppMessage = UiSchema.TaggedEnum({
   Toggled: {},
@@ -102,6 +106,23 @@ const provideHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.scoped, Effect.provide(TestHost.layer()))
 
 describe("Component.lazy", () => {
+  // collectGarbage uses Node's V8 flags, unavailable on Bun and Deno.
+  it.effect.skipIf(
+    process.versions.bun !== undefined || process.versions.deno !== undefined
+  )("releases a loaded component after its root is unmounted", () =>
+    Effect.gen(function*() {
+      const ref = yield* provideHost(Effect.gen(function*() {
+        const page = makePage()
+        const LazyPage = Component.lazy("LazyPage", () => Promise.resolve(page))
+        const root = yield* TestHost.mount(makeApp(LazyPage), {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "app:page:a")
+        return new WeakRef(page)
+      }))
+      yield* collectGarbage
+      assert.isUndefined(ref.deref())
+    }))
+
   it.effect("shows the fallback until the module loads, which settle waits for, and loads it once", () =>
     provideHost(Effect.gen(function*() {
       let loads = 0

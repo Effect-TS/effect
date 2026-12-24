@@ -20,7 +20,7 @@
  *
  * The parts also carry `open`, `side` and `align`, and the values of
  * `DateField` (`value`, `inputValue`, `pattern`, `disabled`, `readOnly`,
- * `required`) and `Calendar` (`weekdays` and `months`).
+ * `required`) and `Calendar` (`weekdays`, `dayNumber` and `months`).
  *
  * The positioner uses a manual popover in the top layer unless
  * `topLayer: false`. It anchors to the input with `side: "bottom"` and
@@ -130,7 +130,7 @@
  *                                 ...week.map((date) =>
  *                                   month.cell({ element: h.td, date }).children(
  *                                     month.day({ element: h.button, date }).children(
- *                                       String(DateTime.getPartUtc(date, "day"))
+ *                                       datePicker.dayNumber(date)
  *                                     )
  *                                   )
  *                                 )
@@ -177,7 +177,8 @@ import {
   isOutOfRange,
   monthCount,
   normalizeOptional,
-  startOfMonth
+  startOfMonth,
+  windowOf
 } from "./internal/calendar.ts"
 import { isElement } from "./internal/dom.ts"
 import { trackComposing } from "./internal/interaction.ts"
@@ -193,9 +194,10 @@ import * as Positioning from "./Positioning.ts"
  *
  * - `value`: the date, any `DateTime`, or `null` for none.
  * - `open`: whether the popup shows. Required: the consumer owns it.
- * - `month`, `months`, `today`, `min`, `max`, `firstDayOfWeek`: as
- *   `Calendar` takes them. A typed date outside `min` or `max` emits
- *   nothing, and the input reverts to `value`.
+ * - `month`, `months`, `today`, `min`, `max`, `unavailable`,
+ *   `firstDayOfWeek`: as `Calendar` takes them. A typed date outside `min`
+ *   or `max` emits nothing and reverts to `value`; `unavailable` applies only
+ *   to the calendar grid.
  * - `locale`: the locale of both the input and the calendar.
  * - `name`, `form`, `required`: as `DateField` takes them.
  * - `disabled`: disables the input, the trigger and the calendar, and
@@ -325,10 +327,10 @@ type DatePickerUpdate = Component.Update<
 const pick = ($: DatePickerUpdate, date: DateTime.Utc | null) => {
   const picked = $.emit(DatePickerEvents.Picked({ date }))
   return date === null ||
-      inWindow({
-        monthStart: startOfMonth($.props.month),
-        months: monthCount($.props.months)
-      }, date)
+      inWindow(
+        windowOf(startOfMonth($.props.month), monthCount($.props.months)),
+        date
+      )
     ? picked
     : picked.emit(
       DatePickerEvents.RequestedMonth({ month: startOfMonth(date) })
@@ -561,6 +563,7 @@ export const DatePicker = Html.component({
             today: props.today,
             min: props.min,
             max: props.max,
+            unavailable: props.unavailable,
             firstDayOfWeek: props.firstDayOfWeek,
             locale: props.locale,
             disabled: props.disabled,

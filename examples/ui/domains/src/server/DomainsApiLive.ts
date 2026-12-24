@@ -1,5 +1,5 @@
-import { DomainsApi } from "#domain/DomainsApi"
-import { Domains } from "#domains/services/Domains"
+import { DomainsApi } from "#domain/api/DomainsApi"
+import { searchSample } from "#domain/domains/Domain"
 import { Effect, Layer } from "effect"
 import { HttpServer } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
@@ -7,10 +7,11 @@ import { HttpApiBuilder } from "effect/http-api"
 const DomainsHandlers = HttpApiBuilder.group(
   DomainsApi,
   "domains",
-  Effect.fn(function*(handlers) {
-    const domains = yield* Domains
-    return handlers.handle("search", ({ query }) => domains.search(query))
-  })
+  (handlers) =>
+    handlers.handle(
+      "search",
+      ({ query }) => Effect.sync(() => searchSample(query))
+    )
 )
 
 export const DomainsApiLive = HttpApiBuilder.layer(DomainsApi).pipe(

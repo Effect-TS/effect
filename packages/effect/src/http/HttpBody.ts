@@ -346,6 +346,14 @@ export const text = (body: string, contentType?: string): Uint8Array => {
 export const jsonUnsafe = (body: unknown, contentType?: string): Uint8Array =>
   text(JSON.stringify(body), contentType ?? "application/json")
 
+const jsonExit = (body: unknown, contentType: string | undefined): Effect.Effect<Uint8Array, HttpBodyError> => {
+  try {
+    return Effect.succeed(jsonUnsafe(body, contentType))
+  } catch (cause) {
+    return Effect.fail(new HttpBodyError({ reason: { _tag: "JsonError" }, cause }))
+  }
+}
+
 /**
  * Creates a JSON HTTP body in an `Effect`.
  *
@@ -358,10 +366,7 @@ export const jsonUnsafe = (body: unknown, contentType?: string): Uint8Array =>
  * @since 4.0.0
  */
 export const json = (body: unknown, contentType?: string): Effect.Effect<Uint8Array, HttpBodyError> =>
-  Effect.try({
-    try: () => text(JSON.stringify(body), contentType ?? "application/json"),
-    catch: (cause) => new HttpBodyError({ reason: { _tag: "JsonError" }, cause })
-  })
+  Effect.suspend(() => jsonExit(body, contentType))
 
 /**
  * Creates a JSON body constructor that first encodes values with the schema's JSON codec.
@@ -381,8 +386,8 @@ export const jsonSchema = <S extends Schema.Constraint>(
   const encode = SchemaParser.encodeUnknownEffect(Schema.toCodecJson(schema))
   return (body: S["Type"], contentType?: string): Effect.Effect<Uint8Array, HttpBodyError, S["EncodingServices"]> =>
     encode(body, options).pipe(
-      Effect.mapError((issue) => new HttpBodyError({ reason: { _tag: "SchemaError", issue }, cause: issue })),
-      Effect.flatMap((body) => json(body, contentType))
+      Effect.mapErrorEager((issue) => new HttpBodyError({ reason: { _tag: "SchemaError", issue }, cause: issue })),
+      Effect.flatMapEager((body) => jsonExit(body, contentType))
     )
 }
 

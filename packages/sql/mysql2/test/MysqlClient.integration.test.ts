@@ -1,6 +1,6 @@
 import { MysqlClient } from "@effect/sql-mysql2"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Fiber, Layer, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Latch, Layer, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Scheduler from "effect/Scheduler"
 import { SqlClient } from "effect/sql"
@@ -189,6 +189,55 @@ describe("MysqlClient", () => {
           log.join(", ")
         )
       }), { timeout: 60_000 })
+
+    it.effect.each([
+      { outcome: "rolled back", cleanup: ["ROLLBACK"] },
+      { outcome: "rollback failed", cleanup: ["ROLLBACK", "connection destroyed"] },
+      { outcome: "BEGIN stalled", cleanup: ["connection destroyed"] }
+    ])("releases an interrupted BEGIN safely ($outcome)", ({ outcome, cleanup }) =>
+      Effect.gen(function*() {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+          () => Effect.sync(() => vi.useRealTimers())
+        )
+        const log: Array<string> = []
+        const started = Latch.makeUnsafe()
+        let answerBegin!: () => void
+        mockPool(log, new EventEmitter(), {
+          query(sql, callback) {
+            log.push(sql)
+            if (sql === "BEGIN") {
+              answerBegin = () => callback(null, [])
+              started.openUnsafe()
+            } else {
+              callback(outcome === "rollback failed" ? new Error("Rollback failed") : null, [])
+            }
+          },
+          onKill: () => {
+            if (outcome !== "BEGIN stalled") answerBegin()
+          },
+          release: () => log.push("release")
+        })
+
+        const exit = yield* withMockClient(Effect.gen(function*() {
+          const sql = yield* MysqlClient.MysqlClient
+          const transaction = yield* Effect.forkChild(sql.withTransaction(Effect.sync(() => log.push("body"))))
+          yield* started.await
+          yield* Effect.forkChild(Fiber.interrupt(transaction), { startImmediately: true })
+          yield* Effect.yieldNow
+          vi.runAllTimers()
+          // Unblock a masked BEGIN so a regression fails without hanging.
+          if (!log.includes("kill 7")) answerBegin()
+          return yield* Fiber.await(transaction)
+        }))
+
+        assert.isTrue(
+          Exit.isFailure(exit) && (outcome === "rollback failed"
+            ? Cause.hasInterrupts(exit.cause)
+            : Cause.hasInterruptsOnly(exit.cause))
+        )
+        assert.deepStrictEqual(log, ["BEGIN", "kill 7", ...cleanup, "release"])
+      }))
   })
 })
 
@@ -201,13 +250,19 @@ describe("MysqlClient", () => {
 const mockPool = (
   log: Array<string>,
   command: EventEmitter,
-  options: { readonly onKill?: () => void; readonly kill?: () => Mysql.Connection } = {}
+  options: {
+    readonly onKill?: () => void
+    readonly kill?: () => Mysql.Connection
+    readonly query?: (sql: string, callback: (cause: Error | null, rows: Array<unknown>) => void) => void
+    readonly release?: () => void
+  } = {}
 ) => {
-  const onKill = options.onKill ?? (() => {})
+  const { onKill = () => {}, query, release = () => {} } = options
   const conn = {
     threadId: 7,
     query: (options: string | { sql: string }, ...args: Array<any>) => {
       if (typeof options === "string") return command
+      if (query) return query(options.sql, args[args.length - 1])
       args[args.length - 1](null, [])
     },
     execute: (options: { sql: string }, callback: (cause: null, rows: Array<unknown>) => void) => {
@@ -217,7 +272,7 @@ const mockPool = (
         callback(null, [{ value: 2 }])
       }, 50)
     },
-    release: () => {},
+    release,
     destroy: () => {
       log.push("connection destroyed")
     }

@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Popover, PopoverTrigger } from "effect/ui/kit"
-import { byId, click, container, mouse, popovers, tick } from "./utils/document.ts"
+import { activate, byId, click, container, mouse, pointer, popovers, tick } from "./utils/document.ts"
 
 const Third = Schema.Literals(["on", "off", "gone"])
 
@@ -143,6 +143,18 @@ const mountPage = Effect.fnUntraced(
   }
 )
 
+const touchOtherTrigger = Effect.gen(function*() {
+  const { log } = yield* mountPage({ modal: false })
+  const trigger = byId("detached-c")
+  const parent = trigger.parentElement!
+  parent.tabIndex = 0
+  click(byId("detached"), "touch")
+  yield* tick
+  yield* tick
+  pointer(trigger, "pointerdown", 10, 10)
+  return { log, parent, trigger }
+})
+
 const elsewhere = Effect.acquireRelease(
   Effect.sync(() => {
     const other = document.implementation.createHTMLDocument()
@@ -176,6 +188,34 @@ describe("Popover in a document", { concurrent: false }, () => {
         "RequestedOpen detached trigger-press",
         "RequestedClose trigger-press"
       ])
+    }))
+
+  it.effect("switching detached triggers stays open when touch focuses their parent after pointerup", () =>
+    Effect.gen(function*() {
+      const { log, parent, trigger } = yield* touchOtherTrigger
+      pointer(trigger, "pointerup", 10, 10)
+      parent.focus()
+      activate(trigger, "touch")
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen detached trigger-press",
+        "RequestedOpen detached-c trigger-press"
+      ])
+      parent.blur()
+      parent.focus()
+      yield* tick
+      assert.deepStrictEqual(log().slice(2), ["RequestedClose focus-out"])
+    }))
+
+  it.effect("a canceled touch on another trigger lets focus on its parent close the popover", () =>
+    Effect.gen(function*() {
+      const { log, parent, trigger } = yield* touchOtherTrigger
+      trigger.dispatchEvent(
+        new PointerEvent("pointercancel", { bubbles: true, pointerId: 1, pointerType: "touch" })
+      )
+      parent.focus()
+      yield* tick
+      assert.deepStrictEqual(log().slice(1), ["RequestedClose focus-out"])
     }))
 
   it.effect("the viewport sizes the positioner, and shows the last trigger's content while it moves to another", () =>

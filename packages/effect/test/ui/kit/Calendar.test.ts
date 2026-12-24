@@ -37,7 +37,7 @@ const ownedDay = {
   "data-focused": "x"
 }
 
-const makeStandIn = (unavailable: ReadonlySet<string> = new Set()) => ({
+const standIn = {
   elements: Html,
   view: (calendar: Parts, h: H) => {
     const [month] = calendar.months
@@ -112,8 +112,7 @@ const makeStandIn = (unavailable: ReadonlySet<string> = new Set()) => ({
                       h.button.class("day-" + key).attr("data-custom", key),
                       ownedDay
                     ),
-                    date,
-                    unavailable: unavailable.has(key)
+                    date
                   }).children(String(DateTime.getPartUtc(date, "day")))
                 )
               })
@@ -123,7 +122,7 @@ const makeStandIn = (unavailable: ReadonlySet<string> = new Set()) => ({
       )
     )
   }
-})
+}
 
 const loc = (name: string) => Locator.attr("class", name)
 const dayLoc = (date: string) => loc("day-" + date)
@@ -144,11 +143,8 @@ const mountOf = (scene: Rendered, locator: Locator.Locator): Issued =>
     layer
   ) => layer.mount !== undefined)?.mount as unknown as Issued
 
-const makeScene = (
-  initial: CalendarProps = baseProps(),
-  unavailable: ReadonlySet<string> = new Set()
-) =>
-  HtmlScene.make(Calendar, initial, makeStandIn(unavailable)).pipe(
+const makeScene = (initial: CalendarProps = baseProps()) =>
+  HtmlScene.make(Calendar, initial, standIn).pipe(
     Effect.map((scene) => {
       scene.expectMount(mountOf(scene, loc("root")))
       return scene
@@ -199,9 +195,9 @@ describe("Calendar", () => {
         baseProps({
           min: utc("2026-11-05"),
           max: utc("2026-11-28"),
+          unavailable: [utc("2026-11-18")],
           firstDayOfWeek: 1
-        }),
-        new Set(["2026-11-18"])
+        })
       )
 
       scene.parts((calendar) => {
@@ -352,6 +348,10 @@ describe("Calendar", () => {
       // Labels use the grid's Gregorian months, in the locale's digits
       const fa = yield* makeScene(baseProps({ locale: "fa-IR" }))
       fa.parts((cal) => assert.include(cal.months[0].title, "۲۰۲۶"))
+      // Japanese dates write the day as "26日"; a zoned date keeps its own day
+      const ja = yield* makeScene(baseProps({ locale: "ja-JP" }))
+      const zoned = DateTime.makeZonedUnsafe("2026-11-27T02:00:00Z", { timeZone: "America/Los_Angeles" })
+      ja.parts((cal) => assert.strictEqual(cal.dayNumber(zoned), "26"))
 
       const h = V.makeHelper<never, {}, Html.Elements>({}, Html)
       const p = Story.parts(Calendar, {
@@ -583,8 +583,11 @@ describe("Calendar", () => {
   it.effect("unavailable days stay focusable and reachable by arrow keys, and never emit Picked", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene(
-        baseProps({ value: null, today: utc("2026-11-15") }),
-        new Set(["2026-11-16"])
+        baseProps({
+          value: null,
+          today: utc("2026-11-15"),
+          unavailable: [utc("2026-11-16")]
+        })
       )
 
       scene.focus(dayLoc("2026-11-15"))
@@ -597,6 +600,45 @@ describe("Calendar", () => {
 
       scene.click(dayLoc("2026-11-16")).expectDefaultPrevented()
       assert.deepStrictEqual(scene.current.emitted, [])
+    }))
+
+  it.effect("initial grid tab stop skips unavailable days unless selected or all unavailable", () =>
+    Effect.gen(function*() {
+      const june = Array.from({ length: 30 }, (_, i) => utc(`2025-06-${String(i + 1).padStart(2, "0")}`))
+      const weekends = june.filter((date) => {
+        const day = DateTime.getPartUtc(date, "weekDay")
+        return day === 0 || day === 6
+      })
+      const juneProps = (extra: Partial<CalendarProps> = {}) =>
+        baseProps({
+          value: null,
+          month: utc("2025-06-01"),
+          min: utc("2025-06-01"),
+          today: utc("2025-05-15"),
+          unavailable: weekends,
+          ...extra
+        })
+
+      const scene = yield* makeScene(juneProps())
+      owns(scene, dayLoc("2025-06-02"), { tabindex: "0", "aria-disabled": undefined })
+      owns(scene, dayLoc("2025-06-01"), { tabindex: "-1", "aria-disabled": "true" })
+      scene.focus(dayLoc("2025-06-02"))
+      scene.fire(dayLoc("2025-06-02"), "click", { pointerType: "" })
+        .emitted(CalendarEvents.Picked({ date: utc("2025-06-02") }))
+
+      // Nearest earlier day when no available day follows
+      const tail = yield* makeScene(
+        juneProps({ today: utc("2025-06-29"), unavailable: [...weekends, utc("2025-06-30")] })
+      )
+      owns(tail, dayLoc("2025-06-27"), { tabindex: "0" })
+
+      // Selected value stays the tab stop
+      const selected = yield* makeScene(juneProps({ value: utc("2025-06-01") }))
+      owns(selected, dayLoc("2025-06-01"), { tabindex: "0", "aria-disabled": "true" })
+
+      // All-unavailable month keeps the fallback tab stop
+      const blocked = yield* makeScene(juneProps({ unavailable: june }))
+      owns(blocked, dayLoc("2025-06-01"), { tabindex: "0", "aria-disabled": "true" })
     }))
 
   it.effect("disabled suppresses all interactions, disables buttons natively, and clears focus state", () =>
@@ -688,6 +730,39 @@ describe("Calendar", () => {
       scene.click(dayLoc("2026-11-25")).emitted(
         CalendarEvents.Picked({ date: utc("2026-11-25") })
       )
+    }))
+
+  it.effect("calendar: \"persian\" shows and navigates Jalali months over the same UTC dates", () =>
+    Effect.gen(function*() {
+      const persian = (extra: Partial<CalendarProps> = {}) =>
+        baseProps({ calendar: "persian", locale: "fa-IR", value: null, ...extra })
+
+      // 30 Esfand 1403, the last day of a leap year
+      const scene = yield* makeScene(persian({ month: utc("2025-03-20"), today: utc("2025-03-20") }))
+      scene.parts(({ dayNumber, months: [month] }) => {
+        assert.strictEqual(iso(month.month), "2025-02-19")
+        assert.strictEqual(month.title, "۱۴۰۳ اسفند")
+        assert.strictEqual(dayNumber(utc("2025-03-20")), "۳۰")
+      })
+      owns(scene, dayLoc("2025-03-20"), {
+        "aria-label": "۱۴۰۳ اسفند ۳۰, پنجشنبه",
+        "data-outside-month": undefined
+      })
+      owns(scene, dayLoc("2025-03-21"), { "data-outside-month": "" })
+
+      const requests = (month: string) => CalendarEvents.RequestedMonth({ month: utc(month) })
+      scene.click(loc("next")).emitted(requests("2025-03-21"))
+      scene.focus(dayLoc("2025-03-20"))
+      scene.keydown(dayLoc("2025-03-20"), "PageUp").emitted(requests("2025-01-20"))
+      // Esfand 1404 has 29 days
+      scene.keydown(dayLoc("2025-03-20"), "PageDown", { shift: true }).emitted(requests("2026-02-20"))
+      syncMonth(scene, persian({ month: utc("2026-02-20") }))
+      assert.deepStrictEqual(focused(scene), ["2026-03-20"])
+
+      // Bounds inside Esfand 1404 (Feb 20 to Mar 20)
+      scene.props(persian({ month: utc("2026-03-01"), min: utc("2026-02-25"), max: utc("2026-03-15") }))
+      owns(scene, loc("prev"), { disabled: "" })
+      owns(scene, loc("next"), { disabled: "" })
     }))
 
   it.effect("shows multiple consecutive months with one tab stop, disabled duplicate outside days, and cross-grid keyboard navigation", () =>

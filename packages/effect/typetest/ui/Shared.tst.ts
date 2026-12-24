@@ -1,7 +1,7 @@
 import { Layer, Schema } from "effect"
 import { Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Scene } from "effect/ui/testing"
+import { Scene, Story } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
 
 const TipsMessage = UiSchema.TaggedEnum({
@@ -212,7 +212,7 @@ describe("shared state", () => {
     })
   })
 
-  it("checks a scene's shared values against their provider", () => {
+  it("checks shared values against their provider", () => {
     const steps = Scene.start(Tip, { id: "a" })
     expect(steps.shared(TipsProvider, { open: "a" })).type.not.toRaiseError()
     expect(steps.given(null, {}, [[TipsProvider, { open: "a" }]])).type.not
@@ -222,6 +222,12 @@ describe("shared state", () => {
     expect(steps.given).type.not.toBeCallableWith(null, {}, [[TipsProvider, {
       open: 1
     }]])
+    expect(Story.check).type.not.toBeCallableWith(Tip, { id: "a" }, { shared: [[TipsProvider, { open: 1 }]] })
+    expect(Story.explore).type.not.toBeCallableWith(Tip, { id: "a" }, {
+      messages: [],
+      depth: 1,
+      shared: [[TipsProvider, { open: 1 }]]
+    })
   })
 
   it("takes a provider as a scene's component", () => {

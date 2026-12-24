@@ -61,6 +61,11 @@ export class OpenApiGenerator extends Context.Service<
  * as objects or arrays, are dropped with a `cookie-parameter-dropped` warning.
  * The `httpapi` format drops all non-security cookie parameters.
  *
+ * `HttpApiEndpoint` headers must encode to a string, so the `httpapi` format
+ * generates header parameters without a primitive schema, including those
+ * described by `content` instead of `schema`, as strings, with a
+ * `header-parameter-approximated` warning.
+ *
  * The `Cookie` header is set before the request reaches the supplied
  * `HttpClient`, so it is subject to that client's request transformations.
  * Browsers manage the `Cookie` header themselves and ignore explicit values,
@@ -80,6 +85,7 @@ export type OpenApiGeneratorFormat = "httpclient" | "httpclient-type-only" | "ht
  */
 export type OpenApiGeneratorWarningCode =
   | "cookie-parameter-dropped"
+  | "header-parameter-approximated"
   | "additional-tags-dropped"
   | "sse-operation-skipped"
   | "response-headers-ignored"
@@ -88,6 +94,7 @@ export type OpenApiGeneratorWarningCode =
   | "security-and-downgraded"
   | "no-body-method-request-body-skipped"
   | "streaming-request-body-skipped"
+  | "request-body-media-type-skipped"
   | "naming-collision"
 
 /**
@@ -472,7 +479,23 @@ const parseOpenApi = (
           op.querySchemaOptional = queryParameterSchema.optional
         }
 
-        const headerParameterSchema = buildParameterSchema(op.parameters.header)
+        const headerParameterSchema = buildParameterSchema(op.parameters.header.map((parameter) => {
+          const schema: unknown = parameter.schema
+          // Schemas with `properties` would be expanded into `name[property]` fields
+          if (isPrimitiveSchema(schema, resolveRef) && !(Predicate.isObject(schema) && "properties" in schema)) {
+            return parameter
+          }
+          warnForOperation(emitWarning, op, {
+            code: "header-parameter-approximated",
+            message:
+              `Header parameter "${parameter.name}" was approximated as a string because only primitive header parameter schemas are supported.`
+          })
+          const description = resolveReference(schema, resolveRef, true)?.description
+          return {
+            ...parameter,
+            schema: { type: "string", ...(typeof description === "string" ? { description } : undefined) }
+          }
+        }))
         if (headerParameterSchema !== undefined) {
           op.headersSchema = addSchema(`${schemaId}Headers`, headerParameterSchema.schema, op)
           op.headersSchemaOptional = headerParameterSchema.optional
@@ -546,6 +569,51 @@ const parseOpenApi = (
           if (!op.payloadFormData) {
             op.payload = schemaName
             op.payloadFormUrlEncoded = true
+          }
+        }
+
+        if (!isHttpApi) {
+          const binaryContentTypes: Array<string> = []
+          const skippedContentTypes: Array<string> = []
+          for (const [contentType, mediaType] of Object.entries(content)) {
+            if (requestSchemaNames.has(contentType)) {
+              continue
+            }
+            if (isBinaryContent(contentType, mediaType, resolveRef)) {
+              binaryContentTypes.push(contentType)
+            } else {
+              skippedContentTypes.push(contentType)
+            }
+          }
+          // Other JSON media types are only used when no other body can be sent,
+          // so they never replace the payload of an existing client.
+          if (Predicate.isUndefined(op.payload) && binaryContentTypes.length === 0) {
+            const jsonContentTypes = skippedContentTypes.filter((contentType) =>
+              isSendableJsonContent(contentType, content[contentType])
+            )
+            const contentType = jsonContentTypes.find((contentType) =>
+              normalizeMediaType(contentType) === "application/json"
+            ) ?? jsonContentTypes[0]
+            if (Predicate.isNotUndefined(contentType)) {
+              op.payload = addSchema(`${schemaId}RequestJson`, content[contentType].schema, op)
+              op.payloadContentType = contentType
+              skippedContentTypes.splice(skippedContentTypes.indexOf(contentType), 1)
+            }
+          }
+          if (Predicate.isUndefined(op.payload)) {
+            op.payloadBinaryContentTypes = binaryContentTypes
+          } else {
+            skippedContentTypes.push(...binaryContentTypes)
+          }
+          if (skippedContentTypes.length > 0) {
+            warnForOperation(emitWarning, op, {
+              code: "request-body-media-type-skipped",
+              message: `Request body media types ${skippedContentTypes.join(", ")} were skipped because ${
+                Predicate.isUndefined(op.payload)
+                  ? "the generated client cannot encode them"
+                  : "the generated client sends a single structured payload"
+              }.`
+            })
           }
         }
 
@@ -967,6 +1035,9 @@ const buildParameterSchema = <
     additionalProperties: false
   }
 
+  // Optional object parameters whose fields are required only when the object is sent
+  const optionalObjects: Array<{ readonly properties: Array<string>; readonly required: Array<string> }> = []
+
   for (const parameter of parameters) {
     const paramSchema = parameter.schema as any
     const added: Array<string> = []
@@ -975,17 +1046,24 @@ const buildParameterSchema = <
       "properties" in paramSchema &&
       Predicate.isObject(paramSchema.properties)
     ) {
-      const required = "required" in paramSchema
+      const requiredNames = "required" in paramSchema
         ? paramSchema.required as Array<string>
         : []
+      const required: Array<string> = []
 
       for (const [name, propertySchema] of Object.entries(paramSchema.properties)) {
         const adjustedName = `${parameter.name}[${name}]`
         Rec.assignProperty(schema.properties, adjustedName, propertySchema as JsonSchema.JsonSchema)
-        if (required.includes(name)) {
-          schema.required.push(adjustedName)
+        if (requiredNames.includes(name)) {
+          required.push(adjustedName)
         }
         added.push(adjustedName)
+      }
+
+      if (parameter.required || required.length === 0) {
+        Utils.spreadElementsInto(required, schema.required)
+      } else {
+        optionalObjects.push({ properties: added, required })
       }
     } else {
       Rec.assignProperty(schema.properties, parameter.name, parameter.schema as JsonSchema.JsonSchema)
@@ -999,9 +1077,31 @@ const buildParameterSchema = <
   }
 
   return {
-    schema,
+    schema: optionalObjects.length === 0 ? schema : { anyOf: presenceVariants(schema, optionalObjects) },
     optional: schema.required.length === 0
   }
+}
+
+// One complete object per combination of omitted and sent objects: an omitted
+// object forbids all of its fields, a sent object requires its required fields.
+const presenceVariants = <
+  Schema extends {
+    readonly properties: Record<string, JsonSchema.JsonSchema>
+    readonly required: ReadonlyArray<string>
+  }
+>(
+  schema: Schema,
+  objects: ReadonlyArray<{ readonly properties: ReadonlyArray<string>; readonly required: ReadonlyArray<string> }>
+): Array<Schema> => {
+  let variants: Array<Schema> = [schema]
+  for (const object of objects) {
+    const omitted = Object.fromEntries(object.properties.map((name) => [name, { not: {} }]))
+    variants = variants.flatMap((variant) => [
+      { ...variant, properties: { ...variant.properties, ...omitted } },
+      { ...variant, required: [...variant.required, ...object.required] }
+    ])
+  }
+  return variants
 }
 
 const mediaTypeToSuffix = (contentType: string): string => {
@@ -1253,6 +1353,36 @@ const isBinarySchema = (schema: unknown): boolean =>
     (typeof schema.contentEncoding === "string" && schema.contentEncoding.toLowerCase() === "binary")
   )
 
+// A binary schema may sit behind local component references, possibly with
+// `format` or `contentEncoding` as a sibling of `$ref`.
+const isBinaryContent = (
+  contentType: string,
+  mediaType: unknown,
+  resolveRef: (ref: string) => unknown
+): boolean => {
+  if (!Predicate.isObject(mediaType)) return false
+  if (isBinaryMediaType(normalizeMediaType(contentType))) return true
+  const seen = new Set<string>()
+  let schema = mediaType.schema
+  while (!isBinarySchema(schema)) {
+    if (!Predicate.isObject(schema) || !isComponentRef(schema.$ref) || seen.has(schema.$ref)) return false
+    seen.add(schema.$ref)
+    schema = resolveRef(schema.$ref)
+  }
+  return true
+}
+
+// A wildcard is not a valid `content-type`, and streamed bodies are not a single
+// JSON document.
+const isSendableJsonContent = (contentType: string, mediaType: unknown): boolean => {
+  const normalized = normalizeMediaType(contentType)
+  return isJsonMediaType(normalized) &&
+    !normalized.includes("*") &&
+    Predicate.isObject(mediaType) &&
+    Predicate.isNotUndefined(mediaType.schema) &&
+    Predicate.isUndefined(getEffectStreamEncoding(mediaType))
+}
+
 const isSuccessStatus = (status: string): boolean => {
   const statusMajorNumber = Number(status[0])
   return !Number.isNaN(statusMajorNumber) && statusMajorNumber < 4
@@ -1416,8 +1546,9 @@ const primitiveSchemaTypes = new Set(["string", "number", "integer", "boolean", 
 const isPrimitiveValue = (value: unknown): boolean =>
   value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean"
 
-// Cookie values are serialized with `String(value)`, so only schemas whose
-// values are always primitives can be represented.
+// Cookie values are serialized with `String(value)` and `HttpApi` headers must
+// encode to a string, so only schemas whose values are always primitives can
+// be represented.
 const isPrimitiveSchema = (
   input: unknown,
   resolveRef: (ref: string) => unknown,
@@ -1454,7 +1585,12 @@ const resolveReference = (
 ): any => {
   let current = input
   let description: string | undefined
+  const seen = new Set<string>()
   while (Predicate.isObject(current) && typeof current.$ref === "string") {
+    if (seen.has(current.$ref)) {
+      throw new Error(`Circular $ref ${JSON.stringify(current.$ref)}`)
+    }
+    seen.add(current.$ref)
     if (preserveDescription && typeof current.description === "string") {
       description ??= current.description
     }

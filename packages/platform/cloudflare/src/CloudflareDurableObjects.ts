@@ -246,9 +246,9 @@ export class ClusterEntity extends DurableObject<unknown> {
  *
  * **Details**
  *
- * The constructor stays cheap: it opens SQLite, ensures the workflow tables,
- * and re-arms the single alarm from the earliest pending clock. Workflow
- * requests and alarms wait for the registered {@link setInitializer} callback
+ * The constructor stays cheap: it opens SQLite, upgrades any stored workflow
+ * tables, and re-arms the single alarm from the earliest pending clock, or
+ * from the expiry of a completed execution. Workflow requests and alarms wait for the registered {@link setInitializer} callback
  * before handlers are looked up in the module-level registry and built once
  * per wake.
  *

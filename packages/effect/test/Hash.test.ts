@@ -1,6 +1,7 @@
 import { assert, describe, it, vi } from "@effect/vitest"
 import { Chunk, Equal, Graph, Hash, HashMap, HashSet, Trie } from "effect"
 import { Window } from "happy-dom"
+import { runInNewContext } from "node:vm"
 
 const range = (length: number): ReadonlyArray<number> => Array.from({ length }, (_, index) => index)
 
@@ -256,6 +257,61 @@ describe("Hash", () => {
         assert.strictEqual(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
       })
     })
+  })
+
+  it("hashes iterators by reference", () => {
+    function* generate() {
+      yield 1
+    }
+    async function* generateAsync() {
+      yield 1
+    }
+    const IteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([].values()))
+    const iterators: ReadonlyArray<object> = [
+      generate(),
+      generateAsync(),
+      [1].values(),
+      new Map([[1, 1]]).entries(),
+      new Set([1]).values(),
+      "a"[Symbol.iterator](),
+      "a".matchAll(/a/g),
+      new Intl.Segmenter().segment("a")[Symbol.iterator](),
+      ([1].values() as any).map((n: number) => n),
+      (globalThis as any).Iterator.from({ next: () => ({ done: true, value: undefined }) }),
+      (new ReadableStream() as any).values(),
+      Object.assign(Object.create(IteratorPrototype), { n: 1 })
+    ]
+    for (const iterator of iterators) {
+      assert.strictEqual(Hash.hash(iterator), Hash.random(iterator))
+    }
+  })
+
+  it("does not walk into Function.prototype", () => {
+    assert.doesNotThrow(() => Hash.hash(Object.create(Function.prototype)))
+    assert.doesNotThrow(() => Hash.hash(runInNewContext("Object.create(Function.prototype)")))
+    assert.doesNotThrow(() => Hash.structure(() => 1))
+    assert.doesNotThrow(() => Hash.hash(runInNewContext("(function*() {})()")))
+  })
+
+  it("hashes properties of callable prototypes", () => {
+    const callables: ReadonlyArray<() => object> = [
+      () => () => {},
+      () => async () => {},
+      () => function() {},
+      () => function*() {},
+      () => async function*() {},
+      () =>
+        class {
+          m() {}
+        }
+    ]
+    for (const callable of callables) {
+      const make = (x: number) => Object.create(Object.assign(callable(), { x }))
+      assert.notStrictEqual(Hash.hash(make(1)), Hash.hash(make(2)))
+    }
+    // Functions with an own `prototype` differ on every copy, so check equality without one.
+    const make = (x: number) => Object.create(Object.assign(async () => {}, { x }))
+    assert.strictEqual(Hash.hash(make(1)), Hash.hash(make(1)))
   })
 
   it("hashes DOM nodes and ranges by reference unless they implement Hash", async () => {

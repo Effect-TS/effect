@@ -1,10 +1,11 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Dialog } from "effect/ui/kit"
+import { Dialog, ScrollArea } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
-const Message = UiSchema.TaggedEnum({ RequestedClose: {}, MadeModal: {} })
+const scrollArea = search.has("scrollArea")
+const Message = UiSchema.TaggedEnum({ Opened: {}, RequestedClose: {}, MadeModal: {} })
 
 const Page = Html.component({
   name: "Page",
@@ -12,8 +13,9 @@ const Page = Html.component({
   model: Schema.Struct({ open: Schema.Boolean, modal: Schema.Boolean }),
   message: Message
 }).make({
-  init: () => ({ open: true, modal: !search.has("trapFocus") }),
+  init: () => ({ open: !scrollArea, modal: !search.has("trapFocus") }),
   update: {
+    Opened: ($) => $.evolve({ open: true }),
     RequestedClose: ($) => $.evolve({ open: false }),
     MadeModal: ($) => $.evolve({ modal: true })
   },
@@ -51,8 +53,25 @@ const Page = Html.component({
             )
           )
           : h.div(
+            scrollArea ? h.button.on("click", Message.Opened()).children("Open") : undefined,
             dialog.portal(h.div)?.children(
               dialog.popup(h.div).children(
+                scrollArea
+                  ? ScrollArea(h, {
+                    props: {},
+                    view: (area) =>
+                      area.root(h.div).children(
+                        area.viewport(h.div.attr("style", "height:300px")).children(
+                          area.content(h.div.attr("style", "--fg:#333")).children(
+                            ...Array.from(
+                              { length: 1000 },
+                              () => h.div.attr("style", "color:var(--fg)").children("Row")
+                            )
+                          )
+                        )
+                      )
+                  })
+                  : undefined,
                 h.input,
                 // Preserve the check's iframes across renders in a shadow root.
                 h.div,

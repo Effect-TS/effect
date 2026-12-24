@@ -4,7 +4,7 @@
  * A rename dialog from `Dialog`, `Form`, `Field`, `Input` and `Button`, with
  * refused close requests.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

@@ -608,10 +608,9 @@ class RegistryImpl implements AtomRegistry {
 
     let entry = this.timeoutBuckets.get(bucket)
     if (entry === undefined) {
-      entry = [
-        new Set<NodeImpl<any>>(),
-        setTimeout(() => this.sweepBucket(bucket), bucket - Date.now()) as any
-      ]
+      const handle = setTimeout(() => this.sweepBucket(bucket), bucket - Date.now()) as any
+      handle.unref?.()
+      entry = [new Set<NodeImpl<any>>(), handle]
       this.timeoutBuckets.set(bucket, entry)
     }
     entry[0].add(node)
@@ -713,6 +712,8 @@ class NodeImpl<A> {
   // reaching the effect, such as one waiting for a runtime
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
+  // a write asked for a rebuild when the batch commits
+  refreshed = false
   failed = false
 
   // Every parent that holds this node as a child. A stale node keeps the
@@ -785,6 +786,7 @@ class NodeImpl<A> {
       lifetime.failure = error
     }
     this.invalidatedDuringBuild = false
+    this.refreshed = false
     this.lifetime = lifetime
     let value: A
     let read = false
@@ -902,12 +904,23 @@ class NodeImpl<A> {
   }
 
   setValue(value: A): void {
+    const initialized = (this.state & NodeFlags.initialized) !== 0
+    let equal = false
+    if (initialized) {
+      try {
+        equal = this.atom.equals(this._value, value)
+      } catch (error) {
+        // nothing is committed: a node waiting for this value fails like a
+        // throwing read, so the next read retries
+        if ((this.state & NodeFlags.waitingForValue) !== 0) this.fail()
+        throw error
+      }
+    }
     // dependents that failed along with this node get another try
     const recovered = this.failed
     this.failed = false
-    const initialized = (this.state & NodeFlags.initialized) !== 0
     this.state = NodeState.valid
-    if (initialized && this.atom.equals(this._value, value)) {
+    if (equal) {
       if (recovered) this.invalidateChildren()
       return
     }
@@ -944,7 +957,11 @@ class NodeImpl<A> {
     if (this.state === NodeState.valid) {
       this.state = NodeState.stale
       try {
-        this.disposeLifetime()
+        // a batch rebuilds an observed node when it commits, and until then the
+        // atoms it mounted stay observed
+        if (batchState.phase !== BatchPhase.collect || !this.isObserved) {
+          this.disposeLifetime()
+        }
       } finally {
         this.propagate()
       }
@@ -957,7 +974,7 @@ class NodeImpl<A> {
   }
 
   propagate(): void {
-    if (batchState.phase === BatchPhase.collect) {
+    if (batchState.phase === BatchPhase.collect && (this.isObserved || this.building)) {
       if (this.building) {
         this.invalidatedDuringBuild = true
       }
@@ -1288,9 +1305,19 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.registry.set(atom, value)
   }
   setSelf(value: any) {
+    // the value replaces a build that is stale until the batch commits
+    if (this.node.state === NodeState.stale && !this.node.building) {
+      this.node.disposeLifetime()
+    }
     return this.node.setValue(value)
   }
   refreshSelf() {
+    // a write that refreshes its own atom, such as a call of a function atom,
+    // is rebuilt when the batch commits even when nothing observes it
+    if (batchState.phase === BatchPhase.collect) {
+      this.node.refreshed = true
+      batchState.stale.push(this.node)
+    }
     return this.node.invalidate()
   }
 }
@@ -1375,5 +1402,14 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  node.value()
+  // as outside a batch, an unobserved node stays stale until it is read
+  if (node.isObserved || node.refreshed) {
+    node.value()
+  } else {
+    try {
+      node.disposeLifetime()
+    } finally {
+      node.invalidateChildren()
+    }
+  }
 }

@@ -53,11 +53,11 @@ import { make as makeEntityAddress } from "./EntityAddress.ts"
 import type { EntityId } from "./EntityId.ts"
 import { make as makeEntityId } from "./EntityId.ts"
 import * as Envelope from "./Envelope.ts"
+import { ActiveTeardowns, CurrentActiveTeardowns } from "./internal/activeTeardowns.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
 import * as EntityManager from "./internal/entityManager.ts"
 import { EntityReaper } from "./internal/entityReaper.ts"
 import { hashString } from "./internal/hash.ts"
-import * as ActiveTeardown from "./internal/interruptors.ts"
 import { ResourceMap } from "./internal/resourceMap.ts"
 import { effectiveInterval } from "./internal/shardLock.ts"
 import * as Message from "./Message.ts"
@@ -252,6 +252,9 @@ const make = Effect.gen(function*() {
   const shardingScope = yield* Effect.scope
   const isShutdown = MutableRef.make(false)
   const services = Context.omit(Scope.Scope)(yield* Effect.context<ShardingConfig>())
+  // Owned by this instance, so another instance's teardown cannot suppress
+  // cancellations made here.
+  const activeTeardowns = Context.getOrUndefined(services, CurrentActiveTeardowns) ?? new ActiveTeardowns()
   const runFork = flow(
     Effect.runForkWith(services),
     Fiber.runIn(shardingScope)
@@ -666,18 +669,18 @@ const make = Effect.gen(function*() {
         )
         // A forced release or a pending join can begin while `acquire` is in
         // flight, so re-check both. Shards locked meanwhile are released
-        // without running anything on them.
-        const forcedReleasePending = forcedShardReleasePending()
+        // without running anything on them, together when the release is forced.
+        const forcedRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
         const joinsPending = MutableHashSet.size(pendingRunners) > 0
         for (const shardId of acquired) {
           if (
-            !shardLocksHealthyLatch.isOpen() ||
-            forcedReleasePending ||
+            forcedRelease ||
             joinsPending ||
             MutableHashSet.has(releasingShards, shardId) ||
             !MutableHashSet.has(selfShards, shardId)
           ) {
             MutableHashSet.add(releasingShards, shardId)
+            if (forcedRelease) MutableHashSet.add(forceReleasingShards, shardId)
             continue
           }
           MutableHashSet.add(acquiredShards, shardId)
@@ -1667,7 +1670,7 @@ const make = Effect.gen(function*() {
       yield* Scope.addFinalizer(
         clientScope,
         Effect.sync(() => {
-          ActiveTeardown.releaseEntityType(entity.type)
+          activeTeardowns.releaseEntityType(entity.type)
         })
       )
       const client = yield* RpcClient.makeNoSerialization(entity.protocol, {
@@ -1760,8 +1763,8 @@ const make = Effect.gen(function*() {
               const caller = Context.getOption(entry.context, CurrentAddress).valueOrUndefined
               const singletonShard = Context.getOption(entry.context, SingletonShardTag).valueOrUndefined
               const isTransientInterrupt = MutableRef.get(isShutdown) ||
-                (caller !== undefined && ActiveTeardown.isActive(caller)) ||
-                (singletonShard !== undefined && ActiveTeardown.isShardActive(singletonShard))
+                (caller !== undefined && activeTeardowns.isActive(caller)) ||
+                (singletonShard !== undefined && activeTeardowns.isShardActive(singletonShard))
               if (isTransientInterrupt && Context.get(entry.message.annotations, Persisted)) {
                 return Effect.void
               }
@@ -1787,7 +1790,7 @@ const make = Effect.gen(function*() {
       yield* Scope.addFinalizer(
         clientScope,
         Effect.sync(() => {
-          ActiveTeardown.acquireEntityType(entity.type)
+          activeTeardowns.acquireEntityType(entity.type)
         })
       )
 
@@ -1887,7 +1890,7 @@ const make = Effect.gen(function*() {
     if (Option.isNone(fiber)) return Effect.void
     const interrupt = Fiber.interrupt(fiber.value)
     const stop = Effect.runForkWith(services)(
-      activeTeardown ? ActiveTeardown.aroundShard(address.shardId, interrupt) : interrupt
+      activeTeardown ? activeTeardowns.aroundShard(address.shardId, interrupt) : interrupt
     )
     MutableHashMap.set(stoppingSingletons, address, stop)
     stop.addObserver(() => {
@@ -2005,15 +2008,17 @@ const make = Effect.gen(function*() {
   // interrupted, or never started because shutdown closed the scope, leaves
   // the reply for the shard's next owner. Concurrent writers on a shard share
   // one refresh, which outlives an interrupted writer. Entities draining from
-  // a released shard still hold its lock.
+  // a released shard still hold its lock. The refresh skips the heartbeat, so
+  // it does not write to the runners table inside the reply's transaction.
   const pendingLockChecks = new Map<ShardId, Fiber.Fiber<boolean>>()
+  const lockOnly = { heartbeat: false } as const
   const confirmShardLock = (runnerAddress: RunnerAddress, shardId: ShardId): Effect.Effect<boolean> =>
     Effect.suspend(() => {
       if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
         return Effect.succeed(false)
       }
       const pending = pendingLockChecks.get(shardId)
-      const check = pending ? Effect.succeed(pending) : runnerStorage.refresh(runnerAddress, [shardId]).pipe(
+      const check = pending ? Effect.succeed(pending) : runnerStorage.refresh(runnerAddress, [shardId], lockOnly).pipe(
         Effect.map((acquired) => {
           releaseLostShards([shardId], acquired)
           return acquired.includes(shardId)
@@ -2053,6 +2058,7 @@ const make = Effect.gen(function*() {
         residency,
         sharding,
         abandonUndelivered,
+        activeTeardowns,
         isShardOwned: (shardId) => confirmShardLock(runnerAddress, shardId)
       }).pipe(
         Effect.provideContext(services.pipe(
@@ -2074,7 +2080,7 @@ const make = Effect.gen(function*() {
         scope,
         Effect.suspend(() => {
           state.status = "closing"
-          return ActiveTeardown.aroundEntityType(
+          return activeTeardowns.aroundEntityType(
             entity.type,
             config.preemptiveShutdown ? shutdown() : Effect.void
           )

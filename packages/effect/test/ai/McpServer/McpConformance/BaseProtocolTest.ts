@@ -430,15 +430,19 @@ export const statefulLegacySuite = (
               const initialized = yield* test.initialize()
               yield* test.notifyInitialized(initialized)
 
-              const response = yield* test.send(initialized, {
-                jsonrpc: "2.0",
-                id: true,
-                method: "ping"
-              })
-              const message = yield* test.decodeError(response)
+              for (const id of ["null", "true", "1.5", "9007199254740992", "4503599627370496.5", "1e-400"]) {
+                // A `result` member does not turn a request into a response.
+                for (const extra of ["", `,"result":{}`]) {
+                  const response = yield* test.sendText(
+                    initialized,
+                    `{"jsonrpc":"2.0","id":${id},"method":"ping"${extra}}`
+                  )
+                  const message = yield* test.decodeError(response)
 
-              assert.strictEqual(message.id, null)
-              assert.strictEqual(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+                  assert.strictEqual(message.id, null, id + extra)
+                  assert.strictEqual(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE, id + extra)
+                }
+              }
             }))
         })
 

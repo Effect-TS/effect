@@ -1,8 +1,8 @@
-// Type-checks the built `effect` declarations the way a consumer with
+// Type-checks the built declarations the way a consumer with
 // `skipLibCheck: false` does. Run after `pnpm build` with `stripInternal`
 // enabled to catch public declarations that reference `@internal` symbols
 // (see Effect-TS/effect#6431, #7187, #8161).
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import * as Fs from "node:fs"
 import * as Os from "node:os"
 import * as Path from "node:path"
@@ -83,6 +83,34 @@ try {
   }
   Fs.writeFileSync(Path.join(dir, "tsconfig.json"), JSON.stringify(config))
   execFileSync("pnpm", ["exec", "tsc", "-p", Path.join(dir, "tsconfig.json")], { cwd: root, stdio: "inherit" })
+
+  // @effect/platform-cloudflare against the Workers types. These conflict with
+  // the DOM library, so ignore `effect` declarations that need it; they are
+  // checked with it above.
+  const cloudflareDir = Path.join(root, "packages", "platform", "cloudflare")
+  const sqliteDoDist = Path.join(root, "packages", "sql", "sqlite-do", "dist")
+  Fs.writeFileSync(Path.join(dir, "index.ts"), 'export * from "@effect/platform-cloudflare"\n')
+  config.compilerOptions.lib = ["ES2024", "ESNext.Disposable"]
+  config.compilerOptions.types = ["@cloudflare/workers-types"]
+  config.compilerOptions.typeRoots = [Path.join(cloudflareDir, "node_modules")]
+  config.compilerOptions.paths = {
+    ...Object.fromEntries(entrypoints),
+    [`${pkg.name}/*`]: [Path.join(dist, "*")],
+    "@effect/platform-cloudflare": [Path.join(cloudflareDir, "dist", "index.d.ts")],
+    "@effect/sql-sqlite-do/*": [Path.join(sqliteDoDist, "*")]
+  }
+  Fs.writeFileSync(Path.join(dir, "tsconfig.json"), JSON.stringify(config))
+  const { stdout } = spawnSync("pnpm", ["exec", "tsc", "--pretty", "false", "-p", Path.join(dir, "tsconfig.json")], {
+    cwd: root,
+    encoding: "utf8"
+  })
+  const errors = stdout.split("\n").filter((line) =>
+    line.includes("error TS") && !line.includes("packages/effect/dist/")
+  )
+  if (errors.length > 0) {
+    console.error(errors.join("\n"))
+    process.exitCode = 1
+  }
 } catch (error) {
   process.exitCode = typeof error.status === "number" ? error.status : 1
 } finally {

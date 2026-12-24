@@ -25,9 +25,11 @@
  * @since 4.2.0
  */
 import * as dev from "#dev"
+import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import type * as AsyncResult from "effect/reactivity/AsyncResult"
@@ -108,6 +110,33 @@ export interface MountOptions<
   readonly onCommit?: (() => void) | undefined
 }
 
+// Reports a fiber's defect to React Native's handler for uncaught errors,
+// which crash reporters hook. Interruption is how surfaces stop, so it isn't
+// reported.
+const reportDefect = (fiber: Fiber.Fiber<unknown>, fatal: boolean) => {
+  fiber.addObserver((exit) => {
+    if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) return
+    const cause = exit.cause
+    // React Native's default handler rethrows, for native to catch. A task of
+    // its own keeps that from unwinding Effect's scheduler.
+    setTimeout(() => {
+      const handler = global.ErrorUtils
+      if (handler !== undefined) {
+        const error = Cause.squash(cause)
+        if (fatal) return handler.reportFatalError(error)
+        try {
+          return handler.reportError(error)
+        } catch {
+          // Native treats every error it catches as fatal, so a rethrown one
+          // is logged instead.
+        }
+      }
+      // oxlint-disable-next-line no-console
+      console.error(Cause.pretty(cause))
+    }, 0)
+  })
+}
+
 /**
  * Mounts `component` on the current surface for the life of the Scope.
  *
@@ -116,7 +145,9 @@ export interface MountOptions<
  * When `props` is an Effect, it runs before the first render, and again
  * whenever native replaces the surface's props, so it can read them from
  * `Surface`. Each run's props go to the root, which skips props equal to its
- * current ones. A run still going when the next starts is interrupted.
+ * current ones. A run still going when the next starts is interrupted. A
+ * later run that dies keeps the current props, and its defect is reported to
+ * React Native's `ErrorUtils` as a non-fatal error.
  *
  * @stability experimental
  * @category constructors
@@ -148,6 +179,7 @@ export const mountEffect = <
       ui: global.nativeFabricUIManager,
       rootTag: surface.rootTag,
       device,
+      hasComponent: global.__nativeComponentRegistry__hasComponent,
       onCommit: options?.onCommit
     })
     const services = Context.make(Renderer.Renderer, { host: made.host }).pipe(
@@ -171,6 +203,7 @@ export const mountEffect = <
       const run = (root: Renderer.Root<Model, Msg, Props>) => {
         fiber?.interruptUnsafe()
         fiber = Effect.runForkWith(context)(Effect.map(props, root.setProps))
+        reportDefect(fiber, false)
       }
       const first: Effect.Effect<Props, never, RP> = Effect.suspend(() => {
         missed = false
@@ -293,6 +326,9 @@ const install = () => {
  * `app` gets the `Surface`, and `Native.Device` for the device APIs in
  * `@effect/ui-native/kit`.
  *
+ * If `app` dies, such as while its Layer builds, the defect is reported to
+ * React Native's `ErrorUtils` as a fatal error, like any uncaught error.
+ *
  * @stability experimental
  * @category constructors
  * @since 4.2.0
@@ -316,24 +352,23 @@ export const register = <A>(app: Layer.Layer<A, never, Surface>): void => {
     runApplication(appKey: string, params: Params) {
       stop(params.rootTag)
       const props = cell(params.initialProps ?? {}, Equal.equals)
-      surfaces.set(params.rootTag, {
-        props,
-        fiber: Effect.runFork(
-          Layer.launch(Layer.provide(
-            app,
-            Layer.succeedContext(
-              Context.make(Surface, {
-                appKey,
-                rootTag: params.rootTag,
-                get props() {
-                  return props.get()
-                },
-                onProps: props.subscribe
-              }).pipe(Context.add(Native.Device, device))
-            )
-          ))
-        )
-      })
+      const fiber = Effect.runFork(
+        Layer.launch(Layer.provide(
+          app,
+          Layer.succeedContext(
+            Context.make(Surface, {
+              appKey,
+              rootTag: params.rootTag,
+              get props() {
+                return props.get()
+              },
+              onProps: props.subscribe
+            }).pipe(Context.add(Native.Device, device))
+          )
+        ))
+      )
+      surfaces.set(params.rootTag, { fiber, props })
+      reportDefect(fiber, true)
     },
     // Native sends new props, and sends them again when the surface's
     // display mode changes.

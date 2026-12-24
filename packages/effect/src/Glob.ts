@@ -61,9 +61,10 @@ const GlobProto = {
  * Patterns use `/` as the separator. `*` matches any run of characters within
  * one path segment, `?` matches one character, and `[...]` matches one
  * character from a set, with `!` or `^` negating it and POSIX classes such as
- * `[[:digit:]]` allowed. `{a,b}` expands to each alternative and may nest. A
- * segment that is exactly `**` matches zero or more whole segments. A trailing
- * `/` matches only directories, and `\` makes the next character literal.
+ * `[[:digit:]]` allowed. `{a,b}` expands to each alternative and may nest, and
+ * `{1..3}` expands to the integers `1`, `2` and `3`. A segment that is exactly
+ * `**` matches zero or more whole segments. A trailing `/` matches only
+ * directories, and `\` makes the next character literal.
  *
  * **Gotchas**
  *
@@ -75,8 +76,11 @@ const GlobProto = {
  * commas inside `[...]` are class members. Extended glob syntax and leading
  * `!` negation are not interpreted, but ordinary wildcards still apply within
  * them (for example, `?(a)` matches `x(a)`). Malformed syntax, such as an
- * unclosed `[`, matches literally. Braces also stay literal if expansion would
- * exceed 10,000 alternatives.
+ * unclosed `[`, matches literally. Numeric ranges may count down, as in
+ * `{3..1}`, but only between non-negative safe integers without leading
+ * zeros; forms such as `{-1..1}`, `{01..03}`, `{1..9..2}` and `{a..c}`
+ * stay literal. Braces also stay literal if expansion would exceed 10,000
+ * alternatives or nest more than 64 groups deep.
  *
  * **Example** (Matching source files)
  *

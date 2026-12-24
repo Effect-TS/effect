@@ -601,11 +601,11 @@ export const Prototype: Pipeable = {
  * @category constructors
  * @since 3.15.0
  */
-export const Class: new() => Pipeable = (function() {
-  function PipeableBase() {}
-  PipeableBase.prototype = Prototype
-  return PipeableBase as any
-})()
+export const Class: new() => Pipeable = class {
+  pipe() {
+    return pipeArguments(this, arguments)
+  }
+}
 
 /**
  * Constructor type for classes whose instances implement `Pipeable`.

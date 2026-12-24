@@ -75,17 +75,19 @@ export interface HashRing<A extends PrimaryKey.PrimaryKey> extends Pipeable, Ite
 export const isHashRing = (u: unknown): u is HashRing<any> => hasProperty(u, TypeId)
 
 /**
- * Creates an empty `HashRing`.
- *
- * **When to use**
- *
- * Use to create an empty weighted consistent-hashing ring with the default or
- * custom virtual-point density.
+ * Creates an empty `HashRing` with an optional base weight.
  *
  * **Details**
  *
- * `baseWeight` controls how many virtual points are added for a node with
- * weight `1`; it defaults to `128` and is clamped to at least `1`.
+ * `baseWeight` defaults to `128` and is clamped to at least `1`. The ring
+ * rounds `weight * baseWeight` to the nearest integer and gives each node
+ * at least one virtual point.
+ *
+ * **Gotchas**
+ *
+ * With `baseWeight: 1`, nodes with weights `0.1` and `1` each get one virtual
+ * point. Use a larger `baseWeight` so {@link get} can better reflect differences
+ * in node weights.
  *
  * @see {@link add} for registering one node after creation
  * @see {@link addMany} for registering several nodes after creation
@@ -128,6 +130,10 @@ const Proto = {
  *
  * Use to register or update several nodes in a `HashRing` at the same weight.
  *
+ * **Details**
+ *
+ * The weight defaults to `1` and is clamped to at least `0.1`.
+ *
  * @stability unstable
  * @category combinators
  * @since 3.19.0
@@ -164,7 +170,7 @@ export const addMany: {
     if (toRemove) {
       self.ring = self.ring.filter(([, n]) => !toRemove.has(n))
     }
-    addNodesToRing(self, keys, Math.round(weight * self.baseWeight))
+    addNodesToRing(self, keys, Math.max(1, Math.round(weight * self.baseWeight)))
     updateTotalWeight(self)
     return self
   }

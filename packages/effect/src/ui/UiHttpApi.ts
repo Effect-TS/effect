@@ -4,7 +4,8 @@
  * **Details**
  *
  * `QueryService` and `CommandService` derive args, success and error schemas
- * from an endpoint. Their generated `layer` calls the supplied client service.
+ * from an endpoint, and `InfiniteService` the page and error schemas of a list
+ * that loads more. Their generated `layer` calls the supplied client service.
  * Transport and decode failures become `HttpApiClientError` values before
  * reaching the query or Command, exposing only the failure kind and optional
  * HTTP status. Declared endpoint and middleware errors pass through unchanged;
@@ -75,9 +76,11 @@ import type * as HttpApiGroup from "../http-api/HttpApiGroup.ts"
 import type * as HttpApiMiddleware from "../http-api/HttpApiMiddleware.ts"
 import * as HttpApiSchema from "../http-api/HttpApiSchema.ts"
 import type * as Layer from "../Layer.ts"
+import type * as Option from "../Option.ts"
 import type * as Reactivity from "../reactivity/Reactivity.ts"
 import * as Schema from "../Schema.ts"
 import * as Command from "./Command.ts"
+import type { Given } from "./internal/given.ts"
 import * as Query from "./Query.ts"
 
 /**
@@ -290,9 +293,13 @@ const make = (service: (name: string, options: any) => any, name: string, option
       // Commands need the layer's services at execution time; issuing-fiber services take precedence.
       // Query.toLayer already supplies its fetch context.
       const provide = (current: Context.Context<never>) => Context.merge(context, current)
-      return (args: object) => {
+      // Only an infinite query passes a cursor.
+      return (args: object, cursor?: unknown) => {
         // Other response modes would bypass the success and error schemas.
-        const effect = method({ ...(request === undefined ? args : request(args)), responseMode: "decoded-only" })
+        const effect = method({
+          ...(request === undefined ? args : request(args, cursor)),
+          responseMode: "decoded-only"
+        })
         return HttpApiClientError.wrap(isCommand ? Effect.updateContext(effect, provide) : effect)
       }
     }))
@@ -300,8 +307,8 @@ const make = (service: (name: string, options: any) => any, name: string, option
 }
 
 /**
- * Derives args, success and error schemas for a hand-written query or Command,
- * such as an `InfiniteService`. Supply `api`, `group` and `endpoint`.
+ * Derives args, success and error schemas for a hand-written query or Command.
+ * Supply `api`, `group` and `endpoint`.
  *
  * **Details**
  *
@@ -431,13 +438,18 @@ export const QueryService = <Self>() =>
   name: Name,
   options:
     & Target<ApiId, Groups, G, E, ClientId>
+    & Query.HostRefetchOptions
     & {
       readonly args?: Args | undefined
       readonly request?:
         | ((args: QueryArgs<Endpoint<Groups, G, E>, Args>["Type"]) => Request<Endpoint<Groups, G, E>>)
         | undefined
       readonly clientError?: CE | undefined
-      readonly staleTime: Duration.Input
+      readonly staleTime: Query.StaleTime<
+        QueryArgs<Endpoint<Groups, G, E>, Args>["Type"],
+        Success<Endpoint<Groups, G, E>>,
+        Error<Endpoint<Groups, G, E>> | CE["Type"]
+      >
       readonly idleTimeToLive?: Duration.Input | undefined
       readonly refetchInterval?:
         | Query.RefetchInterval<
@@ -463,6 +475,133 @@ export const QueryService = <Self>() =>
   >
   & { readonly layer: Layer.Layer<Self, never, ClientId | Services<Endpoint<Groups, G, E>>> } =>
   make(Query.Service<any>(), name, options, false)
+
+/**
+ * Defines an infinite query service class from an `HttpApi` endpoint that
+ * returns one page, with a `layer` that calls it through the client service.
+ *
+ * **When to use**
+ *
+ * Use when each page an endpoint returns appends to what the screen shows,
+ * such as an infinite feed or a "load more" button.
+ *
+ * **Details**
+ *
+ * The class extends `Query.InfiniteService`, with the endpoint's decoded
+ * success as the page. `request` maps the args and the cursor of the page to
+ * load, `None` for the first, to the client request. It's always required,
+ * since only the app knows which field holds the cursor. `args` defaults to
+ * none and is never derived: the endpoint's own fields include the cursor,
+ * which must stay out of the entry's key.
+ *
+ * Errors, `clientError` and the layer's requirements follow `QueryService`.
+ * The other options are those of `Query.InfiniteService`.
+ *
+ * **Gotchas**
+ *
+ * - Write `items` before `key`. TypeScript infers the item type from the
+ *   first of the two it reads, so with `key` first an item is `unknown`.
+ * - The definition throws when the group or endpoint doesn't exist, when the
+ *   endpoint has a streaming, `Upgrade` or `WithHeaders` response, and when
+ *   `request` is missing.
+ *
+ * **Example** (A list that loads more)
+ *
+ * ```ts
+ * import { Context, Option, Schema } from "effect"
+ * import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
+ * import { UiHttpApi } from "effect/ui"
+ *
+ * const Api = HttpApi.make("Api").add(
+ *   HttpApiGroup.make("todos").add(
+ *     HttpApiEndpoint.get("list", "/lists/:list/todos", {
+ *       params: { list: Schema.String },
+ *       query: { after: Schema.optional(Schema.String) },
+ *       success: Schema.Struct({
+ *         todos: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+ *         next: Schema.optional(Schema.String)
+ *       })
+ *     })
+ *   )
+ * )
+ *
+ * class TodosClient extends Context.Service<TodosClient, HttpApiClient.ForApi<typeof Api>>()("app/TodosClient") {}
+ *
+ * class ListTodos extends UiHttpApi.InfiniteService<ListTodos>()("todos/ListTodos", {
+ *   api: Api,
+ *   client: TodosClient,
+ *   group: "todos",
+ *   endpoint: "list",
+ *   args: { list: Schema.String },
+ *   cursor: Schema.String,
+ *   request: ({ list }, cursor) => ({
+ *     params: { list },
+ *     query: { after: Option.getOrUndefined(cursor) }
+ *   }),
+ *   items: (page) => page.todos,
+ *   key: (todo) => todo.id,
+ *   next: (lastPage) => Option.fromUndefinedOr(lastPage.next),
+ *   staleTime: "1 minute"
+ * }) {}
+ *
+ * const firstPage = ListTodos.get({ list: "inbox" })
+ * const nextPage = ListTodos.loadMore({ list: "inbox" })
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.2.3
+ */
+export const InfiniteService = <Self>() =>
+<
+  const Name extends string,
+  ApiId extends string,
+  Groups extends HttpApiGroup.Constraint,
+  const G extends HttpApiGroup.Identifier<Groups>,
+  const E extends Supported<Groups, G>,
+  ClientId,
+  const Args extends Query.Service.NoServices | { readonly [x: string]: Query.Service.NoServices } = {},
+  Item = unknown,
+  Cursor extends Query.Service.NoServices = never,
+  CE extends Query.Service.NoServices = Schema.Never
+>(
+  name: Name,
+  options:
+    & Target<ApiId, Groups, G, E, ClientId>
+    & Query.InfiniteOptions<
+      Query.Service.ArgsSchema<Args>["Type"],
+      Success<Endpoint<Groups, G, E>>,
+      Item,
+      Cursor["Type"],
+      Error<Endpoint<Groups, G, E>> | CE["Type"]
+    >
+    & {
+      readonly args?: Args | undefined
+      readonly cursor: Cursor
+      readonly request: (
+        args: Query.Service.ArgsSchema<Args>["Type"],
+        cursor: Option.Option<Cursor["Type"]>
+      ) => Request<Endpoint<Groups, G, E>>
+      readonly clientError?: CE | undefined
+    }
+    & NoInfer<Given<"args", Args, {}> & ClientErrorGiven<Endpoint<Groups, G, E>, CE>>
+):
+  & Query.InfiniteService<
+    Self,
+    Name,
+    Query.Service.ArgsSchema<Args>,
+    Schema.Codec<Success<Endpoint<Groups, G, E>>>,
+    Item,
+    Cursor,
+    Schema.Codec<Error<Endpoint<Groups, G, E>> | CE["Type"]>
+  >
+  & { readonly layer: Layer.Layer<Self, never, ClientId | Services<Endpoint<Groups, G, E>>> } =>
+  make(
+    (name, options) => Query.InfiniteService<any>()(name, { ...options, page: options.success }),
+    name,
+    { ...options, args: options.args ?? {} },
+    false
+  )
 
 type QueryArgs<
   Ep extends HttpApiEndpoint.ConstraintRequest,

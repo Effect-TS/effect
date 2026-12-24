@@ -18,7 +18,11 @@ class GetUser extends Query.Service<GetUser>()(
     args: { id: Schema.String },
     success: User,
     error: NotFound,
-    staleTime: "30 seconds",
+    staleTime: (success, args) => {
+      expect(success).type.toBe<AsyncResult.Success<User, NotFound>>()
+      expect(args).type.toBe<{ readonly id: string }>()
+      return "30 seconds"
+    },
     refetchInterval: (result, args) => {
       expect(result).type.toBe<
         | AsyncResult.Success<User, NotFound>
@@ -214,7 +218,11 @@ class ListUsers extends Query.InfiniteService<ListUsers>()(
     error: NotFound,
     cursor: Schema.Number,
     next: (lastPage) => lastPage.next === null ? Option.none() : Option.some(lastPage.next),
-    staleTime: "1 minute",
+    staleTime: (success, args) => {
+      expect(success).type.toBe<AsyncResult.Success<ReadonlyArray<typeof Page.Type>, NotFound>>()
+      expect(args).type.toBe<{ readonly team: string }>()
+      return "1 minute"
+    },
     reactivityKeys: (args) => {
       expect(args).type.toBe<{ readonly team: string }>()
       return ["team:" + args.team]

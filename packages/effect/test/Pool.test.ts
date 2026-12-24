@@ -591,6 +591,39 @@ describe("Pool", () => {
       yield* Scope.close(scope1, Exit.void)
     }))
 
+  it.effect("reserve grows the pool for already-queued borrowers", () =>
+    Effect.gen(function*() {
+      let acquired = 0
+      const pool = yield* Pool.makeWithTTL({
+        acquire: Effect.delay(Effect.sync(() => ++acquired), "5 millis"),
+        min: 0,
+        max: 4,
+        concurrency: 32,
+        timeToLive: Duration.seconds(60)
+      })
+      const leases = yield* Scope.fork(yield* Effect.scope)
+      const take = Effect.gen(function*() {
+        const item = yield* Pool.get(pool)
+        yield* Pool.reserve(pool, item)
+        return item
+      }).pipe(Scope.provide(leases))
+
+      const fibers = yield* Effect.forEach(
+        [0, 1, 2, 3],
+        () => Effect.forkChild(take, { startImmediately: true })
+      )
+
+      yield* TestClock.adjust("100 millis")
+
+      const exits = fibers.map((fiber) => fiber.pollUnsafe())
+      const stats = yield* Pool.stats(pool)
+      yield* Fiber.interruptAll(fibers)
+      yield* Scope.close(leases, Exit.void)
+
+      deepStrictEqual(exits, [Exit.succeed(1), Exit.succeed(2), Exit.succeed(3), Exit.succeed(4)])
+      deepStrictEqual(stats, { idle: 0, used: 4, acquiring: 0, pending: 0, min: 0, max: 4 })
+    }))
+
   it.effect("releasing a shared borrower preserves an active reservation", () =>
     Effect.gen(function*() {
       const pool = yield* Pool.make({ acquire: Effect.succeed("resource"), size: 1, concurrency: 2 })

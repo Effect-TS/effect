@@ -29,6 +29,11 @@ import guide, { frontmatter } from "./fixtures/getting-started.md"
 //
 // An unmatched file with a frontmatter block fails the build. Files without
 // a block export `frontmatter = undefined`, even when a rule selects them.
+//
+// Frontmatter is flat `key: value` strings by default. For YAML lists, comments
+// and numbers, import `Yaml` from "effect/encoding" and add
+// `parseFrontmatter: Yaml.parse`. Fields then keep their YAML types, so use
+// `Schema.Number` rather than `Schema.NumberFromString`.
 import { GuideInlineIslands, GuideIslands } from "./fixtures/guides.ts"
 
 export const GuidePageNoDeps = Html.component({
@@ -82,8 +87,9 @@ export const GuidePage = GuidePageNoDeps.pipe(
 
 // Markdown only known at runtime, such as a note's body, goes through the same
 // parser with `MarkdownParser.parseMarkdown(body, { islands: GuideIslands, inlineIslands: GuideInlineIslands })`
-// on the server or in the browser. It throws a `ParseError`, so wrap it in
-// `Effect.try` where users write the source.
+// on the server or in the browser. It returns a `Result` that fails with a
+// `ParseError` naming the line, so lift it with `Effect.fromResult` where
+// users write the source and handle the error with `Effect.catchTag`.
 //
 // To render supported Markdown even when the source contains unsupported syntax,
 // use `MarkdownParser.parseMarkdownLenient(answer, { islands: {} })`. It returns

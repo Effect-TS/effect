@@ -930,17 +930,34 @@ export const bodyText: {
 /**
  * Encodes a value as a JSON request body and sets it on the request, failing with `HttpBodyError` if encoding fails.
  *
+ * **Details**
+ *
+ * The content type defaults to `application/json`. Set `options.contentType` to send another JSON media type, such as
+ * `application/ld+json`.
+ *
  * @stability unstable
  * @category combinators
  * @since 4.0.0
  */
 export const bodyJson: {
-  (body: unknown): (self: HttpClientRequest) => Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError>
-  (self: HttpClientRequest, body: unknown): Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError>
+  // Data-first must stay first: `body` also accepts a request, so the data-last overload would match data-first calls.
+  (
+    self: HttpClientRequest,
+    body: unknown,
+    options?: { readonly contentType?: string | undefined } | undefined
+  ): Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError>
+  (
+    body: unknown,
+    options?: { readonly contentType?: string | undefined } | undefined
+  ): (self: HttpClientRequest) => Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError>
 } = dual(
-  2,
-  (self: HttpClientRequest, body: unknown): Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError> =>
-    Effect.map(HttpBody.json(body), (body) => setBody(self, body))
+  (args) => isHttpClientRequest(args[0]),
+  (
+    self: HttpClientRequest,
+    body: unknown,
+    options?: { readonly contentType?: string | undefined } | undefined
+  ): Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError> =>
+    Effect.map(HttpBody.json(body, options?.contentType), (body) => setBody(self, body))
 )
 
 /**
@@ -951,6 +968,11 @@ export const bodyJson: {
  * Use when the request body is known to be JSON-serializable and a synchronous
  * `HttpClientRequest` result is needed.
  *
+ * **Details**
+ *
+ * The content type defaults to `application/json`. Set `options.contentType` to send another JSON media type, such as
+ * `application/ld+json`.
+ *
  * **Gotchas**
  *
  * JSON encoding may throw instead of failing in the Effect error channel.
@@ -960,12 +982,32 @@ export const bodyJson: {
  * @since 4.0.0
  */
 export const bodyJsonUnsafe: {
-  (body: unknown): (self: HttpClientRequest) => HttpClientRequest
-  (self: HttpClientRequest, body: unknown): HttpClientRequest
-} = dual(2, (self: HttpClientRequest, body: unknown): HttpClientRequest => setBody(self, HttpBody.jsonUnsafe(body)))
+  // Data-first must stay first: `body` also accepts a request, so the data-last overload would match data-first calls.
+  (
+    self: HttpClientRequest,
+    body: unknown,
+    options?: { readonly contentType?: string | undefined } | undefined
+  ): HttpClientRequest
+  (
+    body: unknown,
+    options?: { readonly contentType?: string | undefined } | undefined
+  ): (self: HttpClientRequest) => HttpClientRequest
+} = dual(
+  (args) => isHttpClientRequest(args[0]),
+  (
+    self: HttpClientRequest,
+    body: unknown,
+    options?: { readonly contentType?: string | undefined } | undefined
+  ): HttpClientRequest => setBody(self, HttpBody.jsonUnsafe(body, options?.contentType))
+)
 
 /**
  * Creates a schema-based JSON body encoder that sets the encoded value on a request.
+ *
+ * **Details**
+ *
+ * The content type defaults to `application/json`. Pass `contentType` in the options of the returned function to send
+ * another JSON media type, such as `application/ld+json`.
  *
  * @stability unstable
  * @category combinators
@@ -975,24 +1017,28 @@ export const schemaBodyJson = <S extends Schema.Constraint>(
   schema: S,
   options?: ParseOptions | undefined
 ): {
+  // Data-first must stay first: `S["Type"]` may also accept a request, e.g. with `Schema.Unknown`.
   (
-    body: S["Type"]
+    self: HttpClientRequest,
+    body: S["Type"],
+    options?: { readonly contentType?: string | undefined } | undefined
+  ): Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError, S["EncodingServices"]>
+  (
+    body: S["Type"],
+    options?: { readonly contentType?: string | undefined } | undefined
   ): (
     self: HttpClientRequest
   ) => Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError, S["EncodingServices"]>
-  (
-    self: HttpClientRequest,
-    body: S["Type"]
-  ): Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError, S["EncodingServices"]>
 } => {
   const encode = HttpBody.jsonSchema(schema, options)
   return dual(
-    2,
+    (args) => isHttpClientRequest(args[0]),
     (
       self: HttpClientRequest,
-      body: unknown
+      body: S["Type"],
+      options?: { readonly contentType?: string | undefined } | undefined
     ): Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError, S["EncodingServices"]> =>
-      Effect.map(encode(body), (body) => setBody(self, body))
+      Effect.mapEager(encode(body, options?.contentType), (body) => setBody(self, body))
   )
 }
 

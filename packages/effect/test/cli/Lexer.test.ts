@@ -8,7 +8,7 @@ describe("Lexer", () => {
     assert.deepStrictEqual(result.tokens, [{
       _tag: "LongOption",
       name: "query",
-      raw: "--query=left=right",
+      raw: "--query",
       value: "left=right"
     }])
   })
@@ -33,12 +33,11 @@ describe("Lexer", () => {
     ])
   })
 
-  it("gives an inline value to the last flag of a short option cluster", () => {
+  it("keeps the inline value of short options and clusters", () => {
     const result = Lexer.lex(["-vn=3", "-n=4"])
 
     assert.deepStrictEqual(result.tokens, [
-      { _tag: "ShortOption", flag: "v", raw: "-v" },
-      { _tag: "ShortOption", flag: "n", raw: "-n", value: "3" },
+      { _tag: "ShortOption", flag: "vn", raw: "-vn", value: "3" },
       { _tag: "ShortOption", flag: "n", raw: "-n", value: "4" }
     ])
   })
@@ -47,8 +46,7 @@ describe("Lexer", () => {
     const result = Lexer.lex(["-1a", "-e"])
 
     assert.deepStrictEqual(result.tokens, [
-      { _tag: "ShortOption", flag: "1", raw: "-1" },
-      { _tag: "ShortOption", flag: "a", raw: "-a" },
+      { _tag: "ShortOption", flag: "1a", raw: "-1a" },
       { _tag: "ShortOption", flag: "e", raw: "-e" }
     ])
   })

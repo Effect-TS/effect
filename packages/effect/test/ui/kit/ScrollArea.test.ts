@@ -110,7 +110,7 @@ describe("ScrollArea", () => {
       )
       assert.strictEqual(
         scene.get(rootLoc).attrs?.style,
-        "color:red;position:relative"
+        "color:red;position:relative;--scroll-area-corner-width:0px;--scroll-area-corner-height:0px"
       )
 
       assert.strictEqual(scene.get(viewportLoc).attrs?.tabindex, "-1")

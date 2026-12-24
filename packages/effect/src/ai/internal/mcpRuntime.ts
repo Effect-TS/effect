@@ -45,6 +45,75 @@ const protocolVersionClaim = (input: unknown): { readonly present: boolean; read
 }
 
 /**
+ * MCP request ids are strings or integers. Unsafe integers are rejected, since
+ * `JSON.parse` may already have rounded them.
+ *
+ * @internal
+ */
+export const isRequestId = (id: unknown): id is string | number => typeof id === "string" || Number.isSafeInteger(id)
+
+// An `id` member holding a number with a fraction or exponent, which
+// `JSON.parse` can round to a safe integer such as `4503599627370496.5`.
+const inexactIdCandidate = /"(?:i|\\u0069)(?:d|\\u0064)"\s*:\s*-?\d+[.eE]/
+const numberToken = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/
+
+// Whether a JSON number token denotes exactly the safe integer `value`, so
+// `1.0` and `1e2` are accepted while `1.5` and `4503599627370496.5` are not.
+const isExactSafeInteger = (source: string, value: number): boolean => {
+  const token = numberToken.exec(source)
+  if (token === null || !Number.isSafeInteger(value)) return false
+  const fraction = token[2] ?? ""
+  let digits = (token[1] + fraction).replace(/^0+/, "")
+  let exponent = Number(token[3] ?? 0) - fraction.length
+  while (exponent < 0 && digits.endsWith("0")) {
+    digits = digits.slice(0, -1)
+    exponent++
+  }
+  if (digits === "") return value === 0
+  return exponent >= 0 && exponent < 16 && digits + "0".repeat(exponent) === String(Math.abs(value))
+}
+
+/**
+ * Parses JSON-RPC text and replaces the `id` of each message with `null` when
+ * its source does not denote exactly a safe integer, so request id checks
+ * reject it. Runtimes without `JSON.parse` source text access keep the parsed
+ * id, so there a fraction that rounds to an integer is accepted.
+ *
+ * @internal
+ */
+export const parseJson = (text: string): unknown => {
+  if (!inexactIdCandidate.test(text)) return JSON.parse(text)
+  const inexact = new Set<unknown>()
+  const parsed: unknown = JSON.parse(
+    text,
+    function(this: unknown, key: string, value: unknown, context?: { readonly source?: string }) {
+      if (key === "id" && typeof value === "number" && context?.source !== undefined) {
+        if (!isExactSafeInteger(context.source, value)) inexact.add(this)
+      }
+      return value
+    }
+  )
+  for (const message of Array.isArray(parsed) ? parsed : [parsed]) {
+    if (inexact.has(message)) message.id = null
+  }
+  return parsed
+}
+
+/**
+ * Whether a JSON-RPC message or batch entry is invalid: not a JSON-RPC 2.0
+ * request or response, or a request with an invalid id. Each one is answered
+ * with `-32600`.
+ *
+ * @internal
+ */
+export const isInvalidMessage = (message: unknown): boolean => {
+  if (!Predicate.isReadonlyObject(message) || Array.isArray(message) || message.jsonrpc !== "2.0") return true
+  return Object.hasOwn(message, "method")
+    ? Object.hasOwn(message, "id") && !isRequestId(message.id)
+    : !Object.hasOwn(message, "result") && !Object.hasOwn(message, "error")
+}
+
+/**
  * @internal
  */
 export const hasRequestProtocolVersion = (input: unknown): boolean =>
@@ -138,6 +207,7 @@ export interface HandlerInstallationOptions {
     McpProtocol.HandlerInstallationContext["markSubscriptionCancelled"]
   >
   readonly terminateSubscription?: NonNullable<McpProtocol.HandlerInstallationContext["terminateSubscription"]>
+  readonly onResourceUnsubscribed?: (uri: string, clientId: number) => void
   readonly defaultLogLevel: LogLevel.LogLevel
   readonly serverInfo: {
     readonly name: string
@@ -301,15 +371,14 @@ export const make = Effect.fnUntraced(function*(
     const metadata = asRecord(asRecord(inputRecord?.params)?._meta)
     const claim = protocolVersionClaim(metadata)
     const id = inputRecord?.id
-    const isInitialize = inputRecord?.jsonrpc === "2.0" && inputRecord.method === "initialize" &&
-      (typeof id === "string" || typeof id === "number")
+    const isInitialize = inputRecord?.jsonrpc === "2.0" && inputRecord.method === "initialize" && isRequestId(id)
     const isCancellationNotification = inputRecord?.jsonrpc === "2.0" &&
       inputRecord.method === "notifications/cancelled" && id === undefined
     const isStatelessRequest = claim.present || ((!isInitialize || stateful === undefined) &&
       statelessProtocol !== undefined &&
       (protocolVersion === statelessProtocol.protocolVersion ||
         (stateful === undefined && inputRecord?.jsonrpc === "2.0" &&
-          typeof inputRecord.method === "string" && (typeof id === "string" || typeof id === "number"))))
+          typeof inputRecord.method === "string" && isRequestId(id))))
     if (isStatelessRequest) {
       if (protocolVersion === undefined) {
         return headerMismatch("MCP-Protocol-Version header is required")
@@ -414,6 +483,7 @@ export const make = Effect.fnUntraced(function*(
         protocolVersion: profile.protocolVersion,
         clientCapabilities: profile.clientCapabilities,
         clientInfo: profile.clientInfo,
+        requestId: request.isNotification !== true && isRequestId(request.id) ? request.id : undefined,
         requestMetadata: profile.requestMetadata
       })
       return { protocol, profile, requestContext }
@@ -508,23 +578,26 @@ export const make = Effect.fnUntraced(function*(
             }
             return accept(
               !input.some((message) =>
-                Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")
+                (Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")) ||
+                isInvalidMessage(message)
               ),
               false,
               headers[MCP_SESSION_ID_HEADER]
             )
           }
           const hasId = Predicate.hasProperty(input, "id")
-          const id = hasId && (typeof input.id === "string" || typeof input.id === "number") ? input.id : null
+          const id = hasId && isRequestId(input.id) ? input.id : null
           const isJsonRpc = Predicate.hasProperty(input, "jsonrpc") && input.jsonrpc === "2.0"
-          const hasValidRequestId = !hasId || typeof input.id === "string" || typeof input.id === "number"
+          const hasValidRequestId = !hasId || id !== null
           const isRequest = isJsonRpc && hasValidRequestId &&
             Predicate.hasProperty(input, "method") && typeof input.method === "string"
           const hasValidResponseId = hasId &&
             (typeof input.id === "string" || typeof input.id === "number" || input.id === null)
           const hasResult = Predicate.hasProperty(input, "result")
           const hasError = Predicate.hasProperty(input, "error")
-          const isResponse = isJsonRpc && hasValidResponseId && hasResult !== hasError
+          // A message with `method` is decoded as a request, whatever else it holds.
+          const isResponse = isJsonRpc && hasValidResponseId && hasResult !== hasError &&
+            !Predicate.hasProperty(input, "method")
           const admission = selectHttpProtocol(headers, input)
           if (admission._tag === "Rejected") {
             return reject(admission.status, admission.error, id)
@@ -688,7 +761,11 @@ export const make = Effect.fnUntraced(function*(
           }),
           setLogLevel: stateful.setLogLevel,
           subscribe: stateful.subscribe,
-          unsubscribe: stateful.unsubscribe,
+          unsubscribe: (uri, clientId, headers) =>
+            Effect.tap(
+              stateful.unsubscribe(uri, clientId, headers),
+              () => Effect.sync(() => options.onResourceUnsubscribed?.(uri, clientId))
+            ),
           clientNotification: Effect.fnUntraced(function*(notification, clientId) {
             if (notification._tag === "Initialized") {
               stateful.markInitialized(clientId)

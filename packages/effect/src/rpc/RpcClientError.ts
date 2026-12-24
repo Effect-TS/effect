@@ -55,6 +55,10 @@ export class RpcClientError extends Schema.Error<RpcClientError>(TypeId)({
    */
   readonly [TypeId] = TypeId
 
+  override get cause(): unknown {
+    return this.reason.cause
+  }
+
   override get message(): string {
     return `${this.reason._tag}: ${this.reason.message}`
   }

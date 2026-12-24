@@ -7,9 +7,11 @@
  * @stability unstable
  * @since 4.0.0
  */
+import { isServer } from "#isServer"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import { constVoid } from "effect/Function"
 import type * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Atom from "effect/reactivity/Atom"
 import type * as AtomRef from "effect/reactivity/AtomRef"
@@ -88,7 +90,10 @@ function createSubscriptionAccessor<S, A>(
   const current = createMemo(() => {
     const s = source()
     const box = { set: undefined as ((value: { readonly value: A }) => void) | undefined }
-    onCleanup(subscribe(s, (value) => box.set!({ value })))
+    // A server render never re-runs, and Solid deprecates signal writes there, so
+    // the subscription only keeps the atom mounted. `#isServer` resolves through
+    // the same export conditions as `solid-js`, so it always matches its build.
+    onCleanup(subscribe(s, isServer ? constVoid : (value) => box.set!({ value })))
     const [value, setValue] = createSignal({ value: get(s) }, constSignalOptions)
     box.set = setValue
     return value

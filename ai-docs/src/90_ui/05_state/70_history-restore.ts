@@ -51,8 +51,11 @@ export const ShareNoteForm = Html.component({
     error: Schema.NullOr(Schema.String)
   }),
   message: ShareNoteMessage,
-  // Runs when the Router saves, not on Back, so the password is never written
-  // to `history.state`. Clear what depends on a Command an `update` started
+  // This clears the password from the form's saved Model. A child with
+  // `onPropsChange` saves its own props even if the parent skips restore.
+  // Hold a secret prop in `Schema.Redacted` to omit it from history and
+  // server state. Setting `restore: false` on the child affects history only.
+  // Clear what depends on a Command an `update` started
   // (after Back, `sending: true` would wait for a request that isn't running)
   // and what only the DOM knew (hover, focus, a measurement). Use
   // `Schema.Redacted` in the Model instead when a value must never be

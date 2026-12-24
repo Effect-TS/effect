@@ -3,7 +3,8 @@ import type * as Entity from "effect/cluster/Entity"
 import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import type { LayerOptions } from "../CloudflareCluster.ts"
-import { makeRegistry } from "./registry.ts"
+
+import type { Registry } from "./registry.ts"
 
 export interface EntityRegistration {
   readonly entity: Entity.Entity<any, any>
@@ -20,8 +21,6 @@ export interface EntityRegistration {
   readonly durableObjectSqlClient?: LayerOptions["durableObjectSqlClient"]
 }
 
-const registry = makeRegistry<EntityRegistration>()
-
 /**
  * Default interval of the keep-alive heartbeat alarm.
  *
@@ -35,14 +34,5 @@ export const defaultKeepAliveHeartbeatMillis = 30_000
  *
  * @internal
  */
-export const keepAliveHeartbeatMillis = (entityType: string): number =>
-  registry.get(entityType)?.keepAliveHeartbeat ?? defaultKeepAliveHeartbeatMillis
-
-/** @internal */
-export const getEntityRegistration: (type: string) => EntityRegistration | undefined = registry.get
-
-/** @internal */
-export const registerEntity: (type: string, registration: EntityRegistration) => boolean = registry.register
-
-/** @internal */
-export const unregisterEntity: (type: string, registration: EntityRegistration) => void = registry.unregister
+export const keepAliveHeartbeatMillis = (entities: Registry<EntityRegistration>, entityType: string): number =>
+  entities.get(entityType)?.keepAliveHeartbeat ?? defaultKeepAliveHeartbeatMillis

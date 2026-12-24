@@ -173,19 +173,26 @@ live in the same `WeakMap`: there is no separate AOT cache, and a later
 ### What is specialized
 
 Encoding-free graphs of supported primitives, Objects, Arrays, tuples, Unions
-and template literals can use generated validators. Struct and homogeneous Array
-decoding and construction also have generated loops. Pure fixed Struct and
-homogeneous Array constructors can additionally use the synchronous `make` fast
-path; composite children are resolved through the same registry. These loops
-share the interpreter's diagnostic and asynchronous continuation helpers.
-Other detailed traversals and constructors use the existing interpreter with
-registry-resolved children; there is no separate diagnostic interpreter in the
-compiler.
+and template literals can use generated validators. Pure fixed Struct and
+homogeneous Array schemas can use generated synchronous decoding and `make`
+functions. For detailed decoding and construction, the compiler generates
+field handling for each Struct. Homogeneous Arrays share one runtime loop
+that calls the compiled element parser and retains the current item if parsing
+pauses. A Struct that finishes immediately can write its result directly into
+the array. Checks and transformations still receive the complete value.
+Both use the interpreter's helpers for reporting issues and resolve
+child parsers through the same registry.
 
-Transformations and middleware never participate in validation replay. A single
-synchronous transformation between supported leaf types can use generated
-orchestration directly. Other transformations and middleware use the interpreted
-orchestration, while pure child checkpoints can still use generated validators.
+With the default parse options, synchronous decoding and encoding can check
+and transform supported nested objects, records, arrays and unions in one
+pass. If a union fails, the compiler uses the values it already read to report
+the errors without repeating transformations. Other parse options use the
+regular parser, which is initialized on demand.
+
+Transformations and middleware never participate in validation replay. The
+compiler can also generate code for synchronous transformations between
+supported leaf types. Other detailed traversals, constructors and middleware
+use the interpreter with registry-resolved children.
 Suspend is resolved lazily by JIT. AOT does not evaluate Suspend thunks at build
 time, so dynamically reached schemas fall back to the interpreter unless installed
 separately. Declaration callbacks remain runtime code; their type parameters can
@@ -5559,6 +5566,26 @@ console.log(JSON.stringify(Schema.toJsonSchemaDocument(schema), null, 2))
   "definitions": {}
 }
 */
+```
+
+#### Numeric limits
+
+`Schema.Number` accepts `NaN`, `Infinity` and `-Infinity`, which JSON numbers cannot represent, so its JSON form is a number or one of three strings. The generated JSON Schema describes that encoded form. Checks such as `isBetween`, `isGreaterThan` and `isMultipleOf` apply to the decoded number, so they are enforced when decoding but do not appear in the output.
+
+Use `Schema.Finite` (or `Schema.Int`) when the limits must appear in the JSON Schema. These schemas encode to plain JSON numbers, so their checks are kept.
+
+**Example** (Including numeric limits in the JSON Schema)
+
+```ts
+import { Schema } from "effect"
+
+const isLevel = Schema.isBetween({ minimum: 0, maximum: 10 })
+
+console.log(JSON.stringify(Schema.toJsonSchemaDocument(Schema.Number.check(isLevel)).schema))
+// {"anyOf":[{"type":"number"},{"type":"string","enum":["Infinity","-Infinity","NaN"]}]}
+
+console.log(JSON.stringify(Schema.toJsonSchemaDocument(Schema.Finite.check(isLevel)).schema))
+// {"type":"number","minimum":0,"maximum":10}
 ```
 
 #### Optional fields / elements

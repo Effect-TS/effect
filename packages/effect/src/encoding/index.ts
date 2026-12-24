@@ -19,6 +19,18 @@ export * as Base64Url from "./Base64Url.ts"
 
 /**
  * @stability unstable
+ * @since 4.2.2
+ */
+export * as Crc32 from "./Crc32.ts"
+
+/**
+ * @stability unstable
+ * @since 4.2.2
+ */
+export * as Crc32c from "./Crc32c.ts"
+
+/**
+ * @stability unstable
  * @since 4.1.0
  */
 export * as Csv from "./Csv.ts"
@@ -28,6 +40,12 @@ export * as Csv from "./Csv.ts"
  * @since 4.0.0
  */
 export * as EncodingError from "./EncodingError.ts"
+
+/**
+ * @stability unstable
+ * @since 4.2.2
+ */
+export * as Fnv1a from "./Fnv1a.ts"
 
 /**
  * @stability stable

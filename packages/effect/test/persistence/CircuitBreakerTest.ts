@@ -1,12 +1,7 @@
 import { assert, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, type Layer, Result, Schedule, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
-
-/**
- * Moves the store's notion of "now" forward. Memory stores pass
- * `TestClock.adjust`, stores that read wall time pass a live sleep.
- */
-export type Advance = (duration: Duration.Input) => Effect.Effect<void>
+import { TestClock } from "effect/testing"
 
 export const rejection = Effect.fnUntraced(function*<A, E, R>(
   effect: Effect.Effect<A, E | CircuitBreaker.CircuitBreakerError, R>
@@ -67,10 +62,10 @@ export const suite = (
   name: string,
   layer: (options?: {
     readonly idleTimeToLive?: Duration.Input | undefined
-  }) => Layer.Layer<CircuitBreaker.CircuitBreakerStore, unknown>,
-  advance: Advance
+  }) => Layer.Layer<CircuitBreaker.CircuitBreakerStore, unknown>
 ) => {
-  // Sequential, because the tests share one TestClock under the memory store.
+  // Sequential, because the tests share one TestClock. Every store reads it,
+  // so wall time never moves a circuit.
   it.layer(layer(), { timeout: "30 seconds", concurrent: false })(`CircuitBreaker (${name})`, (it) => {
     it.effect("consecutive: only a Success resets the streak, and the n-th failure opens without running the call", () =>
       Effect.scoped(Effect.gen(function*() {
@@ -133,7 +128,7 @@ export const suite = (
           Effect.forkChild({ startImmediately: true })
         )
         yield* fail(breaker, key)
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         const lazy = yield* breaker.state(key)
         assert.strictEqual(lazy._tag, "Open")
         assert.deepStrictEqual(lazy._tag === "Open" && lazy.retryAfter, Duration.zero)
@@ -171,25 +166,27 @@ export const suite = (
           const collected = yield* openings(breaker, 4)
           yield* fail(breaker, key)
           yield* fail(breaker, key)
-          yield* advance("300 millis")
+          yield* TestClock.adjust("300 millis")
           // A failed probe reopens without consulting the trip policy.
           yield* fail(breaker, key)
           const reopened = yield* breaker.state(key)
           assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
 
-          yield* advance("300 millis")
+          yield* TestClock.adjust("300 millis")
+          // A stalled runner must not end the 400 millis opening early.
+          yield* TestClock.withLive(Effect.sleep("150 millis"))
           assert.strictEqual((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
-          yield* advance("200 millis")
+          yield* TestClock.adjust("200 millis")
           yield* Effect.void.pipe(breaker.execute({ key }))
           assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
 
           // Closed for less than the last 400 millis opening.
           yield* fail(breaker, key)
           yield* fail(breaker, key)
-          yield* advance("900 millis")
+          yield* TestClock.adjust("900 millis")
           yield* Effect.void.pipe(breaker.execute({ key }))
           // Closed for the whole of the last 800 millis opening.
-          yield* advance("800 millis")
+          yield* TestClock.adjust("800 millis")
           yield* fail(breaker, key)
           yield* fail(breaker, key)
 
@@ -206,10 +203,10 @@ export const suite = (
         })
         const collected = yield* openings(breaker, 2)
         yield* fail(breaker, key)
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         yield* Effect.void.pipe(breaker.execute({ key }))
         const stale = yield* held(breaker, key, Effect.fail("boom"))
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         yield* Effect.void.pipe(breaker.execute({ key }))
         yield* stale.release
 
@@ -230,7 +227,7 @@ export const suite = (
         // Each gap exceeds the 250 millis cap, so a replay that saw wall time
         // would end the schedule at step 2 and repeat 100 millis.
         for (let i = 0; i < 3; i++) {
-          yield* advance("400 millis")
+          yield* TestClock.adjust("400 millis")
           yield* fail(breaker, key)
         }
 
@@ -249,20 +246,20 @@ export const suite = (
           breaker.execute({ key, classify: () => CircuitBreaker.failure({ retryAfter: "1 hour" }) }),
           Effect.ignore
         )
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         assert.strictEqual((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
-        yield* advance("400 millis")
+        yield* TestClock.adjust("400 millis")
         yield* Effect.void.pipe(breaker.execute({ key }))
 
         // Closed past openDuration, but not for the 600 millis the hinted
         // opening lasted, so the count carries over.
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         yield* fail(breaker, key)
         const reopened = yield* breaker.state(key)
         assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
 
         // Without a hint, the opening lasts openDuration.
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         yield* Effect.void.pipe(breaker.execute({ key }))
         assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
       })))
@@ -279,7 +276,7 @@ export const suite = (
         assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
 
         yield* fail(breaker, key)
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         const probe = yield* held(breaker, key, Effect.void, { classify })
         yield* Fiber.interrupt(probe.fiber)
         assert.deepStrictEqual(yield* breaker.state(key), {
@@ -319,7 +316,7 @@ export const suite = (
         const currentB = yield* held(breaker, b, Effect.fail("boom"))
 
         yield* fail(breaker, a)
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         const probe = yield* held(breaker, a, Effect.fail("boom"))
 
         assert.isTrue(Exit.isSuccess(yield* staleA.release))
@@ -356,7 +353,7 @@ export const suite = (
         assert.strictEqual(value, 1)
 
         // Another call owns the probe, so the allowed failure cannot reopen.
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         const probe = yield* held(breaker, key, Effect.void)
         assert.strictEqual(
           yield* Effect.flip(Effect.fail("boom").pipe(breaker.execute({ key, onRejection: "allow" }))),
@@ -373,12 +370,11 @@ export const suite = (
 
         // With the probe slot free, the allowed call is the probe.
         yield* fail(breaker, key)
-        yield* advance("300 millis")
+        yield* TestClock.adjust("300 millis")
         yield* Effect.void.pipe(breaker.execute({ key, onRejection: "allow" }))
         assert.deepStrictEqual(yield* breaker.state(key), { _tag: "Closed", key })
       })))
 
-    // Short enough for live-time stores to run.
     it.layer(layer({ idleTimeToLive: "400 millis" }))((it) => {
       it.effect("idle expiry drops a key before a longer reset window ends and its next admit starts at count 0", () =>
         Effect.scoped(Effect.gen(function*() {
@@ -391,9 +387,9 @@ export const suite = (
             breaker.execute({ key, classify: () => CircuitBreaker.failure({ retryAfter: "1 second" }) }),
             Effect.ignore
           )
-          yield* advance("1100 millis")
+          yield* TestClock.adjust("1100 millis")
           yield* Effect.void.pipe(breaker.execute({ key }))
-          yield* advance("500 millis")
+          yield* TestClock.adjust("500 millis")
           yield* fail(breaker, key)
 
           const state = yield* breaker.state(key)
@@ -408,12 +404,12 @@ export const suite = (
             openDuration: "800 millis"
           })
           yield* fail(breaker, key)
-          yield* advance("600 millis")
+          yield* TestClock.adjust("600 millis")
           const open = yield* breaker.state(key)
           assert.strictEqual(open._tag === "Open" && open.consecutiveOpenings, 1)
 
           // Past the open time, so the failed probe is the second opening.
-          yield* advance("300 millis")
+          yield* TestClock.adjust("300 millis")
           yield* fail(breaker, key)
           const reopened = yield* breaker.state(key)
           assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)

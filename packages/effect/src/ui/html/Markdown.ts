@@ -13,9 +13,12 @@
  * **Example** (Rendering a compiled post)
  *
  * ```ts
+ * import { Result } from "effect"
  * import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
  *
- * const post = MarkdownParser.parseMarkdown("# Hello\n\nRead the [changelog](/changelog).")
+ * const post = Result.getOrThrow(
+ *   MarkdownParser.parseMarkdown("# Hello\n\nRead the [changelog](/changelog).")
+ * )
  *
  * const Post = <Msg>(h: Html.H<Msg>) =>
  *   Markdown.view(h, post, {
@@ -359,7 +362,8 @@ export interface TableRow {
 }
 
 /**
- * A GFM table.
+ * A GFM table. In a parsed document, every body row has as many cells as the
+ * header row, and `alignments` has one entry per column.
  *
  * @stability experimental
  * @category models
@@ -851,7 +855,7 @@ const warnOnce = (key: string, message: () => string): void => {
  */
 export type IslandRequirements<ViewsByName> = {
   readonly [Name in keyof ViewsByName]: ViewsByName[Name] extends (...args: ReadonlyArray<any>) => infer Content
-    ? Content extends View.Content<any, infer R> ? R : never
+    ? View.Requirements<Content>
     : never
 }[keyof ViewsByName]
 

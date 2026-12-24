@@ -669,8 +669,23 @@ const loadCursor: (
     Effect.mapEager((node) => ({ provider, path, node, toString: cursorToString }))
   )
 
-const loadChildCursor = (cursor: ConfigCursor, segment: string | number): Effect.Effect<ConfigCursor> =>
-  loadCursor(cursor.provider, [...cursor.path, segment])
+function loadChildren(cursor: ConfigCursor, keys?: ReadonlyArray<string>) {
+  const children = keys ?? (cursor.node?._tag === "Array" ? cursor.node : undefined)
+  if (!children) return Effect.void
+  const out = keys ? {} : []
+  const loop = (i: number): Effect.Effect<object> => {
+    if (i < children.length) {
+      const key = keys ? keys[i] : i
+      return Effect.flatMap(loadCursor(cursor.provider, [...cursor.path, key]), (child) => {
+        // Keep array positions intact, but omit absent record fields.
+        if (!keys || child.node !== undefined) InternalRecord.assignProperty(out, key, child)
+        return loop(i + 1)
+      })
+    }
+    return Effect.succeed(out)
+  }
+  return loop(0)
+}
 
 const decodeFromCursor = (
   ast: SchemaAST.AST,
@@ -722,47 +737,30 @@ const toConfigCursorAST = memoize((root: SchemaAST.AST): SchemaAST.AST => {
     seen.add(ast)
     switch (ast._tag) {
       case "Objects": {
-        const materialize = Effect.fnUntraced(function*(cursor: ConfigCursor) {
-          if (cursor.node?._tag !== "Record") {
-            return undefined
-          }
-          const node = cursor.node
-          const keys = new Set<string>()
-          for (const property of ast.propertySignatures) {
-            if (typeof property.name === "string") keys.add(property.name)
-          }
-          if (ast.indexSignatures.length > 0) {
-            const input: Record<string, undefined> = {}
-            for (const key of node.keys) {
-              InternalRecord.assignProperty(input, key, undefined)
+        return decodeFromCursor(ast.recur(recur, (ast) => ast), (cursor) =>
+          Effect.suspend(() => {
+            if (cursor.node?._tag !== "Record") return Effect.void
+            const node = cursor.node
+            const keys = new Set<string>()
+            for (const property of ast.propertySignatures) {
+              if (typeof property.name === "string") keys.add(property.name)
             }
-            for (const is of ast.indexSignatures) {
-              for (const key of SchemaAST.getIndexSignatureKeys(input, is.parameter)) {
-                if (typeof key === "string") keys.add(key)
+            if (ast.indexSignatures.length > 0) {
+              const input: Record<string, undefined> = {}
+              for (const key of node.keys) {
+                InternalRecord.assignProperty(input, key, undefined)
+              }
+              for (const is of ast.indexSignatures) {
+                for (const key of SchemaAST.getIndexSignatureKeys(input, is.parameter)) {
+                  if (typeof key === "string") keys.add(key)
+                }
               }
             }
-          }
-          const out: Record<string, ConfigCursor> = {}
-          for (const key of keys) {
-            const child = yield* loadChildCursor(cursor, key)
-            if (child.node !== undefined) InternalRecord.assignProperty(out, key, child)
-          }
-          return out
-        })
-        return decodeFromCursor(ast.recur(recur, (ast) => ast), materialize)
+            return loadChildren(cursor, [...keys])
+          }))
       }
       case "Arrays": {
-        const materialize = Effect.fnUntraced(function*(cursor: ConfigCursor) {
-          if (cursor.node?._tag !== "Array") {
-            return undefined
-          }
-          const out: Array<ConfigCursor> = []
-          for (let i = 0; i < cursor.node.length; i++) {
-            out.push(yield* loadChildCursor(cursor, i))
-          }
-          return out
-        })
-        return decodeFromCursor(ast.recur(recur), materialize)
+        return decodeFromCursor(ast.recur(recur), (cursor) => Effect.suspend(() => loadChildren(cursor)))
       }
       case "Union":
         for (const member of ast.types) {

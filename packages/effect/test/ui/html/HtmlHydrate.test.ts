@@ -606,17 +606,23 @@ describe("HtmlHydrate", () => {
         init: () => null,
         update: ($) => $.model,
         // Keep the form before the missing title so hydration adopts it.
-        view: (h) => h.div(h.el("math", h.form.attr("method", "dialog")), h.el("svg", h.el("title", "Chart")))
+        view: (h) =>
+          h.div(h.el("math", h.form.attr("method", "dialog"), h.el("mn", "2")), h.el("svg", h.el("title", "Chart")))
       })
       const rendered = yield* HtmlServer.renderToHtml(Icon, {})
       const app = yield* container(rendered.html.replace("<title>Chart</title>", ""))
-      // The test DOM parses <math> children as HTML; browsers use MathML.
-      const form = document.createElementNS("http://www.w3.org/1998/Math/MathML", "form")
+      // The test DOM parses <math> as HTML; supply the MathML nodes a browser would parse.
+      const MathML = "http://www.w3.org/1998/Math/MathML"
+      const math = document.createElementNS(MathML, "math")
+      const form = math.appendChild(document.createElementNS(MathML, "form"))
       form.setAttribute("method", "dialog")
-      app.querySelector("math")!.replaceChildren(form)
+      // A same-named HTML node must be rebuilt in MathML.
+      math.appendChild(document.createElement("mn"))
+      app.querySelector("math")!.replaceWith(math)
       yield* HtmlHydrate.hydrateEffect(Icon, {}, app, rendered.state)
       assert.strictEqual(app.querySelector("title")!.namespaceURI, "http://www.w3.org/2000/svg")
       assert.strictEqual(app.querySelector("math")!.firstElementChild, form)
+      assert.strictEqual(math.querySelector("mn")!.namespaceURI, MathML)
       assert.isTrue(submitted(form))
     }).pipe(Effect.scoped))
 
@@ -1214,6 +1220,61 @@ describe("HtmlHydrate", () => {
         assert.strictEqual(new FormData(form).get("body"), "My existing post")
         assert.strictEqual(root.model()!.body, "My existing post")
       }).pipe(Effect.scoped))
+
+    it.effect("keeps and replays an edit to a controlled input when a parent patches a child waiting for its Layer", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void>()
+        let gated = false
+        const GatedForm = Component.provide(
+          Html.component({
+            name: "GatedControlledForm",
+            props: Schema.Struct({ title: Schema.String }),
+            model: Schema.String,
+            message: Schema.String
+          }).make({
+            init: () => "",
+            update: (_, message) => message,
+            view: (h, model) =>
+              h.form(
+                h.h2(h.props.title),
+                h.input.attr("name", "q").value(model).on("input", ({ value }) => value),
+                h.el("output", model)
+              )
+          }),
+          Layer.effectDiscard(Effect.suspend(() => gated ? Deferred.await(gate) : Effect.void))
+        )
+        const Parent = Html.component({
+          name: "PatchedFormParent",
+          props: Schema.Struct({ title: Schema.String }),
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.div(GatedForm(h, { key: "form", props: { title: h.props.title } }))
+        })
+
+        const rendered = yield* HtmlServer.renderToHtml(Parent, { title: "One" })
+        gated = true
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Parent, { title: "One" }, app, rendered.state)
+        yield* tick
+
+        const input = named<HTMLInputElement>(app, "q")
+        input.focus()
+        input.value = "typed"
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+
+        root.setProps({ title: "Two" })
+        yield* tick
+        yield* Deferred.succeed(gate, undefined)
+        yield* root.adopted
+        yield* tick
+
+        assert.strictEqual(app.querySelector("h2")!.textContent, "Two")
+        assert.strictEqual(input.value, "typed")
+        assert.strictEqual(app.querySelector("output")!.textContent, "typed")
+      }))
   })
 
   describe("a place whose dependencies load after the first pass", () => {

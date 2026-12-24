@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Fiber, FiberDiagnostics, Result } from "effect"
+import { Cause, Deferred, Effect, Equal, Fiber, FiberDiagnostics, Result } from "effect"
 import { setImmediate } from "effect/Scheduler"
 
 describe("FiberDiagnostics", () => {
@@ -85,6 +85,24 @@ describe("FiberDiagnostics", () => {
       assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), [])
     }))
 
+  it.effect("settle returns false until pending fibers finish", () =>
+    Effect.gen(function*() {
+      const diagnostics = FiberDiagnostics.makeUnsafe()
+      const { promise, resolve } = Promise.withResolvers<void>()
+      const never = yield* Effect.withSupervisor(Effect.forkDetach(Effect.never), diagnostics)
+      const io = yield* Effect.withSupervisor(Effect.forkDetach(Effect.promise(() => promise)), diagnostics)
+      assert.isFalse(yield* FiberDiagnostics.settle(diagnostics))
+
+      setTimeout(resolve, 50)
+      yield* FiberDiagnostics.settle(diagnostics).pipe(Effect.repeat({ until: (settled) => settled }))
+      assert.strictEqual(io.pollUnsafe()?._tag, "Success")
+      assert.deepStrictEqual(
+        (yield* FiberDiagnostics.snapshot(diagnostics)).map((entry) => entry.fiber),
+        [never]
+      )
+      yield* Fiber.interrupt(never)
+    }))
+
   it.live("watch calls onStall once per quiet period and again after progress", () =>
     Effect.gen(function*() {
       const diagnostics = FiberDiagnostics.makeUnsafe()
@@ -103,4 +121,17 @@ describe("FiberDiagnostics", () => {
       assert.deepStrictEqual(snapshots[1].map((entry) => entry.fiber), [first, second])
       yield* Fiber.interruptAll([first, second])
     }).pipe(Effect.scoped))
+
+  it("compares trackers by identity", () => {
+    const diagnostics = FiberDiagnostics.makeUnsafe()
+    assert.isTrue(Equal.equals(diagnostics, diagnostics))
+    assert.isFalse(Equal.equals(diagnostics, FiberDiagnostics.makeUnsafe()))
+  })
+
+  it.effect("distinct fibers tracked by the same supervisor compare unequal", () =>
+    Effect.gen(function*() {
+      const a = yield* Effect.forkChild(Effect.never)
+      const b = yield* Effect.forkChild(Effect.never)
+      assert.isFalse(Equal.equals(a, b))
+    }).pipe(Effect.withSupervisor(FiberDiagnostics.makeUnsafe())))
 })

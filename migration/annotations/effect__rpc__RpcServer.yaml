@@ -6,7 +6,7 @@
   note: "The internal transient sentinel was removed; protocol shutdown and disconnect now interrupt with the active parent fiber identity."
 "@effect/rpc/RpcServer#layerHttpRouter":
   replacement: "effect/rpc/RpcServer#layerHttp"
-  note: "Renamed; it installs an HTTP or WebSocket RPC route into the v4 HttpRouter service."
+  note: "Renamed; registers an HTTP or WebSocket RPC route on HttpRouter. Use RpcServer.layerHandlersHttp instead of RpcGroup.toLayer for handlers that read HttpRouter.Provided services like HttpServerRequest."
 "@effect/rpc/RpcServer#layerProtocolHttp":
   replacement: "effect/rpc/RpcServer#layerProtocolHttp"
   note: "Retained; v4 has one HttpRouter service and no router tag option."

@@ -2,7 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Redacted, Schema } from "effect"
 import { MessageLog, UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { BrowserHost, Html, HtmlServer } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { DirectionProvider, Field, OTPField } from "effect/ui/kit"
 import { container, tick } from "./utils/document.ts"
@@ -161,8 +161,9 @@ const Labelled = Html.component({
     h.div(
       h.label.attr("for", "otp").children("Verification code"),
       h.p.id("own").children("Fourth digit"),
+      h.label.attr("for", "otp-6").children("Sixth digit"),
       OTPField(h, {
-        props: { value: Redacted.make(""), length: 5, id: "otp" },
+        props: { value: Redacted.make(""), length: 6, id: "otp" },
         onEmit: {
           Updated: () => undefined,
           Completed: () => undefined,
@@ -189,7 +190,8 @@ const Labelled = Html.component({
                 frame.root(h.span).children(
                   otpField.input({ element: h.input, index: 4 })
                 )
-            })
+            }),
+            otpField.input({ element: h.input, index: 5 })
           )
       })
     )
@@ -369,11 +371,12 @@ describe("OTPField in a document", { concurrent: false }, () => {
         assert.deepStrictEqual(
           HtmlLocator.queryAllByRole(named, "textbox").map((slot) => HtmlLocator.nameOf(named, slot)),
           [
-            "One-time code 1 of 5",
+            "One-time code 1 of 6",
             "Second digit",
-            "One-time code 3 of 5",
+            "One-time code 3 of 6",
             "Fourth digit",
-            "One-time code 5 of 5"
+            "One-time code 5 of 6",
+            "One-time code 6 of 6"
           ]
         )
       }).pipe(Effect.scoped)
@@ -383,11 +386,12 @@ describe("OTPField in a document", { concurrent: false }, () => {
       yield* tick
       const names = () => HtmlLocator.queryAllByRole(app, "textbox").map((slot) => HtmlLocator.nameOf(app, slot))
       const expected = [
-        "Verification code 1 of 5",
+        "Verification code 1 of 6",
         "Second digit",
-        "Verification code 3 of 5",
+        "Verification code 3 of 6",
         "Fourth digit",
-        "Verification code 5 of 5"
+        "Verification code 5 of 6",
+        "Verification code 6 of 6"
       ]
       assert.deepStrictEqual(names(), expected)
       assert.strictEqual(
@@ -402,6 +406,16 @@ describe("OTPField in a document", { concurrent: false }, () => {
       )
       assert.deepStrictEqual(names(), expected)
     }).pipe(Effect.scoped))
+
+  it.effect("server-rendered slots are named by their own label or their position until the field finds the group's", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      app.innerHTML = (yield* HtmlServer.renderToHtml(Labelled, {})).html
+      assert.deepStrictEqual(
+        HtmlLocator.queryAllByRole(app, "textbox").map((slot) => HtmlLocator.nameOf(app, slot)),
+        ["Verification code", "Second digit", "3 of 6", "Fourth digit", "5 of 6", "Sixth digit"]
+      )
+    }))
 
   it.effect("message log Wire entries redact the code and use non-secret settled subscription deps", () =>
     Effect.gen(function*() {

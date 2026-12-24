@@ -270,6 +270,12 @@ export interface Transform<Kind extends ParamKind, in out A, out B> extends Para
    * `withFallbackPrompt`; it is never evaluated, only reported.
    */
   readonly fallback?: Fallback | undefined
+  /**
+   * Whether a successful parse returns the inner parameter's value unchanged,
+   * as `filter` does. Help uses it to tell that a default applied outside this
+   * node is still a value the user could type.
+   */
+  readonly preservesValue?: boolean | undefined
 }
 
 /**
@@ -1210,7 +1216,8 @@ const transform = <Kind extends ParamKind, A, B>(
     alternatives: ReadonlyArray<LazyArg<Parse<unknown>>>
   ) => Parse<B>,
   alternatives: ReadonlyArray<LazyArg<Param<Kind, unknown>>> = [],
-  fallback?: Fallback | undefined
+  fallback?: Fallback | undefined,
+  preservesValue?: boolean | undefined
 ): Transform<Kind, A, B> => {
   const alternativeParsers = alternatives.map((alternative) => () => alternative().parse)
   return Object.assign(Object.create(Proto), {
@@ -1220,6 +1227,7 @@ const transform = <Kind extends ParamKind, A, B>(
     alternatives,
     f,
     fallback,
+    preservesValue,
     parse: f(self.parse, alternativeParsers)
   })
 }
@@ -1891,7 +1899,19 @@ export const filter: {
   self: Param<Kind, A>,
   predicate: Predicate.Predicate<A>,
   onFalse: (a: A) => string
-) => filterMap(self, Option.liftPredicate(predicate), onFalse))
+) =>
+  transform(
+    self,
+    (parse) => (args) =>
+      Effect.flatMap(
+        parse(args),
+        (result) =>
+          predicate(result[1]) ? Effect.succeed(result) : Effect.fail(invalidValue(self, result[1], onFalse(result[1])))
+      ),
+    [],
+    undefined,
+    true
+  ))
 
 /**
  * Sets a custom metavar (placeholder name) for the param in help documentation.
@@ -2401,7 +2421,8 @@ const transformSingle = <Kind extends ParamKind, A>(
         transformSingle(mapped.param, f),
         mapped.f,
         mapped.alternatives.map((alternative) => () => transformSingle(alternative(), f)),
-        mapped.fallback
+        mapped.fallback,
+        mapped.preservesValue
       ),
     Optional: (p) => optional(transformSingle(p.param, f)) as Param<Kind, A>,
     Variadic: (p) =>
@@ -2431,6 +2452,122 @@ export const extractSingleParams = <Kind extends ParamKind, A>(
     Optional: (optional) => extractSingleParams(optional.param),
     Variadic: (variadic) => extractSingleParams(variadic.param)
   })
+}
+
+/**
+ * One `Single` parameter together with the facts derived from the combinators
+ * on the path from the parameter's root down to it.
+ *
+ * @internal
+ */
+export interface ParamEntry {
+  readonly single: Single<ParamKind, unknown>
+  /** Whether parsing fails when this entry is absent and no fallback on its own path supplies a value. */
+  readonly required: boolean
+  /** Fallbacks on this entry's own path, innermost combinator first. */
+  readonly fallbacks: ReadonlyArray<Fallback>
+  readonly variadic: { readonly min: number | undefined; readonly max: number | undefined } | undefined
+  /**
+   * The static `withDefault` value used when this entry is absent, or
+   * `undefined`. Reported only when `withDefault` is applied before
+   * combinators that may change the value or that compose parameters, so that
+   * it is a value the user could type for this entry.
+   */
+  readonly defaultValue: unknown
+}
+
+/**
+ * What the combinators above the current node have established, outermost
+ * first. Once a variadic has been entered, the nodes beneath it describe each
+ * item rather than the parameter, so they no longer change these facts.
+ */
+interface EntryState {
+  readonly omittable: boolean
+  /** Outermost first; reversed into consult order when an entry is emitted. */
+  readonly fallbacks: ReadonlyArray<Fallback>
+  readonly variadic: ParamEntry["variadic"]
+  readonly defaultValue: unknown
+}
+
+/**
+ * Walks a param from its root to each `Single`, in `extractSingleParams`
+ * order. A combinator applied outside an `orElse` applies to every
+ * alternative; one applied inside a branch applies to that branch only.
+ *
+ * @internal
+ */
+export const collectEntries = (param: Any): Array<ParamEntry> => {
+  const entries: Array<ParamEntry> = []
+  const visit = (node: Any, state: EntryState): void => {
+    switch (node._tag) {
+      case "Single": {
+        entries.push({
+          single: node as Single<ParamKind, unknown>,
+          required: !state.omittable,
+          fallbacks: [...state.fallbacks].reverse(),
+          variadic: state.variadic,
+          defaultValue: state.defaultValue
+        })
+        return
+      }
+      case "Map":
+        return visit((node as Map<ParamKind, unknown, unknown>).param, { ...state, defaultValue: undefined })
+      case "Transform": {
+        const transform = node as Transform<ParamKind, unknown, unknown>
+        const fallback = transform.fallback
+        let next = state
+        let inner = transform.param
+        if (state.variadic === undefined) {
+          if (fallback === undefined) {
+            // `mapEffect`, `withSchema` and `orElse`: an outer default is no
+            // longer a value this entry's own primitive would parse.
+            if (transform.preservesValue !== true) next = { ...state, defaultValue: undefined }
+          } else if (fallback._tag === "Config" || fallback._tag === "Prompt") {
+            // These may not supply a value, so an outer default still applies.
+            next = { ...state, fallbacks: [...state.fallbacks, fallback] }
+          } else {
+            // `withDefault` wraps its parameter in its own `Optional`. Step over
+            // it, so that the `Optional` case only sees an explicit `optional`.
+            inner = (inner as Optional<ParamKind, unknown>).param
+            next = {
+              ...state,
+              omittable: true,
+              fallbacks: [...state.fallbacks, fallback],
+              // The innermost default applies first, so it replaces an outer
+              // one.
+              defaultValue: fallback._tag === "Default" ? fallback.value : undefined
+            }
+          }
+        }
+        visit(inner, next)
+        for (const alternative of transform.alternatives) {
+          visit(alternative(), next)
+        }
+        return
+      }
+      case "Optional": {
+        const optional = node as Optional<ParamKind, unknown>
+        if (state.variadic !== undefined) return visit(optional.param, state)
+        // An explicit `optional` supplies `Option.none()` when the entry is
+        // absent, so a default applied outside it is never used.
+        return visit(optional.param, { ...state, omittable: true, defaultValue: undefined })
+      }
+      case "Variadic": {
+        const variadic = node as Variadic<ParamKind, unknown>
+        if (state.variadic !== undefined) return visit(variadic.param, state)
+        const min = Option.getOrUndefined(variadic.min)
+        return visit(variadic.param, {
+          omittable: state.omittable || min === undefined || min <= 0,
+          fallbacks: state.fallbacks,
+          variadic: { min, max: Option.getOrUndefined(variadic.max) },
+          // A default for repeated values is a collection, not one value.
+          defaultValue: undefined
+        })
+      }
+    }
+  }
+  visit(param, { omittable: false, fallbacks: [], variadic: undefined, defaultValue: undefined })
+  return entries
 }
 
 /**

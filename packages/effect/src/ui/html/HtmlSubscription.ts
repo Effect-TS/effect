@@ -59,9 +59,10 @@ import * as signals from "./internal/signals.ts"
 export interface DocumentEvents {
   readonly keydown: Html.KeyPayload
   readonly keyup: Html.KeyPayload
-  readonly mousedown: Html.PointerPayload
-  readonly mouseup: Html.PointerPayload
-  readonly click: Html.PointerPayload
+  readonly mousedown: Html.ClickPayload
+  readonly mouseup: Html.ClickPayload
+  readonly click: Html.ClickPayload
+  readonly dblclick: Html.ClickPayload
   readonly pointerup: Html.PointerPayload
   readonly pointercancel: Html.PointerPayload
 }
@@ -79,13 +80,28 @@ export interface ResizePayload {
 }
 
 /**
+ * The payload of a window `blur`: whether the document still has focus
+ * (`document.hasFocus()`), such as when focus moved into an embedded
+ * `<iframe>`. Omitted (`undefined`) by custom `GlobalEvents` sources that
+ * don't report it, which means an ordinary window blur.
+ *
+ * @stability experimental
+ * @category events
+ * @since 4.2.0
+ */
+export interface WindowBlurPayload {
+  readonly within?: boolean | undefined
+}
+
+/**
  * The events `onWindow` listens for, with their payloads.
  *
  * **Details**
  *
  * `focus` and `blur` don't bubble, so a listener in the bubble phase hears
  * only the window's own: the window gaining and losing focus, not an element
- * in it.
+ * in it. `blur`'s `within` is `document.hasFocus()` (`true` when focus moved
+ * into an `<iframe>`); omitting it means an ordinary window blur.
  *
  * Page `scroll` events bubble from the document to the window; element scroll
  * events don't bubble. With `capture: true`, the listener also receives element
@@ -98,7 +114,7 @@ export interface ResizePayload {
  */
 export interface WindowEvents {
   readonly focus: {}
-  readonly blur: {}
+  readonly blur: WindowBlurPayload
   readonly scroll: Html.ScrollPayload
   readonly resize: ResizePayload
 }

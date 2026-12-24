@@ -19,8 +19,9 @@
  * | `cell`     | `<td>` inside the grid body |
  * | `day`      | `<button>` inside each `cell` |
  *
- * `root`, `previous`, `next`, `weekday` and `weekdays` (short and long names
- * in display order) are shared. The nonempty `months` array holds each
+ * `root`, `previous`, `next`, `weekday`, `weekdays` (short and long names in
+ * display order) and `dayNumber(date)` (the localized day of the month, to
+ * draw inside `day`) are shared. The nonempty `months` array holds each
  * month's `month` (its normalized first day), `title` (localized month and
  * year), `weeks` (`DateTime.Utc[][]`, whole weeks) and
  * its `heading`, `grid`, `cell` and `day` parts. Use each month's `heading`
@@ -28,9 +29,8 @@
  *
  * `root`, `heading`, `previous`, `next` and `grid` take the consumer's
  * builder and return it. `weekday({ element, index })` takes the column index
- * (`0` to `6`), `cell({ element, date })` takes the cell's date, and
- * `day({ element, date, unavailable? })` takes the day's date and an optional
- * `unavailable` flag. No part adds markup.
+ * (`0` to `6`), and `cell({ element, date })` and `day({ element, date })`
+ * take the day's date. No part adds markup.
  *
  * Inside a `Field`, apply `field.group` to `root`, `field.member` to each
  * `day`, and pass `disabled: field.disabled`.
@@ -68,11 +68,13 @@
  * - Enter and Space activate the focused day natively
  *
  * Unavailable days stay focusable with `aria-disabled="true"`, are not
- * skipped by arrow keys, and emit nothing when pressed. Days outside `min`
- * and `max` are natively `disabled`, and keyboard navigation clamps to the
- * range. Moves between shown months stay in the calendar. Moves that leave
- * them emit `RequestedMonth` with the first month shifted the least that
- * shows the target; if the consumer leaves `month` unchanged, focus stays
+ * skipped by arrow keys, and emit nothing when pressed. When unfocused, the
+ * tab stop skips unavailable days to the nearest available shown day after it
+ * (or before it), unless the day is `value` or none are available. Days
+ * outside `min` and `max` are natively `disabled`, and keyboard navigation
+ * clamps to the range. Moves between shown months stay in the calendar. Moves
+ * that leave them emit `RequestedMonth` with the first month shifted the least
+ * that shows the target; if the consumer leaves `month` unchanged, focus stays
  * where it was. When `month` or `months` changes while a day has focus,
  * focus moves through `root` to the new tab stop without leaving the
  * calendar, unless the focused day is still shown in the same grid. Keep the
@@ -87,6 +89,19 @@
  * `data-disabled`, and never the tab stop. Outside days before the first
  * month and after the last behave as in a single month. `previous` and
  * `next` step one month.
+ *
+ * **Jalali calendar**
+ *
+ * `calendar: "persian"` shows Jalali (Solar Hijri) months. `title`, the day
+ * labels, `previous`, `next` and the month and year keys follow them, and
+ * `RequestedMonth` carries the first day of a Jalali month. Dates stay
+ * midnight-UTC `DateTime`s, so `value`, `min`, `max`, `unavailable` and
+ * `Picked` mean the same in both calendars. The calendar sets neither the
+ * language nor the direction: pass a `locale` such as `"fa-IR"`, whose week
+ * starts on Saturday, and set the direction as below.
+ *
+ * Draw the day numbers with `dayNumber`: `DateTime.getPartUtc(date, "day")`
+ * is the Gregorian day.
  *
  * **Usage**
  *
@@ -158,7 +173,7 @@
  *                       ...week.map((date) =>
  *                         month.cell({ element: h.td, date }).children(
  *                           month.day({ element: h.button, date }).children(
- *                             String(DateTime.getPartUtc(date, "day"))
+ *                             calendar.dayNumber(date)
  *                           )
  *                         )
  *                       )
@@ -202,28 +217,32 @@ import {
   CalendarGridKey,
   CalendarGridModel,
   CalendarGridPropsFields,
+  CalendarSystem,
   type CalendarWeekdayName,
+  type CalendarWindow,
   canStepMonth,
   dateKey,
   firstDayOfWeek,
   focusDay,
+  formatDayNumber,
   formatMonthTitle,
   fullDateFormatter,
   gridKeyOf,
   inWindow,
   isCopy,
   isOutOfRange,
+  makeUnavailable,
   monthCount,
   moveDate,
   normalizeOptional,
   sameDay,
-  sameMonth,
   startOfMonth,
   syncMonthPhase,
   tabStopOf,
   toDay,
   weekdayNames,
-  weeksOfMonth
+  weeksOfMonth,
+  windowOf
 } from "./internal/calendar.ts"
 import { rightToLeft, TrackDirection } from "./internal/direction.ts"
 
@@ -243,6 +262,8 @@ export type CalendarWeekday = CalendarWeekdayName
  *
  * - `value`: the selected date, or `null` for none. Normalized with
  *   `DateTime.removeTime`.
+ * - `calendar`: `"gregory"` or `"persian"` (Jalali), the calendar whose
+ *   months the grids show. Defaults to `"gregory"` for every locale.
  * - `month`: any date in the first month to display. Controlled so
  *   consumers can jump to a month and load its availability.
  * - `months`: how many consecutive months to show, a positive integer.
@@ -252,12 +273,15 @@ export type CalendarWeekday = CalendarWeekdayName
  *   another zoned `DateTime`.
  * - `min` and `max`: optional inclusive date bounds. Days outside the range
  *   are natively `disabled` and keyboard focus clamps to the bounds.
+ * - `unavailable`: optional list of unavailable dates. Unavailable days
+ *   carry `aria-disabled="true"` and `data-unavailable` and emit nothing when
+ *   pressed.
  * - `firstDayOfWeek`: `0` (Sunday) to `6` (Saturday). Defaults to the
  *   locale's first day via `Intl.Locale#getWeekInfo` (including a `-u-fw-`
  *   extension), or Monday (`1`) when unavailable.
- * - `locale`: BCP 47 locale tag or tags for month titles, weekday names and
- *   day labels, which always use the Gregorian calendar of the grid. Defaults
- *   to the runtime's default locale.
+ * - `locale`: BCP 47 locale tag or tags for month titles, weekday names, day
+ *   numbers and day labels. Defaults to the runtime's default locale. Its own
+ *   calendar is ignored: labels use `calendar`.
  * - `disabled`: disables every button and suppresses all interaction.
  * - `readOnly`: allows focus, keyboard navigation and month requests while
  *   suppressing `Picked`.
@@ -268,6 +292,7 @@ export type CalendarWeekday = CalendarWeekdayName
  */
 export const CalendarProps = Schema.Struct({
   value: Schema.NullOr(CalendarDate),
+  calendar: Schema.optional(CalendarSystem),
   ...CalendarGridPropsFields
 })
 
@@ -312,7 +337,6 @@ export type CalendarEvents = typeof CalendarEvents.Type
 const CalendarMessage = UiSchema.TaggedEnum({
   ClickedDay: {
     date: Schema.DateTimeUtc,
-    unavailable: Schema.Boolean,
     keyboard: Schema.Boolean
   },
   ClickedStep: { months: Schema.Literals([-1, 1]) },
@@ -340,21 +364,28 @@ const disabledWhileFocused = Subscription.make(
 
 const CalendarRootRef = Renderer.ref("CalendarRoot")
 
-const monthOf = (props: CalendarProps) => startOfMonth(props.month)
+const shownOf = (props: CalendarProps) => ({
+  shownMonth: startOfMonth(props.month, props.calendar),
+  shownMonths: monthCount(props.months),
+  shownCalendar: props.calendar
+})
 
 const contextOf = (
   props: CalendarProps,
-  monthStart = monthOf(props),
-  months = monthCount(props.months)
+  { shownCalendar, shownMonth, shownMonths }: Pick<
+    CalendarUpdate["model"],
+    "shownMonth" | "shownMonths" | "shownCalendar"
+  > = shownOf(props)
 ) => ({
-  monthStart,
-  lastMonth: addMonths(monthStart, months - 1),
-  months,
+  ...windowOf(shownMonth, shownMonths, shownCalendar),
+  months: shownMonths,
+  calendar: shownCalendar,
   weekStartsOn: props.firstDayOfWeek ?? firstDayOfWeek(props.locale),
   preferred: normalizeOptional(props.value),
   today: toDay(props.today),
   min: normalizeOptional(props.min),
-  max: normalizeOptional(props.max)
+  max: normalizeOptional(props.max),
+  unavailable: makeUnavailable(props.unavailable)
 })
 
 const settled = ($: CalendarUpdate) => $.model.pendingFocus === null ? $.model : $.evolve({ pendingFocus: null })
@@ -367,9 +398,9 @@ const mounts = (
   monthStart: DateTime.Utc
 ) =>
   model.focused
-    ? sameMonth(model.shownMonth, monthStart) &&
+    ? sameDay(model.shownMonth, monthStart) &&
       model.shownMonths === context.months
-    : sameMonth(context.monthStart, monthStart)
+    : sameDay(context.monthStart, monthStart)
 
 const navigate = ($: CalendarUpdate, move: CalendarGridKey) => {
   if ($.props.disabled === true) return $.model
@@ -381,26 +412,24 @@ const navigate = ($: CalendarUpdate, move: CalendarGridKey) => {
     ? $.model.pendingFocus
     : $.model.focusedDay
   if (date === null) return $.model
-  const target = moveDate(
-    date,
-    move,
-    context.weekStartsOn,
-    context.min,
-    context.max
-  )
+  const target = moveDate(date, move, context)
   if (sameDay(target, date)) return syncing ? $.model : settled($)
   // The props' window, shifted only far enough to include the target.
   const month = inWindow(context, target)
     ? context.monthStart
     : DateTime.isLessThan(target, context.monthStart)
-    ? startOfMonth(target)
-    : addMonths(startOfMonth(target), 1 - context.months)
+    ? startOfMonth(target, context.calendar)
+    : addMonths(
+      startOfMonth(target, context.calendar),
+      1 - context.months,
+      context.calendar
+    )
   // Focus moves now only if that window is the one in the DOM.
   const step = mounts($.model, context, month)
     ? $.evolve({ focusedDay: target, pendingFocus: null, pickedDay: null })
       .run(focusDay(target))
     : $.evolve({ pendingFocus: target, pickedDay: null })
-  return sameMonth(month, context.monthStart)
+  return sameDay(month, context.monthStart)
     ? step
     : step.emit(CalendarEvents.RequestedMonth({ month }))
 }
@@ -413,8 +442,8 @@ const navigate = ($: CalendarUpdate, move: CalendarGridKey) => {
  *
  * **Details**
  *
- * The parts object also exposes `weekdays`, and each entry of `months` its
- * `month`, `title` and `weeks`.
+ * The parts object also exposes `weekdays` and `dayNumber`, and each entry of
+ * `months` its `month`, `title` and `weeks`.
  *
  * Each part's owned attributes win over values the consumer set on the
  * builder before applying the part, including attributes a state leaves
@@ -457,14 +486,13 @@ export const Calendar = Html.component({
   init: ({ props }) => ({
     focusedDay: null,
     focused: false,
-    shownMonth: monthOf(props),
-    shownMonths: monthCount(props.months),
+    ...shownOf(props),
     pendingFocus: null,
     pickedDay: null,
     rtl: false
   }),
   update: {
-    ClickedDay: ($, { date, keyboard, unavailable }) => {
+    ClickedDay: ($, { date, keyboard }) => {
       const context = contextOf($.props)
       const { max, min } = context
       if ($.props.disabled === true || isOutOfRange(date, min, max)) {
@@ -481,7 +509,7 @@ export const Calendar = Html.component({
       ) {
         return $.model
       }
-      if (unavailable || $.props.readOnly === true) return settled($)
+      if (context.unavailable(date) || $.props.readOnly === true) return settled($)
       return $.evolve({ pendingFocus: null, pickedDay: date })
         .emit(CalendarEvents.Picked({ date }))
     },
@@ -492,7 +520,7 @@ export const Calendar = Html.component({
       }
       return $.evolve({ pendingFocus: null }).emit(
         CalendarEvents.RequestedMonth({
-          month: addMonths(context.monthStart, months)
+          month: addMonths(context.monthStart, months, context.calendar)
         })
       )
     },
@@ -520,9 +548,8 @@ export const Calendar = Html.component({
       if (!shouldFocus || date === null) {
         return $.evolve({
           ...phase,
-          shownMonth: context.monthStart,
-          pickedDay: null,
-          shownMonths: context.months
+          ...shownOf($.props),
+          pickedDay: null
         })
       }
       // Focus the stable root before replacing the day to avoid focus
@@ -539,20 +566,20 @@ export const Calendar = Html.component({
         focusedDay: date,
         pendingFocus: null,
         pickedDay: null,
-        shownMonth: monthOf($.props),
-        shownMonths: monthCount($.props.months)
+        ...shownOf($.props)
       }).run(focusDay(date)),
     FoundDirection: ($, { rtl }) => $.evolve({ rtl })
   },
   subscriptions: ({ model, props }) => {
-    const monthStart = monthOf(props)
-    const months = monthCount(props.months)
+    const { shownMonth, shownMonths } = shownOf(props)
     return [
-      (!sameMonth(monthStart, model.shownMonth) ||
-        months !== model.shownMonths) &&
+      // No month starts on the same day in both calendars, so a change of
+      // `calendar` moves the month start too.
+      (!sameDay(shownMonth, model.shownMonth) ||
+        shownMonths !== model.shownMonths) &&
       Subscription.make(
         "syncedMonth",
-        [dateKey(monthStart), months],
+        [dateKey(shownMonth), shownMonths],
         () => Stream.make(CalendarMessage.SyncedMonth())
       ),
       model.focused && props.disabled === true && disabledWhileFocused
@@ -564,18 +591,12 @@ export const Calendar = Html.component({
     const readOnly = props.readOnly === true
     const rtl = rightToLeft(p.reads.direction, model.rtl)
     // Keep the focused day mounted until focus moves to the root.
-    const context = model.focused
-      ? contextOf(props, model.shownMonth, model.shownMonths)
-      : contextOf(props)
+    const context = contextOf(props, model.focused ? model : undefined)
     const { max, min, monthStart, preferred: value, today, weekStartsOn } = context
     const weekdays = weekdayNames(props.locale, weekStartsOn)
     const phase = syncMonthPhase(model, context)
-    const tabStop = tabStopOf(
-      phase.focusedDay,
-      phase.focused ? null : model.pickedDay,
-      context
-    )
-    const fullDate = fullDateFormatter(props.locale)
+    const tabStop = tabStopOf(phase.focusedDay, model.pickedDay, phase.focused, context)
+    const fullDate = fullDateFormatter(props.locale, context.calendar)
     const isSelected = (date: DateTime.Utc) => value !== null && sameDay(date, value)
     const state = {
       "data-disabled": flag(disabled),
@@ -628,16 +649,11 @@ export const Calendar = Html.component({
 
     const dayPart = p.part(
       "button",
-      (
-        b,
-        date: DateTime.Utc,
-        key: string,
-        unavailable: boolean,
-        gridMonth: DateTime.Utc
-      ) => {
+      (b, date: DateTime.Utc, key: string, grid: CalendarWindow) => {
         // Duplicate outside days get neither a ref nor a tab stop.
-        const copy = isCopy(context, gridMonth, date)
+        const copy = isCopy(context, grid, date)
         const dayDisabled = disabled || copy || isOutOfRange(date, min, max)
+        const unavailable = context.unavailable(date)
         const isToday = sameDay(date, today)
         const isFocused = !dayDisabled &&
           phase.focused &&
@@ -655,7 +671,7 @@ export const Calendar = Html.component({
             "aria-current": isToday ? "date" : undefined,
             "data-selected": flag(isSelected(date)),
             "data-today": flag(isToday),
-            "data-outside-month": flag(!sameMonth(date, gridMonth)),
+            "data-outside-month": flag(!inWindow(grid, date)),
             "data-unavailable": flag(unavailable),
             "data-disabled": flag(dayDisabled),
             "data-focused": flag(isFocused)
@@ -667,7 +683,6 @@ export const Calendar = Html.component({
             (payload) =>
               CalendarMessage.ClickedDay({
                 date,
-                unavailable,
                 keyboard: payload?.pointerType === ""
               }),
             unavailable ? { preventDefault: "always" } : undefined
@@ -692,13 +707,14 @@ export const Calendar = Html.component({
     )
 
     const monthParts = (index: number) => {
-      const month = addMonths(monthStart, index)
+      const month = addMonths(monthStart, index, context.calendar)
+      const grid = windowOf(month, 1, context.calendar)
       // Keyed by slot, so `aria-live` stays on the same element.
       const headingId = p.id("heading", index)
       return {
         month,
-        title: formatMonthTitle(month, props.locale),
-        weeks: weeksOfMonth(month, weekStartsOn),
+        title: formatMonthTitle(month, props.locale, context.calendar),
+        weeks: weeksOfMonth(grid, weekStartsOn),
         heading: p.part((b) =>
           b.attrs({
             id: headingId,
@@ -718,21 +734,14 @@ export const Calendar = Html.component({
         day: View.wrapPart(
           dayPart,
           <B extends Keyed<"button">>(
-            { date, element, unavailable }: {
+            { date, element }: {
               readonly element: B
               readonly date: DateTime.DateTime
-              readonly unavailable?: boolean | undefined
             }
           ): ReturnType<B["attr"]> => {
             const day = toDay(date)
             const key = dateKey(day)
-            return dayPart(
-              element.key(key),
-              day,
-              key,
-              unavailable === true,
-              month
-            )
+            return dayPart(element.key(key), day, key, grid)
           }
         )
       }
@@ -747,6 +756,7 @@ export const Calendar = Html.component({
         )
       ] as const,
       weekdays,
+      dayNumber: (date: DateTime.DateTime): string => formatDayNumber(date, props.locale, context.calendar),
       root: p.part((b) => {
         const root = b.attrs({ tabindex: "-1", ...state }).ref(CalendarRootRef)
         return p.reads.direction !== undefined ? root : root.onMount(

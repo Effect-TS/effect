@@ -177,11 +177,11 @@ describe("Html", () => {
         expect(h.div("a").class("box").children(needsClock)).type.toBe<
           Html.Element<Msg, Clock, Html.EventsOf<"div">, HTMLDivElement, "div">
         >()
-        // It is content, not a node: nothing reads its children off it.
         expect(h.div.children("a")).type.toBeAssignableTo<
           View.Content<Msg, never>
         >()
-        expect(h.div.children("a")).type.not.toHaveProperty("_tag")
+        expect(h.div.children("a")).type.not.toBeAssignableTo<View.Node<Msg, never>>()
+        expect({ ...h.div }).type.not.toBeAssignableTo<View.Content<Msg>>()
         // A chained builder isn't callable: only the root is shorthand.
         expect(h.div).type.toBeCallableWith("a")
         expect(h.div("a")).type.not.toBeAssignableTo<
@@ -209,6 +209,16 @@ describe("Html", () => {
         return h.div.class("root")
       }
     })
+  })
+
+  it("preserves service requirements when narrowing view content", () => {
+    const content = {} as View.Content<Msg, Clock>
+    expect(View.toNode(content)).type.toBe<View.Node<Msg, Clock>>()
+    if (content._tag !== undefined) {
+      expect(content).type.toBe<View.Node<Msg, Clock>>()
+    } else {
+      expect<View.Requirements<typeof content>>().type.toBe<Clock>()
+    }
   })
 
   it("forward returns the builder's own class, with what it adds in the requirements", () => {
@@ -316,6 +326,8 @@ describe("Html", () => {
       init: () => "",
       update: ($) => $.model,
       view: (h) => {
+        const other = {} as Html.H<"other">
+        expect(h.div).type.not.toBeCallableWith(other.span("text"))
         expect(h.div).type.not.toBeCallableWith(h.span("ok"), 1)
         expect(h.div.class("x").children).type.not.toBeCallableWith(
           h.span("ok"),
@@ -897,6 +909,9 @@ describe("HtmlLocator", () => {
     expect(HtmlLocator.getByRole(tree, "textbox") === tree.children[1]).type
       .toBe<boolean>()
     expect(HtmlLocator.nameOf(tree, tree.children[1]!)).type.toBe<string>()
+    expect(HtmlLocator.accessibleElements(tree)).type.toBe<
+      ReadonlyArray<HtmlLocator.AccessibleElement<Locator.Node>>
+    >()
     expect(HtmlLocator.value(tree.children[1])).type.toBe<string | undefined>()
     expect(HtmlLocator.checked(tree.children[1])).type.toBe<
       boolean | undefined
@@ -905,6 +920,9 @@ describe("HtmlLocator", () => {
 
   it("DOM queries return elements", () => {
     expect(HtmlLocator.getByRole(document, "button")).type.toBe<HTMLElement>()
+    expect(HtmlLocator.accessibleElements(document.body)).type.toBe<
+      ReadonlyArray<HtmlLocator.AccessibleElement<HTMLElement>>
+    >()
     expect(HtmlLocator.getByRole).type.not.toBeCallableWith(document, "buton")
     expect(HtmlLocator.queryAllByRole(document.body, "button")).type.toBe<
       ReadonlyArray<HTMLElement>

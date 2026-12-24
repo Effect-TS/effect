@@ -1077,6 +1077,16 @@ function makeFilterIssue(
   return new Pointer(entry.path, inner)
 }
 
+// Built-in predicates can avoid importing support for custom filter issues.
+/** @internal */
+export function fromBoolean(
+  out: boolean,
+  input?: unknown,
+  options?: SchemaAST.ParseOptions
+): InvalidValue | undefined {
+  return out ? undefined : new InvalidValue(undefined, input, options)
+}
+
 /** @internal */
 export function makeSingle(
   out: undefined | boolean | Schema.FilterIssue,
@@ -1087,7 +1097,7 @@ export function makeSingle(
     return undefined
   }
   if (typeof out === "boolean") {
-    return out ? undefined : new InvalidValue(undefined, input, options)
+    return fromBoolean(out, input, options)
   }
   return makeFilterIssue(out, input, options)
 }

@@ -1,19 +1,12 @@
-import { Note, NoteLoadError, NoteNotFound, NoteResults, NoteSaveError, type NoteSort } from "#domain/Note"
+import { Note, NoteLoadError, NoteNotFound, NoteResults, NoteSaveError, type NoteSearch } from "#domain/notes/Note"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 
-// What a search asks for. `page` starts at 1.
-export interface NoteSearch {
-  readonly q: string
-  readonly page: number
-  readonly sort: NoteSort
-}
-
 // The number of notes on one page of search results.
-export const pageSize = 20
+const pageSize = 20
 
-// All of the UI's I/O goes through this service. Commands and queries
-// capture it, so a component's `update` and `view` never name it.
+// Both the HTTP client and the in-memory store report the same domain
+// errors, so the UI can distinguish a missing note from a failed load.
 export class Notes extends Context.Service<Notes, {
   readonly list: Effect.Effect<ReadonlyArray<Note>>
   get(id: string): Effect.Effect<Note, NoteNotFound | NoteLoadError>

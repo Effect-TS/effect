@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, Exit, Layer, Logger, Option, References, Tracer } from "effect"
+import { Context, Effect, Exit, Layer, Logger, Option, References, type Scope, Tracer } from "effect"
 import type { FindMyWay } from "effect/http"
 import { HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import * as NetAddress from "effect/net/NetAddress"
@@ -281,7 +281,13 @@ describe("HttpRouter", () => {
 
   it.effect("serve does not reuse an HttpRouter.layer memoized outside it", () =>
     Effect.gen(function*() {
-      let serverHandler: Effect.Effect<HttpServerResponse.HttpServerResponse, unknown, any> | undefined
+      let serverHandler:
+        | Effect.Effect<
+          HttpServerResponse.HttpServerResponse,
+          unknown,
+          HttpServerRequest.HttpServerRequest | Scope.Scope
+        >
+        | undefined
       const server = HttpServer.make({
         address: NetAddress.inetAddressUnsafe(NetAddress.ipv4Loopback, 0),
         serve: (handler) => Effect.sync(() => void (serverHandler = handler))

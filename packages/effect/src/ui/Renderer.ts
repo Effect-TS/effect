@@ -35,6 +35,7 @@ import type * as Scope from "../Scope.ts"
 import type * as Stream from "../Stream.ts"
 import type * as Component from "./Component.ts"
 import * as flushes from "./internal/flushes.ts"
+import * as hydrateRun from "./internal/hydrateRun.ts"
 import type * as Kernel from "./internal/kernel.ts"
 import * as owners from "./internal/owners.ts"
 import * as runtime from "./internal/runtime.ts"
@@ -184,8 +185,8 @@ export interface HostMount<Node> {
  * document, such as a native one, leaves it out and the head is only
  * computed.
  *
- * `hydration` lets the renderer read nodes a server rendered, so a
- * hydrating mount adopts them. A host without it builds every node fresh.
+ * `hydration` describes how to read server-rendered nodes. Both `mount` and
+ * `hydrate` build fresh nodes even when the host provides it.
  *
  * `visible`, if given, says whether the host shows `node`: `false` when it
  * or an ancestor is hidden, or it's off the host's tree. Key and paste
@@ -365,8 +366,18 @@ export interface Hydration<Node> {
  * included, by query name and args key. The client's cache hydrates from it,
  * so a watch over a shipped entry doesn't fetch while the hydration window is
  * open. An entry still in flight at the budget isn't shipped, and the client
- * fetches it. `~static` is set by a render with `static: true`, and `~key` by
- * a render with `key` so hydration mounts at the same root path.
+ * fetches it. `~pending` lists the entries whose results follow in the same
+ * response, from `HtmlServer.renderToStream`: the client waits for those
+ * instead, for no longer than its `deadline`. `~static` is set by a render
+ * with `static: true`, and `~key` by a render with `key` so hydration mounts
+ * at the same root path.
+ *
+ * An instance whose component has `onPropsChange` is saved as `{ model,
+ * props }`, with `queries` when it has queries, its props encoded with its
+ * props Schema. Props that hold a `Schema.Redacted` or don't encode to JSON
+ * synchronously are left out. If the saved props decode synchronously and
+ * differ from the current props, the instance gets `onPropsChange`'s message
+ * before its first render. Otherwise it adopts the Model without a message.
  *
  * `~props` holds the root's props, encoded with its props Schema, from a
  * render with `includeProps: true`. Use `HtmlHydrate.decodeProps` to read them.
@@ -402,6 +413,11 @@ export interface State {
   readonly [path: string]: unknown
   readonly "~deferred"?: ReadonlyArray<string> | undefined
   readonly "~query"?: unknown
+  readonly "~pending"?: {
+    /** In milliseconds. `null` for none. */
+    readonly deadline: number | null
+    readonly queries: ReadonlyArray<readonly [query: string, argsKey: string]>
+  } | undefined
   readonly "~props"?: unknown
   readonly "~reported"?: { readonly [path: string]: unknown } | undefined
   readonly "~static"?: boolean | undefined
@@ -831,8 +847,8 @@ export interface Root<out Model, in Msg, in Props = never> {
   /** Gives the root new props without remounting, as a parent does a child. */
   readonly setProps: (props: Props) => void
   /**
-   * Completes once every instance has adopted the server's nodes, at once
-   * without hydration. Head sync and the router's announcements start with
+   * Completes once no instance is waiting for hydration, immediately for
+   * a fresh mount. Head sync and the router's announcements start with
    * the commit of the flush that finished adoption, which may still be
    * running when this completes, so don't expect the document head to show
    * it yet.
@@ -973,6 +989,18 @@ export type HostOf<V> = [V] extends [never] ? never
   : V extends View.Elements ? V["Host"]
   : never
 
+interface MountOptions<V extends View.Elements, RF, Events> {
+  readonly fallback?:
+    | ((
+      failure: AsyncResult.Failure<never, unknown>,
+      h: View.WithTags<never, {}, V>
+    ) => View.Content<never, RF>)
+    | undefined
+  readonly query?: QueryOptions | undefined
+  readonly head?: boolean | undefined
+  readonly onEmit?: ((event: Events) => void) | undefined
+}
+
 /**
  * Mounts a component tree in `container` on the `Renderer`'s host, for the
  * life of the current Scope.
@@ -994,8 +1022,8 @@ export type HostOf<V> = [V] extends [never] ? never
  * requirements are added to the mount's. `init` still only sees plain props,
  * so a Story or a test can pass them directly.
  *
- * It builds every node fresh. A server render is hydrated with
- * `HtmlHydrate.hydrate`.
+ * It builds every node fresh. Use `hydrate` to start from prerendered
+ * state or `HtmlHydrate.hydrate` to adopt server-rendered HTML.
  *
  * `onEmit` receives the root's events in emission order, as a parent's
  * `onEmit` would; without it nothing is retained. `init`'s events arrive
@@ -1039,18 +1067,7 @@ export const mount: <
   component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
   props: Component.PropsInput<Props, never, RP>,
   container: unknown,
-  options?: {
-    readonly key?: string | undefined
-    readonly fallback?:
-      | ((
-        failure: AsyncResult.Failure<never, unknown>,
-        h: View.WithTags<never, {}, V>
-      ) => View.Content<never, RF>)
-      | undefined
-    readonly query?: QueryOptions | undefined
-    readonly head?: boolean | undefined
-    readonly onEmit?: ((event: Events) => void) | undefined
-  }
+  options?: MountOptions<V, RF, Events> & { readonly key?: string | undefined }
 ) => Effect.Effect<
   Root<Model, Msg, Props>,
   never,
@@ -1058,8 +1075,68 @@ export const mount: <
 > = runtime.mount as any
 
 /**
+ * Mounts a component tree on the Renderer's host for the life of the current
+ * Scope, building fresh nodes from prerendered state.
+ *
+ * **Details**
+ *
+ * Pass `state` from `prerender` or `HtmlServer.renderToHtml` on the same build.
+ * The options are the same as for `mount` except that the root key comes
+ * from `state["~key"]`. Each instance decodes its Model by path. A missing,
+ * deferred or undecodable entry starts that instance and its subtree from
+ * `init`. The query cache hydrates from `~query` and the Router still
+ * determines the current location.
+ *
+ * Hydration suppresses events from `init` for each instance whose Model it
+ * restores. If the root falls back to `init`, `onEmit` receives its events
+ * as it does with `mount`.
+ *
+ * **Gotchas**
+ *
+ * Hydration runs Commands from `init` even when the Model decodes, so
+ * restoring a live session this way could repeat their effects. To adopt
+ * existing DOM nodes, use `HtmlHydrate.hydrateEffect`.
+ *
+ * @see {@link mount}
+ * @see {@link prerender}
+ * @stability experimental
+ * @category constructors
+ * @since 4.2.2
+ */
+export const hydrate = <
+  Name extends string,
+  Props,
+  Model,
+  Msg,
+  Events,
+  R,
+  V extends View.Elements,
+  RF = never,
+  RP = never
+>(
+  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
+  { props, container, state, ...options }: MountOptions<V, RF, Events> & {
+    readonly props: Component.PropsInput<Props, never, RP>
+    readonly container: unknown
+    readonly state: State
+  }
+): Effect.Effect<
+  Root<Model, Msg, Props>,
+  never,
+  R | RF | RP | HostOf<V> | Renderer | Scope.Scope
+> =>
+  Effect.suspend(() =>
+    runtime.mount(component as unknown as Component.Any, props, container, {
+      ...options,
+      onEmit: options.onEmit as Kernel.Tree["onEmit"],
+      key: state["~key"],
+      hydrate: hydrateRun.hydrating(state)
+    })
+  )
+
+/**
  * Cache-wide options for the query cache a mount owns. The app never
- * provides the cache, so they go through `mount`.
+ * provides the cache, so they go through `mount` or `hydrate`.
  *
  * @stability experimental
  * @category models

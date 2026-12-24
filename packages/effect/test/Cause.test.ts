@@ -586,6 +586,37 @@ describe("Cause", () => {
       assert.ok(errors[0].message.includes("boom"))
     })
 
+    it("preserves every frame of a headerless Safari stack", () => {
+      const first = "throwsHere@https://example.com/app.js:10:5"
+      for (const stack of [first, `${first}\ncaller@https://example.com/app.js:20:3`]) {
+        const error = new Error("boom")
+        error.stack = stack
+        assert.strictEqual(Cause.prettyErrors(Cause.fail(error))[0].stack, `Error: boom\n${stack}`)
+      }
+    })
+
+    it("preserves a single-line stack header for a multiline message", () => {
+      const error = new Error("boom\n    at Generator.next")
+      error.stack = "Error: boom     at Generator.next\n    at caller (app.js:10:5)"
+      const [pretty] = Cause.prettyErrors(Cause.die(error))
+      assert.strictEqual(pretty.message, error.message)
+      assert.strictEqual(pretty.stack, error.stack)
+    })
+
+    it("strips a V8 header followed by CRLF", () => {
+      const error = new Error("boom")
+      error.stack = "Error: boom\r\n    at throwsHere (app.js:10:5)"
+      assert.strictEqual(Cause.prettyErrors(Cause.fail(error))[0].stack, "Error: boom\n    at throwsHere (app.js:10:5)")
+    })
+
+    it("strips a name-only V8 header when the message is empty", () => {
+      const error = new Error()
+      error.stack = "Error\n    at throwsHere (app.js:10:5)"
+      const [pretty] = Cause.prettyErrors(Cause.fail(error))
+      assert.strictEqual(pretty.stack, "Error: \n    at throwsHere (app.js:10:5)")
+      assert.strictEqual(Cause.prettyErrors(Cause.fail(pretty))[0].stack, pretty.stack)
+    })
+
     it("converts Fail with string to Error", () => {
       const cause = Cause.fail("string error")
       const errors = Cause.prettyErrors(cause)

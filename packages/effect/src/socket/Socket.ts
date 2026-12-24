@@ -937,6 +937,35 @@ interface Pausable {
 const isPausable = (ws: WebSocketLike): ws is WebSocketLike & Pausable =>
   "pause" in ws && typeof (ws as any).pause === "function"
 
+interface Draining {
+  readonly bufferedAmount: number
+  send(data: string | Uint8Array<ArrayBuffer>, onSent: (cause?: Error | null) => void): void
+}
+
+// The standard `send` reports nothing, so only the `ws` package, recognised by
+// its `pause` method, can be waited on. Bun's replacement for server side `ws`
+// sockets has no `pause`, and must not wait: it drops pending callbacks when
+// the socket closes.
+//
+// Once closing, `ws` counts the frames it discards as buffered, and only
+// reports an error when given a callback. Do not wait, so the reader reports
+// the close instead.
+const needsDrain = (ws: WebSocketLike): ws is WebSocketLike & Draining =>
+  isPausable(ws) && ws.readyState === 1 && (ws as any).bufferedAmount > defaultHighWaterMark
+
+// `ws` sends frames in order, so the callback of this frame reports that the
+// transport has taken everything buffered before it.
+const sendAndDrain = (
+  ws: Draining,
+  chunk: string | Uint8Array<ArrayBuffer>
+): Effect.Effect<void, SocketError> =>
+  Effect.callback((resume) => {
+    ws.send(
+      chunk,
+      (cause) => resume(cause ? Effect.fail(new SocketError({ reason: new SocketWriteError({ cause }) })) : Effect.void)
+    )
+  })
+
 /**
  * Builds a `Socket` from a scoped WebSocket acquisition effect.
  *
@@ -957,6 +986,11 @@ const isPausable = (ws: WebSocketLike): ws is WebSocketLike & Pausable =>
  * including that one, then fails with a `SocketReadError`. Every later frame
  * is discarded, and the WebSocket is closed with code 1008, or without a code
  * where the runtime rejects 1008.
+ *
+ * With the `ws` package, a write made while more than 64 KiB of frames are
+ * waiting to be sent waits until the transport has taken them all, and fails
+ * with a `SocketWriteError` if it cannot. Standard WebSockets have no way to
+ * report this, so their writes always complete once the frames are queued.
  *
  * **Gotchas**
  *
@@ -1208,14 +1242,23 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
       )
       : connect
 
-    const write = (chunk: Uint8Array | string | CloseEvent): Effect.Effect<void, SocketError> =>
+    const writeAll = (
+      chunks: NonEmptyReadonlyArray<Uint8Array | string | CloseEvent>
+    ): Effect.Effect<void, SocketError> =>
       Effect.suspend(() => {
         if (terminalError !== undefined) return Effect.fail(terminalError)
         const ws = currentWS
-        if (ws === undefined) return latch.whenOpen(write(chunk))
+        if (ws === undefined) return latch.whenOpen(writeAll(chunks))
         try {
+          const last = chunks.length - 1
+          for (let i = 0; i < last; i++) {
+            ws.send(chunks[i] as string | Uint8Array<ArrayBuffer>)
+          }
+          const chunk = chunks[last]
           if (isCloseEvent(chunk)) {
             ws.close(chunk.code, chunk.reason)
+          } else if (needsDrain(ws)) {
+            return sendAndDrain(ws, chunk as string | Uint8Array<ArrayBuffer>)
           } else {
             ws.send(chunk as string | Uint8Array<ArrayBuffer>)
           }
@@ -1224,22 +1267,7 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
           return Effect.fail(new SocketError({ reason: new SocketWriteError({ cause }) }))
         }
       })
-    const writeAll = (
-      chunks: NonEmptyReadonlyArray<Uint8Array | string>
-    ): Effect.Effect<void, SocketError> =>
-      Effect.suspend(() => {
-        if (terminalError !== undefined) return Effect.fail(terminalError)
-        const ws = currentWS
-        if (ws === undefined) return latch.whenOpen(writeAll(chunks))
-        try {
-          for (let i = 0; i < chunks.length; i++) {
-            ws.send(chunks[i] as string | Uint8Array<ArrayBuffer>)
-          }
-          return Effect.void
-        } catch (cause) {
-          return Effect.fail(new SocketError({ reason: new SocketWriteError({ cause }) }))
-        }
-      })
+    const write = (chunk: Uint8Array | string | CloseEvent) => writeAll([chunk])
     const writer: Socket["writer"] = Effect.succeed({ write, writeAll })
 
     return Effect.succeed(make({ reader, writer }))

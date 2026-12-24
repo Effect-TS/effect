@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Result, Schema, SchemaAST, SchemaGetter, SchemaParser, SchemaTransformation } from "effect"
+import { Effect, Exit, Result, Schema, SchemaAST, SchemaGetter, SchemaParser, SchemaTransformation } from "effect"
 import * as Codegen from "effect/internal/schema/codegen"
 import * as Registry from "effect/internal/schema/compilerRegistry"
 import { SchemaJITCompiler } from "effect/schema"
@@ -424,6 +424,147 @@ const install = {
 
 describe("Schema compilers: transformations with checked sources", { concurrent: false }, () => {
   for (const compiler of ["jit", "aot"] as const) {
+    it(`${compiler} keeps the original error and reads each converted field once`, async () => {
+      const calls: Array<string> = []
+      const price = Schema.String.pipe(Schema.decodeTo(
+        Schema.Finite,
+        SchemaTransformation.transform({
+          decode: (s) => {
+            calls.push(s)
+            return Number(s)
+          },
+          encode: String
+        })
+      ))
+      const schema = Schema.Struct({
+        items: Schema.Array(Schema.Struct({ name: Schema.String, price, note: Schema.optionalKey(Schema.String) })),
+        tags: Schema.Record(Schema.String, Schema.String)
+      })
+      const item = { name: "a", price: "1" }
+      const valid = { items: [item], tags: { a: "b" } }
+      const inputs = [
+        valid,
+        { items: [item], tags: { ["__proto__"]: "kept" } },
+        { items: [item, { name: "b", price: "foo" }], tags: {} },
+        { items: [item, { name: "b", price: null }], tags: {} },
+        { items: [item, {}], tags: {} },
+        { items: [item, { ...item, note: undefined }], tags: {} },
+        { items: new Array(1), tags: {} },
+        { items: [item], tags: { a: 1 } }
+      ]
+      const run = () => {
+        const decode = SchemaParser.decodeUnknownResult(schema)
+        return inputs.map((input) => {
+          calls.length = 0
+          const result = decode(input)
+          return [result, calls.slice()]
+        })
+      }
+      const expected = run()
+      await install[compiler](schema)
+      deepStrictEqual(run(), expected)
+      let reads = 0
+      const decode = SchemaParser.decodeUnknownResult(schema)
+      decode(valid)
+      const result = decode({
+        items: [item, {
+          name: "b",
+          get price() {
+            reads++
+            return "bad"
+          }
+        }],
+        tags: {}
+      })
+      assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(reads, 1)
+    })
+
+    it(`${compiler} keeps the order of tag lookups on a proxy`, async () => {
+      const schema = Schema.Struct({
+        price: Schema.FiniteFromString,
+        detail: Schema.Union([
+          Schema.Struct({ kind: Schema.Literal("a") }),
+          Schema.Struct({ kind: Schema.Literal("b") })
+        ])
+      })
+      const calls: Array<string> = []
+      const detail = new Proxy({ kind: "a" }, {
+        getOwnPropertyDescriptor(target, key) {
+          calls.push("own " + String(key))
+          return Reflect.getOwnPropertyDescriptor(target, key)
+        },
+        has(target, key) {
+          calls.push("has " + String(key))
+          return Reflect.has(target, key)
+        },
+        get(target, key) {
+          calls.push("read " + String(key))
+          return Reflect.get(target, key)
+        }
+      })
+      await install[compiler](schema)
+      deepStrictEqual(SchemaParser.decodeUnknownSync(schema)({ price: "1", detail }), {
+        price: 1,
+        detail: { kind: "a" }
+      })
+      deepStrictEqual(calls, ["own kind", "read kind", "has kind", "read kind"])
+      calls.length = 0
+      assert.isTrue(Schema.is(schema)({ price: 1, detail }))
+      // A required literal guard can reject undefined without a separate presence check.
+      deepStrictEqual(calls, ["own kind", "read kind", "read kind"])
+    })
+
+    it(`${compiler} preserves nested choice failures and falls through in order`, async () => {
+      const detail = Schema.Union([
+        Schema.Union([
+          Schema.Struct({ kind: Schema.Literal("a"), name: Schema.String }),
+          Schema.Struct({ kind: Schema.Literal("b"), count: Schema.Int })
+        ]),
+        Schema.Struct({ other: Schema.String })
+      ])
+      const schema = Schema.Array(Schema.Struct({
+        id: Schema.FiniteFromString,
+        detail,
+        type: Schema.Union([Schema.Literals(["x", "y"]), Schema.String.check(Schema.isStartingWith("/"))])
+      }))
+      const first = { id: "1", detail: { kind: "a", name: "ok" }, type: "x" } as const
+      const inputs = [
+        [first],
+        [first, { ...first, detail: { kind: "b", count: 1.5, other: "ok" } }],
+        [first, { ...first, detail: { kind: "b", count: 1.5 } }],
+        [first, { ...first, detail: {} }],
+        [first, { ...first, detail: null }],
+        [first, { ...first, type: "bad" }],
+        [first, { ...first, type: "/ok" }]
+      ]
+      const run = () => {
+        const decode = SchemaParser.decodeUnknownResult(schema)
+        return inputs.map((input) => decode(input))
+      }
+      const expected = run()
+      await install[compiler](schema)
+      deepStrictEqual(run(), expected)
+      const encodeSchema = Schema.flip(schema)
+      await install[compiler](encodeSchema)
+      const encode = SchemaParser.encodeUnknownSync(schema)
+      const value = [{ ...first, id: 1 }]
+      deepStrictEqual(encode(value), [first])
+      deepStrictEqual(encode(value), [first])
+    })
+
+    it(`${compiler} keeps conversion failures immediate only for synchronous callers`, async () => {
+      const schema = Schema.Array(Schema.Struct({ amount: Schema.FiniteFromString }))
+      await install[compiler](schema)
+      const input = [{ amount: null }]
+      const sync = SchemaParser.run(schema.ast, Effect.mapErrorEager)
+      assert.isTrue(Exit.isExit(sync(input)))
+      assert.isFalse(Exit.isExit(sync(input, { reportInput: true })))
+      assert.isFalse(Exit.isExit(SchemaParser.decodeUnknownEffect(schema)(input)))
+      const unrelated = Schema.Struct({ count: Schema.NumberFromString.annotate({ title: "other" }) })
+      assert.isTrue(Exit.isExit(SchemaParser.run(unrelated.ast, Effect.mapErrorEager)({ count: null })))
+    })
+
     it(`${compiler} preserves oneOf TemplateLiteral guards and constructors`, async () => {
       const shapes: ReadonlyArray<(f: Fixtures) => readonly [Schema.Top, (value: string) => unknown]> = [
         (f) => [f.OneOf, (value) => value],
@@ -482,12 +623,14 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
     const struct = Codegen.generate(Schema.Struct({ a: f.DigitsToNumber, b: f.StringToNumber }).ast, "decodeEffect")
     assert.isDefined(struct)
     // Every property is inlined, so the properties are resolved lazily.
-    assert.include(struct, "const p=i=>getProperties()[i]")
-    assert.include(struct, "invalidSource(")
+    assert.notInclude(struct, "const properties=getProperties()")
+    assert.include(struct, "R.getCheckIssues(")
+    assert.include(struct, "R.invalidEncodingChecks(")
 
     const mixed = Codegen.generate(Schema.Struct({ s: f.Checked, n: f.TwoLinks }).ast, "decodeEffect")
     assert.isDefined(mixed)
-    assert.include(mixed, "R.invalidEncodingChecks(p1.type,v1,")
+    assert.include(mixed, "R.invalidEncodingChecks(")
+    assert.include(mixed, ".encoding[1].transformation.decode.transform")
   })
 
   for (const compiler of ["jit", "aot"] as const) {
@@ -542,5 +685,28 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
       assert.include(Codegen.generate(schema.ast, "decodeEffect"), "R.decode(")
       assert.notInclude(Codegen.generate(Schema.Struct({ n: schema }).ast, "decodeEffect"), "R.getCheckIssues(")
     }
+  })
+
+  it("keeps visited alternatives and resolves unused ones after a registration", async () => {
+    const a = Schema.Struct({ kind: Schema.Literal("a") })
+    const b = Schema.Struct({ kind: Schema.Literal("b") })
+    const c = Schema.Struct({ kind: Schema.Literal("c") })
+    const schema = Schema.Struct({ id: Schema.NumberFromString, detail: Schema.Union([a, b, c]) })
+    await install.aot(schema)
+    const decode = SchemaParser.decodeUnknownSync(schema)
+    const run = (kind: string) => decode({ id: "1", detail: { kind } }).detail.kind
+    assert.strictEqual(run("a"), "a")
+    assert.strictEqual(run("b"), "b")
+    const calls: Array<string> = []
+    for (const [kind, member] of [["a", a], ["b", b], ["c", c]] as const) {
+      Registry.set(member.ast, {
+        decodeEffect(input) {
+          calls.push(kind)
+          return Effect.succeed(input)
+        }
+      })
+    }
+    for (const kind of ["a", "b", "c"]) assert.strictEqual(run(kind), kind)
+    deepStrictEqual(calls, ["c"])
   })
 })

@@ -86,3 +86,58 @@ describe("HtmlMount.OnScreen", () => {
       assert.isTrue(yield* Queue.take(sent))
     }))
 })
+
+// Runs `Size` on a node of a window with the given `ResizeObserver`.
+const runSize = Effect.fnUntraced(function*(ResizeObserver: unknown) {
+  const sent = yield* Queue.unbounded<{ readonly width: number; readonly height: number }>()
+  const node = { ownerDocument: { defaultView: { ResizeObserver } } } as unknown as Element
+  const fiber = yield* Effect.forkScoped(
+    Mount.run(HtmlMount.Size, { node, args: {}, send: (size) => Queue.offer(sent, size) }).pipe(Effect.scoped)
+  )
+  return { node, sent, fiber }
+})
+
+describe("HtmlMount.Size", () => {
+  it.effect("reports the content box's size and each change once until it ends", () =>
+    Effect.gen(function*() {
+      const observed = yield* Queue.unbounded<Element>()
+      let report!: (width: number, height: number) => void
+      let connected = false
+      const { fiber, node, sent } = yield* runSize(
+        class {
+          constructor(callback: ResizeObserverCallback) {
+            report = (width, height) =>
+              callback([{ contentRect: { width, height } } as ResizeObserverEntry], this as never)
+          }
+          observe(target: Element) {
+            connected = true
+            Queue.offerUnsafe(observed, target)
+          }
+          disconnect() {
+            connected = false
+          }
+        }
+      )
+      assert.strictEqual(yield* Queue.take(observed), node)
+      report(784, 78.25)
+      // As when only the writing mode changes.
+      report(784, 78.25)
+      report(300, 78.25)
+      assert.deepStrictEqual(yield* Queue.takeN(sent, 2), [
+        { width: 784, height: 78.25 },
+        { width: 300, height: 78.25 }
+      ])
+      assert.isTrue(connected)
+
+      yield* Fiber.interrupt(fiber)
+      assert.isFalse(connected)
+    }))
+
+  it.effect("reports nothing without a ResizeObserver", () =>
+    Effect.gen(function*() {
+      const { fiber, sent } = yield* runSize(undefined)
+      yield* Effect.yieldNow
+      assert.isUndefined(fiber.pollUnsafe())
+      assert.strictEqual(yield* Queue.size(sent), 0)
+    }))
+})

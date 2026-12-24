@@ -82,6 +82,13 @@ export interface AnyWithProps {
  * Creates a named durable deferred with optional success and error schemas for
  * persisted completion.
  *
+ * **Gotchas**
+ *
+ * `name` identifies the stored result within an execution. After a rename,
+ * in-flight executions wait for a new completion, and tokens issued earlier
+ * still complete the old name. Keep the name stable, and make sure changed
+ * schemas still decode stored results.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -294,21 +301,21 @@ const recordExit = (
 
 /**
  * Runs `effect` as one activity of the enclosing workflow and records its exit
- * into `self`, returning a previously recorded exit instead when `checkCache`
- * is set. The hold spans the lookup, `effect` and the write, so a parked
- * sibling cannot suspend the run before the continuation starts.
+ * into `self`. A race returns a previously recorded exit instead. The hold spans
+ * the lookup, `effect` and the write, so a parked sibling cannot suspend the run
+ * before the continuation starts.
  */
 const recordHeld = Effect.fnUntraced(function*<A, E, R>(
   effect: Effect.Effect<A, E, R>,
   self: DurableDeferred<any, any>,
-  checkCache: boolean
+  isRace: boolean
 ): Effect.fn.Return<A, E, R | WorkflowEngine | WorkflowInstance> {
   const engine = yield* EngineTag
   const instance = yield* InstanceTag
   let parked: Cause.Cause<unknown> | undefined
   const exit = yield* Workflow.wrapActivityResult(
     Effect.gen(function*() {
-      if (checkCache) {
+      if (isRace) {
         const cached = yield* engine.deferredResult(self)
         if (Option.isSome(cached)) return cached
       }
@@ -319,6 +326,8 @@ const recordHeld = Effect.fnUntraced(function*<A, E, R>(
       const local: WorkflowInstance["Service"] = {
         ...instance,
         suspended: false,
+        failed: false,
+        cause: undefined,
         activityState: { count: 0, latch: Latch.makeUnsafe() }
       }
       // A losing branch parked on a durable wait has already exited when the
@@ -341,14 +350,22 @@ const recordHeld = Effect.fnUntraced(function*<A, E, R>(
           return Option.some(exit)
         }),
         // The waits are over once the body has a result. Otherwise every branch
-        // parked, or an enclosing race interrupted the body, and the waits move
-        // to the enclosing owner, if any, to be released when that race settles.
+        // parked, or the body was interrupted by a preempted run or an enclosing
+        // race. The waits then move to the enclosing owner, if any, to be released
+        // when that race settles, and a failure that needs an explicit `resume`
+        // moves to the enclosing instance so an automatic wake cannot replay it.
+        // A race keeps accepting automatic wakes, as another branch, such as a
+        // durable timeout or a child workflow, can still win it.
         Effect.onExit((result) =>
           Effect.sync(() => {
             if (Exit.isSuccess(result) && Option.isSome(result.value)) {
               releaseAwaits(instance, owned)
             } else {
               awaitOwners.get(instance)?.push(...owned)
+              if (local.failed && !isRace) instance.failed = true
+              if (local.cause) {
+                instance.cause = instance.cause ? Cause.combine(instance.cause, local.cause) : local.cause
+              }
             }
           })
         )

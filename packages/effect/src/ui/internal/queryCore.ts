@@ -6,10 +6,12 @@
  *
  * @internal
  */
+import type * as Cause from "../../Cause.ts"
 import * as Context from "../../Context.ts"
 import type * as Duration from "../../Duration.ts"
 import type * as Effect from "../../Effect.ts"
 import * as Equal from "../../Equal.ts"
+import type * as Exit from "../../Exit.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Query from "../Query.ts"
 import type * as componentQueries from "./queries.ts"
@@ -61,6 +63,7 @@ export interface CacheOptions {
 export interface Loaded extends
   Pick<
     typeof Query,
+    | "clearSuccess"
     | "defOf"
     | "internals"
     | "makeSnapshot"
@@ -344,6 +347,41 @@ export const Shipped: Context.Reference<ShippedContext | undefined> = Context
   })
 
 /**
+ * On the client, the results the server sends after the page's first state.
+ * Hydration makes it, so an app that doesn't hydrate doesn't bundle it.
+ *
+ * @internal
+ */
+export interface Late {
+  /**
+   * Lets one fetch of an entry the server was still fetching wait for its
+   * result: the settled exit, `"Malformed"` when it doesn't decode, or
+   * `undefined` when it won't come. Any other fetch gets no wait.
+   */
+  readonly claim: (
+    def: any,
+    argsKey: string
+  ) => Effect.Effect<Exit.Exit<any, any> | "Malformed" | undefined> | undefined
+  /** Drops the results of the entries an invalidation hit before anything fetched them. */
+  readonly drop: (hit: (query: string, argsKey: string) => boolean) => void
+}
+
+/**
+ * On the server, what hears of the fetches that outlive the first state.
+ *
+ * @internal
+ */
+export interface LateServer {
+  readonly pending: (query: string, argsKey: string) => void
+  /** The entry as `~query` ships it, or only its key when there is nothing to ship, with why. */
+  readonly settled: (
+    query: string,
+    tuple: ReadonlyArray<unknown>,
+    cause: Cause.Cause<unknown> | undefined
+  ) => void
+}
+
+/**
  * Persistence backend for `persist` queries, provided by `QueryPersistence`.
  *
  * @internal
@@ -360,6 +398,8 @@ export interface Persistence {
     result: AsyncResult.AsyncResult<any, any>,
     report: (problem: Query.Problem.Any) => void
   ) => void
+  /** Without delay. By name: a hydrated entry's query may not have registered yet. */
+  readonly remove: (query: string, argsKey: string) => void
   readonly flush: () => void
 }
 

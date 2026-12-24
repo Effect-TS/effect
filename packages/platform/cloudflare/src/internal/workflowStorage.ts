@@ -1,14 +1,18 @@
 /**
  * Storage glue for the workflow Durable Object. The constructor must stay
- * cheap: open SQLite, ensure the tables, and re-arm the single alarm from the
- * earliest pending clock. No workflow handlers are built here.
+ * cheap: open SQLite, upgrade any stored tables, and re-arm the single alarm.
+ * No workflow handlers are built here.
  *
  * @internal
  */
 import type { SqlStorage } from "@cloudflare/workers-types"
 
 // `parent_name` and `parent_execution_id` are legacy: nothing writes them, and
-// `ensureWorkflowStorage` moves any stored value into `workflow_parents`.
+// `openWorkflowStorage` moves any stored value into `workflow_parents`.
+//
+// `completed_at` is 0 until the execution completes. It stays NULL for an
+// execution created before the column existed: its parents may not hold what
+// they need to replay without it, so it never expires.
 const ddl = [
   `CREATE TABLE IF NOT EXISTS workflow_execution (
     id INTEGER PRIMARY KEY CHECK (id = 0),
@@ -18,7 +22,8 @@ const ddl = [
     parent_name TEXT,
     parent_execution_id TEXT,
     result TEXT,
-    resume_pending INTEGER NOT NULL DEFAULT 0
+    resume_pending INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER
   )`,
   `CREATE TABLE IF NOT EXISTS workflow_activities (
     key TEXT PRIMARY KEY,
@@ -52,12 +57,29 @@ export const ensureWorkflowStorage = (sql: SqlStorage): void => {
   for (const statement of ddl) {
     sql.exec(statement)
   }
+}
+
+/**
+ * Upgrades the stored tables and returns whether there are any. An empty
+ * object stays empty, so polling an expired execution does not recreate them.
+ *
+ * @internal
+ */
+export const openWorkflowStorage = (sql: SqlStorage): boolean => {
+  const table = sql.exec<{ readonly sql: string }>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workflow_execution'"
+  ).toArray()[0]
+  if (table === undefined) return false
+  ensureWorkflowStorage(sql)
+  if (!table.sql.includes("completed_at")) {
+    sql.exec("ALTER TABLE workflow_execution ADD COLUMN completed_at INTEGER")
+  }
   const legacy = sql.exec<LegacyParentRow>(
     `SELECT parent_name, parent_execution_id, result, resume_pending
      FROM workflow_execution
      WHERE id = 0 AND parent_name IS NOT NULL AND parent_execution_id IS NOT NULL`
   ).toArray()[0]
-  if (legacy === undefined) return
+  if (legacy === undefined) return true
   // Once complete, `resume_pending` used to mean the parent wake was undelivered.
   const complete = isComplete(legacy.result ?? undefined)
   if (!complete || legacy.resume_pending !== 0) {
@@ -65,6 +87,7 @@ export const ensureWorkflowStorage = (sql: SqlStorage): void => {
   }
   sql.exec("UPDATE workflow_execution SET parent_name = NULL, parent_execution_id = NULL WHERE id = 0")
   if (complete) setResumePending(sql, undefined)
+  return true
 }
 
 /**
@@ -97,6 +120,11 @@ export interface ExecutionRow {
    * The pending replay of an incomplete execution.
    */
   readonly resumePending: WakeMode | undefined
+  /**
+   * When the execution completed, or 0 until it does. Undefined if it was
+   * created before retention existed, so it must never expire.
+   */
+  readonly completedAt: number | undefined
 }
 
 type StoredExecutionRow = {
@@ -105,6 +133,7 @@ type StoredExecutionRow = {
   readonly payload: string
   readonly result: string | null
   readonly resume_pending: number
+  readonly completed_at: number | null
 }
 
 type LegacyParentRow = {
@@ -141,7 +170,7 @@ const decodeWakeMode = (value: number): WakeMode | undefined =>
 /** @internal */
 export const loadExecution = (sql: SqlStorage): ExecutionRow | undefined => {
   const row = sql.exec<StoredExecutionRow>(
-    `SELECT workflow_name, execution_id, payload, result, resume_pending
+    `SELECT workflow_name, execution_id, payload, result, resume_pending, completed_at
      FROM workflow_execution WHERE id = 0`
   ).toArray()[0]
   if (row === undefined) return undefined
@@ -150,7 +179,8 @@ export const loadExecution = (sql: SqlStorage): ExecutionRow | undefined => {
     executionId: row.execution_id,
     payload: row.payload,
     result: row.result ?? undefined,
-    resumePending: decodeWakeMode(row.resume_pending)
+    resumePending: decodeWakeMode(row.resume_pending),
+    completedAt: row.completed_at ?? undefined
   }
 }
 
@@ -163,8 +193,8 @@ export const createExecution = (
 ): void => {
   sql.exec(
     `INSERT OR IGNORE INTO workflow_execution
-       (id, workflow_name, execution_id, payload, result)
-     VALUES (0, ?, ?, ?, NULL)`,
+       (id, workflow_name, execution_id, payload, result, completed_at)
+     VALUES (0, ?, ?, ?, NULL, 0)`,
     workflowName,
     executionId,
     payload
@@ -212,8 +242,14 @@ export const saveSuspension = (sql: SqlStorage, result: string, pending: WakeMod
 }
 
 /** @internal */
-export const saveCompletion = (sql: SqlStorage, result: string): void => {
-  sql.exec("UPDATE workflow_execution SET result = ?, resume_pending = 0 WHERE id = 0", result)
+export const saveCompletion = (sql: SqlStorage, result: string, completedAt: number): void => {
+  sql.exec(
+    `UPDATE workflow_execution
+     SET result = ?, resume_pending = 0, completed_at = CASE WHEN completed_at IS NULL THEN NULL ELSE ? END
+     WHERE id = 0`,
+    result,
+    completedAt
+  )
 }
 
 /** @internal */

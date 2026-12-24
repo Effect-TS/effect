@@ -1,4 +1,4 @@
-import { Note, NotesTag } from "#domain/Note"
+import { Note, NotesTag } from "#domain/notes/Note"
 import { Effect, Schema } from "effect"
 import { Query } from "effect/ui"
 import { Notes } from "../services/Notes.ts"

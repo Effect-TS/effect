@@ -10,7 +10,7 @@ import { type DecoderOperation, generate, shouldCompileParser } from "../interna
 import * as Registry from "../internal/schema/compilerRegistry.ts"
 import type * as SchemaAST from "../SchemaAST.ts"
 import type { CompiledDecoder } from "./SchemaCompiler.ts"
-import { runtime } from "./SchemaCompiler/runtime.ts"
+import { runtime, singlePass } from "./SchemaCompiler/runtime.ts"
 
 let checked: FunctionConstructor | undefined
 let supported = false
@@ -37,7 +37,7 @@ export const compiler: Registry.CompileSource = (ast, resolve) => {
       try {
         const source = generate(ast, key)
         if (source === undefined) return undefined
-        return globalThis.Function("ast", "R", "resolve", source)(ast, runtime, resolve)
+        return globalThis.Function("ast", "R", "resolve", "singlePass", source)(ast, runtime, resolve, singlePass)
       } catch {
         // Only code generation and initialization are inside this catch.
         if (!isConstruction) decodeFailed = true

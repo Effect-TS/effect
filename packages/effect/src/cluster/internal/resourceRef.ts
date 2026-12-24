@@ -3,8 +3,6 @@ import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
 import * as Scope from "../../Scope.ts"
-import type { EntityAddress } from "../EntityAddress.ts"
-import { aroundEntity } from "./interruptors.ts"
 
 type Pending<A> = {
   readonly _tag: "Pending"
@@ -37,11 +35,11 @@ export class ResourceRef<A> {
   static from = Effect.fnUntraced(function*<A>(
     parentScope: Scope.Scope,
     acquire: (scope: Scope.Scope) => Effect.Effect<A>,
-    teardownAddress?: EntityAddress
+    aroundRelease?: (release: Effect.Effect<void>) => Effect.Effect<void>
   ) {
     // Close the ref before joining releases, so waiters wake even if release stalls.
     const releaseScope = Scope.forkUnsafe(parentScope)
-    const ref = new ResourceRef(releaseScope, acquire, teardownAddress)
+    const ref = new ResourceRef(releaseScope, acquire, aroundRelease)
     yield* Scope.addFinalizerExit(parentScope, (exit) => ref.close(exit))
     const pending = ref.pending(undefined, Deferred.makeUnsafe())
     const value = yield* acquire(pending.scope)
@@ -52,20 +50,34 @@ export class ResourceRef<A> {
   private state: State<A> = { _tag: "Closed" }
   private readonly releaseScope: Scope.Scope
   private readonly acquire: (scope: Scope.Scope) => Effect.Effect<A>
-  private readonly teardownAddress: EntityAddress | undefined
+  private readonly aroundRelease: ((release: Effect.Effect<void>) => Effect.Effect<void>) | undefined
   private constructor(
     releaseScope: Scope.Scope,
     acquire: (scope: Scope.Scope) => Effect.Effect<A>,
-    teardownAddress: EntityAddress | undefined
+    aroundRelease: ((release: Effect.Effect<void>) => Effect.Effect<void>) | undefined
   ) {
     this.releaseScope = releaseScope
     this.acquire = acquire
-    this.teardownAddress = teardownAddress
+    this.aroundRelease = aroundRelease
   }
 
   /** Returns the value only after acquisition and preparation complete. */
   getUnsafe(): A | undefined {
     return this.state._tag === "Ready" ? this.state.value : undefined
+  }
+
+  /** Returns the acquired value while `prepare` is running. */
+  preparingUnsafe(): A | undefined {
+    return this.state._tag === "Pending" ? this.state.value : undefined
+  }
+
+  /**
+   * Makes the value being prepared ready before `prepare` returns, leaving no
+   * gap between its last step and publication. Ignores superseded values.
+   */
+  publishUnsafe(value: A): void {
+    const s = this.state
+    if (s._tag === "Pending" && s.value === value) this.publish(s, value)
   }
 
   /** Waits for a ready value; interrupts when the ref closes. */
@@ -89,9 +101,11 @@ export class ResourceRef<A> {
    *
    * Acceptance immediately blocks waiters; run the returned effect to release
    * the predecessor and build its replacement. Closing or superseding the ref
-   * interrupts the rebuild. Failure wakes waiters with its cause; the next
-   * rebuild must omit `from` and await cleanup. Interruption during predecessor
-   * release instead carries waiters forward without awaiting that release again.
+   * interrupts the rebuild, so a caller running inside the superseded `prepare`
+   * must run the returned effect uninterruptibly. Failure wakes waiters with
+   * its cause; the next rebuild must omit `from` and await cleanup. Interruption
+   * during predecessor release instead carries waiters forward without awaiting
+   * that release again.
    */
   rebuildUnsafe(options?: {
     readonly from?: A | undefined
@@ -165,9 +179,8 @@ export class ResourceRef<A> {
         return prepare ? prepare(value) : Effect.void
       }),
       Effect.flatMap((value) => {
-        if (this.state !== pending) return Effect.interrupt
-        this.publish(pending, value)
-        return Effect.void
+        this.publishUnsafe(value)
+        return this.getUnsafe() === value ? Effect.void : Effect.interrupt
       }),
       Effect.onExit((exit) => {
         if (Exit.isSuccess(exit) || this.state !== pending) {
@@ -197,7 +210,7 @@ export class ResourceRef<A> {
   private release(scope: Scope.Closeable): Effect.Effect<Fiber.Fiber<void>> {
     const close = Scope.close(scope, Exit.void)
     return Effect.forkIn(
-      this.teardownAddress ? aroundEntity(this.teardownAddress, close) : close,
+      this.aroundRelease ? this.aroundRelease(close) : close,
       this.releaseScope,
       { startImmediately: true }
     )

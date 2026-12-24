@@ -104,6 +104,18 @@ describe("HttpTraceContext", () => {
         strictEqual(headers.b3, `463ac35c9f6413ad-${span.spanId}-1-${spanId}`)
         strictEqual(span.traceId, "463ac35c9f6413ad")
       }))
+
+    it.effect("encodes a DisablePropagation span as its nearest propagating ancestor", () =>
+      Effect.gen(function*() {
+        const annotations = Tracer.DisablePropagation.context(true)
+        const child = yield* Effect.makeSpan("child", {
+          parent: Tracer.externalSpan({ traceId, spanId }),
+          annotations
+        })
+        const root = yield* Effect.makeSpan("root", { annotations })
+        assertSampled(HttpTraceContext.toHeaders(child), true)
+        deepStrictEqual(HttpTraceContext.toHeaders(root), Headers.empty)
+      }))
   })
 
   describe("baggage", () => {

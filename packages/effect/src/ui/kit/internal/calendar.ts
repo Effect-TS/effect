@@ -3,7 +3,7 @@ import * as Schema from "../../../Schema.ts"
 import * as Command from "../../Command.ts"
 import * as Html from "../../html/Html.ts"
 import * as HtmlCommand from "../../html/HtmlCommand.ts"
-import { cached, type Locale } from "./number.ts"
+import { cached, formatNumber, type Locale } from "./number.ts"
 
 export const CalendarDate = Schema.Union([
   Schema.DateTimeUtc,
@@ -14,6 +14,11 @@ export const CalendarLocale = Schema.Union([
   Schema.String,
   Schema.Array(Schema.String)
 ])
+
+export const CalendarSystem = Schema.Literals(["gregory", "persian"])
+
+// `undefined` is `"gregory"`.
+export type CalendarSystem = typeof CalendarSystem.Type | undefined
 
 const CalendarWeekdayNumber = Schema.Literals([0, 1, 2, 3, 4, 5, 6])
 
@@ -44,6 +49,7 @@ export const CalendarGridPropsFields = {
   today: CalendarDate,
   min: Schema.optional(CalendarDate),
   max: Schema.optional(CalendarDate),
+  unavailable: Schema.optional(Schema.Array(CalendarDate)),
   months: Schema.optional(Schema.Number),
   firstDayOfWeek: Schema.optional(CalendarWeekdayNumber),
   locale: Schema.optional(CalendarLocale),
@@ -56,6 +62,7 @@ export const CalendarGridModel = Schema.Struct({
   focused: Schema.Boolean,
   shownMonth: Schema.DateTimeUtc,
   shownMonths: Schema.Number,
+  shownCalendar: Schema.optional(CalendarSystem),
   pendingFocus: Schema.NullOr(Schema.DateTimeUtc),
   pickedDay: Schema.NullOr(Schema.DateTimeUtc),
   // The root's CSS `direction` is right-to-left.
@@ -81,24 +88,51 @@ export const normalizeOptional = (
   date: DateTime.DateTime | null | undefined
 ): DateTime.Utc | null => date == null ? null : toDay(date)
 
-export const startOfMonth = (date: DateTime.DateTime): DateTime.Utc => DateTime.startOf(toDay(date), "month")
+const addDays = (date: DateTime.Utc, days: number): DateTime.Utc => DateTime.add(date, { days })
 
-export const addMonths = (date: DateTime.Utc, months: number): DateTime.Utc => DateTime.add(date, { months })
+const dayOfMonth = (date: DateTime.Utc, calendar: CalendarSystem): number =>
+  calendar === "persian"
+    ? Number(DateTime.formatIntl(date, formatterOf("en", { calendar, day: "numeric" })))
+    : DateTime.getPartUtc(date, "day")
+
+export const startOfMonth = (
+  date: DateTime.DateTime,
+  calendar?: CalendarSystem
+): DateTime.Utc => {
+  const day = toDay(date)
+  return addDays(day, 1 - dayOfMonth(day, calendar))
+}
+
+// The day of the month is kept, or clamped to the last one.
+export const addMonths = (
+  date: DateTime.Utc,
+  months: number,
+  calendar: CalendarSystem
+): DateTime.Utc => {
+  if (calendar !== "persian") return DateTime.add(date, { months })
+  // Mean-length months from the middle of this one end near the middle of the
+  // target, whatever the lengths in between.
+  const middle = addDays(startOfMonth(date, calendar), 15 + Math.round(months * 30.43685))
+  return withDayOf(middle, date, calendar)
+}
+
+// The day of `month`'s month with `day`'s day number, or its last day.
+const withDayOf = (
+  month: DateTime.Utc,
+  day: DateTime.Utc,
+  calendar: CalendarSystem
+): DateTime.Utc => {
+  const monthStart = startOfMonth(month, calendar)
+  const date = addDays(monthStart, dayOfMonth(day, calendar) - 1)
+  const start = startOfMonth(date, calendar)
+  return sameDay(start, monthStart) ? date : addDays(start, -1)
+}
 
 export const monthCount = (months: number | undefined): number => Math.max(1, Math.floor(months ?? 1)) || 1
-
-const endOfMonth = (date: DateTime.Utc): DateTime.Utc => DateTime.removeTime(DateTime.endOf(date, "month"))
 
 export const dateKey = (date: DateTime.Utc): string => DateTime.formatIsoDateUtc(date)
 
 export const sameDay = (a: DateTime.Utc, b: DateTime.Utc): boolean => DateTime.Equivalence(a, b)
-
-// Whole months from `from`'s month to `to`'s.
-const monthsBetween = (from: DateTime.Utc, to: DateTime.Utc): number =>
-  (DateTime.getPartUtc(to, "year") - DateTime.getPartUtc(from, "year")) * 12 +
-  DateTime.getPartUtc(to, "month") - DateTime.getPartUtc(from, "month")
-
-export const sameMonth = (a: DateTime.Utc, b: DateTime.Utc): boolean => monthsBetween(a, b) === 0
 
 export const isOutOfRange = (
   date: DateTime.Utc,
@@ -108,25 +142,32 @@ export const isOutOfRange = (
   (min !== null && DateTime.isLessThan(date, min)) ||
   (max !== null && DateTime.isGreaterThan(date, max))
 
-interface CalendarWindow {
+// Whole months, from the first day of the first to the last day of the last.
+export interface CalendarWindow {
   readonly monthStart: DateTime.Utc
-  readonly months: number
+  readonly monthEnd: DateTime.Utc
 }
+
+export const windowOf = (
+  monthStart: DateTime.Utc,
+  months: number,
+  calendar?: CalendarSystem
+): CalendarWindow => ({
+  monthStart,
+  monthEnd: addDays(addMonths(monthStart, months, calendar), -1)
+})
 
 export const inWindow = (
   window: CalendarWindow,
   date: DateTime.Utc
-): boolean => {
-  const offset = monthsBetween(window.monthStart, date)
-  return offset >= 0 && offset < window.months
-}
+): boolean => !isOutOfRange(date, window.monthStart, window.monthEnd)
 
 // A day of another shown month that this grid renders as a disabled copy.
 export const isCopy = (
   window: CalendarWindow,
-  gridMonth: DateTime.Utc,
+  grid: CalendarWindow,
   date: DateTime.Utc
-): boolean => !sameMonth(date, gridMonth) && inWindow(window, date)
+): boolean => !inWindow(grid, date) && inWindow(window, date)
 
 const clampDate = (
   date: DateTime.Utc,
@@ -138,12 +179,12 @@ const clampDate = (
 }
 
 export const canStepMonth = (
-  { lastMonth, max, min, monthStart }: FocusContext,
+  { max, min, monthEnd, monthStart }: FocusContext,
   months: -1 | 1
 ): boolean =>
   months < 0
     ? min === null || DateTime.isGreaterThan(monthStart, min)
-    : max === null || DateTime.isLessThan(endOfMonth(lastMonth), max)
+    : max === null || DateTime.isLessThan(monthEnd, max)
 
 export const focusDay = (date: DateTime.Utc) =>
   HtmlCommand.Focus.make({ ref: CalendarDayRef.at(dateKey(date)) }).pipe(
@@ -167,9 +208,8 @@ export const formatterOf = (
     () =>
       new Intl.DateTimeFormat(
         locale as string | Array<string> | undefined,
-        // The grid is Gregorian, so labels must be too, whatever the locale's
-        // default calendar.
-        { ...options, calendar: "gregory", timeZone: "UTC" }
+        // Labels follow the grid's calendar, not the locale's default one.
+        { ...options, calendar: options.calendar ?? "gregory", timeZone: "UTC" }
       )
   )
 
@@ -209,17 +249,17 @@ const endOfWeek = (
 ): DateTime.Utc => DateTime.removeTime(DateTime.endOf(date, "week", { weekStartsOn }))
 
 export const weeksOfMonth = (
-  monthStart: DateTime.Utc,
+  { monthEnd, monthStart }: CalendarWindow,
   weekStartsOn: CalendarWeekdayNumber
 ): ReadonlyArray<ReadonlyArray<DateTime.Utc>> => {
-  const last = endOfWeek(endOfMonth(monthStart), weekStartsOn)
+  const last = endOfWeek(monthEnd, weekStartsOn)
   const weeks: Array<Array<DateTime.Utc>> = []
   let day = startOfWeek(monthStart, weekStartsOn)
   while (DateTime.isLessThanOrEqualTo(day, last)) {
     const week: Array<DateTime.Utc> = []
     for (let i = 0; i < 7; i++) {
       week.push(day)
-      day = DateTime.add(day, { days: 1 })
+      day = addDays(day, 1)
     }
     weeks.push(week)
   }
@@ -251,15 +291,27 @@ export const weekdayNames = (
 
 export const formatMonthTitle = (
   monthStart: DateTime.Utc,
-  locale: Locale
+  locale: Locale,
+  calendar: CalendarSystem
 ): string =>
   DateTime.formatIntl(
     monthStart,
-    formatterOf(locale, { month: "long", year: "numeric" })
+    formatterOf(locale, { calendar, month: "long", year: "numeric" })
   )
 
-export const fullDateFormatter = (locale: Locale): Intl.DateTimeFormat =>
+// A date format would add a suffix in some locales, such as "21日".
+export const formatDayNumber = (
+  date: DateTime.DateTime,
+  locale: Locale,
+  calendar: CalendarSystem
+): string => formatNumber(dayOfMonth(toDay(date), calendar), locale)
+
+export const fullDateFormatter = (
+  locale: Locale,
+  calendar: CalendarSystem
+): Intl.DateTimeFormat =>
   formatterOf(locale, {
+    calendar,
     weekday: "long",
     year: "numeric",
     month: "long",
@@ -285,50 +337,58 @@ export const gridKeyOf = (
 
 const steps: Record<
   Exclude<CalendarGridKey, "startOfWeek" | "endOfWeek">,
-  Partial<DateTime.DateTime.PartsForMath>
+  { readonly days: number } | { readonly months: number }
 > = {
   previousDay: { days: -1 },
   nextDay: { days: 1 },
-  previousWeek: { weeks: -1 },
-  nextWeek: { weeks: 1 },
+  previousWeek: { days: -7 },
+  nextWeek: { days: 7 },
   previousMonth: { months: -1 },
   nextMonth: { months: 1 },
-  previousYear: { years: -1 },
-  nextYear: { years: 1 }
+  previousYear: { months: -12 },
+  nextYear: { months: 12 }
 }
+
+const step = (
+  date: DateTime.Utc,
+  by: typeof steps[keyof typeof steps],
+  calendar: CalendarSystem
+): DateTime.Utc => "days" in by ? addDays(date, by.days) : addMonths(date, by.months, calendar)
 
 export const moveDate = (
   date: DateTime.Utc,
   move: CalendarGridKey,
-  weekStartsOn: CalendarWeekdayNumber,
-  min: DateTime.Utc | null,
-  max: DateTime.Utc | null
+  { calendar, max, min, weekStartsOn }: FocusContext
 ): DateTime.Utc => {
   const raw = move === "startOfWeek"
     ? startOfWeek(date, weekStartsOn)
     : move === "endOfWeek"
     ? endOfWeek(date, weekStartsOn)
-    : DateTime.add(date, steps[move])
+    : step(date, steps[move], calendar)
   const clamped = clampDate(raw, min, max)
   // An empty range (`min` after `max`) has no day to move to.
   return isOutOfRange(clamped, min, max) ? date : clamped
 }
 
+const neverUnavailable = () => false
+
+export const makeUnavailable = (
+  dates: ReadonlyArray<DateTime.DateTime> | undefined
+): (date: DateTime.Utc) => boolean => {
+  if (dates === undefined || dates.length === 0) return neverUnavailable
+  const days = new Set(dates.map((date) => toDay(date).epochMilliseconds))
+  return (date) => days.has(date.epochMilliseconds)
+}
+
 interface FocusContext extends CalendarWindow {
-  readonly lastMonth: DateTime.Utc
+  readonly months: number
+  readonly calendar: CalendarSystem
   readonly weekStartsOn: CalendarWeekdayNumber
   readonly preferred: DateTime.Utc | null
   readonly today: DateTime.Utc
   readonly min: DateTime.Utc | null
   readonly max: DateTime.Utc | null
-}
-
-const withDayInMonth = (
-  monthStart: DateTime.Utc,
-  dayNumber: number
-): DateTime.Utc => {
-  const maxDay = DateTime.getPartUtc(endOfMonth(monthStart), "day")
-  return DateTime.setPartsUtc(monthStart, { day: Math.min(dayNumber, maxDay) })
+  readonly unavailable: (date: DateTime.Utc) => boolean
 }
 
 const shown = (
@@ -353,13 +413,10 @@ const focusInWindow = (
   shown(context, context.preferred) ??
     (previousFocusedDay === null ? null : clampedShown(
       context,
-      withDayInMonth(
-        clampDate(
-          startOfMonth(previousFocusedDay),
-          context.monthStart,
-          context.lastMonth
-        ),
-        DateTime.getPartUtc(previousFocusedDay, "day")
+      withDayOf(
+        clampDate(previousFocusedDay, context.monthStart, context.monthEnd),
+        previousFocusedDay,
+        context.calendar
       )
     )) ??
     shown(context, context.today) ??
@@ -373,7 +430,7 @@ const rendered = (
     !isOutOfRange(
       date,
       startOfWeek(context.monthStart, context.weekStartsOn),
-      endOfWeek(endOfMonth(context.lastMonth), context.weekStartsOn)
+      endOfWeek(context.monthEnd, context.weekStartsOn)
     ) &&
     !isOutOfRange(date, context.min, context.max)
     ? date
@@ -391,7 +448,7 @@ export const syncMonthPhase = (
   model: CalendarGridModel,
   context: FocusContext
 ): CalendarGridPhase => {
-  const sameStart = sameMonth(model.shownMonth, context.monthStart)
+  const sameStart = sameDay(model.shownMonth, context.monthStart)
   if (sameStart && model.shownMonths === context.months) {
     return {
       focusedDay: model.focusedDay,
@@ -416,8 +473,14 @@ export const syncMonthPhase = (
   const kept = day !== null &&
     sameStart &&
     rendered(context, day) !== null &&
-    monthsBetween(context.monthStart, day) <
-      Math.min(model.shownMonths, context.months)
+    DateTime.isLessThan(
+      day,
+      addMonths(
+        context.monthStart,
+        Math.min(model.shownMonths, context.months),
+        context.calendar
+      )
+    )
   // If the button was removed, prefer the same day when only `months` changed.
   const focusedDay = day === null || kept
     ? day
@@ -431,16 +494,36 @@ export const syncMonthPhase = (
   }
 }
 
+// The first available shown day after `from`, else the last one before it.
+const nearestAvailable = (
+  context: FocusContext,
+  from: DateTime.Utc
+): DateTime.Utc | null => {
+  let before: DateTime.Utc | null = null
+  for (
+    let day = context.monthStart;
+    DateTime.isLessThanOrEqualTo(day, context.monthEnd);
+    day = addDays(day, 1)
+  ) {
+    if (isOutOfRange(day, context.min, context.max) || context.unavailable(day)) continue
+    if (DateTime.isGreaterThan(day, from)) return day
+    before = day
+  }
+  return before
+}
+
 export const tabStopOf = (
   focusedDay: DateTime.Utc | null,
   picked: DateTime.Utc | null,
+  focused: boolean,
   context: FocusContext
-): DateTime.Utc | null =>
-  rendered(
+): DateTime.Utc | null => {
+  const isPreferred = (day: DateTime.Utc) => context.preferred !== null && sameDay(day, context.preferred)
+  const stop = rendered(
     context,
-    picked !== null &&
-      context.preferred !== null &&
-      sameDay(picked, context.preferred)
-      ? picked
-      : focusedDay
+    !focused && picked !== null && isPreferred(picked) ? picked : focusedDay
   ) ?? focusInGrid(context, focusedDay)
+  return stop === null || focused || !context.unavailable(stop) || isPreferred(stop)
+    ? stop
+    : nearestAvailable(context, stop) ?? stop
+}

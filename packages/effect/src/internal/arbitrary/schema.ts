@@ -16,6 +16,7 @@ import { done } from "../core.ts"
 import { effectIsExit } from "../effect.ts"
 import { errorWithPath } from "../errors.ts"
 import * as InternalRecord from "../record.ts"
+import * as InternalMake from "../schema/make.ts"
 import { sample as arraySample } from "./array.ts"
 import * as BigDecimalArbitrary from "./bigDecimal.ts"
 import * as BigIntArbitrary from "./bigInt.ts"
@@ -1706,7 +1707,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
   ): Model.Compiled<any> => {
     validateConstraint(constraint, path)
     const typeParameters = ast.typeParameters.map((parameter, index) => recurAt(parameter, path, index))
-    const parameters = ast.typeParameters.map((parameter) => Schema.make(SchemaAST.toType(parameter)))
+    const parameters = ast.typeParameters.map((parameter) => InternalMake.makeSchema(SchemaAST.toType(parameter)))
     const getArbitrary = ast.annotations?.toCodecArbitrary
     const representation = (ast.annotations as Schema.Annotations.Declaration<any> | undefined)?.representation
     if (typeof getArbitrary !== "function" && representation?.id === "effect/schema/BigDecimal") {

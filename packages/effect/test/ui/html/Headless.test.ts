@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { Component, Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { HtmlLocator, ssr } from "effect/ui/html/testing"
+import { Combobox } from "effect/ui/kit"
 import { TestHost } from "effect/ui/testing"
 import { Dialog, type Item, Menu } from "./fixtures/headless.ts"
 import { popoverStub } from "./fixtures/popover.ts"
@@ -726,4 +727,168 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       assert.strictEqual(calls, 1)
       assert.strictEqual(main.textContent, "gone")
     }).pipe(Effect.scoped))
+
+  it.effect("typing over selected text in a Combobox passed through p.child keeps every typed character", () =>
+    Effect.gen(function*() {
+      const Message = UiSchema.TaggedEnum({
+        Typed: { text: Schema.String },
+        Opened: {},
+        Closed: {}
+      })
+      const fruits = [
+        { value: "a", label: "apple" },
+        { value: "b", label: "banana" }
+      ]
+      const onComboboxEmit = {
+        RequestedOpen: () => Message.Opened(),
+        RequestedClose: () => Message.Closed(),
+        RequestedInputValue: ({ inputValue }: { readonly inputValue: string }) => Message.Typed({ text: inputValue }),
+        Picked: () => undefined,
+        Highlighted: () => undefined,
+        Settled: () => undefined
+      }
+      const comboboxProps = (open: boolean, inputValue: string) => ({
+        open,
+        inputValue,
+        items: fruits,
+        value: null,
+        autoHighlight: true
+      })
+      const Forward = Html.component({
+        name: "Forward",
+        props: Schema.Struct({ open: Schema.Boolean, text: Schema.String }),
+        model: Schema.Null,
+        message: Message,
+        events: Message
+      }).make({
+        init: () => null,
+        update: ($, message) => $.emit(message),
+        parts: (p) =>
+          p.child(Combobox, {
+            props: comboboxProps(p.props.open, p.props.text),
+            onEmit: onComboboxEmit,
+            parts: (combobox) => combobox
+          })
+      })
+      const makePage = (nested: boolean) => {
+        const Holder = Html.component({
+          name: "Holder",
+          model: Schema.Struct({ open: Schema.Boolean, text: Schema.String }),
+          message: Message
+        }).make({
+          init: () => ({ open: false, text: "" }),
+          update: {
+            Typed: ($, { text }) => $.evolve({ text }),
+            Opened: ($) => $.evolve({ open: true }),
+            Closed: ($) => $.evolve({ open: false })
+          },
+          parts: (p, model) =>
+            nested
+              ? p.child(Forward, {
+                props: { open: model.open, text: model.text },
+                onEmit: (event) => event,
+                parts: (combobox) => combobox
+              })
+              : p.child(Combobox, {
+                props: comboboxProps(model.open, model.text),
+                onEmit: onComboboxEmit,
+                parts: (combobox) => combobox
+              })
+        })
+        return Html.component({
+          name: "ComboPage",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            Holder(h, {
+              view: (combobox) =>
+                h.div.children(
+                  combobox.input(h.input).attr("aria-label", "Fruit"),
+                  combobox.positioner(h.div).children(
+                    combobox.popup(h.div).children(
+                      combobox.list(h.div).children(
+                        combobox.items.map((item) =>
+                          combobox.item({ element: h.div, value: item.value }).children(item.label)
+                        )
+                      )
+                    )
+                  )
+                )
+            })
+        })
+      }
+
+      const typeKey = (input: HTMLInputElement, char: string) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            input.dispatchEvent(
+              new InputEvent("beforeinput", {
+                bubbles: true,
+                cancelable: true,
+                inputType: "insertText",
+                data: char
+              })
+            )
+            const start = input.selectionStart ?? input.value.length
+            const end = input.selectionEnd ?? input.value.length
+            input.value = input.value.slice(0, start) + char + input.value.slice(end)
+            const caret = start + char.length
+            input.setSelectionRange(caret, caret)
+            input.dispatchEvent(
+              new InputEvent("input", {
+                bubbles: true,
+                inputType: "insertText",
+                data: char
+              })
+            )
+          }),
+          tick
+        )
+
+      const typeText = (input: HTMLInputElement, text: string) =>
+        Effect.forEach(Array.from(text), (char) => typeKey(input, char), { discard: true })
+
+      const selectAll = (input: HTMLInputElement) => Effect.sync(() => input.setSelectionRange(0, input.value.length))
+
+      const run = Effect.fnUntraced(
+        function*(nested: boolean, scenario: (input: HTMLInputElement) => Effect.Effect<void>) {
+          const app = yield* container
+          yield* BrowserHost.mountEffect(makePage(nested), {}, app)
+          yield* tick
+          const input = HtmlLocator.getByRole(app, "combobox", { name: "Fruit" }) as HTMLInputElement
+          input.focus()
+          yield* scenario(input)
+          return input.value
+        },
+        Effect.scoped
+      )
+
+      const first = yield* run(false, (input) =>
+        Effect.gen(function*() {
+          yield* typeText(input, "a1")
+          yield* selectAll(input)
+          yield* typeText(input, " b1 ")
+        }))
+
+      const second = yield* run(false, (input) =>
+        Effect.gen(function*() {
+          yield* typeText(input, "a")
+          input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }))
+          yield* tick
+          yield* selectAll(input)
+          yield* typeText(input, "xyz")
+        }))
+
+      const nested = yield* run(true, (input) =>
+        Effect.gen(function*() {
+          yield* typeText(input, "a1")
+          yield* selectAll(input)
+          yield* typeText(input, " b1 ")
+        }))
+
+      assert.deepStrictEqual([first, second, nested], [" b1 ", "xyz", " b1 "])
+    }))
 })

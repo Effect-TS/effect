@@ -250,8 +250,8 @@ export type KeyedLoad<R extends Query.Query.Any> =
   }
 
 /**
- * A pending Command's definition, or an issued Command to also match the
- * arguments.
+ * A definition matches a pending Command by name. An issued or unmatched
+ * Command also matches its arguments.
  *
  * @stability experimental
  * @category models
@@ -261,10 +261,11 @@ export type Target =
   | Command.Definition.Any
   | Command.Issued<any, any, never, "Effect">
   | Command.Issued<any, any, never, "Stream">
+  | Command.Unmatched<unknown, unknown, unknown, Command.Kind>
 
 /**
- * A stream Command's definition, or an issued stream Command: what `next` and
- * `end` take.
+ * A stream Command's definition, or an issued or unmatched stream Command
+ * accepted by `next` and `end`.
  *
  * @stability experimental
  * @category models
@@ -273,6 +274,7 @@ export type Target =
 export type StreamTarget =
   | Command.Definition<any, any, true, any, any>
   | Command.Issued<any, any, never, "Stream">
+  | Command.Unmatched<unknown, unknown, unknown, "Stream">
 
 // A component with no messages has `Msg = never`, and its `update` can't take `any`, so it needs its own member.
 type AnyComponent =
@@ -471,10 +473,11 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    *
    * **Details**
    *
-   * A definition matches by identity; an issued Command also matches the
-   * arguments. `result` is the definition's own result, before any
-   * `Command.map`, which is replayed to produce the component's message. A
-   * queued run of the same group starts when the running one resolves.
+   * A definition matches by name. An issued or unmatched Command also matches
+   * the arguments. `result` is the definition's own result, before any
+   * `Command.map` or `Command.match`. The step applies the pending Command's
+   * mapping to produce the component's message. A queued run of the same
+   * group starts when the running one resolves.
    *
    * A Command issued with `Command.afterRefetch` becomes `awaiting` on the
    * component's own queries its declared targets match, less those its

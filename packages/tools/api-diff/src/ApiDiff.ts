@@ -98,8 +98,8 @@ export class ApiDiff extends Context.Service<ApiDiff, {
         if (options.output !== undefined) {
           const output = absolute(repoRoot, options.output)
           yield* fs.makeDirectory(output, { recursive: true })
-          yield* fs.writeFileString(path.join(output, "base.snapshot.json"), prettyJson(base))
-          yield* fs.writeFileString(path.join(output, "head.snapshot.json"), prettyJson(head))
+          yield* fs.writeFileString(path.join(output, "base.snapshot.json"), `${JSON.stringify(base)}\n`)
+          yield* fs.writeFileString(path.join(output, "head.snapshot.json"), `${JSON.stringify(head)}\n`)
           yield* fs.writeFileString(path.join(output, "diff.json"), prettyJson(diff))
           yield* fs.writeFileString(path.join(output, "report.md"), renderMarkdownReport(diff))
           yield* Console.log(`Wrote ${path.relative(repoRoot, output)} (${diff.changes.length} changes)`)

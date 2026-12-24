@@ -131,7 +131,10 @@ const main = async () => {
   if (fixturePath === undefined || exportName === undefined) {
     throw new Error("--fixture and --export are required")
   }
+  const setupStart = performance.now()
   const runtimeCase = await loadCase(fixturePath, exportName)
+  const setupMs = performance.now() - setupStart
+  const operationStart = performance.now()
   const output = mode === "calibrate"
     ? calibrate(
       runtimeCase,
@@ -144,7 +147,14 @@ const main = async () => {
       readPositiveNumber("--time-ms", 500),
       readPositiveNumber("--warmup-time-ms", 150)
     )
+  const operationMs = performance.now() - operationStart
+  const validationStart = performance.now()
   runtimeCase.validate(sink)
+  output.timings = {
+    setup: setupMs,
+    [mode === "calibrate" ? "calibration" : "warmupAndMeasurement"]: operationMs,
+    validation: performance.now() - validationStart
+  }
   process.stdout.write(`${JSON.stringify({ ok: true, mode, ...output })}\n`)
 }
 

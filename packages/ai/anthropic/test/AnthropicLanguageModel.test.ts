@@ -586,6 +586,117 @@ describe("AnthropicLanguageModel", () => {
         )
       }))
 
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{path: \"a\"}"
+        const requests: Array<HttpClientRequest.HttpClientRequest> = []
+        const layer = AnthropicClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
+          Layer.provide(Layer.succeed(
+            HttpClient.HttpClient,
+            makeHttpClient((request) => {
+              requests.push(request)
+              return Effect.succeed(sseResponse(request, [
+                {
+                  type: "message_start",
+                  message: {
+                    id: "msg_test_malformed",
+                    type: "message",
+                    role: "assistant",
+                    model: "claude-sonnet-4-20250514",
+                    content: [],
+                    stop_reason: null,
+                    stop_sequence: null,
+                    usage: {
+                      cache_creation: null,
+                      cache_creation_input_tokens: null,
+                      cache_read_input_tokens: null,
+                      inference_geo: null,
+                      input_tokens: 10,
+                      output_tokens: 0,
+                      service_tier: null
+                    }
+                  }
+                },
+                {
+                  type: "content_block_start",
+                  index: 0,
+                  content_block: { type: "tool_use", id: "toolu_test_1", name: "Read", input: {} }
+                },
+                {
+                  type: "content_block_delta",
+                  index: 0,
+                  delta: { type: "input_json_delta", partial_json: malformedArgs }
+                },
+                { type: "content_block_stop", index: 0 },
+                {
+                  type: "content_block_start",
+                  index: 1,
+                  content_block: { type: "tool_use", id: "toolu_test_2", name: "Read", input: {} }
+                },
+                {
+                  type: "content_block_delta",
+                  index: 1,
+                  delta: { type: "input_json_delta", partial_json: JSON.stringify({ path: "b" }) }
+                },
+                { type: "content_block_stop", index: 1 },
+                {
+                  type: "message_delta",
+                  delta: { stop_reason: "tool_use", stop_sequence: null },
+                  usage: {
+                    cache_creation_input_tokens: null,
+                    cache_read_input_tokens: null,
+                    input_tokens: null,
+                    output_tokens: 5
+                  }
+                },
+                { type: "message_stop" }
+              ]))
+            })
+          ))
+        )
+        const Read = Tool.make("Read", {
+          parameters: Schema.Struct({ path: Schema.String }),
+          success: Schema.String
+        })
+        const toolkit = Toolkit.make(Read)
+
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
+            Effect.provide(toolkit.toLayer({ Read: () => Effect.succeed("") })),
+            Effect.provide(layer)
+          )
+        const parts = yield* run("use the tools")
+
+        assert.deepStrictEqual(
+          parts.filter((part) => part.type === "tool-call").map(({ id, name, params }) => ({ id, name, params })),
+          [
+            { id: "toolu_test_1", name: "Read", params: malformedArgs },
+            { id: "toolu_test_2", name: "Read", params: { path: "b" } }
+          ]
+        )
+
+        const finish = parts.find((part) => part.type === "finish")
+        assertDefined(finish)
+        assert.strictEqual(finish.reason, "tool-calls")
+        assert.strictEqual(finish.usage.inputTokens.total, 10)
+        assert.strictEqual(finish.usage.outputTokens.total, 5)
+
+        // The malformed call can be sent back to the model
+        yield* run(Prompt.fromResponseParts(parts))
+        const body = yield* getRequestBody(requests[1]!)
+        assert.deepStrictEqual(
+          body.messages[0].content.map((block: any) => block.input),
+          [{ INVALID_JSON: malformedArgs }, { path: "b" }]
+        )
+      }))
+
     for (const blockType of ["tool_use", "server_tool_use"] as const) {
       it.effect(`fails with AiError for malformed streamed ${blockType} JSON`, () =>
         Effect.gen(function*() {
@@ -2945,26 +3056,25 @@ describe("AnthropicLanguageModel", () => {
       })
     }
 
-    it.effect("sends defer_loading only for tools that opt in", () =>
+    it.effect("defers tools that opt in only when the request includes tool search", () =>
       Effect.gen(function*() {
         const requests: Array<HttpClientRequest.HttpClientRequest> = []
-        yield* LanguageModel.generateText({
-          prompt: "Which contacts are there?",
-          toolkit: Toolkit.make(
-            ListContacts.annotate(AnthropicTool.DeferLoading, true),
-            Tool.make("Ping", { parameters: Schema.Struct({ host: Schema.String }) }),
-            AnthropicTool.ToolSearchRegex_20251119()
-          ),
-          disableToolCallResolution: true
-        }).pipe(
-          Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
-          Effect.provide(makeLayer(requests, [{ type: "text", text: "Done" }]))
-        )
+        const toolkit = Toolkit.make(ListContacts.annotate(Tool.DeferLoading, true), Tool.make("Ping"))
+        const withSearch = Toolkit.merge(toolkit, Toolkit.make(AnthropicTool.ToolSearchRegex_20251119()))
+        yield* Effect.forEach([withSearch, toolkit], (toolkit) =>
+          LanguageModel.generateText({
+            prompt: "Which contacts are there?",
+            toolkit,
+            disableToolCallResolution: true
+          })).pipe(
+            Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
+            Effect.provide(makeLayer(requests, [{ type: "text", text: "Done" }]))
+          )
 
-        const body = yield* getRequestBody(requests[0])
+        const bodies = yield* Effect.forEach(requests, getRequestBody)
         assert.deepStrictEqual(
-          body.tools.map((tool: any) => [tool.name, tool.defer_loading]),
-          [["ListContacts", true], ["Ping", undefined], ["tool_search_tool_regex", undefined]]
+          bodies.map((body) => body.tools.map((tool: any) => tool.defer_loading)),
+          [[true, undefined, undefined], [undefined, undefined]]
         )
       }))
   })

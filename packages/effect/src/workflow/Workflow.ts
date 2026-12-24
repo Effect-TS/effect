@@ -452,6 +452,13 @@ const makeProto = <
  * deterministic execution IDs derived from the workflow tag and idempotency
  * key.
  *
+ * **Gotchas**
+ *
+ * `tag` identifies stored executions and is part of their execution IDs. After
+ * a rename, existing executions stay under the old tag, and an idempotency key
+ * that was already used starts a new execution. Keep the old workflow
+ * registered until its executions finish.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -1041,14 +1048,32 @@ export const CaptureDefects = Context.Reference<boolean>(
 /**
  * Marks a workflow to suspend when it encounters any error.
  *
+ * **When to use**
+ *
+ * Use as a debugging aid: a failing execution stays parked so it can be
+ * inspected, then resumed once the cause is fixed.
+ *
  * **Details**
  *
  * The suspended execution can later be resumed with the workflow's `resume`
- * method, for example `MyWorkflow.resume(executionId)`.
+ * method, for example `MyWorkflow.resume(executionId)`. `resume` replays the
+ * execution: stored activity results are reused and the activity that failed
+ * runs again.
  *
  * Inside `Activity.retry`, failed attempts reach the retry policy instead of
  * suspending immediately; if the policy is exhausted and the error escapes,
  * the workflow suspends and `resume` replays the stored failures.
+ *
+ * **Gotchas**
+ *
+ * - `resume` does not recover an exhausted `Activity.retry`. Its failed
+ *   attempts are stored results, so the replay ends in the same failure. Raise
+ *   the policy's `times` before calling `resume`, or make recovery a step of
+ *   the workflow by waiting on a `DurableDeferred`, as shown in
+ *   `Activity.retry`.
+ * - A failed activity inside `DurableDeferred.raceAll` does not hold the
+ *   execution for an explicit `resume`. Another branch can still win the race,
+ *   so the next wake runs the failed activity again.
  *
  * @stability unstable
  * @category services

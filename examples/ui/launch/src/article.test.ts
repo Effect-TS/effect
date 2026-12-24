@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
-import { DateTime, Option, Schema } from "effect"
+import { DateTime, Option, Result } from "effect"
 import { MarkdownParser } from "effect/ui/html"
 import { readFileSync } from "node:fs"
-import { toMarkdown } from "./domain/ArticleText.ts"
-import { Frontmatter, Islands } from "./domain/Island.ts"
-import { fromDocument } from "./domain/Section.ts"
-import type { Snippets } from "./domain/Snippet.ts"
+import { toMarkdown } from "./domain/article/ArticleText.ts"
+import { Frontmatter, Islands } from "./domain/article/Island.ts"
+import { fromDocument } from "./domain/article/Section.ts"
+import type { Snippets } from "./domain/snippets/Snippet.ts"
 
 const source = readFileSync(
   new URL("article.md", import.meta.url),
@@ -15,9 +15,11 @@ const indexHtml = readFileSync(
   new URL("../index.html", import.meta.url),
   "utf8"
 )
-const parsed = MarkdownParser.parseMarkdownWithFrontmatter(
-  source,
-  { islands: Islands, frontmatter: Frontmatter }
+const parsed = Result.getOrThrow(
+  MarkdownParser.parseMarkdownWithFrontmatter(
+    source,
+    { islands: Islands, frontmatter: Frontmatter }
+  )
 )
 
 describe("article", () => {
@@ -35,8 +37,7 @@ describe("article", () => {
   })
 
   it("keeps frontmatter dates valid and in sync with index.html", () => {
-    const raw = Option.getOrThrow(parsed.frontmatter)
-    const meta = Schema.decodeUnknownSync(Frontmatter)(raw)
+    const meta = Option.getOrThrow(parsed.frontmatter)
     assert.isTrue(
       DateTime.isGreaterThanOrEqualTo(meta.updated, meta.published)
     )

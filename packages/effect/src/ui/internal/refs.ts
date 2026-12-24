@@ -1,13 +1,30 @@
+import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Option from "../../Option.ts"
 import type * as Renderer from "../Renderer.ts"
-import type * as Kernel from "./kernel.ts"
+import { inlined } from "./fork.ts"
+import * as Kernel from "./kernel.ts"
 
 /** @internal */
 export const afterCommit = (tree: Kernel.Tree, f: () => void): void => {
   if (tree.scheduled) (tree.committed ??= []).push(f)
   else f()
 }
+
+/** @internal */
+export const awaitCommit = (tree: Kernel.Tree): Effect.Effect<void> =>
+  // Inlined, so the work that waited runs with the commit, before the next paint.
+  Effect.callback((resume) => afterCommit(tree, () => inlined(() => resume(Effect.void))))
+
+/**
+ * Waits for the host commit of the current fiber's tree, if one is pending.
+ *
+ * @internal
+ */
+export const afterHostCommit: Effect.Effect<void> = Effect.contextWith((context) => {
+  const tree = Context.get(context, Kernel.CurrentTree)
+  return tree === undefined ? Effect.void : awaitCommit(tree)
+})
 
 const find = (rec: Kernel.Rec, key: string, inst: Kernel.Instance): unknown => {
   const view = rec.v

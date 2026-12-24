@@ -42,6 +42,39 @@ describe("Client", () => {
       assert.deepStrictEqual(yield* infinite`PRAGMA busy_timeout`, [{ timeout: 2_147_483_647 }])
     }).pipe(Effect.provide(Reactivity.layer)))
 
+  it.effect.skipIf(!isBun)(
+    "rejects leading unsupported object parameters instead of binding NULL",
+    () =>
+      Effect.gen(function*() {
+        const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))
+        const sql = yield* SqliteClient.make({ filename: ":memory:" })
+        yield* sql`CREATE TABLE sessions (expires_at TEXT, user TEXT)`
+
+        for (const expires_at of [new Date(0), []]) {
+          const insert = sql`INSERT INTO sessions ${sql.insert({ expires_at, user: "ada" })}`
+          assert.instanceOf(yield* Effect.flip(insert), SqlError)
+          assert.instanceOf(yield* Effect.flip(insert.values), SqlError)
+        }
+
+        assert.deepStrictEqual(yield* sql`SELECT * FROM sessions`, [])
+      }).pipe(Effect.provide(Reactivity.layer))
+  )
+
+  it.effect.skipIf(!isBun)("configures foreign key enforcement", () =>
+    Effect.gen(function*() {
+      const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))
+      const insertOrphan = Effect.fnUntraced(function*(foreignKeys: boolean) {
+        const sql = yield* SqliteClient.make({ filename: ":memory:", foreignKeys })
+        yield* sql`CREATE TABLE parent (id INTEGER PRIMARY KEY)`
+        yield* sql`CREATE TABLE child (parent_id INTEGER REFERENCES parent(id))`
+        return yield* sql`INSERT INTO child VALUES (1) RETURNING parent_id`
+      })
+
+      const error = yield* Effect.flip(insertOrphan(true))
+      assert.strictEqual(error.reason._tag, "ConstraintError")
+      assert.deepStrictEqual(yield* insertOrphan(false), [{ parent_id: 1 }])
+    }).pipe(Effect.provide(Reactivity.layer)))
+
   it.effect.skipIf(!isBun)("starts transactions immediately", () =>
     Effect.gen(function*() {
       const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))

@@ -102,7 +102,7 @@
   note: "The public cluster error was removed."
 "@effect/cli/ValidationError#ValidationError":
   replacement: "CliError.CliError"
-  note: "The validation union was redesigned and renamed to CliError."
+  note: "The validation union was redesigned and renamed to CliError; parse and validation errors reported through CliError.ShowHelp now exit with code 2 instead of 1."
 "@effect/cli/ValidationError#ValidationError.Proto":
   replacement: "none"
   note: "V4 errors are schema-backed classes and expose no shared public prototype type."

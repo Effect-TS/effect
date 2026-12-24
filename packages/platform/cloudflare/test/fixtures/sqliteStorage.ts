@@ -77,4 +77,10 @@ export class SqliteStorage {
     this.alarm = null
     return Promise.resolve()
   }
+
+  deleteAll(): Promise<void> {
+    const tables = this.database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()
+    for (const { name } of tables) this.database.exec(`DROP TABLE "${name}"`)
+    return Promise.resolve()
+  }
 }

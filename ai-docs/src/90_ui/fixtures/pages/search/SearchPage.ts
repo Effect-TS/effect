@@ -1,4 +1,4 @@
-import { type NoteResults, NoteSort } from "#domain/Note"
+import { type NoteResults, NoteSort } from "#domain/notes/Note"
 import { SearchNotes } from "#notes/queries/SearchNotes"
 import { Notes } from "#notes/services/Notes"
 import { AppRoute } from "#routes"

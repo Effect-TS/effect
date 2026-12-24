@@ -9,6 +9,7 @@ import {
   Fiber,
   Layer,
   Option,
+  PlatformError,
   PubSub,
   Queue,
   Ref,
@@ -28,7 +29,6 @@ import * as EffectRequest from "effect/Request"
 import { Rpc, RpcClient, RpcGroup, RpcMiddleware, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
 import * as RpcMessage from "effect/rpc/RpcMessage"
 import { Socket, SocketServer } from "effect/socket"
-import * as TestClock from "effect/testing/TestClock"
 
 // NDJSON with a 4 byte limit that cannot encode the `Defect` for a rejected frame.
 const rejectsDefects: RpcSerialization.RpcSerialization["Service"] = {
@@ -511,7 +511,7 @@ describe("RpcServer", () => {
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(
               " \t\n42\n{\"id\":5}\n[]\n" +
-                `{"jsonrpc":"2.0","id":1,"method":"hello","params":{}}\n`
+                `[1,{"jsonrpc":"2.0","id":1,"method":"hello","params":{}}]\n[1,2]\n`
             )),
             stdout: () => Sink.forEach((data) => Effect.sync(() => output.push(String(data))))
           }))
@@ -523,7 +523,8 @@ describe("RpcServer", () => {
         invalidRequest,
         invalidRequest,
         invalidRequest,
-        { jsonrpc: "2.0", id: 1, result: "world" }
+        [invalidRequest, invalidRequest],
+        [{ jsonrpc: "2.0", id: 1, result: "world" }, invalidRequest]
       ])
     }))
 
@@ -664,26 +665,20 @@ describe("RpcServer", () => {
       assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
     }))
 
-  it.effect("should shut down unsuccessfully when STDIO writing defects", () =>
+  it.effect("should shut down unsuccessfully when STDIO writing fails", () =>
     Effect.gen(function*() {
-      const writeStarted = yield* Deferred.make<void>()
+      const error = PlatformError.systemError({ _tag: "WriteZero", module: "Stdio", method: "stdout" })
       const server = yield* Layer.launch(
         RpcServer.layer(RpcGroup.make()).pipe(
           Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(`{"_tag":"Ping"}\n`)),
-            stdout: () =>
-              Sink.forEach(() =>
-                Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Effect.die("stdout defect")))
-              )
+            stdout: () => Sink.forEach(() => Effect.fail(error))
           }))
         )
       ).pipe(Effect.forkScoped)
-      yield* Deferred.await(writeStarted)
-      const terminated = yield* Fiber.await(server).pipe(Effect.timeout("1 second"), Effect.forkChild)
-      yield* TestClock.adjust("1 second")
-      assert.notStrictEqual(exitCode(yield* Fiber.join(terminated)), 0)
+      assert.strictEqual(exitCode(yield* Fiber.await(server)), 1)
     }))
 
   it.effect("should wait for a blocked STDIO write before shutting down", () =>
@@ -1294,6 +1289,47 @@ describe("RpcServer", () => {
       )
 
       assert.strictEqual(produced, 100)
+    }))
+
+  it.effect("layerHandlersHttp handlers read the services the router provides to each request", () =>
+    Effect.gen(function*() {
+      const Rpcs = RpcGroup.make(Rpc.make("Describe", { success: Schema.String }))
+      const Handlers = RpcServer.layerHandlersHttp(Rpcs, {
+        Describe: Effect.fnUntraced(function*() {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          const route = yield* HttpRouter.RouteContext
+          const searchParams = yield* HttpServerRequest.ParsedSearchParams
+          return `${request.headers["user-agent"]} ${route.params.tenant} ${searchParams.page}`
+        })
+      })
+      const Server = RpcServer.layerHttp({ group: Rpcs, path: "/:tenant/rpc", protocol: "http" }).pipe(
+        Layer.provide(Handlers),
+        Layer.provide(RpcSerialization.layerJson)
+      )
+      const { dispose, handler } = HttpRouter.toWebHandler(Server)
+      yield* Effect.addFinalizer(() => Effect.promise(dispose))
+
+      const describe = (userAgent: string, path: string) =>
+        Effect.promise(() =>
+          handler(
+            new Request(`http://test${path}`, {
+              method: "POST",
+              headers: { "user-agent": userAgent },
+              body: `{"_tag":"Request","id":1,"tag":"Describe","payload":null,"headers":[]}`
+            })
+          ).then((response) => response.json())
+        )
+      const [first, second] = yield* Effect.all([
+        describe("first", "/acme/rpc?page=1"),
+        describe("second", "/globex/rpc?page=2")
+      ], { concurrency: 2 })
+
+      assert.deepStrictEqual(first, [
+        { _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "first acme 1" } }
+      ])
+      assert.deepStrictEqual(second, [
+        { _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "second globex 2" } }
+      ])
     }))
 
   it.effect("closes a socket over the buffer limit, even if its defect cannot be sent", () =>

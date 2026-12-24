@@ -1,7 +1,7 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
+import { sharedRegistry } from "@effect/platform-cloudflare/internal/clusterRegistry"
 import { makeEntityKeepAlive } from "@effect/platform-cloudflare/internal/entityKeepAlive"
-import { registerEntity, unregisterEntity } from "@effect/platform-cloudflare/internal/entityRegistry"
 import type { EntityRegistration } from "@effect/platform-cloudflare/internal/entityRegistry"
 import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRuntime"
 import { ensureEntityStorage } from "@effect/platform-cloudflare/internal/entityStorage"
@@ -14,6 +14,8 @@ import { Rpc } from "effect/rpc"
 import { SqlClient } from "effect/sql"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
+
+const { register: registerEntity, unregister: unregisterEntity } = sharedRegistry.entities
 
 const Notes = Entity.make("Notes", [
   Rpc.make("Save", {
@@ -93,6 +95,8 @@ const makeNotes = Effect.fnUntraced(function*(entityId: string) {
   const address = addressFor(entityId)
   const manager = makeEntityManager({
     storage: storage as unknown as DurableObjectStorage,
+    alarm: storage,
+    entities: sharedRegistry.entities,
     address,
     entityName: `${Notes.type.length}:${Notes.type}${entityId}`,
     keepAlive: makeEntityKeepAlive({
@@ -104,7 +108,7 @@ const makeNotes = Effect.fnUntraced(function*(entityId: string) {
     waitUntil: (effect) => {
       Effect.runFork(effect)
     },
-    getNamespace: () => undefined
+    getPeer: () => ({ deliverReply: () => Promise.resolve(false) })
   })
 
   const ask = Effect.fnUntraced(function*(

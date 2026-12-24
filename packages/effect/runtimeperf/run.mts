@@ -1,9 +1,10 @@
 import os from "node:os"
 import process from "node:process"
+import { RunSession } from "./session.mts"
 import { analyzePairs } from "./stats.mts"
 import {
   aggregateMeasurements,
-  calibrateFixture,
+  commonUsage,
   configPath,
   coverageSummary,
   currentGitState,
@@ -12,8 +13,8 @@ import {
   libraryVersions,
   loadRegistry,
   makeRunId,
-  measureFixture,
   parseArgs,
+  printPlan,
   printTable,
   relativeToRepo,
   reportPath,
@@ -21,10 +22,10 @@ import {
   runPath,
   scenarioBatchSize,
   selectFixtures,
+  selectionMetadata,
   statsPath,
   utilsPath,
-  workerPath,
-  writeJson
+  workerPath
 } from "./utils.mts"
 
 const usage = `Usage: pnpm runtimeperf [suite[/fixture]|scenario] [options]
@@ -35,12 +36,11 @@ Options:
   --warmup-time <ms>
   --tier <0-3>
   --family <name>
-  --implementation <effect|effect-jit|effect-aot|fast-check-v4|valibot|zod4|zod4-jitless|zod4-validate|zod4-compiled>
-`
+${commonUsage}`
 
 const rotate = (items, offset) => items.map((_, index) => items[(index + offset) % items.length])
 
-const main = () => {
+const main = async () => {
   const options = parseArgs(process.argv.slice(2))
   if (options.help) {
     process.stdout.write(usage)
@@ -49,68 +49,22 @@ const main = () => {
   const { config, fixtures } = loadRegistry()
   const selected = selectFixtures(fixtures, options)
   const defaults = resolveDefaults(config, options)
+  printPlan(selected, defaults, options)
+  if (options.list) return
   const runId = makeRunId()
   const groups = Map.groupBy(selected, (fixture) => fixture.scenario)
   const results = []
   const executionOrder = []
-
-  for (const [scenario, group] of groups) {
-    const calibrations = new Map(group.map((fixture) => [fixture, calibrateFixture(fixture, defaults)]))
-    const batchSize = scenarioBatchSize(group, calibrations)
-    const byTarget = new Map(group.map((fixture) => [fixture.target, []]))
-
-    for (let round = 0; round < defaults.rounds; round++) {
-      for (const fixture of rotate(group, round % group.length)) {
-        const measurement = measureFixture(fixture, defaults, batchSize)
-        byTarget.get(fixture.target).push(measurement)
-        executionOrder.push({ scenario, round: round + 1, target: fixture.target })
-      }
-    }
-
-    for (const fixture of group) {
-      const calibration = calibrations.get(fixture)
-      const measurements = byTarget.get(fixture.target)
-      results.push({
-        fixture,
-        batchSize,
-        calibration,
-        measurements,
-        aggregate: aggregateMeasurements(measurements)
-      })
-    }
-  }
-
   const crossLibrary = []
-  for (const [scenario, group] of Map.groupBy(results, (result) => result.fixture.scenario)) {
-    const effect = group.find((result) => result.fixture.implementation === "effect")
-    if (!effect) continue
-    for (const candidate of group) {
-      if (candidate.fixture.implementation === "effect") continue
-      crossLibrary.push({
-        scenario,
-        implementation: candidate.fixture.implementation,
-        comparison: analyzePairs(
-          effect.measurements.map((item) => item.nsPerOp),
-          candidate.measurements.map((item) => item.nsPerOp),
-          {
-            iterations: defaults.bootstrapIterations,
-            seed: defaults.bootstrapSeed
-          }
-        )
-      })
-    }
-  }
-
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "single",
     runId,
     target: options.target ?? null,
-    filters: {
-      tier: options.tier ?? null,
-      family: options.family ?? null,
-      implementation: options.implementation ?? null
-    },
+    filters: selectionMetadata(options),
+    profile: options.quick ? "quick" : "full",
+    preliminary: options.quick,
+    selectedTargets: selected.map((fixture) => fixture.target),
     config: defaults,
     environment: {
       node: process.version,
@@ -125,6 +79,7 @@ const main = () => {
     coverage: coverageSummary(selected),
     hashes: {
       config: hashFile(configPath),
+      session: hashFile(new URL("./session.mts", import.meta.url)),
       run: hashFile(runPath),
       stats: hashFile(statsPath),
       utils: hashFile(utilsPath),
@@ -139,7 +94,67 @@ const main = () => {
     crossLibrary
   }
   const path = reportPath(runId, options.target, "single")
-  writeJson(path, report)
+  const session = new RunSession(report, path)
+  let failure
+  try {
+    for (const [scenario, group] of groups) {
+      const calibrations = new Map()
+      const byTarget = new Map(group.map((fixture) => [fixture.target, []]))
+      report.pending = { scenario, calibrations: {}, measurements: Object.fromEntries(byTarget) }
+      for (const fixture of group) {
+        session.progress(`${fixture.target}: calibrating`)
+        const calibration = await session.calibrate(fixture, defaults)
+        calibrations.set(fixture, calibration)
+        report.pending.calibrations[fixture.target] = calibration
+        session.checkpoint()
+      }
+      const batchSize = scenarioBatchSize(group, calibrations)
+      for (let round = 0; round < defaults.rounds; round++) {
+        for (const fixture of rotate(group, round % group.length)) {
+          session.progress(
+            `[${results.length}/${selected.length} complete] ${fixture.target}: round ${round + 1}/${defaults.rounds}`
+          )
+          const measurement = await session.measure(fixture, defaults, batchSize)
+          const measurements = byTarget.get(fixture.target)
+          measurements.push(measurement)
+          executionOrder.push({ scenario, round: round + 1, target: fixture.target })
+          if (measurements.length === defaults.rounds) {
+            const aggregate = aggregateMeasurements(measurements)
+            results.push({ fixture, batchSize, calibration: calibrations.get(fixture), measurements, aggregate })
+            session.log(
+              `${fixture.target}: ${formatNs(aggregate.median)} per operation${options.quick ? " (preliminary)" : ""}`
+            )
+          }
+          session.checkpoint()
+        }
+      }
+      delete report.pending
+    }
+    for (const [scenario, group] of Map.groupBy(results, (result) => result.fixture.scenario)) {
+      const effect = group.find((result) => result.fixture.implementation === "effect")
+      if (!effect) continue
+      for (const candidate of group) {
+        if (candidate.fixture.implementation === "effect") continue
+        crossLibrary.push({
+          scenario,
+          implementation: candidate.fixture.implementation,
+          comparison: analyzePairs(
+            effect.measurements.map((item) => item.nsPerOp),
+            candidate.measurements.map((item) => item.nsPerOp),
+            {
+              iterations: defaults.bootstrapIterations,
+              seed: defaults.bootstrapSeed
+            }
+          )
+        })
+      }
+    }
+  } catch (error) {
+    failure = error
+    throw error
+  } finally {
+    session.finish(failure)
+  }
   const comparisons = new Map(crossLibrary.map((item) => [`${item.scenario}/${item.implementation}`, item]))
   printTable(
     ["scenario", "family", "implementation", "ns/op", "mad", "vs Effect"],
@@ -159,8 +174,8 @@ const main = () => {
 }
 
 try {
-  main()
+  await main()
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : error}\n`)
-  process.exitCode = 1
+  process.exitCode ||= 1
 }

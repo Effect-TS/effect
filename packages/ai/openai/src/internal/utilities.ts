@@ -15,10 +15,11 @@ export const escapeJSONDelta = (delta: string): string => JSON.stringify(delta).
 /** @internal */
 export const resolveFinishReason = (
   finishReason: string | null | undefined,
-  hasToolCalls: boolean
+  hasToolCalls: boolean,
+  hasRefusal: boolean
 ): Response.FinishReason => {
   if (finishReason == null) {
-    return hasToolCalls ? "tool-calls" : "stop"
+    return hasToolCalls ? "tool-calls" : hasRefusal ? "content-filter" : "stop"
   }
   const reason = Object.hasOwn(finishReasonMap, finishReason) ? finishReasonMap[finishReason] : undefined
   if (reason == null) {
@@ -26,3 +27,12 @@ export const resolveFinishReason = (
   }
   return reason
 }
+
+/**
+ * Tool call input must be a JSON object. Wraps the raw text of malformed
+ * arguments, returned by deferred tool call validation, to send it back.
+ *
+ * @internal
+ */
+export const toToolCallInput = (params: unknown): unknown =>
+  typeof params === "string" ? { INVALID_JSON: params } : params

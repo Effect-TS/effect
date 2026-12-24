@@ -305,6 +305,33 @@ describe("LanguageModel", () => {
       >()
     })
 
+    it("keeps toolkit requirements when tool choice names its tools", () => {
+      const toolkit = Toolkit.make(ToolWithRequestContext)
+      const oneOf = LanguageModel.generateText({
+        prompt: "hello",
+        toolkit,
+        toolChoice: { oneOf: ["ToolWithRequestContext"] }
+      })
+      const tool = LanguageModel.generateText({
+        prompt: "hello",
+        toolkit,
+        toolChoice: { tool: "ToolWithRequestContext" }
+      })
+
+      type Requirements =
+        | LanguageModel.LanguageModel
+        | RequestContext
+        | Tool.HandlersFor<Toolkit.Tools<typeof toolkit>>
+
+      expect<Effect.Services<typeof oneOf>>().type.toBe<Requirements>()
+      expect<Effect.Services<typeof tool>>().type.toBe<Requirements>()
+      expect(LanguageModel.generateText).type.not.toBeCallableWith({
+        prompt: "hello",
+        toolkit,
+        toolChoice: { oneOf: ["UnknownTool"] }
+      })
+    })
+
     it("preserves generic toolkit tool records", () => {
       const helper = <Tools extends Record<string, Tool.Any>>(toolkit: Toolkit.WithHandler<Tools>) =>
         LanguageModel.generateText({
@@ -328,6 +355,19 @@ describe("LanguageModel", () => {
   })
 
   describe("streamText", () => {
+    it("keeps toolkit requirements when tool choice names its tools", () => {
+      const toolkit = Toolkit.make(ToolWithRequestContext)
+      const stream = LanguageModel.streamText({
+        prompt: "hello",
+        toolkit,
+        toolChoice: { oneOf: ["ToolWithRequestContext"] }
+      })
+
+      expect<Stream.Services<typeof stream>>().type.toBe<
+        LanguageModel.LanguageModel | RequestContext | Tool.HandlersFor<Toolkit.Tools<typeof toolkit>>
+      >()
+    })
+
     it("uses encoded tool parameters when tool call resolution is disabled", () => {
       const toolkit = Toolkit.make(TransformTool)
       const stream = LanguageModel.streamText({
@@ -463,6 +503,29 @@ describe("LanguageModel", () => {
       type ToolCallParams = ProgramSuccess["toolCalls"][number]["params"]
 
       expect<ToolCallParams>().type.toBe<Schema.Json>()
+    })
+
+    it("keeps toolkit requirements when tool choice names its tools", () => {
+      const chat = null as unknown as Chat.Chat
+      const toolkit = Toolkit.make(ToolWithRequestContext)
+      const program = chat.generateText({
+        prompt: "hello",
+        toolkit,
+        toolChoice: { oneOf: ["ToolWithRequestContext"] }
+      })
+      const stream = chat.streamText({
+        prompt: "hello",
+        toolkit,
+        toolChoice: { tool: "ToolWithRequestContext" }
+      })
+
+      type Requirements =
+        | LanguageModel.LanguageModel
+        | RequestContext
+        | Tool.HandlersFor<Toolkit.Tools<typeof toolkit>>
+
+      expect<Effect.Services<typeof program>>().type.toBe<Requirements>()
+      expect<Stream.Services<typeof stream>>().type.toBe<Requirements>()
     })
   })
 })

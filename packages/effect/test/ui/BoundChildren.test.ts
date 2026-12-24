@@ -79,6 +79,45 @@ const makeSettings = (Profile: ReturnType<typeof makeForm>) =>
   })
 
 describe("bound children", () => {
+  it.effect("renders a newly dirty bound ancestor before a descendant reads its props", () =>
+    provideHost(Effect.gen(function*() {
+      const props = Schema.Struct({ n: Schema.Number })
+      const Read = Component.define({ name: "Read", props, model: Schema.Number, message: Schema.Literal("read") })
+        .make({
+          init: () => -1,
+          update: ($) => $.props.n,
+          view: (h, seen) => h.el("button").on("click", "read").children(`${h.props.n}/${seen}`)
+        })
+      const Panel = Component.define({ name: "Panel", props, model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => Read(h, { props: h.props })
+      })
+      const Holder = Component.define({
+        name: "Holder",
+        props,
+        model: Schema.Null,
+        message: Schema.Never,
+        children: ($) => ({ panel: Component.child(Panel, { key: "p", props: $.props }) })
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.children.panel()
+      })
+      const Page = Component.define({ name: "Page", model: Schema.Number, message: Schema.Literal("inc") }).make({
+        init: () => 0,
+        update: ($) => $.model + 1,
+        view: (h, n) => Holder(h, { props: { n } })
+      })
+      const root = yield* TestHost.mount(Page, {})
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "0/-1")
+      root.send("inc")
+      click(root, "0/-1")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "1/1")
+    })))
+
   it.effect("an unplaced child keeps its Model and Commands, takes fresh props, and emits through the latest onEmit", () =>
     provideHost(Effect.gen(function*() {
       const saving = yield* Deferred.make<void>()

@@ -78,6 +78,15 @@ export interface Base extends Constructor {
    *
    * **Details**
    *
+   * If this client already has a transaction open, the effect runs in a
+   * savepoint of it. When the effect fails, only the savepoint rolls back, and
+   * the outer transaction can continue.
+   *
+   * Wrap a helper whose statements must succeed or fail together in its own
+   * `withTransaction`, even if callers usually open a transaction. Without the
+   * savepoint, a caller that recovers from the helper's failure commits its
+   * partial writes.
+   *
    * Inside the transaction, `Reactivity.invalidate` and `Reactivity.mutation`
    * invalidate once the outermost transaction commits, and not at all if it
    * rolls back.
@@ -110,6 +119,31 @@ export interface Base extends Constructor {
    * doesn't guarantee they run exactly once. Don't retry `ConnectionError`: a
    * `COMMIT` that lost its connection may have committed, and retrying would
    * apply its writes twice.
+   *
+   * **Example** (Making a helper atomic)
+   *
+   * ```ts
+   * import { Effect } from "effect"
+   * import { SqlClient } from "effect/sql"
+   *
+   * const program = Effect.gen(function*() {
+   *   const sql = yield* SqlClient.SqlClient
+   *
+   *   const transfer = Effect.fn("transfer")(function*(from: string, to: string, amount: number) {
+   *     yield* sql`UPDATE accounts SET balance = balance - ${amount} WHERE id = ${from}`
+   *     yield* sql`UPDATE accounts SET balance = balance + ${amount} WHERE id = ${to}`
+   *   }, sql.withTransaction)
+   *
+   *   // Opens a transaction
+   *   yield* transfer("a", "b", 10)
+   *
+   *   // Each transfer runs in a savepoint of the outer transaction
+   *   yield* sql.withTransaction(Effect.andThen(
+   *     transfer("a", "b", 10),
+   *     transfer("b", "c", 10)
+   *   ))
+   * })
+   * ```
    *
    * **Example** (Retrying serialization failures and deadlocks)
    *
@@ -324,21 +358,40 @@ export declare namespace SqlClient {
      * Starts a top-level transaction on the connection with the provided
      * `BeginTransaction` statement, if any. Overrides `beginTransaction` for
      * databases that need more than one statement to start a transaction.
+     *
+     * **Details**
+     *
+     * Runs uninterruptibly. Wrap it in `restore` to let a timeout end a
+     * transaction stuck waiting on the server; `rollback` then runs if it is
+     * interrupted. Only do so when interrupting a statement returns once the
+     * connection can run another one or has been closed, with `isTransaction`
+     * reporting the closed connection so `rollback` is skipped.
      */
     readonly begin?:
-      | ((conn: Connection.Connection, statement: string | undefined) => Effect.Effect<void, SqlError>)
+      | ((
+        conn: Connection.Connection,
+        statement: string | undefined,
+        restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+      ) => Effect.Effect<void, SqlError>)
       | undefined
-    readonly rollback?: string | undefined
+    /**
+     * Rollback SQL, or an effect that rolls back on the connection, such as
+     * one that closes a connection whose transaction may still be open after
+     * the rollback fails.
+     */
+    readonly rollback?: string | ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /** Commit SQL, or an effect that commits on the connection and checks the result. */
     readonly commit?: string | ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /** Cleanup on the same connection when COMMIT fails. Omit when the driver already ends the transaction. */
     readonly onCommitFailure?: ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /**
-     * Reports whether a transaction is open. If false, rollback and savepoint
-     * cleanup are skipped, and statements and nested transactions in the
-     * transaction fail instead of running outside it.
+     * Returns `true` while a transaction is open. Otherwise returns `false`,
+     * or the error that ended it, such as a lost connection. Rollback and
+     * savepoint cleanup are then skipped, and statements and nested
+     * transactions in the transaction fail with that error, or a generic one,
+     * instead of running outside it.
      */
-    readonly isTransaction?: ((conn: Connection.Connection) => boolean) | undefined
+    readonly isTransaction?: ((conn: Connection.Connection) => boolean | SqlError) | undefined
     readonly savepoint?: ((name: string) => string) | undefined
     /**
      * SQL to release a nested savepoint after success or a successful rollback.
@@ -372,12 +425,16 @@ const ATTR_DB_OPERATION_NAME = "db.operation.name"
 export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) {
   const transactionService = options.transactionService ?? TransactionConnection(clientIdCounter++)
   const isTransaction = options.isTransaction
-  const endedByDatabase = (conn: Connection.Connection) => isTransaction !== undefined && !isTransaction(conn)
+  // The failure for a transaction the database ended, preferring the driver's error.
+  const endedByDatabase = (conn: Connection.Connection): Effect.Effect<never, SqlError> | undefined => {
+    const open = isTransaction === undefined || isTransaction(conn)
+    return open === true ? undefined : open === false ? transactionEnded : Effect.fail(open)
+  }
   // Check Effect's transaction lifetime before asking the driver: the connection may already be closed.
   const transactionConnection = (transaction: TransactionConnection.Service) =>
-    hasEnded(afterCommitBuffers.get(transaction)) || endedByDatabase(transaction[0])
+    hasEnded(afterCommitBuffers.get(transaction))
       ? transactionEnded
-      : Effect.succeed(transaction[0])
+      : endedByDatabase(transaction[0]) ?? Effect.succeed(transaction[0])
   const getConnection = Effect.flatMap(
     Effect.serviceOption(transactionService),
     Option.match({
@@ -391,6 +448,9 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const savepoint = options.savepoint ?? ((name: string) => `SAVEPOINT ${name}`)
   const releaseSavepoint = options.releaseSavepoint
   const rollback = options.rollback ?? "ROLLBACK"
+  const rollbackWith = typeof rollback === "string"
+    ? (conn: Connection.Connection) => unprepared(conn, rollback)
+    : rollback
   const rollbackSavepoint = options.rollbackSavepoint ?? ((name: string) => `ROLLBACK TO SAVEPOINT ${name}`)
   const transactionAcquirer = options.transactionAcquirer ?? options.acquirer
   const unprepared = (conn: Connection.Connection, sql: string) => conn.executeUnprepared(sql, [], undefined)
@@ -398,7 +458,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     ? (conn: Connection.Connection, sql: string) => conn.execute(sql, [], undefined)
     : unprepared
   const cleanup = isTransaction
-    ? (conn: Connection.Connection, sql: string) => isTransaction(conn) ? unprepared(conn, sql) : Effect.void
+    ? (conn: Connection.Connection, sql: string) => isTransaction(conn) === true ? unprepared(conn, sql) : Effect.void
     : unprepared
   const withTransaction = makeWithTransaction({
     transactionService,
@@ -408,13 +468,13 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
     // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
-    savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
+    savepoint: (conn, id) => endedByDatabase(conn) ?? control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
       ? (conn, id) => cleanup(conn, releaseSavepoint(`effect_sql_${id}`))
       : undefined,
     commit: typeof commit === "string" ? (conn) => control(conn, commit) : commit,
     onCommitFailure: options.onCommitFailure,
-    rollback: (conn) => cleanup(conn, rollback),
+    rollback: (conn) => endedByDatabase(conn) ? Effect.void : rollbackWith(conn),
     rollbackSavepoint: (conn, id) => cleanup(conn, rollbackSavepoint(`effect_sql_${id}`))
   })
 
@@ -711,8 +771,18 @@ export const makeWithTransaction = <I, S>(options: {
    * Starts a top-level transaction. `statement` is the `BeginTransaction`
    * provided to the transaction, if any; a driver that doesn't start
    * transactions with a SQL statement ignores it.
+   *
+   * Runs under the transaction's uninterruptible mask. Wrap it in `restore` to
+   * make it interruptible, in which case `rollback` runs if it is interrupted.
+   * Only do so when an interrupted `begin` returns once the connection can run
+   * `rollback` or has been closed, and `rollback` handles both, as well as a
+   * `begin` interrupted before it started.
    */
-  readonly begin: (conn: NoInfer<S>, statement: string | undefined) => Effect.Effect<void, SqlError>
+  readonly begin: (
+    conn: NoInfer<S>,
+    statement: string | undefined,
+    restore: <XA, XE, XR>(effect: Effect.Effect<XA, XE, XR>) => Effect.Effect<XA, XE, XR>
+  ) => Effect.Effect<void, SqlError>
   readonly savepoint: (conn: NoInfer<S>, id: number) => Effect.Effect<void, SqlError>
   /**
    * Releases a nested savepoint after success or a successful rollback.
@@ -764,38 +834,38 @@ export const makeWithTransaction = <I, S>(options: {
                   return effect
                 }
               )
-            const connOption = Context.getOption(services, options.transactionService)
-            const conn: Effect.Effect<readonly [Scope.Closeable | undefined, S], SqlError> = connOption._tag === "Some"
+            const parent = Context.getOrUndefined(services, options.transactionService)
+            // Only a top-level transaction owns a connection scope.
+            const scope = parent === undefined ? Scope.makeUnsafe() : undefined
+            const conn: Effect.Effect<S, SqlError> = scope === undefined
               // Checked under the savepoint permit: the parent can end while we wait.
-              ? Effect.map(
-                Effect.suspend(() => activeTransactionConnection(connOption.value)),
-                (conn) => [undefined, conn] as const
+              ? Effect.suspend(() => activeTransactionConnection(parent!))
+              : Scope.provide(options.acquireConnection(restore), scope).pipe(
+                Effect.provideService(Tracer.ParentSpan, span),
+                Effect.map((conn) => {
+                  if (waitedClock !== undefined) recordConnectionWait(span, waitedClock)
+                  return conn
+                })
               )
-              : Effect.flatMap(Scope.make(), (scope) =>
-                Scope.provide(options.acquireConnection(restore), scope).pipe(
-                  Effect.provideService(Tracer.ParentSpan, span),
-                  Effect.map((conn) => {
-                    if (waitedClock !== undefined) recordConnectionWait(span, waitedClock)
-                    return [scope, conn] as const
-                  }),
-                  Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
-                ))
-            const id = connOption._tag === "Some" ? connOption.value[1] + 1 : 0
+            const id = parent === undefined ? 0 : parent[1] + 1
             const buffer: AfterCommitBuffer = {
               callbacks: [],
-              parent: connOption._tag === "Some" ? afterCommitBuffers.get(connOption.value) : undefined,
+              parent: parent === undefined ? undefined : afterCommitBuffers.get(parent),
               open: true
             }
             let committed = false
+            const rollback = (conn: S) => Effect.orDie(control("ROLLBACK", options.rollback(conn)))
             const start = (conn: S) =>
               id === 0
-                ? control("BEGIN", options.begin(conn, fiber.getRef(BeginTransaction)))
+                // Only a `begin` that uses `restore` can be interrupted.
+                ? Effect.onInterrupt(
+                  control("BEGIN", options.begin(conn, fiber.getRef(BeginTransaction), restore)),
+                  () => rollback(conn)
+                )
                 : control("SAVEPOINT", options.savepoint(conn, id))
             const transaction = Effect.flatMap(
               conn,
-              (
-                [scope, conn]
-              ) =>
+              (conn) =>
                 start(conn).pipe(
                   Effect.flatMap(() => {
                     const level = [conn, id] as const
@@ -841,11 +911,9 @@ export const makeWithTransaction = <I, S>(options: {
                             effect = Effect.void
                           }
                         } else {
-                          effect = Effect.orDie(
-                            id > 0
-                              ? control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id))
-                              : control("ROLLBACK", options.rollback(conn))
-                          )
+                          effect = id > 0
+                            ? Effect.orDie(control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id)))
+                            : rollback(conn)
                         }
                         if (id > 0 && options.releaseSavepoint) {
                           const release = Effect.orDie(control("RELEASE SAVEPOINT", options.releaseSavepoint(conn, id)))
@@ -859,14 +927,17 @@ export const makeWithTransaction = <I, S>(options: {
                       },
                       true
                     )
-                  }),
-                  scope
-                    ? (eff) => Effect.onExitPrimitive(eff, (exit) => Scope.close(scope, exit), true)
-                    : identity
+                  })
                 )
             )
+            // Closing the scope wraps acquiring the connection and building the
+            // transaction on it, so a failed acquisition or a defect thrown by
+            // `begin` still releases the connection.
+            const owned = scope === undefined
+              ? transaction
+              : Effect.onExitPrimitive(transaction, (exit) => Scope.close(scope, exit), true)
             // Runs once the connection is released, whether or not that succeeded.
-            const settled = Effect.onExitPrimitive(transaction, () => {
+            const settled = Effect.onExitPrimitive(owned, () => {
               if (!committed || buffer.callbacks.length === 0) {
                 return undefined
               }
@@ -931,6 +1002,78 @@ export const TransactionConnection = (
 /**
  * Context reference used by SQL integrations to opt in to safe integer
  * handling; defaults to `false`.
+ *
+ * **When to use**
+ *
+ * Use when SQLite integers, such as `INTEGER PRIMARY KEY` IDs used as
+ * pagination cursors, can exceed `Number.MAX_SAFE_INTEGER` and must be read
+ * exactly.
+ *
+ * **Details**
+ *
+ * `@effect/sql-sqlite-bun` and `@effect/sql-sqlite-node` read it for each
+ * query and, when it is `true`, return every integer column as a `bigint`.
+ * Other drivers ignore it.
+ *
+ * **Gotchas**
+ *
+ * A row type such as `sql<{ id: bigint }>` converts nothing. Without this
+ * reference, `@effect/sql-sqlite-bun` silently reads `9007199254740993` as
+ * the `number` `9007199254740992`, and `@effect/sql-sqlite-node` fails with
+ * a `SqlError`. Precision is lost at the read that returns the row, so
+ * enabling it only for later queries can't recover the value: a cursor taken
+ * from that row runs `WHERE id < 9007199254740992` and skips the row with that
+ * ID. Provide it around every query that produces a cursor, including the
+ * first page.
+ *
+ * **Example** (Paginating by exact SQLite IDs)
+ *
+ * Call `pageBefore(undefined)` for the first page and pass the last row's
+ * `id` to read each next page.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { SqlClient } from "effect/sql"
+ *
+ * const pageBefore = Effect.fnUntraced(function*(cursor: bigint | undefined) {
+ *   const sql = yield* SqlClient.SqlClient
+ *   return yield* sql<{ readonly id: bigint }>`
+ *     SELECT id FROM events
+ *     WHERE ${sql.and(cursor === undefined ? [] : [sql`id < ${cursor}`])}
+ *     ORDER BY id DESC
+ *     LIMIT 100
+ *   `
+ * }, Effect.provideService(SqlClient.SafeIntegers, true))
+ * ```
+ *
+ * **Example** (Enabling safe integers for an application)
+ *
+ * The reference is read from the fiber that runs each query, so provide it
+ * outside your service layers with `Layer.provideMerge`. If only a service's
+ * layer receives it, queries run later by that service's methods don't see it.
+ * Individual queries can still opt out with `Effect.provideService`.
+ *
+ * ```ts
+ * import { Context, Effect, Layer } from "effect"
+ * import { SqlClient } from "effect/sql"
+ *
+ * class Events extends Context.Service<Events, {
+ *   readonly latestId: Effect.Effect<bigint>
+ * }>()("app/Events") {}
+ *
+ * declare const SqliteLive: Layer.Layer<SqlClient.SqlClient>
+ * declare const EventsLive: Layer.Layer<Events, never, SqlClient.SqlClient>
+ *
+ * const AppLive = EventsLive.pipe(
+ *   Layer.provide(SqliteLive),
+ *   Layer.provideMerge(Layer.succeed(SqlClient.SafeIntegers, true))
+ * )
+ *
+ * const program = Effect.gen(function*() {
+ *   const events = yield* Events
+ *   return yield* events.latestId
+ * }).pipe(Effect.provide(AppLive))
+ * ```
  *
  * @stability unstable
  * @category services

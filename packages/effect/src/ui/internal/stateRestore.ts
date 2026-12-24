@@ -7,7 +7,7 @@ import type * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import { TypeId as FeatureId } from "../Feature.ts"
 import type * as View from "../View.ts"
-import { runCodec } from "./codecRun.ts"
+import { propsToSave, runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
 import { segment } from "./paths.ts"
@@ -24,7 +24,7 @@ interface Held {
   readonly owner: Kernel.Instance
   readonly rec: Kernel.Rec
   readonly path: string
-  readonly under: string | undefined
+  readonly under: Kernel.Drawer | undefined
   readonly saved: Saved
   /** What the child runs: its loaded module or the implementation of its feature. */
   readonly component: unknown
@@ -196,7 +196,8 @@ export const make = (options: Options): StateRestore => {
           component,
           model,
           savedResults(component, inst.results as never),
-          inst.providing?.collected
+          inst.providing?.collected,
+          propsToSave(inst)
         )
       )
     )
@@ -218,7 +219,7 @@ export const make = (options: Options): StateRestore => {
   // Match sharedRun's owner lookup: a reader in slot content is placed outside its saved path.
   const below = (owner: Kernel.Instance, held: Held) => {
     const prefix = readersPrefix(owner)
-    const within = (slot: string | undefined) => slot !== undefined && (slot + "/").startsWith(prefix)
+    const within = (slot: Kernel.Drawer | undefined) => slot !== undefined && (slot.path + "/").startsWith(prefix)
     if (held.path.startsWith(prefix) || within(held.under)) return true
     for (let at: Kernel.Instance | undefined = held.owner; at; at = at.parent) {
       if (within(at.under)) return true
@@ -261,7 +262,8 @@ export const make = (options: Options): StateRestore => {
           Effect.mapEager(
             codec.encode(
               restore(decoded.model, (held.rec.v as View.Child<any, any>).props),
-              savedResults(component, decoded.results)
+              savedResults(component, decoded.results),
+              decoded.savedProps && propsToSave(inst, decoded.savedProps.value, held.owner)
             ),
             (state) => ({ state, reported: found.reported })
           ))
@@ -292,7 +294,7 @@ export const make = (options: Options): StateRestore => {
     const view = rec.v as View.Child<any, any>
     const component = resolved as unknown as Component.Any
     if (lazy.isLazy(component) || FeatureId in component) return false
-    const path = (at || owner.path) + "/" + segment(view)
+    const path = (at ?? owner).path + "/" + segment(view)
     return later(owner, rec, path, at, component, () => Kernel.settle(owner, rec, at)) !== undefined
   }
   // Holds the child at `path` while its saved state decodes, then runs `go` with it taken.
@@ -301,7 +303,7 @@ export const make = (options: Options): StateRestore => {
     owner: Kernel.Instance,
     rec: Kernel.Rec,
     path: string,
-    at: string | undefined,
+    at: Kernel.Drawer | undefined,
     component: Component.Any,
     go: () => void
   ): (() => void) | undefined => {
@@ -385,7 +387,8 @@ export const make = (options: Options): StateRestore => {
         commands: first.commands.filter((command) => !(command as Command.Data).skipOnRestore),
         events: [],
         lists: first.lists,
-        sends: first.sends
+        sends: first.sends,
+        savedProps: exit.value.savedProps
       }
     },
     restored: (inst) => restored.has(inst),

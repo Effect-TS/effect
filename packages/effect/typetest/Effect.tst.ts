@@ -14,6 +14,8 @@ import {
   Metric,
   type Option,
   pipe,
+  Request,
+  type RequestResolver,
   Result,
   Schedule,
   type Scope,
@@ -1784,5 +1786,30 @@ describe("Effect.track", () => {
 describe("Effect.withErrorReporting", () => {
   it("returns an Effect for an Exit input", () => {
     expect(Effect.withErrorReporting(Exit.succeed(1))).type.toBe<Effect.Effect<number>>()
+  })
+})
+
+describe("Effect.request", () => {
+  class GetUser extends Request.Class<{ readonly id: number }, string, "UserNotFound"> {}
+  const resolver = null as unknown as RequestResolver.RequestResolver<GetUser>
+  const resolverEffect = null as unknown as Effect.Effect<
+    RequestResolver.RequestResolver<GetUser>,
+    "ResolverError",
+    "ResolverService"
+  >
+
+  it("does not take the resolver error or services from a contextual type", () => {
+    expect(Effect.all([Effect.request(new GetUser({ id: 1 }), resolver)])).type.toBe<
+      Effect.Effect<[string], "UserNotFound">
+    >()
+    expect(Effect.all([pipe(new GetUser({ id: 1 }), Effect.request(resolver))])).type.toBe<
+      Effect.Effect<[string], "UserNotFound">
+    >()
+  })
+
+  it("keeps the error and services of an effectful resolver", () => {
+    expect(Effect.all([Effect.request(new GetUser({ id: 1 }), resolverEffect)])).type.toBe<
+      Effect.Effect<[string], "UserNotFound" | "ResolverError", "ResolverService">
+    >()
   })
 })

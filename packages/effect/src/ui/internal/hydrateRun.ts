@@ -38,6 +38,23 @@ export type Adopt<N = any> = (
   watch: (env: Kernel.Env) => void
 ) => Adoption<N>
 
+/**
+ * Opens what the server is still sending: `pending` is the state's
+ * `~pending`, for the root at `path`.
+ *
+ * @internal
+ */
+export type OpenLate<N = any> = (
+  pending: NonNullable<Renderer.State["~pending"]>,
+  path: string,
+  container: N
+) => queryCore.Late & {
+  readonly start: (cache: queryCore.Cache) => void
+  /** Every served instance has adopted: a result nothing fetched yet is the cache's. */
+  readonly adopted: () => void
+  readonly close: () => void
+}
+
 /** @internal */
 export interface Hydration {
   readonly init: (
@@ -250,7 +267,7 @@ export const make = (
     component
   ) => {
     const view = rec.v as View.Child<any, any>
-    const path = (at || owner.path) + "/" + segment(view)
+    const path = (at ?? owner).path + "/" + segment(view)
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
     active?.child(path, served)
@@ -437,7 +454,8 @@ export const make = (
         commands: first.commands,
         events: noEvents,
         lists: first.lists,
-        sends: first.sends
+        sends: first.sends,
+        savedProps: got.savedProps
       }
     },
     adopts: (inst) => adopting.has(inst),
@@ -631,7 +649,8 @@ export interface Hydrating {
 /** @internal */
 export const hydrating = (
   state: Renderer.State,
-  adopt?: Adopt
+  adopt?: Adopt,
+  openLate?: OpenLate
 ): Hydrating => {
   const shipped = shippedOf(state)
   return {
@@ -652,6 +671,8 @@ export const hydrating = (
       let headOf: (() => unknown) | undefined
       const adoptedWaiters: Array<() => void> = []
       let windowClosed = false
+      const pending = state["~pending"]
+      const late = pending && openLate?.(pending, input.path, input.container)
       const closeWindow = () => {
         windowClosed = true
         input.cache()?.closeWindow()
@@ -664,6 +685,7 @@ export const hydrating = (
           adoptionHead = headOf!()
         }
         closeWindow()
+        late?.adopted()
         for (const f of adoptedWaiters.splice(0)) f()
       }
       const waits = new Waits(input.record, checkAdopted, state)
@@ -699,9 +721,12 @@ export const hydrating = (
             cache.hydrate(raw, {
               static: fromStatic,
               at: input.at,
-              decodeSuccess: shipped()?.decodeRaw
+              decodeSuccess: shipped()?.decodeRaw,
+              late
             })
+            late?.start(cache)
             if (windowClosed) cache.closeWindow()
+            if (adoptedDone) late?.adopted()
           }
         },
         closeWindow,
@@ -709,7 +734,10 @@ export const hydrating = (
           firstHeld = hydration.held().length
           hydration.end()
         },
-        close: () => hydration.close(),
+        close: () => {
+          late?.close()
+          hydration.close()
+        },
         finish: (head) => {
           headOf = head
           if (firstHeld === 0) adoptionHead = head()

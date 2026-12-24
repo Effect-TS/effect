@@ -4,7 +4,7 @@ React Native vocabulary and Fabric host for `effect/ui`. Apps render native view
 
 ## Requirements
 
-- Peer dependencies: `effect`, `effect/ui`, `react-native` (`>=0.88.0`), `vite` (`^8`) for pre-bundled release builds, and `flow-remove-types` and `sucrase` for tests
+- Peer dependencies: `effect`, `effect/ui`, `react-native` (`>=0.83.0`), `react-native-macos` (`>=0.83.0`, optional), `vite` (`^8`) for pre-bundled release builds, and `flow-remove-types` and `sucrase` for tests
 - The New Architecture (Fabric) and Hermes
 
 ## Modules
@@ -54,11 +54,13 @@ An app's `resolver.resolveRequest` also runs for non-external imports in the pre
 - Delegate to `context.resolveRequest` to let Vite resolve an import, including a renamed import or a changed origin.
 - Do not read the delegated result's `filePath` or request another platform. Either fails the release build: Vite resolves asynchronously and only for the build's platform.
 
+React Native's own Babel preset, unlike Expo's, doesn't compile the `export * as` that `effect` and `effect/ui` use. An app on that preset adds `@babel/plugin-transform-export-namespace-from` to its Babel configuration, as [`examples/ui/native-macos`](../../../examples/ui/native-macos/babel.config.cjs) does.
+
 In development Metro serves the sources. Editing a module that exports only components swaps them in place and keeps their state; editing any other module reloads the app.
 
 To inspect an app with DevTools, see [React Native](../devtools/README.md#react-native) in the `@effect/ui-devtools` README.
 
-The package has one native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers, and on iOS and macOS a host for views the app registers (see [Native views](#native-views)). Autolinking adds them as a pod on iOS and macOS and as a Gradle module on Android, so they are in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have them, and lists there show headers that scroll with their rows.
+The package has a native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers. Android and iOS also have `EffectUIKeyboardView`, which `KeyboardAvoidingView` uses to follow the keyboard as it slides with `behavior: "position"`, and iOS and macOS have a host for views the app registers (see [Native views](#native-views)). Autolinking adds them as a pod on iOS and macOS and as a Gradle module on Android, so they are in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have them: lists there show headers that scroll with their rows, and `KeyboardAvoidingView` moves in one step.
 
 ## macOS
 
@@ -315,7 +317,7 @@ Saved results show on the first frame, and `AppState.layerVisibility` refetches 
 
 To test a restore, run two sessions over one `KeyValueStore.layerMemory`, each building its own `layerKvs`, as the [`QueryPersistence` module example](../../effect/src/ui/QueryPersistence.ts) does. In a Play, provide `TestDevice.layer(...)` beside them. Tests that don't check persistence need no store.
 
-Metro doesn't tree-shake the packages left to it (see [Setup](#setup)), so a release carries every module they import. A package that imports from `react-native`, rather than from a file inside it, brings in React and most of React Native's JavaScript. One such import takes the release JavaScript of `examples/native` from about 410 KB to 1.2 MB. `react-native-mmkv` 4.3 imports `react-native`, and its entry also exports React hooks.
+Metro doesn't tree-shake the packages left to it (see [Setup](#setup)), so a release carries every module they import. A package that imports from `react-native`, rather than from a file inside it, brings in React and most of React Native's JavaScript. One such import takes the release JavaScript of `examples/ui/native` from about 640 KB to 1.4 MB. `react-native-mmkv` 4.3 imports `react-native`, and its entry also exports React hooks.
 
 To check a release, export it with source maps and search them for React:
 
@@ -467,7 +469,7 @@ An alert, prompt or iOS share sheet stays open until the test answers it; Androi
 
 The core host recognizes one touch at a time, from the first finger down to the last one lifted. Without the kit it sends `press` to the nearest element with a `press` handler, when the touch ends on that element or within 20 points of it. A scroll view takes the touch when it starts dragging under it, or when the touch starts while the scroll view is still moving. Either way no `press` is sent. Importing `Pressable` or `Pan` from the kit replaces this recognizer with one that also handles press timing and pans. A plain `.on("press")` keeps working with it.
 
-Views support W3C pointer events (`pointerDown`, `pointerUp`, `pointerMove`, `pointerCancel`, `pointerEnter`, `pointerLeave` and `click`) for touch, mouse and stylus input. `Pressable` adds `onHoverIn` and `onHoverOut`. Enable W3C pointer events at app launch: `RCTSetDispatchW3CPointerEvents(YES)` on iOS and `ReactFeatureFlags.dispatchPointerEvents = true` on Android. `examples/native/plugins/withPointerEvents.cjs` does this for an Expo app. Native sends a pointer event to the deepest view under the pointer, and the host passes it to the nearest element that handles it. `pointerEnter` and `pointerLeave` fire only on the element entered or left.
+Views support W3C pointer events (`pointerDown`, `pointerUp`, `pointerMove`, `pointerCancel`, `pointerEnter`, `pointerLeave` and `click`) for touch, mouse and stylus input. `Pressable` adds `onHoverIn` and `onHoverOut`. Enable W3C pointer events at app launch: `RCTSetDispatchW3CPointerEvents(YES)` on iOS and `ReactFeatureFlags.dispatchPointerEvents = true` on Android. `examples/ui/native/plugins/withPointerEvents.cjs` does this for an Expo app. Native sends a pointer event to the deepest view under the pointer, and the host passes it to the nearest element that handles it. `pointerEnter` and `pointerLeave` fire only on the element entered or left.
 
 ## Styles and props
 
@@ -481,4 +483,6 @@ Use native prop names and plain style objects. React Native's `aria-*` and `id` 
 
 ## Example
 
-See `examples/native` and its README, which covers the development client, release builds and measuring the bundle. It is an Expo app with two screens: a Link opens the second, and the `effect-ui://about` deep link opens it directly. The first has a counter, a controlled input, nested text, a draggable handle, and a scrolling list of pressable rows under a sticky header. Its `babel.config.cjs` runs TypeScript's type stripper before Expo's, because Metro compiles the workspace's TypeScript sources there and Flow's stripper rejects `declare` class fields.
+See [`examples/ui/native`](../../../examples/ui/native) and [its README](../../../examples/ui/native/README.md), which covers the development client, release builds and measuring the bundle. It is an Expo app with two screens: a Link opens the second, and the `effect-ui://about` deep link opens it directly. The first has a counter, a controlled input, nested text, a draggable handle, and a scrolling list of pressable rows under a sticky header. Its `babel.config.cjs` runs TypeScript's type stripper before Expo's, because Metro compiles the workspace's TypeScript sources there and Flow's stripper rejects `declare` class fields.
+
+[`examples/ui/native-macos`](../../../examples/ui/native-macos) runs the same screens on `react-native-macos` 0.83 without Expo. [Its README](../../../examples/ui/native-macos/README.md) covers building and running it.

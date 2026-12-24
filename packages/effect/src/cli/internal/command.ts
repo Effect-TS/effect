@@ -133,20 +133,6 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
     const args: Array<ArgDoc> = []
     const flags: Array<FlagDoc> = []
 
-    for (const arg of config.arguments) {
-      const singles = Param.extractSingleParams(arg)
-      const metadata = Param.getParamMetadata(arg)
-      for (const single of singles) {
-        args.push({
-          name: single.name,
-          type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
-          description: single.description,
-          required: metadata.isRequired,
-          variadic: metadata.isVariadic
-        })
-      }
-    }
-
     let usage = commandPath.length > 0 ? commandPath.join(" ") : options.name
     // Only render `<subcommand>` in usage when at least one visible subcommand
     // exists; an all-unlisted subcommand tree should look like a leaf command.
@@ -154,19 +140,36 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
       usage += " <subcommand>"
     }
     usage += " [flags]"
-    for (const arg of args) {
-      const argName = arg.variadic ? `<${arg.name}...>` : `<${arg.name}>`
-      usage += ` ${arg.required ? argName : `[${argName}]`}`
+
+    for (const arg of config.arguments) {
+      // Each argument param fills one position; `orElse` alternatives compete
+      // for it, and it may be omitted when any alternative may be.
+      const names: Array<string> = []
+      let required = true
+      for (const entry of Param.collectEntries(arg)) {
+        const { single } = entry
+        const doc: ArgDoc = {
+          name: single.name,
+          type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
+          description: single.description,
+          required: entry.required,
+          variadic: entry.variadic !== undefined,
+          ...toHelpDefault(entry)
+        }
+        args.push(doc)
+        names.push(doc.variadic ? `<${doc.name}...>` : `<${doc.name}>`)
+        required &&= doc.required
+      }
+      const position = names.join(" | ")
+      usage += " " + (required ? (names.length > 1 ? `(${position})` : position) : `[${position}]`)
     }
 
     for (const option of config.flags) {
-      const singles = Param.extractSingleParams(option)
-      const metadata = Param.getParamMetadata(option)
-      for (const single of singles) {
+      for (const entry of Param.collectEntries(option)) {
         // Hidden flags still parse on the command line but are omitted from
         // generated --help output.
-        if (single.hidden) continue
-        flags.push(toFlagDoc(single, metadata))
+        if (entry.single.hidden) continue
+        flags.push(toFlagDoc(entry))
       }
     }
 
@@ -237,14 +240,12 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
 const noExamples = (): ReadonlyArray<Command.Example> => []
 
 /**
- * Converts a single flag param into a FlagDoc for help display.
+ * Converts a flag param entry into a FlagDoc for help display.
  *
  * @internal
  */
-export const toFlagDoc = (
-  single: Param.Single<typeof Param.flagKind, unknown>,
-  metadata: ReturnType<typeof Param.getParamMetadata>
-): FlagDoc => {
+export const toFlagDoc = (entry: Param.ParamEntry): FlagDoc => {
+  const { single } = entry
   const formattedAliases = single.aliases.map((alias) => alias.length === 1 ? `-${alias}` : `--${alias}`)
   const type = single.typeName ?? Primitive.getTypeName(single.primitiveType)
   return {
@@ -252,7 +253,31 @@ export const toFlagDoc = (
     aliases: formattedAliases,
     type: single.optionalValue === undefined ? type : `[=${type}]`,
     description: appendChoiceKeys(single.description, Primitive.getChoiceKeys(single.primitiveType)),
-    required: single.primitiveType._tag !== "Boolean" && !metadata.isOptional
+    required: single.primitiveType._tag !== "Boolean" && entry.required,
+    ...toHelpDefault(entry)
+  }
+}
+
+/**
+ * The static default reported in help. It is omitted when showing it would
+ * leak a secret or describe file contents rather than the path a user passes.
+ * A choice reports the key a user types, not the value it parses to.
+ */
+const toHelpDefault = (entry: Param.ParamEntry): { readonly defaultValue: unknown } | undefined => {
+  if (entry.defaultValue === undefined) return undefined
+  const primitive = entry.single.primitiveType
+  switch (primitive._tag) {
+    case "Redacted":
+    case "FileText":
+    case "FileParse":
+    case "FileSchema":
+      return undefined
+    case "Choice": {
+      const key = Primitive.getChoiceKey(primitive, entry.defaultValue)
+      return key === undefined ? undefined : { defaultValue: key }
+    }
+    default:
+      return { defaultValue: entry.defaultValue }
   }
 }
 

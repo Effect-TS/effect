@@ -903,7 +903,7 @@ const prepareMessages = Effect.fnUntraced(
                   type: "function",
                   function: {
                     name: toolNameMapper.getProviderName(part.name),
-                    arguments: JSON.stringify(part.params)
+                    arguments: JSON.stringify(InternalUtilities.toToolCallInput(part.params))
                   },
                   ...(Predicate.isNotNull(extraContent) ? { extra_content: extraContent } : undefined)
                 })
@@ -974,6 +974,13 @@ const isUnknownChatCompletionEvent = (
 ): event is UnknownChatCompletionEvent =>
   typeof event !== "string" && "_tag" in event && event._tag === "UnknownChatCompletionEvent"
 
+// Once streaming has started, servers can only report a failure in an event,
+// either on its own or next to the fields of an ordinary chunk.
+const getStreamError = (event: ResponseStreamEvent): unknown => {
+  const data = isUnknownChatCompletionEvent(event) ? event.data : event
+  return Predicate.hasProperty(data, "error") ? data.error : undefined
+}
+
 type ActiveToolCall = {
   readonly id: string
   name: string
@@ -1032,19 +1039,14 @@ const makeResponse = Effect.fnUntraced(
           const toolId = toolCall.id ?? `${rawResponse.id}_tool_${index}`
           const toolName = toolNameMapper.getCustomName(toolCall.function?.name ?? "unknown_tool")
           const toolParamsJson = toolCall.function?.arguments ?? "{}"
-          const toolParams = yield* Effect.try({
-            try: () => Tool.unsafeSecureJsonParse(toolParamsJson),
-            catch: (cause) =>
-              AiError.make({
-                module: "OpenAiLanguageModel",
-                method: "makeResponse",
-                reason: new AiError.ToolParameterValidationError({
-                  toolName,
-                  description: `Failed to securely JSON parse tool parameters: ${cause}`
-                })
-              })
-          })
-          const params = yield* transformToolCallParams(config, options, toolName, toolParams, toolCodecs)
+          const params = yield* parseToolCallParams(
+            config,
+            options,
+            toolName,
+            toolParamsJson,
+            toolCodecs,
+            "makeResponse"
+          )
           hasToolCalls = true
           parts.push({
             type: "tool-call",
@@ -1115,6 +1117,7 @@ const makeStreamResponse = Effect.fnUntraced(
     let reasoningStarted = false
     let reasoningId = ""
     let hasToolCalls = false
+    let hasError = false
     const activeToolCalls: Record<number, ActiveToolCall> = {}
 
     return stream.pipe(
@@ -1139,21 +1142,19 @@ const makeStreamResponse = Effect.fnUntraced(
           }
 
           for (const toolCall of Object.values(activeToolCalls)) {
-            const toolParams = toolCall.arguments.length > 0 ? toolCall.arguments : "{}"
-            const parsedParams = yield* Effect.try({
-              try: () => Tool.unsafeSecureJsonParse(toolParams),
-              catch: (cause) =>
-                AiError.make({
-                  module: "OpenAiLanguageModel",
-                  method: "makeStreamResponse",
-                  reason: new AiError.ToolParameterValidationError({
-                    toolName: toolCall.name,
-                    description: `Failed to securely JSON parse tool parameters: ${cause}`
-                  })
-                })
-            })
-            const params = yield* transformToolCallParams(config, options, toolCall.name, parsedParams, toolCodecs)
             parts.push({ type: "tool-params-end", id: toolCall.id })
+            // The response failed, so its tool calls may be incomplete and must
+            // not run.
+            if (hasError) continue
+            const toolParams = toolCall.arguments.length > 0 ? toolCall.arguments : "{}"
+            const params = yield* parseToolCallParams(
+              config,
+              options,
+              toolCall.name,
+              toolParams,
+              toolCodecs,
+              "makeStreamResponse"
+            )
             parts.push({
               type: "tool-call",
               id: toolCall.id,
@@ -1173,7 +1174,9 @@ const makeStreamResponse = Effect.fnUntraced(
           const hasRefusal = refusal.length > 0
           parts.push({
             type: "finish",
-            reason: InternalUtilities.resolveFinishReason(finishReason, hasToolCalls, hasRefusal),
+            reason: hasError
+              ? "error"
+              : InternalUtilities.resolveFinishReason(finishReason, hasToolCalls, hasRefusal),
             usage: getUsage(usage),
             response: buildHttpResponseDetails(response),
             ...(normalizedServiceTier !== undefined || hasRefusal
@@ -1188,6 +1191,12 @@ const makeStreamResponse = Effect.fnUntraced(
               : undefined)
           })
           return parts
+        }
+
+        const error = getStreamError(event)
+        if (Predicate.isNotNullish(error)) {
+          hasError = true
+          parts.push({ type: "error", error })
         }
 
         // Keep unknown events available to direct client consumers; this layer
@@ -1342,7 +1351,7 @@ const annotateResponse = (span: Span, response: CreateResponse200): void => {
     },
     usage: {
       inputTokens: response.usage?.prompt_tokens,
-      outputTokens: response.usage?.completion_tokens
+      outputTokens: getUsage(response.usage).outputTokens.total
     },
     openai: {
       response: {
@@ -1417,6 +1426,36 @@ const getToolStrictMode = (tool: Tool.Any, config: typeof Config.Service): boole
 
 type ToolCodec = ReturnType<typeof toCodecOpenAI>["codec"]
 type ToolCodecs = ReadonlyMap<Tool.Any, ToolCodec>
+
+// With deferred validation, return arguments that cannot be parsed as raw text
+// for the caller to handle.
+const parseToolCallParams = Effect.fnUntraced(function*(
+  config: typeof Config.Service,
+  options: LanguageModel.ProviderOptions,
+  toolName: string,
+  text: string,
+  toolCodecs: ToolCodecs,
+  method: string
+): Effect.fn.Return<unknown, AiError.AiError> {
+  let toolParams: unknown
+  // @effect-diagnostics-next-line tryCatchInEffectGen:off
+  try {
+    toolParams = Tool.unsafeSecureJsonParse(text)
+  } catch (cause) {
+    if (options.toolCallValidation === "deferred") {
+      return text
+    }
+    return yield* AiError.make({
+      module: "OpenAiLanguageModel",
+      method,
+      reason: new AiError.ToolParameterValidationError({
+        toolName,
+        description: `Failed to securely JSON parse tool parameters: ${cause}`
+      })
+    })
+  }
+  return yield* transformToolCallParams(config, options, toolName, toolParams, toolCodecs)
+})
 
 const transformToolCallParams = Effect.fnUntraced(function*(
   config: typeof Config.Service,
@@ -1866,13 +1905,13 @@ const getUsage = (usage: CreateResponse200["usage"]): Response.Usage => {
   }
 
   const inputTokens = usage.prompt_tokens
-  const outputTokens = usage.completion_tokens
   const promptDetails = usage.prompt_tokens_details
   const cachedTokens = getUsageDetailNumber(promptDetails, "cached_tokens") ?? 0
   const cacheWriteTokens = getUsageDetailNumber(promptDetails, "cache_write_tokens") ??
     getUsageDetailNumber(promptDetails, "cache_creation_tokens") ??
     getUsageDetailNumber(promptDetails, "cached_creation_tokens")
   const reasoningTokens = getUsageDetailNumber(usage.completion_tokens_details, "reasoning_tokens") ?? 0
+  const outputTokens = getOutputTokens(usage, reasoningTokens)
 
   return {
     inputTokens: {
@@ -1887,6 +1926,24 @@ const getUsage = (usage: CreateResponse200["usage"]): Response.Usage => {
       reasoning: reasoningTokens
     }
   }
+}
+
+// `completion_tokens` should include reasoning tokens, but some providers (e.g.
+// xAI) report them separately, which only `total_tokens` can reveal when there
+// are fewer reasoning than completion tokens.
+const getOutputTokens = (
+  usage: NonNullable<CreateResponse200["usage"]>,
+  reasoningTokens: number
+): number => {
+  const completionTokens = usage.completion_tokens
+  const separateTotal = completionTokens + reasoningTokens
+  const reportedTotal = usage.total_tokens - usage.prompt_tokens
+  if (reasoningTokens <= completionTokens) {
+    return reportedTotal === separateTotal ? separateTotal : completionTokens
+  }
+  // `completion_tokens` cannot include the reasoning tokens, so prefer the
+  // reported total unless it omits them too.
+  return reportedTotal >= reasoningTokens ? reportedTotal : separateTotal
 }
 
 const getUsageDetailNumber = (

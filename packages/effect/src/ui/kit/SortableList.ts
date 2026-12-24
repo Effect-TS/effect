@@ -45,11 +45,13 @@
  * A press without movement stays a click. The click after a drag is suppressed.
  *
  * The pointer position and row midpoints determine the insertion position,
- * including over list padding and gaps. Releasing outside the visible,
+ * including over list padding and gaps. A horizontal list can wrap onto several
+ * lines, and the line nearest the pointer is used. Releasing outside the visible,
  * uncovered list cancels the drag. Escape, pointer cancellation, loss of
  * pointer capture and window blur also cancel it. The row captures the
  * pointer to receive releases outside the document. Dragging near an edge
- * of a scrolling ancestor or the viewport scrolls it.
+ * of a scrolling ancestor or the viewport scrolls it along the orientation,
+ * and across it only when a horizontal list wraps.
  *
  * The dragged row gets `--sortable-drag-x` and `--sortable-drag-y`, how far
  * it has moved, so `translate: var(--sortable-drag-x) var(--sortable-drag-y)`

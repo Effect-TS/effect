@@ -7,7 +7,7 @@ import type * as SchemaIssue from "../../SchemaIssue.ts"
 import type * as Component from "../Component.ts"
 import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
-import { formatCause, isRedacted, runCodec, warnOnce, warnUnencoded } from "./codecRun.ts"
+import { formatCause, isRedacted, propsToSave, runCodec, warnOnce, warnUnencoded } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import { segment, slotSegment } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
@@ -99,7 +99,8 @@ export const snapshot = (
             component,
             inst.model,
             inst.results,
-            inst.providing?.collected
+            inst.providing?.collected,
+            propsToSave(inst)
           ),
           queryCore.Shipped,
           shippedQuery

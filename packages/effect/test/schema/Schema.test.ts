@@ -39,6 +39,7 @@ import { TestSchema } from "effect/testing"
 import { produce } from "immer"
 import { deepStrictEqual, fail, strictEqual } from "node:assert"
 import { inspect } from "node:util"
+import { vi } from "vitest"
 import {
   assertExitSuccess,
   assertFalse,
@@ -104,6 +105,20 @@ describe("Schema", () => {
   })
 
   describe("SchemaError", () => {
+    it.effect("keeps the original issue on deferred decoding and encoding failures", () =>
+      Effect.gen(function*() {
+        const issue = new SchemaIssue.InvalidValue()
+        const fail = SchemaGetter.transformEffect<string, string>(() => Effect.suspend(() => Effect.fail(issue)))
+        const schema = Schema.String.pipe(Schema.decodeTo(Schema.String, { decode: fail, encode: fail }))
+        for (const parse of [Schema.decodeUnknownEffect(schema), Schema.encodeUnknownEffect(schema)]) {
+          const error = yield* Effect.flip(parse("bad", { reportInput: true }))
+          assertTrue(error instanceof Schema.SchemaError)
+          assertTrue(error.issue._tag === "Encoding")
+          strictEqual(error.issue.input, "bad")
+          strictEqual(error.issue.issue, issue)
+        }
+      }))
+
     it("serializes as a tagged formatted message", () => {
       const schema = Schema.Struct({ profile: Schema.Struct({ email: Schema.String }) })
       const result = Schema.decodeUnknownResult(schema)({ profile: { email: null } })
@@ -271,7 +286,11 @@ Missing key
     it("should expose the literal", () => {
       const schema = Schema.Literal("a")
       strictEqual(schema.literal, "a")
-      strictEqual(schema.annotate({}).literal, "a")
+      const rebuilt = schema.annotate({})
+      strictEqual(rebuilt.literal, "a")
+      const transformed = rebuilt.transform("b")
+      strictEqual(Schema.decodeSync(transformed)("a"), "b")
+      strictEqual(Schema.encodeSync(transformed)("b"), "a")
     })
 
     it(`"a"`, async () => {
@@ -333,6 +352,61 @@ Missing key
   })
 
   describe("Literals", () => {
+    it("validates every literal during construction", () => {
+      for (const value of [Infinity, -Infinity, NaN]) {
+        throws(
+          () => Schema.Literals(["ok", value]),
+          new Error(`A numeric literal must be finite, got ${String(value)}`)
+        )
+      }
+    })
+
+    it("exposes members as an own data property and reuses them on rebuild", () => {
+      const values = ["a", "b", "a"] as const
+      const schema = Schema.Literals(values)
+      deepStrictEqual(Object.getOwnPropertyDescriptor(schema, "members"), {
+        value: schema.members,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      })
+      const rebuilt = schema.annotate({ title: "Choices" })
+      Object.freeze(schema)
+      const members = rebuilt.members
+      strictEqual(schema.literals, values)
+      strictEqual(schema.members, members)
+      deepStrictEqual(members.map((member) => member.literal), ["a", "b", "a"])
+      assert.notStrictEqual(members[0], members[2])
+      members.forEach((member, index) => strictEqual(member.ast, schema.ast.types[index]))
+      strictEqual(Schema.decodeUnknownSync(schema)("a"), "a")
+      strictEqual(Schema.encodeUnknownSync(rebuilt)("a"), "a")
+      deepStrictEqual(Object.keys(schema), ["literals", "members", "mapMembers", "pick", "transform", "ast"])
+    })
+
+    it("rebuilds with the original literal members through a subclass", () => {
+      const original = Schema.Literals([0, 1])
+      class Derived extends original {
+        static override readonly members = Schema.Literals([0, 1]).members
+      }
+      assert.notStrictEqual(Derived.members, original.members)
+      strictEqual(Derived.annotate({}).members, original.members)
+    })
+
+    it("keeps the original members and their operations when rebuilt", () => {
+      const original = Schema.Literals([0, 1])
+      const rebuilt = original.annotate({ title: "Choices" })
+      strictEqual(rebuilt.literals, original.literals)
+      strictEqual(rebuilt.members, original.members)
+      strictEqual(rebuilt.mapMembers((members) => members).members, original.members)
+      const pick = rebuilt.pick
+      deepStrictEqual(pick([1]).literals, [1])
+      const transform = rebuilt.transform
+      const converted = transform(["a", "b"])
+      strictEqual(converted.members[0].from, original.members[0])
+      strictEqual(Schema.decodeUnknownSync(converted)(1), "b")
+      strictEqual(Schema.encodeUnknownSync(converted)("a"), 0)
+    })
+
     it("red, green, blue", async () => {
       const schema = Schema.Literals(["red", "green", "blue"])
 
@@ -623,6 +697,111 @@ Missing key
     strictEqual(Schema.optionalKey(schema).ast, schema.ast)
   })
 
+  it("preserves the wrapped schema when rebuilding keys and projections", () => {
+    const source = Schema.NumberFromString
+    const key = Schema.optionalKey(source).annotate({ title: "Key" })
+    strictEqual(Schema.requiredKey(key), source)
+    strictEqual(Schema.readonlyKey(Schema.mutableKey(key).annotate({ title: "Mutable" })), key)
+    strictEqual(Schema.required(Schema.optional(source).annotate({ title: "Optional" })), source)
+    strictEqual(Schema.toType(source).annotate({ title: "Type" }).schema, source)
+    strictEqual(Schema.toEncoded(source).annotate({ title: "Encoded" }).schema, source)
+    const array = Schema.Array(source)
+    strictEqual(Schema.mutable(array).annotate({ title: "Array" }).schema, array)
+  })
+
+  it("preserves the original schema when rebuilding defaults, refinements and middleware", () => {
+    const source = Schema.String
+    const wrappers = [
+      Schema.toCodecJson(source),
+      Schema.toCodecStringTree(source),
+      Schema.toCodecGoJson(source),
+      source.pipe(Schema.withConstructorDefault(Effect.succeed("default"))),
+      source.pipe(Schema.refine((value): value is "a" => value === "a")),
+      source.pipe(Schema.middlewareDecoding((effect) => effect)),
+      source.pipe(Schema.middlewareEncoding((effect) => effect)),
+      source.pipe(Schema.overrideToCodecIso(source, {
+        decode: SchemaGetter.passthrough(),
+        encode: SchemaGetter.passthrough()
+      }))
+    ]
+    for (const wrapper of wrappers) {
+      strictEqual(wrapper.annotate({ title: "Rebuilt" }).schema, source)
+      strictEqual(wrapper.annotateKey({ title: "Field" }).schema, source)
+    }
+    const tag = Schema.tag("A")
+    const record = Schema.Struct({ _tag: tag.annotate({ title: "Tag" }) })
+    deepStrictEqual(record.make({}), { _tag: "A" })
+  })
+
+  it("shares the inner schema when a rebuilt tag or optional field is read first", () => {
+    for (const field of [Schema.tag("A"), Schema.optional(Schema.String)]) {
+      const rebuilt = field.annotateKey({ title: "Field" })
+      Object.freeze(field)
+      const inner = rebuilt.schema
+      strictEqual(field.schema, inner)
+      strictEqual({ ...field }.schema, inner)
+      strictEqual(SchemaAST.replaceContext(field.ast, undefined), inner.ast)
+    }
+  })
+
+  it("rebuilds arrays and wrappers with their original arguments through subclasses", () => {
+    const source = Schema.String
+    const replacement = source.annotate({ title: "Replacement" })
+    class Values extends Schema.Array(source) {
+      static override readonly value = replacement
+    }
+    class Field extends Schema.optionalKey(source) {
+      static override readonly schema = replacement
+    }
+    const rebuilt = Values.annotate({ title: "List" }).check(Schema.isMinLength(1))
+    strictEqual(rebuilt.value, source)
+    strictEqual(Field.annotateKey({ title: "Field" }).schema, source)
+    assertTrue(Schema.is(rebuilt)(["a"]))
+    assertFalse(Schema.is(rebuilt)([]))
+    strictEqual(Values.value, replacement)
+    strictEqual(Field.schema, replacement)
+  })
+
+  it("keeps explicit Schema.make options when copying built-in schemas", () => {
+    for (
+      const original of [
+        Schema.Array(Schema.Number),
+        Schema.optionalKey(Schema.Number),
+        Schema.Literal("a"),
+        Schema.Literals(["x", "y"]),
+        Schema.Struct({ a: Schema.Number }),
+        Schema.Tuple([Schema.Number]),
+        Schema.Union([Schema.Number, Schema.String]),
+        Schema.NumberFromString
+      ]
+    ) {
+      const copy = Schema.make<typeof original>(original.ast, { ...original, label: "copy" })
+      strictEqual(Reflect.get(copy.annotate({ title: "Copy" }), "label"), "copy")
+    }
+  })
+
+  it("keeps the defining literal's transform across inherited rebuilds", () => {
+    const original = Schema.Literal("a")
+    class Derived extends original {
+      static override readonly transform = Schema.Literal("a").transform
+    }
+    const rebuilt = Derived.annotate({ title: "First" }).annotate({ title: "Second" })
+    strictEqual(rebuilt.transform, original.transform)
+    strictEqual(rebuilt.transform("b").from, original)
+  })
+
+  it("reuses the original conversion through multiple inherited rebuilds", () => {
+    class Amount extends Schema.NumberFromString {
+      static override readonly from = Schema.String.annotate({ title: "Other" })
+    }
+    const positive = Amount.annotate({ title: "Amount" }).check(Schema.isGreaterThan(0))
+    strictEqual(positive.from, Schema.NumberFromString.from)
+    strictEqual(positive.to, Schema.NumberFromString.to)
+    strictEqual(Schema.decodeUnknownSync(positive)("1"), 1)
+    strictEqual(Schema.encodeSync(positive)(1), "1")
+    throws(() => Schema.decodeUnknownSync(positive)("0"))
+  })
+
   it("optionalKey & mutableKey", () => {
     const schema = Schema.String.pipe(Schema.optionalKey, Schema.mutableKey)
     strictEqual(schema.ast.context?.isOptional, true)
@@ -635,6 +814,21 @@ Missing key
     strictEqual(Schema.optional(Schema.String).ast, schema.ast)
     const nested = Schema.optional(schema)
     strictEqual(Schema.required(nested), schema)
+  })
+
+  it("keeps the union inside an optional field required and preserves its members", () => {
+    const source = Schema.NumberFromString
+    const field = Schema.optional(source)
+    const inner = field.schema
+    strictEqual(inner.members[0], source)
+    strictEqual(inner.members[1], Schema.Undefined)
+    strictEqual(inner.ast.context, undefined)
+    const decode = Schema.decodeUnknownSync(Schema.Struct({ field }))
+    deepStrictEqual(decode({}), {})
+    deepStrictEqual(decode({ field: undefined }), { field: undefined })
+    deepStrictEqual(decode({ field: "1" }), { field: 1 })
+    throws(() => Schema.decodeUnknownSync(Schema.Struct({ field: inner }))({}))
+    strictEqual(Schema.encodeUnknownSync(inner)(1), "1")
   })
 
   it("mutableKey", () => {
@@ -656,6 +850,37 @@ Missing key
   })
 
   describe("Struct", () => {
+    it("keeps fields and mapFields when rebuilding a struct", () => {
+      const fields = { id: Schema.NumberFromString }
+      const schema = Schema.Struct(fields)
+      const rebuilt = schema.annotate({ identifier: "User" })
+
+      strictEqual(schema.fields, fields)
+      strictEqual(rebuilt.fields, fields)
+      const extended = rebuilt.mapFields(Struct.assign({ name: Schema.String }))
+      const input = { id: "1", name: "Ada" }
+      const value = { id: 1, name: "Ada" }
+      assert.deepStrictEqual(Schema.decodeUnknownSync(extended)(input), value)
+      assert.deepStrictEqual(Schema.encodeSync(extended)(value), input)
+    })
+
+    it("preserves the original collection arguments through inherited rebuilds", () => {
+      const fields = { a: Schema.Number }
+      const elements = [Schema.String, Schema.Number] as const
+      class RecordSchema extends Schema.Struct(fields) {
+        static override readonly fields = { a: Schema.Number.annotate({ title: "Override" }) }
+      }
+      class TupleSchema extends Schema.Tuple(elements) {
+        static override readonly elements = [Schema.String.annotate({ title: "Override" }), Schema.Number] as const
+      }
+      class UnionSchema extends Schema.Union(elements) {
+        static override readonly members = [Schema.String.annotate({ title: "Override" }), Schema.Number] as const
+      }
+      strictEqual(RecordSchema.annotate({}).fields, fields)
+      strictEqual(TupleSchema.annotate({}).elements, elements)
+      strictEqual(UnionSchema.annotate({}).members, elements)
+    })
+
     it("discovers only enumerable own string and symbol field definitions", () => {
       const key = Symbol("key")
       const schema = Schema.Struct(withIgnoredProperties({ a: Schema.Number, [key]: Schema.String }))
@@ -663,6 +888,29 @@ Missing key
 
       assert.deepStrictEqual(Schema.decodeUnknownSync(schema)(input), input)
       assert.deepStrictEqual(Schema.encodeSync(schema)(input), input)
+    })
+
+    it("reads each field once in key order and keeps the original fields", () => {
+      const key = Symbol("id")
+      const reads: Array<PropertyKey> = []
+      const fields = Object.freeze({
+        get [key]() {
+          reads.push(key)
+          return Schema.String
+        },
+        get name() {
+          reads.push("name")
+          return Schema.String
+        },
+        get 1() {
+          reads.push("1")
+          return Schema.Number
+        }
+      })
+      const schema = Schema.Struct(fields)
+      strictEqual(schema.fields, fields)
+      deepStrictEqual(reads, ["1", "name", key])
+      deepStrictEqual(schema.ast.propertySignatures.map((p) => p.name), reads)
     })
 
     it("allows duplicate property signatures in the low-level AST constructor", () => {
@@ -675,6 +923,21 @@ Missing key
         []
       )
       deepStrictEqual(ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b", "a"])
+    })
+
+    it("clears an earlier default when a later signature omits the same field", () => {
+      const schema = Schema.make<Schema.Codec<unknown>>(
+        new SchemaAST.Objects([
+          new SchemaAST.PropertySignature(
+            "a",
+            Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("x"))).ast
+          ),
+          new SchemaAST.PropertySignature("a", Schema.optionalKey(Schema.Number).ast)
+        ], [])
+      )
+      const decode = Schema.decodeUnknownSync(schema)
+      deepStrictEqual(decode({}), {})
+      deepStrictEqual(decode({}, { errors: "all" }), {})
     })
 
     describe("onExcessProperty", () => {
@@ -1067,6 +1330,14 @@ Missing key
   })
 
   describe("Tuple", () => {
+    it("keeps the original elements and mapElements when rebuilt", () => {
+      const elements = [Schema.String, Schema.Number] as const
+      const rebuilt = Schema.Tuple(elements).annotate({})
+      strictEqual(rebuilt.elements, elements)
+      const extended = rebuilt.mapElements(Tuple.appendElement(Schema.Boolean))
+      assert.deepStrictEqual(Schema.decodeUnknownSync(extended)(["a", 1, true]), ["a", 1, true])
+    })
+
     it("A required element cannot follow an optional element", () => {
       throws(
         () => Schema.Tuple([Schema.optionalKey(Schema.String), Schema.String]),
@@ -1252,6 +1523,9 @@ Expected no excess property
 
   it("ArrayEnsure", async () => {
     const schema = Schema.ArrayEnsure(Schema.FiniteFromString)
+    strictEqual(schema.from.members[0], Schema.FiniteFromString)
+    strictEqual(schema.from.members[1].value, Schema.FiniteFromString)
+    strictEqual(schema.to.value.schema, Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)
 
     const decoding = asserts.decoding()
@@ -1643,7 +1917,75 @@ Expected a string including "c"`
       })
     })
 
+    it("keeps repeated bounds independent of annotations and aborts", () => {
+      for (
+        const check of [
+          Schema.isGreaterThan,
+          Schema.isGreaterThanOrEqualTo,
+          Schema.isLessThan,
+          Schema.isLessThanOrEqualTo,
+          Schema.isMinLength,
+          Schema.isMaxLength
+        ]
+      ) {
+        const first = check(1)
+        const custom = check(1, { message: "custom", expected: "one" })
+        const annotated = first.annotate({ message: "annotated" }).abort()
+        const next = check(1)
+        assert.notStrictEqual(first, next)
+        assert.notStrictEqual(first.annotations, next.annotations)
+        strictEqual(custom.annotations?.message, "custom")
+        strictEqual(custom.annotations?.expected, "one")
+        strictEqual(annotated.annotations?.message, "annotated")
+        strictEqual(annotated.aborted, true)
+        strictEqual(next.aborted, false)
+        strictEqual(next.annotations?.message, undefined)
+        strictEqual(next.annotations?.expected, first.annotations?.expected)
+      }
+    })
+
+    it("uses the normalized length for repeated string and array checks", () => {
+      for (const limit of [1, 2.9, 1.5, -1, 128, 1]) {
+        const size = Math.max(0, Math.floor(limit))
+        const min = Schema.isMinLength(limit)
+        const max = Schema.isMaxLength(limit)
+        deepStrictEqual(min.annotations?.representation?.payload, { minLength: size })
+        deepStrictEqual(max.annotations?.representation?.payload, { maxLength: size })
+        strictEqual(Schema.is(Schema.String.check(min))("x"), size <= 1)
+        strictEqual(Schema.is(Schema.Array(Schema.String).check(max))(["x"]), size >= 1)
+      }
+    })
+
     describe("Number checks", () => {
+      it("keeps distinct bounds and preserves signed zero across calls", () => {
+        for (const minimum of [0, -0, 32, 2 ** 32, 0.5, -1, 0]) {
+          const check = Schema.isGreaterThanOrEqualTo(minimum)
+          deepStrictEqual(check.annotations?.representation?.payload, { minimum })
+          strictEqual(Schema.is(Schema.Number.check(check))(0), minimum <= 0)
+        }
+      })
+
+      it("preserves numeric ordering, finite bounds and custom annotations", () => {
+        for (
+          const [check, compare] of [
+            [Schema.isGreaterThan, Order.isGreaterThan(Order.Number)],
+            [Schema.isGreaterThanOrEqualTo, Order.isGreaterThanOrEqualTo(Order.Number)],
+            [Schema.isLessThan, Order.isLessThan(Order.Number)],
+            [Schema.isLessThanOrEqualTo, Order.isLessThanOrEqualTo(Order.Number)]
+          ] as const
+        ) {
+          const filter = check(-0, { expected: "custom bound" })
+          strictEqual(filter.annotations?.expected, "custom bound")
+          const is = Schema.is(Schema.Number.check(filter))
+          for (const value of [NaN, -Infinity, -1, -0, 0, 1, Infinity]) {
+            strictEqual(is(value), compare(value, -0))
+          }
+          for (const bound of [NaN, -Infinity, Infinity]) {
+            assert.throws(() => check(bound), RangeError)
+          }
+        }
+      })
+
       it("isGreaterThan", async () => {
         const schema = Schema.Number.check(Schema.isGreaterThan(1))
         const asserts = new TestSchema.Asserts(schema)
@@ -2436,6 +2778,9 @@ Expected a value between -2147483648 and 2147483647`
 
       strictEqual(schema.from.ast._tag, "String")
       strictEqual(schema.to, Schema.Finite)
+      const rebuilt = schema.annotate({})
+      strictEqual(rebuilt.from, schema.from)
+      strictEqual(rebuilt.to, schema.to)
     })
 
     it("required to required", async () => {
@@ -2962,6 +3307,17 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  it("keeps declaration predicates separate across schema classes", () => {
+    class Positive extends Schema.declare((u): u is number => typeof u === "number" && u > 0) {}
+    class Negative extends Schema.declare((u): u is number => typeof u === "number" && u < 0) {}
+    deepStrictEqual(Positive.ast.typeParameters, [])
+    strictEqual(Positive.make(1), 1)
+    strictEqual(Negative.make(-1), -1)
+    assertFalse(Schema.is(Positive)(-1))
+    assertFalse(Schema.is(Negative)(1))
+    strictEqual(Schema.encodeSync(Positive.annotate({ title: "Positive" }))(1), 1)
+  })
+
   it("declare", async () => {
     const schema = Schema.declare(
       (u) => u instanceof File,
@@ -3120,6 +3476,26 @@ Expected a value between -2147483648 and 2147483647`
   })
 
   describe("RedactedFromValue", () => {
+    it("shares the original Redacted target and its options across annotations", async () => {
+      const schema = Schema.RedactedFromValue(Schema.FiniteFromString, { label: "secret", disallowEncode: true })
+      const rebuilt = schema.annotate({ title: "Amount" })
+      const target = rebuilt.to
+      strictEqual(rebuilt.from, Schema.FiniteFromString)
+      strictEqual(schema.to, target)
+      strictEqual(target.ast, SchemaAST.toType(schema.ast))
+      strictEqual(target.value.schema, Schema.FiniteFromString)
+      strictEqual(target.value.ast, target.ast.typeParameters[0])
+
+      const decoded = Schema.decodeUnknownSync(rebuilt)("1")
+      strictEqual(decoded.label, "secret")
+      assertFalse(Schema.is(target)(Redacted.make(1)))
+      await new TestSchema.Asserts(rebuilt).encoding().fail(decoded, `Cannot encode Redacted with label: "secret"`)
+      await new TestSchema.Asserts(Schema.toCodecJson(target)).encoding().fail(
+        decoded,
+        `Cannot serialize Redacted with label: "secret"`
+      )
+    })
+
     it("should decode a value", async () => {
       const schema = Schema.RedactedFromValue(Schema.FiniteFromString.check(Schema.isInt()))
       const asserts = new TestSchema.Asserts(schema)
@@ -3143,6 +3519,25 @@ Expected a value between -2147483648 and 2147483647`
   at ["value"]`
       )
     })
+  })
+
+  it("initializes a declaration with the parameter codecs for each direction", () => {
+    const parameters: Array<SchemaAST.AST> = []
+    const schema = Schema.declareConstructor<number, string>()(
+      [Schema.FiniteFromString],
+      ([value]) => {
+        parameters.push(value.ast)
+        return (input, _ast, options) => SchemaParser.decodeUnknownEffect(value)(input, options)
+      },
+      { title: "Amount" }
+    )
+    strictEqual(parameters.length, 0)
+    strictEqual(schema.ast.typeParameters[0], Schema.FiniteFromString.ast)
+    strictEqual(schema.ast.annotations?.title, "Amount")
+    strictEqual(Schema.decodeUnknownSync(schema)("2"), 2)
+    strictEqual(Schema.encodeUnknownSync(schema)(3), "3")
+    strictEqual(parameters[0], Schema.FiniteFromString.ast)
+    strictEqual(parameters[1], SchemaAST.flip(Schema.FiniteFromString.ast))
   })
 
   describe("Option", () => {
@@ -3180,6 +3575,22 @@ Expected a value between -2147483648 and 2147483647`
   at ["value"]`
       )
     })
+  })
+
+  it("shares the Option target when a rebuilt schema is read first", () => {
+    const schema = Schema.OptionFromNullOr(Schema.FiniteFromString)
+    const rebuilt = schema.annotate({ title: "Amount" })
+    Object.freeze(schema)
+    const target = rebuilt.to
+    strictEqual(schema.to, target)
+    strictEqual({ ...schema }.to, target)
+    strictEqual(rebuilt.from, schema.from)
+    strictEqual(schema.from.ast, schema.ast.encoding?.[0].to)
+    strictEqual(target.ast, SchemaAST.toType(schema.ast))
+    strictEqual(target.value.schema, Schema.FiniteFromString)
+    strictEqual(target.value.ast, target.ast.typeParameters[0])
+    deepStrictEqual(Schema.decodeUnknownSync(target)(Option.some(1)), Option.some(1))
+    deepStrictEqual(Schema.decodeUnknownSync(rebuilt)("1"), Option.some(1))
   })
 
   it("OptionFromNullOr", async () => {
@@ -3737,6 +4148,21 @@ Expected a value between -2147483648 and 2147483647`
 
       strictEqual((rebuilt as any).name, "CustomSchema")
       strictEqual((rebuilt as any).length, 2)
+    })
+
+    it("keeps explicit fields when rebuilding a schema made from another schema's properties", () => {
+      const original = Schema.Struct({ id: Schema.Number })
+      const marker = Symbol()
+      const schema = Schema.make<typeof original>(original.ast, {
+        ...original,
+        name: "Row",
+        [marker]: 1
+      })
+      const rebuilt = schema.annotate({}).annotate({ title: "Record" })
+      strictEqual(Reflect.get(rebuilt, "name"), "Row")
+      strictEqual(Reflect.get(rebuilt, marker), 1)
+      strictEqual(rebuilt.fields, original.fields)
+      strictEqual(rebuilt.ast.annotations?.title, "Record")
     })
 
     it("assigns options", () => {
@@ -4340,9 +4766,30 @@ Expected a value between -2147483648 and 2147483647`
     })
 
     describe("Literals keys", () => {
-      it("deduplicates repeated literal keys", () => {
-        const schema = Schema.Record(Schema.Literals(["a", "a", "b"]), Schema.Number)
-        deepStrictEqual(schema.ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b"])
+      it("rejects numeric and string names for the same property", () => {
+        for (const keys of [[1, "1"], ["1", 1], [-0, "0"], ["0", -0]] as const) {
+          assert.throws(() => Schema.Record(Schema.Literals(keys), Schema.String), /Duplicate identifier/)
+          assert.throws(
+            () => Schema.Record(Schema.Enum({ first: keys[0], second: keys[1] }), Schema.String),
+            /Duplicate identifier/
+          )
+        }
+      })
+
+      it("deduplicates identical keys while preserving distinct names", () => {
+        const first = Symbol("key")
+        const second = Symbol("key")
+        const schema = Schema.Record(
+          Schema.Union([
+            Schema.Literals(["a", "a", "b", 1, 1, "01", "Symbol(key)"]),
+            Schema.UniqueSymbol(first),
+            Schema.UniqueSymbol(first),
+            Schema.UniqueSymbol(second)
+          ]),
+          Schema.String
+        )
+        const names = ["a", "b", 1, "01", "Symbol(key)", first, second]
+        deepStrictEqual(schema.ast.propertySignatures.map((property) => property.name), names)
       })
 
       it("Record(Literals, Number)", async () => {
@@ -4488,6 +4935,17 @@ Expected a value between -2147483648 and 2147483647`
   })
 
   describe("Union", () => {
+    it("uses the members and mode of the class being mapped", () => {
+      class A extends Schema.Union([Schema.String, Schema.Number], { mode: "oneOf" }) {}
+      class B extends Schema.Union([Schema.Boolean, Schema.String]) {}
+      const b = B.mapMembers((members) => members)
+      const a = A.mapMembers((members) => members)
+      strictEqual(a.members, A.members)
+      strictEqual(a.ast.options?.mode, "oneOf")
+      strictEqual(b.members, B.members)
+      strictEqual(b.ast.options, undefined)
+    })
+
     it("empty", async () => {
       const schema = Schema.Union([])
       const asserts = new TestSchema.Asserts(schema)
@@ -5193,6 +5651,17 @@ Expected a value between -2147483648 and 2147483647`
   })
 
   describe("StructWithRest", () => {
+    it("rejects numeric and string names shared by independent schemas", () => {
+      for (const keys of [[1, "1"], ["1", 1]] as const) {
+        const first = Schema.Record(Schema.Literal(keys[0]), Schema.String)
+        for (const value of [Schema.String, Schema.FiniteFromString]) {
+          const second = Schema.Record(Schema.Literal(keys[1]), value)
+          assert.throws(() => Schema.StructWithRest(first, [second]), /Duplicate identifier/)
+          assert.throws(() => Schema.StructWithRest(Schema.Struct({}), [first, second]), /Duplicate identifier/)
+        }
+      }
+    })
+
     it("should throw an error if there are duplicate property signatures", () => {
       throws(
         () =>
@@ -6385,6 +6854,16 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  it("File guard accepts files when File is installed after import", async () => {
+    vi.resetModules()
+    vi.stubGlobal("File", undefined)
+    const schema = await import("effect/Schema").finally(() => {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    })
+    assertTrue(schema.is(schema.File)(new File([], "a.txt")))
+  })
+
   it("FormData guard", () => {
     const is = Schema.is(Schema.FormData)
     assertTrue(is(new FormData()))
@@ -6471,6 +6950,61 @@ Expected a value between -2147483648 and 2147483647`
         `Expected a value with a length of at least 1
   at ["a"]`
       )
+    }
+  })
+
+  it("form encoders reject cycles with a SchemaError containing the field path", async () => {
+    const cycle: Record<string, unknown> = {}
+    cycle.self = cycle
+
+    for (
+      const [schema, path] of [
+        [Schema.fromFormData(Schema.Struct({})), "self"],
+        [Schema.fromURLSearchParams(Schema.Struct({})), "self"],
+        [Schema.fromFormData(Schema.Record(Schema.String, Schema.Any)), "self[self]"]
+      ] as const
+    ) {
+      await new TestSchema.Asserts(schema).encoding().fail(cycle, `TypeError: Circular reference at ${path}`)
+    }
+
+    const array: Array<unknown> = ["a"]
+    array.push(array)
+    const child: Record<string, unknown> = {}
+    const parent = { child }
+    child.parent = parent
+
+    for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+      const encoding = new TestSchema.Asserts(schema).encoding()
+      await encoding.fail(array, "TypeError: Circular reference at 1")
+      await encoding.fail({ items: array }, "TypeError: Circular reference at items[1]")
+      await encoding.fail(parent, "TypeError: Circular reference at child[parent]")
+    }
+  })
+
+  it.effect("form encoders allow shared objects and arrays across branches", () =>
+    Effect.gen(function*() {
+      const shared = { name: "Alice" }
+      const array = [shared]
+      const input = { a: shared, b: shared, c: array, d: array }
+      for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+        const encoded = yield* Schema.encodeUnknownEffect(schema)(input)
+        deepStrictEqual(Array.from(encoded.entries()), [
+          ["a[name]", "Alice"],
+          ["b[name]", "Alice"],
+          ["c[0][name]", "Alice"],
+          ["d[0][name]", "Alice"]
+        ])
+      }
+    }))
+
+  it("form encoders turn property access exceptions into SchemaErrors", async () => {
+    const input = {
+      get name(): string {
+        throw new Error("Cannot read name")
+      }
+    }
+    for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+      await new TestSchema.Asserts(schema).encoding().fail(input, "Error: Cannot read name")
     }
   })
 
@@ -7291,11 +7825,20 @@ Expected a value between -2147483648 and 2147483647`
       await decoding.succeed(new A({ a: "a" }))
     })
 
-    it("should memoize the ast", () => {
+    it("shares the class declaration and its original schemas across rebuilds", () => {
       class A extends Schema.Class<A>("A")({
-        a: Schema.String
+        a: Schema.FiniteFromString
       }) {}
-      assertTrue(A.ast === A.ast)
+      const nested = Schema.Struct({ value: A })
+      const annotated = A.annotate({ title: "Annotated" })
+      const rebuilt = A.rebuild(A.ast)
+      strictEqual(nested.ast.propertySignatures[0].type, A.ast)
+      strictEqual(annotated.from, rebuilt.from)
+      strictEqual(annotated.to, rebuilt.to)
+      strictEqual(rebuilt.to.ast.encoding, undefined)
+      const value = Schema.decodeUnknownSync(annotated)({ a: "1" })
+      assertTrue(value instanceof A)
+      strictEqual(value.a, 1)
     })
 
     it("should set the identifier annotation", () => {
@@ -7737,6 +8280,17 @@ Expected a value between -2147483648 and 2147483647`
         strictEqual(B.aStatic, "value")
       })
     })
+
+    it("only enumerates own fields in for...in", () => {
+      class A extends Schema.Class<A>("A")({ a: Schema.String }) {}
+      const instance = new A({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in instance) {
+        keys.push(key)
+      }
+      assert.deepStrictEqual(keys, ["a"])
+      assert.strictEqual(String(instance), `A({"a":"x"})`)
+    })
   })
 
   describe("TaggedClass", () => {
@@ -7844,6 +8398,16 @@ Expected a value between -2147483648 and 2147483647`
           parseOptions: { onExcessProperty: "error" }
         })
       )
+    })
+
+    it("only enumerates own fields in for...in", () => {
+      class A extends Schema.TaggedClass<A>()("A", { a: Schema.String }) {}
+      const instance = new A({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in instance) {
+        keys.push(key)
+      }
+      assert.deepStrictEqual(keys, ["_tag", "a"])
     })
   })
 
@@ -8013,6 +8577,17 @@ Expected a value between -2147483648 and 2147483647`
       }) {}
       const err = new E({ message: "my message" })
       strictEqual(String(err), `E: my message`)
+    })
+
+    it("does not expose inherited name to for...in enumeration", () => {
+      class E extends Schema.Error<E>("E")({ a: Schema.String }) {}
+      const err = new E({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in err) {
+        keys.push(key)
+      }
+      assert.strictEqual(err.name, "E")
+      assert.isFalse(keys.includes("name"))
     })
   })
 
@@ -9423,6 +9998,9 @@ Expected a value between -2147483648 and 2147483647`
       const options: SchemaAST.UnionOptions = { mode: "oneOf" }
       const schema = Schema.Union([Schema.String, Schema.Number], options)
 
+      const rebuilt = schema.annotate({})
+      strictEqual(rebuilt.members, schema.members)
+      strictEqual(rebuilt.mapMembers(Tuple.appendElement(Schema.Boolean)).ast.options, options)
       strictEqual(schema.mapMembers(Tuple.appendElement(Schema.Boolean)).ast.options, options)
       const flipped = Schema.flip(schema).ast
       assertTrue(SchemaAST.isUnion(flipped))
@@ -9566,6 +10144,18 @@ Expected a value between -2147483648 and 2147483647`
         (e) => {
           assertInclude(String(e), "Duplicate encoded keys")
         }
+      )
+    })
+
+    it("allows inherited names as encoded keys and rejects repeated own keys", () => {
+      const schema = Schema.Struct({ a: Schema.String, b: Schema.Number })
+      const codec = schema.pipe(Schema.encodeKeys({ a: "__proto__", b: "constructor" }))
+      const input = { ["__proto__"]: "ok", constructor: 1 }
+      deepStrictEqual(Schema.decodeUnknownSync(codec)(input), { a: "ok", b: 1 })
+      deepStrictEqual(Schema.encodeUnknownSync(codec)({ a: "ok", b: 1 }), input)
+      throws(
+        () => schema.pipe(Schema.encodeKeys({ a: "__proto__", b: "__proto__" })),
+        "Duplicate encoded keys: \"__proto__\""
       )
     })
   })
@@ -9820,6 +10410,19 @@ pointed message
 
   describe("Tagged unions", () => {
     describe("toTaggedUnion", () => {
+      it("uses the decoded tuple type for guards", () => {
+        const tag = Symbol("tag")
+        const member = Schema.Tuple([Schema.UniqueSymbol(tag), Schema.FiniteFromString])
+        const union = Schema.Union([member, Schema.Tuple([Schema.Literal("other"), Schema.Boolean])])
+        const schema = union.pipe(Schema.toTaggedUnion(0))
+
+        strictEqual(schema, union)
+        strictEqual(schema.cases[tag], member)
+        deepStrictEqual(schema.discriminants, [tag, "other"])
+        assertTrue(schema.guards[tag]([tag, 1]))
+        assertFalse(schema.guards[tag]([tag, "1"]))
+      })
+
       it("should augment a union of structs", () => {
         const b = Symbol.for("B")
         const schema = Schema.Union([
@@ -9975,7 +10578,14 @@ pointed message
         assertTrue(Object.hasOwn(schema.cases, "__proto__"))
         strictEqual(schema.cases["__proto__"], member)
         assertTrue(Object.hasOwn(schema.guards, "__proto__"))
-        assertTrue(schema.guards["__proto__"]({ event: "__proto__", value: "a" }))
+        const value = { event: "__proto__", value: "a" } as const
+        assertTrue(schema.guards["__proto__"](value))
+        strictEqual(schema.matchOrElse(value, {}, () => "fallback"), "fallback")
+        strictEqual(schema.match({ ["__proto__"]: (x) => x.value })(value), "a")
+        throws(
+          () => Schema.Union([member, member]).pipe(Schema.toTaggedUnion("event")),
+          "Duplicate discriminant: __proto__"
+        )
       })
 
       it("should augment a union of classes", () => {
@@ -9997,6 +10607,17 @@ pointed message
     })
 
     describe("TaggedUnion", () => {
+      it("keeps the public case key when a field overrides the tag", () => {
+        const schema = Schema.TaggedUnion({ Original: { _tag: Schema.Literal("Override") } })
+        deepStrictEqual(Object.keys(schema.cases), ["Original"])
+        deepStrictEqual(Object.keys(schema.guards), ["Override"])
+        deepStrictEqual(Schema.decodeUnknownSync(schema)({ _tag: "Override" }), { _tag: "Override" })
+        throws(
+          () => Schema.TaggedUnion({ Original: { _tag: Schema.Literal("Override") }, Override: {} }),
+          "Duplicate discriminant: Override"
+        )
+      })
+
       it("should create a tagged union", () => {
         const schema = Schema.TaggedUnion({
           A: { a: Schema.String },
@@ -10024,7 +10645,9 @@ pointed message
 
         // guards
         assertTrue(schema.guards.A({ _tag: "A", a: "a" }))
-        assertTrue(schema.guards.B({ _tag: "B", b: 1 }))
+        const isB = schema.guards.B
+        assertFalse(isB({ _tag: "B", b: "1" }))
+        assertTrue(isB({ _tag: "B", b: 1 }))
         assertTrue(schema.guards.C({ _tag: "C", c: true }))
         assertFalse(schema.guards.A({ _tag: "A", b: 1 }))
         assertFalse(schema.guards.B({ _tag: "B", a: "a" }))

@@ -212,7 +212,45 @@ const Keys = Html.component({
   ]
 })
 
+const assertCaller = (exit: Exit.Exit<unknown, unknown>, before: Error) => {
+  if (Exit.isSuccess(exit)) return assert.fail("Expected a failure")
+  const error = Cause.squash(exit.cause)
+  assert.instanceOf(error, Error)
+  const line = Number(before.stack?.match(/HtmlPlay\.test\.ts:(\d+)/)?.[1])
+  const first = error.stack?.split("\n").find((frame) => frame.trimStart().startsWith("at "))
+  assert.include(first, `HtmlPlay.test.ts:${line + 1}:`)
+}
+
 describe("HtmlPlay", () => {
+  it.effect("reports the make call when the last click is unacknowledged", () =>
+    Effect.gen(function*() {
+      const before = new Error()
+      const make = HtmlPlay.make(Fields, {})
+      const exit = yield* Effect.exit(play(Effect.flatMap(make, (p) => p.click("Quiet"))))
+      assert.match(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "", /the last click produced no message/)
+      assertCaller(exit, before)
+    }))
+
+  it.effect("reports the make call when the stack has no error header", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const previous = Error.prepareStackTrace
+        Error.prepareStackTrace = (_, frames) => frames.map((frame) => `    at ${frame}`).join("\n")
+        return previous
+      }),
+      () =>
+        Effect.gen(function*() {
+          const before = new Error()
+          const make = HtmlPlay.make(Fields, {})
+          const exit = yield* Effect.exit(play(Effect.flatMap(make, (p) => p.click("Quiet"))))
+          assertCaller(exit, before)
+        }),
+      (previous) =>
+        Effect.sync(() => {
+          Error.prepareStackTrace = previous
+        })
+    ))
+
   it.effect("focus follows a roving tab stop on TestHost alone, and toBeFocused names the element that has focus", () =>
     Effect.gen(function*() {
       // Tests share the document and run concurrently, so another can take
@@ -684,7 +722,7 @@ describe("HtmlPlay", () => {
                 .on("mousedown", "md")
                 .on("pointerup", ({ pointerId }) => `pu${pointerId}`)
                 .on("mouseup", ({ pointerId }) => `mu${pointerId}`)
-                .on("click", model.pressed ? "ck-down" : "ck-up")
+                .on("click", ({ clickCount }) => `${model.pressed ? "ck-down" : "ck-up"}:${clickCount}`)
                 .children(model.pressed ? "AllDown" : "All"),
               h.button.on("pointerdown", "pd-cancel", { preventDefault: true })
                 .on("mousedown", "md")
@@ -719,7 +757,7 @@ describe("HtmlPlay", () => {
       })
       const p = yield* HtmlPlay.make(Sequence, {})
       yield* p.click("All")
-      yield* p.expect(log).toHaveText("pd|md|pu1|mu-1|ck-down|submit")
+      yield* p.expect(log).toHaveText("pd|md|pu1|mu-1|ck-down:1|submit")
       yield* p.click("CancelPD")
       yield* p.expect(log).toHaveText(/\|pd-cancel\|pu\|ck\|submit$/)
       yield* p.click("CancelMouse")
@@ -730,7 +768,9 @@ describe("HtmlPlay", () => {
       yield* p.expect(log).toHaveText(/\|remove-down$/)
       yield* p.click("Disable")
       yield* p.expect(log).toHaveText(/\|disable-down$/)
+      const before = new Error()
       const exit = yield* Effect.exit(p.click("Unhandled"))
+      assertCaller(exit, before)
       assert.match(
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
         /nothing handles "click"/

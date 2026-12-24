@@ -140,6 +140,10 @@ export const make = () => {
     getBoundingClientRect(node: any) {
       return rects.get(node.tag)
     },
+    measure(node: any, callback) {
+      const [x, y, width, height] = rects.get(node.tag) ?? [0, 0, 0, 0]
+      callback(x, y, width, height, x, y)
+    },
     sendAccessibilityEvent(node: any, type) {
       accessibilityEvents.push([node.tag, type])
     },

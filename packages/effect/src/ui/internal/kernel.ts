@@ -32,7 +32,7 @@ export interface Host<N = any> {
     | ((
       owner: Instance,
       rec: Rec,
-      slot: string | undefined,
+      slot: Drawer | undefined,
       // May be a lazy component that hasn't loaded.
       component: Runnable
     ) => boolean)
@@ -158,7 +158,7 @@ export interface Runnable {
     | ((
       owner: Instance,
       rec: Rec,
-      at: string | undefined
+      at: Drawer | undefined
     ) => Runnable | null | undefined)
     | undefined
   readonly "~cause"?: (() => Cause.Cause<unknown> | undefined) | undefined
@@ -222,6 +222,11 @@ export interface BoundEntry {
 }
 
 /** @internal */
+export interface SavedProps {
+  readonly value: unknown
+}
+
+/** @internal */
 export interface Next {
   readonly model: unknown
   readonly commands: ReadonlyArray<unknown>
@@ -229,6 +234,8 @@ export interface Next {
   readonly lists?: ReadonlyArray<unknown> | undefined
   readonly sends?: ReadonlyArray<unknown> | undefined
   readonly viewTransition?: ReadonlyArray<string> | undefined
+  /** The props an adopted Model was saved under, boxed as they may be `undefined`. */
+  readonly savedProps?: SavedProps | undefined
 }
 
 /** @internal */
@@ -342,7 +349,6 @@ export interface Tree {
   readonly context?: Context.Context<any> | undefined
   closing?: Set<Fiber.Fiber<any, any>> | undefined
   building?: Set<{ readonly flush: number }> | undefined
-  flush?: (() => number) | undefined
   builds?: number | undefined
   failedBuild?: number | undefined
   cached?: (() => void) | undefined
@@ -386,6 +392,8 @@ export interface Tree {
   dirty: Array<Instance>
   scheduled: boolean
   flushing: boolean
+  /** How many flushes began after the mount's. A flush that a view transition holds counts again as it resumes. */
+  flushCount: number
   closed: boolean
 }
 
@@ -418,13 +426,28 @@ export interface Provided {
   held: boolean
 }
 
+/**
+ * What draws a child, when that isn't its `parent`: a headless instance, or
+ * a slot placed in `under`.
+ *
+ * @internal
+ */
+export interface Drawer {
+  readonly path: string
+  readonly depth: number
+  readonly under: Drawer | undefined
+  readonly parent?: Instance | undefined
+  readonly dirty?: boolean
+}
+
 /** @internal */
-export class Instance {
+export class Instance implements Drawer {
   declare readonly tree: Tree
   declare readonly component: Runnable
   declare readonly parent: Instance | undefined
   declare readonly at: Rec | undefined
-  declare under: string | undefined
+  declare readonly under: Drawer | undefined
+  /** Greater than that of everything that draws it, so a flush renders those first. */
   declare readonly depth: number
   declare props: unknown
   declare env: Env
@@ -434,7 +457,7 @@ export class Instance {
   closed = false
   failure: Cause.Cause<unknown> | undefined = undefined
   live = 0
-  lazy: unknown = undefined
+  lazy: View.Lazies | undefined = undefined
   placed: Map<string, Placed> | undefined = undefined
   closers: Array<() => void> | undefined = undefined
   declare runs: Runs | undefined
@@ -467,7 +490,8 @@ export class Instance {
     this.parent = parent
     this.at = at
     this.under = slot
-    this.depth = parent === undefined ? 0 : parent.depth + 1
+    const above = slot ?? parent
+    this.depth = above === undefined ? 0 : above.depth + 1
     this.props = props
     this.env = env
   }
@@ -478,7 +502,7 @@ export class Instance {
       return this.named = "/" + this.component.definition.name
     }
     const view = at.v as View.Child<any, any>
-    return this.named = (this.under || this.parent!.path) + "/" +
+    return this.named = (this.under ?? this.parent!).path + "/" +
       segmentOf(view.component, view.key)
   }
   /**
@@ -517,7 +541,7 @@ interface Placed {
   content: unknown
 }
 
-let slot: string | undefined
+let slot: Drawer | undefined
 let busy = 0
 let receiving: Instance | undefined
 let shown = 0
@@ -806,11 +830,15 @@ const receive = (
   if (!inst.closed) deliver(inst, message, source)
 }
 
-// Runs `update` and applies its step. Returns whether `applied` synced `inst`.
+// A step and its log entry, to apply with `applied`.
+type Step = readonly [next: Next, seq: number | undefined | void]
+
+// Runs `update` and applies its step, or adds it to `later` to apply. Returns whether `update` stepped.
 const deliver = (
   inst: Instance,
   message: unknown,
-  source: unknown
+  source: unknown,
+  later?: Array<Step>
 ): boolean => {
   const slow = inst.tree.slow
   const from = slow?.update && slow.now()
@@ -850,7 +878,8 @@ const deliver = (
     inst.tree.transitions?.request(next.viewTransition)
   }
   if (next.commands.length > 0) issueAll(inst, next, seq, messageTag(message))
-  applied(inst, next, seq)
+  if (later === undefined) applied(inst, next, seq)
+  else later.push([next, seq])
   return true
 }
 
@@ -922,30 +951,20 @@ const byDepth = (a: Instance, b: Instance): number => a.depth - b.depth
 export const renderAbove = (inst: Instance): void => {
   const dirty = inst.tree.dirty
   if (busy > 0 || dirty.length === 0) return
-  const above: Array<Instance> = []
+  const above: Array<Drawer> = []
   let top = -1
-  let drawn = inst.under !== undefined
-  for (let at = inst.parent; at !== undefined; at = at.parent) {
+  for (let at = inst.under ?? inst.parent; at !== undefined; at = at.under ?? at.parent) {
     if (at.dirty) top = above.length
     above.push(at)
-    if (at.under !== undefined) drawn = true
-  }
-  if (drawn) {
-    const path = inst.path
-    above.length = 0
-    for (let index = 0; index < dirty.length; index++) {
-      const at = dirty[index]!
-      if (at.dirty && path.startsWith(at.path + "/")) above.push(at)
-    }
-    above.sort(byPathLength)
-    top = above.length - 1
   }
   if (top < 0) return
   const outer = receiving
   receiving = inst
   try {
+    // Rendering one can make those below it dirty, so each is checked at its turn.
     for (let index = top; index >= 0; index--) {
-      const next = above[index]!
+      // A slot is never closed or dirty.
+      const next = above[index] as Instance
       if (next.closed) return
       if (next.dirty) renderDirty(next)
     }
@@ -953,8 +972,6 @@ export const renderAbove = (inst: Instance): void => {
     receiving = outer
   }
 }
-
-const byPathLength = (a: Instance, b: Instance): number => b.path.length - a.path.length
 
 const renderDirty = (inst: Instance): void => {
   const log = inst.tree.log
@@ -977,6 +994,13 @@ export const flush = (
   }
 }
 
+/**
+ * The flush that renders a change made now: the running one, or else the next.
+ *
+ * @internal
+ */
+export const since = (tree: Tree): number => tree.flushing ? tree.flushCount : tree.flushCount + 1
+
 /** @internal */
 export const flushAfter = (tree: Tree, work: () => void): void => {
   tree.scheduled = true
@@ -989,6 +1013,7 @@ export const flushAfter = (tree: Tree, work: () => void): void => {
 
 const flushNow = (tree: Tree, from: bigint | undefined): void => {
   tree.scheduled = true
+  if (!tree.flushing) tree.flushCount++
   tree.flushing = true
   for (;;) {
     if (tree.closed) return
@@ -1082,8 +1107,8 @@ export const authorOf = (inst: Instance): Instance =>
     ? inst.parent!
     : inst
 
-// Inits `inst`: its Model, Commands and first sync, without its view.
-const boot = (inst: Instance): readonly [Next, number | undefined | void] | undefined => {
+// Inits `inst`: its Model and Commands, without its view. Returns the steps to apply once it renders.
+const boot = (inst: Instance): Array<Step> | undefined => {
   let first: Next
   const component = inst.component
   try {
@@ -1105,7 +1130,24 @@ const boot = (inst: Instance): readonly [Next, number | undefined | void] | unde
   component.boot?.(inst)
   issueAll(inst, first, seq, "init")
   component["~first"]?.(inst)
-  return inst.closed ? undefined : [first, seq]
+  const steps: Array<Step> = [[first, seq]]
+  // A Model adopted under other props than it was saved under gets onPropsChange's message before the first render.
+  const saved = first.savedProps
+  const onPropsChange = component.onPropsChange
+  if (saved !== undefined && onPropsChange !== undefined && !inst.closed && !propsEqual(inst.props, saved.value)) {
+    let message: unknown
+    try {
+      message = onPropsChange(inst.props, saved.value)
+    } catch (error) {
+      fail(inst, "props", Cause.die(error))
+    }
+    if (message !== undefined) deliver(inst, message, propsSource, steps)
+  }
+  return inst.closed ? undefined : steps
+}
+
+const applyAll = (inst: Instance, steps: ReadonlyArray<Step>): void => {
+  for (let index = 0; index < steps.length; index++) applied(inst, steps[index][0], steps[index][1])
 }
 
 /**
@@ -1118,7 +1160,7 @@ export const paint = (inst: Instance, parent?: unknown): Rec | undefined => {
   const from = born.length
   const fallbacks = shown
   const by = authorOf(inst)
-  slot = by === inst ? undefined : inst.path
+  slot = by === inst ? undefined : inst
   busy++
   try {
     // A dirty bound child placed before its own render follows its shared reads first.
@@ -1152,7 +1194,7 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
   try {
     const booted = boot(inst)
     const rendered = booted && paint(inst, parent)
-    if (rendered !== undefined) applied(inst, booted![0], booted![1])
+    if (rendered !== undefined) applyAll(inst, booted!)
     return rendered
   } finally {
     busy--
@@ -1190,7 +1232,7 @@ export const bindChild = (
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)
-    if (booted !== undefined) applied(child, booted[0], booted[1])
+    if (booted !== undefined) applyAll(child, booted)
     return child
   } finally {
     busy--
@@ -1315,7 +1357,7 @@ const render = (inst: Instance): void => {
   const from = born.length
   const fallbacks = shown
   const by = authorOf(inst)
-  slot = by === inst ? undefined : inst.path
+  slot = by === inst ? undefined : inst
   busy++
   try {
     inst.component["~render"]?.(inst)
@@ -1543,7 +1585,7 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
 export const settle = (
   owner: Instance,
   rec: Rec,
-  at: string | undefined
+  at: Drawer | undefined
 ): void => {
   if (rec.inst !== owner || owner.closed) return
   // Schedule a flush before building so beforeCommit mounts wait until after placement.
@@ -1554,6 +1596,7 @@ export const settle = (
   wake(owner.tree)
   const old = rec.kids![0]!
   const outer = slot
+  const from = born.length
   slot = at
   try {
     if (
@@ -1586,8 +1629,9 @@ export const settle = (
     unplace(host, parentNode, old)
     release(owner, old)
   } catch (error) {
-    fail(owner, "view", Cause.die(error))
+    fail(owner, "view", Cause.die(error), undefined, from)
   } finally {
+    born.length = from
     slot = outer
   }
 }
@@ -1604,13 +1648,13 @@ const contentOf = (
   const noText = view.noText
   if (noText !== undefined) {
     views = views.map((node) => {
-      if (node._tag === "Text") throw new Error(slot + ": " + noText)
+      if (node._tag === "Text") throw new Error(slot!.path + ": " + noText)
       return node._tag === "Outlet" && node.noText !== noText
         ? { _tag: "Outlet", name: node.name, noText }
         : node
     })
   }
-  if (dev) checkContent(slot!, views)
+  if (dev) checkContent(slot!.path, views)
   return views
 }
 
@@ -1622,6 +1666,12 @@ const slotOf = (receiver: Instance, name: string): unknown =>
   receiver.at === undefined
     ? undefined
     : (receiver.at.v as View.Child<any, any>).slots?.[name]
+
+const slotIn = (receiver: Instance, name: string): Drawer => ({
+  path: receiver.path + "/" + slotSegment(name),
+  depth: receiver.depth,
+  under: receiver
+})
 
 const refresh = (receiver: Instance, placed: Placed): void => {
   const rec = placed.rec
@@ -1635,7 +1685,7 @@ const refresh = (receiver: Instance, placed: Placed): void => {
   const after = host.nextOf(lastNodeOf(olds[olds.length - 1]!))
   const outer = slot
   const fallbacks = shown
-  slot = receiver.path + "/" + slotSegment(view.name)
+  slot = slotIn(receiver, view.name)
   try {
     let views = noContent
     try {
@@ -1652,7 +1702,7 @@ const refresh = (receiver: Instance, placed: Placed): void => {
     )
     if (dev && shown !== fallbacks) {
       try {
-        checkShown(slot, kids, true)
+        checkShown(slot.path, kids, true)
       } catch (error) {
         failLater(declarer, error)
       }
@@ -1742,14 +1792,14 @@ const createOutlet = (
   const outer = slot
   const from = born.length
   const fallbacks = shown
-  slot = inst.path + "/" + slotSegment(view.name)
+  slot = slotIn(inst, view.name)
   try {
     const views = contentOf(view, content)
     const kids: Array<Rec> = rec.kids = new Array(views.length)
     for (let index = 0; index < views.length; index++) {
       kids[index] = create(declarer, views[index]!, parent)
     }
-    if (dev && shown !== fallbacks) checkShown(slot, kids, true)
+    if (dev && shown !== fallbacks) checkShown(slot.path, kids, true)
   } catch (error) {
     orphans(from)
     rec.kids = [create(declarer, emptyText)]
@@ -2254,6 +2304,7 @@ export const mount = (
     dirty: [],
     scheduled: true,
     flushing: true,
+    flushCount: 0,
     closed: false,
     entered: 1,
     starts: []

@@ -208,30 +208,135 @@ describe("AgUi", () => {
 
         assert.deepStrictEqual(events, [
           { type: "STEP_STARTED", stepName: "step-1" },
-          { type: "REASONING_START", messageId: "r1" },
-          { type: "REASONING_MESSAGE_START", messageId: "r1", role: "reasoning" },
-          { type: "REASONING_MESSAGE_CONTENT", messageId: "r1", delta: "Thinking" },
-          { type: "REASONING_MESSAGE_END", messageId: "r1" },
-          { type: "REASONING_END", messageId: "r1" },
-          { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
-          { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Checking" },
-          { type: "TEXT_MESSAGE_END", messageId: "m1" },
-          { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "GetWeather", parentMessageId: "m1" },
+          { type: "REASONING_START", messageId: "msg-1" },
+          { type: "REASONING_MESSAGE_START", messageId: "msg-1", role: "reasoning" },
+          { type: "REASONING_MESSAGE_CONTENT", messageId: "msg-1", delta: "Thinking" },
+          { type: "REASONING_MESSAGE_END", messageId: "msg-1" },
+          { type: "REASONING_END", messageId: "msg-1" },
+          { type: "TEXT_MESSAGE_START", messageId: "msg-2", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-2", delta: "Checking" },
+          { type: "TEXT_MESSAGE_END", messageId: "msg-2" },
+          { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "GetWeather", parentMessageId: "msg-2" },
           { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: `{"city":` },
           { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: `"Paris"}` },
           { type: "TOOL_CALL_END", toolCallId: "call-1" },
-          { type: "TOOL_CALL_START", toolCallId: "call-2", toolCallName: "GetTime", parentMessageId: "m1" },
+          { type: "TOOL_CALL_START", toolCallId: "call-2", toolCallName: "GetTime", parentMessageId: "msg-2" },
           { type: "TOOL_CALL_ARGS", toolCallId: "call-2", delta: `{"zone":"CET"}` },
           { type: "TOOL_CALL_END", toolCallId: "call-2" },
-          { type: "TOOL_CALL_RESULT", messageId: "msg-1", toolCallId: "call-1", content: `{"temp":20}` },
+          { type: "TOOL_CALL_RESULT", messageId: "msg-3", toolCallId: "call-1", content: `{"temp":20}` },
           { type: "STEP_FINISHED", stepName: "step-1" },
           { type: "STEP_STARTED", stepName: "step-2" },
-          { type: "TEXT_MESSAGE_START", messageId: "m2", role: "assistant" },
-          { type: "TEXT_MESSAGE_CONTENT", messageId: "m2", delta: "Sunny" },
-          { type: "TEXT_MESSAGE_END", messageId: "m2" },
+          { type: "TEXT_MESSAGE_START", messageId: "msg-4", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-4", delta: "Sunny" },
+          { type: "TEXT_MESSAGE_END", messageId: "msg-4" },
           { type: "STEP_FINISHED", stepName: "step-2" }
         ])
       }))
+
+    it.effect("generates unique message ids when part ids repeat across rounds and runs", () =>
+      Effect.gen(function*() {
+        const round = (reasoning: string, text: string, toolCallId: string): ReadonlyArray<Response.AnyPart> => [
+          Response.makePart("reasoning-start", { id: "0" }),
+          Response.makePart("reasoning-delta", { id: "0", delta: reasoning }),
+          Response.makePart("reasoning-end", { id: "0" }),
+          Response.makePart("text-start", { id: "0" }),
+          Response.makePart("text-delta", { id: "0", delta: text }),
+          Response.makePart("text-end", { id: "0" }),
+          Response.makePart("tool-call", {
+            id: toolCallId,
+            name: "GetWeather",
+            params: {},
+            providerExecuted: false
+          }),
+          Response.makePart("finish", { reason: "stop", usage })
+        ]
+
+        const collect = (parts: ReadonlyArray<Response.AnyPart>) =>
+          Stream.fromIterable(parts).pipe(AgUi.fromStreamParts, Stream.runCollect)
+
+        const run1 = yield* collect([
+          ...round("Think 1", "First", "call-1"),
+          ...round("Think 2", "Second", "call-2")
+        ])
+        const run2 = yield* collect(round("Think 3", "Third", "call-3"))
+
+        const ids = (events: ReadonlyArray<AgUiSchema.Event>) =>
+          events.flatMap((event) =>
+            "messageId" in event
+              ? [[event.type, event.messageId]]
+              : event.type === "TOOL_CALL_START"
+              ? [[event.type, event.parentMessageId]]
+              : []
+          )
+
+        assert.deepStrictEqual(ids(run1), [
+          ["REASONING_START", "msg-1"],
+          ["REASONING_MESSAGE_START", "msg-1"],
+          ["REASONING_MESSAGE_CONTENT", "msg-1"],
+          ["REASONING_MESSAGE_END", "msg-1"],
+          ["REASONING_END", "msg-1"],
+          ["TEXT_MESSAGE_START", "msg-2"],
+          ["TEXT_MESSAGE_CONTENT", "msg-2"],
+          ["TEXT_MESSAGE_END", "msg-2"],
+          ["TOOL_CALL_START", "msg-2"],
+          ["REASONING_START", "msg-3"],
+          ["REASONING_MESSAGE_START", "msg-3"],
+          ["REASONING_MESSAGE_CONTENT", "msg-3"],
+          ["REASONING_MESSAGE_END", "msg-3"],
+          ["REASONING_END", "msg-3"],
+          ["TEXT_MESSAGE_START", "msg-4"],
+          ["TEXT_MESSAGE_CONTENT", "msg-4"],
+          ["TEXT_MESSAGE_END", "msg-4"],
+          ["TOOL_CALL_START", "msg-4"]
+        ])
+
+        assert.deepStrictEqual(ids(run2), [
+          ["REASONING_START", "msg-5"],
+          ["REASONING_MESSAGE_START", "msg-5"],
+          ["REASONING_MESSAGE_CONTENT", "msg-5"],
+          ["REASONING_MESSAGE_END", "msg-5"],
+          ["REASONING_END", "msg-5"],
+          ["TEXT_MESSAGE_START", "msg-6"],
+          ["TEXT_MESSAGE_CONTENT", "msg-6"],
+          ["TEXT_MESSAGE_END", "msg-6"],
+          ["TOOL_CALL_START", "msg-6"]
+        ])
+      }).pipe(withSequentialIds))
+
+    it.effect("opens and closes messages for deltas streamed without start and end parts", () =>
+      Effect.gen(function*() {
+        const events = yield* Stream.fromIterable<Response.AnyPart>([
+          Response.makePart("reasoning-delta", { id: "0", delta: "Thinking" }),
+          Response.makePart("text-delta", { id: "0", delta: "a" }),
+          Response.makePart("text-delta", { id: "0", delta: "b" }),
+          Response.makePart("tool-call", { id: "call-1", name: "GetWeather", params: {}, providerExecuted: false }),
+          Response.makePart("finish", { reason: "tool-calls", usage }),
+          Response.makePart("text-delta", { id: "0", delta: "c" }),
+          Response.makePart("finish", { reason: "stop", usage })
+        ]).pipe(AgUi.fromStreamParts, Stream.runCollect)
+
+        assert.deepStrictEqual(events, [
+          { type: "STEP_STARTED", stepName: "step-1" },
+          { type: "REASONING_START", messageId: "msg-1" },
+          { type: "REASONING_MESSAGE_START", messageId: "msg-1", role: "reasoning" },
+          { type: "REASONING_MESSAGE_CONTENT", messageId: "msg-1", delta: "Thinking" },
+          { type: "TEXT_MESSAGE_START", messageId: "msg-2", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-2", delta: "a" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-2", delta: "b" },
+          { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "GetWeather", parentMessageId: "msg-2" },
+          { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: "{}" },
+          { type: "TOOL_CALL_END", toolCallId: "call-1" },
+          { type: "REASONING_MESSAGE_END", messageId: "msg-1" },
+          { type: "REASONING_END", messageId: "msg-1" },
+          { type: "TEXT_MESSAGE_END", messageId: "msg-2" },
+          { type: "STEP_FINISHED", stepName: "step-1" },
+          { type: "STEP_STARTED", stepName: "step-2" },
+          { type: "TEXT_MESSAGE_START", messageId: "msg-3", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-3", delta: "c" },
+          { type: "TEXT_MESSAGE_END", messageId: "msg-3" },
+          { type: "STEP_FINISHED", stepName: "step-2" }
+        ])
+      }).pipe(withSequentialIds))
   })
 
   describe("withRunLifecycle", () => {

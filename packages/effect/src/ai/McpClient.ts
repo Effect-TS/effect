@@ -33,6 +33,7 @@ import type * as Rpc from "../rpc/Rpc.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
+import * as McpApps from "./internal/mcpApps.ts"
 import { BASE64_SENTINEL_PREFIX, BASE64_SENTINEL_SUFFIX } from "./internal/mcpProtocol.ts"
 import * as McpSkills from "./internal/mcpSkills.ts"
 import {
@@ -320,7 +321,8 @@ export const isMcpClient = (value: unknown): value is McpClient => Predicate.has
  * without it they fail with a `ConfigurationError`. They run only against a
  * server that declares the extension too, and skill entries are checked
  * against its rules. `readSkillResource` checks digests with SHA-256 on
- * `crypto.subtle`.
+ * `crypto.subtle`. With `ui: true` it declares the MCP Apps extension; set it
+ * only when the application renders the `ui://` resources that tools link to.
  * `capabilities` declares elicitation, sampling or roots support for `2026-07-28`
  * tool call continuations; earlier revisions reject them with `ConfigurationError`.
  * Schema decoding requires the schema's services from the caller.
@@ -343,6 +345,7 @@ export const make: (options: {
   } | undefined
   readonly extensions?: {
     readonly skills?: boolean | undefined
+    readonly ui?: boolean | undefined
   } | undefined
   readonly capabilities?: InputCapabilities | undefined
 }) => Effect.Effect<
@@ -378,6 +381,7 @@ export const make: (options: {
   // Modern requests carry the client identity in every request.
   // https://modelcontextprotocol.io/specification/2026-07-28/basic/index
   const skillsEnabled = options.extensions?.skills === true
+  const uiEnabled = options.extensions?.ui === true
   const inputCapabilities = normalizeInputCapabilities(options.capabilities)
   // Earlier revisions request input via server-to-client RPCs, which this client does not handle.
   if (!modern && Object.keys(inputCapabilities).length > 0) {
@@ -387,7 +391,14 @@ export const make: (options: {
   }
   const clientCapabilities = {
     ...inputCapabilities,
-    ...(skillsEnabled ? { extensions: { [McpSkills.EXTENSION_ID]: {} } } : {})
+    ...(skillsEnabled || uiEnabled
+      ? {
+        extensions: {
+          ...(skillsEnabled ? { [McpSkills.EXTENSION_ID]: {} } : undefined),
+          ...(uiEnabled ? { [McpApps.EXTENSION_ID]: { mimeTypes: [McpApps.RESOURCE_MIME_TYPE] } } : undefined)
+        }
+      }
+      : {})
   }
   const meta = {
     "io.modelcontextprotocol/protocolVersion": version,
@@ -811,6 +822,12 @@ export type RemoteTool<
   }, Requirements>
   : never
 
+// MCP Apps hosts must hide tools whose visibility omits "model" from the model.
+const isModelVisible = ({ _meta }: McpSchema.Tool): boolean => {
+  const ui = isRecord(_meta) ? _meta.ui : undefined
+  return !isRecord(ui) || !Array.isArray(ui.visibility) || ui.visibility.includes("model")
+}
+
 /**
  * Binds remote tools using the standard Toolkit implementation.
  *
@@ -820,6 +837,9 @@ export type RemoteTool<
  * unless an approved `tools` snapshot is supplied. Remote JSON Schemas are
  * advertised as-is, and model tool names must be 1–64 ASCII letters, digits,
  * underscores or hyphens. Build a new toolkit to pick up remote changes.
+ *
+ * Tools that MCP Apps servers reserve for their views are left out, also from a
+ * `tools` snapshot. Call them with `client.callTool`.
  *
  * By default results are text and failures fail the Effect.
  * `resultMode: "complete"` returns the full `CallToolResult` and sends its
@@ -876,7 +896,7 @@ export function toolkit(
 ): Effect.Effect<Toolkit.WithHandler<any>, McpClientError> {
   return Effect.gen(function*() {
     const config: ToolkitConfig = typeof options === "string" ? { prefix: options } : options
-    const descriptors = config.tools ?? (yield* client.listTools())
+    const descriptors = (config.tools ?? (yield* client.listTools())).filter(isModelVisible)
     const complete = config.resultMode === "complete"
     const success = complete ? McpSchema.CallToolResult : Schema.String
     const failureMode = config.failureMode ?? "error"
@@ -1033,15 +1053,16 @@ export const stdio: (options: {
     yield* process.stdout.pipe(
       Stream.decodeText(),
       Stream.runForEach(Effect.fnUntraced(function*(chunk) {
-        buffer += chunk
+        // The buffered prefix contains no newline. Only scan the new chunk.
         let start = 0
         let index: number
-        while ((index = buffer.indexOf("\n", start)) >= 0) {
-          const line = buffer.slice(start, index)
+        while ((index = chunk.indexOf("\n", start)) >= 0) {
+          const line = buffer + chunk.slice(start, index)
+          buffer = ""
           start = index + 1
           if (line.trim() !== "") yield* receive(yield* parseMessage(line, maxBytes))
         }
-        buffer = buffer.slice(start)
+        buffer += chunk.slice(start)
         if (buffer.length > maxBytes) {
           return yield* limitError("MCP message exceeds maxMessageBytes")
         }
@@ -1131,6 +1152,7 @@ export const layerStdio: (options: {
   } | undefined
   readonly extensions?: {
     readonly skills?: boolean | undefined
+    readonly ui?: boolean | undefined
   } | undefined
   readonly capabilities?: InputCapabilities | undefined
   readonly command: ChildProcess.Command
@@ -1373,6 +1395,7 @@ export const layerHttp: (options: {
   } | undefined
   readonly extensions?: {
     readonly skills?: boolean | undefined
+    readonly ui?: boolean | undefined
   } | undefined
   readonly capabilities?: InputCapabilities | undefined
   readonly url: string | URL

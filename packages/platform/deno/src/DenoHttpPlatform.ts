@@ -75,7 +75,7 @@ export const make = Platform.make({
     const contentLength = options?.bytesToRead === undefined
       ? available
       : Math.min(available, Math.max(0, options.bytesToRead))
-    let body: typeof file | ReadableStream<Uint8Array> = file
+    let body: Blob | ReadableStream<Uint8Array>
     if (contentLength === 0) {
       body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -86,6 +86,8 @@ export const make = Platform.make({
       body = (file.stream() as ReadableStream<Uint8Array>).pipeThrough(
         new ByteSliceStream(offset, offset + contentLength - 1)
       )
+    } else {
+      body = file instanceof Blob ? file : file.stream() as ReadableStream<Uint8Array>
     }
     return Response.raw(body, {
       headers: {

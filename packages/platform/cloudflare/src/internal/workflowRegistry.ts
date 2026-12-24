@@ -1,5 +1,5 @@
 /**
- * Module-level workflow state shared between the Worker layer and the workflow
+ * Workflow state shared between the Worker layer and the workflow
  * Durable Object instances of the same isolate. Registrations are recorded at
  * Worker init; a running execution provides its own handle through
  * `CurrentExecutionHandle` so engine operations inside the run hit local
@@ -10,9 +10,8 @@
 import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import type * as Workflow from "effect/workflow/Workflow"
-import * as WorkflowEngine from "effect/workflow/WorkflowEngine"
+import type * as WorkflowEngine from "effect/workflow/WorkflowEngine"
 import type { ClusterWorkflowRunOptions, ClusterWorkflowWakeMode } from "../CloudflareDurableObjectPrograms.ts"
-import { makeRegistry } from "./registry.ts"
 
 /** @internal */
 export interface WorkflowRegistration {
@@ -23,17 +22,6 @@ export interface WorkflowRegistration {
   ) => Effect.Effect<unknown, unknown, WorkflowEngine.WorkflowInstance | WorkflowEngine.WorkflowEngine>
   readonly context: Context.Context<never>
 }
-
-const registry = makeRegistry<WorkflowRegistration>()
-
-/** @internal */
-export const getWorkflowRegistration: (name: string) => WorkflowRegistration | undefined = registry.get
-
-/** @internal */
-export const registerWorkflow: (name: string, registration: WorkflowRegistration) => boolean = registry.register
-
-/** @internal */
-export const unregisterWorkflow: (name: string, registration: WorkflowRegistration) => void = registry.unregister
 
 /** @internal */
 export type WorkflowRunOptions = ClusterWorkflowRunOptions
@@ -60,6 +48,8 @@ export interface WorkflowExecutionHandle extends WorkflowStub {
   readonly loadActivity: (key: string) => string | undefined
   readonly saveActivity: (key: string, exit: string) => void
   readonly loadDeferred: (name: string) => string | undefined
+  /** Stores a deferred without waking the execution. */
+  readonly saveDeferred: (name: string, exit: string) => void
   /** Completes a deferred of this execution from inside its own run. */
   readonly completeOwnDeferred: (name: string, exit: string) => Effect.Effect<void>
 }
@@ -73,6 +63,3 @@ export interface WorkflowExecutionHandle extends WorkflowStub {
 export class CurrentExecutionHandle extends Context.Service<CurrentExecutionHandle, WorkflowExecutionHandle>()(
   "@effect/platform-cloudflare/CloudflareWorkflowEngine/CurrentExecutionHandle"
 ) {}
-
-/** @internal */
-export const deferredState = WorkflowEngine.makeDeferredState()

@@ -31,6 +31,7 @@ import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import * as Queue from "../Queue.ts"
+import { LogToStderr } from "../References.ts"
 import * as Runtime from "../Runtime.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
@@ -693,6 +694,17 @@ export interface InvalidRequest {
  * `onRequest` ends at that point. The reply is sent once the `Deferred`
  * completes, outside the wrapped effect.
  *
+ * `onInvalidRequest` cannot change the reply, so clients always receive a
+ * defect for an invalid request. To send a typed refusal instead, such as
+ * telling an outdated client to upgrade, make the request decodable and fail
+ * with a declared error. For a removed RPC, keep a server-only RPC under its
+ * tag whose handler fails with that error. For an outdated payload, evolve the
+ * payload schema so it still decodes the old shape, for example with a union
+ * of the old and new shapes. Middleware runs for these requests, so callers
+ * are authenticated before anything is disclosed. Older clients can decode
+ * the error only if it was in their exit schema. Declaring it on group
+ * middleware from the start adds it to every RPC's exit schema.
+ *
  * @stability unstable
  * @category running
  * @since 4.0.0
@@ -1180,6 +1192,83 @@ export const layerHttp = <Rpcs extends Rpc.Any>(options: {
   )
 
 /**
+ * Creates the handlers layer for a group served through an `HttpRouter`,
+ * letting handlers read the services the router provides to a route.
+ *
+ * **When to use**
+ *
+ * Use with `layerHttp` when a handler needs more of the HTTP request than
+ * the headers passed to every handler, such as its URL, remote address, path
+ * parameters or search parameters.
+ *
+ * **Details**
+ *
+ * Accepts the same handlers as `RpcGroup.toLayer` and builds the same layer.
+ * The services in `HttpRouter.Provided` read inside a handler, such as
+ * `HttpServerRequest`, `HttpRouter.RouteContext` and
+ * `HttpServerRequest.ParsedSearchParams`, become request-level requirements,
+ * which `HttpRouter.serve` and `HttpRouter.toWebHandler` satisfy. Other
+ * services used by the handlers, and every service used while building them,
+ * remain requirements of the layer.
+ *
+ * With the `"http"` protocol the request is the one that carried the RPC.
+ * With WebSockets it is the request that opened the connection.
+ *
+ * **Gotchas**
+ *
+ * The handlers only receive these services from an RPC server that registers
+ * its route on the `HttpRouter`. A client that calls them in process, such as
+ * `RpcTest.makeClient`, type checks inside a router app but the handlers
+ * fail with a missing service.
+ *
+ * **Example** (Reading the current request in a handler)
+ *
+ * ```ts
+ * import { Effect, Layer, Schema } from "effect"
+ * import { HttpRouter, HttpServerRequest } from "effect/http"
+ * import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc"
+ *
+ * class Rpcs extends RpcGroup.make(
+ *   Rpc.make("RequestUrl", { success: Schema.String })
+ * ) {}
+ *
+ * const Handlers = RpcServer.layerHandlersHttp(Rpcs, {
+ *   RequestUrl: () =>
+ *     Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.url)
+ * })
+ *
+ * const App = RpcServer.layerHttp({ group: Rpcs, path: "/rpc", protocol: "http" }).pipe(
+ *   Layer.provide(Handlers),
+ *   Layer.provide(RpcSerialization.layerJson)
+ * )
+ *
+ * export const { handler } = HttpRouter.toWebHandler(App)
+ * ```
+ *
+ * @see {@link layerHttp} for the server these handlers are provided to
+ * @stability unstable
+ * @category layers
+ * @since 4.3.0
+ */
+export const layerHandlersHttp = <
+  Rpcs extends Rpc.Any,
+  Handlers extends RpcGroup.HandlersFrom<Rpcs>,
+  EX = never,
+  RX = never
+>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  build: Handlers | Effect.Effect<Handlers, EX, RX>
+): Layer.Layer<
+  Rpc.ToHandler<Rpcs>,
+  EX,
+  Exclude<RX, Scope.Scope> | HttpHandlerServices<RpcGroup.HandlersServices<Rpcs, Handlers>>
+> => group.toLayer(build) as any
+
+type HttpHandlerServices<R> =
+  | Exclude<R, HttpRouter.Provided>
+  | HttpRouter.Request.From<"Requires", Extract<R, HttpRouter.Provided>>
+
+/**
  * Defines the service interface for an RPC server transport, responsible for receiving
  * encoded client messages, sending encoded responses, tracking clients, and
  * declaring transport capabilities.
@@ -1574,6 +1663,7 @@ export const toHttpEffect: <Rpcs extends Rpc.Any>(
     readonly disableTracing?: boolean | undefined
     readonly spanPrefix?: string | undefined
     readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
@@ -1593,6 +1683,7 @@ export const toHttpEffect: <Rpcs extends Rpc.Any>(
     readonly disableTracing?: boolean | undefined
     readonly spanPrefix?: string | undefined
     readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
@@ -1622,6 +1713,7 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
     readonly disableTracing?: boolean | undefined
     readonly spanPrefix?: string | undefined
     readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
@@ -1640,6 +1732,7 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
     readonly disableTracing?: boolean | undefined
     readonly spanPrefix?: string | undefined
     readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
@@ -1661,7 +1754,9 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * **Details**
  *
  * The protocol serves a single client with id `0`. When stdout ends, the
- * fiber that created the protocol is interrupted.
+ * fiber that created the protocol is interrupted with exit code `0`. When
+ * writing to stdout fails, the failure is logged to stderr and the fiber is
+ * interrupted with exit code `1`.
  *
  * `onStdinEnd` controls what happens when stdin ends. With `"drain"`, the
  * default, in-flight requests run to completion and their responses are
@@ -1676,6 +1771,10 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * With `"drain"`, a request that never completes, such as a long-running
  * tool call, keeps stdout open and the process alive after stdin ends.
  *
+ * Only the fiber that creates the protocol is interrupted. If that fiber has
+ * already finished, as when the protocol is built inside `Layer.mergeAll`, the
+ * application keeps running after stdout ends.
+ *
  * @stability unstable
  * @category protocols
  * @since 4.0.0
@@ -1683,13 +1782,59 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
 export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
 }) {
+  const { protocol, stdout } = yield* makeProtocolWithStdout(options)
+  yield* forkStdioSession(stdout)
+  return protocol
+})
+
+/**
+ * Forks a stdio session in the current scope and interrupts the calling fiber
+ * when it ends, with exit code `0` on success and `1` on failure.
+ *
+ * @internal
+ */
+export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>) =>
+  Effect.withFiber((fiber) =>
+    session.pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
+        const interrupt = Fiber.interruptAs(
+          fiber,
+          undefined,
+          Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
+        )
+        return Effect.forkDetach(
+          Exit.isSuccess(exit)
+            ? interrupt
+            // The interruption hides the failure, and stdout may be what failed.
+            : Effect.logError(exit.cause).pipe(
+              Effect.provideService(LogToStderr, true),
+              Effect.ensuring(interrupt)
+            ),
+          { startImmediately: true }
+        )
+      }),
+      Effect.forkScoped
+    )
+  )
+
+/**
+ * Creates the stdio `Protocol` together with the effect that writes its
+ * responses. `stdout` must be run once. It succeeds when the session ends and
+ * fails when a write fails, which is not retried because the failed chunk has
+ * already left the queue.
+ *
+ * @internal
+ */
+export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
+  readonly onStdinEnd?: "drain" | "interrupt" | undefined
+}) {
   const stdio = yield* Stdio
-  const fiber = Fiber.getCurrent()!
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
+  const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
 
-  return yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
-    const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
+  const protocol = yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
     const errors: Array<unknown> = []
     const parser = serialization.makeUnsafe({ onDecodeError: (error) => errors.push(error) })
     const write = (response: FromServerEncoded) => {
@@ -1729,21 +1874,6 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
       Effect.forkScoped
     )
 
-    yield* Stream.fromQueue(queue).pipe(
-      Stream.run(stdio.stdout()),
-      Effect.retry(Schedule.spaced(500)),
-      Effect.onExit((exit) => {
-        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
-        return Effect.forkDetach(
-          Exit.isSuccess(exit)
-            ? Fiber.interruptAs(fiber, undefined, Context.make(Runtime.InterruptExitCode, 0))
-            : Fiber.interrupt(fiber),
-          { startImmediately: true }
-        )
-      }),
-      Effect.forkScoped
-    )
-
     return {
       disconnects: yield* Queue.make<number>(),
       send: (_clientId, response) => write(response),
@@ -1759,6 +1889,15 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
       codecFor: serialization.codecFor
     }
   }))
+
+  return {
+    protocol,
+    stdout: Stream.fromQueue(queue).pipe(
+      Stream.run(stdio.stdout()),
+      // Release blocked writers, which would otherwise hold up server shutdown.
+      Effect.ensuring(Queue.shutdown(queue))
+    )
+  }
 })
 
 /**
@@ -1769,7 +1908,7 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
  *
  * `onStdinEnd` selects whether in-flight requests are drained (the default)
  * or interrupted when stdin ends. See {@link makeProtocolStdio} for the
- * shutdown sequence of each mode.
+ * shutdown sequence of each mode and when the application exits.
  *
  * @stability unstable
  * @category layers

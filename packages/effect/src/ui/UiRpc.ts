@@ -4,7 +4,8 @@
  * **Details**
  *
  * `QueryService`, `StreamService` and `CommandService` derive args, success
- * and error schemas from the RPC selected by `group` and `tag`. Their
+ * and error schemas from the RPC selected by `group` and `tag`, and
+ * `InfiniteService` the page and error schemas of a list that loads more. Their
  * generated `layer` calls the RPC through the supplied client service, which
  * may hold an object client or a flat client (`flatten: true`).
  *
@@ -92,6 +93,7 @@ import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import * as Struct from "../Struct.ts"
 import * as Command from "./Command.ts"
+import type { Given } from "./internal/given.ts"
 import * as Query from "./Query.ts"
 
 type Kind =
@@ -330,7 +332,9 @@ type QueryArgs<R, Args extends Query.Service.NoServices | Schema.Struct.Fields> 
 
 type CommandIn<R, In> = [In] extends [never] ? Schema.Struct<ArgsFields<R>> : In
 
-interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE> {
+interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE>
+  extends Query.HostRefetchOptions
+{
   readonly args?: Args | undefined
   readonly request?: ((args: QueryArgs<R, Args>["Type"]) => Request<R>) | undefined
   readonly clientError?: CE | undefined
@@ -343,7 +347,7 @@ interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct
 interface QueryOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE extends Schema.Top>
   extends StreamOptions<R, Args, CE>
 {
-  readonly staleTime: Duration.Input
+  readonly staleTime: Query.StaleTime<QueryArgs<R, Args>["Type"], Success<R>, Error<R> | CE["Type"]>
   readonly refetchInterval?:
     | Query.RefetchInterval<QueryArgs<R, Args>["Type"], Success<R>, Error<R> | CE["Type"]>
     | undefined
@@ -480,22 +484,24 @@ const make = (
     error
   })
   const toPayload = payloadOf(payload)
-  const toRequest: (args: object) => Request<any> = request ?? ((args) => ({ payload: toPayload(args) }))
+  const toRequest: (args: object, cursor?: unknown) => Request<any> = request ??
+    ((args) => ({ payload: toPayload(args) }))
   return Object.assign(Base, {
     layer: Base.toLayer(Effect.map(Effect.context<any>(), (context) => {
       const rpcClient: any = Context.get(context, client)
       const call: (payload: unknown, options: object) => any = typeof rpcClient === "function"
         ? (payload, options) => rpcClient(tag, payload, options)
         : (payload, options) => rpcClient[tag](payload, options)
-      const run = (args: object) => {
-        const { context, headers, payload, streamBufferSize } = toRequest(args) as Request<any> & {
+      const run = (args: object, cursor?: unknown) => {
+        const { context, headers, payload, streamBufferSize } = toRequest(args, cursor) as Request<any> & {
           readonly streamBufferSize?: number | undefined
         }
         // Options that change the result's shape, such as `discard` or `asQueue`, never reach the client.
         return call(payload, { headers, context, streamBufferSize })
       }
       if (kind === "stream") return (args: object) => reconnect(() => wrapStream(run(args)))
-      if (kind === "query") return (args: object) => wrap(run(args))
+      // Only an infinite query passes a cursor.
+      if (kind === "query") return (args: object, cursor?: unknown) => wrap(run(args, cursor))
       // Commands run outside the layer, so provide its services; the caller's take precedence.
       const provide = (current: Context.Context<never>) => Context.merge(context, current)
       return (args: object) => wrap(Effect.updateContext(run(args), provide))
@@ -505,7 +511,7 @@ const make = (
 
 /**
  * Derives args, success and error schemas for a hand-written query, stream
- * or Command, such as an `InfiniteService`. Supply `group` and `tag`.
+ * or Command. Supply `group` and `tag`.
  *
  * **Details**
  *
@@ -629,6 +635,126 @@ export const QueryService = <Self>() =>
     Schema.Codec<Error<Rpc.ExtractTag<Rpcs, Tag>> | CE["Type"]>
   >
   & WithLayer<Self, ClientId, Rpc.ExtractTag<Rpcs, Tag>> => make(Query.Service<any>(), name, options, "query")
+
+/**
+ * Defines an infinite query service class from an RPC that returns one page,
+ * with a `layer` that calls it through the client service.
+ *
+ * **When to use**
+ *
+ * Use when each page an RPC returns appends to what the screen shows, such as
+ * an infinite feed or a "load more" button.
+ *
+ * **Details**
+ *
+ * The class extends `Query.InfiniteService`, with the RPC's decoded success
+ * as the page. `request` maps the args and the cursor of the page to load,
+ * `None` for the first, to the payload, and may set the call's headers or
+ * context. It's always required, since only the app knows which field holds
+ * the cursor. `args` defaults to none and is never derived: the payload's own
+ * fields include the cursor, which must stay out of the entry's key.
+ *
+ * Errors, `clientError` and the layer's requirements follow `QueryService`.
+ * The other options are those of `Query.InfiniteService`.
+ *
+ * **Gotchas**
+ *
+ * - Write `items` before `key`. TypeScript infers the item type from the
+ *   first of the two it reads, so with `key` first an item is `unknown`.
+ * - The definition throws when the group has no RPC with the tag, when the
+ *   RPC is a streaming RPC, and when `request` is missing.
+ *
+ * **Example** (A list that loads more)
+ *
+ * ```ts
+ * import { Context, Option, Schema } from "effect"
+ * import { Rpc, type RpcClient, type RpcClientError, RpcGroup } from "effect/rpc"
+ * import { UiRpc } from "effect/ui"
+ *
+ * const TodoRpcs = RpcGroup.make(
+ *   Rpc.make("ListTodos", {
+ *     payload: { list: Schema.String, after: Schema.optional(Schema.String) },
+ *     success: Schema.Struct({
+ *       todos: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+ *       next: Schema.optional(Schema.String)
+ *     })
+ *   })
+ * )
+ *
+ * class TodosClient extends Context.Service<
+ *   TodosClient,
+ *   RpcClient.FromGroup<typeof TodoRpcs, RpcClientError.RpcClientError>
+ * >()("app/TodosClient") {}
+ *
+ * class ListTodos extends UiRpc.InfiniteService<ListTodos>()("todos/ListTodos", {
+ *   group: TodoRpcs,
+ *   client: TodosClient,
+ *   tag: "ListTodos",
+ *   args: { list: Schema.String },
+ *   cursor: Schema.String,
+ *   request: ({ list }, cursor) => ({ payload: { list, after: Option.getOrUndefined(cursor) } }),
+ *   items: (page) => page.todos,
+ *   key: (todo) => todo.id,
+ *   next: (lastPage) => Option.fromUndefinedOr(lastPage.next),
+ *   staleTime: "1 minute"
+ * }) {}
+ *
+ * const firstPage = ListTodos.get({ list: "inbox" })
+ * const nextPage = ListTodos.loadMore({ list: "inbox" })
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.2.3
+ */
+export const InfiniteService = <Self>() =>
+<
+  const Name extends string,
+  Rpcs extends Rpc.Any,
+  const Tag extends NonStreamingTag<Rpcs>,
+  ClientId,
+  const Args extends Query.Service.NoServices | { readonly [x: string]: Query.Service.NoServices } = {},
+  Item = unknown,
+  Cursor extends Query.Service.NoServices = never,
+  CE extends Query.Service.NoServices = Schema.Never
+>(
+  name: Name,
+  options:
+    & Target<Rpcs, Tag, ClientId>
+    & Query.InfiniteOptions<
+      Query.Service.ArgsSchema<Args>["Type"],
+      Success<Rpc.ExtractTag<Rpcs, Tag>>,
+      Item,
+      Cursor["Type"],
+      Error<Rpc.ExtractTag<Rpcs, Tag>> | CE["Type"]
+    >
+    & {
+      readonly args?: Args | undefined
+      readonly cursor: Cursor
+      readonly request: (
+        args: Query.Service.ArgsSchema<Args>["Type"],
+        cursor: Option.Option<Cursor["Type"]>
+      ) => Request<Rpc.ExtractTag<Rpcs, Tag>>
+      readonly clientError?: CE | undefined
+    }
+    & NoInfer<Given<"args", Args, {}> & ClientErrorGiven<Rpc.ExtractTag<Rpcs, Tag>, CE>>
+):
+  & Query.InfiniteService<
+    Self,
+    Name,
+    Query.Service.ArgsSchema<Args>,
+    Schema.Codec<Success<Rpc.ExtractTag<Rpcs, Tag>>>,
+    Item,
+    Cursor,
+    Schema.Codec<Error<Rpc.ExtractTag<Rpcs, Tag>> | CE["Type"]>
+  >
+  & WithLayer<Self, ClientId, Rpc.ExtractTag<Rpcs, Tag>> =>
+  make(
+    (name, options) => Query.InfiniteService<any>()(name, { ...options, page: options.success }),
+    name,
+    { ...options, args: options.args ?? {} },
+    "query"
+  )
 
 /**
  * Defines a stream query service class from a streaming RPC, with a `layer`

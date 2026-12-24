@@ -109,12 +109,9 @@ const argSpec = (arg: Completions.ArgumentDescriptor): string => {
 
 const generateFunction = (
   descriptor: Completions.CommandDescriptor,
-  parentPath: ReadonlyArray<string>,
+  funcName: string,
   lines: Array<string>
 ): void => {
-  const currentPath = [...parentPath, descriptor.name]
-  const funcName = `_${currentPath.map(sanitize).join("_")}`
-
   lines.push(`${funcName}() {`)
 
   if (descriptor.subcommands.length > 0) {
@@ -165,7 +162,7 @@ const generateFunction = (
     lines.push(`    args)`)
     lines.push(`      case "$words[1]" in`)
     for (const sub of descriptor.subcommands) {
-      const subFunc = `_${[...currentPath, sub.name].map(sanitize).join("_")}`
+      const subFunc = `${funcName}_${sanitize(sub.name)}`
       lines.push(`        ${sub.name})`)
       lines.push(`          ${subFunc}`)
       lines.push(`          ;;`)
@@ -197,7 +194,7 @@ const generateFunction = (
   lines.push(``)
 
   for (const sub of descriptor.subcommands) {
-    generateFunction(sub, currentPath, lines)
+    generateFunction(sub, `${funcName}_${sanitize(sub.name)}`, lines)
   }
 }
 
@@ -209,7 +206,7 @@ export const generate = (
   descriptor: Completions.CommandDescriptor
 ): string => {
   const lines: Array<string> = []
-  const safeName = sanitize(executableName)
+  const rootFunc = `_${sanitize(executableName)}`
 
   lines.push(`#compdef ${executableName}`)
   lines.push(`###-begin-${executableName}-completions-###`)
@@ -222,13 +219,16 @@ export const generate = (
   lines.push(`#`)
   lines.push(``)
 
-  generateFunction(descriptor, [], lines)
+  generateFunction(descriptor, rootFunc, lines)
 
   lines.push(`# Handle both direct invocation and autoload`)
   lines.push(`if [[ "\${zsh_eval_context[-1]}" == "loadautofunc" ]]; then`)
-  lines.push(`  _${safeName} "$@"`)
+  lines.push(`  if [[ "\${funcstack[0]:-\${funcstack[1]}}" != "${rootFunc}" ]]; then`)
+  lines.push(`    function -- "\${funcstack[0]:-\${funcstack[1]}}" { ${rootFunc} "$@"; }`)
+  lines.push(`  fi`)
+  lines.push(`  ${rootFunc} "$@"`)
   lines.push(`else`)
-  lines.push(`  compdef _${safeName} ${executableName}`)
+  lines.push(`  compdef ${rootFunc} ${executableName}`)
   lines.push(`fi`)
   lines.push(`###-end-${executableName}-completions-###`)
 

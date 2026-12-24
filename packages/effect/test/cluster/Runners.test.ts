@@ -640,4 +640,43 @@ describe.concurrent("Runners.makeRpc", () => {
       assert.strictEqual(outer.request.payload, JSON.stringify({ id: 1 }))
     }).pipe(Effect.provide(layerRunners(protocol)))
   })
+
+  it.effect("rewrites interrupt IDs only for persisted duplicates awaiting replies", () => {
+    const originalId = Snowflake.Snowflake(1n)
+    const interrupts: Array<Snowflake.Snowflake> = []
+    return Effect.gen(function*() {
+      const runners = yield* Runners.Runners
+      const snowflake = yield* Snowflake.Generator
+      const request = () => makeOutgoingRequest(TestRpcPersisted, snowflake.nextUnsafe(), () => Effect.void)
+      const local = request()
+      const remote = request()
+      const waiting = request()
+      const notify = () => Effect.void
+
+      yield* runners.notifyLocal({ message: local, discard: true, notify })
+      yield* runners.notify({ message: remote, discard: true, address: Option.some(runnerAddress) })
+      yield* runners.notifyLocal({ message: waiting, discard: false, notify }).pipe(Effect.forkScoped)
+      yield* TestClock.adjust(0)
+
+      for (const { envelope: { address, requestId } } of [local, remote, waiting]) {
+        yield* runners.notifyLocal({
+          message: new Message.OutgoingEnvelope({
+            envelope: new Envelope.Interrupt({ id: snowflake.nextUnsafe(), address, requestId }),
+            rpc: TestRpcPersisted
+          }),
+          discard: true,
+          notify
+        })
+      }
+      assert.deepStrictEqual(interrupts, [local.envelope.requestId, remote.envelope.requestId, originalId])
+    }).pipe(Effect.provide(layerLocalRunners((storage) => ({
+      ...storage,
+      saveRequest: () =>
+        Effect.succeed(MessageStorage.SaveResult.Duplicate({ originalId, lastReceivedReply: Option.none() })),
+      saveEnvelope: (message) =>
+        Effect.sync(() => {
+          interrupts.push(message.envelope.requestId)
+        })
+    }))))
+  })
 })

@@ -61,8 +61,7 @@ const ServerLayer = McpServer.layerStdio({
   registrations: Registrations
 }).pipe(
   Layer.provide(NodeStdio.layer),
-  Layer.provide(Logger.layer([Logger.consolePretty()])),
-  Layer.provideMerge(Layer.succeed(Logger.LogToStderr, true))
+  Layer.provide(Logger.layer([Logger.consolePretty()]))
 )
 
 Layer.launch(ServerLayer).pipe(NodeRuntime.runMain)
@@ -89,10 +88,20 @@ batch policy. It does not implement the historical two-endpoint HTTP+SSE transpo
 `McpServer.layerHttp` instead offers the 2024 RPC schema through the same single-endpoint HTTP
 compatibility transport used by the newer adapters. Because of
 the layer architecture the server implementation can be easily exchanged with this HTTP-based
-implementation. Finally, a logging layer is added with
-`Layer.succeed(Logger.LogToStderr, true)`, ensuring logs are written to `stderr`.
-This is essential when using stdio, as any output to `stdout` would interfere with the protocol
-communication.
+implementation.
+
+`layerStdio` reserves `stdout` for protocol messages: the default logger and `Logger.consolePretty`
+write to `stderr` in the server and its registrations. Two cases need care:
+
+- `Console.log` and loggers built with `Logger.withConsoleLog`, such as `Logger.consoleJson`, still
+  write to `stdout`. Use `Logger.withConsoleError` instead.
+- Layers provided to `layerStdio` from outside log to `stdout` by default. If they log, provide
+  `Layer.succeed(Logger.LogToStderr, true)` to the whole layer graph.
+
+To embed a stdio server in a larger program, use `McpServer.runStdio` with the same options. It
+completes when the session ends, fails if writing to `stdout` fails, and handles logs like
+`layerStdio`. `Layer.launch` only exits at the end of a session when `layerStdio` is not merged with
+other layers.
 
 For stateful HTTP revisions (the 2024 and 2025 adapters), `layerHttp` limits sessions in memory
 with `maxSessions` (default `10_000`; `"unbounded"` disables eviction). At capacity, `initialize` evicts
@@ -623,7 +632,7 @@ Here's a complete, copy/pastable MCP server example that combines all the concep
 
 ```typescript
 import { NodeRuntime, NodeStdio } from "@effect/platform-node"
-import { Effect, Layer, Logger, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 
 // Define tools
@@ -747,8 +756,7 @@ const ServerLayer = McpServer.layerStdio({
   protocols: [McpProtocol.v2025_06_18],
   registrations: Registrations
 }).pipe(
-  Layer.provide(NodeStdio.layer),
-  Layer.provideMerge(Layer.succeed(Logger.LogToStderr, true))
+  Layer.provide(NodeStdio.layer)
 )
 
 // Run the server

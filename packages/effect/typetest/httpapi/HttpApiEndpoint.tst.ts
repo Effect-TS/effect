@@ -229,6 +229,50 @@ describe("HttpApiEndpoint", () => {
         >
       >()
     })
+
+    it("rejects array-encoded header schemas while allowing explicit string codecs", () => {
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("a", "/a", {
+        headers: { "x-a": Schema.Array(Schema.String) }
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("a", "/a", {
+        headers: Schema.Struct({ "x-a": Schema.Array(Schema.String) })
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("a", "/a", {
+        headers: { "x-a": Schema.optional(Schema.Array(Schema.String)) }
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("a", "/a", {
+        disableCodecs: true,
+        headers: { "x-a": Schema.Array(Schema.String) }
+      })
+
+      HttpApiEndpoint.get("ok", "/a", {
+        headers: {
+          "x-tags": Schema.fromJsonString(Schema.Array(Schema.String)),
+          link: Schema.LinkHeaderFromString,
+          "x-count": Schema.Finite,
+          "x-flag": Schema.Boolean,
+          "x-date": Schema.Date
+        }
+      })
+    })
+
+    it("allows opaque and generic header schemas", () => {
+      HttpApiEndpoint.get("opaque", "/a", {
+        headers: { "x-any": Schema.Any, "x-unknown": Schema.Unknown }
+      })
+      HttpApiEndpoint.get("top", "/a", { headers: hole<Schema.Top>() })
+      HttpApiEndpoint.get("stringTree", "/a", {
+        headers: Schema.toCodecStringTree(Schema.Struct({ "x-a": Schema.Finite }))
+      })
+
+      const genericFields = <H extends Schema.Struct.Fields>(headers: H) =>
+        HttpApiEndpoint.get("generic", "/a", { headers })
+      const genericSchema = <H extends Schema.Top>(headers: H) => HttpApiEndpoint.get("generic", "/a", { headers })
+      expect(genericFields({ "x-a": Schema.String })["~Request"].headers).type.toBe<{ readonly "x-a": string }>()
+      expect(genericSchema(Schema.Struct({ "x-a": Schema.String }))["~Request"].headers).type.toBe<
+        { readonly "x-a": string }
+      >()
+    })
   })
 
   describe("payload", () => {

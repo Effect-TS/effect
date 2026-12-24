@@ -1180,7 +1180,8 @@ const TrackScrub = Mount.makeStream(
       }
       const onDown = (event: PointerEvent) => {
         if (
-          event.defaultPrevented || current.locked || event.button !== 0
+          scrubbing || current.locked || event.button !== 0 ||
+          event.defaultPrevented
         ) return
         const mouse = event.pointerType === "mouse"
         if (mouse) event.preventDefault()

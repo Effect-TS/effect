@@ -15,9 +15,10 @@ import type * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
 import * as HttpRouter from "../../http/HttpRouter.ts"
 import * as HttpServerResponse from "../../http/HttpServerResponse.ts"
-import type * as Layer from "../../Layer.ts"
+import * as Layer from "../../Layer.ts"
 import * as Option from "../../Option.ts"
 import * as Scope from "../../Scope.ts"
+import * as Stream from "../../Stream.ts"
 import type * as Component from "../Component.ts"
 import * as base from "../internal/base.ts"
 import { canonical } from "../internal/url.ts"
@@ -56,6 +57,11 @@ import * as HtmlServer from "./HtmlServer.ts"
  * `status(route, rendered)` overrides it, for example to return 500 when
  * `rendered.failures` is nonempty. `budget` and `static` are `renderToHtml`'s options.
  *
+ * With `deadline`, a page whose queries miss the budget is sent at the budget,
+ * and their results follow in the same response until the deadline, as
+ * `HtmlServer.renderToStream` describes. The status and head are the page's at
+ * the budget. Other pages, and all `static` ones, are sent whole.
+ *
  * The Layer captures the component's services when it is built, so provide
  * them with `Layer.provide`. It needs no request service.
  *
@@ -64,6 +70,10 @@ import * as HtmlServer from "./HtmlServer.ts"
  * A service provided to the Layer is shared by every request. Render with
  * `HtmlServer.renderToHtml` in your own handler when a service belongs to the
  * request, such as the current user.
+ *
+ * With `deadline`, put the client's entry after the state and make it `async`,
+ * as in the example. The browser holds back any other module script until the
+ * last result. `HtmlServer.document` does this for you.
  *
  * **Example** (Serving a routed app)
  *
@@ -93,13 +103,14 @@ import * as HtmlServer from "./HtmlServer.ts"
  * const Pages = layerHttp(App, {
  *   routes: AppRoute,
  *   budget: "300 millis",
+ *   deadline: "5 seconds",
  *   document: (page) => `<!doctype html>
  * <html ${page.htmlAttributes}>
  *   <head><meta charset="utf-8">${page.head}</head>
  *   <body ${page.bodyAttributes}>
  *     <div id="app">${page.html}</div>
  *     <script type="application/json" id="state">${HtmlServer.serializeState(page.state)}</script>
- *     <script type="module" src="/client.js"></script>
+ *     <script type="module" async src="/client.js"></script>
  *   </body>
  * </html>`
  * })
@@ -146,6 +157,11 @@ export const layerHttp = <
     readonly base?: string | undefined
     readonly document: (rendered: HtmlServer.Rendered<Model>) => string
     readonly budget?: Duration.Input | undefined
+    /**
+     * How long, from the start of the render, the response stays open for
+     * queries that miss the budget. Omit to leave them to the client.
+     */
+    readonly deadline?: Duration.Input | undefined
     readonly static?: boolean | undefined
     readonly status?:
       | ((route: U["Type"], rendered: HtmlServer.Rendered<Model>) => number)
@@ -163,14 +179,12 @@ export const layerHttp = <
     const services = Context.omit(Scope.Scope)(
       yield* Effect.context<Exclude<R, Html.Host | Router.Services>>()
     )
-    const render = HtmlServer.renderToHtml(
-      component,
-      Router.props(options.routes),
-      {
-        budget: options.budget,
-        static: options.static
-      }
-    )
+    const { deadline } = options
+    const settings = { budget: options.budget, static: options.static }
+    const render: Effect.Effect<HtmlServer.Rendered<Model> | HtmlServer.Streamed<Model>, never, any> =
+      deadline === undefined
+        ? HtmlServer.renderToHtml(component, Router.props(options.routes), settings)
+        : HtmlServer.renderToStream(component, Router.props(options.routes), { ...settings, deadline })
     yield* router.add("GET", "*", (request) => {
       const resolved = options.routes.resolve(request.url)
       if (Option.isNone(resolved)) {
@@ -190,21 +204,27 @@ export const layerHttp = <
           )
         )
       }
-      return render.pipe(
-        Effect.provide(
-          Router.static({ routes: options.routes, url: request.url })
-        ),
+      // Built in the request's Scope: a late fetch can still use the Router.
+      return Layer.build(Router.static({ routes: options.routes, url: request.url })).pipe(
+        Effect.flatMap((router) => Effect.provideContext(render, router)),
         Effect.provideContext(services as Context.Context<any>),
-        Effect.map((rendered) =>
-          HttpServerResponse.text(options.document(rendered), {
+        Effect.map((rendered) => {
+          const document = options.document(rendered)
+          const response = {
             status: options.status
               ? options.status(route, rendered)
               : notFound
               ? 404
               : 200,
             contentType: "text/html"
-          })
-        )
-      ) as Effect.Effect<HttpServerResponse.HttpServerResponse>
+          }
+          return "late" in rendered && rendered.state["~pending"] !== undefined
+            ? HttpServerResponse.stream(
+              Stream.encodeText(HtmlServer.streamDocument(document, rendered.late)),
+              response
+            )
+            : HttpServerResponse.text(document, response)
+        })
+      ) as Effect.Effect<HttpServerResponse.HttpServerResponse, never, Scope.Scope>
     })
   }))

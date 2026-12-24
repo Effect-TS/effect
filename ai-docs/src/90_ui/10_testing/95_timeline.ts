@@ -4,7 +4,7 @@
  * Read a Play's timeline, check every render timing, and replay with
  * `Story.fromLog`.
  */
-import type { Note } from "#domain/Note"
+import type { Note } from "#domain/notes/Note"
 import { NoteEditor } from "#notes/components/NoteEditor"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"

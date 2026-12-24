@@ -228,7 +228,40 @@ describe("Context", () => {
     const left = Context.makeUnsafe<never>(base)
 
     strictEqual((Context.merge(left, Context.make(B, 2)) as unknown as ContextInternals).base, base)
+    const replaced = Context.merge(Context.add(left, B, 2), Context.make(B, 3))
+    strictEqual((replaced as unknown as ContextInternals).base, base)
+    deepStrictEqual([...replaced.mapUnsafe], [[A.key, 1], [B.key, 3]])
+    assertTrue(Context.hasSameCache(left, replaced))
     assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
+    const shallow = Context.makeUnsafe<never>(base, { maxDepth: 1 })
+    const overflow = Context.merge(shallow, Context.make(B, 2).pipe(Context.add(Cached, 1)))
+    assertFalse(Context.hasSameCache(shallow, overflow))
+    const baseHit = Context.merge(left, Context.make(A, 2).pipe(Context.add(Cached, 1)))
+    assertFalse(Context.hasSameCache(left, baseHit))
+  })
+
+  it("merges a context derived from the left-hand side without copying", () => {
+    const Cached = Context.Service<number>("ContextTest/MergeStale", { fiberCached: true })
+    const base = new Map([[A.key, 1], [B.key, 2]])
+    const left = Context.makeUnsafe<never>(base)
+    const same = Context.merge(left, left)
+    const extended = Context.merge(left, Context.add(left, A, 2))
+
+    strictEqual((same as unknown as ContextInternals).base, base)
+    strictEqual((extended as unknown as ContextInternals).base, base)
+    deepStrictEqual([...same.mapUnsafe], [[A.key, 1], [B.key, 2]])
+    deepStrictEqual([...extended.mapUnsafe], [[A.key, 2], [B.key, 2]])
+
+    // Older copies use the context as its own root and may not know every fiber-cached key
+    const legacy = Context.makeUnsafe<never>(base)
+    Object.assign(legacy, { cacheRoot: legacy })
+    assertTrue((Context.merge(legacy, legacy) as unknown as ContextInternals).base !== base)
+
+    const stale = Object.assign(Context.add(left, Cached, 2), {
+      cacheRoot: (left as unknown as { cacheRoot: unknown }).cacheRoot
+    })
+    assertFalse(Context.hasSameCache(left, Context.merge(left, stale)))
+    assertFalse(Context.hasSameCache(left, Context.merge(stale, stale)))
   })
 
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(

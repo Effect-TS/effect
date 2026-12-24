@@ -23,8 +23,8 @@ effect/Supervisor#SupervisorTypeId:
   replacement: "none"
   note: "There is no type identifier: any object with the four hooks is a `Supervisor.Supervisor`."
 effect/Supervisor#track:
-  replacement: "none"
-  note: "There is no built-in tracking Supervisor. Keep a `Set` of fibers in `onStart`/`onEnd` of a `Supervisor.Supervisor` (holding them weakly if they may block forever), or use `FiberSet` for fibers you fork yourself."
+  replacement: "FiberDiagnostics.make"
+  note: "Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshot`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself."
 effect/Supervisor#unsafeTrack:
-  replacement: "none"
-  note: "There is no built-in tracking Supervisor. Keep a `Set` of fibers in `onStart`/`onEnd` of a `Supervisor.Supervisor`, or use `FiberSet` for fibers you fork yourself."
+  replacement: "FiberDiagnostics.makeUnsafe"
+  note: "Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshotUnsafe`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself."

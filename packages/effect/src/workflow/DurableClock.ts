@@ -38,6 +38,11 @@ export interface DurableClock {
  * Creates a durable clock definition and its associated deferred wake-up
  * signal.
  *
+ * **Gotchas**
+ *
+ * `name` identifies the stored timer within an execution. Changing it makes
+ * in-flight executions wait for the full duration again.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -85,6 +90,11 @@ export const InMemoryThreshold = Context.Reference<Duration.Duration>(
 /**
  * Waits inside a workflow, using an in-memory activity for durations at or
  * below the threshold and scheduling a durable clock for longer durations.
+ *
+ * **Gotchas**
+ *
+ * `name` identifies the stored timer within an execution. Changing it makes
+ * in-flight executions wait for the full duration again.
  *
  * @stability unstable
  * @category delays & timeouts

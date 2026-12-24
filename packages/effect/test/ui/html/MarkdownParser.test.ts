@@ -1,9 +1,20 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { deepStrictEqual } from "@effect/vitest/utils"
-import { Option, Schema } from "effect"
+import { DateTime, Effect, Option, Result, Schema } from "effect"
+import { Yaml } from "effect/encoding"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
-const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = MarkdownParser
+const { parseMarkdownLenient } = MarkdownParser
+
+const parseMarkdown = (source: string, options?: MarkdownParser.Options) =>
+  Result.getOrThrow(MarkdownParser.parseMarkdown(source, options))
+
+const parseMarkdownWithFrontmatter = <
+  F extends MarkdownParser.FrontmatterDefinition | undefined = undefined
+>(
+  source: string,
+  options?: MarkdownParser.Options<F>
+) => Result.getOrThrow(MarkdownParser.parseMarkdownWithFrontmatter(source, options))
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -278,6 +289,66 @@ describe("parseMarkdown", { concurrent: false }, () => {
         value: "code"
       }
     ])
+  })
+
+  it("pads short table body rows with empty cells and drops excess cells", () => {
+    const source = lines(
+      "| a | b | c |",
+      "| :--- | :---: | ---: |",
+      "| 1 |",
+      "| 1 | 2 | 3 | 4 |"
+    )
+    const text = (value: string): ReadonlyArray<Markdown.Inline> => [{ _tag: "Text", value }]
+    const expected: ReadonlyArray<Markdown.Block> = [
+      {
+        _tag: "Table",
+        alignments: ["Left", "Center", "Right"],
+        headerRow: {
+          _tag: "TableRow",
+          cells: [
+            { _tag: "TableCell", content: text("a") },
+            { _tag: "TableCell", content: text("b") },
+            { _tag: "TableCell", content: text("c") }
+          ]
+        },
+        bodyRows: [
+          {
+            _tag: "TableRow",
+            cells: [
+              { _tag: "TableCell", content: text("1") },
+              { _tag: "TableCell", content: [] },
+              { _tag: "TableCell", content: [] }
+            ]
+          },
+          {
+            _tag: "TableRow",
+            cells: [
+              { _tag: "TableCell", content: text("1") },
+              { _tag: "TableCell", content: text("2") },
+              { _tag: "TableCell", content: text("3") }
+            ]
+          }
+        ]
+      }
+    ]
+
+    assert.deepStrictEqual(parseMarkdown(source).blocks, expected)
+    assert.deepStrictEqual(parseMarkdownLenient(source).document.blocks, expected)
+  })
+
+  it("ends a table at the row that exceeds the document's padding limit", () => {
+    // Each body row is missing 999 cells, so 65 rows fit in the limit of 65,536.
+    const table = lines("|a".repeat(1000), "|-".repeat(1000), ...Array<string>(40).fill("| x |"))
+    const { document, problems } = parseMarkdownLenient(lines(table, "", table))
+
+    assert.deepStrictEqual(
+      document.blocks.map((block) => block._tag === "Table" ? block.bodyRows.length : block),
+      [40, 25, {
+        _tag: "Paragraph",
+        content: [{ _tag: "Text", value: Array<string>(15).fill("| x |").join("\n") }]
+      }]
+    )
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [71])
   })
 
   it("round-trips through the JSON wire form", () => {
@@ -671,6 +742,22 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       .toThrowError(
         /Unknown frontmatter field "author" \(line 3\)\. Allowed fields: title, date\./
       )
+
+    const NonEnumerable = Schema.Struct(
+      Object.defineProperty({ title: Schema.String }, "draft", {
+        value: Schema.NumberFromString.check(Schema.isFinite())
+      })
+    )
+    const source = lines("---", "title: A", "draft: bad", "---")
+    const results: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
+      MarkdownParser.parseMarkdown(source, { frontmatter: NonEnumerable }),
+      MarkdownParser.parseMarkdownWithFrontmatter(source, { frontmatter: NonEnumerable })
+    ]
+    for (const result of results) {
+      const error = Option.getOrThrow(Result.getFailure(result))
+      expect(error).toMatchObject({ _tag: "ParseError", line: 3 })
+      expect(error.message).toBe("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
+    }
   })
 
   it("rejects frontmatter values that fail the schema or miss required fields", () => {
@@ -696,6 +783,77 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
     ).toThrowError(
       /Invalid frontmatter/
     )
+  })
+
+  it("decodes frontmatter transformations and defaults in strict and lenient parsing", () => {
+    const Post = Schema.Struct({
+      title: Schema.Trim.pipe(Schema.withDecodingDefaultKey(Effect.succeed("Untitled"))),
+      order: Schema.NumberFromString.check(Schema.isFinite()).pipe(
+        Schema.withDecodingDefault(Effect.succeed("0"))
+      ),
+      published: Schema.optionalKey(Schema.DateTimeUtcFromString)
+    })
+    const source = lines("---", "title: \"  Hello  \"", "order: 3", "published: 2026-08-01", "---", "", "Body.")
+    const expected = Option.some({
+      title: "Hello",
+      order: 3,
+      published: DateTime.makeUnsafe("2026-08-01")
+    })
+
+    expect(parseMarkdownWithFrontmatter(source, { frontmatter: Post }).frontmatter).toStrictEqual(expected)
+    expect(parseMarkdownLenient(source, { frontmatter: Post })).toMatchObject({
+      frontmatter: expected,
+      problems: []
+    })
+    expect(parseMarkdownWithFrontmatter(lines("---", "---"), { frontmatter: Post }).frontmatter)
+      .toStrictEqual(Option.some({ title: "Untitled", order: 0 }))
+
+    const invalid = parseMarkdownLenient(
+      lines("---", "title: Hello", "order: bad", "---", "", "# Heading"),
+      { frontmatter: Post }
+    )
+    expect(invalid.frontmatter).toStrictEqual(Option.none())
+    expect(invalid.document.blocks.map((block) => block._tag)).toStrictEqual(["Heading"])
+    expect(invalid.problems.map((problem) => problem.line)).toStrictEqual([3])
+  })
+
+  it("returns the parse as a success and the first problem as a ParseError failure", () => {
+    const Post = { frontmatter: Schema.Struct({ order: Schema.NumberFromString.check(Schema.isFinite()) }) }
+    const valid = lines("---", "order: 3", "---", "", "Body.")
+    const invalid = lines("---", "order: bad", "---", "", "<br>")
+    const document = { blocks: [{ _tag: "Paragraph", content: [{ _tag: "Text", value: "Body." }] }] }
+
+    expect(MarkdownParser.parseMarkdown(valid, Post)).toStrictEqual(Result.succeed(document))
+    expect(MarkdownParser.parseMarkdownWithFrontmatter(valid, Post)).toStrictEqual(
+      Result.succeed({ document, frontmatter: Option.some({ order: 3 }) })
+    )
+    const failures: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
+      MarkdownParser.parseMarkdown(invalid, Post),
+      MarkdownParser.parseMarkdownWithFrontmatter(invalid, Post)
+    ]
+    for (const result of failures) {
+      const error = Option.getOrThrow(Result.getFailure(result))
+      expect(error).toBeInstanceOf(MarkdownParser.ParseError)
+      expect(error).toMatchObject({ _tag: "ParseError", line: 2 })
+      expect(error.message).toMatch(/^Invalid frontmatter \(line 2\)/)
+    }
+  })
+
+  it("reads frontmatter with parseFrontmatter and reports its errors by source line", () => {
+    const options = {
+      frontmatter: Schema.Struct({ tags: Schema.Array(Schema.String), order: Schema.Number }),
+      parseFrontmatter: Yaml.parse
+    }
+    const parse = (...block: ReadonlyArray<string>) => parseMarkdownLenient(lines("---", ...block, "---"), options)
+
+    assert.deepStrictEqual(
+      parse("# Post", "tags:", "  - a", "  - b", "order: 3 # third").frontmatter,
+      Option.some({ tags: ["a", "b"], order: 3 })
+    )
+    assert.strictEqual(parse("tags: [a]", "order: x").problems[0].line, 3)
+    assert.match(parse("tags: [a]", "order").problems[0].message, /line 3/)
+    assert.match(parse("- a").problems[0].message, /Expected a mapping/)
+    assert.match(parse().problems[0].message, /Missing key/)
   })
 
   it("rejects a non-Struct frontmatter schema", () => {
@@ -771,7 +929,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       paragraph(text("[^a]: first\n[guide]: /guide")),
       { _tag: "Heading", level: 1, content: [emphasis("Title")] },
       paragraph(text("[^b]: second\n"), emphasis("See"), text(" [the guide][guide] and [^a].")),
-      paragraph(text("[click](javascript:alert(1)) <span title=\"a@example.com\">")),
+      paragraph(text("click <span title=\"a@example.com\">")),
       paragraph(
         text(":a{title=\"} **in**\"} :b[x [y] **in**] "),
         emphasis("out"),
@@ -791,6 +949,34 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
+  })
+
+  it("replaces disallowed URLs with their content without merging emails across edges", () => {
+    const text = (value: string) => ({ _tag: "Text" as const, value })
+
+    const { document, problems } = parseMarkdownLenient(
+      lines(
+        "Read [**the** guide](javascript:a), ![a *cat* a@b.com](data:b), <javascript:c>.",
+        "cc[sam@example.com](javascript:d).uk a![](data:e)@b.co a[](javascript:f)@b.co"
+      )
+    )
+
+    assert.deepStrictEqual(document.blocks, [{
+      _tag: "Paragraph",
+      content: [
+        text("Read "),
+        { _tag: "Strong", content: [text("the")] },
+        text(" guide, a cat a@b.com, javascript:c.\ncc"),
+        {
+          _tag: "Link",
+          url: "mailto:sam@example.com",
+          title: Option.none(),
+          content: [text("sam@example.com")]
+        },
+        text(".uk a@b.co a@b.co")
+      ]
+    }])
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [1, 1, 1, 2, 2, 2])
   })
 
   // A quadratic regression exceeds the default timeout. Each family gets its own

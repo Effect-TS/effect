@@ -72,7 +72,7 @@ describe("Calendar", () => {
 
   it("each part returns the builder it was given, exposes typed part values, and emits normalized Utc dates", () => {
     const child = Calendar(h, {
-      props: { value: zoned, month: utc, today: zoned },
+      props: { value: zoned, month: utc, today: zoned, unavailable: [utc, zoned] },
       onEmit: {
         Picked: (event) => {
           expect(event).type.toBe<
@@ -115,8 +115,7 @@ describe("Calendar", () => {
         expect(
           month.day({
             element: h.button.onMount(NeedsClock()),
-            date: utc,
-            unavailable: false
+            date: utc
           })
         ).type.toBe<Button<Clock>>()
 
@@ -164,6 +163,11 @@ describe("Calendar", () => {
         expect(month.day).type.not.toBeCallableWith({
           element: h.div,
           date: utc
+        })
+        expect(month.day).type.not.toBeCallableWith({
+          element: h.button,
+          date: utc,
+          unavailable: true
         })
         expect(month.day).type.not.toBeCallableWith(h.button)
         return calendar.root(h.div)

@@ -1,5 +1,6 @@
 import * as Keyboard from "@effect/ui-native/kit/Keyboard"
 import * as Native from "@effect/ui-native/Native"
+import * as NativeHost from "@effect/ui-native/NativeHost"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Command from "effect/ui/Command"
@@ -70,6 +71,13 @@ describe("Keyboard", () => {
       easing: "keyboard"
     })
     assert.deepStrictEqual(fake.calls, [])
+  })
+
+  it("reads a keyboard that opened after the app mounted and before the first use", async () => {
+    const fake = setup("android")
+    NativeHost.make({ ui: FakeFabric.make().ui, rootTag: 1, device: fake.device })
+    fake.emit("keyboardDidShow", frame(544))
+    assert.strictEqual((await FakeDevice.run(fake.device, Keyboard.get))?.screenY, 544)
   })
 
   it("dismisses from a Command on the app's device", async () => {

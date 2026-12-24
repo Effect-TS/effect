@@ -1,17 +1,20 @@
 import * as Option from "../../../Option.ts"
+import * as Predicate from "../../../Predicate.ts"
+import * as Result from "../../../Result.ts"
+import * as Schema from "../../../Schema.ts"
+import type * as SchemaIssue from "../../../SchemaIssue.ts"
 import type * as Markdown from "../Markdown.ts"
 import { isAllowedUrl, unsupportedUrl } from "../Markdown.ts"
+import type * as MarkdownParser from "../MarkdownParser.ts"
 import { entities } from "./markdownEntities.ts"
 
-/** @internal */
-export interface Problem {
+interface Problem {
   readonly line: number
   readonly column: number
   readonly message: string
 }
 
-/** @internal */
-export interface Options {
+interface Options {
   readonly island?:
     | ((
       name: string,
@@ -20,33 +23,6 @@ export interface Options {
       inline: boolean
     ) => string | undefined)
     | undefined
-}
-
-const frontmatterFence = /^---[ \t]*$/
-
-/**
- * The caller must strip any leading BOM before splitting frontmatter.
- *
- * @internal
- */
-export const splitFrontmatter = (
-  source: string
-): { readonly lines: Array<string>; readonly body: string } | undefined => {
-  if (!source.startsWith("---")) {
-    return undefined
-  }
-  const lines = source.split(/\r\n|\n|\r/)
-  if (!frontmatterFence.test(lines[0])) {
-    return undefined
-  }
-  const end = lines.findIndex((line, index) => index > 0 && frontmatterFence.test(line))
-  if (end === -1) {
-    return undefined
-  }
-  return {
-    lines: lines.slice(1, end),
-    body: "\n".repeat(end + 1) + lines.slice(end + 1).join("\n")
-  }
 }
 
 const guidance = {
@@ -63,9 +39,10 @@ const guidance = {
 }
 
 const maxNesting = 100
+// Padding is the only output not bounded by the source length, so cap it for the whole document.
+const maxPaddedCells = 0x10000
 
-/** @internal */
-export const unsupported = (
+const unsupported = (
   type: keyof typeof guidance,
   line: number
 ): string => `Unsupported markdown node "${type}" (line ${line}). ${guidance[type]}`
@@ -268,6 +245,7 @@ interface BlockNode {
   label: string | undefined
   attributes: Record<string, string>
   header: Array<string>
+  rows: Array<Array<string>>
   alignments: Array<Markdown.Alignment>
   /** The leading reference and footnote definitions, kept as literal text. */
   definitions: string
@@ -285,6 +263,7 @@ interface ListMarker {
 }
 
 // `literal` marks recovered source and escaped `@`s, which email autolinking skips.
+// Empty literal text marks a removed delimiter, which no email address may span.
 type RawText = { readonly _tag: "Text"; value: string; readonly literal?: true }
 type RawInline =
   | RawText
@@ -363,7 +342,7 @@ const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawIn
       )
     } else if (last?._tag === "Text" && (!keepLiteral || last.literal === node.literal)) {
       last.value += node.value
-    } else if (node.value !== "") {
+    } else if (node.value !== "" || (keepLiteral && node.literal)) {
       out.push(keepLiteral ? { ...node } : { _tag: "Text", value: node.value })
     }
   }
@@ -427,13 +406,7 @@ const nonEmpty = Option.liftPredicate((text: string) => text !== "")
 const normalizeLabel = (label: string): string =>
   trim(label, " \t\n").replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
 
-/**
- * Parses the whole source, keeping every unsupported construct as text, and
- * returns the document with its problems sorted by position.
- *
- * @internal
- */
-export const parse = (
+const parse = (
   input: string,
   options: Options = {}
 ): { readonly document: Markdown.Document; readonly problems: ReadonlyArray<Problem> } => {
@@ -446,6 +419,7 @@ export const parse = (
       column,
       message: `Markdown nested more than ${maxNesting} levels deep is not supported (line ${line}).`
     })
+  let paddedCells = 0
   const definitions = new Set<string>()
   // Inline wrapper depths, so each wrap checks only its direct children.
   const depths = new Map<RawInline, number>()
@@ -484,6 +458,7 @@ export const parse = (
     label: undefined,
     attributes: {},
     header: [],
+    rows: [],
     alignments: [],
     definitions: "",
     source: "",
@@ -575,7 +550,7 @@ export const parse = (
     parent.type === "list"
       ? type === "item"
       : isContainer(parent.type) && !parent.leaf && type !== "item"
-  const acceptsLines = (type: BlockType) => type === "paragraph" || type === "code" || type === "table"
+  const acceptsLines = (type: BlockType) => type === "paragraph" || type === "code"
 
   const remove = (block: BlockNode) => {
     const siblings = block.parent?.children ?? []
@@ -745,8 +720,25 @@ export const parse = (
           return NO_MATCH
         }
         return MATCHED
-      case "table":
-        return blank || indented || startsBlock() ? NO_MATCH : MATCHED
+      case "table": {
+        if (blank || indented || startsBlock()) {
+          return NO_MATCH
+        }
+        const cells = splitRow(rest())
+        const padding = Math.max(0, block.header.length - cells.length)
+        if (paddedCells + padding > maxPaddedCells) {
+          problems.push({
+            line: lineNumber,
+            column: offset,
+            message:
+              `Markdown table rows missing more than ${maxPaddedCells} cells in total are not supported (line ${lineNumber}).`
+          })
+          return NO_MATCH
+        }
+        paddedCells += padding
+        block.rows.push(cells)
+        return CONSUMED
+      }
       case "directive": {
         if (block.leaf) {
           return NO_MATCH
@@ -1476,8 +1468,7 @@ export const parse = (
       }
       const afterBracket = pos
       const target = subject[pos] === "(" ? inlineLink() : null
-      // A reference or a disallowed URL keeps its brackets and destination as text.
-      let recovered = target !== null && disallowed(target.url, opener.index)
+      const rejected = target !== null && disallowed(target.url, opener.index)
       if (target === null) {
         const label = match(/^\[(?:[^\\[\]]|\\[\s\S]){0,999}\]/)
         const reference = label !== null && label[0].length > 2
@@ -1490,7 +1481,6 @@ export const parse = (
           footnotes.has(normalizeLabel(reference.slice(1)))
         ) {
           report("footnoteReference", lineAt(opener.index), opener.index)
-          recovered = true
         } else if (
           reference !== null && definitions.has(normalizeLabel(reference))
         ) {
@@ -1499,29 +1489,29 @@ export const parse = (
             lineAt(opener.index),
             opener.index
           )
-          recovered = true
         } else {
           pos = afterBracket
+          text("]")
+          return
         }
-      }
-      if (!recovered && target === null) {
-        text("]")
-        return
       }
       const from = nodes.lastIndexOf(opener.node)
       processEmphasis(opener.previousDelimiter, from + 1)
-      const depth = recovered || target === null || opener.image ? 0 : nest(nodes, opener.index, from + 1)
-      if (recovered || target === null || depth === undefined) {
+      const depth = target === null || rejected || opener.image ? 0 : nest(nodes, opener.index, from + 1)
+      if (target === null || depth === undefined) {
+        // A reference, or a link nested too deep, keeps its source as text.
         text(subject.slice(afterBracket - 1, pos), true)
       } else if (opener.image) {
-        const content = nodes.splice(from + 1)
+        const alt = plainText(nodes.splice(from + 1))
         nodes.pop()
-        nodes.push({
-          _tag: "Image",
-          url: target.url,
-          alt: plainText(content),
-          title: Option.fromNullOr(target.title)
-        })
+        if (!rejected) {
+          nodes.push({ _tag: "Image", url: target.url, alt, title: Option.fromNullOr(target.title) })
+        } else {
+          text(alt, true)
+        }
+      } else if (rejected) {
+        // Only the label stays, between empty literals in place of its delimiters.
+        nodes[from] = text("", true)
       } else {
         const content = nodes.splice(from + 1)
         nodes.pop()
@@ -1632,7 +1622,7 @@ export const parse = (
       const start = pos
       const uri = match(reUriAutolink)
       if (uri !== null && disallowed(uri[1], start)) {
-        text(uri[0], true)
+        text(uri[1], true)
         return
       }
       if (uri !== null) {
@@ -1898,14 +1888,15 @@ export const parse = (
     )
   }
   const row = (
+    table: BlockNode,
     cells: ReadonlyArray<string>,
-    line: number,
-    depth: number
+    line: number
   ): Markdown.TableRow => ({
     _tag: "TableRow",
-    cells: cells.map((cell) => ({
+    // As in GFM, the header's width pads short rows and drops excess cells.
+    cells: table.header.map((_, column) => ({
       _tag: "TableCell",
-      content: parseInlines(cell, line, depth)
+      content: parseInlines(cells[column] ?? "", line, table.depth)
     }))
   })
   const toListItem = (item: BlockNode): Markdown.ListItem => {
@@ -1961,10 +1952,8 @@ export const parse = (
         return {
           _tag: "Table",
           alignments: block.alignments,
-          headerRow: row(block.header, block.line, block.depth),
-          bodyRows: block.text.split("\n").slice(0, -1).map((text, index) =>
-            row(splitRow(text), block.line + 2 + index, block.depth)
-          )
+          headerRow: row(block, block.header, block.line),
+          bodyRows: block.rows.map((cells, index) => row(block, cells, block.line + 2 + index))
         }
       case "directive": {
         const problem = block.problem ??
@@ -2015,4 +2004,265 @@ export const parse = (
       return !seen
     })
   return { document: { blocks }, problems: unique }
+}
+
+const stripBom = (source: string): string => source.charCodeAt(0) === 0xfeff ? source.slice(1) : source
+
+const frontmatterFence = /^---[ \t]*$/
+
+const splitFrontmatter = (
+  source: string
+): { readonly lines: Array<string>; readonly body: string } | undefined => {
+  if (!source.startsWith("---")) {
+    return undefined
+  }
+  const lines = source.split(/\r\n|\n|\r/)
+  if (!frontmatterFence.test(lines[0])) {
+    return undefined
+  }
+  const end = lines.findIndex((line, index) => index > 0 && frontmatterFence.test(line))
+  if (end === -1) {
+    return undefined
+  }
+  return {
+    lines: lines.slice(1, end),
+    body: "\n".repeat(end + 1) + lines.slice(end + 1).join("\n")
+  }
+}
+
+/** @internal */
+export const hasFrontmatter = (source: string): boolean => splitFrontmatter(stripBom(source)) !== undefined
+
+const frontmatterEntry = /^([A-Za-z][A-Za-z0-9_-]*):(.*)$/
+
+const unquote = (value: string): string =>
+  value.length >= 2 && (value[0] === "\"" || value[0] === "'") &&
+    value.endsWith(value[0])
+    ? value.slice(1, -1)
+    : value
+
+const parseFrontmatterLines = (
+  lines: ReadonlyArray<string>
+): Result.Result<Readonly<Record<string, string>>, MarkdownParser.Problem> => {
+  const values: Record<string, string> = {}
+  for (let index = 0; index < lines.length; index++) {
+    const text = lines[index]
+    if (text.trim() === "") {
+      continue
+    }
+    const line = index + 2
+    const entry = frontmatterEntry.exec(text)
+    if (entry === null) {
+      return Result.fail({
+        line,
+        message:
+          `Invalid frontmatter entry (line ${line}). Frontmatter supports flat \`key: value\` pairs of strings only. Nesting, lists, and multi-line values are not supported.`
+      })
+    }
+    if (Object.hasOwn(values, entry[1])) {
+      return Result.fail({
+        line,
+        message: `Duplicate frontmatter field "${entry[1]}" (line ${line}).`
+      })
+    }
+    values[entry[1]] = unquote(entry[2].trim())
+  }
+  return Result.succeed(values)
+}
+
+const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
+
+const checkIslands = (islands: Markdown.IslandDefinitions | undefined, noun: string) => {
+  if (islands === undefined) {
+    return
+  }
+  for (const name in islands) {
+    if (Object.hasOwn(islands, name) && !isStruct(islands[name])) {
+      throw new Error(
+        `${noun} "${name}" in the Markdown options must map to a Schema struct describing its attributes.`
+      )
+    }
+  }
+}
+
+/** @internal */
+export const checkOptions = (options: MarkdownParser.Options): void => {
+  checkIslands(options.islands, "Island")
+  checkIslands(options.inlineIslands, "Inline island")
+  if (options.frontmatter !== undefined && !isStruct(options.frontmatter)) {
+    throw new Error(
+      "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
+    )
+  }
+}
+
+const fieldName = (issue: SchemaIssue.Issue): string | undefined => {
+  const first = issue._tag === "Composite" ? issue.issues[0] : issue
+  return first._tag === "Pointer" && typeof first.path[0] === "string"
+    ? first.path[0]
+    : undefined
+}
+
+type FieldProblem =
+  | {
+    readonly _tag: "Unknown"
+    readonly name: string
+    readonly allowed: ReadonlyArray<string>
+  }
+  | {
+    readonly _tag: "Invalid"
+    readonly name: string | undefined
+    readonly detail: string
+  }
+
+const fieldDecoders = new WeakMap<
+  Markdown.IslandDefinition,
+  (input: unknown) => Result.Result<unknown, Schema.SchemaError>
+>()
+
+const decodeFields = (
+  schema: Markdown.IslandDefinition,
+  values: Readonly<Record<string, unknown>>
+): Result.Result<unknown, FieldProblem> => {
+  for (const name in values) {
+    if (Object.hasOwn(values, name) && !Object.prototype.propertyIsEnumerable.call(schema.fields, name)) {
+      return Result.fail({ _tag: "Unknown", name, allowed: Object.keys(schema.fields) })
+    }
+  }
+  let decode = fieldDecoders.get(schema)
+  if (decode === undefined) {
+    decode = Schema.decodeUnknownResult(schema)
+    fieldDecoders.set(schema, decode)
+  }
+  const decoded = decode(values)
+  if (Result.isSuccess(decoded)) {
+    return Result.succeed(decoded.success)
+  }
+  return Result.fail({
+    _tag: "Invalid",
+    name: fieldName(decoded.failure.issue),
+    detail: decoded.failure.message
+  })
+}
+
+const allowedText = (allowed: ReadonlyArray<string>, noun: string): string =>
+  allowed.length === 0
+    ? `It takes no ${noun}.`
+    : `Allowed ${noun}: ${allowed.join(", ")}.`
+
+const islandCheck = (
+  islands: Markdown.IslandDefinitions,
+  inlineIslands: Markdown.IslandDefinitions
+) =>
+(
+  name: string,
+  attributes: Readonly<Record<string, string>>,
+  line: number,
+  inline: boolean
+): string | undefined => {
+  const definitions = inline ? inlineIslands : islands
+  const noun = inline ? "inline island" : "island"
+  if (!Object.hasOwn(definitions, name)) {
+    const allowed = Object.keys(definitions)
+    const hint = inline && Object.hasOwn(islands, name)
+      ? ` "${name}" is a block island: write \`::${name}\` on its own line.`
+      : ""
+    return `Unknown ${noun} "${name}" (line ${line}). ${
+      allowed.length === 0 ? `No ${noun}s are declared.` : `Allowed ${noun}s: ${allowed.join(", ")}.`
+    }${hint}`
+  }
+  const result = decodeFields(definitions[name], attributes)
+  if (Result.isSuccess(result)) {
+    return undefined
+  }
+  const problem = result.failure
+  return problem._tag === "Unknown"
+    ? `Unknown attribute "${problem.name}" for ${noun} "${name}" (line ${line}). ${
+      allowedText(problem.allowed, "attributes")
+    }`
+    : `Invalid attributes for ${noun} "${name}" (line ${line}). ${problem.detail}`
+}
+
+interface ParsedFrontmatter<A = unknown> {
+  readonly decoded: A
+  readonly raw: Readonly<Record<string, unknown>>
+}
+
+const parseFrontmatterBlock = (
+  lines: ReadonlyArray<string>,
+  parse: NonNullable<MarkdownParser.Options["parseFrontmatter"]>
+): Result.Result<Readonly<Record<string, unknown>>, MarkdownParser.Problem> => {
+  const fail = (message: string) => Result.fail({ line: 1, message: `Invalid frontmatter block: ${message}` })
+  // The blank first line stands in for the opening fence, so reported line numbers match the source.
+  const parsed = parse("\n" + lines.join("\n"))
+  if (Result.isFailure(parsed)) return fail(parsed.failure.message)
+  const values = parsed.success ?? {}
+  return Predicate.isObject(values)
+    ? Result.succeed(values as Readonly<Record<string, unknown>>)
+    : fail("Expected a mapping of fields.")
+}
+
+const parseFrontmatter = (
+  lines: ReadonlyArray<string>,
+  schema: Markdown.IslandDefinition,
+  parse: MarkdownParser.Options["parseFrontmatter"]
+): Result.Result<ParsedFrontmatter, MarkdownParser.Problem> =>
+  Result.flatMap(
+    parse === undefined ? parseFrontmatterLines(lines) : parseFrontmatterBlock(lines, parse),
+    (values) =>
+      Result.mapBoth(decodeFields(schema, values), {
+        onSuccess: (decoded) => ({ decoded, raw: values }),
+        onFailure: (problem) => {
+          // The first field is on line 2; without a match this is the opening fence, line 1.
+          const line = lines.findIndex((text) => text.startsWith(`${problem.name}:`)) + 2
+          return {
+            line,
+            message: problem._tag === "Unknown"
+              ? `Unknown frontmatter field "${problem.name}" (line ${line}). ${allowedText(problem.allowed, "fields")}`
+              : `Invalid frontmatter (line ${line}). ${problem.detail}`
+          }
+        }
+      })
+  )
+
+/** @internal */
+export const parseDocument = <
+  F extends Markdown.IslandDefinition | undefined = undefined
+>(
+  input: string,
+  options: MarkdownParser.Options<F> = {}
+): {
+  readonly document: Markdown.Document
+  readonly frontmatter: ParsedFrontmatter<Schema.Schema.Type<F>> | undefined
+  readonly problems: ReadonlyArray<MarkdownParser.Problem>
+} => {
+  checkOptions(options)
+  const { frontmatter: schema, inlineIslands, islands } = options
+  const source = stripBom(input)
+  const split = splitFrontmatter(source)
+  const problems: Array<MarkdownParser.Problem> = []
+  let frontmatter: ParsedFrontmatter<Schema.Schema.Type<F>> | undefined
+  let body = source
+  if (split !== undefined) {
+    if (schema === undefined) {
+      problems.push({ line: 1, message: unsupported("yaml", 1) })
+    } else {
+      body = split.body
+      const result = parseFrontmatter(split.lines, schema, options.parseFrontmatter)
+      if (Result.isSuccess(result)) {
+        frontmatter = result.success as ParsedFrontmatter<Schema.Schema.Type<F>>
+      } else {
+        problems.push(result.failure)
+      }
+    }
+  }
+  const parsed = parse(body, {
+    island: islands === undefined && inlineIslands === undefined
+      ? undefined
+      : islandCheck(islands ?? {}, inlineIslands ?? {})
+  })
+  for (const { line, message } of parsed.problems) {
+    problems.push({ line, message })
+  }
+  return { document: parsed.document, frontmatter, problems }
 }

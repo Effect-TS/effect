@@ -29,6 +29,9 @@
  * cleanup waits only for the leader's exit. Descendants that outlive the
  * leader are left running.
  *
+ * Release then closes the stdio of referenced children. Output stays readable
+ * after a child exits, but must be read before its scope closes.
+ *
  * POSIX cleanup targets a numeric process-group ID. If the group disappears
  * and its ID is reused before cleanup, an unrelated group may be signalled.
  *
@@ -63,7 +66,7 @@ import * as Scope from "effect/Scope"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
 import * as NodeChildProcess from "node:child_process"
-import { PassThrough, type Writable } from "node:stream"
+import { PassThrough, type Readable, type Writable } from "node:stream"
 import { buildSpawnOptions, type SpawnedProcess, type SpawnProcess } from "./internal/nodeChildProcessSpawner.ts"
 import * as ProxyProcesses from "./internal/proxyProcess.ts"
 import { handleErrnoException } from "./internal/utils.ts"
@@ -157,6 +160,32 @@ const handleInputErrors = (writable: Writable): void => {
   writable.once("close", () => writable.off("error", onError))
 }
 
+// Buffers output so it stays readable after the child exits, until the buffer
+// is destroyed. `pipe` does not forward errors or a close before EOF, which
+// would leave readers waiting.
+const bufferOutput = (
+  readable: Readable,
+  buffers: Array<PassThrough>,
+  onError: (error: unknown) => PlatformError.PlatformError
+): Stream.Stream<Uint8Array, PlatformError.PlatformError> => {
+  const passThrough = new PassThrough()
+  buffers.push(passThrough)
+  // An error raised while nobody is reading must not go uncaught. It is
+  // reported to later readers through `errored`.
+  passThrough.on("error", () => {})
+  readable.on("error", (error) => passThrough.destroy(error))
+  readable.once("close", () => {
+    if (!readable.readableEnded) passThrough.destroy()
+  })
+  readable.pipe(passThrough)
+  // Node still returns buffered chunks from a destroyed stream
+  return Stream.suspend(() =>
+    passThrough.errored
+      ? Stream.fail(onError(passThrough.errored))
+      : NodeStream.fromReadable({ evaluate: () => passThrough, onError })
+  )
+}
+
 /** Node has recorded the leader's exit, after which its PID may be reused by an unrelated process. */
 const hasExited = (childProcess: SpawnedProcess): boolean =>
   childProcess.exitCode !== null || childProcess.signalCode !== null
@@ -171,6 +200,35 @@ const ownsProcessGroup = (command: ChildProcess.StandardCommand): boolean =>
  */
 const isUnsignallableProcessGroup = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | undefined)?.code === "EPERM"
+
+/**
+ * Children whose process group has been found empty. An empty group cannot be
+ * joined again, but its ID can be reused by an unrelated process group, so it
+ * is never probed or signalled again.
+ */
+const emptyProcessGroups = new WeakSet<SpawnedProcess>()
+
+/**
+ * Signals the child's process group, and returns `false` without signalling
+ * once the group has been found empty. A group is only found empty after its
+ * leader has been reaped, which a proxy process can do before its exit is
+ * reported.
+ */
+const signalProcessGroup = (childProcess: SpawnedProcess, signal: NodeJS.Signals | 0): boolean => {
+  if (emptyProcessGroups.has(childProcess)) {
+    return false
+  }
+  try {
+    globalThis.process.kill(-childProcess.pid!, signal)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ESRCH") {
+      throw error
+    }
+    emptyProcessGroups.add(childProcess)
+    return false
+  }
+}
 
 /**
  * The leader has not exited, or a member of its process group still exists. A
@@ -191,8 +249,7 @@ const isProcessAlive = (
     return false
   }
   try {
-    globalThis.process.kill(-childProcess.pid!, 0)
-    return true
+    return signalProcessGroup(childProcess, 0)
   } catch (error) {
     return isUnsignallableProcessGroup(error)
   }
@@ -392,7 +449,8 @@ const makeWith = Effect.fnUntraced(function*(
     childProcess: SpawnedProcess,
     additionalFds: ReadonlyArray<ResolvedAdditionalFd>,
     pipeline: Pipeline,
-    forwarded: number | "all" | undefined
+    forwarded: number | "all" | undefined,
+    buffers: Array<PassThrough>
   ) {
     const inputFailure = pipeline.failure
     if (additionalFds.length === 0) {
@@ -442,20 +500,10 @@ const makeWith = Effect.fnUntraced(function*(
       }
       let stream: Stream.Stream<Uint8Array, PlatformError.PlatformError> = Stream.empty
       if (nodeStream && "read" in nodeStream) {
-        const passThrough = new PassThrough()
-        // Retain errors raised before anyone reads, e.g. a failed write on a
-        // duplex fd, so they neither go uncaught nor leave later readers hanging
-        let error: unknown = undefined
-        passThrough.on("error", (cause) => {
-          error ??= cause
-        })
-        nodeStream.on("error", (cause) => passThrough.destroy(cause))
-        nodeStream.pipe(passThrough)
-        const onError = (cause: unknown) => toPlatformError(`fromReadable(fd${fd})`, toError(cause), command)
-        stream = Stream.suspend(() =>
-          error === undefined
-            ? NodeStream.fromReadable({ evaluate: () => passThrough, onError })
-            : Stream.fail(onError(error))
+        stream = bufferOutput(
+          nodeStream,
+          buffers,
+          (error) => toPlatformError(`fromReadable(fd${fd})`, toError(error), command)
         )
       }
 
@@ -533,33 +581,26 @@ const makeWith = Effect.fnUntraced(function*(
     command: ChildProcess.StandardCommand,
     childProcess: SpawnedProcess,
     stdoutConfig: ChildProcess.StdoutConfig,
-    stderrConfig: ChildProcess.StderrConfig
+    stderrConfig: ChildProcess.StderrConfig,
+    buffers: Array<PassThrough>
   ): {
     stdout: Stream.Stream<Uint8Array, PlatformError.PlatformError>
     stderr: Stream.Stream<Uint8Array, PlatformError.PlatformError>
     all: Stream.Stream<Uint8Array, PlatformError.PlatformError>
   } => {
     let stdout = childProcess.stdout ?
-      (() => {
-        const passThrough = new PassThrough()
-        childProcess.stdout!.on("error", (error) => passThrough.destroy(error))
-        childProcess.stdout!.pipe(passThrough)
-        return NodeStream.fromReadable({
-          evaluate: () => passThrough,
-          onError: (error) => toPlatformError("fromReadable(stdout)", toError(error), command)
-        })
-      })() :
+      bufferOutput(
+        childProcess.stdout,
+        buffers,
+        (error) => toPlatformError("fromReadable(stdout)", toError(error), command)
+      ) :
       Stream.empty
     let stderr = childProcess.stderr ?
-      (() => {
-        const passThrough = new PassThrough()
-        childProcess.stderr!.on("error", (error) => passThrough.destroy(error))
-        childProcess.stderr!.pipe(passThrough)
-        return NodeStream.fromReadable({
-          evaluate: () => passThrough,
-          onError: (error) => toPlatformError("fromReadable(stderr)", toError(error), command)
-        })
-      })() :
+      bufferOutput(
+        childProcess.stderr,
+        buffers,
+        (error) => toPlatformError("fromReadable(stderr)", toError(error), command)
+      ) :
       Stream.empty
 
     if (Sink.isSink(stdoutConfig.stream)) {
@@ -578,7 +619,8 @@ const makeWith = Effect.fnUntraced(function*(
     spawnProcess: SpawnProcess,
     command: ChildProcess.StandardCommand,
     spawnOptions: NodeChildProcess.SpawnOptions,
-    halfOpen: ReadonlyArray<number>
+    halfOpen: ReadonlyArray<number>,
+    onExit: (childProcess: SpawnedProcess, code: number | null) => void
   ) =>
     Effect.callback<
       readonly [SpawnedProcess, ExitSignal],
@@ -609,6 +651,8 @@ const makeWith = Effect.fnUntraced(function*(
       }
       handle.on("error", onError)
       handle.on("exit", (...args: ExitCodeWithSignal) => {
+        // Settling the exit signal can resume its waiters synchronously
+        onExit(handle, args[0])
         Deferred.doneUnsafe(deferred, Exit.succeed(args))
       })
       handle.on("lost", (error: Error) => {
@@ -628,33 +672,20 @@ const makeWith = Effect.fnUntraced(function*(
     signal: ChildProcess.Signal
   ) => {
     if (globalThis.process.platform === "win32") {
-      return Effect.callback<void, PlatformError.PlatformError>((resume) => {
+      return Effect.callback<boolean, PlatformError.PlatformError>((resume) => {
         taskkill(childProcess, (error) => {
           if (error) {
             resume(Effect.fail(toPlatformError("kill", toError(error), command)))
           } else {
-            resume(Effect.void)
+            resume(Effect.succeed(true))
           }
         })
       })
     }
     return Effect.try({
-      try: () => {
-        globalThis.process.kill(-childProcess.pid!, signal as NodeJS.Signals)
-      },
+      try: () => signalProcessGroup(childProcess, signal as NodeJS.Signals),
       catch: (error) => toPlatformError("kill", toError(error), command)
     })
-  }
-
-  const killProcessGroupOnExit = (
-    childProcess: SpawnedProcess,
-    signal: ChildProcess.Signal
-  ): void => {
-    try {
-      globalThis.process.kill(-childProcess.pid!, signal as NodeJS.Signals)
-    } catch {
-      // ignore errors during best-effort cleanup
-    }
   }
 
   const killProcess = (
@@ -664,7 +695,8 @@ const makeWith = Effect.fnUntraced(function*(
   ) =>
     Effect.try({
       try: () => {
-        if (!childProcess.kill(signal as NodeJS.Signals)) {
+        // A leader whose group was found empty has been reaped, and its ID may have been reused
+        if (emptyProcessGroups.has(childProcess) || !childProcess.kill(signal as NodeJS.Signals)) {
           throw new globalThis.Error("Failed to kill child process")
         }
       },
@@ -713,12 +745,9 @@ const makeWith = Effect.fnUntraced(function*(
     const signalGroup = (signal: ChildProcess.Signal) =>
       globalThis.process.platform === "win32" || ownsProcessGroup(command) ?
         killProcessGroup(command, childProcess, signal).pipe(
-          Effect.catch((error) =>
-            // Only zombies remain in the exited leader's group, so nothing is left to signal.
-            hasExited(childProcess) && isUnsignallableProcessGroup(error.cause) ?
-              Effect.void :
-              killProcess(command, childProcess, signal)
-          )
+          // Only zombies remain in the exited leader's group, so nothing is left to signal.
+          Effect.catch((error) => Effect.succeed(hasExited(childProcess) && isUnsignallableProcessGroup(error.cause))),
+          Effect.flatMap((signalled) => signalled ? Effect.void : killProcess(command, childProcess, signal))
         ) :
         killProcess(command, childProcess, signal)
     yield* signalGroup(options?.killSignal ?? "SIGTERM")
@@ -808,6 +837,24 @@ const makeWith = Effect.fnUntraced(function*(
           }
           yield* Effect.ignore(terminateProcessGroup(cmd, childProcess, exitSignal, cmd.options))
         })
+        // The group is signalled, or else probed, as soon as the leader has
+        // exited, before anything waiting for the exit can run. A group found
+        // empty then is recorded before its ID is likely to have been reused.
+        const onExit = (childProcess: SpawnedProcess, code: number | null) => {
+          if (!ownsProcessGroup(cmd)) {
+            return
+          }
+          try {
+            signalProcessGroup(
+              childProcess,
+              isReferenced && code !== 0 && Predicate.isNotNull(code)
+                ? (cmd.options.killSignal ?? "SIGTERM") as NodeJS.Signals
+                : 0
+            )
+          } catch {
+            // ignore errors during best-effort cleanup
+          }
+        }
         const spawnProcess = yield* prepareSpawn
         // The input feeders run in a standalone scope, so a failed spawn leaves
         // nothing behind in the caller's scope. It is closed concurrently with
@@ -815,23 +862,32 @@ const makeWith = Effect.fnUntraced(function*(
         // settle a destroyed, backpressured stdin while the child is alive, and
         // a child may wait for stdin EOF before exiting.
         const inputScope = Scope.makeUnsafe()
+        const buffers: Array<PassThrough> = []
         const [childProcess, exitSignal] = yield* Effect.acquireRelease(
-          spawn(spawnProcess, cmd, buildSpawnOptions(cmd.options, { cwd, env, stdio }, process.platform), halfOpen),
+          spawn(
+            spawnProcess,
+            cmd,
+            buildSpawnOptions(cmd.options, { cwd, env, stdio }, process.platform),
+            halfOpen,
+            onExit
+          ),
           ([childProcess, exitSignal], exit) =>
             Effect.all([Scope.close(inputScope, exit), releaseProcess(childProcess, exitSignal)], {
               concurrency: "unbounded",
               discard: true
-            })
+            }).pipe(Effect.ensuring(Effect.sync(() => {
+              // Unread output keeps its stream open after the child exits. This
+              // includes lost children, since closing their stdio needs no PID.
+              if (!isReferenced) return
+              // Output that reached EOF is only held by its buffer. Destroying
+              // the buffers first gives every reader the same error.
+              const error = new globalThis.Error("The scope of the command was closed before its output was read")
+              for (const buffer of buffers) buffer.destroy(error)
+              for (const stream of childProcess.stdio) stream?.destroy()
+            })))
         )
 
         const pid = ProcessId(childProcess.pid!)
-        if (ownsProcessGroup(cmd)) {
-          childProcess.on("exit", (code) => {
-            if (isReferenced && code !== 0 && Predicate.isNotNull(code)) {
-              killProcessGroupOnExit(childProcess, cmd.options.killSignal ?? "SIGTERM")
-            }
-          })
-        }
         const reref = Effect.sync(() => {
           if (!isReferenced) {
             childProcess.ref()
@@ -852,7 +908,8 @@ const makeWith = Effect.fnUntraced(function*(
           cmd,
           childProcess,
           isDiscarded(forwarded, 1) ? {} : stdoutConfig,
-          isDiscarded(forwarded, 2) ? {} : stderrConfig
+          isDiscarded(forwarded, 2) ? {} : stderrConfig,
+          buffers
         )
         for (
           const [fd, readable, stream, config] of [
@@ -865,7 +922,7 @@ const makeWith = Effect.fnUntraced(function*(
           }
         }
         const { getInputFd, getOutputFd } = yield* Scope.provide(inputScope)(
-          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, pipeline, forwarded)
+          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, pipeline, forwarded, buffers)
         )
         // Fails once the exit status can no longer be observed
         const isRunning = Effect.suspend(() =>

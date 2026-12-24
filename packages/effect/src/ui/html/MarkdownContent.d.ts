@@ -16,7 +16,8 @@ declare module "*.md" {
   /**
    * The frontmatter fields, already checked against the plugin's
    * `frontmatter` schema, or `undefined` when the file has no
-   * frontmatter block.
+   * frontmatter block. Fields are strings unless the plugin sets
+   * `parseFrontmatter`.
    */
-  export const frontmatter: Readonly<Record<string, string>> | undefined
+  export const frontmatter: Readonly<Record<string, any>> | undefined
 }

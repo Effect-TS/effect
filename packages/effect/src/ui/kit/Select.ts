@@ -60,6 +60,9 @@
  * Set on the positioner:
  *
  * - `--anchor-width`, `--anchor-height`: the trigger's size
+ * - `--item-aligned-width`: the width needed for an item-aligned popup to
+ *   reach the trigger's trailing edge when the item and trigger text insets
+ *   differ
  * - `--available-width`, `--available-height`: the space between the
  *   trigger and the edge of the collision boundary, for a `max-height`
  *
@@ -922,6 +925,21 @@ const watch = (
         const popupStyle = view.getComputedStyle(list)
         const rtl = positionerStyle.direction === "rtl"
         const triggerRect = anchor.getBoundingClientRect()
+        let width = triggerRect.width
+        if (text !== null && value !== null) {
+          const initialRect = node.getBoundingClientRect()
+          const textRect = text.getBoundingClientRect()
+          const valueRect = value.getBoundingClientRect()
+          const itemInset = rtl
+            ? initialRect.right - textRect.right
+            : textRect.left - initialRect.left
+          const triggerInset = rtl
+            ? triggerRect.right - valueRect.right
+            : valueRect.left - triggerRect.left
+          width += itemInset - triggerInset
+        }
+        // Sizing the popup can move RTL text and change line wrapping.
+        write(node, "--item-aligned-width", Math.max(0, width) + "px")
         const positionerRect = node.getBoundingClientRect()
         const element = scroller()
         const scrollHeight = element.scrollHeight

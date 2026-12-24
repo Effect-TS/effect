@@ -4,7 +4,7 @@
 
 Base: `cab7f2e3493e4a3dceda27cb1b6d28c4599cb939` (`cab7f2e3493e4a3dceda27cb1b6d28c4599cb939`)
 
-Head: `713030eef4e7151d84fde7cdd122917988b2bae9` (`713030eef4e7151d84fde7cdd122917988b2bae9`)
+Head: `c57469400116baa814bac49ef92ca894a71ecd6b` (`c57469400116baa814bac49ef92ca894a71ecd6b`)
 
 This file is generated from the API diff and `migration/annotations/*.yaml`.
 
@@ -5360,7 +5360,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Args.map` -> `Argument.map`: Use the moved combinator.
 
-- `Args.mapEffect`: TODO: needs guidance
+- `Args.mapEffect` -> `Argument.mapEffect`: Moved combinator; failures are CliError instead of HelpDoc, and extra services flow into the command's parser services.
 
 - `Args.none` -> `omit the config entry`: V4 Argument.Never is an always-failing sentinel, not v3's empty successful argument set.
 
@@ -5426,7 +5426,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CliApp.CliApp.ConstructorArgs` -> `none`: Build the command with Command.make and withDescription, then pass version to Command.run; the old app constructor shape was removed.
 
-- `CliApp.CliApp.Environment` -> `Command.Environment`: Adds ChildProcessSpawner and Stdio to FileSystem, Path and Terminal; NodeServices.layer and BunServices.layer provide all five.
+- `CliApp.CliApp.Environment` -> `Command.Environment`: Matches Prompt.Environment (FileSystem, Path, Terminal); Command.run also requires Stdio for arguments. NodeServices.layer and BunServices.layer provide them.
 
 - `CliApp.make` -> `Command.make`: Build the executable Command directly; there is no separate CliApp wrapper.
 
@@ -5448,9 +5448,9 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/cli/Command`
 
-- `Command.Command` -> `Command.Command`: The type parameters are now `<Name, Input, ContextInput, E, R>` instead of `<Name, R, E, A>`. Yielding a parent command in a subcommand handler returns only the flags it shares through Command.withSharedFlags, not its full parsed input.
+- `Command.Command` -> `Command.Command`: Type parameters are now `<Name, Input, ContextInput, E, R, RParse>` instead of `<Name, R, E, A>`, with `RParse` for parser and validation services. Yielding a parent command in a subcommand handler returns only flags shared via Command.withSharedFlags, not its full parsed input.
 
-- `Command.Command.Config`: TODO: needs guidance
+- `Command.Command.Config` -> `Command.Command.Config`: Accepts Argument and Flag values instead of Args and Options. Use `satisfies Command.Command.Config` rather than a type annotation to avoid widening parser services to unknown.
 
 - `Command.Command.Context` -> `Command.CommandContext`: Renamed to CommandContext.
 
@@ -5506,7 +5506,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CommandDescriptor.Command.Subcommands` -> `none`: Compose independently handled commands with Command.withSubcommands instead of parsing a tuple union.
 
-- `CommandDescriptor.Command.Variance` -> `Command.Command.Variance`: The command variance helper remains conceptually, now tracking input, error, and requirements.
+- `CommandDescriptor.Command.Variance` -> `Command.Command.Variance`: Now tracks input, error, handler requirements, and parser requirements.
 
 - `CommandDescriptor.TypeId` -> `Command.isCommand`: The type id is internal in v4; use the public runtime guard.
 
@@ -5724,7 +5724,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Primitive.Primitive.PathExists` -> `mustExist?: boolean`: Use true for yes and omit for either; no cannot be represented exactly because false permits existing paths.
 
-- `Primitive.Primitive.ValueType` -> `P extends Primitive.Primitive<infer A> ? A : never`: The named helper was removed; infer the value with a local conditional type.
+- `Primitive.Primitive.ValueType` -> `[P] extends [Primitive.Primitive.Variance<infer A>] ? A : never`: The named helper was removed; infer the value with a local conditional type.
 
 - `Primitive.Primitive.Variance` -> `Primitive.Primitive.Variance`: The variance interface remains, but its brand key is internal; prefer Primitive\<A\> in user APIs.
 
@@ -5818,7 +5818,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `ValidationError.UnclusteredFlag` -> `none`: The public cluster error was removed.
 
-- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError.
+- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError; parse and validation errors reported through CliError.ShowHelp now exit with code 2 instead of 1.
 
 - `ValidationError.ValidationError.Proto` -> `none`: V4 errors are schema-backed classes and expose no shared public prototype type.
 
@@ -7612,6 +7612,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `HttpServerResponse.fileWeb` -> `HttpServerResponse.fileWeb`: Web File offset, bytesToRead, and chunkSize options use number, unlike path-backed ByteSize.Input ranges.
 
+- `HttpServerResponse.fromWeb` -> `HttpServerResponse.fromWeb`: Retained; Set-Cookie headers become Cookies and Web bodies become stream bodies by default. Pass `{ raw: true }` to forward the ReadableStream unchanged.
+
 - `HttpServerResponse.isServerResponse` -> `HttpServerResponse.isHttpServerResponse`: Renamed.
 
 - `HttpServerResponse.redirect` -> `HttpServerResponse.redirect`: Retained, but its options no longer accept contentType because a redirect has no body.
@@ -8072,7 +8074,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcGroup.HandlerContext` -> `effect/rpc/RpcGroup#HandlerServices`: Renamed for v4 service terminology and now includes explicit RPC requirements after removing middleware-provided services.
 
-- `RpcGroup.HandlersContext` -> `effect/rpc/RpcGroup#HandlersServices`: Renamed; it unions HandlerServices across the handler object.
+- `RpcGroup.HandlersContext` -> `effect/rpc/RpcGroup#HandlersServices`: Renamed; resolves services per RPC in the group and ignores extra handler keys. For generic groups, HandlerServices is not assignable to HandlersServices; union HandlerServices per handler when wrapping toLayerHandler.
 
 - `RpcGroup.TypeId` -> `none`: The group marker is private in v4; use RpcGroup.Any for an erased group constraint.
 
@@ -8150,7 +8152,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.layer` -> `effect/rpc/RpcServer#layer`: Moved to core Effect; server requirements are now derived with Rpc.ServicesServer rather than the former combined Rpc.Context alias.
 
-- `RpcServer.layerHttpRouter` -> `effect/rpc/RpcServer#layerHttp`: Renamed; it installs an HTTP or WebSocket RPC route into the v4 HttpRouter service.
+- `RpcServer.layerHttpRouter` -> `effect/rpc/RpcServer#layerHttp`: Renamed; registers an HTTP or WebSocket RPC route on HttpRouter. Use RpcServer.layerHandlersHttp instead of RpcGroup.toLayer for handlers that read HttpRouter.Provided services like HttpServerRequest.
 
 - `RpcServer.layerProtocolHttp` -> `effect/rpc/RpcServer#layerProtocolHttp`: Retained; v4 has one HttpRouter service and no router tag option.
 
@@ -11466,7 +11468,7 @@ FastCheck.uuid({ version: 4 })
 
 - `Fiber.done` -> `Effect.runFork`: Exit is an Effect in v4, so pass the Exit to Effect.runFork when a completed Fiber handle is required.
 
-- `Fiber.dumpAll` -> `none`: Fiber dump and global diagnostic APIs were removed; retain explicit fibers and inspect id and pollUnsafe where needed.
+- `Fiber.dumpAll` -> `none`: Fiber dumps were removed. Read `id` and `pollUnsafe()` on fiber handles you keep, including finished ones. For live wait diagnostics, install the experimental `FiberDiagnostics` Supervisor before starting the work and call `FiberDiagnostics.snapshot`; it lists only live fibers.
 
 - `Fiber.fail` -> `Effect.runFork(Effect.fail(error))`: Synthetic Fiber constructors were removed; run the corresponding Effect when a Fiber handle is required.
 
@@ -16538,9 +16540,9 @@ switch (strategy) {
 
 - `Supervisor.none` -> `undefined`: There is no no-op Supervisor: `undefined` means none. Provide `undefined` to `Supervisor.Supervisor` to opt a region's forks out.
 
-- `Supervisor.track` -> `none`: There is no built-in tracking Supervisor. Keep a `Set` of fibers in `onStart`/`onEnd` of a `Supervisor.Supervisor` (holding them weakly if they may block forever), or use `FiberSet` for fibers you fork yourself.
+- `Supervisor.track` -> `FiberDiagnostics.make`: Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshot`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself.
 
-- `Supervisor.unsafeTrack` -> `none`: There is no built-in tracking Supervisor. Keep a `Set` of fibers in `onStart`/`onEnd` of a `Supervisor.Supervisor`, or use `FiberSet` for fibers you fork yourself.
+- `Supervisor.unsafeTrack` -> `FiberDiagnostics.makeUnsafe`: Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshotUnsafe`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself.
 
 ### `effect/Symbol`
 

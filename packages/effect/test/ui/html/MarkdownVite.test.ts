@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { Yaml } from "effect/encoding"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 import type * as MarkdownVite from "effect/ui/html/MarkdownVite"
 import { markdown } from "effect/ui/html/MarkdownVite"
+import * as path from "node:path"
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -50,6 +52,55 @@ describe("markdown", () => {
       .toContain(
         "export const frontmatter = undefined"
       )
+  })
+
+  it("validates transforming frontmatter schemas and emits JSON-safe raw string fields", () => {
+    const Page = Schema.Struct({
+      title: Schema.String,
+      order: Schema.NumberFromString.check(Schema.isFinite()),
+      id: Schema.BigIntFromString,
+      draft: Schema.BooleanLiterals.pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("false"))
+      )
+    })
+    const plugin = markdown({ frontmatter: Page })
+    const compiled = plugin.transform(
+      lines("---", "title: Hello", "order: 3", "id: 9007199254740993", "---", "", "# Hello"),
+      "/site/src/content/hello.md"
+    )
+
+    expect(compiled?.code.split("\n")[1]).toBe(
+      "export const frontmatter = {\"title\":\"Hello\",\"order\":\"3\",\"id\":\"9007199254740993\"}"
+    )
+    expect(() =>
+      plugin.transform(
+        lines("---", "title: Hello", "order: bad", "id: 1", "---"),
+        "/site/src/content/bad.md"
+      )
+    ).toThrowError(/Invalid frontmatter \(line 3\)/)
+    const NonEnumerable = Schema.Struct(
+      Object.defineProperty({ title: Schema.String }, "draft", {
+        value: Schema.NumberFromString.check(Schema.isFinite())
+      })
+    )
+    expect(() =>
+      markdown({ frontmatter: NonEnumerable }).transform(
+        lines("---", "title: A", "draft: bad", "---"),
+        "/site/src/content/non-enum.md"
+      )
+    ).toThrowError("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
+  })
+
+  it("emits the values parseFrontmatter returns", () => {
+    const frontmatter = Schema.Struct({ tags: Schema.Array(Schema.String), order: Schema.Number })
+    const source = lines("---", "tags:", "  - a", "order: 3", "---")
+
+    for (const rules of [frontmatter, [{ files: "**", schema: frontmatter }]]) {
+      expect(
+        markdown({ frontmatter: rules, parseFrontmatter: Yaml.parse }).transform(source, path.resolve("post.md"))?.code
+      )
+        .toContain("export const frontmatter = {\"tags\":[\"a\"],\"order\":3}")
+    }
   })
 
   it("leaves non-markdown modules untouched", () => {

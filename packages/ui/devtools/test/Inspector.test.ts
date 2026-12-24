@@ -406,6 +406,15 @@ describe("Inspector", () => {
     })
   })
 
+  it("keeps a mounted instance's latest state after its entry leaves the buffer", () => {
+    const { instanceOf, session, updates } = load("interrupted")
+    const [{ instance, model, props, seq }] = updates("Editor[n1]", "PressedEscape")
+    assert.isUndefined(session.state(instanceOf("Editor[n2]").instance))
+
+    session.clear()
+    assert.deepStrictEqual(session.state(instance), { seq, model, props })
+  })
+
   it("coalesces excluded updates per instance without evicting shown entries", () => {
     const base = (instance: number, path: string, component: string) => ({
       session: "s",
@@ -732,5 +741,30 @@ describe("Inspector", () => {
         { kind: "added", path: ["viewers"], after: 2 }
       ]
     )
+  })
+
+  it("diffs a branch two values share as if each came from JSON", () => {
+    const shared = { token: { "~redacted": true }, text: "a" } as const
+    const before = { shared, count: 1 }
+    const after = { shared, count: 2 }
+    const expected: ReadonlyArray<Inspector.Change> = [
+      { kind: "unknown", path: ["shared", "token"], before: { "~redacted": true }, after: { "~redacted": true } },
+      { kind: "changed", path: ["count"], before: 1, after: 2 }
+    ]
+    assert.deepStrictEqual(Inspector.diff(before, after), expected)
+    assert.deepStrictEqual(
+      Inspector.diff(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))),
+      expected
+    )
+    const branch: { key: string | { readonly "~redacted": true } } = { key: "value" }
+    assert.deepStrictEqual(Inspector.diff(branch, branch), [])
+    branch.key = { "~redacted": true }
+    assert.deepStrictEqual(Inspector.diff(branch, branch), [
+      { kind: "unknown", path: ["key"], before: { "~redacted": true }, after: { "~redacted": true } }
+    ])
+    const rows = Object.setPrototypeOf([{ "~redacted": true }], null)
+    assert.deepStrictEqual(Inspector.diff(rows, rows), [
+      { kind: "unknown", path: [0], before: { "~redacted": true }, after: { "~redacted": true } }
+    ])
   })
 })

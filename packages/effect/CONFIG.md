@@ -351,7 +351,9 @@ const host = Config.String("HOST").parse(
 Effect.runSync(host) // "localhost"
 ```
 
-**How `_` splitting works**: env var names are split on `_` to build a tree. This means `DATABASE_HOST=localhost` is accessible at both `["DATABASE_HOST"]` (flat) and `["DATABASE", "HOST"]` (nested). Querying `["DATABASE"]` returns a Record node with child key `"HOST"`.
+**How `_` splitting works**: env var names are split on `_` to build a tree. This means `DATABASE_HOST=localhost` is accessible at both `["DATABASE_HOST"]` (flat) and `["DATABASE", "HOST"]` (nested). Querying `["DATABASE"]` returns a Record node with child key `"HOST"`. Path segments may contain `_` themselves: the children of `MY_APP_HOST` are found at both `["MY_APP"]` and `["MY", "APP"]`.
+
+Discovered child keys never contain `_`, because `API_KEY` cannot be told apart from `API` containing `KEY`. `Config.Record` at `"MY_APP"` therefore sees the key `API` for `MY_APP_API_KEY`. Use a struct that declares `API_KEY` to read such variables.
 
 Pass `{ env: { ... } }` for testing. Omit to use `process.env` (merged with `import.meta.env` when available).
 

@@ -1,4 +1,4 @@
-import { Context, type Effect, type Layer, Schema, type Stream } from "effect"
+import { Context, type Effect, type Layer, Option, Schema, type Stream } from "effect"
 import type { AsyncResult } from "effect/reactivity"
 import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } from "effect/rpc"
 import { type Command, type Query, UiRpc } from "effect/ui"
@@ -21,6 +21,10 @@ const TodoRpcs = RpcGroup.make(
     success: Todo,
     error: TodoNotFound
   }),
+  Rpc.make("ListTodos", {
+    payload: { list: Schema.String, after: Schema.optional(Schema.Int) },
+    success: Schema.Struct({ todos: Schema.Array(Todo), next: Schema.optional(Schema.Int) })
+  }),
   Rpc.make("Echo", { payload: Schema.NumberFromString, success: Schema.String }),
   Rpc.make("WatchTodo", { payload: { id: Schema.Int }, success: Todo, error: TodoNotFound, stream: true })
 ).add(Rpc.make("Secret", { success: Schema.String }).middleware(Auth))
@@ -39,7 +43,16 @@ const target = { group: TodoRpcs, client: TodosClient } as const
 describe("QueryService", () => {
   it("derives args from a void, struct or other payload, with decoded types", () => {
     class Health extends UiRpc.QueryService<Health>()("Health", { ...target, tag: "Health", staleTime: 0 }) {}
-    class GetTodo extends UiRpc.QueryService<GetTodo>()("GetTodo", { ...target, tag: "GetTodo", staleTime: 0 }) {}
+    class GetTodo extends UiRpc.QueryService<GetTodo>()("GetTodo", {
+      ...target,
+      tag: "GetTodo",
+      refetchOnVisibility: false,
+      staleTime: (success, args) => {
+        expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
+        expect(args).type.toBe<{ readonly id: number; readonly full?: boolean }>()
+        return 0
+      }
+    }) {}
     class Echo
       extends UiRpc.QueryService<Echo>()("Echo", { group: TodoRpcs, client: FlatClient, tag: "Echo", staleTime: 0 })
     {}
@@ -123,9 +136,59 @@ describe("client", () => {
   })
 })
 
+describe("InfiniteService", () => {
+  it("infers page, item, cursor and layer, requires request, and rejects a streaming RPC", () => {
+    class ListTodos extends UiRpc.InfiniteService<ListTodos>()("ListTodos", {
+      ...target,
+      tag: "ListTodos",
+      args: { list: Schema.String },
+      cursor: Schema.Int,
+      request: ({ list }, cursor) => {
+        expect(cursor).type.toBe<Option.Option<number>>()
+        return { payload: { list, after: Option.getOrUndefined(cursor) } }
+      },
+      items: (page) => page.todos,
+      key: (todo) => String(todo.id),
+      next: (lastPage) => Option.fromUndefinedOr(lastPage.next),
+      staleTime: 0,
+      server: false
+    }) {}
+    expect(ListTodos.loadMore).type.toBe<
+      (args: { readonly list: string }) => Effect.Effect<
+        Query.LoadedMore<{ readonly todos: ReadonlyArray<Todo>; readonly next?: number | undefined }>,
+        UiRpc.UiRpcError,
+        ListTodos | Query.Cache
+      >
+    >()
+    expect(ListTodos.items([])).type.toBe<ReadonlyArray<Todo>>()
+    expect(ListTodos.layer).type.toBe<Layer.Layer<ListTodos, never, TodosClient>>()
+
+    const options = {
+      ...target,
+      cursor: Schema.Int,
+      items: () => [],
+      key: () => "",
+      next: () => Option.none(),
+      staleTime: 0
+    } as const
+    const request = () => ({ payload: { list: "inbox" } })
+    expect(UiRpc.InfiniteService<never>()).type.toBeCallableWith("X", { ...options, tag: "ListTodos", request })
+    expect(UiRpc.InfiniteService<never>()).type.not.toBeCallableWith("X", { ...options, tag: "ListTodos" })
+    expect(UiRpc.InfiniteService<never>()).type.not.toBeCallableWith("X", {
+      ...options,
+      tag: "WatchTodo",
+      request: () => ({ payload: { id: 1 } })
+    })
+  })
+})
+
 describe("StreamService", () => {
   it("derives the element and stream errors, and rejects a non-streaming RPC", () => {
-    class WatchTodo extends UiRpc.StreamService<WatchTodo>()("WatchTodo", { ...target, tag: "WatchTodo" }) {}
+    class WatchTodo extends UiRpc.StreamService<WatchTodo>()("WatchTodo", {
+      ...target,
+      tag: "WatchTodo",
+      refetchOnConnectivity: false
+    }) {}
     expect(WatchTodo.changes({ id: 1 })).type.toBe<
       Stream.Stream<
         AsyncResult.AsyncResult<Todo, TodoNotFound | UiRpc.UiRpcError>,

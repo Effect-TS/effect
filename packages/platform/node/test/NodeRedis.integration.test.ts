@@ -8,6 +8,7 @@ import * as CircuitBreakerTest from "effect-test/persistence/CircuitBreakerTest"
 import * as PersistedCacheTest from "effect-test/persistence/PersistedCacheTest"
 import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
 import * as RateLimiterTest from "effect-test/persistence/RateLimiterTest"
+import * as RedisTestClock from "effect-test/persistence/RedisTestClock"
 import { CircuitBreaker, PersistedQueue, Persistence, RateLimiter, Redis } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { createServer } from "node:net"
@@ -57,9 +58,11 @@ RateLimiterTest.suite(
 
 CircuitBreakerTest.suite(
   "NodeRedis",
-  (options) => CircuitBreaker.layerStoreRedis(options).pipe(Layer.provide(RedisLayer)),
-  // the store reads Redis TIME, so time only moves on the wall clock
-  (duration) => TestClock.withLive(Effect.sleep(duration))
+  (options) =>
+    CircuitBreaker.layerStoreRedis(options).pipe(
+      Layer.provide(RedisTestClock.layer),
+      Layer.provide(RedisLayer)
+    )
 )
 
 CircuitBreakerRedisTest.suite("NodeRedis", RedisLayer)

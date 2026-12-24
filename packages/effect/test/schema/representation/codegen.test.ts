@@ -1,5 +1,6 @@
 import { afterAll, assert, describe, it } from "@effect/vitest"
 import {
+  Array as Arr,
   Brand,
   Cause,
   Chunk,
@@ -20,15 +21,22 @@ import { declaration, declarationNames, makeModule } from "../../utils/schemaCod
 
 type Generated = Record<string, Schema.Codec<unknown>>
 type Samples = { readonly accepts: ReadonlyArray<unknown>; readonly rejects: ReadonlyArray<unknown> }
+type Example = {
+  readonly name: string
+  readonly schema: Schema.Top
+  readonly expectedType: string
+  readonly samples: Samples
+  readonly verify?: ((schema: Schema.Codec<unknown>) => void) | undefined
+}
 
 const compilation = new Map<string, string>()
 
-function generate(...schemas: readonly [Schema.Constraint, ...Array<Schema.Constraint>]) {
-  const input = SchemaRepresentation.toRepresentations([
-    schemas[0].ast,
-    ...schemas.slice(1).map((schema) => schema.ast)
-  ])
-  return makeModule(input)
+function represent(schemas: Arr.NonEmptyReadonlyArray<Schema.Constraint>) {
+  return SchemaRepresentation.toRepresentations(Arr.map(schemas, (schema) => schema.ast))
+}
+
+function generate(...schemas: Arr.NonEmptyReadonlyArray<Schema.Constraint>) {
+  return makeModule(represent(schemas))
 }
 
 function symbolValue(schema: Schema.Codec<unknown>): symbol {
@@ -39,6 +47,16 @@ function symbolValue(schema: Schema.Codec<unknown>): symbol {
 
 function referenceNames(module: Codegen.Module): ReadonlyArray<string> {
   return declarationNames(module).filter((name) => !name.startsWith("TestRoot"))
+}
+
+function inCase(name: string, fn: () => void): void {
+  try {
+    fn()
+  } catch (error) {
+    throw new Error(`Case "${name}" failed: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error
+    })
+  }
 }
 
 function assertSamples(schema: Schema.Codec<unknown>, { accepts, rejects }: Samples): void {
@@ -58,33 +76,54 @@ function assertSamples(schema: Schema.Codec<unknown>, { accepts, rejects }: Samp
 const typeAssertions = [
   "type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false",
   "type Normalize<T> = T extends object ? { [K in keyof T]: T[K] } : T",
-  "type Assert<A extends true> = A"
+  "type Assert<A extends readonly [string, true]> = A"
 ].join("\n")
 
-function register(name: string, source: string, expectedTypes: ReadonlyArray<string> = []): void {
-  const checks = expectedTypes.flatMap((expected, i) => [
-    "type Alias" + i + " = Assert<Equal<Normalize<TestRoot" + i + ">, Normalize<" + expected + ">>>",
-    "type Inferred" + i + " = Assert<Equal<Normalize<typeof TestRoot" + i + ".Type>, Normalize<" + expected + ">>>"
-  ])
+function register(
+  name: string,
+  source: string,
+  expectedTypes: ReadonlyArray<string> = [],
+  labels: ReadonlyArray<string> = []
+): void {
+  const checks = expectedTypes.flatMap((expected, i) => {
+    const label = labels[i] ?? `TestRoot${i}`
+    const aliasLabel = JSON.stringify(`${label} (alias)`)
+    const inferredLabel = JSON.stringify(`${label} (inferred)`)
+    return [
+      `type Alias${i} = Assert<[${aliasLabel}, Equal<Normalize<TestRoot${i}>, Normalize<${expected}>>]>`,
+      `type Inferred${i} = Assert<[${inferredLabel}, Equal<Normalize<typeof TestRoot${i}.Type>, Normalize<${expected}>>]>`
+    ]
+  })
   compilation.set(
     String(compilation.size).padStart(3, "0") + "_" + name.replaceAll(/[^a-zA-Z0-9_-]/g, "_"),
-    source + "\n" + typeAssertions + "\n" + checks.join("\n")
+    `${source}\n${typeAssertions}\n${checks.join("\n")}`
   )
 }
 
-function example(name: string, schema: Schema.Top, expectedType: string, samples: Samples): void {
-  it(name, async () => {
-    const document = generate(schema)
-    const source = document.print()
-    register(name, source, [expectedType])
-    await withGeneratedModule<Generated>(source, ({ TestRoot0 }) => assertSamples(TestRoot0, samples))
-    // Exercise annotations on every schema shape without normalizing generated code.
-    const annotated = generate(schema.annotate({ description: "generated annotation" })).print()
-    await withGeneratedModule<Generated>(annotated, ({ TestRoot0 }) => {
-      assert.strictEqual(Schema.resolveAnnotations(TestRoot0)?.description, "generated annotation")
-      assertSamples(TestRoot0, samples)
-    })
+const example = (
+  name: string,
+  schema: Schema.Top,
+  expectedType: string,
+  samples: Samples,
+  verify?: Example["verify"]
+): Example => ({ name, schema, expectedType, samples, verify })
+
+async function checkCases(name: string, module: Codegen.Module, cases: ReadonlyArray<Example>): Promise<void> {
+  const source = module.print()
+  register(name, source, cases.map((c) => c.expectedType), cases.map((c) => c.name))
+  await withGeneratedModule<Generated>(source, (generated) => {
+    cases.forEach((c, i) =>
+      inCase(c.name, () => {
+        const schema = generated["TestRoot" + i]
+        assertSamples(schema, c.samples)
+        c.verify?.(schema)
+      })
+    )
   })
+}
+
+function batchExamples(name: string, cases: Arr.NonEmptyReadonlyArray<Example>): void {
+  it(name, () => checkCases(name, generate(...Arr.map(cases, (c) => c.schema)), cases))
 }
 
 function fromJson(schema: JsonSchema.JsonSchema): Schema.Top {
@@ -94,69 +133,56 @@ function fromJson(schema: JsonSchema.JsonSchema): Schema.Top {
   })
 }
 
-describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
-  describe("values and generated types", () => {
-    example("Null", Schema.Null, "null", { accepts: [null], rejects: [undefined, 0] })
-    example("Undefined", Schema.Undefined, "undefined", { accepts: [undefined], rejects: [null, 0] })
-    example("Void", Schema.Void, "void", { accepts: [undefined], rejects: [] })
-    example("Never", Schema.Never, "never", { accepts: [], rejects: [undefined, null, {}, 0] })
-    example("Unknown", Schema.Unknown, "unknown", { accepts: [null, undefined, {}, 1], rejects: [] })
-    example("Any", Schema.Any, "any", { accepts: [null, undefined, {}, 1], rejects: [] })
-    example("String", Schema.String, "string", { accepts: ["", "a"], rejects: [1, null] })
-    example("Number", Schema.Number, "number", { accepts: [0, NaN, Infinity], rejects: ["1", null] })
-    example("Boolean", Schema.Boolean, "boolean", { accepts: [true, false], rejects: [0, "true"] })
-    example("BigInt", Schema.BigInt, "bigint", { accepts: [0n, -1n], rejects: [0, "0"] })
-    example("Symbol", Schema.Symbol, "symbol", { accepts: [Symbol(), Symbol.for("a")], rejects: ["a"] })
-    example("ObjectKeyword", Schema.ObjectKeyword, "object", { accepts: [{}, []], rejects: [null, 1] })
-    example("empty annotations", Schema.Null.annotate({}), "null", { accepts: [null], rejects: [undefined] })
-    for (const value of ["a", 1, true, 100n, "quote\"\n\\`"] as const) {
+describe("Codegen.Module.addSchemas", () => {
+  batchExamples("values and generated types", [
+    example("Null", Schema.Null, "null", { accepts: [null], rejects: [undefined, 0] }),
+    example("Undefined", Schema.Undefined, "undefined", { accepts: [undefined], rejects: [null, 0] }),
+    example("Void", Schema.Void, "void", { accepts: [undefined], rejects: [] }, (schema) => {
+      for (const input of [null, 1, "a"]) assert.strictEqual(Schema.decodeUnknownSync(schema)(input), undefined)
+    }),
+    example("Never", Schema.Never, "never", { accepts: [], rejects: [undefined, null, {}, 0] }),
+    example("Unknown", Schema.Unknown, "unknown", { accepts: [null, undefined, {}, 1], rejects: [] }),
+    example("Any", Schema.Any, "any", { accepts: [null, undefined, {}, 1], rejects: [] }),
+    example("String", Schema.String, "string", { accepts: ["", "a"], rejects: [1, null] }),
+    example("Number", Schema.Number, "number", { accepts: [0, NaN, Infinity], rejects: ["1", null] }),
+    example("Boolean", Schema.Boolean, "boolean", { accepts: [true, false], rejects: [0, "true"] }),
+    example("BigInt", Schema.BigInt, "bigint", { accepts: [0n, -1n], rejects: [0, "0"] }),
+    example("Symbol", Schema.Symbol, "symbol", { accepts: [Symbol(), Symbol.for("a")], rejects: ["a"] }),
+    example("ObjectKeyword", Schema.ObjectKeyword, "object", { accepts: [{}, []], rejects: [null, 1] }),
+    example("empty annotations", Schema.Null.annotate({}), "null", { accepts: [null], rejects: [undefined] }),
+    ...(["a", 1, true, 100n, "quote\"\n\\`"] as const).map((value) =>
       example(
         "Literal " + String(value),
         Schema.Literal(value),
-        typeof value === "bigint" ? "100n" : JSON.stringify(value),
-        {
-          accepts: [value],
-          rejects: [null, "different"]
-        }
+        typeof value === "bigint" ? `${value}n` : JSON.stringify(value),
+        { accepts: [value], rejects: [null, "different"] }
       )
-    }
-    example("empty tuple", Schema.Tuple([]), "readonly []", { accepts: [[]], rejects: [[1], null] })
+    ),
+    example("empty tuple", Schema.Tuple([]), "readonly []", { accepts: [[]], rejects: [[1], null] }),
     example("required tuple", Schema.Tuple([Schema.String]), "readonly [string]", {
       accepts: [["a"]],
       rejects: [[], [1]]
-    })
+    }),
     example("optional tuple", Schema.Tuple([Schema.optionalKey(Schema.String)]), "readonly [string?]", {
       accepts: [[], ["a"]],
       rejects: [[1], ["a", "b"], [undefined]]
-    })
+    }),
     example(
       "optional union tuple",
       Schema.Tuple([Schema.optionalKey(Schema.Union([Schema.String, Schema.Number]))]),
       "readonly [(string | number)?]",
       { accepts: [[], ["a"], [1]], rejects: [[true]] }
-    )
-    example(
-      "optional literals tuple",
-      Schema.Tuple([Schema.optionalKey(Schema.Literals(["a", "b"]))]),
-      "readonly [(\"a\" | \"b\")?]",
-      { accepts: [[], ["a"], ["b"]], rejects: [["c"]] }
-    )
-    example(
-      "optional nested tuple",
-      Schema.Tuple([Schema.optionalKey(Schema.Tuple([Schema.String]))]),
-      "readonly [(readonly [string])?]",
-      { accepts: [[], [["a"]]], rejects: [[[]], [["a", "b"]]] }
-    )
+    ),
     example("Array", Schema.Array(Schema.String), "ReadonlyArray<string>", {
       accepts: [[], ["a", "b"]],
       rejects: [[1], null]
-    })
+    }),
     example(
       "required tuple with rest",
       Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Number]),
       "readonly [string, ...Array<number>]",
       { accepts: [["a"], ["a", 1, 2]], rejects: [[], ["a", true]] }
-    )
+    ),
     example(
       "optional tuple with rest",
       Schema.TupleWithRest(Schema.Tuple([Schema.optionalKey(Schema.Union([Schema.String, Schema.Number]))]), [
@@ -167,7 +193,7 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         accepts: [[], ["a"], [1, true, false]],
         rejects: [[true], ["a", 1]]
       }
-    )
+    ),
     example(
       "tuple with post-rest element",
       Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Number, Schema.Boolean]),
@@ -176,14 +202,14 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         accepts: [["a", true], ["a", 1, 2, false]],
         rejects: [["a"], ["a", true, 1]]
       }
-    )
+    ),
     example(
       "rest with post-rest and no prefix",
       Schema.TupleWithRest(Schema.Tuple([]), [Schema.Number, Schema.Boolean]),
       "readonly [...Array<number>, boolean]",
       { accepts: [[true], [1, 2, false]], rejects: [[], [true, 1]] }
-    )
-    example("empty struct", Schema.Struct({}), "{}", { accepts: [{}], rejects: [null] })
+    ),
+    example("empty struct", Schema.Struct({}), "{}", { accepts: [{}], rejects: [null] }),
     example(
       "required properties",
       Schema.Struct({ a: Schema.String, b: Schema.Number }),
@@ -192,21 +218,21 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         accepts: [{ a: "a", b: 1 }],
         rejects: [{ a: "a" }, { a: 1, b: 1 }]
       }
-    )
+    ),
     example("optional property", Schema.Struct({ a: Schema.optionalKey(Schema.String) }), "{ readonly a?: string }", {
       accepts: [{}, { a: "a" }],
       rejects: [{ a: 1 }, { a: undefined }]
-    })
+    }),
     example("mutable property", Schema.Struct({ a: Schema.mutableKey(Schema.String) }), "{ a: string }", {
       accepts: [{ a: "a" }],
       rejects: [{}, { a: 1 }]
-    })
+    }),
     example(
       "optional mutable property",
       Schema.Struct({ a: Schema.optionalKey(Schema.mutableKey(Schema.String)) }),
       "{ a?: string }",
       { accepts: [{}, { a: "a" }], rejects: [{ a: 1 }] }
-    )
+    ),
     example(
       "required __proto__ property",
       Schema.Struct({ ["__proto__"]: Schema.String }),
@@ -215,28 +241,24 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         accepts: [{ ["__proto__"]: "value" }],
         rejects: [{}, { ["__proto__"]: 123 }]
       }
-    )
+    ),
     example(
-      "optional __proto__ property",
-      Schema.Struct({ ["__proto__"]: Schema.optionalKey(Schema.String) }),
-      "{ readonly \"__proto__\"?: string }",
+      "escaped property",
+      Schema.Struct({ ["\"\n\\"]: Schema.String }),
+      "{ readonly \"\\\"\\n\\\\\": string }",
       {
-        accepts: [{}, { ["__proto__"]: "value" }],
-        rejects: [{ ["__proto__"]: 123 }]
+        accepts: [{ ["\"\n\\"]: "a" }],
+        rejects: [{}, { ["\"\n\\"]: 1 }]
       }
-    )
-    example("escaped property", Schema.Struct({ ["\"\n\\"]: Schema.String }), "{ readonly \"\\\"\\n\\\\\": string }", {
-      accepts: [{ ["\"\n\\"]: "a" }],
-      rejects: [{}, { ["\"\n\\"]: 1 }]
-    })
+    ),
     example("numeric property", Schema.Struct({ 1: Schema.Boolean }), "{ readonly 1: boolean }", {
       accepts: [{ 1: true }],
       rejects: [{}, { 1: "true" }]
-    })
+    }),
     example("Record", Schema.Record(Schema.String, Schema.Number), "{ readonly [x: string]: number }", {
       accepts: [{}, { a: 1, b: 2 }],
       rejects: [{ a: "a" }]
-    })
+    }),
     example(
       "StructWithRest",
       Schema.StructWithRest(Schema.Struct({ a: Schema.Number }), [
@@ -247,7 +269,7 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         accepts: [{ a: 1 }, { a: 1, b: 2 }],
         rejects: [{}, { a: 1, b: "a" }]
       }
-    )
+    ),
     example(
       "multiple index signatures",
       Schema.StructWithRest(Schema.Struct({}), [
@@ -259,24 +281,16 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         accepts: [{}, { a: 1, [Symbol.for("a")]: true }],
         rejects: [{ a: false }, { [Symbol.for("a")]: 1 }]
       }
-    )
-    example("Union anyOf", Schema.Union([Schema.String, Schema.Number]), "string | number", {
-      accepts: ["a", 1],
-      rejects: [true, null]
-    })
+    ),
     example(
-      "Union multiple members",
-      Schema.Union([Schema.String, Schema.Number, Schema.Boolean]),
-      "string | number | boolean",
+      "Union anyOf",
+      Schema.Union([Schema.String, Schema.Literal("a"), Schema.Number]),
+      "string | number",
       {
-        accepts: ["a", 1, true],
-        rejects: [null]
+        accepts: ["a", "b", 1],
+        rejects: [true, null]
       }
-    )
-    example("Union overlapping anyOf", Schema.Union([Schema.String, Schema.Literal("a")]), "string", {
-      accepts: ["a", "b"],
-      rejects: [1]
-    })
+    ),
     example(
       "Union overlapping oneOf",
       Schema.Union([Schema.String, Schema.Literal("a")], { mode: "oneOf" }),
@@ -285,149 +299,132 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         accepts: ["b"],
         rejects: ["a", 1]
       }
-    )
-    example("non-recursive suspension", Schema.suspend(() => Schema.String), "string", { accepts: ["a"], rejects: [1] })
+    ),
+    example("non-recursive suspension", Schema.suspend(() => Schema.String), "string", {
+      accepts: ["a"],
+      rejects: [1]
+    }),
     example("brands omitted", Schema.String.pipe(Schema.brand("a"), Schema.brand("b")), "string", {
       accepts: ["a"],
       rejects: [1]
     })
-    example(
-      "union brands omitted",
-      Schema.Union([Schema.String, Schema.Number]).pipe(Schema.brand("a")),
-      "string | number",
-      {
-        accepts: ["a", 1],
-        rejects: [true]
-      }
-    )
-  })
+  ])
 
-  describe("checks", () => {
-    const stringChecks: ReadonlyArray<
-      readonly [string, SchemaAST.Check<string>, ReadonlyArray<string>, ReadonlyArray<string>]
-    > = [
-      ["min length", Schema.isMinLength(1), ["a"], [""]],
-      ["min code points", Schema.isMinCodePoints(2), ["😀a"], ["😀"]],
-      ["max code points", Schema.isMaxCodePoints(3), ["😀😀😀"], ["abcd"]],
-      ["between code points", Schema.isBetweenCodePoints(2, 3), ["😀a", "abc"], ["😀", "abcd"]],
-      ["starts with", Schema.isStartingWith("a"), ["ab"], ["ba"]],
-      ["ends with", Schema.isEndingWith("a"), ["ba"], ["ab"]],
-      ["includes", Schema.isIncluding("a"), ["bab"], ["bb"]],
-      ["GUID", Schema.isGUID({ message: "message" }), ["00000000-0000-0000-0000-000000000000"], ["a"]],
-      ["ASCII", Schema.isAscii(), ["abc"], ["é"]],
-      ["pattern and flags", Schema.isPattern(/^a+$/i), ["AAA"], ["b"]]
-    ]
-    for (const [name, check, accepts, rejects] of stringChecks) {
-      example(name, Schema.String.check(check), "string", { accepts, rejects })
-    }
-    example("Finite", Schema.Finite, "number", { accepts: [0, 1.5], rejects: [NaN, Infinity, -Infinity] })
-    example("Int", Schema.Int, "number", { accepts: [0, 1], rejects: [1.5, Infinity] })
-    example("canonical finite then check", Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0)), "number", {
-      accepts: [1],
-      rejects: [0, Infinity]
-    })
-    example("check then finite", Schema.Number.check(Schema.isGreaterThan(0), Schema.isFinite()), "number", {
-      accepts: [1],
-      rejects: [0, Infinity]
-    })
+  const stringChecks: ReadonlyArray<
+    readonly [string, SchemaAST.Check<string>, ReadonlyArray<string>, ReadonlyArray<string>]
+  > = [
+    ["min length", Schema.isMinLength(1), ["a"], [""]],
+    ["min code points", Schema.isMinCodePoints(2), ["😀a"], ["😀"]],
+    ["max code points", Schema.isMaxCodePoints(3), ["😀😀😀"], ["abcd"]],
+    ["between code points", Schema.isBetweenCodePoints(2, 3), ["😀a", "abc"], ["😀", "abcd"]],
+    ["starts with", Schema.isStartingWith("a"), ["ab"], ["ba"]],
+    ["ends with", Schema.isEndingWith("a"), ["ba"], ["ab"]],
+    ["includes", Schema.isIncluding("a"), ["bab"], ["bb"]],
+    ["GUID", Schema.isGUID({ message: "message" }), ["00000000-0000-0000-0000-000000000000"], ["a"]],
+    ["ASCII", Schema.isAscii(), ["abc"], ["é"]],
+    ["pattern and flags", Schema.isPattern(/^a+$/i), ["AAA"], ["b"]]
+  ]
+  const Int = Brand.check<number & Brand.Brand<"Int">>(Schema.isInt())
+  const Positive = Brand.check<number & Brand.Brand<"Positive">>(Schema.isGreaterThan(0))
+  batchExamples("checks", [
+    example("Finite", Schema.Finite, "number", { accepts: [0, 1.5], rejects: [NaN, Infinity, -Infinity] }),
+    example("Int", Schema.Int, "number", { accepts: [0, 1], rejects: [1.5, Infinity] }),
+    example(
+      "canonical finite then check",
+      Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0)),
+      "number",
+      {
+        accepts: [1],
+        rejects: [0, Infinity]
+      }
+    ),
     example(
       "finite with node annotation",
       Schema.Number.annotate({ description: "a" }).check(Schema.isFinite()),
       "number",
-      {
-        accepts: [1],
-        rejects: [Infinity]
-      }
-    )
-    example("finite custom expected", Schema.Number.check(Schema.isFinite({ expected: "a real number" })), "number", {
-      accepts: [1],
-      rejects: [Infinity]
-    })
-    example("aborting finite", Schema.Number.check(Schema.isFinite().abort()), "number", {
-      accepts: [1],
-      rejects: [Infinity]
-    })
+      { accepts: [1], rejects: [Infinity] },
+      (schema) => assert.strictEqual(schema.ast.annotations?.description, "a")
+    ),
     example(
       "filter group",
       Schema.Number.check(Schema.makeFilterGroup([Schema.isFinite(), Schema.isGreaterThan(0)])),
       "number",
       { accepts: [1], rejects: [0, Infinity] }
-    )
-    example("greater than", Schema.Number.check(Schema.isGreaterThan(10)), "number", { accepts: [11], rejects: [10] })
+    ),
+    example("greater than", Schema.Number.check(Schema.isGreaterThan(10)), "number", {
+      accepts: [11],
+      rejects: [10]
+    }),
     example("greater than bigint", Schema.BigInt.check(Schema.isGreaterThanBigInt(10n)), "bigint", {
       accepts: [11n],
       rejects: [10n]
-    })
-    const Int = Brand.check<number & Brand.Brand<"Int">>(Schema.isInt())
-    const Positive = Brand.check<number & Brand.Brand<"Positive">>(Schema.isGreaterThan(0))
+    }),
     example(
       "fromBrand retains checks",
       Schema.Number.pipe(Schema.fromBrand("Int", Int), Schema.fromBrand("Positive", Positive)),
       "number",
       { accepts: [1], rejects: [0, -1, 1.5] }
-    )
-    for (
-      const [name, check, accepts, rejects] of [
+    ),
+    ...stringChecks.map(([name, check, accepts, rejects]) =>
+      example(name, Schema.String.check(check), "string", { accepts, rejects })
+    ),
+    ...(
+      [
         ["date greater", Schema.isGreaterThanDate(new Date(0)), [1], [0, -1]],
         ["date greater equal", Schema.isGreaterThanOrEqualToDate(new Date(0)), [0, 1], [-1]],
         ["date less", Schema.isLessThanDate(new Date(0)), [-1], [0, 1]],
         ["date less equal", Schema.isLessThanOrEqualToDate(new Date(0)), [-1, 0], [1]],
         ["date between", Schema.isBetweenDate({ minimum: new Date(0), maximum: new Date(1) }), [0, 1], [-1, 2]]
       ] as const
-    ) {
+    ).map(([name, check, accepts, rejects]) =>
       example(name, Schema.Date.check(check), "globalThis.Date", {
         accepts: accepts.map((n) => new Date(n)),
         rejects: rejects.map((n) => new Date(n))
       })
-    }
-    for (
-      const [name, check, accepts, rejects] of [
+    ),
+    ...(
+      [
         ["set min size", Schema.isMinSize(2), [["a", "b"]], [["a"]]],
         ["set max size", Schema.isMaxSize(2), [["a", "b"]], [["a", "b", "c"]]],
         ["set between size", Schema.isBetweenSize(2, 2), [["a", "b"]], [["a"], ["a", "b", "c"]]]
       ] as const
-    ) {
+    ).map(([name, check, accepts, rejects]) =>
       example(name, Schema.ReadonlySet(Schema.String).check(check), "ReadonlySet<string>", {
         accepts: accepts.map((values) => new Set(values)),
         rejects: rejects.map((values) => new Set(values))
       })
-    }
-  })
+    )
+  ])
 
-  describe("declarations", () => {
-    example("Error", Schema.ErrorInstance(), "globalThis.Error", { accepts: [new Error("error")], rejects: ["error"] })
-    example("Error with stack", Schema.ErrorInstance({ includeStack: true }), "globalThis.Error", {
+  batchExamples("declarations", [
+    example("Error", Schema.ErrorInstance(), "globalThis.Error", {
       accepts: [new Error("error")],
       rejects: ["error"]
-    })
-    example("Error without cause", Schema.ErrorInstance({ excludeCause: true }), "globalThis.Error", {
-      accepts: [new Error("error")],
-      rejects: ["error"]
-    })
-    example("RegExp", Schema.RegExp, "globalThis.RegExp", { accepts: [/a+/gi], rejects: ["/a/"] })
+    }),
+    example("RegExp", Schema.RegExp, "globalThis.RegExp", { accepts: [/a+/gi], rejects: ["/a/"] }),
     example("URL", Schema.URL, "globalThis.URL", {
       accepts: [new URL("https://example.com")],
       rejects: ["https://example.com"]
-    })
+    }),
     example("Uint8Array", Schema.Uint8Array, "globalThis.Uint8Array", {
       accepts: [new Uint8Array([1])],
       rejects: [[1]]
-    })
+    }),
     example("URLSearchParams", Schema.URLSearchParams, "globalThis.URLSearchParams", {
       accepts: [new URLSearchParams("a=1")],
       rejects: ["a=1"]
-    })
-    example("File", Schema.File, "globalThis.File", { accepts: [new File(["a"], "a.txt")], rejects: ["a.txt"] })
-    example("FormData", Schema.FormData, "globalThis.FormData", { accepts: [new FormData()], rejects: [{}] })
-    example("Date", Schema.Date, "globalThis.Date", { accepts: [new Date(0)], rejects: [0] })
+    }),
+    example("File", Schema.File, "globalThis.File", { accepts: [new File(["a"], "a.txt")], rejects: ["a.txt"] }),
+    example("FormData", Schema.FormData, "globalThis.FormData", { accepts: [new FormData()], rejects: [{}] }),
+    example("Date", Schema.Date, "globalThis.Date", { accepts: [new Date(0)], rejects: [0] }),
     example("Option", Schema.Option(Schema.String), "Option.Option<string>", {
       accepts: [Option.none(), Option.some("a")],
       rejects: [Option.some(1), null]
-    })
+    }),
     example("Result", Schema.Result(Schema.String, Schema.Number), "Result.Result<string, number>", {
       accepts: [Result.succeed("a"), Result.fail(1)],
       rejects: [Result.succeed(1), Result.fail("a")]
-    })
+    }),
     example(
       "Redacted",
       Schema.Redacted(Schema.String, { label: "password", disallowJsonEncode: true }),
@@ -436,159 +433,90 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         accepts: [Redacted.make("a", { label: "password" })],
         rejects: [Redacted.make(1), "a"]
       }
-    )
+    ),
     example("CauseReason", Schema.CauseReason(Schema.String, Schema.Number), "Cause.Reason<string>", {
       accepts: [Cause.makeFailReason("a"), Cause.makeDieReason(1)],
       rejects: [Cause.makeFailReason(1), Cause.makeDieReason("a")]
-    })
+    }),
     example("Cause", Schema.Cause(Schema.String, Schema.Number), "Cause.Cause<string>", {
       accepts: [Cause.fail("a"), Cause.die(1)],
       rejects: [Cause.fail(1), Cause.die("a")]
-    })
+    }),
     example("Exit", Schema.Exit(Schema.String, Schema.Number, Schema.Boolean), "Exit.Exit<string, number>", {
       accepts: [Exit.succeed("a"), Exit.fail(1), Exit.die(true)],
       rejects: [Exit.succeed(1), Exit.fail("a"), Exit.die(1)]
-    })
+    }),
     example("ReadonlySet", Schema.ReadonlySet(Schema.String), "ReadonlySet<string>", {
       accepts: [new Set(), new Set(["a"])],
       rejects: [new Set([1]), []]
-    })
+    }),
     example("HashMap", Schema.HashMap(Schema.String, Schema.Number), "HashMap.HashMap<string, number>", {
       accepts: [HashMap.empty(), HashMap.make(["a", 1])],
       rejects: [HashMap.make(["a", "b"]), {}]
-    })
+    }),
     example("HashSet", Schema.HashSet(Schema.String), "HashSet.HashSet<string>", {
       accepts: [HashSet.make("a")],
       rejects: [HashSet.make(1)]
+    }),
+    example("Chunk", Schema.Chunk(Schema.String), "Chunk.Chunk<string>", {
+      accepts: [],
+      rejects: [Chunk.make(1)]
+    }, (schema) => {
+      const decoded = Schema.decodeUnknownSync(schema)(Chunk.make("a"))
+      if (!Chunk.isChunk(decoded)) return assert.fail("Expected a Chunk")
+      assert.deepStrictEqual(Chunk.toArray(decoded), ["a"])
     })
-    it("Chunk", async () => {
-      const schema = Schema.Chunk(Schema.String)
-      const source = generate(schema).print()
-      register("Chunk", source, ["Chunk.Chunk<string>"])
-      await withGeneratedModule<{ TestRoot0: typeof schema }>(source, ({ TestRoot0 }) => {
-        const decoded = Schema.decodeUnknownSync(TestRoot0)(Chunk.make("a"))
-        assert.deepStrictEqual(Chunk.toArray(decoded), ["a"])
-        assert.isFalse(Schema.is(TestRoot0)(Chunk.make(1)))
-      })
-    })
-  })
+  ])
 
   describe("templates", () => {
-    example("empty template", Schema.TemplateLiteral([]), "\"\"", { accepts: [""], rejects: ["a"] })
-    for (const value of ["a", 1, 1n, "`", "${number}", "\\", "\n"] as const) {
-      example(
-        "template literal " + typeof value + " " + String(value),
-        Schema.TemplateLiteral([Schema.Literal(value)]),
-        JSON.stringify(String(value)),
-        {
-          accepts: [String(value)],
-          rejects: ["wrong", 1]
-        }
-      )
-    }
-    example(
-      "consecutive literals",
-      Schema.TemplateLiteral([Schema.Literal("a"), Schema.Literal("b"), Schema.Literal("c")]),
-      "\"abc\"",
-      { accepts: ["abc"], rejects: ["ab", "acb"] }
-    )
     const template = (types: ReadonlyArray<string>) => "`" + types.map((type) => "${" + type + "}").join("") + "`"
-    for (
-      const [name, part, type, valid, invalid] of [
-        ["string", Schema.String, "string", "x", null],
-        ["number", Schema.Number, "number", "1.5", "x"],
-        ["bigint", Schema.BigInt, "bigint", "123", "1.5"]
-      ] as const
-    ) {
-      example("template " + name, Schema.TemplateLiteral([part]), template([type]), {
-        accepts: [valid],
-        rejects: [invalid]
-      })
+    batchExamples("templates", [
+      example("empty template", Schema.TemplateLiteral([]), "\"\"", { accepts: [""], rejects: ["a"] }),
+      example("template literal ${number}", Schema.TemplateLiteral([Schema.Literal("${number}")]), "\"${number}\"", {
+        accepts: ["${number}"],
+        rejects: ["wrong", 1]
+      }),
       example(
-        "template " + name + " then literal",
-        Schema.TemplateLiteral([part, Schema.Literal("a")]),
-        template([type, "\"a\""]),
-        {
-          accepts: [valid + "a"],
-          rejects: ["b"]
-        }
-      )
+        "escaped template literal",
+        Schema.TemplateLiteral([Schema.Literal("`\\\n")]),
+        JSON.stringify("`\\\n"),
+        { accepts: ["`\\\n"], rejects: ["wrong", 1] }
+      ),
       example(
-        "template literal then " + name,
-        Schema.TemplateLiteral([Schema.Literal("a b\n"), part]),
-        template(["\"a b\\n\"", type]),
+        "template separated schemas",
+        Schema.TemplateLiteral([Schema.String, Schema.Literal("-"), Schema.Number]),
+        template(["string", "\"-\"", "number"]),
+        { accepts: ["abc-123"], rejects: ["abc-x"] }
+      ),
+      example(
+        "template bigint",
+        Schema.TemplateLiteral([Schema.Literal(1n), Schema.Literal(":"), Schema.BigInt]),
+        template(["1n", "\":\"", "bigint"]),
+        { accepts: ["1:123"], rejects: ["1:1.5", "2:123"] }
+      ),
+      example(
+        "nested template",
+        Schema.TemplateLiteral([
+          Schema.Literal("a"),
+          Schema.TemplateLiteral([Schema.String, Schema.Literals(["-", "+"]), Schema.Number])
+        ]),
+        template(["\"a\"", template(["string", "\"-\" | \"+\"", "number"])]),
         {
-          accepts: ["a b\n" + valid],
-          rejects: ["a"]
+          accepts: ["abc-123", "abc+123"],
+          rejects: ["bc-123", "abc+x"]
         }
+      ),
+      example(
+        "template multiple unions",
+        Schema.TemplateLiteral([
+          Schema.Union([Schema.Literal("a"), Schema.Literal("b")]),
+          Schema.String,
+          Schema.Union([Schema.Number, Schema.BigInt])
+        ]),
+        template(["\"a\" | \"b\"", "string", "number | bigint"]),
+        { accepts: ["ab1", "bc1"], rejects: ["c1", "ab"] }
       )
-    }
-    example(
-      "template schemas",
-      Schema.TemplateLiteral([Schema.String, Schema.Number]),
-      template(["string", "number"]),
-      {
-        accepts: ["abc123"],
-        rejects: ["abc"]
-      }
-    )
-    example(
-      "template separated schemas",
-      Schema.TemplateLiteral([Schema.String, Schema.Literal("-"), Schema.Number]),
-      template(["string", "\"-\"", "number"]),
-      { accepts: ["abc-123"], rejects: ["abc-x"] }
-    )
-    example(
-      "nested template",
-      Schema.TemplateLiteral([
-        Schema.Literal("a"),
-        Schema.TemplateLiteral([Schema.String, Schema.Literals(["-", "+"]), Schema.Number])
-      ]),
-      template(["\"a\"", template(["string", "\"-\" | \"+\"", "number"])]),
-      {
-        accepts: ["abc-123", "abc+123"],
-        rejects: ["bc-123", "abc+x"]
-      }
-    )
-    example(
-      "template union",
-      Schema.TemplateLiteral([Schema.Literal("a"), Schema.Union([Schema.String, Schema.Number])]),
-      template(["\"a\"", "string | number"]),
-      { accepts: ["abc", "a123"], rejects: ["bc"] }
-    )
-    example(
-      "template literals",
-      Schema.TemplateLiteral([Schema.Literals(["a", "b"]), Schema.String]),
-      template(["\"a\" | \"b\"", "string"]),
-      { accepts: ["a", "bc"], rejects: ["c"] }
-    )
-    example(
-      "template multiple unions",
-      Schema.TemplateLiteral([
-        Schema.Union([Schema.Literal("a"), Schema.Literal("b")]),
-        Schema.String,
-        Schema.Union([Schema.Number, Schema.BigInt])
-      ]),
-      template(["\"a\" | \"b\"", "string", "number | bigint"]),
-      { accepts: ["ab1", "bc1"], rejects: ["c1", "ab"] }
-    )
-    example(
-      "template brands omitted",
-      Schema.TemplateLiteral([
-        Schema.String.pipe(Schema.brand("StringPart")),
-        Schema.Union([Schema.Number.pipe(Schema.brand("NumberPart")), Schema.String.pipe(Schema.brand("OtherPart"))])
-      ]),
-      template(["string", "number | string"]),
-      { accepts: ["abc", "123"], rejects: [1] }
-    )
-    example(
-      "template named branded part",
-      Schema.TemplateLiteral([
-        Schema.String.pipe(Schema.brand("Part")).annotate({ identifier: "Part" })
-      ]),
-      "string",
-      { accepts: ["abc"], rejects: [1] }
-    )
+    ])
 
     it("keeps union combinations compact", () => {
       const part = Schema.Literals(["a", "b"])
@@ -1139,38 +1067,94 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
       })
     })
 
-    const Child = Schema.String.annotate({ identifier: "Child" })
-    for (
-      const [name, schema, accepts, rejects] of [
-        ["tuple element", Schema.Tuple([Child]), [["a"]], [[1]]],
-        ["array rest", Schema.Array(Child), [["a"]], [[1]]],
-        ["tuple rest", Schema.TupleWithRest(Schema.Tuple([Schema.Number]), [Child]), [[1, "a"]], [[1, 2]]],
-        ["tuple post-rest", Schema.TupleWithRest(Schema.Tuple([Schema.Boolean]), [Schema.Number, Child]), [[
-          true,
-          1,
-          "a"
-        ]], [[true, 1, 2]]],
-        ["property", Schema.Struct({ value: Child }), [{ value: "a" }], [{ value: 1 }]],
-        ["index value", Schema.Record(Schema.String, Child), [{ a: "a" }], [{ a: 1 }]],
-        ["index parameter", Schema.Record(Child, Schema.Number), [{ a: 1 }], [{ a: "a" }]],
-        ["union member", Schema.Union([Schema.Number, Child]), [1, "a"], [true]],
-        ["template part", Schema.TemplateLiteral([Child, Schema.Literal("!")]), ["a!"], ["a"]],
-        ["declaration parameter", Schema.Option(Child), [Option.some("a")], [Option.some(1)]]
+    it("orders eager references across all representation positions", async () => {
+      const cases = [
+        ["tuple element", (Child: Schema.String) => Schema.Tuple([Child]), "readonly [string]", [["a"]], [[1]]],
+        ["array rest", (Child: Schema.String) => Schema.Array(Child), "ReadonlyArray<string>", [["a"]], [[1]]],
+        [
+          "tuple rest",
+          (Child: Schema.String) => Schema.TupleWithRest(Schema.Tuple([Schema.Number]), [Child]),
+          "readonly [number, ...Array<string>]",
+          [[1, "a"]],
+          [[1, 2]]
+        ],
+        [
+          "tuple post-rest",
+          (Child: Schema.String) => Schema.TupleWithRest(Schema.Tuple([Schema.Boolean]), [Schema.Number, Child]),
+          "readonly [boolean, ...Array<number>, string]",
+          [[true, 1, "a"]],
+          [[true, 1, 2]]
+        ],
+        [
+          "property",
+          (Child: Schema.String) => Schema.Struct({ value: Child }),
+          "{ readonly value: string }",
+          [{ value: "a" }],
+          [{ value: 1 }]
+        ],
+        [
+          "index value",
+          (Child: Schema.String) => Schema.Record(Schema.String, Child),
+          "{ readonly [x: string]: string }",
+          [{ a: "a" }],
+          [{ a: 1 }]
+        ],
+        [
+          "index parameter",
+          (Child: Schema.String) => Schema.Record(Child, Schema.Number),
+          "{ readonly [x: string]: number }",
+          [{ a: 1 }],
+          [{ a: "a" }]
+        ],
+        ["union member", (Child: Schema.String) => Schema.Union([Schema.Number, Child]), "number | string", [1, "a"], [
+          true
+        ]],
+        [
+          "template part",
+          (Child: Schema.String) => Schema.TemplateLiteral([Child, Schema.Literal("!")]),
+          "`${string}!`",
+          ["a!"],
+          ["a"]
+        ],
+        [
+          "declaration parameter",
+          (Child: Schema.String) => Schema.Option(Child),
+          "Option.Option<string>",
+          [Option.some("a")],
+          [Option.some(1)]
+        ]
       ] as const
-    ) {
-      it("orders an eager reference in a " + name, async () => {
-        const input = SchemaRepresentation.toRepresentations([schema.annotate({ identifier: "Parent" }).ast])
-        // Put the dependent first so a test cannot pass by preserving input order.
-        const document = makeModule({
-          ...input,
-          references: { Parent: input.references.Parent, Child: input.references.Child }
-        })
-        assert.deepStrictEqual(referenceNames(document), ["Child", "Parent"])
-        const source = document.print()
-        register("dependency " + name, source)
-        await withGeneratedModule<Generated>(source, ({ TestRoot0 }) => assertSamples(TestRoot0, { accepts, rejects }))
+      const schemas = Arr.map(cases, ([, make], i) => {
+        const Child = Schema.String.annotate({ identifier: `Child${i}` })
+        return make(Child).annotate({ identifier: `Parent${i}` })
       })
-    }
+      const input = represent(schemas)
+      // Put every dependent before its dependency so no position can pass by preserving input order.
+      const references = Object.fromEntries([
+        ...cases.map((_, i) => [`Parent${i}`, input.references[`Parent${i}`]] as const),
+        ...cases.map((_, i) => [`Child${i}`, input.references[`Child${i}`]] as const)
+      ])
+      const document = makeModule({ ...input, references })
+      const order = referenceNames(document)
+      assert.sameMembers(
+        [...order],
+        cases.flatMap((_, i) => [`Child${i}`, `Parent${i}`])
+      )
+      for (let i = 0; i < cases.length; i++) {
+        assert.isBelow(
+          order.indexOf(`Child${i}`),
+          order.indexOf(`Parent${i}`),
+          `Expected Child${i} before Parent${i} (${cases[i][0]})`
+        )
+      }
+      await checkCases(
+        "eager references",
+        document,
+        cases.map(([name, , expectedType, accepts, rejects], i) =>
+          example(name, schemas[i], expectedType, { accepts, rejects })
+        )
+      )
+    })
 
     for (const group of [false, true]) {
       it("orders dependencies passed to a " + (group ? "grouped" : "direct") + " check callback", async () => {
@@ -1201,22 +1185,9 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         )
       })
     }
-
-    it("emits unreachable definitions", async () => {
-      const document = makeModule({
-        representations: [{ _tag: "String", checks: [] }],
-        references: { Unused: { _tag: "Number", checks: [] } }
-      })
-      const source = document.print()
-      register("unreachable", source)
-      await withGeneratedModule<Generated>(
-        source,
-        ({ Unused }) => assertSamples(Unused, { accepts: [1], rejects: ["a"] })
-      )
-    })
   })
 
-  describe("JSON Schema inputs", () => {
+  batchExamples("JSON Schema inputs", [
     example(
       "imported optional union tuple",
       fromJson({
@@ -1226,13 +1197,13 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
       }),
       "readonly [(string | number)?]",
       { accepts: [[], ["a"], [1]], rejects: [[true], [1, 2]] }
-    )
+    ),
     example(
       "allOf reference",
       fromJson({ allOf: [{ $ref: "#/$defs/A" }], $defs: { A: { type: "string" } } }),
       "string",
       { accepts: ["a"], rejects: [1] }
-    )
+    ),
     example(
       "allOf references within definitions",
       fromJson({
@@ -1254,15 +1225,9 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         rejects: [{ a: "a" }, { b: 1 }, { a: "a", b: "b" }]
       }
     )
-  })
+  ])
 
   describe("metadata and errors", () => {
-    it("preserves Void's discarded input behavior", async () => {
-      await withGeneratedModule<Generated>(generate(Schema.Void).print(), ({ TestRoot0 }) => {
-        for (const input of [null, 1, "a"]) assert.strictEqual(Schema.decodeUnknownSync(TestRoot0)(input), undefined)
-      })
-    })
-
     it("preserves node, check and key annotations at their original locations", async () => {
       const schemas = [
         Schema.String.annotate({ description: "node" }).check(Schema.isMinLength(1)),

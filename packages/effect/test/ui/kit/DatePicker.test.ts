@@ -110,7 +110,11 @@ describe("DatePicker", () => {
       assert.strictEqual(scene.get(popup).attrs?.role, "dialog")
       scene.click(trigger).emitted(opened)
 
-      scene.props(props({ open: true })).expectMount(tracked(scene))
+      scene.props(props({ open: true, unavailable: [utc("2026-11-20")] })).expectMount(tracked(scene))
+      assert.deepInclude(scene.get(day("2026-11-20")).attrs, {
+        "aria-disabled": "true",
+        "data-unavailable": ""
+      })
       assert.deepInclude(scene.get(trigger).attrs, {
         "aria-expanded": "true",
         "aria-controls": scene.get(popup).attrs?.id,

@@ -651,16 +651,9 @@ const getSlowWith = <A, E, X, R>(
         state.usage--
         return internal.interrupt
       }
-      const impl = self as PoolImpl<A, E>
-      waiter.failures = impl[Failures]
-      // A pending resize has yet to read the target, so it will count this
-      // borrower. A running one may not.
-      if (impl[ResizePending] || targetSize(self) <= activeSize(self)) return step
-      impl[ResizePending] = true
-      return internal.flatMap(
-        Effect.forkIn(Effect.interruptible(resize(self, impl[Failures])), state.scope),
-        () => step
-      )
+      waiter.failures = (self as PoolImpl<A, E>)[Failures]
+      const grow = requestResize(self)
+      return grow === undefined ? step : internal.flatMap(grow, () => step)
     })
     return loop
   })
@@ -948,17 +941,20 @@ export const reserve: {
   2,
   <A, E>(self: Pool<A, E>, item: A): Effect.Effect<void, never, Scope.Scope> =>
     Effect.asVoid(Effect.acquireRelease(
-      Effect.sync(() => {
-        if (self.config.concurrency === 1) return undefined
+      Effect.suspend(() => {
+        if (self.config.concurrency === 1) return Effect.undefined
         for (const poolItem of self.state.items) {
           if (poolItem.exit._tag !== "Success" || poolItem.exit.value !== item) continue
           const existing = reservations.get(poolItem)
           if (existing === undefined) self.state.usage += self.config.concurrency - 1
           reservations.set(poolItem, (existing ?? 0) + 1)
           removeAvailable(self, poolItem)
-          return poolItem
+          // Borrowers already queued sized the pool for the capacity this just
+          // removed, and nothing else grows it while they sleep.
+          const grow = self.state.waiters.size > 0 ? requestResize(self) : undefined
+          return grow === undefined ? Effect.succeed(poolItem) : Effect.as(grow, poolItem)
         }
-        return undefined
+        return Effect.undefined
       }),
       (poolItem) =>
         core.withFiber((fiber) => {
@@ -1066,6 +1062,16 @@ const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): E
 // previous pass ran. Startup and invalidation refills omit it.
 const resize = <A, E>(self: Pool<A, E>, failures?: number): Effect.Effect<void> =>
   self.state.resizeSemaphore.withPermits(1)(resizeLoop(self, failures))
+
+// Forks a resize for the borrowers waiting on the pool, or returns `undefined`
+// when none is needed. A pending resize has yet to read the target, so it will
+// count them. A running one may not.
+const requestResize = <A, E>(self: Pool<A, E>): Effect.Effect<unknown> | undefined => {
+  const impl = self as PoolImpl<A, E>
+  if (impl[ResizePending] || targetSize(self) <= activeSize(self)) return undefined
+  impl[ResizePending] = true
+  return Effect.forkIn(Effect.interruptible(resize(self, impl[Failures])), self.state.scope)
+}
 
 const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effect.Effect<void> =>
   Effect.suspend(() => {

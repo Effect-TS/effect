@@ -47,7 +47,9 @@ const show = (result: Seen): string =>
 
 // A query whose fetcher takes 10 ms and does what `db.mode` says.
 const makeUsers = (options: {
-  readonly staleTime: Duration.Input
+  readonly staleTime: Query.StaleTime<{ readonly id: string }, User, string>
+  readonly refetchOnVisibility?: boolean
+  readonly refetchOnConnectivity?: boolean
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Query.RefetchInterval<
     { readonly id: string },
@@ -578,12 +580,105 @@ describe("Query", () => {
       yield* advance("1 second")
       assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
 
-      // A failed prefetch of an unwatched entry stores nothing.
+      // A failed prefetch of an unwatched entry is kept for its first watcher, and collected like a value.
       db.mode = "fail"
       yield* GetUser.prefetch({ id: "2" })
       yield* advance(10)
+      assert.strictEqual(show(yield* GetUser.peek({ id: "2" })), "Failure(nope)")
+      yield* advance("1 minute")
       assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
       assert.strictEqual(db.calls, 3)
+    }).pipe(provide)
+  })
+
+  it.effect("a failed prefetch is handed to its first watcher while fresh", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
+    return Effect.gen(function*() {
+      db.mode = "fail"
+      yield* GetUser.prefetch({ id: "1" })
+      yield* advance(10)
+      // A fresh Failure isn't prefetched again, like a fresh value.
+      yield* GetUser.prefetch({ id: "1" })
+      yield* advance(10)
+      assert.strictEqual(db.calls, 1)
+
+      // The first watcher reads it without fetching.
+      const first = yield* watch(GetUser.changes({ id: "1" }))
+      assert.deepStrictEqual(first.seen, ["Failure(nope)"])
+      assert.strictEqual(db.calls, 1)
+
+      // Once watched, it is an ordinary Failure: the last watcher leaving drops it, and a remount retries.
+      yield* first.stop
+      db.mode = "ok"
+      const second = yield* watch(GetUser.changes({ id: "1" }))
+      yield* advance(10)
+      assert.deepStrictEqual(second.seen, ["Ann"])
+      assert.strictEqual(db.calls, 2)
+      yield* second.stop
+
+      // A stale handoff goes, as if never stored.
+      db.mode = "fail"
+      yield* GetUser.prefetch({ id: "2" })
+      yield* advance(10)
+      yield* advance("30 seconds")
+      db.mode = "ok"
+      const third = yield* watch(GetUser.changes({ id: "2" }))
+      yield* advance(10)
+      assert.deepStrictEqual(third.seen, ["Ann"])
+      assert.strictEqual(db.calls, 4)
+    }).pipe(provide)
+  })
+
+  it.effect("staleTime is evaluated once per Success with its own arguments", () => {
+    let evaluations = 0
+    const { GetUser, db, provide } = makeUsers({
+      staleTime: ({ value }, { id }) => {
+        evaluations++
+        return value.name === "Ann" ? Number(id) : "Infinity"
+      }
+    })
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch({ id: "10" })
+      yield* GetUser.prefetch({ id: "20" })
+      yield* advance(10)
+      yield* advance(10)
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "10" }))?.stale)
+      assert.isFalse((yield* TestQuery.entry(GetUser, { id: "20" }))?.stale)
+      assert.strictEqual(evaluations, 2)
+
+      db.name = "Bob"
+      yield* watch(GetUser.changes({ id: "10" }))
+      yield* advance(10)
+      yield* advance("1 hour")
+      assert.isFalse((yield* TestQuery.entry(GetUser, { id: "10" }))?.stale)
+      assert.strictEqual(evaluations, 3)
+    }).pipe(provide)
+  })
+
+  it.effect("a thrown or negative staleTime is reported and stays stale until the next settle", () => {
+    const error = new Error("bad staleTime")
+    let attempts = 0
+    const { GetUser, provide } = makeUsers({
+      staleTime: () => {
+        if (++attempts === 1) throw error
+        return attempts === 2 ? -1 : "Infinity"
+      }
+    })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* watch(GetUser.changes(args))
+      yield* advance(10)
+      const [threw] = yield* TestQuery.expectProblem("StaleTimeInvalid")
+      assert.strictEqual(threw.error, error)
+      assert.isTrue((yield* TestQuery.entry(GetUser, args))?.stale)
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const [invalid] = yield* TestQuery.expectProblem("StaleTimeInvalid")
+      assert.strictEqual(invalid.logKey, `{"id":"1"}`)
+      assert.isTrue((yield* TestQuery.entry(GetUser, args))?.stale)
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      assert.isFalse((yield* TestQuery.entry(GetUser, args))?.stale)
     }).pipe(provide)
   })
 
@@ -623,9 +718,45 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
+  for (const disabled of ["visibility", "connectivity"] as const) {
+    it.effect(`opting out of ${disabled} skips only that edge and preserves a pending rise of the other signal`, () => {
+      const { GetUser, provide } = makeUsers({
+        staleTime: 0,
+        refetchOnVisibility: disabled !== "visibility",
+        refetchOnConnectivity: disabled !== "connectivity"
+      })
+      const [skip, allow] = disabled === "visibility"
+        ? [TestQuery.setVisible, TestQuery.setOnline]
+        : [TestQuery.setOnline, TestQuery.setVisible]
+      return Effect.gen(function*() {
+        yield* watch(GetUser.changes({ id: "1" }))
+        yield* advance(10)
+        yield* allow(false)
+        yield* allow(true)
+        yield* advance(10)
+        yield* skip(false)
+        yield* allow(false)
+        yield* allow(true)
+        assert.strictEqual((yield* triggers).length, 2)
+        yield* skip(true)
+        yield* advance(10)
+        // The pending rise was consumed by that pass.
+        yield* skip(false)
+        yield* skip(true)
+        assert.deepStrictEqual(yield* triggers, [
+          "watch",
+          disabled === "visibility" ? "connectivity" : "visibility",
+          disabled
+        ])
+      }).pipe(provide)
+    })
+  }
+
   it.effect("the interval polls a watched entry, pauses while hidden and re-arms after a revert", () => {
     const { GetUser, db, provide } = makeUsers({
-      staleTime: "Infinity",
+      staleTime: 0,
+      refetchOnVisibility: false,
+      refetchOnConnectivity: false,
       refetchInterval: "5 seconds"
     })
     return Effect.gen(function*() {
@@ -1660,11 +1791,15 @@ describe("Query", () => {
     const Notes = Schema.Array(Schema.String)
     let online = true
     let calls = 0
+    const evaluations: Array<string> = []
     class GetNotes extends Query.Service<GetNotes>()("notes/GetNotes", {
       args: { folder: Schema.String },
       success: Notes,
       error: Schema.String,
-      staleTime: "30 seconds",
+      staleTime: ({ value }, { folder }) => {
+        evaluations.push(folder + "/" + value[0])
+        return "Infinity"
+      },
       persist: true
     }) {
       static readonly layer = this.toLayer(() => {
@@ -1703,6 +1838,7 @@ describe("Query", () => {
         yield* Fiber.interrupt(fiber)
 
         assert.strictEqual(calls, 2)
+        assert.deepStrictEqual(evaluations, ["inbox/draft"])
         assert.strictEqual(seen.length, 2)
         assert(AsyncResult.isSuccess(seen[0]))
         assert.deepStrictEqual(seen[0].value, ["draft", "todo"])
@@ -1887,6 +2023,71 @@ describe("Query", () => {
       },
       { discard: true }
     ))
+
+  it.effect("clearSuccess drops the last Success from the entry and the store until the next Success", () =>
+    Effect.forEach([false, true], (watched) => {
+      let answer = "rows"
+      class ListNotes extends Query.Service<ListNotes>()("notes/Refused", {
+        success: Schema.String,
+        error: Schema.Literals(["NoAccess", "Unavailable"]),
+        staleTime: 0,
+        idleTimeToLive: "Infinity",
+        persist: true
+      }) {
+        static readonly layer = this.toLayer(() =>
+          Effect.suspend((): Effect.Effect<string, "NoAccess" | "Unavailable"> =>
+            answer === "NoAccess" || answer === "Unavailable" ? Effect.fail(answer) : Effect.succeed(answer)
+          ).pipe(Effect.tapError((error) => error === "NoAccess" ? Query.clearSuccess : Effect.void))
+        )
+      }
+      const held = Effect.map(ListNotes.peek({}), (result) => Option.getOrUndefined(AsyncResult.value(result)))
+      return Effect.gen(function*() {
+        const memory = yield* KeyValueStore.KeyValueStore
+        const session = yield* persisted(ListNotes.layer)
+        yield* Effect.gen(function*() {
+          const seen: Array<string> = []
+          if (watched) {
+            yield* Effect.forkScoped(Stream.runForEach(
+              ListNotes.changes({}),
+              (result) =>
+                Effect.sync(() => {
+                  if (!result.waiting) {
+                    seen.push(result._tag + " " + Option.getOrElse(AsyncResult.value(result), () => "none"))
+                  }
+                })
+            ))
+            yield* flush
+          }
+          const after = Effect.fnUntraced(function*(next: string) {
+            answer = next
+            yield* Effect.exit(ListNotes.get({}))
+            yield* flush
+            return yield* held
+          })
+          assert.strictEqual(yield* after("rows"), "rows")
+          assert.strictEqual(yield* after("Unavailable"), "rows")
+          yield* advance("1 second")
+          assert.strictEqual((yield* memory.keys).length, 1)
+
+          // The saved entry goes without the write delay.
+          assert.strictEqual(yield* after("NoAccess"), undefined)
+          assert.deepStrictEqual(yield* memory.keys, [])
+          assert.strictEqual(yield* after("Unavailable"), undefined)
+          if (watched) {
+            // Never `Initial`: the fetch failed right after it cleared.
+            assert.deepStrictEqual(seen.slice(-3), ["Failure rows", "Failure none", "Failure none"])
+          }
+        }).pipe(Effect.scoped, Effect.provide(session))
+
+        yield* Effect.gen(function*() {
+          assert.strictEqual((yield* ListNotes.peek({}))._tag, "Initial")
+          answer = "new rows"
+          yield* ListNotes.get({})
+          assert.strictEqual(yield* held, "new rows")
+        }).pipe(Effect.provide(session))
+        assert.strictEqual((yield* memory.keys).length, 1)
+      }).pipe(Effect.provide(KeyValueStore.layerMemory))
+    }, { discard: true }))
 
   it.effect("the startup read only prunes its own entries, and keeps one it can't read", () => {
     class GetNotes extends Query.Service<GetNotes>()("notes/Store", {
