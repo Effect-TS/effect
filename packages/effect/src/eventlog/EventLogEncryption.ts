@@ -156,7 +156,7 @@ export class EventLogEncryption extends Context.Service<EventLogEncryption, {
 export const make: Effect.Effect<
   EventLogEncryption["Service"],
   never,
-  Aead.Aead | Digest.Digest
+  Aead.Aead | Digest.Digest | SecureRandom.SecureRandom
 > = Effect.gen(function*() {
   const aead = yield* Aead.Aead
   const digest = yield* Digest.Digest
@@ -221,8 +221,8 @@ export const make: Effect.Effect<
 })
 
 /**
- * Provides `EventLogEncryption` from the `Aead` and `Digest` services and the
- * `SecureRandom` reference.
+ * Provides `EventLogEncryption` from the `Aead`, `Digest` and `SecureRandom`
+ * services.
  *
  * **When to use**
  *
@@ -232,10 +232,8 @@ export const make: Effect.Effect<
  * @category layers
  * @since 4.0.0
  */
-export const layer: Layer.Layer<EventLogEncryption, never, Aead.Aead | Digest.Digest> = Layer.effect(
-  EventLogEncryption,
-  make
-)
+export const layer: Layer.Layer<EventLogEncryption, never, Aead.Aead | Digest.Digest | SecureRandom.SecureRandom> =
+  Layer.effect(EventLogEncryption, make)
 
 const layerWebCrypto = Layer.mergeAll(Aead.layerWebCrypto, Digest.layerWebCrypto).pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto)

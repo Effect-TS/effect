@@ -2,6 +2,7 @@ import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Option from "../../Option.ts"
 import type * as Renderer from "../Renderer.ts"
+import { inlined } from "./fork.ts"
 import * as Kernel from "./kernel.ts"
 
 /** @internal */
@@ -12,7 +13,8 @@ export const afterCommit = (tree: Kernel.Tree, f: () => void): void => {
 
 /** @internal */
 export const awaitCommit = (tree: Kernel.Tree): Effect.Effect<void> =>
-  Effect.callback((resume) => afterCommit(tree, () => resume(Effect.void)))
+  // Inlined, so the work that waited runs with the commit, before the next paint.
+  Effect.callback((resume) => afterCommit(tree, () => inlined(() => resume(Effect.void))))
 
 /**
  * Waits for the host commit of the current fiber's tree, if one is pending.

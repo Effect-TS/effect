@@ -129,8 +129,8 @@ const blockSizes: Record<Digest.Algorithm["name"], number> = {
  * **Example** (Signing and verifying a message)
  *
  * ```ts import.meta.vitest
- * import { Effect } from "effect"
- * import { Mac } from "effect/crypto"
+ * import { Effect, Layer } from "effect"
+ * import { Mac, SecureRandom } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
  *   const mac = yield* Mac.Mac
@@ -140,7 +140,8 @@ const blockSizes: Record<Digest.Algorithm["name"], number> = {
  *   return yield* mac.verify(key, tag, data)
  * })
  *
- * const valid = await Effect.runPromise(program.pipe(Effect.provide(Mac.layerWebCrypto)))
+ * const layer = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+ * const valid = await Effect.runPromise(program.pipe(Effect.provide(layer)))
  * valid // => true
  * ```
  *
@@ -193,11 +194,14 @@ const importParams = (algorithm: Algorithm): HmacImportParams => ({ name: "HMAC"
  * **Example** (Signing with a native HMAC)
  *
  * ```ts
- * import { Mac } from "effect/crypto"
+ * import { Layer } from "effect"
+ * import { Mac, SecureRandom } from "effect/crypto"
  *
  * declare const nativeHmac: (hash: string, key: Uint8Array, data: Uint8Array) => Uint8Array
  *
- * const layer = Mac.layerWebCryptoWith({ hmac: nativeHmac })
+ * const layer = Mac.layerWebCryptoWith({ hmac: nativeHmac }).pipe(
+ *   Layer.provide(SecureRandom.layerWebCrypto)
+ * )
  * ```
  *
  * @stability unstable
@@ -206,7 +210,7 @@ const importParams = (algorithm: Algorithm): HmacImportParams => ({ name: "HMAC"
  */
 export const layerWebCryptoWith = (options: {
   readonly hmac?: ((hash: Digest.Algorithm["name"], key: Uint8Array, data: Uint8Array) => Uint8Array) | undefined
-}): Layer.Layer<Mac> =>
+}): Layer.Layer<Mac, never, SecureRandom.SecureRandom> =>
   Layer.effect(
     Mac,
     Effect.gen(function*() {
@@ -262,12 +266,6 @@ export const layerWebCryptoWith = (options: {
 /**
  * Layer that provides `Mac` on the `WebCrypto` reference.
  *
- * **When to use**
- *
- * Use when the runtime has no platform crypto layer, such as Workers. On Node.js
- * and Bun, prefer `NodeCrypto.layerMac` and `BunCrypto.layerMac`, which run
- * byte-backed keys synchronously on `node:crypto`.
- *
  * **Details**
  *
  * Signing and verification run on `crypto.subtle`. The layer imports a
@@ -278,7 +276,7 @@ export const layerWebCryptoWith = (options: {
  * @category layers
  * @since 4.0.0
  */
-export const layerWebCrypto: Layer.Layer<Mac> = layerWebCryptoWith({})
+export const layerWebCrypto: Layer.Layer<Mac, never, SecureRandom.SecureRandom> = layerWebCryptoWith({})
 
 /**
  * Builds a key from raw key bytes.

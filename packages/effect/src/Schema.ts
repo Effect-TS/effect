@@ -3200,6 +3200,13 @@ export interface Number extends Bottom<number, number, never, never, SchemaAST.N
  * - Finite numbers are serialized as numbers.
  * - Non-finite values are serialized as strings (`"NaN"`, `"Infinity"`, `"-Infinity"`).
  *
+ * **Gotchas**
+ *
+ * JSON Schema generation describes the serialized form, so checks such as
+ * `isBetween` or `isMultipleOf` on this schema are enforced when decoding but
+ * do not appear in the generated JSON Schema. Add them to {@link Finite} instead
+ * to include them.
+ *
  * @see {@link Finite} for a schema that excludes non-finite values.
  * @stability stable
  * @category schemas
@@ -14489,8 +14496,6 @@ const CryptoJsonWebKey = Struct({
   dp: CryptoJsonWebKeyMember,
   dq: CryptoJsonWebKeyMember,
   qi: CryptoJsonWebKeyMember,
-  pub: CryptoJsonWebKeyMember,
-  priv: CryptoJsonWebKeyMember,
   oth: optionalKey(ArraySchema(Struct({
     r: CryptoJsonWebKeyMember,
     d: CryptoJsonWebKeyMember,

@@ -25,16 +25,9 @@ import * as Schedule from "effect/Schedule"
 import * as Workflow from "effect/workflow/Workflow"
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine"
 import { encodeName } from "./internal/clusterName.ts"
+import { type Registrations, registrationsOrShared, sharedRegistry } from "./internal/clusterRegistry.ts"
 import { callDurableObject } from "./internal/transport.ts"
-import {
-  CurrentExecutionHandle,
-  registerWorkflow,
-  registerWorkflowRetention,
-  unregisterWorkflow,
-  unregisterWorkflowRetention,
-  type WorkflowRegistration,
-  type WorkflowStub
-} from "./internal/workflowRegistry.ts"
+import { CurrentExecutionHandle, type WorkflowRegistration, type WorkflowStub } from "./internal/workflowRegistry.ts"
 import { childResultName, detachedChildName, InterruptSignalName } from "./internal/workflowRuntime.ts"
 import { isComplete } from "./internal/workflowStorage.ts"
 import { decodeExit, decodeResult, encodeExit, encodePayload } from "./internal/workflowWire.ts"
@@ -70,7 +63,14 @@ const retryPolicy = Schedule.min([
  * @category constructors
  * @since 4.1.3
  */
-export const make = Effect.fnUntraced(function*(options: LayerOptions) {
+export const make = (options: LayerOptions) =>
+  makeFromPeers((name) => options.workflowNamespace.getByName(name) as unknown as WorkflowStub, sharedRegistry)
+
+/** @internal */
+export const makeFromPeers = Effect.fnUntraced(function*(
+  resolve: (name: string) => WorkflowStub,
+  { workflows }: Registrations
+) {
   const clock = yield* Clock
 
   // Inside a run the execution's own handle avoids a self-RPC; every other
@@ -94,7 +94,7 @@ export const make = Effect.fnUntraced(function*(options: LayerOptions) {
       }
       const name = encodeName(workflowName, executionId)
       return callDurableObject({
-        resolve: () => options.workflowNamespace.getByName(name) as unknown as WorkflowStub,
+        resolve: () => resolve(name),
         call,
         retry: retryPolicy
       }).pipe(Effect.orDie)
@@ -115,10 +115,10 @@ export const make = Effect.fnUntraced(function*(options: LayerOptions) {
     register: Effect.fnUntraced(function*(workflow, execute) {
       const context = yield* Effect.context<never>()
       const registration: WorkflowRegistration = { workflow, execute, context }
-      if (!registerWorkflow(workflow._tag, registration)) return
+      if (!workflows.register(workflow._tag, registration)) return
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          unregisterWorkflow(workflow._tag, registration)
+          workflows.unregister(workflow._tag, registration)
         })
       )
     }),
@@ -268,6 +268,8 @@ export const layer = (options: LayerOptions): Layer.Layer<WorkflowEngine.Workflo
  * - Executions started before version 4.2.2 are never deleted. Ones that
  *   finished before this layer was added are only deleted after something next
  *   contacts them, such as a poll.
+ * - With `CloudflareCluster.layerFromPeers`, provide the cluster layer to this
+ *   layer, as for workflow handlers. Otherwise it has no effect on that cluster.
  *
  * **Example** (Deleting month-old executions)
  *
@@ -295,9 +297,10 @@ export const retention = (options: {
   readonly workflow: Workflow.Any
   readonly retention: Duration.Input
 }): Layer.Layer<never> =>
-  Layer.effectDiscard(Effect.suspend(() => {
+  Layer.effectDiscard(Effect.gen(function*() {
+    const { retentions } = yield* registrationsOrShared
     const name = options.workflow._tag
     const millis = Duration.toMillis(options.retention)
-    if (!registerWorkflowRetention(name, millis)) return Effect.void
-    return Effect.addFinalizer(() => Effect.sync(() => unregisterWorkflowRetention(name, millis)))
+    if (!retentions.register(name, millis)) return
+    yield* Effect.addFinalizer(() => Effect.sync(() => retentions.unregister(name, millis)))
   }))

@@ -3765,6 +3765,81 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
       ))
   })
 
+  describe("header parameters", () => {
+    const headersSpec = (
+      parameters: ReadonlyArray<object>,
+      schemas: Record<string, object>
+    ): OpenAPISpec =>
+      ({
+        openapi: "3.1.0",
+        info: { title: "Headers API", version: "1.0.0" },
+        paths: {
+          "/items": {
+            get: {
+              operationId: "listItems",
+              parameters: parameters.map((parameter) => ({ in: "header", ...parameter })),
+              responses: { 200: { description: "OK" } },
+              tags: ["Items"],
+              security: []
+            }
+          }
+        },
+        components: { schemas, securitySchemes: {} },
+        security: [],
+        tags: [{ name: "Items" }]
+      }) as any
+
+    it.effect("approximates non-primitive header parameters as strings in httpapi output", () =>
+      Effect.gen(function*() {
+        const strings = { type: "array", items: { type: "string" } }
+        const approximated = [
+          { name: "x-tags", required: true, schema: { ...strings, description: "Tags" } },
+          { name: "x-filter", schema: { $ref: "#/components/schemas/Filter" } },
+          { name: "x-recursive", schema: { $ref: "#/components/schemas/Recursive" } },
+          { name: "x-untyped", schema: { minLength: 1 } },
+          { name: "x-any", schema: {} },
+          { name: "x-scalar-properties", schema: { type: "string", properties: { tags: strings } } },
+          { name: "x-content", content: { "application/json": { schema: strings } } }
+        ]
+        const primitive = [
+          { name: "x-count", schema: { type: "integer" } },
+          { name: "x-enum", schema: { enum: ["a", "b"] } },
+          { name: "x-level", schema: { $ref: "#/components/schemas/Level" } }
+        ]
+        const { source, warnings } = yield* generateHttpApi(headersSpec([...approximated, ...primitive], {
+          Filter: { anyOf: [{ type: "string" }, { type: "object", properties: {} }] },
+          Recursive: { anyOf: [{ type: "string" }, { $ref: "#/components/schemas/RecursiveList" }] },
+          RecursiveList: { type: "array", items: { $ref: "#/components/schemas/Recursive" } },
+          Level: { type: "string", enum: ["low", "high"] }
+        }))
+
+        assert.deepStrictEqual(
+          warnings.map(({ code, message, operationId }) => [code, message.split("\"")[1], operationId]),
+          approximated.map(({ name }) => ["header-parameter-approximated", name, "listItems"])
+        )
+        assert.include(source, `"x-tags": Schema.String.annotate({ "description": "Tags" })`)
+        assert.include(source, `"x-filter": Schema.optionalKey(Schema.String)`)
+        assert.include(source, `"x-content": Schema.optionalKey(Schema.String)`)
+        assert.include(source, `"x-level": Schema.optionalKey(Level)`)
+        yield* withReexportedHttpApi(source, (spec) => {
+          assert.deepStrictEqual(
+            spec.paths["/items"].get?.parameters.map(({ name }) => name),
+            [...approximated, ...primitive].map(({ name }) => name)
+          )
+        })
+      }))
+
+    it.effect("fails instead of hanging on circular parameter references", () =>
+      Effect.gen(function*() {
+        const exit = yield* generateHttpApi(headersSpec(
+          [{ name: "x-a", schema: { $ref: "#/components/schemas/A" } }],
+          { A: { $ref: "#/components/schemas/B" }, B: { $ref: "#/components/schemas/A" } }
+        )).pipe(Effect.exit)
+        assert.isTrue(Exit.isFailure(exit))
+        assert.include(String(Exit.isFailure(exit) && exit.cause), "Circular $ref")
+      }))
+  })
+
   describe("QUERY", () => {
     const queryOperation: OpenAPISpecOperation = {
       operationId: "search",
@@ -4711,6 +4786,39 @@ client.putImage({ payload: bytes })
 client.putImage({ payload: bytes, contentType: "application/pdf" })
 client.convertStream()
 client.convertStream({ payload: bytes })
+`
+    })
+
+    itGeneratedClientsCompile("emits compilable clients for JSON request bodies with other media types", {
+      openapi: "3.1.0",
+      info: { title: "JSON request bodies", version: "1.0.0" },
+      paths: {
+        "/articles": {
+          post: {
+            operationId: "createArticle",
+            requestBody: { required: true, content: { "application/vnd.api+json": { schema: { type: "string" } } } },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/export": {
+          post: {
+            operationId: "export",
+            requestBody: { content: { "application/vnd.api+json": { schema: { type: "string" } } } },
+            responses: { 204: { description: "No content" } }
+          }
+        }
+      },
+      components: { schemas: {}, securitySchemes: {} },
+      security: [],
+      tags: []
+    } as unknown as OpenAPISpec, {
+      usage: `declare const client: TestClient
+
+client.createArticle({ payload: "a" })
+// @ts-expect-error A required body requires a payload.
+client.createArticle({})
+client.export(undefined)
+client.export({ payload: "a" })
 `
     })
 

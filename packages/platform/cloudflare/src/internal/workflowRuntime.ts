@@ -21,14 +21,8 @@ import * as DurableClock from "effect/workflow/DurableClock"
 import * as Workflow from "effect/workflow/Workflow"
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine"
 import { decodeName, encodeName } from "./clusterName.ts"
-import {
-  CurrentExecutionHandle,
-  deferredState,
-  getWorkflowRegistration,
-  getWorkflowRetention,
-  type WorkflowRunOptions,
-  type WorkflowStub
-} from "./workflowRegistry.ts"
+import type { Registrations } from "./clusterRegistry.ts"
+import { CurrentExecutionHandle, type WorkflowRunOptions, type WorkflowStub } from "./workflowRegistry.ts"
 import * as WorkflowStorage from "./workflowStorage.ts"
 import { decodePayload, encodeDefectResult, encodeExit, encodeResult } from "./workflowWire.ts"
 
@@ -61,9 +55,12 @@ export const detachedChildName = (workflowName: string, executionId: string): st
  *
  * @internal
  */
-export const expiresAt = (row: WorkflowStorage.ExecutionRow | undefined): number | undefined => {
+export const expiresAt = (
+  retentions: Registrations["retentions"],
+  row: WorkflowStorage.ExecutionRow | undefined
+): number | undefined => {
   if (row?.completedAt === undefined) return undefined
-  const retention = getWorkflowRetention(row.workflowName)
+  const retention = retentions.get(row.workflowName)
   if (retention === undefined || !WorkflowStorage.isComplete(row.result)) return undefined
   const at = row.completedAt + retention
   return Number.isFinite(at) ? at : undefined
@@ -88,13 +85,14 @@ export type WorkflowAlarm = Pick<DurableObjectStorage, "deleteAlarm" | "setAlarm
 
 /** @internal */
 export interface WorkflowRuntimeOptions {
+  readonly registry: Registrations
   readonly name: string
   readonly sql: SqlStorage
   readonly alarm: WorkflowAlarm
   readonly deleteAll: () => Promise<void>
   readonly now: () => number
   readonly waitUntil: (promise: Promise<unknown>) => void
-  readonly getStub: (name: string) => WorkflowStub
+  readonly getStub: (name: string) => Pick<WorkflowStub, "deferredDone">
 }
 
 /** @internal */
@@ -123,6 +121,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
   if (name === undefined) {
     throw new Error("ClusterWorkflow requires a canonical workflow Durable Object name")
   }
+  const { deferredState, retentions, workflows } = options.registry
   const workflowName = name.type
   const executionId = name.id
   const sql = options.sql
@@ -203,7 +202,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
       ? WorkflowStorage.earliestClockWakeUp(sql)
       : undelivered
       ? undefined
-      : expiresAt(row)
+      : expiresAt(retentions, row)
     const needsGuard = inflight !== undefined || undelivered ||
       (row?.resumePending !== undefined && !isUnwakeable(row.result, row.resumePending))
     guardAt = needsGuard ? guardAt ?? options.now() + resumeGuardMillis : undefined
@@ -272,7 +271,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
     }))
 
   const startAttempt = (row: WorkflowStorage.ExecutionRow): Promise<string> => {
-    const registration = getWorkflowRegistration(workflowName)
+    const registration = workflows.get(workflowName)
     if (registration === undefined) {
       return failAttempt(Cause.die(new Error(`No workflow registered for name: ${workflowName}`)))
     }
@@ -472,7 +471,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
   }
 
   const isExpired = (): boolean => {
-    const at = expiresAt(loadExecution())
+    const at = expiresAt(retentions, loadExecution())
     return at !== undefined && at <= options.now() && inflight === undefined && !WorkflowStorage.hasParents(sql)
   }
 

@@ -7,18 +7,13 @@ import {
   makeClusterWorkflowProgram
 } from "@effect/platform-cloudflare/CloudflareDurableObjectPrograms"
 import { encodeName } from "@effect/platform-cloudflare/internal/clusterName"
-import { registerEntity, unregisterEntity } from "@effect/platform-cloudflare/internal/entityRegistry"
+import { sharedRegistry } from "@effect/platform-cloudflare/internal/clusterRegistry"
 import type { EntityRegistration } from "@effect/platform-cloudflare/internal/entityRegistry"
 import {
   ensureEntityStorage,
   rememberEntityName,
   saveKeepAlive
 } from "@effect/platform-cloudflare/internal/entityStorage"
-import { registerSingleton } from "@effect/platform-cloudflare/internal/singletonRegistry"
-import {
-  registerWorkflowRetention,
-  unregisterWorkflowRetention
-} from "@effect/platform-cloudflare/internal/workflowRegistry"
 import {
   addParent,
   createExecution,
@@ -32,6 +27,8 @@ import { ClusterSchema, Entity } from "effect/cluster"
 import { Rpc } from "effect/rpc"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
+
+const { register: registerEntity, unregister: unregisterEntity } = sharedRegistry.entities
 
 class FakeSql {
   earliestDeliverAt: number | null = null
@@ -192,7 +189,7 @@ describe("CloudflareDurableObjectPrograms", () => {
     it.effect("observes a pending wake added after constructing the alarm Effect", () =>
       Effect.gen(function*() {
         let runs = 0
-        registerSingleton("program-deferred-state", {
+        sharedRegistry.singletons.register("program-deferred-state", {
           run: Effect.sync(() => {
             runs++
           }),
@@ -242,8 +239,8 @@ describe("CloudflareDurableObjectPrograms", () => {
         storage.database.exec(`INSERT INTO workflow_execution (id, workflow_name, execution_id, payload)
           VALUES (0, 'LegacyRetention', 'c1', '{}')`)
         yield* Effect.acquireRelease(
-          Effect.sync(() => registerWorkflowRetention("LegacyRetention", 0)),
-          () => Effect.sync(() => unregisterWorkflowRetention("LegacyRetention", 0))
+          Effect.sync(() => sharedRegistry.retentions.register("LegacyRetention", 0)),
+          () => Effect.sync(() => sharedRegistry.retentions.unregister("LegacyRetention", 0))
         )
 
         // No handler is registered, so running it completes it with a defect.

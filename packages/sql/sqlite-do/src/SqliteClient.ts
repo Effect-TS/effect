@@ -2,12 +2,20 @@
  * Connects Effect SQL to SQLite storage inside Cloudflare Durable Objects.
  *
  * Provides `SqliteClient` and the generic `SqlClient` service. Pass `db` for
- * queries only, or `storage` for transactions and migrations. SQLite blobs are
- * returned as `Uint8Array`; `updateValues` is unsupported.
+ * queries only. For transactions and migrations, pass `storage` or pair `db`
+ * with its bound `transaction` method. SQLite blobs are returned as
+ * `Uint8Array`. The client does not support `updateValues`.
  *
  * Transactions use `storage.transaction()` instead of transaction SQL, and
  * hold the connection until storage completes. A failed or interrupted nested
  * transaction rolls back only itself, unless the failure reaches the parent.
+ *
+ * A storage is one connection, shared by every client created over it. A
+ * transaction or `reserve` holds it until it finishes, so statements,
+ * transactions and reservations on all of those clients wait for it. A stream
+ * holds it only to execute its statement: an open stream does not block other
+ * statements, and can return the uncommitted rows of a later transaction. SQL
+ * that runs on the storage without a client does not wait.
  *
  * Fibers that inherit the transaction context must finish their transaction
  * work before the transaction exits; later use can bypass the connection
@@ -22,7 +30,12 @@
  * @stability unstable
  * @since 4.0.0
  */
-import type { DurableObjectStorage, DurableObjectTransaction, SqlStorage } from "@cloudflare/workers-types"
+import type {
+  DurableObjectStorage,
+  DurableObjectTransaction,
+  SqlStorage,
+  SqlStorageCursor
+} from "@cloudflare/workers-types"
 import * as Cause from "effect/Cause"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
@@ -114,17 +127,28 @@ type TransactionService = Client.SqlClient["transactionService"]
 
 let storageIdCounter = 0
 
-// Clients over the same storage share a key, because a transaction covers every
-// statement on its storage, whichever client runs it.
-const transactionServices = new WeakMap<SqlStorage, TransactionService>()
+interface StorageState {
+  readonly transactionService: TransactionService
+  /** Held by the open transaction or reservation, and by other statements while they execute. */
+  readonly semaphore: Semaphore.Semaphore
+}
 
-const transactionServiceFor = (storage: SqlStorage): TransactionService => {
-  let service = transactionServices.get(storage)
-  if (service === undefined) {
-    service = Context.Service(`@effect/sql-sqlite-do/SqliteClient/SqliteTransaction/${storageIdCounter++}`)
-    transactionServices.set(storage, service)
+// A storage is one connection, whichever client uses it, so its clients share
+// the state that a client of another driver keeps to itself.
+const storageStates = new WeakMap<SqlStorage, StorageState>()
+
+const storageStateFor = (storage: SqlStorage): StorageState => {
+  let state = storageStates.get(storage)
+  if (state === undefined) {
+    state = {
+      transactionService: Context.Service(
+        `@effect/sql-sqlite-do/SqliteClient/SqliteTransaction/${storageIdCounter++}`
+      ),
+      semaphore: Semaphore.makeUnsafe(1)
+    }
+    storageStates.set(storage, state)
   }
-  return service
+  return state
 }
 
 // The key of the innermost transaction opened by any client in this module.
@@ -134,7 +158,8 @@ const CurrentTransactionService = Context.Reference<TransactionService | undefin
 )
 
 /**
- * Configuration for a Cloudflare Durable Object SQLite client, including either a `SqlStorage` handle or the full `DurableObjectStorage` for transaction support, span attributes, and query/result name transforms.
+ * Configuration for a Cloudflare Durable Object SQLite client. When supplied,
+ * `storage` takes precedence over both `db` and `transaction`.
  *
  * @stability unstable
  * @category models
@@ -143,6 +168,8 @@ const CurrentTransactionService = Context.Reference<TransactionService | undefin
 export interface SqliteClientConfig {
   readonly db?: SqlStorage | undefined
   readonly storage?: DurableObjectStorage | undefined
+  /** Transaction method bound to the Durable Object storage that owns `db`. */
+  readonly transaction?: DurableObjectStorage["transaction"] | undefined
   readonly spanAttributes?: Record<string, unknown> | undefined
 
   readonly transformResultNames?: ((str: string) => string) | undefined
@@ -170,7 +197,7 @@ interface StorageLevel {
 }
 
 const makeStorageBackedWithTransaction = (
-  storage: DurableObjectStorage,
+  transaction: DurableObjectStorage["transaction"],
   connection: Connection,
   acquirer: Effect.Effect<Connection, never, Scope.Scope>,
   transactionService: TransactionService,
@@ -183,7 +210,7 @@ const makeStorageBackedWithTransaction = (
   // Parks the storage callback so the body runs on the fiber.
   const open = (id: number) =>
     Effect.callback<void, SqlError>((resume) => {
-      const done: Promise<Exit.Exit<void, SqlError>> = storage.transaction((txn) =>
+      const done: Promise<Exit.Exit<void, SqlError>> = transaction((txn) =>
         new Promise<void>((resolve) => {
           resume(Effect.sync(() => {
             levels[id] = { txn, resolve, done }
@@ -261,18 +288,19 @@ export const make = (
       ? Statement.defaultTransforms(options.transformResultNames).array
       : undefined
     const db = options.storage?.sql ?? options.db
+    const transaction = options.storage ? options.storage.transaction.bind(options.storage) : options.transaction
 
     if (db === undefined) {
       return yield* Effect.die("SqliteClient.make requires either a Durable Object storage or sql storage")
     }
     const sqlStorage = db
+    const { semaphore, transactionService } = storageStateFor(sqlStorage)
 
-    const makeConnection = Effect.gen(function*() {
-      function* runIterator(
-        sql: string,
-        params: ReadonlyArray<unknown> = []
-      ) {
-        const cursor = sqlStorage.exec(sql, ...params)
+    // `permit` wraps the execution of each statement, which is synchronous.
+    const makeConnection = (
+      permit: <A>(statement: Effect.Effect<A, SqlError>) => Effect.Effect<A, SqlError>
+    ) => {
+      function* readRows(cursor: SqlStorageCursor<any>) {
         const columns = cursor.columnNames
         for (const result of cursor.raw()) {
           const obj: any = {}
@@ -284,32 +312,26 @@ export const make = (
         }
       }
 
-      const runStatement = (
-        sql: string,
-        params: ReadonlyArray<unknown> = []
-      ): Effect.Effect<ReadonlyArray<any>, SqlError, never> =>
-        Effect.try({
-          try: () => Array.from(runIterator(sql, params)),
-          catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
-        })
+      const statementError = (cause: unknown) =>
+        new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
 
-      const runValues = (
-        sql: string,
-        params: ReadonlyArray<unknown> = []
-      ): Effect.Effect<ReadonlyArray<any>, SqlError, never> =>
-        Effect.try({
-          try: () =>
-            Array.from(sqlStorage.exec(sql, ...params).raw(), (row) => {
-              for (let i = 0; i < row.length; i++) {
-                const value = row[i]
-                if (value instanceof ArrayBuffer) {
-                  row[i] = new Uint8Array(value) as any
-                }
+      const run = <A>(sql: string, params: ReadonlyArray<unknown>, read: (cursor: SqlStorageCursor<any>) => A) =>
+        permit(Effect.try({ try: () => read(sqlStorage.exec(sql, ...params)), catch: statementError }))
+
+      const runStatement = (sql: string, params: ReadonlyArray<unknown>) =>
+        run(sql, params, (cursor) => Array.from(readRows(cursor)))
+
+      const runValues = (sql: string, params: ReadonlyArray<unknown>) =>
+        run(sql, params, (cursor) =>
+          Array.from(cursor.raw(), (row) => {
+            for (let i = 0; i < row.length; i++) {
+              const value = row[i]
+              if (value instanceof ArrayBuffer) {
+                row[i] = new Uint8Array(value) as any
               }
-              return row
-            }),
-          catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
-        })
+            }
+            return row
+          }))
 
       return identity<Connection>({
         execute(sql, params, transformRows) {
@@ -332,33 +354,29 @@ export const make = (
             : runStatement(sql, params)
         },
         executeStream(sql, params, transformRows) {
-          return Stream.suspend(() => {
-            const iterator = runIterator(sql, params)
-            return Stream.fromIteratorSucceed(iterator, 128)
-          }).pipe(
-            Stream.catchCauseFilter(Cause.findDefect, (defect) =>
-              Stream.fail(
-                new SqlError({
-                  reason: classifyError(defect, "Failed to execute statement", "execute")
-                })
-              )),
+          // Only the execution is under the permit. The rows are read without it.
+          return Stream.unwrap(
+            run(sql, params, (cursor) => Stream.fromIteratorSucceed(readRows(cursor), 128))
+          ).pipe(
+            Stream.catchCauseFilter(Cause.findDefect, (defect) => Stream.fail(statementError(defect))),
             transformRows
               ? Stream.mapArray((chunk) => transformRows(chunk) as any)
               : identity
           )
         }
       })
+    }
+
+    // Transactions and reservations hold the permit until their scope closes.
+    const connection = makeConnection(identity)
+    const lease = Effect.as(semaphore.takeScoped(1), connection)
+    // Every other statement takes the permit itself.
+    const shared = makeConnection(semaphore.withPermit)
+    // Inside a transaction the permit is already held, whichever client opened it.
+    const reserve = Effect.withFiber<Connection, SqlError, Scope.Scope>((fiber) => {
+      const transaction = Context.getOrUndefined(fiber.context, transactionService)
+      return transaction === undefined ? lease : Client.activeTransactionConnection(transaction)
     })
-
-    const transactionService = transactionServiceFor(sqlStorage)
-    const semaphore = yield* Semaphore.make(1)
-    const connection = yield* makeConnection
-
-    // Streams and reservations hold the permit until their scope closes.
-    const acquirer = Effect.as(
-      Effect.acquireRelease(semaphore.take(1), () => semaphore.release(1), { interruptible: true }),
-      connection
-    )
 
     const spanAttributes = Object.entries({
       [ATTR_DB_SYSTEM_NAME]: "sqlite",
@@ -367,8 +385,9 @@ export const make = (
 
     const client = (yield* Client.make({
       driver: "sqlite-do",
-      acquirer,
-      borrower: (f) => semaphore.withPermit(f(connection)),
+      acquirer: Effect.succeed(shared),
+      borrower: (f) => f(shared),
+      transactionAcquirer: reserve,
       compiler,
       transactionService,
       spanAttributes,
@@ -378,10 +397,10 @@ export const make = (
     return Object.assign(client, {
       [TypeId]: TypeId as TypeId,
       config: options,
-      withTransaction: options.storage
-        ? makeStorageBackedWithTransaction(options.storage, connection, acquirer, transactionService, spanAttributes)
+      withTransaction: transaction
+        ? makeStorageBackedWithTransaction(transaction, connection, lease, transactionService, spanAttributes)
         : makeUnsupportedWithTransaction(
-          "Transactions require Durable Object storage; pass ctx.storage as the storage option"
+          "Transactions require Durable Object storage. Pass storage or a bound transaction method with db"
         )
     })
   })

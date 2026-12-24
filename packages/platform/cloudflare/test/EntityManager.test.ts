@@ -1,8 +1,8 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
+import { sharedRegistry } from "@effect/platform-cloudflare/internal/clusterRegistry"
 import { makeEntityKeepAlive } from "@effect/platform-cloudflare/internal/entityKeepAlive"
 import { ackChunk, loadNextReply } from "@effect/platform-cloudflare/internal/entityMailbox"
-import { registerEntity, unregisterEntity } from "@effect/platform-cloudflare/internal/entityRegistry"
 import type { EntityRegistration } from "@effect/platform-cloudflare/internal/entityRegistry"
 import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRuntime"
 import type { EntityManager, EntityManagerOptions } from "@effect/platform-cloudflare/internal/entityRuntime"
@@ -14,6 +14,8 @@ import { Rpc, RpcSchema } from "effect/rpc"
 import { TestClock } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
+
+const { register: registerEntity, unregister: unregisterEntity } = sharedRegistry.entities
 
 const Mailbox = Entity.make("Mailbox", [
   Rpc.make("Watch", {
@@ -61,7 +63,7 @@ const nextRequestId = () => `0198bd72-6a80-72f1-8d87-${String(requestCount++).pa
 const makeMailbox = Effect.fnUntraced(function*(
   entityId: string,
   entityType = Mailbox.type,
-  getNamespace: EntityManagerOptions["getNamespace"] = () => undefined
+  getPeer: EntityManagerOptions["getPeer"] = () => ({ deliverReply: () => Promise.resolve(false) })
 ) {
   const database = yield* Effect.acquireRelease(
     Effect.sync(() => new DatabaseSync(":memory:")),
@@ -78,6 +80,8 @@ const makeMailbox = Effect.fnUntraced(function*(
   const restart = () =>
     makeEntityManager({
       storage: storage as unknown as DurableObjectStorage,
+      alarm: storage,
+      entities: sharedRegistry.entities,
       address,
       entityName: `${entityType.length}:${entityType}${entityId}`,
       keepAlive: makeEntityKeepAlive({
@@ -89,7 +93,7 @@ const makeMailbox = Effect.fnUntraced(function*(
       waitUntil: (effect) => {
         waitUntilFibers.push(Effect.runFork(effect))
       },
-      getNamespace
+      getPeer
     })
   const envelope = (tag: string, payload: unknown = null, requestId = nextRequestId()) =>
     JSON.stringify({ _tag: "Request", requestId, address, tag, payload, headers: {} })
@@ -864,13 +868,11 @@ describe("EntityManager", () => {
     Effect.gen(function*() {
       const { entity, release, started } = yield* makeGatedAsk("ScheduledReplyTargets")
       const pushed: Array<{ readonly replyTo: string; readonly requestId: string; readonly reply: string }> = []
-      const { envelope, exitOf, manager } = yield* makeMailbox("targets", entity.type, () => ({
-        getByName: (replyTo) => ({
-          deliverReply: (requestId, reply) => {
-            pushed.push({ replyTo, requestId, reply })
-            return Promise.resolve(true)
-          }
-        })
+      const { envelope, exitOf, manager } = yield* makeMailbox("targets", entity.type, (replyTo) => ({
+        deliverReply: (requestId, reply) => {
+          pushed.push({ replyTo, requestId, reply })
+          return Promise.resolve(true)
+        }
       }))
       const delivery = { deliverAt: Date.now() + 20, primaryKey: `${entity.type}/targets/Add/same` }
       const callers = [nextRequestId(), nextRequestId(), nextRequestId()]

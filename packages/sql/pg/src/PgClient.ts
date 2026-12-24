@@ -9,7 +9,6 @@ import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import type * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import type * as Pool from "effect/Pool"
 import type * as Queue from "effect/Queue"
@@ -383,6 +382,14 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     // Postgres prepares transaction control like anything else, and a client
     // with preparation turned off falls back to the unnamed path anyway.
     prepareTransactionControls: true,
+    // Interruptible, as an interrupted statement is cancelled, or its session
+    // retired, before the interrupt completes.
+    begin: (conn, statement, restore) =>
+      restore(
+        statement === undefined
+          ? conn.execute("BEGIN", [], undefined)
+          : conn.executeUnprepared(statement, [], undefined)
+      ),
     commit,
     onCommitFailure,
     // A session the server ended has nothing left to roll back, and its
@@ -395,13 +402,10 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     transformRows
   })
 
-  const textSpanName = (fiber: Fiber.Fiber<unknown, unknown>, sql: string) =>
-    fiber.getRef(Statement.SpanNameGenerator)(spanAttributes, { getQueryText: () => sql })
-
   // Routed and traced as a statement is, without the connection wait time.
   const queryTextValues = (sql: string, params?: ReadonlyArray<unknown>) =>
     Effect.withFiber((fiber) =>
-      Effect.useSpan(textSpanName(fiber, sql), { kind: "client" }, (span) => {
+      Effect.useSpan(fiber.getRef(Statement.SpanNameGenerator)(spanAttributes), { kind: "client" }, (span) => {
         for (const [key, value] of spanAttributes) {
           span.attribute(key, value)
         }

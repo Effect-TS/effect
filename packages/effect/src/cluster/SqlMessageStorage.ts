@@ -19,8 +19,7 @@
  * plaintext, byte-compatible with rows written by previous versions.
  *
  * Do not delete rows directly while a runner is live. Use `MessageRetention` to
- * delete completed requests of ordinary entities, and
- * `ClusterWorkflowEngine.retention` to delete finished workflow executions. See
+ * delete completed requests of ordinary entities, and see
  * `ClusterWorkflowEngine.layer` for resetting workflow storage between tests.
  *
  * On MySQL, `deleteProcessed` needs MySQL 8.0.1+ or MariaDB 10.6+ for
@@ -489,37 +488,10 @@ export const makeEncodedStorage: (options?: {
   // Writes to a request's replies lock its row first, in deleteProcessed's
   // order, so they cannot deadlock. An empty result means it was deleted, or
   // does not match the filter.
+  // An mssql claim reads replies while it holds message locks, so mssql
+  // writers also write a request's other messages before its replies.
   const lockRequest = (requestId: string, filter: Fragment = emptyFragment) =>
     sql`SELECT 1 FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${filter} ${forUpdate}`
-  // Locks many requests, in the claim query's order. Looking them up by id keeps
-  // other requests' rows unlocked. SQLite serializes writers, so needs no locks.
-  // Like every statement that inlines ids, it runs unprepared: MySQL would keep
-  // one prepared statement per set of ids until the server's limit is reached.
-  const lockRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
-    sqlite: () => () => Effect.void,
-    mssql: () => (ids) =>
-      sql`SELECT id FROM ${messagesTableSql} WITH (UPDLOCK, FORCESEEK) WHERE id IN (${ids}) ORDER BY rowid ASC`
-        .unprepared,
-    mysql: () => (ids) =>
-      sql`SELECT id FROM ${messagesTableSql} FORCE INDEX (id) WHERE id IN (${ids}) ORDER BY rowid ASC FOR UPDATE`
-        .unprepared,
-    orElse: () => (ids) =>
-      sql`SELECT id FROM ${messagesTableSql} WHERE id IN (${ids}) ORDER BY rowid ASC FOR UPDATE`.unprepared
-  })
-  // mssql can scan the whole table for an address and deadlock on other
-  // addresses' rows, so lookups by address force the address index
-  const addressIndex = sql.onDialectOrElse({
-    mssql: () => sql`WITH (INDEX(${sql(messagesTable + "_address_idx")}))`,
-    orElse: () => emptyFragment
-  })
-  // mssql sends strings as NVARCHAR, and converting a VARCHAR column to compare
-  // it can rule out an index seek. Casting the value allows the seek, and the
-  // second comparison rejects values the cast changed.
-  const columnEquals: (column: string, value: string) => Fragment = sql.onDialectOrElse({
-    mssql: () => (column, value) =>
-      sql`${sql.literal(column)} = CAST(${value} AS VARCHAR(8000)) AND ${sql.literal(column)} = ${value}`,
-    orElse: () => (column, value) => sql`${sql.literal(column)} = ${value}`
-  })
   // mssql can scan the clustered index on small tables and deadlock on other
   // requests' rows, so these statements force the request_id indexes
   const markAcksProcessed: (requestId: string) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
@@ -536,20 +508,23 @@ export const makeEncodedStorage: (options?: {
       `
   })
   const deleteRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    // Messages before replies: see lockRequest
     mssql: () => (ids) =>
       Effect.andThen(
         sql`
-          DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
-          WHERE r.request_id IN (${ids})
-        `.unprepared,
-        sql`
           DELETE m FROM ${messagesTableSql} m WITH (INDEX(${sql(messagesTable + "_request_id_idx")}))
           WHERE m.request_id IN (${ids})
+        `.unprepared,
+        sql`
+          DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
+          WHERE r.request_id IN (${ids})
         `.unprepared
       ),
     // A scanning DELETE locks every row it reads and can deadlock. MySQL
     // ignores FORCE INDEX here, so an optimizer hint keeps it on the index.
     // Servers without hints (before 8.0.20, MariaDB) rely on cleanupIsolation.
+    // Unprepared, because MySQL would keep one prepared statement per set of
+    // ids until the server's limit is reached.
     mysql: () => (ids) =>
       Effect.andThen(
         sql`
@@ -565,6 +540,36 @@ export const makeEncodedStorage: (options?: {
       Effect.andThen(
         sql`DELETE FROM ${repliesTableSql} WHERE request_id IN (${ids})`.unprepared,
         sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`.unprepared
+      )
+  })
+  const deleteAddress: (
+    address: EntityAddress.EntityAddress
+  ) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    // Messages before replies: see lockRequest
+    mssql: () => (address) =>
+      sql`
+        DECLARE @deleted TABLE (id BIGINT PRIMARY KEY);
+        DELETE FROM ${messagesTableSql}
+        OUTPUT deleted.id INTO @deleted
+        WHERE entity_type = ${address.entityType} AND entity_id = ${address.entityId};
+        DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
+        WHERE r.request_id IN (SELECT id FROM @deleted);
+      `,
+    orElse: () => (address) =>
+      Effect.andThen(
+        sql`
+          DELETE FROM ${repliesTableSql}
+          WHERE request_id IN (
+            SELECT id FROM ${messagesTableSql}
+            WHERE entity_type = ${address.entityType}
+            AND entity_id = ${address.entityId}
+          )
+        `,
+        sql`
+          DELETE FROM ${messagesTableSql}
+          WHERE entity_type = ${address.entityType}
+          AND entity_id = ${address.entityId}
+        `
       )
   })
   // Gap locks at MySQL's default REPEATABLE READ let a scanning DELETE
@@ -584,7 +589,7 @@ export const makeEncodedStorage: (options?: {
   ) => Effect.Effect<ReadonlyArray<{ id: string | bigint }>, SqlError> = sql.onDialectOrElse({
     // A MySQL locking scan also locks ineligible rows, in the opposite order
     // to lockRequest, so find candidates unlocked, then lock them by id and
-    // recheck them
+    // recheck them. Unprepared, like deleteRequests.
     mysql: () => (eligible, limit) =>
       Effect.flatMap(
         sql<{ id: string | bigint }>`
@@ -604,37 +609,15 @@ export const makeEncodedStorage: (options?: {
         ORDER BY last_reply_id ASC
         ${limitFragment(limit)}
         ${forUpdateSkipLocked}
-      `.unprepared
+      `
   })
 
   // mssql only limits with OFFSET/FETCH, which requires the ORDER BY that
-  // every limited query already has
+  // both queries already have
   const limitFragment = sql.onDialectOrElse({
-    mssql: () => (limit: number) => sql.literal(`OFFSET 0 ROWS FETCH NEXT ${rowCount(limit)} ROWS ONLY`),
-    orElse: () => (limit: number) => sql.literal(`LIMIT ${rowCount(limit)}`)
+    mssql: () => (limit: number) => sql.literal(`OFFSET 0 ROWS FETCH NEXT ${Math.floor(limit)} ROWS ONLY`),
+    orElse: () => (limit: number) => sql.literal(`LIMIT ${Math.floor(limit)}`)
   })
-  // Infinity is not valid SQL, so cap at the largest 32-bit integer, which
-  // every dialect accepts
-  const rowCount = (limit: number) => Math.min(Math.floor(limit), 2 ** 31 - 1)
-  // The first id a reply completed at `completedBefore` could have. No signed
-  // snowflake id is below `undefined`, which also covers -Infinity and NaN.
-  const replyIdCutoff = (completedBefore: number): Snowflake.Snowflake | undefined =>
-    completedBefore > Snowflake.constEpochMillis - 2 ** 41
-      // Reply timestamps are whole milliseconds, so round up. Every signed
-      // snowflake id is below the cap, which also covers Infinity.
-      ? Snowflake.make({
-        timestamp: Math.min(Math.ceil(completedBefore), Snowflake.constEpochMillis + 2 ** 41),
-        machineId: MachineId.make(0),
-        sequence: 0
-      })
-      : undefined
-  const processedBefore = (entityType: string, cutoff: Snowflake.Snowflake) =>
-    sql`
-      ${columnEquals("entity_type", entityType)}
-      AND kind = ${messageKindRequest}
-      AND processed = ${sqlTrue}
-      AND last_reply_id < ${sql.literal(String(cutoff))}
-    `
   const groupAddresses = (addresses: ReadonlyArray<EntityAddress.EntityAddress>) => {
     const byShard = new Map<string, Map<string, Array<EntityAddress.EntityAddress>>>()
     for (const address of addresses) {
@@ -761,13 +744,13 @@ export const makeEncodedStorage: (options?: {
       UPDATE ${messagesTableSql}
       SET last_read = NULL
       WHERE id IN (SELECT id FROM messages)
-    `,
+    `.unprepared,
     orElse: () => (filter: Fragment) =>
       sql`
       UPDATE ${messagesTableSql}
       SET last_read = NULL
       WHERE processed = ${sqlFalse} AND ${filter}
-    `
+    `.unprepared
   })
 
   const encoded: MessageStorage.Encoded = {
@@ -795,8 +778,8 @@ export const makeEncodedStorage: (options?: {
                 Effect.succeed([]) :
                 envelope._tag === "Interrupt" ?
                 insertRow :
-                sql`UPDATE ${repliesTableSql} SET acked = ${sqlTrue} WHERE id = ${envelope.replyId}`.pipe(
-                  Effect.andThen(markAcksProcessed(envelope.requestId)),
+                markAcksProcessed(envelope.requestId).pipe(
+                  Effect.andThen(sql`UPDATE ${repliesTableSql} SET acked = ${sqlTrue} WHERE id = ${envelope.replyId}`),
                   Effect.andThen(insertRow)
                 )
             ),
@@ -873,10 +856,10 @@ export const makeEncodedStorage: (options?: {
         // Lock and check the current reply before mutating any of the request family.
         const current = yield* lockRequest(id, stamped)
         if (expectedReplyId !== undefined && current.length === 0) return
-        yield* sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
         yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id} AND kind = ${messageKindInterrupt} ${stamped}`
         yield* sql`UPDATE ${messagesTableSql} SET processed = ${sqlFalse}, last_reply_id = NULL, last_read = NULL
           WHERE request_id = ${id} ${stamped}`
+        yield* sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
       },
       sql.withTransaction,
       PersistenceError.refail,
@@ -886,15 +869,11 @@ export const makeEncodedStorage: (options?: {
     requestIdForPrimaryKey: (primaryKey) =>
       messageIdForPrimaryKey(primaryKey).pipe(
         Effect.flatMap((messageId) =>
-          sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${messagesTableSql} WHERE ${
-            columnEquals("message_id", messageId)
-          }`
+          sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${messagesTableSql} WHERE message_id = ${messageId}`
         ),
         Effect.flatMap((rows) =>
           rows.length === 0 && mayHaveLegacyRow(primaryKey)
-            ? sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${messagesTableSql} WHERE ${
-              columnEquals("message_id", primaryKey)
-            }`
+            ? sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${messagesTableSql} WHERE message_id = ${primaryKey}`
             : Effect.succeed(rows)
         ),
         Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]?.id), Snowflake.Snowflake)),
@@ -930,9 +909,9 @@ export const makeEncodedStorage: (options?: {
     requestsForAddress: ({ address, tag }) =>
       sql<MessageRow & ReplyJoinRow>`
         SELECT ${sql.literal(messageColumns)}
-        FROM ${messagesTableSql} m ${addressIndex}
-        WHERE ${columnEquals("m.entity_type", address.entityType)}
-        AND ${columnEquals("m.entity_id", address.entityId)}
+        FROM ${messagesTableSql} m
+        WHERE m.entity_type = ${address.entityType}
+        AND m.entity_id = ${address.entityId}
         AND m.tag = ${tag}
         AND m.kind = ${messageKindRequest}
       `.pipe(
@@ -1042,50 +1021,35 @@ export const makeEncodedStorage: (options?: {
           withTracerDisabled
         ),
 
-    clearAddress: Effect.fnUntraced(
-      function*(address: EntityAddress.EntityAddress, options?: {
-        readonly expectedRequestId?: Snowflake.Snowflake | undefined
-      }) {
-        // Locked, so its primary key cannot be saved again until this commits
-        if (
-          options?.expectedRequestId !== undefined &&
-          (yield* lockRequest(String(options.expectedRequestId))).length === 0
-        ) return
-        const rows = yield* sql<Pick<MessageRow, "id" | "entity_type" | "entity_id">>`
-          SELECT ${idColumn}, entity_type, entity_id FROM ${messagesTableSql} ${addressIndex}
-          WHERE ${columnEquals("entity_type", address.entityType)}
-          AND ${columnEquals("entity_id", address.entityId)}
-          AND kind = ${messageKindRequest}
-          ORDER BY rowid ASC
-        `
-        // Exact matches are enforced here, as in requestsForAddress
-        const ids = rows
-          .filter((row) => row.entity_type === address.entityType && row.entity_id === address.entityId)
-          .map((row) => String(row.id))
-        // Deleting by request id stays on the indexes, so it does not lock
-        // other addresses' rows
-        for (const chunk of Arr.chunksOf(ids, 1000)) {
-          const requestIds = sql.literal(chunk.join(","))
-          // Locked so a concurrent saveReply cannot leave a reply behind
-          yield* lockRequests(requestIds)
-          yield* deleteRequests(requestIds)
-        }
-      },
-      sql.withTransaction,
-      // Only retention passes a request. Interrupts also clear durable clocks,
-      // which must keep working with binlog_format STATEMENT.
-      (effect, _address, options) => options?.expectedRequestId === undefined ? effect : cleanupIsolation(effect),
-      Effect.provideService(SqlClient.SafeIntegers, true),
-      PersistenceError.refail,
-      withTracerDisabled
-    ),
+    clearAddress: (address) =>
+      deleteAddress(address).pipe(
+        sql.withTransaction,
+        Effect.asVoid,
+        PersistenceError.refail,
+        withTracerDisabled
+      ),
 
     deleteProcessed: Effect.fnUntraced(
       function*({ completedBefore, entityType, limit }) {
-        const cutoff = replyIdCutoff(completedBefore)
-        if (cutoff === undefined) return 0
+        // No signed snowflake id is at or before this. Also covers -Infinity and NaN.
+        if (!(completedBefore > Snowflake.constEpochMillis - 2 ** 41)) return 0
+        // Reply timestamps are whole milliseconds, so round up. Every signed
+        // snowflake id is below the cap, which also covers Infinity.
+        const cutoff = Snowflake.make({
+          timestamp: Math.min(Math.ceil(completedBefore), Snowflake.constEpochMillis + 2 ** 41),
+          machineId: MachineId.make(0),
+          sequence: 0
+        })
         // Locked so a concurrent clearReplies cannot reset them first
-        const rows = yield* lockDeletable(processedBefore(entityType, cutoff), limit)
+        const rows = yield* lockDeletable(
+          sql`
+            entity_type = ${entityType}
+            AND kind = ${messageKindRequest}
+            AND processed = ${sqlTrue}
+            AND last_reply_id < ${sql.literal(String(cutoff))}
+          `,
+          limit
+        )
         if (rows.length === 0) return 0
         const ids = sql.literal(rows.map((row) => String(row.id)).join(","))
         yield* deleteRequests(ids)
@@ -1093,39 +1057,6 @@ export const makeEncodedStorage: (options?: {
       },
       sql.withTransaction,
       cleanupIsolation,
-      Effect.provideService(SqlClient.SafeIntegers, true),
-      PersistenceError.refail,
-      withTracerDisabled
-    ),
-
-    processedRequests: Effect.fnUntraced(
-      function*({ after, completedBefore, entityType, limit, tag }) {
-        const out: Array<MessageStorage.ProcessedRequest> = []
-        const cutoff = replyIdCutoff(completedBefore)
-        if (cutoff === undefined) return out
-        while (out.length < limit) {
-          // Qualified, as messageColumns aliases last_reply_id to text on SQLite
-          const rows = yield* sql<MessageRow & ReplyJoinRow & { readonly last_reply_id: string | bigint }>`
-            SELECT ${sql.literal(messageColumns)}
-            FROM ${messagesTableSql} m
-            WHERE ${processedBefore(entityType, cutoff)}
-            ${after === undefined ? emptyFragment : sql`AND last_reply_id > ${sql.literal(String(after))}`}
-            AND tag = ${tag}
-            ORDER BY m.last_reply_id ASC
-            ${limitFragment(limit)}
-          `.unprepared
-          for (const row of rows) {
-            after = Snowflake.Snowflake(row.last_reply_id)
-            // Exact matches are enforced here, as in requestsForAddress. Skipped
-            // rows are replaced from the next page, so only the last page is short.
-            if (row.entity_type !== entityType || row.tag !== tag) continue
-            out.push({ request: messageFromRow(row).envelope as Envelope.PartialRequestEncoded, replyId: after })
-            if (out.length === limit) break
-          }
-          if (rows.length < limit) break
-        }
-        return out
-      },
       Effect.provideService(SqlClient.SafeIntegers, true),
       PersistenceError.refail,
       withTracerDisabled

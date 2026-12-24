@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-solid"
-import type { AtomRegistry } from "effect/reactivity"
+import { AtomRegistry } from "effect/reactivity"
 import { createComponent, createEffect, type Element } from "solid-js"
 
 /** Runs `f` with the value of `read` now and whenever it changes. */
@@ -23,4 +23,25 @@ export const provideRegistry = (registry: AtomRegistry.AtomRegistry, children: (
   if (typeof element === "function") {
     watch(element, () => {})
   }
+}
+
+// The registry defers atom removal to its task queue, which defaults to
+// `setImmediate`. Waiting on a timer does not guarantee that queue has run, so
+// these tests queue the tasks themselves and run them on demand.
+export const makeRegistry = () => {
+  const tasks: Array<() => void> = []
+  const registry = AtomRegistry.make({
+    scheduleTask(task) {
+      tasks.push(task)
+      return () => {
+        const index = tasks.indexOf(task)
+        if (index !== -1) tasks.splice(index, 1)
+      }
+    }
+  })
+  const runRemovals = () => {
+    let task: (() => void) | undefined
+    while ((task = tasks.shift()) !== undefined) task()
+  }
+  return { registry, runRemovals }
 }

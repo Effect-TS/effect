@@ -32,7 +32,7 @@ export interface Host<N = any> {
     | ((
       owner: Instance,
       rec: Rec,
-      slot: string | undefined,
+      slot: Drawer | undefined,
       // May be a lazy component that hasn't loaded.
       component: Runnable
     ) => boolean)
@@ -158,7 +158,7 @@ export interface Runnable {
     | ((
       owner: Instance,
       rec: Rec,
-      at: string | undefined
+      at: Drawer | undefined
     ) => Runnable | null | undefined)
     | undefined
   readonly "~cause"?: (() => Cause.Cause<unknown> | undefined) | undefined
@@ -426,13 +426,28 @@ export interface Provided {
   held: boolean
 }
 
+/**
+ * What draws a child, when that isn't its `parent`: a headless instance, or
+ * a slot placed in `under`.
+ *
+ * @internal
+ */
+export interface Drawer {
+  readonly path: string
+  readonly depth: number
+  readonly under: Drawer | undefined
+  readonly parent?: Instance | undefined
+  readonly dirty?: boolean
+}
+
 /** @internal */
-export class Instance {
+export class Instance implements Drawer {
   declare readonly tree: Tree
   declare readonly component: Runnable
   declare readonly parent: Instance | undefined
   declare readonly at: Rec | undefined
-  declare under: string | undefined
+  declare readonly under: Drawer | undefined
+  /** Greater than that of everything that draws it, so a flush renders those first. */
   declare readonly depth: number
   declare props: unknown
   declare env: Env
@@ -475,7 +490,8 @@ export class Instance {
     this.parent = parent
     this.at = at
     this.under = slot
-    this.depth = parent === undefined ? 0 : parent.depth + 1
+    const above = slot ?? parent
+    this.depth = above === undefined ? 0 : above.depth + 1
     this.props = props
     this.env = env
   }
@@ -486,7 +502,7 @@ export class Instance {
       return this.named = "/" + this.component.definition.name
     }
     const view = at.v as View.Child<any, any>
-    return this.named = (this.under || this.parent!.path) + "/" +
+    return this.named = (this.under ?? this.parent!).path + "/" +
       segmentOf(view.component, view.key)
   }
   /**
@@ -525,7 +541,7 @@ interface Placed {
   content: unknown
 }
 
-let slot: string | undefined
+let slot: Drawer | undefined
 let busy = 0
 let receiving: Instance | undefined
 let shown = 0
@@ -935,30 +951,20 @@ const byDepth = (a: Instance, b: Instance): number => a.depth - b.depth
 export const renderAbove = (inst: Instance): void => {
   const dirty = inst.tree.dirty
   if (busy > 0 || dirty.length === 0) return
-  const above: Array<Instance> = []
+  const above: Array<Drawer> = []
   let top = -1
-  let drawn = inst.under !== undefined
-  for (let at = inst.parent; at !== undefined; at = at.parent) {
+  for (let at = inst.under ?? inst.parent; at !== undefined; at = at.under ?? at.parent) {
     if (at.dirty) top = above.length
     above.push(at)
-    if (at.under !== undefined) drawn = true
-  }
-  if (drawn) {
-    const path = inst.path
-    above.length = 0
-    for (let index = 0; index < dirty.length; index++) {
-      const at = dirty[index]!
-      if (at.dirty && path.startsWith(at.path + "/")) above.push(at)
-    }
-    above.sort(byPathLength)
-    top = above.length - 1
   }
   if (top < 0) return
   const outer = receiving
   receiving = inst
   try {
+    // Rendering one can make those below it dirty, so each is checked at its turn.
     for (let index = top; index >= 0; index--) {
-      const next = above[index]!
+      // A slot is never closed or dirty.
+      const next = above[index] as Instance
       if (next.closed) return
       if (next.dirty) renderDirty(next)
     }
@@ -966,8 +972,6 @@ export const renderAbove = (inst: Instance): void => {
     receiving = outer
   }
 }
-
-const byPathLength = (a: Instance, b: Instance): number => b.path.length - a.path.length
 
 const renderDirty = (inst: Instance): void => {
   const log = inst.tree.log
@@ -1156,7 +1160,7 @@ export const paint = (inst: Instance, parent?: unknown): Rec | undefined => {
   const from = born.length
   const fallbacks = shown
   const by = authorOf(inst)
-  slot = by === inst ? undefined : inst.path
+  slot = by === inst ? undefined : inst
   busy++
   try {
     // A dirty bound child placed before its own render follows its shared reads first.
@@ -1353,7 +1357,7 @@ const render = (inst: Instance): void => {
   const from = born.length
   const fallbacks = shown
   const by = authorOf(inst)
-  slot = by === inst ? undefined : inst.path
+  slot = by === inst ? undefined : inst
   busy++
   try {
     inst.component["~render"]?.(inst)
@@ -1581,7 +1585,7 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
 export const settle = (
   owner: Instance,
   rec: Rec,
-  at: string | undefined
+  at: Drawer | undefined
 ): void => {
   if (rec.inst !== owner || owner.closed) return
   // Schedule a flush before building so beforeCommit mounts wait until after placement.
@@ -1644,13 +1648,13 @@ const contentOf = (
   const noText = view.noText
   if (noText !== undefined) {
     views = views.map((node) => {
-      if (node._tag === "Text") throw new Error(slot + ": " + noText)
+      if (node._tag === "Text") throw new Error(slot!.path + ": " + noText)
       return node._tag === "Outlet" && node.noText !== noText
         ? { _tag: "Outlet", name: node.name, noText }
         : node
     })
   }
-  if (dev) checkContent(slot!, views)
+  if (dev) checkContent(slot!.path, views)
   return views
 }
 
@@ -1662,6 +1666,12 @@ const slotOf = (receiver: Instance, name: string): unknown =>
   receiver.at === undefined
     ? undefined
     : (receiver.at.v as View.Child<any, any>).slots?.[name]
+
+const slotIn = (receiver: Instance, name: string): Drawer => ({
+  path: receiver.path + "/" + slotSegment(name),
+  depth: receiver.depth,
+  under: receiver
+})
 
 const refresh = (receiver: Instance, placed: Placed): void => {
   const rec = placed.rec
@@ -1675,7 +1685,7 @@ const refresh = (receiver: Instance, placed: Placed): void => {
   const after = host.nextOf(lastNodeOf(olds[olds.length - 1]!))
   const outer = slot
   const fallbacks = shown
-  slot = receiver.path + "/" + slotSegment(view.name)
+  slot = slotIn(receiver, view.name)
   try {
     let views = noContent
     try {
@@ -1692,7 +1702,7 @@ const refresh = (receiver: Instance, placed: Placed): void => {
     )
     if (dev && shown !== fallbacks) {
       try {
-        checkShown(slot, kids, true)
+        checkShown(slot.path, kids, true)
       } catch (error) {
         failLater(declarer, error)
       }
@@ -1782,14 +1792,14 @@ const createOutlet = (
   const outer = slot
   const from = born.length
   const fallbacks = shown
-  slot = inst.path + "/" + slotSegment(view.name)
+  slot = slotIn(inst, view.name)
   try {
     const views = contentOf(view, content)
     const kids: Array<Rec> = rec.kids = new Array(views.length)
     for (let index = 0; index < views.length; index++) {
       kids[index] = create(declarer, views[index]!, parent)
     }
-    if (dev && shown !== fallbacks) checkShown(slot, kids, true)
+    if (dev && shown !== fallbacks) checkShown(slot.path, kids, true)
   } catch (error) {
     orphans(from)
     rec.kids = [create(declarer, emptyText)]

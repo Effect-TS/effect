@@ -199,9 +199,31 @@ const toward = (start: number, end: number, at: number): number => {
     : 0
 }
 
+// Whether two of the node's lists or rows sit apart across the orientation, as
+// lists side by side and the lines of a wrapped list do. Otherwise scrolling
+// that way reaches no other place to drop.
+const spreadAcross = (node: Element, row: Element, home: () => Box, horizontal: boolean): boolean => {
+  let lastStart = -Infinity
+  let firstEnd = Infinity
+  for (const list of [node, ...node.querySelectorAll(listSelector)]) {
+    if (!list.matches(listSelector) || !owns(node, list)) continue
+    for (const place of [list, ...rowsOf(list)]) {
+      const rect = place === row ? home() : place.getBoundingClientRect()
+      // Without a box when hidden, or for a list with `display: contents`.
+      if (rect.left === rect.right || rect.top === rect.bottom) continue
+      lastStart = Math.max(lastStart, horizontal ? rect.top : rect.left)
+      firstEnd = Math.min(firstEnd, horizontal ? rect.bottom : rect.right)
+      // Boxes sharing a collapsed border or rounded into each other are apart.
+      if (lastStart + 1 >= firstEnd) return true
+    }
+  }
+  return false
+}
+
 // Scrolls the innermost scroller around `from` that holds the pointer near
-// one of its edges, the viewport last. Returns whether anything scrolled.
-const scrollNear = (from: Element, x: number, y: number): boolean => {
+// one of its edges, the viewport last. `across` tells whether to scroll across
+// the orientation too. Returns whether anything scrolled.
+const scrollNear = (from: Element, x: number, y: number, horizontal: boolean, across: () => boolean): boolean => {
   const document = from.ownerDocument
   const view = document.defaultView
   if (view === null) return false
@@ -213,8 +235,11 @@ const scrollNear = (from: Element, x: number, y: number): boolean => {
       ? { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }
       : at.getBoundingClientRect()
     if (!inside(rect, x, y)) continue
-    const dx = toward(rect.left, rect.right, x)
-    const dy = toward(rect.top, rect.bottom, y)
+    let dx = toward(rect.left, rect.right, x)
+    let dy = toward(rect.top, rect.bottom, y)
+    // Measured only near an edge that needs it.
+    if (horizontal) dy &&= across() ? dy : 0
+    else dx &&= across() ? dx : 0
     if (dx === 0 && dy === 0) continue
     const { scrollLeft, scrollTop } = at
     at.scrollBy?.(dx, dy)
@@ -376,7 +401,8 @@ export const followDrags = (
     }
     const scroll = () => {
       frame = 0
-      if (!scrollNear(under ?? row, x, y)) return
+      const { horizontal } = options()
+      if (!scrollNear(under ?? row, x, y, horizontal, () => spreadAcross(node, row, homeNow, horizontal))) return
       follow()
       frame = view?.requestAnimationFrame(scroll) ?? 0
     }

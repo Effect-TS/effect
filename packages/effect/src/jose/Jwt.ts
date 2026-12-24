@@ -15,6 +15,7 @@
  */
 import * as Clock from "../Clock.ts"
 import type * as Aead from "../crypto/Aead.ts"
+import type * as SecureRandom from "../crypto/SecureRandom.ts"
 import type * as Signature from "../crypto/Signature.ts"
 import type * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -298,10 +299,12 @@ export const sign = <
  *
  * ```ts import.meta.vitest
  * import { Effect, Layer, Redacted, Schema } from "effect"
- * import { Mac, Signature } from "effect/crypto"
+ * import { Mac, SecureRandom, Signature } from "effect/crypto"
  * import { Jwk, Jwt } from "effect/jose"
  *
- * const layer = Layer.mergeAll(Mac.layerWebCrypto, Signature.layerWebCrypto)
+ * const layer = Layer.mergeAll(Mac.layerWebCrypto, Signature.layerWebCrypto).pipe(
+ *   Layer.provide(SecureRandom.layerWebCrypto)
+ * )
  *
  * const Claims = Schema.Struct({ sub: Schema.String, iss: Schema.String })
  *
@@ -392,10 +395,11 @@ export const verifyWithKeySet: <S extends Schema.Constraint>(
  * **Example** (Encrypting and validating application claims)
  *
  * ```ts import.meta.vitest
- * import { Effect, Redacted, Schema } from "effect"
- * import { Aead } from "effect/crypto"
+ * import { Effect, Layer, Redacted, Schema } from "effect"
+ * import { Aead, SecureRandom } from "effect/crypto"
  * import { Jwk, Jwt } from "effect/jose"
  *
+ * const layer = Aead.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto))
  * const Claims = Schema.Struct({ sub: Schema.String })
  *
  * const claims = await Effect.runPromise(Effect.gen(function*() {
@@ -407,7 +411,7 @@ export const verifyWithKeySet: <S extends Schema.Constraint>(
  *   const token = yield* Jwt.encrypt(Claims, { sub: "user-123" }, key, { typ: "session+jwt" })
  *   const decrypted = yield* Jwt.decrypt(Claims, token, key, { typ: "session+jwt" })
  *   return decrypted.claims
- * }).pipe(Effect.provide(Aead.layerWebCrypto)))
+ * }).pipe(Effect.provide(layer)))
  * claims // => ({ sub: "user-123" })
  * ```
  *
@@ -426,7 +430,7 @@ export const encrypt = <
   claims: S["Type"],
   key: SecretKey<"dir">,
   header?: Jwe.Header & H
-): Effect.Effect<Redacted.Redacted<string>, JwtError, S["EncodingServices"] | Aead.Aead> =>
+): Effect.Effect<Redacted.Redacted<string>, JwtError, S["EncodingServices"] | Aead.Aead | SecureRandom.SecureRandom> =>
   Effect.flatMap(encodeClaims(schema, claims), (payload) => Jwe.encrypt(payload, key, header))
 
 /**

@@ -16,3 +16,7 @@ comes online. Set `refetchOnVisibility` or `refetchOnConnectivity` to `false`
 to skip that trigger. A reconnect while hidden still counts when the app
 becomes visible. Due polls resume even with both options off. On a stream
 query these options control reopening a stream that ended or failed.
+
+A failed refetch keeps the last Success as `previousSuccess`. To clear it from
+the cache and `QueryPersistence` when access is revoked, use
+`Effect.tapErrorTag("NoAccess", () => Query.clearSuccess)` in the fetcher.
