@@ -86,7 +86,9 @@ export function make() {
               return error("InvalidHeaderName")
             }
 
+            // the value starts here only if its first byte is in this chunk
             if (
+              i + 2 < end &&
               chunk[i + 1] === 32 &&
               chunk[i + 2] !== 32 &&
               chunk[i + 2] !== 9
@@ -94,7 +96,7 @@ export function make() {
               start = i + 2
               state.state = State.value
               state.size++
-            } else if (chunk[i + 1] !== 32 && chunk[i + 1] !== 9) {
+            } else if (i + 1 < end && chunk[i + 1] !== 32 && chunk[i + 1] !== 9) {
               start = i + 1
               state.state = State.value
             } else {
@@ -115,13 +117,13 @@ export function make() {
 
       if (state.state === State.whitespace) {
         for (; start < end; start++) {
-          if (state.size++ > constMaxSize) {
-            return error("HeaderTooLarge")
-          }
-
           if (chunk[start] !== 32 && chunk[start] !== 9) {
             state.state = State.value
             break
+          }
+
+          if (state.size++ > constMaxSize) {
+            return error("HeaderTooLarge")
           }
         }
         if (start === end) {

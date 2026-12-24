@@ -494,6 +494,32 @@ describe("Multipart", () => {
     deepStrictEqual(events, [["text/plain", "a\tb\tc"]])
   })
 
+  it("skips the whitespace before a header value wherever the chunks end", () => {
+    const encoder = new TextEncoder()
+    for (const whitespace of ["", " ", " \t"]) {
+      const start = "--x\r\nContent-Disposition: form-data; name=\"field\"\r\nX-Kind:"
+      const body = encoder.encode(`${start}${whitespace}blue\r\n\r\nvalue\r\n--x--\r\n`)
+      for (let split = start.length; split <= start.length + whitespace.length; split++) {
+        const kinds: Array<unknown> = []
+        const parser = MultipartParser.make({
+          headers: { "content-type": "multipart/form-data; boundary=x" },
+          onField(info) {
+            kinds.push(info.headers["x-kind"])
+          },
+          onFile: () => () => {},
+          onError(error) {
+            kinds.push(error)
+          },
+          onDone() {}
+        })
+        parser.write(body.subarray(0, split))
+        parser.write(body.subarray(split))
+        parser.end()
+        deepStrictEqual(kinds, ["blue"])
+      }
+    }
+  })
+
   it("handles the final boundary delimiter split between the trailing hyphens", () => {
     const boundary = "----testboundary"
     const encoder = new TextEncoder()
