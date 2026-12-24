@@ -1,4 +1,4 @@
-import { type Array as Arr, type Channel, Schema, SchemaGetter, Stream } from "effect"
+import { type Array as Arr, type Channel, Schema, SchemaGetter } from "effect"
 import { Csv } from "effect/encoding"
 import { describe, expect, it } from "tstyche"
 
@@ -78,18 +78,36 @@ describe("Csv", () => {
     expect(Csv.decodeSchemaString(person)).type.not.toBeCallableWith(options)
   })
 
-  it("infers positioned cells from the null marker", () => {
-    const bytes = Stream.make(new Uint8Array())
-    const options = {} as Csv.DecodeRecordOptions & { readonly headers?: false }
-    expect(bytes.pipe(Stream.pipeThroughChannel(Csv.decodeWithPosition()))).type.toBe<
-      Stream.Stream<Csv.PositionedRow, Csv.CsvError>
+  it("includes null in positioned rows only when a null marker may be set", () => {
+    expect(Csv.decodeWithPosition()).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.PositionedRow>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
     >()
-    expect(bytes.pipe(
-      Stream.pipeThroughChannel(Csv.decodeWithPosition({ nullMarker: "" })),
-      Stream.map((row) => row.cells)
-    )).type.toBe<Stream.Stream<ReadonlyArray<string | null>, Csv.CsvError>>()
-    expect(bytes.pipe(Stream.pipeThroughChannel(Csv.decodeWithPosition(options)))).type.toBe<
-      Stream.Stream<Csv.PositionedRow<string | null>, Csv.CsvError>
+    expect(Csv.decodeWithPosition({ nullMarker: "" })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.PositionedRow<string | null>>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeWithPosition({ nullMarker: undefined as string | undefined })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.PositionedRow<string | null>>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
     >()
     expect(Csv.decodeWithPosition).type.not.toBeCallableWith({ headers: true, nullMarker: "" })
   })

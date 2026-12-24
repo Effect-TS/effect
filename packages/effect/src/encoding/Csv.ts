@@ -748,20 +748,6 @@ class PositionParser extends Parser {
   }
 }
 
-type PositionOptions = DecodeRecordOptions & {
-  readonly headers?: false | undefined
-  readonly from?: Position | undefined
-}
-
-type PositionChannel<Cell extends string | null, IE, Done> = Channel.Channel<
-  Arr.NonEmptyReadonlyArray<PositionedRow<Cell>>,
-  IE | CsvError,
-  Done,
-  Arr.NonEmptyReadonlyArray<Uint8Array>,
-  IE,
-  Done
->
-
 /**
  * Creates a channel that parses UTF-8 byte chunks into CSV rows with positions
  * to resume from.
@@ -776,10 +762,12 @@ type PositionChannel<Cell extends string | null, IE, Done> = Channel.Channel<
  * `from` is the position of the first input byte. Positions and `CsvError`
  * locations continue from it, and a BOM is only stripped at offset `0`. The
  * header is emitted as an ordinary row, because a resumed input does not
- * contain it. As in `decode`, an unquoted cell matching `nullMarker` decodes
- * to `null`. Pass the same marker when resuming.
+ * contain it. With `nullMarker`, unquoted header cells equal to it are also
+ * `null`.
  *
  * **Gotchas**
+ *
+ * A position does not store the options, so pass the same ones when resuming.
  *
  * When the last record has no line break, its `next` is the end of the input.
  * If the file grows later, resuming there reads the added line break as an
@@ -813,13 +801,44 @@ type PositionChannel<Cell extends string | null, IE, Done> = Channel.Channel<
  * @category decoding
  * @since 4.2.3
  */
-export function decodeWithPosition<IE = never, Done = unknown>(
-  options?: PositionOptions & { readonly nullMarker?: undefined }
-): PositionChannel<string, IE, Done>
-export function decodeWithPosition<IE = never, Done = unknown>(
-  options?: PositionOptions
-): PositionChannel<string | null, IE, Done>
-export function decodeWithPosition<IE, Done>(options?: PositionOptions): PositionChannel<string | null, IE, Done> {
+export const decodeWithPosition: {
+  <IE = never, Done = unknown>(
+    options?: DecodeOptions & {
+      readonly headers?: false | undefined
+      readonly nullMarker?: undefined
+      readonly from?: Position | undefined
+    }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<PositionedRow>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Uint8Array>,
+    IE,
+    Done
+  >
+  <IE = never, Done = unknown>(
+    options: DecodeRecordOptions & {
+      readonly headers?: false | undefined
+      readonly from?: Position | undefined
+    }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<PositionedRow<string | null>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Uint8Array>,
+    IE,
+    Done
+  >
+} = <IE, Done>(
+  options?: DecodeRecordOptions & { readonly from?: Position | undefined }
+): Channel.Channel<
+  Arr.NonEmptyReadonlyArray<PositionedRow<any>>,
+  IE | CsvError,
+  Done,
+  Arr.NonEmptyReadonlyArray<Uint8Array>,
+  IE,
+  Done
+> => {
   type Output = PositionedRow<string | null>
   const makeParser = parserFactory(options)
   const from = options?.from

@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Allow `Csv.decodeWithPosition` to decode unquoted null markers while tracking where to resume a CSV import.
+Support `nullMarker` in `Csv.decodeWithPosition`, so resumable imports can tell nulls from empty strings.
