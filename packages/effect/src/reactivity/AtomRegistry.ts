@@ -557,7 +557,7 @@ class RegistryImpl implements AtomRegistry {
     const node = this.ensureNode(atom)
     if (node.skipInitialRun) node.preserveInitialValueOnBuild = false
     node.skipInitialRun = false
-    node.invalidate()
+    propagateAlone(() => node.invalidate())
   }
 
   scheduleAtomRemoval(atom: Atom.Atom<any>): void {
@@ -691,6 +691,44 @@ const NodeState = {
 } as const
 type NodeState = number
 
+// What a node that still holds its value knows about the changes that have not
+// reached it yet
+const Pending = {
+  none: 0,
+  // something above it is changing, which may leave its parents equal
+  check: 1,
+  // a parent it has read changed
+  dirty: 2
+} as const
+type Pending = typeof Pending[keyof typeof Pending]
+
+// The update being propagated. A node rebuilt because a build read it leaves
+// its dependents and listeners to `queue`: run there and then, they could read
+// the node that is still building.
+const propagation = {
+  queue: undefined as Array<() => void> | undefined,
+  reading: false
+}
+
+// the queue to leave dependents and listeners to, if they have to wait
+const deferTo = (): Array<() => void> | undefined =>
+  propagation.reading && batchState.phase !== BatchPhase.collect ? propagation.queue : undefined
+
+// A write or refresh made while an update propagates is an update of its own,
+// complete when it returns.
+function propagateAlone(f: () => void): void {
+  const { queue, reading } = propagation
+  if (queue === undefined && !reading) return f()
+  propagation.queue = undefined
+  propagation.reading = false
+  try {
+    f()
+  } finally {
+    propagation.queue = queue
+    propagation.reading = reading
+  }
+}
+
 class NodeImpl<A> {
   constructor(
     registry: RegistryImpl,
@@ -712,6 +750,7 @@ class NodeImpl<A> {
   // reaching the effect, such as one waiting for a runtime
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
+  pending: Pending = Pending.none
   // a write asked for a rebuild when the batch commits
   refreshed = false
   failed = false
@@ -768,15 +807,48 @@ class NodeImpl<A> {
 
   _value: A = undefined as any
   value(): A {
+    if (this.pending === Pending.check && this.state === NodeState.valid) this.settle()
     // a build can be superseded by a nested one, and that one staled again
     // before the outer read returns
-    while ((this.state & NodeFlags.waitingForValue) !== 0) {
+    while ((this.state & NodeFlags.waitingForValue) !== 0 || this.pending === Pending.dirty) {
       this.build()
     }
     return this._value
   }
 
+  // Brings the parents up to date. One that really changed makes this node dirty.
+  settle(): void {
+    let failure: unknown = noFailure
+    const reading = propagation.reading
+    propagation.reading = true
+    for (const parent of Array.from(this.parents)) {
+      // its build is what reads this node, which can only offer the value it has
+      if (parent.building) continue
+      try {
+        parent.value()
+      } catch (error) {
+        // a parent without a value fails the rebuild of this node instead
+        if (failure === noFailure && parent.state === NodeState.valid) failure = error
+      }
+      if (this.pending !== Pending.check) break
+    }
+    propagation.reading = reading
+    if (this.pending === Pending.check && Array.from(this.parents).every((parent) => parent.settled)) {
+      this.pending = Pending.none
+    }
+    if (failure !== noFailure) {
+      this.value()
+      throw failure
+    }
+  }
+
+  get settled(): boolean {
+    return this.state === NodeState.valid && this.pending === Pending.none
+  }
+
   build(): void {
+    if (this.state === NodeState.valid) this.state = NodeState.stale
+    this.pending = Pending.none
     const lifetime = makeLifetime(this)
     // release a failed or superseded build; its finalizers run only once, so
     // their failure is rethrown once this build commits
@@ -790,10 +862,13 @@ class NodeImpl<A> {
     this.lifetime = lifetime
     let value: A
     let read = false
+    const reading = propagation.reading
+    propagation.reading = true
     try {
       value = this.atom.read(lifetime)
       read = true
     } finally {
+      propagation.reading = reading
       const reads = lifetime.reads!
       lifetime.reads = undefined
       if (this.lifetime === lifetime) {
@@ -948,12 +1023,18 @@ class NodeImpl<A> {
   announce(): void {
     if (batchState.phase === BatchPhase.collect) {
       batchState.notify.add(this)
+      return
+    }
+    const queue = deferTo()
+    if (queue !== undefined) {
+      queue.push(() => this.notify())
     } else {
       this.notify()
     }
   }
 
   invalidate(): void {
+    this.pending = Pending.none
     if (this.state === NodeState.valid) {
       this.state = NodeState.stale
       try {
@@ -990,10 +1071,42 @@ class NodeImpl<A> {
     if (this.children.size === 0) {
       return
     }
+    // a batch rebuilds nothing until it commits
+    if (batchState.phase === BatchPhase.collect) return this.invalidateEach(false)
+    const waiting = deferTo()
+    if (this.children.size === 1 && waiting === undefined) {
+      // nothing can be rebuilt before the change reaches an only child
+      const child: NodeImpl<any> = this.children.values().next().value!
+      if (child.affectedBy(this)) child.invalidate()
+      return
+    }
+    // Everything the change can reach hears of it before anything is rebuilt,
+    // so that a rebuild cannot read a value the change has yet to replace.
+    for (const child of this.children) {
+      if (child.affectedBy(this)) child.mark(Pending.dirty)
+    }
+    if (waiting !== undefined) {
+      waiting.push(() => this.invalidateEach(true))
+      return
+    }
+    if (propagation.queue !== undefined) return this.invalidateEach(true)
+    const reading = propagation.reading
+    const queue = propagation.queue = [() => this.invalidateEach(true)]
+    propagation.reading = false
+    try {
+      runAll(queue, invoke)
+    } finally {
+      propagation.queue = undefined
+      propagation.reading = reading
+    }
+  }
+
+  // A marked child is no longer dirty once the read of another one rebuilt it.
+  invalidateEach(marked: boolean): void {
     let failure: unknown = noFailure
     // a snapshot: a rebuild adds and drops children
     for (const child of Array.from(this.children)) {
-      if (!child.affectedBy(this)) continue
+      if (marked ? child.pending !== Pending.dirty : !child.affectedBy(this)) continue
       try {
         child.invalidate()
       } catch (error) {
@@ -1001,6 +1114,14 @@ class NodeImpl<A> {
       }
     }
     if (failure !== noFailure) throw failure
+  }
+
+  // A node marked already has marked everything below it.
+  mark(pending: Pending): void {
+    const marked = this.pending !== Pending.none
+    if (pending > this.pending) this.pending = pending
+    if (marked || this.children.size === 0) return
+    for (const child of this.children) child.mark(Pending.check)
   }
 
   // Whether a change of the parent reaches this node: it holds the parent's
@@ -1033,6 +1154,7 @@ class NodeImpl<A> {
   remove() {
     const observed = this.isObserved
     this.state = NodeState.removed
+    this.pending = Pending.none
     this.listeners.clear()
     try {
       this.disposeLifetime()
@@ -1209,7 +1331,7 @@ const LifetimeProto: Omit<Lifetime<any>, "node" | "finalizers" | "disposed" | "i
 
   refreshSelf(this: Lifetime<any>): void {
     if (this.disposed) return
-    this.node.invalidate()
+    propagateAlone(() => this.node.invalidate())
   },
 
   mount<A>(this: Lifetime<any>, atom: Atom.Atom<A>): void {
@@ -1226,7 +1348,7 @@ const LifetimeProto: Omit<Lifetime<any>, "node" | "finalizers" | "disposed" | "i
 
   setSelf<A>(this: Lifetime<any>, a: A): void {
     if (this.disposed) return
-    this.node.setValue(a as any)
+    propagateAlone(() => this.node.setValue(a as any))
   },
 
   set<R, W>(this: Lifetime<any>, atom: Atom.Writable<R, W>, value: W): void {
@@ -1309,7 +1431,7 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     if (this.node.state === NodeState.stale && !this.node.building) {
       this.node.disposeLifetime()
     }
-    return this.node.setValue(value)
+    return propagateAlone(() => this.node.setValue(value))
   }
   refreshSelf() {
     // a write that refreshes its own atom, such as a call of a function atom,
@@ -1318,7 +1440,7 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
       this.node.refreshed = true
       batchState.stale.push(this.node)
     }
-    return this.node.invalidate()
+    return propagateAlone(() => this.node.invalidate())
   }
 }
 
