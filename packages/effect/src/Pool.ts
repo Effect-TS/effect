@@ -39,7 +39,7 @@ interface PoolImpl<A, E> extends Pool<A, E> {
   readonly [Acquire]: Effect.Effect<A, E, Scope.Scope>
   readonly [AcquireContext]: Context.Context<Scope.Scope>
   readonly [PoolClock]: Clock
-  /** Counts failed acquisitions and resizes stopped after one. */
+  /** Counts failed acquisitions. */
   [Failures]: number
   /** Whether a borrower forked a resize that has not read the target yet. */
   [ResizePending]: boolean
@@ -611,16 +611,16 @@ const getSlowWith = <A, E, X, R>(
         () =>
           core.withFiber((fiber) => {
             state.usage--
-            // Only a woken waiter is still registered here: one cancelled while
-            // asleep already left. It passes its wake on, so the capacity it was
-            // woken for is not stranded.
+            // A woken waiter is still registered here, while one cancelled after it
+            // suspended already left. It passes its wake on, so the capacity it
+            // was woken for is not stranded.
             if (state.waiters.delete(waiter)) wakeWaiters(self, fiber, 1)
             return internal.void
           })
       ),
       () => loop
     )
-    const step: Effect.Effect<X, any, R> = core.withFiber((fiber) => {
+    const loop: Effect.Effect<X, any, R> = core.withFiber((fiber) => {
       if (state.isShuttingDown) {
         state.usage--
         return internal.interrupt
@@ -628,32 +628,26 @@ const getSlowWith = <A, E, X, R>(
       // A borrower that has not waited yet queues behind the borrowers already
       // waiting. Waiters keep their place until they take an item, so this
       // also holds while a woken waiter has yet to run.
-      if (state.waiters.size > 0 && !state.waiters.has(waiter)) {
-        return wait
+      if (state.waiters.size === 0 || state.waiters.has(waiter)) {
+        let item = firstTakeable(self)
+        while (item !== undefined && item.exit._tag === "Failure") {
+          removeFailedItem(self, item)
+          item = firstTakeable(self)
+        }
+        if (item !== undefined) {
+          state.waiters.delete(waiter)
+          const leased = lease(self, item, fiber, restore)
+          // Wakes that arrived while this borrower was awake skipped it, so pass
+          // one on if there is more to take.
+          if (state.waiters.size > 0 && firstTakeable(self) !== undefined) wakeWaiters(self, fiber, 1)
+          return leased
+        }
       }
-      // Replace failed slots only when the pool cannot grow.
-      const item = firstHealthyAvailable(self) ??
-        (targetSize(self) <= activeSize(self) ? state.availableHead : undefined)
-      if (item === undefined) {
-        return wait
-      }
-      if (item.exit._tag === "Failure") {
-        // A failure kept since the last check is this borrower's; `wait` delivers it.
-        if (waiter.failures !== (self as PoolImpl<A, E>)[Failures]) return wait
-        removeFailedItem(self, item)
-        return loop
-      }
-      state.waiters.delete(waiter)
-      return lease(self, item, fiber, restore)
-    })
-    const loop: Effect.Effect<X, any, R> = internal.suspend(() => {
-      if (state.isShuttingDown) {
-        state.usage--
-        return internal.interrupt
-      }
-      waiter.failures = (self as PoolImpl<A, E>)[Failures]
+      // Fall asleep in the same step as the check. The fiber can yield before it
+      // suspends, and a wake or a failure in between must still reach it.
+      sleep(self, waiter)
       const grow = requestResize(self)
-      return grow === undefined ? step : internal.flatMap(grow, () => step)
+      return grow === undefined ? wait : internal.flatMap(grow, () => wait)
     })
     return loop
   })
@@ -728,15 +722,10 @@ const firstHealthyAvailable = <A, E>(self: Pool<A, E>): PoolItem<A, E> | undefin
   return item
 }
 
-// The failure count when each kept failure was recorded.
-const failedAt = new WeakMap<PoolItem<unknown, unknown>, number>()
-
-// The first kept failure recorded after `failures`.
-const firstFailureAfter = <A, E>(self: Pool<A, E>, failures: number): PoolItem<A, E> | undefined => {
-  let item = self.state.availableHead
-  while (item !== undefined && (failedAt.get(item) ?? 0) <= failures) item = item.availableNext
-  return item
-}
+// The item a borrower takes next. Failed slots are replaced only when the pool
+// cannot grow.
+const firstTakeable = <A, E>(self: Pool<A, E>): PoolItem<A, E> | undefined =>
+  firstHealthyAvailable(self) ?? (targetSize(self) <= activeSize(self) ? self.state.availableHead : undefined)
 
 /**
  * A borrower's entry in `State.waiters`. It stays registered from the first
@@ -746,14 +735,13 @@ const firstFailureAfter = <A, E>(self: Pool<A, E>, failures: number): PoolItem<A
  * `resume` is set while the borrower is asleep. A registered waiter without
  * one has been woken and has yet to take an item, wait again or leave.
  *
- * `failures` is the pool's failure count at the borrower's last check. A
- * failure while the borrower is awake is not delivered to it, so it compares
- * the count before sleeping.
+ * A borrower is asleep from its last check of the pool, which can be before its
+ * fiber suspends. `woken` keeps the result of a wake that arrives in between.
  */
 interface Waiter<A, E> {
   (failure?: Exit.Failure<A, E>): void
   resume: ((effect: Effect.Effect<void, E>) => void) | undefined
-  failures: number
+  woken: Effect.Effect<void, E> | undefined
 }
 
 const makeWaiter = <A, E>(): Waiter<A, E> => {
@@ -764,36 +752,30 @@ const makeWaiter = <A, E>(): Waiter<A, E> => {
     resume(failure ?? internal.void)
   }) as Waiter<A, E>
   waiter.resume = undefined
-  waiter.failures = 0
+  waiter.woken = undefined
   return waiter
 }
 
+const sleep = <A, E>(self: Pool<A, E>, waiter: Waiter<A, E>): void => {
+  waiter.woken = undefined
+  waiter.resume = (effect) => {
+    waiter.woken = effect
+  }
+  // Re-adding a registered waiter keeps its position.
+  self.state.waiters.add(waiter)
+}
+
+// Suspends a borrower that is already asleep until it is woken.
 const waitForItem = <A, E>(self: Pool<A, E>, waiter: Waiter<A, E>): Effect.Effect<void, E> =>
   internal.callbackNoSignal((resume) => {
-    const state = self.state
-    if (
-      state.isShuttingDown ||
-      (state.waiters.size === 0 && firstHealthyAvailable(self) !== undefined)
-    ) {
-      return resume(internal.void)
-    }
-    if (waiter.failures !== (self as PoolImpl<A, E>)[Failures]) {
-      // An acquisition failed since the last check: take the kept failure, or
-      // check the pool again.
-      const failed = firstFailureAfter(self, waiter.failures)
-      if (failed === undefined) return resume(internal.void)
-      removeFailedItem(self, failed)
-      return resume(failed.exit as Exit.Failure<A, E>)
-    }
+    if (waiter.woken !== undefined) return resume(waiter.woken)
     waiter.resume = resume
-    // Re-adding a registered waiter keeps its position.
-    state.waiters.add(waiter)
     return internal.sync(() => {
       // Cancelled while asleep: leave at once, so no wake or failure is spent
       // on it. Cancelled after a wake: stay until the wake is passed on.
       if (waiter.resume !== undefined) {
         waiter.resume = undefined
-        state.waiters.delete(waiter)
+        self.state.waiters.delete(waiter)
       }
     })
   }, self)
@@ -1081,10 +1063,9 @@ const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effec
     const active = activeSize(self)
     const target = targetSize(self)
     if (active >= target) return Effect.void
-    // After a failure, stop unless a borrower is asleep. The bump makes a
-    // borrower that relied on this resize, but has not slept yet, check again.
+    // After a failure, stop unless a borrower is asleep. One that is awake
+    // checks the pool, and requests another resize, before it sleeps.
     if (failures !== undefined && impl[Failures] !== failures && firstSleepingWaiter(self) === undefined) {
-      impl[Failures]++
       return Effect.void
     }
     const toAcquire = target - active
@@ -1165,7 +1146,6 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         if (waiter !== undefined) {
           waiter(exit)
         } else {
-          failedAt.set(item, impl[Failures])
           self.state.items.add(item)
           addAvailable(self, item)
           // Wake one sleeper to take or replace the failure. Wakes from a
