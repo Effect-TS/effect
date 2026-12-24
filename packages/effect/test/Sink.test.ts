@@ -186,6 +186,19 @@ describe("Sink", () => {
         yield* assertStopsOnClose(Sink.fromQueue(shutDown), Queue.shutdown(shutDown))
       }))
 
+    it.effect("fromQueue - transduce ends when the queue is closed", () =>
+      Effect.gen(function*() {
+        const queue = yield* Queue.unbounded<number, Cause.Done>()
+        yield* Queue.shutdown(queue)
+        const result = yield* Stream.make(1, 2).pipe(
+          Stream.rechunk(1),
+          Stream.transduce(Sink.fromQueue(queue)),
+          Stream.take(10),
+          Stream.runCollect
+        )
+        strictEqual(result.length, 3)
+      }))
+
     it.effect("fromPubSub - stops pulling when the PubSub is ended or shut down", () =>
       Effect.gen(function*() {
         const ended = yield* PubSub.unbounded<number>()

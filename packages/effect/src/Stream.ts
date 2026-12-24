@@ -12145,6 +12145,9 @@ export const toAsyncIterable = <A, E>(self: Stream<A, E>): AsyncIterable<A> =>
  * `shutdownOnEnd` controls whether the PubSub is shut down when the stream ends.
  * It only shuts down when set to `true`.
  *
+ * If the PubSub is ended or shut down first, the stream is no longer pulled and
+ * the effect completes with `void`.
+ *
  * **Example** (Running a stream into a PubSub)
  *
  * ```ts import.meta.vitest
