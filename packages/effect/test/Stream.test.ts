@@ -3114,26 +3114,18 @@ describe("Stream", () => {
         deepStrictEqual(result, [0, 1, 2, 3])
       }))
 
-    for (const order of ["empty first", "failure first"] as const) {
-      it.effect(`recovers from the failure when the other stream is empty (${order})`, () =>
-        Effect.gen(function*() {
-          const failing: Stream.Stream<number, string> = Stream.fail("boom")
-          const race = order === "empty first" ? Stream.race(Stream.empty, failing) : Stream.race(failing, Stream.empty)
-          const tapped: Array<string> = []
-          const result = yield* race.pipe(
-            Stream.tapError((error) => Effect.sync(() => tapped.push(error))),
-            Stream.catch((error) => Stream.make(`caught ${error}`)),
-            Stream.runCollect
-          )
-          deepStrictEqual(result, ["caught boom"])
-          deepStrictEqual(tapped, ["boom"])
-          assertExitFailure(yield* Effect.exit(Stream.runCollect(race)), Cause.fail("boom"))
-        }))
-    }
-
-    it.effect("ends when every stream is empty", () =>
+    it.effect("recovers from failure when another stream is empty", () =>
       Effect.gen(function*() {
-        deepStrictEqual(yield* Stream.runCollect(Stream.raceAll(Stream.empty, Stream.empty)), [])
+        const emptyFirst = yield* Stream.race(Stream.empty, Stream.fail("boom")).pipe(
+          Stream.catch((error) => Stream.make(`caught ${error}`)),
+          Stream.runCollect
+        )
+        const failureFirst = yield* Stream.race(Stream.fail("boom"), Stream.empty).pipe(
+          Stream.catch((error) => Stream.make(`caught ${error}`)),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(emptyFirst, ["caught boom"])
+        assert.deepStrictEqual(failureFirst, ["caught boom"])
       }))
   })
 

@@ -4259,14 +4259,7 @@ export const raceAll = <S extends ReadonlyArray<Stream<any, any, any>>>(
           }),
           Effect.map(([, chunk]) => chunk)
         )
-      })).pipe(
-        // When every stream loses, the cause holds the end of the empty ones
-        // next to the failures of the others, which would hide the failures.
-        Effect.catchCause((cause) => {
-          const done = Pull.filterDone(cause)
-          return Effect.failCause(Result.isFailure(done) ? done.failure : cause)
-        })
-      )
+      }))
       return Effect.suspend(() => winner ?? race)
     })
   ))
