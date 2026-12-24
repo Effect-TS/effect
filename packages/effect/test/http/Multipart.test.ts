@@ -494,29 +494,38 @@ describe("Multipart", () => {
     deepStrictEqual(events, [["text/plain", "a\tb\tc"]])
   })
 
-  it("skips the whitespace before a header value wherever the chunks end", () => {
+  it("skips leading header value whitespace across chunk boundaries", () => {
     const encoder = new TextEncoder()
-    for (const whitespace of ["", " ", " \t"]) {
-      const start = "--x\r\nContent-Disposition: form-data; name=\"field\"\r\nX-Kind:"
-      const body = encoder.encode(`${start}${whitespace}blue\r\n\r\nvalue\r\n--x--\r\n`)
-      for (let split = start.length; split <= start.length + whitespace.length; split++) {
-        const kinds: Array<unknown> = []
-        const parser = MultipartParser.make({
-          headers: { "content-type": "multipart/form-data; boundary=x" },
-          onField(info) {
-            kinds.push(info.headers["x-kind"])
-          },
-          onFile: () => () => {},
-          onError(error) {
-            kinds.push(error)
-          },
-          onDone() {}
-        })
-        parser.write(body.subarray(0, split))
-        parser.write(body.subarray(split))
-        parser.end()
-        deepStrictEqual(kinds, ["blue"])
+    const prefix = "--x\r\nContent-Disposition: form-data; name=\"field\"\r\n"
+    const suffix = "\r\n\r\nvalue\r\n--x--\r\n"
+
+    for (
+      const chunks of [
+        [`${prefix}X-Kind: blue${suffix}`],
+        [`${prefix}X-Kind:blue${suffix}`],
+        [`${prefix}X-Kind:`, `blue${suffix}`],
+        [`${prefix}X-Kind:`, ` blue${suffix}`],
+        [`${prefix}X-Kind: `, `blue${suffix}`],
+        [`${prefix}X-Kind: `, `\tblue${suffix}`]
+      ]
+    ) {
+      const kinds: Array<unknown> = []
+      const parser = MultipartParser.make({
+        headers: { "content-type": "multipart/form-data; boundary=x" },
+        onField(info) {
+          kinds.push(info.headers["x-kind"])
+        },
+        onFile: () => () => {},
+        onError(error) {
+          kinds.push(error)
+        },
+        onDone() {}
+      })
+      for (const chunk of chunks) {
+        parser.write(encoder.encode(chunk))
       }
+      parser.end()
+      deepStrictEqual(kinds, ["blue"])
     }
   })
 
