@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Exit.asVoidAll`, and closing a scope with several finalizers, succeeding when a failure has an empty cause.
+Fix `Exit.asVoidAll`, closing a scope with several finalizers, and concurrent `Stream.flatMap` succeeding when the only failure has an empty cause.
