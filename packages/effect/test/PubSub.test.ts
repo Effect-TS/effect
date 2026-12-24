@@ -787,6 +787,16 @@ describe("PubSub", () => {
     ["takeBetween", PubSub.takeBetween(1, 1)]
   ]
 
+  it.effect("a waiting takeBetween fills its batch from a publishAll", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const subscription = yield* PubSub.subscribe(pubsub)
+      const taker = yield* Effect.forkChild(PubSub.takeBetween(subscription, 1, 3), { startImmediately: true })
+      yield* PubSub.publishAll(pubsub, [1, 2, 3, 4])
+      assert.deepStrictEqual(yield* Fiber.join(taker), [1, 2, 3])
+      assert.strictEqual(yield* PubSub.take(subscription), 4)
+    }))
+
   it.effect("takes keep removed messages when interrupted at a scheduler yield", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {

@@ -18,7 +18,9 @@ import * as Effect from "./Effect.ts"
 import * as Exit from "./Exit.ts"
 import type { LazyArg } from "./Function.ts"
 import { dual, identity } from "./Function.ts"
+import * as core from "./internal/core.ts"
 import * as Count from "./internal/count.ts"
+import type { FiberImpl } from "./internal/effect.ts"
 import * as internalEffect from "./internal/effect.ts"
 import * as Latch from "./Latch.ts"
 import * as MutableList from "./MutableList.ts"
@@ -1347,23 +1349,22 @@ const unsubscribe = <A>(self: Subscription<A>): Effect.Effect<void> =>
  * @since 4.0.0
  */
 export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
-  Effect.suspend(() => {
+  core.withFiber((fiber) => {
     if (self.shutdownFlag.current) {
       return Effect.interrupt
     }
     if (self.replayWindow.remaining > 0) {
-      const message = self.replayWindow.take()!
-      return Effect.succeed(message)
+      return internalEffect.deliverExit(core.exitSucceed(self.replayWindow.take()!), fiber)
     }
     const message = self.pollers.length === 0
       ? self.subscription.poll()
       : MutableList.Empty
     if (message === MutableList.Empty) {
-      return pollForItem(self)
-    } else {
-      self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-      return Effect.succeed(message)
+      const next = pollForItem(self, fiber, core.exitSucceed)
+      return core.isExit(next) ? internalEffect.deliverExit(next as Exit.Exit<A>, fiber) : next
     }
+    self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
+    return internalEffect.deliverExit(core.exitSucceed(message), fiber)
   })
 
 /**
@@ -1396,39 +1397,63 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
  * @since 4.0.0
  */
 export const takeAll = <A>(self: Subscription<A>): Effect.Effect<Arr.NonEmptyArray<A>> =>
-  Effect.suspend(function loop(value?: [A]): Effect.Effect<Arr.NonEmptyArray<A>> {
-    if (self.shutdownFlag.current) {
+  takeLoop(self, 1, Number.POSITIVE_INFINITY, []) as Effect.Effect<Arr.NonEmptyArray<A>>
+
+// Removes messages until `taken` holds at least `min` of them. The step that
+// reaches `min` also delivers them, as an interruption before the next step
+// would lose them.
+const takeLoop = <A>(
+  self: Subscription<A>,
+  min: number,
+  max: number,
+  taken: Array<A>
+): Effect.Effect<Array<A>> =>
+  core.withFiber((fiber) => {
+    if (self.shutdownFlag.current && (taken.length === 0 || taken.length < min)) {
       return Effect.interrupt
     }
-    let as = self.pollers.length === 0
-      ? self.subscription.pollUpTo(Number.POSITIVE_INFINITY)
+    let messages = appendAll(taken, self.replayWindow.takeN(max - taken.length))
+    const polled = self.pollers.length === 0 && messages.length < max
+      ? self.subscription.pollUpTo(max - messages.length)
       : []
-    if (value) {
-      as = value.concat(as)
+    messages = appendAll(messages, polled)
+    if (polled.length > 0) {
+      self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
     }
-    self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-    if (self.replayWindow.remaining > 0) {
-      return Effect.succeed(self.replayWindow.takeAll().concat(as) as Arr.NonEmptyArray<A>)
-    } else if (!Arr.isArrayNonEmpty(as)) {
-      return Effect.flatMap(pollForItem(self), (item) => loop([item]))
+    if (messages.length >= min) {
+      return internalEffect.deliverExit(core.exitSucceed(messages), fiber)
+    } else if (polled.length > 0) {
+      // Releasing space may have let publishers add more messages.
+      return takeLoop(self, min, max, messages)
     }
-    return Effect.succeed(as)
+    const next = pollForItem(self, fiber, (item) => {
+      messages.push(item)
+      return takeLoop(self, min, max, messages)
+    })
+    // Registering can receive the last required message right away.
+    return messages.length >= min ? (next as any)[core.evaluate](fiber) : next
   })
 
-const pollForItem = <A>(self: Subscription<A>) =>
-  internalEffect.callbackNoSignal<A>((resume) => {
+// Returns `that` when `self` is empty, so the initial `taken` array is never
+// mutated and a take can run more than once.
+const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
+  if (self.length === 0) return that
+  for (let i = 0; i < that.length; i++) {
+    self.push(that[i])
+  }
+  return self
+}
+
+// Registers in the current fiber step, so that no message can arrive between
+// the caller's empty check and the registration.
+const pollForItem = <A, B>(
+  self: Subscription<A>,
+  fiber: FiberImpl,
+  onItem: (item: A) => Effect.Effect<B>
+): Effect.Effect<B> =>
+  (internalEffect.callbackNoSignal<B>((resume) => {
     if (self.shutdownFlag.current) return resume(Effect.interrupt)
-    if (Option.isSome(self.ended.current)) {
-      // Messages may have been published after the empty check, before this callback ran.
-      const message = self.pollers.length === 0
-        ? self.subscription.poll()
-        : MutableList.Empty
-      if (message !== MutableList.Empty) {
-        self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-        return resume(Effect.succeed(message))
-      }
-      return resume(Effect.succeed(self.ended.current.value))
-    }
+    if (Option.isSome(self.ended.current)) return resume(onItem(self.ended.current.value))
     const deferred = Deferred.makeUnsafe<A>()
     let set = self.subscribers.get(self.subscription)
     if (!set) {
@@ -1443,10 +1468,12 @@ const pollForItem = <A>(self: Subscription<A>) =>
       self.subscription,
       self.pollers
     )
-    if (deferred.effect) return resume(deferred.effect)
-    deferred.resumes = [resume]
+    const complete = (exit: Effect.Effect<A>) =>
+      resume(core.isExit(exit) && exit._tag === "Success" ? onItem(exit.value as A) : exit as Effect.Effect<never>)
+    if (deferred.effect) return complete(deferred.effect)
+    deferred.resumes = [complete]
     return Effect.sync(() => MutableList.remove(self.pollers, deferred))
-  }, self)
+  }, self) as any)[core.evaluate](fiber)
 
 /**
  * Takes up to the specified number of messages from the subscription without
@@ -1488,23 +1515,10 @@ const pollForItem = <A>(self: Subscription<A>) =>
 export const takeUpTo: {
   (max: number): <A>(self: Subscription<A>) => Effect.Effect<Array<A>>
   <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>>
-} = dual(2, <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>> =>
-  Effect.suspend(() => {
-    if (self.shutdownFlag.current) return Effect.interrupt
-    let limit = Count.normalize(max)
-    let replay: Array<A> | undefined = undefined
-    if (self.replayWindow.remaining >= limit) {
-      return Effect.succeed(self.replayWindow.takeN(limit))
-    } else if (self.replayWindow.remaining > 0) {
-      replay = self.replayWindow.takeAll()
-      limit = limit - replay.length
-    }
-    const as = self.pollers.length === 0
-      ? self.subscription.pollUpTo(limit)
-      : []
-    self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-    return replay ? Effect.succeed(replay.concat(as)) : Effect.succeed(as)
-  }))
+} = dual(
+  2,
+  <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>> => takeLoop(self, 0, Count.normalize(max), [])
+)
 
 /**
  * Takes between the specified minimum and maximum number of messages from the
@@ -1545,44 +1559,12 @@ export const takeBetween: {
   <A>(self: Subscription<A>, min: number, max: number): Effect.Effect<Array<A>>
 } = dual(
   3,
-  <A>(self: Subscription<A>, min: number, max: number): Effect.Effect<Array<A>> =>
-    Effect.suspend(() => takeRemainderLoop(self, Count.normalize(min), Count.normalize(max), []))
-)
-
-const takeRemainderLoop = <A>(
-  self: Subscription<A>,
-  min: number,
-  max: number,
-  acc: Array<A>
-): Effect.Effect<Array<A>> => {
-  if (max < min) {
-    return Effect.succeed(acc)
+  <A>(self: Subscription<A>, min: number, max: number): Effect.Effect<Array<A>> => {
+    min = Count.normalize(min)
+    max = Count.normalize(max)
+    return max < min ? Effect.sync(() => []) : takeLoop(self, min, max, [])
   }
-  return Effect.flatMap(takeUpTo(self, max), (bs) => {
-    for (let i = 0; i < bs.length; i++) {
-      acc.push(bs[i])
-    }
-    const remaining = min - bs.length
-    if (remaining === 1) {
-      return Effect.map(take(self), (b) => {
-        acc.push(b)
-        return acc
-      })
-    }
-    if (remaining > 1) {
-      return Effect.flatMap(take(self), (b) => {
-        acc.push(b)
-        return takeRemainderLoop(
-          self,
-          remaining - 1,
-          max - bs.length - 1,
-          acc
-        )
-      })
-    }
-    return Effect.succeed(acc)
-  })
-}
+)
 
 /**
  * Returns the number of messages currently available in the subscription as an
