@@ -47,6 +47,8 @@ using KeyboardDescriptor = ConcreteComponentDescriptor<KeyboardNode>;
 
 // The keyboard's frame on the screen once it settles, empty while it's hidden.
 static CGRect keyboardFrame;
+// How many times the keyboard has started or finished moving.
+static NSUInteger keyboardMoves;
 // The views in a window.
 static NSHashTable<EffectUIKeyboardView *> *keyboardViews;
 
@@ -70,14 +72,17 @@ static NSHashTable<EffectUIKeyboardView *> *keyboardViews;
   // The events `Keyboard` takes, so both end with the same frame.
   for (NSNotificationName name in @[
          UIKeyboardWillShowNotification,
-         UIKeyboardDidShowNotification,
          UIKeyboardWillChangeFrameNotification,
-         UIKeyboardDidChangeFrameNotification
+         UIKeyboardWillHideNotification
        ]) {
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardMoved:) name:name object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardWillMove:) name:name object:nil];
   }
-  for (NSNotificationName name in @[ UIKeyboardWillHideNotification, UIKeyboardDidHideNotification ]) {
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardHid:) name:name object:nil];
+  for (NSNotificationName name in @[
+         UIKeyboardDidShowNotification,
+         UIKeyboardDidChangeFrameNotification,
+         UIKeyboardDidHideNotification
+       ]) {
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardDidMove:) name:name object:nil];
   }
 }
 
@@ -86,34 +91,48 @@ static NSHashTable<EffectUIKeyboardView *> *keyboardViews;
   return concreteComponentDescriptorProvider<KeyboardDescriptor>();
 }
 
-+ (void)keyboardMoved:(NSNotification *)notification
+// UIKit sends these inside the keyboard's own animation, whose timing the
+// views' animation inherits.
++ (void)keyboardWillMove:(NSNotification *)notification
 {
-  [self follow:notification to:[notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue]];
+  keyboardMoves++;
+  [self follow:notification];
 }
 
-+ (void)keyboardHid:(NSNotification *)notification
+// Sent outside of that animation. When a slide is interrupted these come just
+// before the next slide's, with its frame, so they wait for that one to start.
++ (void)keyboardDidMove:(NSNotification *)notification
 {
-  [self follow:notification to:CGRectZero];
+  NSUInteger move = ++keyboardMoves;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (move == keyboardMoves) [self follow:notification];
+  });
 }
 
-+ (void)follow:(NSNotification *)notification to:(CGRect)frame
++ (void)follow:(NSNotification *)notification
 {
+  NSDictionary *info = notification.userInfo;
+  BOOL hides = [notification.name isEqualToString:UIKeyboardWillHideNotification] ||
+      [notification.name isEqualToString:UIKeyboardDidHideNotification];
+  CGRect frame = hides ? CGRectZero : [info[UIKeyboardFrameEndUserInfoKey] CGRectValue];
   if (CGRectEqualToRect(frame, keyboardFrame)) return;
   keyboardFrame = frame;
-  NSDictionary *info = notification.userInfo;
-  // The keyboard fades in place with this setting, so there's no slide to follow.
-  NSTimeInterval duration = UIAccessibilityPrefersCrossFadeTransitions()
-      ? 0
-      : [info[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+  void (^place)(void) = ^{
+    for (EffectUIKeyboardView *view in keyboardViews) [view place];
+  };
+  // The keyboard fades in place with this setting, so there's no slide to
+  // follow. A duration of 0 would still inherit the keyboard's.
+  if (UIAccessibilityPrefersCrossFadeTransitions()) {
+    [UIView performWithoutAnimation:place];
+    return;
+  }
   // The keyboard's curve isn't a public one, but UIKit takes it as an option.
   UIViewAnimationOptions curve = [info[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
-  [UIView animateWithDuration:duration
+  [UIView animateWithDuration:[info[UIKeyboardAnimationDurationUserInfoKey] doubleValue]
                         delay:0
                       options:curve | UIViewAnimationOptionAllowUserInteraction |
                           UIViewAnimationOptionBeginFromCurrentState
-                   animations:^{
-                     for (EffectUIKeyboardView *view in keyboardViews) [view place];
-                   }
+                   animations:place
                    completion:nil];
 }
 
