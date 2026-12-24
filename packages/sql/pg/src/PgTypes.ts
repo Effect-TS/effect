@@ -1143,8 +1143,7 @@ const timestampInt64 = (value: unknown): void => {
       timestampHigh = Math.floor(micros / 4294967296)
       timestampLow = micros - timestampHigh * 4294967296
     } else {
-      // `ms * 1000` is not exact here, so scale the whole milliseconds as a BigInt
-      const exact = BigInt(Math.trunc(ms)) * THOUSAND + BigInt(Math.trunc((ms % 1) * 1000)) - BigInt(PG_EPOCH_MICROS)
+      const exact = BigInt(unixMicros) - BigInt(PG_EPOCH_MICROS)
       if (exact < INT64_MIN || exact > INT64_MAX) {
         fail(`timestamp out of range: ${ms}`)
       }

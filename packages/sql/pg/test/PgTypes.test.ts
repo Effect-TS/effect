@@ -877,19 +877,26 @@ describe("PgTypes", () => {
     })
 
     it("round trips milliseconds through both the float and the BigInt path", () => {
-      for (const ms of [0, 1, -1, 946684800000, 1717171717123, -62135596800000, 253402300799000, 9007199254740]) {
-        const encoded = PgTypes.encode(ms, PgTypes.OID.timestamp)
-        assert.deepStrictEqual(PgTypes.encode(new Date(ms), PgTypes.OID.timestamp), encoded)
-        assert.deepStrictEqual(PgTypes.decode(encoded, PgTypes.OID.timestamp, 1), new Date(ms))
-      }
-    })
-
-    it("encodes far-future and far-past milliseconds exactly", () => {
-      for (const ms of [253402300799999, 247834029645541, -247834029645541, 8.64e15, -210866803200000]) {
-        const encoded = PgTypes.encode(new Date(ms), PgTypes.OID.timestamptz)
-        const micros = new DataView(encoded.buffer).getBigInt64(0)
-        assert.strictEqual(micros, BigInt(ms - 946684800000) * BigInt(1000))
-        assert.deepStrictEqual(PgTypes.decode(encoded, PgTypes.OID.timestamptz, 1), new Date(ms))
+      const cases: ReadonlyArray<readonly [ms: number, expectedMicros: bigint]> = [
+        [0, BigInt("-946684800000000")],
+        [1, BigInt("-946684799999000")],
+        [-1, BigInt("-946684800001000")],
+        [946684800000, BigInt(0)],
+        [1717171717123, BigInt("770486917123000")],
+        [-62135596800000, BigInt("-63082281600000000")],
+        [253402300799000, BigInt("252455615999000000")],
+        [253402300799999, BigInt("252455615999999000")],
+        [247834029645541, BigInt("246887344845541000")],
+        [-247834029645541, BigInt("-248780714445541000")],
+        [9007199254740, BigInt("8060514454740000")]
+      ]
+      for (const oid of [PgTypes.OID.timestamp, PgTypes.OID.timestamptz]) {
+        for (const [ms, expectedMicros] of cases) {
+          const encoded = PgTypes.encode(ms, oid)
+          assert.deepStrictEqual(encoded, int64Bytes(expectedMicros))
+          assert.deepStrictEqual(PgTypes.encode(new Date(ms), oid), encoded)
+          assert.deepStrictEqual(PgTypes.decode(encoded, oid, 1), new Date(ms))
+        }
       }
     })
 
