@@ -156,7 +156,11 @@ export const parse = (input: string): Record<string, unknown> => {
   }
 
   const remove: Array<string> = []
-  for (const section of Object.keys(output)) {
+  // Place parents before their children, so that a parent cannot replace a
+  // record that already holds nested sections. A parent's name always has fewer
+  // dots, and names with the same number of dots keep their order.
+  const sections = Object.keys(output).sort((a, b) => a.split(".").length - b.split(".").length)
+  for (const section of sections) {
     if (!isRecord(output[section])) {
       continue
     }
