@@ -1008,14 +1008,13 @@ describe("Queue", () => {
       assert.strictEqual(next, 2)
     }))
 
-  it.effect("zero-capacity takers get pending offers after another take empties the buffer", () =>
+  it.effect("zero-capacity waiting takers receive pending offers ahead of a later offer", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.bounded<number>(0)
       const first = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
       const second = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
       const producer = yield* Effect.forkChild(Queue.offerAll(queue, [1, 2, 3]), { startImmediately: true })
 
-      // Runs before the scheduled wake-up of the waiting takers
       assert.strictEqual(yield* Queue.take(queue), 1)
       const late = yield* Effect.forkChild(Queue.offer(queue, 4), { startImmediately: true })
       yield* Effect.yieldNow
