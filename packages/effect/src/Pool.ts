@@ -19,6 +19,7 @@ import * as Fiber from "./Fiber.ts"
 import { constant, dual, identity } from "./Function.ts"
 import * as core from "./internal/core.ts"
 import * as internal from "./internal/effect.ts"
+import * as Latch from "./Latch.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
 import * as Queue from "./Queue.ts"
@@ -33,6 +34,8 @@ const PoolClock = Symbol()
 const Failures = Symbol()
 const ResizePending = Symbol()
 const Acquiring = Symbol()
+const Releasing = Symbol()
+const Released = Symbol()
 const ReturnLease = Symbol()
 
 interface PoolImpl<A, E> extends Pool<A, E> {
@@ -44,6 +47,10 @@ interface PoolImpl<A, E> extends Pool<A, E> {
   /** Whether a borrower forked a resize that has not read the target yet. */
   [ResizePending]: boolean
   [Acquiring]: number
+  /** Counts items that left the pool and are still being released. */
+  [Releasing]: number
+  /** Open while `[Releasing]` is zero. */
+  readonly [Released]: Latch.Latch
 }
 
 interface PoolItemImpl<A, E> extends PoolItem<A, E> {
@@ -435,6 +442,8 @@ export const makeWithStrategy = <A, E, R>(options: {
       [Failures]: 0,
       [ResizePending]: false,
       [Acquiring]: 0,
+      [Releasing]: 0,
+      [Released]: Latch.makeUnsafe(true),
       config,
       state,
       pipe() {
@@ -480,6 +489,7 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
     for (const notify of waiters) notify()
   }
   yield* semaphore.take(size)
+  yield* (self as PoolImpl<A, E>)[Released].await
 })
 
 /**
@@ -916,7 +926,7 @@ export const invalidate: {
     for (const poolItem of self.state.items) {
       if (poolItem.exit._tag === "Success" && poolItem.exit.value === item) {
         poolItem.disableReclaim = true
-        return Effect.uninterruptible(invalidatePoolItem(self, poolItem))
+        return invalidatePoolItem(self, poolItem)
       }
     }
     return Effect.void
@@ -1034,16 +1044,26 @@ export const stats = <A, E>(self: Pool<A, E>): Effect.Effect<Stats> =>
     }
   })
 
+// Uninterruptible, because shutdown cannot release an item that has already left
+// the pool. It only waits for the release to finish.
 const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): Effect.Effect<void> =>
-  Effect.suspend(() => {
+  internal.uninterruptibleMask(() => {
     if (!self.state.items.has(poolItem)) {
       return Effect.void
     } else if (poolItem.refCount === 0) {
       self.state.items.delete(poolItem)
       removeAvailable(self, poolItem)
       self.state.invalidated.delete(poolItem)
+      const impl = self as PoolImpl<A, E>
+      impl[Releasing]++
+      impl[Released].closeUnsafe()
       return Effect.asVoid(Effect.flatMap(
-        poolItem.finalizer,
+        Effect.ensuring(
+          poolItem.finalizer,
+          Effect.sync(() => {
+            if (--impl[Releasing] === 0) impl[Released].openUnsafe()
+          })
+        ),
         () => Effect.forkIn(Effect.interruptible(resize(self)), self.state.scope, { startImmediately: true })
       ))
     }

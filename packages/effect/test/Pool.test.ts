@@ -1,6 +1,21 @@
 import { assert, describe, it } from "@effect/vitest"
 import { deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Clock, Deferred, Duration, Effect, Exit, Fiber, pipe, Pool, Ref, Schedule, Scheduler, Scope } from "effect"
+import {
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Logger,
+  pipe,
+  Pool,
+  Ref,
+  References,
+  Schedule,
+  Scheduler,
+  Scope
+} from "effect"
 import { TestClock } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
 
@@ -98,6 +113,80 @@ describe("Pool", () => {
       yield* Fiber.join(closing)
       deepStrictEqual(events, ["resource-released", "owner-dependency-released"])
     }))
+
+  it.effect("shutdown waits for an invalidated item that is still being released", () =>
+    Effect.gen(function*() {
+      const events: Array<string> = []
+      const releasing = yield* Deferred.make<void>()
+      const resume = yield* Deferred.make<void>()
+      const owner = yield* Scope.make()
+      yield* Scope.addFinalizer(owner, Effect.sync(() => events.push("owner-dependency-released")))
+      const pool = yield* Pool.makeWithTTL({
+        acquire: Effect.acquireRelease(
+          Effect.succeed("resource"),
+          () =>
+            Deferred.succeed(releasing, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+              Effect.andThen(Effect.sync(() => events.push("resource-released")))
+            )
+        ),
+        min: 0,
+        max: 1,
+        timeToLive: Duration.infinity
+      }).pipe(Scope.provide(owner))
+      yield* Effect.scoped(Pool.get(pool))
+      yield* Effect.forkDetach(Pool.invalidate(pool, "resource"))
+      yield* Deferred.await(releasing)
+      const closing = yield* Effect.forkDetach(Scope.close(owner, Exit.void), { startImmediately: true })
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow
+      deepStrictEqual(events, [])
+      yield* Deferred.succeed(resume, undefined)
+      yield* Fiber.join(closing)
+      deepStrictEqual(events, ["resource-released", "owner-dependency-released"])
+    }))
+
+  it.effect("shutdown while an item expires releases the item", () =>
+    Effect.gen(function*() {
+      let open = 0
+      const scope = yield* Scope.make()
+      // The budget makes the fiber that expires items yield after it removed
+      // the item and before it releases it.
+      const pool = yield* Pool.makeWithTTL({
+        acquire: Effect.acquireRelease(Effect.sync(() => ++open), () => Effect.sync(() => --open)),
+        min: 0,
+        max: 1,
+        timeToLive: "1 second"
+      }).pipe(Scope.provide(scope), Effect.provideService(Scheduler.MaxOpsBeforeYield, 3))
+      yield* Effect.scoped(Pool.get(pool))
+      yield* Effect.forkChild(TestClock.adjust("1 second"))
+      yield* waitUntil(() => pool.state.items.size === 0)
+      strictEqual(open, 1)
+      yield* Scope.close(scope, Exit.void)
+      strictEqual(open, 0)
+    }))
+
+  it.effect("shutdown completes after a release and its logger failed", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const pool = yield* Pool.makeWithTTL({
+        acquire: Effect.acquireRelease(Effect.succeed("resource"), () => Effect.die("release failed")),
+        min: 0,
+        max: 1,
+        timeToLive: Duration.infinity
+      }).pipe(Scope.provide(scope))
+      yield* Effect.scoped(Pool.get(pool))
+      yield* Effect.exit(Pool.invalidate(pool, "resource"))
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow
+      strictEqual(closing.pollUnsafe() !== undefined, true)
+    }).pipe(
+      Effect.provideService(References.UnhandledLogLevel, "Error"),
+      Effect.provide(Logger.layer([
+        Logger.make(() => {
+          throw new Error("logger failed")
+        })
+      ]))
+    ))
 
   it.effect("a later finalizer of the pool's scope can get an item after idle items expire", () =>
     Effect.gen(function*() {
