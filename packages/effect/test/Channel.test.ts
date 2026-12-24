@@ -936,15 +936,15 @@ describe("Channel", () => {
       }))
   })
 
-  describe("a finalizer that dies when the channel ends", () => {
+  describe("finalizer defect at channel end", () => {
     const channel: Channel.Channel<readonly [number], string> = Channel.succeed([1] as const).pipe(
       Channel.ensuring(Effect.die("finalizer"))
     )
 
-    it.effect("catchCause recovers from the defect", () =>
+    it.effect("catchCause, tapCause, and catchDefect observe the defect", () =>
       Effect.gen(function*() {
         const causes: Array<Cause.Cause<string>> = []
-        const result = yield* channel.pipe(
+        const caughtCause = yield* channel.pipe(
           Channel.tapCause((cause) => Effect.sync(() => causes.push(cause))),
           Channel.catchCause((cause) => {
             causes.push(cause)
@@ -952,19 +952,24 @@ describe("Channel", () => {
           }),
           Channel.runCollect
         )
-        assert.deepStrictEqual(result, [[1], "recovered"])
+        const caughtDefect = yield* channel.pipe(
+          Channel.catchDefect((defect) => Channel.succeed(defect)),
+          Channel.runCollect
+        )
+        assert.deepStrictEqual(caughtCause, [[1], "recovered"])
         assert.deepStrictEqual(causes, [Cause.die("finalizer"), Cause.die("finalizer")])
+        assert.deepStrictEqual(caughtDefect, [[1], "finalizer"])
       }))
 
-    it.effect("fromWritableStream aborts the writable", () =>
+    it.effect("fromWritableStream aborts the writable when closeOnDone is false", () =>
       Effect.gen(function*() {
-        let aborted = false
-        const result = yield* channel.pipe(
+        let abortReason: unknown = undefined
+        const exit = yield* channel.pipe(
           Channel.pipeTo(Channel.fromWritableStream<string, string, number>({
             evaluate: () =>
               new WritableStream({
-                abort() {
-                  aborted = true
+                abort(reason) {
+                  abortReason = reason
                 }
               }),
             onError: String,
@@ -973,22 +978,23 @@ describe("Channel", () => {
           Channel.runDrain,
           Effect.exit
         )
-        assertExitFailure(result, Cause.die("finalizer"))
-        assertTrue(aborted)
+        assertExitFailure(exit, Cause.die("finalizer"))
+        assert.deepStrictEqual(abortReason, Cause.die("finalizer"))
       }))
 
-    it.effect("fromTransformStream fails instead of waiting forever", () =>
+    it.live("fromTransformStream fails instead of hanging when closeOnDone is false", () =>
       Effect.gen(function*() {
-        const result = yield* channel.pipe(
+        const exit = yield* channel.pipe(
           Channel.pipeTo(Channel.fromTransformStream<string, number, number, string>({
             evaluate: () => new TransformStream(),
             onError: String,
             closeOnDone: false
           })),
           Channel.runDrain,
+          Effect.timeout("1 second"),
           Effect.exit
         )
-        assertExitFailure(result, Cause.die("finalizer"))
+        assertExitFailure(exit, Cause.die("finalizer"))
       }))
   })
 

@@ -1963,9 +1963,8 @@ export const fromTransformStream = <IE, I, O, E>(options: {
       }
     }).pipe(
       Effect.catchCause((cause) => {
-        const done = Pull.filterDone(cause)
-        if (Result.isFailure(done)) {
-          exit.current = Exit.failCause(done.failure as Cause.Cause<IE | E | Cause.Done>)
+        if (!Pull.isDoneCause(cause)) {
+          exit.current = Exit.failCause(cause as Cause.Cause<IE | E | Cause.Done>)
         }
         return Effect.void
       }),
@@ -4354,17 +4353,15 @@ export const catchCause: {
     let forkedScope = Scope.forkUnsafe(scope)
     return Effect.map(toTransform(self)(upstream, forkedScope), (pull) => {
       let currentPull: Pull.Pull<OutElem | OutElem1, OutErr1, OutDone | OutDone1, Env | Env1> = pull.pipe(
-        Effect.catchCause((cause_): Pull.Pull<OutElem1, OutErr1, OutDone | OutDone1, Env1> => {
-          // A finalizer that dies at the end leaves its defect next to the done signal.
-          const done = Pull.filterDone(cause_)
+        Effect.catchCause((cause): Pull.Pull<OutElem1, OutErr1, OutDone | OutDone1, Env1> => {
+          const done = Pull.filterDone(cause)
           if (Result.isSuccess(done)) {
-            return Effect.failCause(cause_ as Cause.Cause<Cause.Done<OutDone>>)
+            return Effect.failCause(cause as Cause.Cause<Cause.Done<OutDone>>)
           }
-          const cause = done.failure
           const toClose = forkedScope
           forkedScope = Scope.forkUnsafe(scope)
-          return Scope.close(toClose, Exit.failCause(cause)).pipe(
-            Effect.andThen(toTransform(f(cause as Cause.Cause<OutErr>))(upstream, forkedScope)),
+          return Scope.close(toClose, Exit.failCause(done.failure)).pipe(
+            Effect.andThen(toTransform(f(done.failure as Cause.Cause<OutErr>))(upstream, forkedScope)),
             Effect.flatMap((childPull) => {
               currentPull = childPull
               return childPull
