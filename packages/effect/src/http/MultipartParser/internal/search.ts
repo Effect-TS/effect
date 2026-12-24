@@ -1,8 +1,6 @@
 interface SearchState {
   readonly needle: Uint8Array
   readonly needleLength: number
-  readonly indexes: Record<number, ReadonlyArray<number>>
-  readonly firstByte: number
 
   previousChunk: Uint8Array | undefined
   previousChunkLength: number
@@ -11,20 +9,10 @@ interface SearchState {
 
 function makeState(needle_: string): SearchState {
   const needle = new TextEncoder().encode(needle_)
-  const needleLength = needle.length
-
-  const indexes: Record<number, Array<number>> = {}
-  for (let i = 0; i < needleLength; i++) {
-    const b = needle[i]
-    if (indexes[b] === undefined) indexes[b] = []
-    indexes[b].push(i)
-  }
 
   return {
     needle,
-    needleLength,
-    indexes,
-    firstByte: needle[0],
+    needleLength: needle.length,
     previousChunk: undefined,
     previousChunkLength: 0,
     matchIndex: 0
@@ -85,6 +73,19 @@ export function make(
 
   const indexOf = makeIndexOf()
 
+  // the earliest position from `pos` where the rest of the chunk is the start of
+  // the needle, or the chunk length if there is none
+  function partialMatchStart(chunk: Uint8Array, pos: number): number {
+    const chunkLength = chunk.length
+    let start = Math.max(pos, chunkLength - state.needleLength + 1)
+    for (; start < chunkLength; start++) {
+      let i = start
+      while (i < chunkLength && chunk[i] === state.needle[i - start]) i++
+      if (i === chunkLength) break
+    }
+    return start
+  }
+
   function write(chunk: Uint8Array): void {
     let chunkLength = chunk.length
 
@@ -115,40 +116,16 @@ export function make(
         state.matchIndex += 1
         pos = match + state.needleLength
         continue
-      } else if (chunk[chunkLength - 1] in state.indexes) {
-        const indexes = state.indexes[chunk[chunkLength - 1]]
-        let earliestIndex = -1
-        for (let i = 0, len = indexes.length; i < len; i++) {
-          const index = indexes[i]
-          if (
-            chunk[chunkLength - 1 - index] === state.firstByte &&
-            i > earliestIndex
-          ) {
-            earliestIndex = index
-          }
-        }
-        if (earliestIndex === -1) {
-          if (pos === 0) {
-            callback(state.matchIndex, chunk)
-          } else {
-            callback(state.matchIndex, chunk.subarray(pos))
-          }
-        } else {
-          if (chunkLength - 1 - earliestIndex > pos) {
-            callback(
-              state.matchIndex,
-              chunk.subarray(pos, chunkLength - 1 - earliestIndex)
-            )
-          }
-          state.previousChunk = chunk.subarray(chunkLength - 1 - earliestIndex)
-          state.previousChunkLength = earliestIndex + 1
-        }
-      } else if (pos === 0) {
-        callback(state.matchIndex, chunk)
-      } else {
-        callback(state.matchIndex, chunk.subarray(pos))
       }
 
+      const end = partialMatchStart(chunk, pos)
+      if (end > pos) {
+        callback(state.matchIndex, chunk.subarray(pos, end))
+      }
+      if (end < chunkLength) {
+        state.previousChunk = chunk.subarray(end)
+        state.previousChunkLength = chunkLength - end
+      }
       break
     }
   }
