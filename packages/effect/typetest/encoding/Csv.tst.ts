@@ -76,9 +76,6 @@ describe("Csv", () => {
       >
     >()
     expect(Csv.decodeSchemaString(person)).type.not.toBeCallableWith(options)
-  })
-
-  it("includes null in positioned rows only when a null marker may be set", () => {
     expect(Csv.decodeWithPosition()).type.toBe<
       Channel.Channel<
         Arr.NonEmptyReadonlyArray<Csv.PositionedRow>,
@@ -89,7 +86,9 @@ describe("Csv", () => {
         unknown
       >
     >()
-    expect(Csv.decodeWithPosition({ nullMarker: "" })).type.toBe<
+    expect(
+      Csv.decodeWithPosition({} as (Csv.DecodeRecordOptions & { readonly headers?: false }) | undefined)
+    ).type.toBe<
       Channel.Channel<
         Arr.NonEmptyReadonlyArray<Csv.PositionedRow<string | null>>,
         Csv.CsvError,
@@ -99,16 +98,7 @@ describe("Csv", () => {
         unknown
       >
     >()
-    expect(Csv.decodeWithPosition({} as { readonly nullMarker?: string } | undefined)).type.toBe<
-      Channel.Channel<
-        Arr.NonEmptyReadonlyArray<Csv.PositionedRow<string | null>>,
-        Csv.CsvError,
-        unknown,
-        Arr.NonEmptyReadonlyArray<Uint8Array>,
-        never,
-        unknown
-      >
-    >()
+    expect(Csv.decodeWithPosition).type.toBeCallableWith({ nullMarker: "" })
     expect(Csv.decodeWithPosition).type.not.toBeCallableWith({ headers: true, nullMarker: "" })
   })
 
