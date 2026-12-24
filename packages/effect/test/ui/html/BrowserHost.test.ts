@@ -5970,6 +5970,55 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(received[0]!.detail).toEqual(Events.TourBooked({ unitId: "u9" }))
       }).pipe(Effect.scoped))
 
+    it.effect("a listener can update or move the element while it mounts", () =>
+      Effect.gen(function*() {
+        const Events = UiSchema.TaggedEnum({ Ready: {} })
+        const Load = Command.make("CeLoad", { args: {} }, () => Effect.succeed("Loaded" as const))
+        let closed = 0
+        const Track = Mount.make("CeReadyTrack", { args: {} }, () =>
+          Effect.onExit(Effect.never, () =>
+            Effect.sync(() => {
+              closed++
+            })))
+        const Label = Html.component({
+          name: "CeReady",
+          props: Schema.Struct({ text: Schema.String, size: Schema.String }),
+          model: Schema.Null,
+          message: Schema.Literal("Loaded"),
+          events: Events
+        }).make({
+          init: ($) => $.set(null).run(Load.make()),
+          update: ($) => $.emit(Events.Ready()),
+          view: (h) => h.span.onMount(Track()).children(`${h.props.text}:${h.props.size}`)
+        })
+        yield* Layer.build(
+          BrowserHost.defineElement("ce-ready", Label, {
+            props: { text: "", size: "" },
+            attributes: { size: Schema.String }
+          })
+        )
+
+        const first = yield* container
+        const second = yield* container
+        const element = document.createElement("ce-ready") as HTMLElement & { text: string }
+        let ready = 0
+        element.addEventListener("ready", () => {
+          if (ready++ > 0) return
+          element.text = "updated"
+          element.setAttribute("size", "large")
+          second.appendChild(element)
+        })
+        first.appendChild(element)
+        expect(ready).toBe(1)
+        yield* tick
+        expect(element.textContent).toBe("updated:large")
+
+        element.remove()
+        yield* tick
+        expect(ready).toBe(1)
+        expect(closed).toBe(1)
+      }).pipe(Effect.scoped))
+
     it.effect("a click in an element nested in another root reaches each root's handler once", () =>
       Effect.gen(function*() {
         const Counter = Html.component({

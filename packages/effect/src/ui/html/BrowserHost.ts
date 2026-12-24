@@ -845,7 +845,8 @@ export const defineElement = <
         this["~root"]?.setProps(this["~props"]())
       }
       connectedCallback() {
-        if (this["~root"] !== undefined || live === undefined) return
+        // The scope is set before the root, so a listener that moves the element while it mounts keeps the root.
+        if (this["~scope"] !== undefined || live === undefined) return
         const { context, shared } = live
         // happy-dom's upgrade doesn't report the attributes an element already has, which browsers do.
         for (const name of observed) {
@@ -902,6 +903,8 @@ export const defineElement = <
             )
           )
         )
+        // A listener for an event emitted while mounting can have changed the props.
+        this["~update"]()
       }
       // With `moveBefore()`, a move calls only this, so the root stays.
       connectedMoveCallback() {}
