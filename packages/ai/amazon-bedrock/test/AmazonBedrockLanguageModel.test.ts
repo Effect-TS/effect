@@ -488,6 +488,68 @@ describe("AmazonBedrockLanguageModel", () => {
         ])
       }))
 
+    it.effect("assigns distinct, valid, stable document names across a conversation", () =>
+      Effect.gen(function*() {
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
+        )
+        const bedrock = AmazonBedrockLanguageModel.model(model)
+        const longName = `${"a".repeat(195)} bcdef`
+        const document = (fileName?: string, mediaType = "application/pdf") =>
+          Prompt.filePart({ mediaType, data: new Uint8Array([0x25, 0x50, 0x44, 0x46]), fileName })
+        const documentNames = Effect.fnUntraced(function*(prompt: Prompt.Prompt) {
+          yield* LanguageModel.generateText({ prompt }).pipe(
+            Effect.provide(bedrock),
+            Effect.provide(http.layer)
+          )
+          const request = http.requests[http.requests.length - 1]
+          assertDefined(request)
+          const body = yield* getRequestBody(request)
+          return body.messages.flatMap((message: any) =>
+            message.content.flatMap((block: any) => block.document === undefined ? [] : [block.document.name])
+          ) as Array<string>
+        })
+
+        const firstTurn = Prompt.userMessage({
+          content: [
+            Prompt.textPart({ text: "Compare these" }),
+            document("report.pdf"),
+            document("report.csv", "text/csv"),
+            document("report (2).pdf"),
+            document("a_b.pdf"),
+            document("a+b.pdf")
+          ]
+        })
+
+        const turn1Names = yield* documentNames(Prompt.make([firstTurn]))
+        const turn2Names = yield* documentNames(Prompt.make([
+          firstTurn,
+          Prompt.assistantMessage({ content: [Prompt.textPart({ text: "Hi" })] }),
+          Prompt.userMessage({
+            content: [
+              Prompt.textPart({ text: "And these" }),
+              document("report.pdf"),
+              document("document 8.pdf"),
+              document(),
+              document(longName),
+              document(longName)
+            ]
+          })
+        ]))
+
+        assert.strictEqual(turn1Names.length, 5)
+        assert.strictEqual(turn2Names.length, 10)
+        assert.strictEqual(turn1Names[0], "report")
+        assert.deepStrictEqual(turn2Names.slice(0, turn1Names.length), turn1Names)
+        assert.strictEqual(new Set(turn2Names).size, turn2Names.length)
+        for (const name of turn2Names) {
+          assert.isAtLeast(name.length, 1)
+          assert.isAtMost(name.length, 200)
+          assert.match(name, /^[a-zA-Z0-9\s\-()[\]]+$/)
+          assert.notMatch(name, /\s{2,}/)
+        }
+      }))
+
     it.effect("rejects unsupported file media types", () =>
       Effect.gen(function*() {
         const http = makeHttpClient((request) =>

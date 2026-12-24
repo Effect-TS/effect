@@ -1,4 +1,5 @@
 import * as Option from "../../../Option.ts"
+import * as Predicate from "../../../Predicate.ts"
 import * as Result from "../../../Result.ts"
 import * as Schema from "../../../Schema.ts"
 import type * as SchemaIssue from "../../../SchemaIssue.ts"
@@ -2042,15 +2043,8 @@ const unquote = (value: string): string =>
 
 const parseFrontmatterLines = (
   lines: ReadonlyArray<string>
-): Result.Result<
-  {
-    readonly values: Readonly<Record<string, string>>
-    readonly fieldLines: ReadonlyMap<string, number>
-  },
-  MarkdownParser.Problem
-> => {
+): Result.Result<Readonly<Record<string, string>>, MarkdownParser.Problem> => {
   const values: Record<string, string> = {}
-  const fieldLines = new Map<string, number>()
   for (let index = 0; index < lines.length; index++) {
     const text = lines[index]
     if (text.trim() === "") {
@@ -2072,9 +2066,8 @@ const parseFrontmatterLines = (
       })
     }
     values[entry[1]] = unquote(entry[2].trim())
-    fieldLines.set(entry[1], line)
   }
-  return Result.succeed({ values, fieldLines })
+  return Result.succeed(values)
 }
 
 const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
@@ -2129,7 +2122,7 @@ const fieldDecoders = new WeakMap<
 
 const decodeFields = (
   schema: Markdown.IslandDefinition,
-  values: Readonly<Record<string, string>>
+  values: Readonly<Record<string, unknown>>
 ): Result.Result<unknown, FieldProblem> => {
   for (const name in values) {
     if (Object.hasOwn(values, name) && !Object.prototype.propertyIsEnumerable.call(schema.fields, name)) {
@@ -2192,20 +2185,36 @@ const islandCheck = (
 
 interface ParsedFrontmatter<A = unknown> {
   readonly decoded: A
-  readonly raw: Readonly<Record<string, string>>
+  readonly raw: Readonly<Record<string, unknown>>
+}
+
+const parseFrontmatterBlock = (
+  lines: ReadonlyArray<string>,
+  parse: NonNullable<MarkdownParser.Options["parseFrontmatter"]>
+): Result.Result<Readonly<Record<string, unknown>>, MarkdownParser.Problem> => {
+  const fail = (message: string) => Result.fail({ line: 1, message: `Invalid frontmatter block: ${message}` })
+  // The blank first line stands in for the opening fence, so reported line numbers match the source.
+  const parsed = parse("\n" + lines.join("\n"))
+  if (Result.isFailure(parsed)) return fail(parsed.failure.message)
+  const values = parsed.success ?? {}
+  return Predicate.isObject(values)
+    ? Result.succeed(values as Readonly<Record<string, unknown>>)
+    : fail("Expected a mapping of fields.")
 }
 
 const parseFrontmatter = (
   lines: ReadonlyArray<string>,
-  schema: Markdown.IslandDefinition
+  schema: Markdown.IslandDefinition,
+  parse: MarkdownParser.Options["parseFrontmatter"]
 ): Result.Result<ParsedFrontmatter, MarkdownParser.Problem> =>
   Result.flatMap(
-    parseFrontmatterLines(lines),
-    ({ fieldLines, values }) =>
+    parse === undefined ? parseFrontmatterLines(lines) : parseFrontmatterBlock(lines, parse),
+    (values) =>
       Result.mapBoth(decodeFields(schema, values), {
         onSuccess: (decoded) => ({ decoded, raw: values }),
         onFailure: (problem) => {
-          const line = (problem.name === undefined ? undefined : fieldLines.get(problem.name)) ?? 1
+          // The first field is on line 2; without a match this is the opening fence, line 1.
+          const line = lines.findIndex((text) => text.startsWith(`${problem.name}:`)) + 2
           return {
             line,
             message: problem._tag === "Unknown"
@@ -2239,7 +2248,7 @@ export const parseDocument = <
       problems.push({ line: 1, message: unsupported("yaml", 1) })
     } else {
       body = split.body
-      const result = parseFrontmatter(split.lines, schema)
+      const result = parseFrontmatter(split.lines, schema, options.parseFrontmatter)
       if (Result.isSuccess(result)) {
         frontmatter = result.success as ParsedFrontmatter<Schema.Schema.Type<F>>
       } else {

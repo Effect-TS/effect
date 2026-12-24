@@ -215,6 +215,8 @@ export const make = (
         return statement
       }
 
+      // Parameters are passed as one array, as `bun:sqlite` reads a leading object
+      // argument as named parameters.
       const run = (
         sql: string,
         params: ReadonlyArray<unknown> = []
@@ -222,7 +224,7 @@ export const make = (
         Effect.withFiber<Array<any>, SqlError>((fiber) => {
           const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers)
           try {
-            return Effect.succeed((prepare(sql, useSafeIntegers).all(...(params as any)) ?? []) as Array<any>)
+            return Effect.succeed((prepare(sql, useSafeIntegers).all(params as any) ?? []) as Array<any>)
           } catch (cause) {
             return Effect.fail(new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") }))
           }
@@ -235,7 +237,7 @@ export const make = (
         Effect.withFiber<Array<any>, SqlError>((fiber) => {
           const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers)
           try {
-            return Effect.succeed((prepare(sql, useSafeIntegers).values(...(params as any)) ?? []) as Array<any>)
+            return Effect.succeed((prepare(sql, useSafeIntegers).values(params as any) ?? []) as Array<any>)
           } catch (cause) {
             return Effect.fail(
               new SqlError({ reason: classifyError(cause, "Failed to execute statement", "executeValues") })

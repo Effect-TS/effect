@@ -5,6 +5,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Equivalence,
   Fiber,
   Hash,
   Latch,
@@ -1459,6 +1460,92 @@ describe("Atom", { concurrent: false }, () => {
     assert.strictEqual(count, 1)
     assert.strictEqual(r.get(derived), "2b")
     assert.strictEqual(count, 2)
+  })
+
+  it.each([false, true])(
+    "does not rebuild a remounted atom in a batch when its withEquality dependency is unchanged (mountFirst: %s)",
+    (mountFirst) => {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(["a"])
+      const ids = Atom.make((get) => [...get(source)]).pipe(
+        Atom.withEquality(Equivalence.Array(Equivalence.String))
+      )
+      let rebuilds = 0
+      const inner = Atom.make((get) => {
+        rebuilds += 1
+        return get(ids)
+      })
+      const outer = Atom.make((get) => {
+        if (mountFirst) {
+          get.mount(inner)
+          get(source)
+        } else {
+          get(source)
+          get.mount(inner)
+        }
+        return {}
+      })
+
+      try {
+        registry.mount(outer)
+        assert.strictEqual(rebuilds, 1)
+
+        Atom.batch(() => registry.set(source, ["a"]))
+        assert.strictEqual(rebuilds, 1)
+
+        Atom.batch(() => registry.set(source, ["b"]))
+        assert.strictEqual(rebuilds, 2)
+        assert.deepStrictEqual(registry.get(inner), ["b"])
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
+
+  it("releases an atom that stops being observed before a batch commits", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    let finalized = 0
+    const derived = Atom.make((get) => {
+      get.addFinalizer(() => {
+        finalized += 1
+      })
+      return get(source)
+    }).pipe(Atom.keepAlive)
+
+    try {
+      const unmount = registry.mount(derived)
+      Atom.batch(() => {
+        registry.set(source, 2)
+        unmount()
+      })
+      assert.strictEqual(finalized, 1)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("does not let a stale build replace a value written in the same batch", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    let settle = () => {}
+    const derived = Atom.writable((get) => {
+      const value = get(source)
+      settle = () => get.setSelf(value)
+      return value
+    }, (ctx, value: number) => ctx.setSelf(value))
+
+    try {
+      registry.mount(derived)
+      Atom.batch(() => {
+        registry.set(source, 2)
+        registry.set(derived, 10)
+      })
+      settle()
+      assert.strictEqual(registry.get(derived), 10)
+    } finally {
+      registry.dispose()
+    }
   })
 
   it.effect("retains method-form dependencies added during a batch rebuild", () =>

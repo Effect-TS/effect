@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "@effect/vitest"
 import { deepStrictEqual } from "@effect/vitest/utils"
 import { DateTime, Effect, Option, Result, Schema } from "effect"
+import { Yaml } from "effect/encoding"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
 const { parseMarkdownLenient } = MarkdownParser
@@ -836,6 +837,23 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       expect(error).toMatchObject({ _tag: "ParseError", line: 2 })
       expect(error.message).toMatch(/^Invalid frontmatter \(line 2\)/)
     }
+  })
+
+  it("reads frontmatter with parseFrontmatter and reports its errors by source line", () => {
+    const options = {
+      frontmatter: Schema.Struct({ tags: Schema.Array(Schema.String), order: Schema.Number }),
+      parseFrontmatter: Yaml.parse
+    }
+    const parse = (...block: ReadonlyArray<string>) => parseMarkdownLenient(lines("---", ...block, "---"), options)
+
+    assert.deepStrictEqual(
+      parse("# Post", "tags:", "  - a", "  - b", "order: 3 # third").frontmatter,
+      Option.some({ tags: ["a", "b"], order: 3 })
+    )
+    assert.strictEqual(parse("tags: [a]", "order: x").problems[0].line, 3)
+    assert.match(parse("tags: [a]", "order").problems[0].message, /line 3/)
+    assert.match(parse("- a").problems[0].message, /Expected a mapping/)
+    assert.match(parse().problems[0].message, /Missing key/)
   })
 
   it("rejects a non-Struct frontmatter schema", () => {
