@@ -319,6 +319,25 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
     })
   })
 
+  it.effect("reports a migration failure after the upgrade transaction has finished", () => {
+    const Table = IndexedDbTable.make({
+      name: "todo",
+      schema: Schema.Struct({ id: Schema.Number }),
+      keyPath: "id"
+    })
+    class Db extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), () =>
+      Effect.andThen(
+        Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10))),
+        Effect.fail("migration failed")
+      ))
+    {}
+
+    return Effect.gen(function*() {
+      const error = yield* Effect.flip(Layer.build(Db.layer(databaseName).pipe(Layer.provide(layerFakeIndexedDb))))
+      assert.strictEqual(error.reason, "UpgradeError")
+    })
+  })
+
   it.effect("closes stale connections when a newer version opens", () => {
     const Table = IndexedDbTable.make({
       name: "todo",

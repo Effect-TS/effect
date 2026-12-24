@@ -27,7 +27,7 @@ import * as Pipeable from "effect/Pipeable"
 import type * as Queue from "effect/Queue"
 import type * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Record from "effect/Record"
-import * as References from "effect/References"
+import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaParser from "effect/SchemaParser"
@@ -131,6 +131,18 @@ export interface IndexedDbQueryBuilder<
 
   readonly clearAll: Effect.Effect<void, IndexedDbQueryError>
 
+  /**
+   * Runs an effect with all its queries in one transaction, which is aborted if
+   * the effect fails.
+   *
+   * **Gotchas**
+   *
+   * The browser commits the transaction as soon as the effect waits for anything
+   * other than its own queries, such as `Effect.sleep` or a network request.
+   * Fibers of the effect resume in microtasks to keep the transaction open, so
+   * polling with `Effect.yieldNow` blocks the page. Wait for a fiber or a
+   * `Deferred` instead.
+   */
   readonly withTransaction: <
     Tables extends NonEmptyReadonlyArray<
       IndexedDbTable.TableName<IndexedDbVersion.Tables<Source>>
@@ -2018,8 +2030,9 @@ const QueryBuilderProto: Omit<
             )
           )
         ),
-        // To prevent async gaps between transaction queries
-        Effect.provideService(References.PreventSchedulerYield, true)
+        // The transaction commits once control returns to the event loop with no
+        // pending requests, so fibers have to resume in microtasks.
+        Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))
       )
   }
 }
