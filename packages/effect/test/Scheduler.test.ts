@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, it, vi } from "@effect/vitest"
-import { Cause, Context, Effect, Exit } from "effect"
+import { Cause, Context, Effect, Exit, Fiber } from "effect"
 import * as Scheduler from "effect/Scheduler"
 
 describe("Scheduler", () => {
@@ -54,6 +54,21 @@ describe("Scheduler", () => {
     )
 
     assert.isTrue(Exit.isFailure(exit) && Cause.isAsyncFiberError(Cause.squash(exit.cause)))
+  })
+
+  it("runSyncExit returns when the root exits and detached fibers continue", async () => {
+    let turns = 0
+    const fiber = Effect.runSync(
+      Effect.sync(() => turns++).pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ times: 9 }),
+        Effect.forkDetach
+      )
+    )
+
+    assert.strictEqual(turns, 1)
+    await Effect.runPromise(Fiber.join(fiber))
+    assert.strictEqual(turns, 10)
   })
 
   it("runSyncExit does not schedule timers after yielding", () => {

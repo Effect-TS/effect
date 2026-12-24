@@ -103,7 +103,8 @@ export const Scheduler: Context.Reference<Scheduler> = Context.shareDefaultValue
   getDefaultScheduler
 )
 
-const setMicrotask = (f: () => void) => {
+/** @internal */
+export const setMicrotask = (f: () => void): () => void => {
   let cancelled = false
   Promise.resolve().then(() => {
     if (!cancelled) f()

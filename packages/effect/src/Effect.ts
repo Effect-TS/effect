@@ -10015,6 +10015,9 @@ export const runPromiseExitWith: <R>(
  * including non-Error values. Asynchronous work throws `Cause.AsyncFiberError`.
  * Use `runSyncExit` when you want the failure captured as an `Exit`.
  *
+ * Child fibers that yield are run until the effect completes. Detached fibers
+ * that are still running then continue in the background.
+ *
  * **Example** (Running a synchronous effect)
  *
  * ```ts import.meta.vitest
@@ -10118,6 +10121,9 @@ export const runSyncWith: <R>(
  * If the effect contains asynchronous operations, `runSyncExit` will
  * return an `Failure` with a `Die` cause, indicating that the effect cannot be
  * resolved synchronously.
+ *
+ * Child fibers that yield are run until the effect completes. Detached fibers
+ * that are still running then continue in the background.
  *
  * **Example** (Observing synchronous results as Exit)
  *
