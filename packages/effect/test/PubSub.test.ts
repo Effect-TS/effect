@@ -888,6 +888,131 @@ describe("PubSub", () => {
       assert.deepStrictEqual(next.pollUnsafe(), Exit.succeed(2))
     }))
 
+  describe("takeBetween interrupted before its minimum", () => {
+    const collect = (subscription: PubSub.Subscription<number>, min: number) =>
+      Effect.forkChild(PubSub.takeBetween(subscription, min, min), { startImmediately: true })
+
+    it.effect("leaves the collected messages for later takes, in order", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.bounded<number>({ capacity: 2, replay: 2 })
+        yield* PubSub.publishAll(pubsub, [1, 2])
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const taker = yield* collect(subscription, 10)
+        yield* PubSub.publishAll(pubsub, [3, 4, 5])
+        assert.strictEqual(yield* PubSub.remaining(subscription), 0)
+        yield* Fiber.interrupt(taker)
+
+        assert.isTrue(yield* PubSub.publishAll(pubsub, [6, 7]))
+        assert.strictEqual(yield* PubSub.remaining(subscription), 7)
+        assert.strictEqual(yield* PubSub.take(subscription), 1)
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 2), [2, 3])
+        yield* Fiber.interrupt(yield* collect(subscription, 10))
+        assert.deepStrictEqual(yield* PubSub.takeBetween(subscription, 1, 1), [4])
+        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [5, 6, 7])
+      }))
+
+    it.effect("does not let a sliding PubSub evict the collected messages", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.sliding<number>(2)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        yield* PubSub.publishAll(pubsub, [1, 2])
+        yield* Fiber.interrupt(yield* collect(subscription, 3))
+        yield* PubSub.publishAll(pubsub, [3, 4, 5])
+        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [1, 2, 4, 5])
+      }))
+
+    it.effect("hands the collected messages to takes that are already waiting", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const first = yield* collect(subscription, 4)
+        yield* PubSub.publishAll(pubsub, [1, 2])
+        const take = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+        const second = yield* collect(subscription, 2)
+        yield* Fiber.interrupt(first)
+        assert.deepStrictEqual(take.pollUnsafe(), Exit.succeed(1))
+        yield* PubSub.publish(pubsub, 3)
+        assert.deepStrictEqual(second.pollUnsafe(), Exit.succeed([2, 3]))
+      }))
+
+    it.effect("keeps the order when a take that receives a collected message publishes", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const interrupted = yield* collect(subscription, 10)
+        yield* PubSub.publishAll(pubsub, [1, 2, 3])
+        yield* Effect.forkChild(Effect.andThen(PubSub.take(subscription), PubSub.publish(pubsub, 4)), {
+          startImmediately: true
+        })
+        const next = yield* Effect.forkChild(PubSub.takeAll(subscription), { startImmediately: true })
+        yield* Fiber.interrupt(interrupted)
+        assert.deepStrictEqual(next.pollUnsafe(), Exit.succeed([2, 3, 4]))
+      }))
+
+    it.effect("keeps the order when several takes collected in turns", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const first = yield* collect(subscription, 10)
+        const second = yield* collect(subscription, 10)
+        yield* PubSub.publishAll(pubsub, [1, 2, 3, 4, 5])
+        yield* Fiber.interrupt(first)
+        yield* Fiber.interrupt(second)
+        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [1, 2, 3, 4, 5])
+      }))
+
+    it.effect("delivers the collected messages before the final message of end", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        yield* PubSub.publish(pubsub, 1)
+        yield* Fiber.interrupt(yield* collect(subscription, 3))
+        yield* PubSub.end(pubsub, 0)
+        assert.deepStrictEqual(yield* PubSub.takeBetween(subscription, 3, 3), [1, 0, 0])
+        assert.strictEqual(yield* PubSub.remaining(subscription), 0)
+      }))
+
+    it.effect("releases the collected messages when unsubscribing", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.bounded<number>(1)
+        const scope = yield* Scope.make()
+        const subscription = yield* Scope.provide(PubSub.subscribe(pubsub), scope)
+        yield* PubSub.publish(pubsub, 1)
+        yield* Fiber.interrupt(yield* collect(subscription, 3))
+        yield* PubSub.publish(pubsub, 2)
+        const taker = yield* collect(subscription, 3)
+        yield* Scope.close(scope, Exit.void)
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(taker)))
+        assert.strictEqual(subscription.replayWindow.remaining, 0)
+        assert.deepStrictEqual(subscription.replayWindow.takeAll(), [])
+        assert.strictEqual(yield* PubSub.size(pubsub), 0)
+      }))
+  })
+
+  it.effect("takeBetween keeps its collected messages when releasing space throws", () =>
+    Effect.gen(function*() {
+      let fail = true
+      class FailingStrategy extends PubSub.BackPressureStrategy<number> {
+        override onPubSubEmptySpaceUnsafe(
+          ...args: Parameters<PubSub.BackPressureStrategy<number>["onPubSubEmptySpaceUnsafe"]>
+        ): void {
+          if (fail) {
+            fail = false
+            throw new Error("boom")
+          }
+          super.onPubSubEmptySpaceUnsafe(...args)
+        }
+      }
+      const pubsub = yield* PubSub.make<number>({
+        atomicPubSub: () => PubSub.makeAtomicBounded(2),
+        strategy: () => new FailingStrategy()
+      })
+      const subscription = yield* PubSub.subscribe(pubsub)
+      yield* PubSub.publishAll(pubsub, [1, 2])
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(PubSub.takeBetween(subscription, 3, 3))))
+      assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [1, 2])
+    }))
+
   it.effect("a take that starts waiting after unsubscribe is interrupted", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {
