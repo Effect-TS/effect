@@ -32,6 +32,7 @@ import * as KeyValueStore from "../persistence/KeyValueStore.ts"
 import type { Pipeable } from "../Pipeable.ts"
 import { hasProperty } from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
+import * as Result from "../Result.ts"
 import * as Scheduler from "../Scheduler.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
@@ -941,7 +942,8 @@ function makeStream<A, E>(
   ).pipe(
     Effect.catchCause((cause) => {
       const current = ctx.self<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>>()
-      if (Pull.isDoneCause(cause)) {
+      const done = Pull.filterDone(cause)
+      if (Result.isSuccess(done)) {
         const value = emitted ? Option.flatMap(current, AsyncResult.value) : Option.none()
         ctx.setSelf(
           Option.isSome(value)
@@ -949,7 +951,7 @@ function makeStream<A, E>(
             : AsyncResult.failWithPrevious(new Cause.NoSuchElementError(), { previous: current })
         )
       } else {
-        ctx.setSelf(AsyncResult.failureWithPrevious(cause as Cause.Cause<E>, { previous: current }))
+        ctx.setSelf(AsyncResult.failureWithPrevious(done.failure as Cause.Cause<E>, { previous: current }))
       }
       return Effect.void
     })
@@ -1378,13 +1380,14 @@ const makeStreamPullEffect = <A, E>(
           { done: boolean; items: Arr.NonEmptyArray<A> },
           Cause.NoSuchElementError | E
         > {
-          if (Pull.isDoneCause(cause)) {
+          const done = Pull.filterDone(cause)
+          if (Result.isSuccess(done)) {
             if (!Arr.isReadonlyArrayNonEmpty(acc)) {
               return Effect.fail(new Cause.NoSuchElementError(`Atom.pull: no items`))
             }
             return Effect.succeed({ done: true, items: acc as Arr.NonEmptyArray<A> })
           }
-          return Effect.failCause(cause as Cause.Cause<E>)
+          return Effect.failCause(done.failure as Cause.Cause<E>)
         },
         onSuccess(chunk) {
           let items: Arr.NonEmptyArray<A>
