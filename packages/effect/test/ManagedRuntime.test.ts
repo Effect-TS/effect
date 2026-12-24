@@ -1,6 +1,6 @@
 import { assert, describe, it, test } from "@effect/vitest"
 import { strictEqual } from "@effect/vitest/utils"
-import { Context, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime, Pool, Scope } from "effect"
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime, Pool, Scope } from "effect"
 
 describe("ManagedRuntime", () => {
   test("memoizes the layer build", async () => {
@@ -257,6 +257,61 @@ describe("ManagedRuntime", () => {
       yield* Fiber.join(first)
       yield* Fiber.join(second)
       assert.deepEqual(events, ["layer released", "second disposeEffect done"])
+    }))
+
+  const assertDisposed = Effect.fnUntraced(function*(runtime: ManagedRuntime.ManagedRuntime<never, never>) {
+    const assertDisposedExit = (exit: Exit.Exit<unknown, unknown>) => {
+      assert.isTrue(Exit.isFailure(exit))
+      if (Exit.isFailure(exit)) {
+        assert.isTrue(Exit.hasDies(exit))
+        strictEqual(Cause.squash(exit.cause), "ManagedRuntime disposed")
+      }
+    }
+
+    assertDisposedExit(runtime.runSyncExit(Effect.void))
+    assertDisposedExit(yield* Effect.promise(() => runtime.runPromiseExit(Effect.void)))
+    assertDisposedExit(yield* Fiber.await(runtime.runFork(Effect.void)))
+    assertDisposedExit(
+      yield* Effect.callback<Exit.Exit<void>>((resume) => {
+        runtime.runCallback(Effect.void, {
+          onExit: (exit) => resume(Effect.succeed(exit))
+        })
+      })
+    )
+    assert.throws(() => runtime.runSync(Effect.void))
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(Effect.promise(() => runtime.runPromise(Effect.void)))))
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(Effect.promise(() => runtime.context()))))
+  })
+
+  it.effect("rejects new work when the layer build completes during disposal", () =>
+    Effect.gen(function*() {
+      let released = 0
+      const runtime: ManagedRuntime.ManagedRuntime<never, never> = ManagedRuntime.make(
+        Layer.effectDiscard(Effect.gen(function*() {
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              released++
+            })
+          )
+          yield* Effect.yieldNow
+          yield* runtime.disposeEffect
+        }))
+      )
+
+      yield* Effect.exit(runtime.contextEffect)
+
+      strictEqual(released, 1)
+      yield* assertDisposed(runtime)
+    }))
+
+  it.effect("rejects new work after disposal when a kept contextEffect is run", () =>
+    Effect.gen(function*() {
+      const runtime = ManagedRuntime.make(Layer.empty)
+      const contextEffect = runtime.contextEffect
+      yield* runtime.disposeEffect
+      yield* Effect.exit(contextEffect)
+
+      yield* assertDisposed(runtime)
     }))
 
   test("a layer build interrupted by dispose can dispose the runtime", async () => {
