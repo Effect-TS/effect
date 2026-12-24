@@ -120,15 +120,17 @@ static NSHashTable<EffectUIKeyboardView *> *keyboardViews;
   void (^place)(void) = ^{
     for (EffectUIKeyboardView *view in keyboardViews) [view place];
   };
-  // The keyboard fades in place with this setting, so there's no slide to
-  // follow. A duration of 0 would still inherit the keyboard's.
-  if (UIAccessibilityPrefersCrossFadeTransitions()) {
+  NSTimeInterval duration = [info[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+  // There's no slide to follow when the keyboard changes height in one step,
+  // such as for a number pad, or fades in place with this setting. An animation
+  // of 0 seconds would still inherit the timing of the one around it.
+  if (duration <= 0 || UIAccessibilityPrefersCrossFadeTransitions()) {
     [UIView performWithoutAnimation:place];
     return;
   }
   // The keyboard's curve isn't a public one, but UIKit takes it as an option.
   UIViewAnimationOptions curve = [info[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
-  [UIView animateWithDuration:[info[UIKeyboardAnimationDurationUserInfoKey] doubleValue]
+  [UIView animateWithDuration:duration
                         delay:0
                       options:curve | UIViewAnimationOptionAllowUserInteraction |
                           UIViewAnimationOptionBeginFromCurrentState
