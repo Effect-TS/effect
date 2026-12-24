@@ -966,6 +966,45 @@ describe("PubSub", () => {
         assert.strictEqual(yield* PubSub.take(fast), 0)
       }))
 
+    it.effect("delivers a published message to every waiting subscriber when the first one ends the PubSub", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const first = yield* PubSub.subscribe(pubsub)
+        const second = yield* PubSub.subscribe(pubsub)
+        yield* Effect.forkChild(
+          PubSub.take(first).pipe(Effect.andThen(PubSub.end(pubsub, 0))),
+          { startImmediately: true }
+        )
+        const waiting = yield* Effect.forkChild(PubSub.take(second), { startImmediately: true })
+
+        yield* PubSub.publish(pubsub, 1)
+
+        assert.strictEqual(yield* Fiber.join(waiting), 1)
+        assert.strictEqual(yield* PubSub.take(second), 0)
+      }))
+
+    it.effect("delivers published messages before the final message to takers sharing a subscription", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const first = yield* PubSub.subscribe(pubsub)
+        const shared = yield* PubSub.subscribe(pubsub)
+        yield* Effect.forkChild(
+          PubSub.take(first).pipe(Effect.andThen(PubSub.end(pubsub, 0))),
+          { startImmediately: true }
+        )
+        const twice = yield* Effect.forkChild(
+          Effect.all([PubSub.take(shared), PubSub.take(shared)]),
+          { startImmediately: true }
+        )
+        const once = yield* Effect.forkChild(PubSub.take(shared), { startImmediately: true })
+
+        yield* PubSub.publishAll(pubsub, [1, 2, 3])
+
+        assert.deepStrictEqual(yield* Fiber.join(twice), [1, 3])
+        assert.strictEqual(yield* Fiber.join(once), 2)
+        assert.strictEqual(yield* PubSub.take(shared), 0)
+      }))
+
     it.effect("rejects a backpressured publish that yields before registering its surplus", () =>
       Effect.gen(function*() {
         const pubsub = yield* PubSub.bounded<number>(1)
