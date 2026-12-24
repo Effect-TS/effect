@@ -198,6 +198,16 @@ describe("toStandardSchemaV1", () => {
     ])
   })
 
+  it("sync decoding with concurrent fields that yield", () => {
+    const YieldingString = Schema.String.pipe(Schema.decode({
+      decode: SchemaGetter.transformEffect((s: string) => Effect.as(Effect.yieldNow, s)),
+      encode: SchemaGetter.passthrough()
+    }))
+    const schema = Schema.Struct({ a: YieldingString, b: YieldingString })
+    const standardSchema = Schema.toStandardSchemaV1(schema, { parseOptions: { concurrency: 2 } })
+    expectSyncSuccess(standardSchema, { a: "a", b: "b" }, { a: "a", b: "b" })
+  })
+
   describe("missing dependencies", () => {
     class MagicNumber extends Context.Service<MagicNumber, number>()("MagicNumber") {}
 

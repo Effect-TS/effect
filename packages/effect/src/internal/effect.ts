@@ -6051,19 +6051,36 @@ class RunSyncScheduler extends Scheduler.MixedScheduler {
   }
 }
 
-/** @internal */
-export const runSyncExitWith = <R>(context: Context.Context<R>) => {
+/**
+ * Runs all fibers of the effect until they finish or wait for something
+ * asynchronous. The returned fiber is still running only in the latter case.
+ *
+ * @internal
+ */
+const runForkSyncWith = <R>(context: Context.Context<R>) => {
   const runFork = runForkWith(context)
-  return <A, E>(effect: Effect.Effect<A, E, R>): Exit.Exit<A, E> => {
-    if (effectIsExit(effect)) return effect
+  return <A, E>(effect: Effect.Effect<A, E, R>): FiberImpl<A, E> => {
     const scheduler = new RunSyncScheduler()
     try {
       const fiber = runFork(effect, { scheduler }) as FiberImpl<A, E>
       scheduler.runToCompletion(fiber)
-      return fiber._exit ?? exitDie(new AsyncFiberError(fiber))
+      return fiber
     } finally {
       scheduler.isRunning = false
     }
+  }
+}
+
+/** @internal */
+export const runForkSync: <A, E>(effect: Effect.Effect<A, E>) => FiberImpl<A, E> = runForkSyncWith(Context.empty())
+
+/** @internal */
+export const runSyncExitWith = <R>(context: Context.Context<R>) => {
+  const runForkSync = runForkSyncWith(context)
+  return <A, E>(effect: Effect.Effect<A, E, R>): Exit.Exit<A, E> => {
+    if (effectIsExit(effect)) return effect
+    const fiber = runForkSync(effect)
+    return fiber._exit ?? exitDie(new AsyncFiberError(fiber))
   }
 }
 
