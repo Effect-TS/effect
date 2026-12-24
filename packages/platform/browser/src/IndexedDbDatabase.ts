@@ -297,6 +297,14 @@ export type AnySchema = IndexedDbSchema<
 /**
  * Creates the initial `IndexedDbSchema` from a version and an initialization migration run during database upgrade.
  *
+ * **Gotchas**
+ *
+ * Migrations, including those added with `add`, should only wait for their own
+ * queries. Waiting for anything else, such as a timer or a network request, lets
+ * the browser commit the upgrade transaction early. If the migration then fails,
+ * opening the database fails, but the committed changes and the new version
+ * remain and the migration does not run again.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -491,7 +499,11 @@ const layer = <DatabaseName extends string>(
           fiber = runForkWith(effect)
           fiber.addObserver((exit) => {
             if (exit._tag === "Failure") {
-              transaction.abort()
+              try {
+                transaction.abort()
+              } catch {
+                // The transaction has already finished, so there is nothing to abort.
+              }
               resume(exit)
             }
           })
