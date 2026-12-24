@@ -6,8 +6,7 @@ import { Duration, Effect, Schema, Stream } from "effect"
 import { Command, Component, Head, Subscription, UiSchema } from "effect/ui"
 import { GAME, GAME_SPEED } from "./constants.ts"
 
-// The game on every host: no host import. `SnakeGame.ts` adds a view and keys,
-// and `examples/ui/snake-tui` keeps a copy for the terminal.
+// The game on every host: no host import. A `SnakeGame.ts` adds a view and keys.
 
 export const GameState = Schema.Literals([
   "NotStarted",

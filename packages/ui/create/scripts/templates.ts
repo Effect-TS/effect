@@ -15,11 +15,19 @@ export interface Options {
   readonly tools: Readonly<Record<string, string>>
 }
 
+// Examples that run another example's sources. Their projects get a copy of
+// these files at the same paths, and refer to them there.
+const borrowed: Record<string, { readonly example: string; readonly files: ReadonlyArray<string> }> = {
+  "native-macos": { example: "native", files: ["src"] },
+  "snake-tui": { example: "snake", files: ["src/SnakeGameLogic.ts", "src/constants.ts", "src/domain"] }
+}
+
 // Lines only the repository needs, removed from the project. The build fails
 // when one no longer matches.
 const repositoryOnly: Record<string, Record<string, string>> = {
   "native-macos": {
-    "metro.config.mjs": `    // pnpm links the workspace packages from the repository.
+    "metro.config.mjs": `    // The screens are in ../native, and pnpm links the workspace packages from
+    // the repository.
     watchFolders: [Path.resolve(import.meta.dirname, "../../..")],
 `
   }
@@ -65,13 +73,17 @@ export const readTemplates = (options: Options): Array<Template> => {
   return templates
 }
 
-// The files git tracks in `directory`, or would.
-const readFiles = (directory: string) => {
+// The files git tracks at `paths` in `directory`, or would.
+const readFiles = (directory: string, paths: ReadonlyArray<string> = ["."]) => {
   const files: Record<string, File> = {}
-  const tracked = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "."], {
-    cwd: directory,
-    encoding: "utf8"
-  })
+  const tracked = execFileSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...paths],
+    {
+      cwd: directory,
+      encoding: "utf8"
+    }
+  )
   for (const file of tracked.split("\0").filter((file) => file !== "")) {
     const bytes = Fs.readFileSync(Path.join(directory, file))
     files[file] = bytes.includes(0) ? { base64: bytes.toString("base64") } : bytes.toString("utf8")
@@ -110,6 +122,8 @@ const readTemplate = (options: Context, name: string): Template => {
   }
 
   const manifest = JSON.parse(files["package.json"] as string)
+  const borrow = borrowed[name]
+  if (borrow !== undefined) copyBorrowed(options.root, name, borrow, files, manifest)
   if (typeof manifest.description !== "string") {
     throw new Error(`examples/ui/${name}/package.json needs a description for the example picker`)
   }
@@ -158,7 +172,7 @@ const readTemplate = (options: Context, name: string): Template => {
     dependencies: fromWorkspace(manifest.dependencies),
     devDependencies: sortKeys({ ...fromWorkspace(manifest.devDependencies), ...options.tools })
   })
-  files["tsconfig.json"] = json(flattenTsconfig(options.root, Path.join(directory, "tsconfig.json")))
+  files["tsconfig.json"] = json(flattenTsconfig(options.root, Path.join(directory, "tsconfig.json"), borrow?.example))
 
   for (const [file, content] of Object.entries(options.shared[target])) {
     if (file in files) throw new Error(`examples/ui/${name}/${file} would be replaced by the shared ${file}`)
@@ -178,6 +192,40 @@ const readTemplate = (options: Context, name: string): Template => {
     start: "dev" in scripts ? "dev" : "start",
     files: sortKeys(files)
   }
+}
+
+const copyBorrowed = (
+  root: string,
+  name: string,
+  { example, files: paths }: typeof borrowed[string],
+  files: Record<string, File>,
+  manifest: Record<string, Record<string, string>>
+) => {
+  // Paths into the other example, such as `../native/src/main.ts`.
+  for (const [file, content] of Object.entries(files)) {
+    if (typeof content === "string" && !file.includes("/")) files[file] = content.replaceAll(`"../${example}/`, "\"./")
+  }
+
+  const source = Path.join(root, "examples/ui", example)
+  for (const path of paths) {
+    const copied = Object.entries(readFiles(source, [path]))
+    if (copied.length === 0) throw new Error(`examples/ui/${example}/${path} no longer exists for ${name} to use`)
+    for (const [file, content] of copied) {
+      if (file in files) throw new Error(`examples/ui/${name}/${file} would be replaced by ${example}'s`)
+      files[file] = content
+    }
+  }
+
+  // Imports such as `"#domain/*": "snake/domain/*"` go through the other
+  // example's exports, which name the files copied above.
+  const { exports } = JSON.parse(read(Path.join(source, "package.json")))
+  for (const [specifier, target] of Object.entries(manifest.imports ?? {})) {
+    if (!target.startsWith(example + "/")) continue
+    const file = exports?.["." + target.slice(example.length)]
+    if (file === undefined) throw new Error(`examples/ui/${example} does not export ${target}, which ${name} imports`)
+    manifest.imports![specifier] = file
+  }
+  delete manifest.dependencies?.[example]
 }
 
 // Optional peers that an entry point loads.
@@ -277,7 +325,7 @@ const buildOptions = [
   "stripInternal"
 ]
 
-const flattenTsconfig = (root: string, file: string) => {
+const flattenTsconfig = (root: string, file: string, borrowedExample: string | undefined) => {
   const chain: Array<{ readonly directory: string; readonly config: Record<string, any> }> = []
   for (let current: string | undefined = file; current !== undefined;) {
     const config = parseJsonc(read(current))
@@ -294,6 +342,7 @@ const flattenTsconfig = (root: string, file: string) => {
         .map((pattern: string) =>
           Path.relative(example, Path.resolve(directory, pattern.replace("${configDir}", example)))
         )
+        .map((pattern: string) => pattern.replace(`../${borrowedExample}/`, ""))
         .filter((pattern: string) => !pattern.startsWith(".."))
     }
   }

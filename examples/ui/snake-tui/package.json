@@ -5,7 +5,8 @@
   "version": "0.0.0",
   "description": "Snake in the terminal, with DevToolsHeadless",
   "imports": {
-    "#domain/*": "./src/domain/*.ts"
+    "#SnakeGameLogic": "snake/SnakeGameLogic",
+    "#domain/*": "snake/domain/*"
   },
   "scripts": {
     "start": "node --experimental-ffi src/main.ts",
@@ -16,7 +17,8 @@
     "@effect/ui-devtools": "workspace:*",
     "@effect/ui-opentui": "workspace:*",
     "@opentui/core": "^0.9.12",
-    "effect": "workspace:*"
+    "effect": "workspace:*",
+    "snake": "workspace:*"
   },
   "devDependencies": {
     "@effect/vitest": "workspace:*",
