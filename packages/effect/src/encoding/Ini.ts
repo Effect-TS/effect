@@ -177,10 +177,7 @@ export const parse = (input: string): Record<string, unknown> => {
     if (current === output && key === last) {
       continue
     }
-    // A nested section listed earlier may already have created this parent
-    current[key] = current !== output && isRecord(current[key])
-      ? Object.assign(output[section], current[key])
-      : output[section]
+    current[key] = output[section]
     remove.push(section)
   }
   for (const section of remove) {
