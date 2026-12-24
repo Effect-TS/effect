@@ -9745,6 +9745,11 @@ export const runForkWith: <R>(
  *
  * The returned interruptor calls `fiber.interruptUnsafe`, optionally with an interruptor id.
  *
+ * **Gotchas**
+ *
+ * An error thrown by `onExit` is not thrown to the caller. It is rethrown in a
+ * microtask as an uncaught error, which terminates a Node.js process by default.
+ *
  * **Example** (Running with services and a callback)
  *
  * ```ts import.meta.vitest
@@ -9797,6 +9802,11 @@ export const runCallbackWith: <R>(
  *
  * The interruptor calls `fiber.interruptUnsafe` with the optional interruptor
  * id.
+ *
+ * **Gotchas**
+ *
+ * An error thrown by `onExit` is not thrown to the caller. It is rethrown in a
+ * microtask as an uncaught error, which terminates a Node.js process by default.
  *
  * **Example** (Running with a callback)
  *
