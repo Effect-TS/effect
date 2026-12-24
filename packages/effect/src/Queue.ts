@@ -745,7 +745,8 @@ export const offer: {
  * @since 4.0.0
  */
 export const offerUnsafe = <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): boolean => {
-  if (self.state._tag !== "Open") {
+  // A new offer never overtakes the ones already waiting.
+  if (self.state._tag !== "Open" || self.state.offers.size > 0) {
     return false
   } else if (self.messages.length >= self.capacity) {
     if (self.capacity <= 0 && self.state.takers.size > (self.strategy === "sliding" ? 0 : self.messages.length)) {
@@ -863,7 +864,7 @@ export const offerAll: {
  * @since 4.0.0
  */
 export const offerAllUnsafe = <A, E>(self: Enqueue<A, E>, messages: Iterable<A>): Array<A> => {
-  if (self.state._tag !== "Open") {
+  if (self.state._tag !== "Open" || self.state.offers.size > 0) {
     return Arr.fromIterable(messages)
   } else if (
     self.capacity === Number.POSITIVE_INFINITY ||
@@ -1604,8 +1605,11 @@ export const peek = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
     if (self.messages.length > 0 && self.messages.head) {
       return internalEffect.succeed(self.messages.head.array[self.messages.head.offset])
     }
-    // Pending offers on a rendezvous queue are not visible to peek.
-    return internalEffect.andThen(awaitTake(self, () => self.messages.length > 0), peek(self))
+    if (canTakeOffer(self)) {
+      const entry: Queue.OfferEntry<A> = self.state.offers.values().next().value!
+      return internalEffect.succeed(entry._tag === "Single" ? entry.message : entry.remaining[entry.offset])
+    }
+    return internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), peek(self))
   })
 
 /**
@@ -2027,7 +2031,8 @@ const releaseTakers = <A, E>(self: Enqueue<A, E>) => {
     if (!taker.ready()) continue
     self.state.takers.delete(taker)
     taker.resume(internalEffect.exitVoid)
-    if (self.messages.length === 0) {
+    // The remaining takers can still take directly from pending offers.
+    if (self.messages.length === 0 && !canTakeOffer(self)) {
       break
     }
   }
@@ -2076,7 +2081,12 @@ const suspendTake: <A, E>(f: () => Effect<A, E>) => Effect<A, E> = core.makePrim
 // A closing queue receives no more messages, so any remainder satisfies `min`.
 const canTake = <A, E>(self: Dequeue<A, E>, min: number): boolean =>
   self.messages.length >= (self.state._tag === "Closing" ? 1 : Math.min(min, self.capacity || 1)) ||
-  (self.capacity <= 0 && self.state._tag !== "Done" && self.state.offers.size > 0)
+  canTakeOffer(self)
+
+// At zero capacity nothing moves pending offers into the buffer, so takes read
+// them directly.
+const canTakeOffer = <A, E>(self: Enqueue<A, E> | Dequeue<A, E>): boolean =>
+  self.capacity <= 0 && self.state._tag !== "Done" && self.state.offers.size > 0
 
 // The readiness check and the taker registration run in one step, so no
 // message can arrive between them. Wake-ups resume with void and the caller

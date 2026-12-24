@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix zero-capacity `Queue` takers waiting forever beside a pending `Queue.offerAll` when another take receives the messages meant for them.
+Fix zero-capacity `Queue` takers and `Queue.peek` waiting forever beside pending offers, and stop new offers from being delivered ahead of offers that were already pending.

@@ -1038,6 +1038,29 @@ describe("Queue", () => {
       assert.deepStrictEqual(producer.pollUnsafe(), Exit.succeed([]))
     }))
 
+  it.effect("a resumed producer does not offer ahead of an older pending offer", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(2)
+      yield* Queue.offerAll(queue, [1, 2])
+      yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 3), Queue.offer(queue, 5)), { startImmediately: true })
+      yield* Effect.forkChild(Queue.offer(queue, 4), { startImmediately: true })
+
+      assert.deepStrictEqual(yield* Queue.takeAll(queue), [1, 2])
+      assert.deepStrictEqual(yield* Queue.takeAll(queue), [3, 4])
+      assert.deepStrictEqual(yield* Queue.takeAll(queue), [5])
+    }))
+
+  it.effect("zero-capacity peek views a pending offer without completing it", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(0)
+      const producer = yield* Effect.forkChild(Queue.offer(queue, 1), { startImmediately: true })
+      const peeked = yield* Effect.forkChild(Queue.peek(queue), { startImmediately: true })
+
+      assert.deepStrictEqual(peeked.pollUnsafe(), Exit.succeed(1))
+      assert.isUndefined(producer.pollUnsafe())
+      assert.strictEqual(yield* Queue.take(queue), 1)
+    }))
+
   it.effect("clear preserves a defect merged with Done", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.unbounded<number, Cause.Done>()
