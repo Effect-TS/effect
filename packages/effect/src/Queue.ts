@@ -818,7 +818,7 @@ export const offerAll: {
   // Admitting what fits and registering the rest are one step, so no take can
   // free capacity between them
   internalEffect.callbackNoSignal<Array<A>>((resume) => {
-    const remaining = offerAllUnsafe(self, messages)
+    const remaining = isAdmitting(self) ? Arr.fromIterable(messages) : offerAllUnsafe(self, messages)
     if (remaining.length === 0 || self.strategy === "dropping") {
       return resume(core.exitSucceed(remaining))
     }
@@ -2094,9 +2094,18 @@ const awaitTake = <A, E>(self: Dequeue<A, E>, ready: () => boolean) =>
 
 const offerOrWait = <A, E>(self: Enqueue<A, E>, message: A) =>
   internalEffect.callbackNoSignal<boolean>(
-    (resume) => offerUnsafe(self, message) ? resume(exitTrue) : waitToOffer(self, { _tag: "Single", message, resume }),
+    (resume) =>
+      !isAdmitting(self) && offerUnsafe(self, message)
+        ? resume(exitTrue)
+        : waitToOffer(self, { _tag: "Single", message, resume }),
     self
   )
+
+// Pending offers sit beside free capacity only while `releaseCapacity` admits
+// them one by one. A producer it resumes must offer behind the ones still
+// pending, and the same loop then admits that offer if it fits.
+const isAdmitting = <A, E>(self: Enqueue<A, E>): boolean =>
+  self.state._tag === "Open" && self.state.offers.size > 0 && self.messages.length < self.capacity
 
 const waitToOffer = <A, E>(self: Enqueue<A, E>, entry: Queue.OfferEntry<A>) => {
   if (self.state._tag !== "Open") return resumeUnoffered(entry)
@@ -2150,7 +2159,9 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
   for (const entry of self.state.offers) {
     let n = self.capacity - self.messages.length
     if (n <= 0) break
-    else if (entry._tag === "Single") {
+    // A producer resumed earlier in this loop can be waiting for these messages.
+    scheduleReleaseTaker(self as Queue<A, E>)
+    if (entry._tag === "Single") {
       MutableList.append(self.messages, entry.message)
       self.state.offers.delete(entry)
       entry.resume(exitTrue)
