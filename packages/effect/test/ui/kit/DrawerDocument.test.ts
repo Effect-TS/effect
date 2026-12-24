@@ -12,6 +12,7 @@ import {
   resizeObservers,
   retarget,
   tick,
+  transitioning,
   visualViewport
 } from "./utils/document.ts"
 
@@ -742,5 +743,79 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(observed, [
         { transition: "", ending: true }
       ])
+    }))
+
+  it.effect("follows the pointer without jumping when a swipe starts during a transition", () =>
+    Effect.gen(function*() {
+      const cases = [
+        {
+          direction: "down" as const,
+          offset: { y: 200 },
+          from: [10, 300] as [number, number],
+          to: [10, 260] as [number, number],
+          property: "--drawer-swipe-movement-y"
+        },
+        {
+          direction: "right" as const,
+          offset: { x: 200 },
+          from: [300, 10] as [number, number],
+          to: [260, 10] as [number, number],
+          property: "--drawer-swipe-movement-x"
+        }
+      ]
+      for (const { direction, from, offset, property, to } of cases) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const root = yield* mount({ direction })
+          sized(popup(), 400, 400)
+          yield* transitioning(popup(), offset)
+          drag(document.getElementById("handle")!, from, to)
+          assert.strictEqual(popup().style.getPropertyValue(property), "160px")
+          assert.strictEqual(
+            document.getElementById("backdrop")!.style.getPropertyValue("--drawer-swipe-progress"),
+            "0.4"
+          )
+          time += 200
+          pointer(document, "pointerup", to[0], to[1], 0)
+          yield* tick
+          assert.isTrue(root.model()!.open)
+          assert.notInclude(root.model()!.events, "RequestedClose:swipe")
+          assert.strictEqual(popup().style.getPropertyValue(property), "0px")
+          assert.strictEqual(popup().style.getPropertyValue("transition"), "")
+        }))
+      }
+    }))
+
+  it.effect("snaps from the popup's position when caught mid-transition between snap points", () =>
+    Effect.gen(function*() {
+      const { resize } = yield* resizeObservers
+      const root = yield* mount({ snapPoints: [300, 600] })
+      sized(popup(), 300, 600)
+      document.querySelectorAll("[role=presentation]").forEach((element) => sized(element, 300, 800))
+      resize()
+      yield* tick
+      const handle = document.getElementById("handle")!
+
+      drag(handle, [10, 300], [10, 100])
+      time += 200
+      pointer(document, "pointerup", 10, 100, 0)
+      yield* tick
+      assert.strictEqual(root.model()!.snapPoint, 600)
+      assert.strictEqual(
+        popup().style.getPropertyValue("--drawer-snap-point-offset"),
+        "0px"
+      )
+
+      yield* transitioning(popup(), {
+        y: 200,
+        offsetY: "--drawer-snap-point-offset"
+      })
+      drag(handle, [10, 200], [10, 260])
+      assert.strictEqual(movement(), "260px")
+      time += 200
+      pointer(document, "pointerup", 10, 260, 0)
+      yield* tick
+      assert.isTrue(root.model()!.open)
+      assert.strictEqual(root.model()!.snapPoint, 300)
+      assert.strictEqual(movement(), "0px")
     }))
 })

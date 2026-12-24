@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Swipe } from "effect/ui/kit"
-import { byId, container, tick } from "./utils/document.ts"
+import { byId, container, tick, transitioning } from "./utils/document.ts"
 
 const Message = UiSchema.TaggedEnum({
   Swiped: { event: Swipe.Event },
@@ -148,5 +148,28 @@ describe("Swipe in a document", { concurrent: false }, () => {
       assert.strictEqual(style("touch-action"), "manipulation")
       assert.strictEqual(style("--swipe-movement-y"), "-8px")
       assert.strictEqual(row.getAttribute("data-swipe-direction"), "up")
+    }))
+
+  it.effect("TrackSwipe follows the pointer without jumping when a swipe starts during a transition", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      const root = yield* BrowserHost.mountEffect(Page, {}, app)
+      yield* tick
+      const row = byId("row")
+      const style = (name: string) => row.style.getPropertyValue(name)
+      yield* transitioning(row, {
+        x: 50,
+        movementX: "--swipe-movement-x",
+        movementY: "--swipe-movement-y",
+        property: "translate"
+      })
+
+      drag(20, 0)
+      assert.strictEqual(style("--swipe-movement-x"), "70px")
+      release(20, 0)
+      yield* tick
+      assert.deepStrictEqual(root.model()!.log, ["Started", "Cancelled"])
+      assert.strictEqual(style("--swipe-movement-x"), "")
+      assert.strictEqual(style("transition"), "")
     }))
 })
