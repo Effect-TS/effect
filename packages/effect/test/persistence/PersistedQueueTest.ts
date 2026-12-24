@@ -242,6 +242,9 @@ export const suiteWith = <R>(
           schema: Item
         })
 
+        // every store can represent a century
+        yield* queue.offer({ n: 0n }, { delay: "36500 days" })
+
         // A store that cannot represent the delay must fail with PersistedQueueError;
         // otherwise it must store the delayed element and reserve its id.
         const freshId = "very-long-delay-id"
