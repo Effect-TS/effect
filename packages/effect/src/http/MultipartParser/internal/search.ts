@@ -53,6 +53,8 @@ export function make(
   // starts a multipart needle cannot occur in the boundary, so partial matches
   // never overlap and the search stays linear for any boundary a client sends.
   function indexOf(chunk: Uint8Array, needle: Uint8Array, fromIndex: number): number {
+    // an empty match would never advance `write`
+    if (needle.length === 0) return -1
     const lastIndex = needle.length - 1
     const chunkLength = chunk.length
     let end = fromIndex + lastIndex

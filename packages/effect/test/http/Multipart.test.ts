@@ -2,6 +2,7 @@ import { describe, it } from "@effect/vitest"
 import { ByteSize, Effect, ErrorReporter, FileSystem, identity, Path, Schema, Sink, Stream, Unify } from "effect"
 import { HttpClientRequest, HttpIncomingMessage, HttpServerRequest, Multipart, MultipartParser } from "effect/http"
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable"
+import * as Search from "effect/http/MultipartParser/Search"
 import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert"
 
 describe("Multipart", () => {
@@ -554,6 +555,16 @@ describe("Multipart", () => {
 
     deepStrictEqual(errors, [])
     deepStrictEqual(fields, [value])
+  })
+
+  it("passes chunks through when the search string is empty", () => {
+    const chunks: Array<[number, Uint8Array]> = []
+    const search = Search.make("", (index, chunk) => chunks.push([index, chunk]))
+
+    search.write(Uint8Array.of(65))
+    search.end()
+
+    deepStrictEqual(chunks, [[0, Uint8Array.of(65)]])
   })
 
   it.effect("returns distinct persisted file paths as non-stream parts", () =>
