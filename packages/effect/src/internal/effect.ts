@@ -3179,13 +3179,21 @@ export const catchFilter: {
       const result = filter(error.success)
       if (Result.isSuccess(result)) return f(result.success)
       if (orElse) return orElse(result.failure)
-      if (cause.reasons.length === 1 && result.failure === error.success as unknown) {
+      if (cause.reasons.length === 1 && Object.is(result.failure, error.success)) {
         return failCause(cause as any as Cause.Cause<E3>)
       }
-      return failCause(causeMap(cause, (e): any => {
-        const rejected = e === error.success ? result : filter(e)
-        return Result.isFailure(rejected) ? rejected.failure : e
-      }))
+      const reasons: Array<Cause.Reason<any>> = []
+      let first = true
+      for (const reason of cause.reasons) {
+        if (!isFailReason(reason)) {
+          reasons.push(reason)
+          continue
+        }
+        const rejected = first ? result : filter(reason.error)
+        first = false
+        if (Result.isFailure(rejected)) reasons.push(new Fail(rejected.failure, reason.annotations))
+      }
+      return failCause(causeFromReasons(reasons))
     })
 )
 

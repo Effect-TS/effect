@@ -3692,7 +3692,7 @@ export const catchIf: {
  * The filter runs on typed failures extracted from the `Cause`. Successful
  * filter results are passed to `f`; failed filter results are passed to
  * `orElse` when provided. Without `orElse`, the effect fails with the failed
- * filter results, and the rest of the cause is preserved.
+ * filter results, and interrupts are preserved.
  *
  * **Gotchas**
  *
@@ -3702,7 +3702,8 @@ export const catchIf: {
  *
  * If the cause contains several typed errors, such as when a finalizer also
  * fails, only the first one decides whether the handler runs. When it matches,
- * the others are discarded.
+ * the others are discarded. When it does not match and there is no `orElse`,
+ * later errors that match are discarded.
  *
  * @see {@link catchIf} for predicate-based recovery from typed errors
  * @see {@link catchTag} for recovering from a single tagged error

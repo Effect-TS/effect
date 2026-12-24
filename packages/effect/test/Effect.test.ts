@@ -4387,11 +4387,12 @@ describe("Effect", () => {
   })
 
   describe("catchFilter", () => {
-    it.effect("re-fails with the filter failure", () =>
+    it.effect("re-fails with only the filter failures", () =>
       Effect.gen(function*() {
         const exit = yield* Effect.failCause(Cause.fromReasons<string | number>([
           Cause.makeFailReason(1),
           Cause.makeInterruptReason(1),
+          Cause.makeFailReason("accepted"),
           Cause.makeFailReason(2)
         ])).pipe(
           Effect.catchFilter(
