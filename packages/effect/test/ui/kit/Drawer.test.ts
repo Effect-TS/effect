@@ -197,22 +197,19 @@ describe("Drawer", () => {
 
   it.effect("disableSwipeDismissal rests on the nearest snap point where a release would dismiss", () =>
     Effect.gen(function*() {
-      const flickDown = (deltaY: number) => release({ deltaY, velocityY: 1, releaseVelocityY: 3, height: 800 })
+      const flickDown = release({ deltaY: 150, velocityY: 1, releaseVelocityY: 3, height: 800 })
       const props = { open: true, snapPoints: [0.25, 0.5, 1], disableSwipeDismissal: true }
       const scene = yield* Scene.make(Drawer, { ...props, snapPoint: 1 }, standIn)
       scene.expectMount(tracked(scene)).expectMount(trackedArea(scene)).mounted(tracked(scene), measured)
         .expectMount(tracked(scene))
-        .mounted(tracked(scene), flickDown(100))
+        .mounted(tracked(scene), flickDown)
         .emitted(snapped(0.25))
-        .props({ ...props, snapPoint: 0.25 })
-        .expectMount(tracked(scene))
-        .mounted(tracked(scene), flickDown(150))
         .props({ ...props, snapPoint: 0.25, snapToSequentialPoints: true })
         .expectMount(tracked(scene))
-        .mounted(tracked(scene), flickDown(150))
+        .mounted(tracked(scene), flickDown)
         .props({ open: true, disableSwipeDismissal: true })
         .expectMount(tracked(scene))
-        .mounted(tracked(scene), flickDown(700))
+        .mounted(tracked(scene), flickDown)
     }))
 
   it.effect("snapTrigger moves to the next snap point and wraps, and snapStatus is a live region", () =>

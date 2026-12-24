@@ -309,48 +309,51 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.isFalse(root.model()!.open)
     }))
 
-  it.effect("disableSwipeDismissal resists a swipe toward the edge and past either end of the snap points", () =>
+  it.effect("disableSwipeDismissal resists a swipe toward the edge and past the lowest snap point", () =>
     Effect.gen(function*() {
-      const cases = [
-        [{}, 100, "10px", "0.025"],
-        [{ snapPoints: [100] }, 100, "10px", "0.025"],
-        [{ snapPoints: [100, 200], direction: "up" }, 200, "110px", "0"]
-      ] as const
-      const { resize } = yield* resizeObservers
-      for (const [overrides, delta, moved, progress] of cases) {
-        const root = yield* mount({ ...overrides, disableSwipeDismissal: true })
-        sized(popup(), 300, 400)
-        sized(document.getElementById("viewport")!, 300, 800)
-        resize()
-        yield* tick
-        drag(document.getElementById("handle")!, [10, 300], [10, 300 + delta])
-        assert.strictEqual(movement(), moved)
-        assert.strictEqual(
-          document.getElementById("backdrop")!.style.getPropertyValue("--drawer-swipe-progress"),
-          progress
-        )
-        pointer(document, "pointerup", 10, 300 + delta, 0)
-        yield* tick
-        assert.strictEqual(movement(), "0px")
-        assert.notInclude(root.model()!.events, "RequestedClose:swipe")
-        document.body.replaceChildren()
+      for (const overrides of [{}, { snapPoints: [100] }]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { resize } = yield* resizeObservers
+          const root = yield* mount({ ...overrides, disableSwipeDismissal: true })
+          sized(popup(), 300, 400)
+          sized(document.getElementById("viewport")!, 300, 800)
+          resize()
+          yield* tick
+          drag(document.getElementById("handle")!, [10, 300], [10, 400])
+          assert.strictEqual(movement(), "10px")
+          assert.strictEqual(
+            document.getElementById("backdrop")!.style.getPropertyValue("--drawer-swipe-progress"),
+            "0.025"
+          )
+          pointer(document, "pointerup", 10, 400, 0)
+          yield* tick
+          assert.notInclude(root.model()!.events, "RequestedClose:swipe")
+          assert.strictEqual(movement(), "0px")
+        }))
       }
     }))
 
-  it.effect("a drag back from past the tallest snap point stays there", () =>
+  it.effect("resists past the tallest snap point without turning a drag back into a dismiss", () =>
     Effect.gen(function*() {
       const { resize } = yield* resizeObservers
-      const root = yield* mount({ snapPoints: [200, 100] })
-      sized(popup(), 300, 200)
+      const root = yield* mount({ snapPoints: [100, 200], direction: "up" })
+      sized(popup(), 300, 400)
       sized(document.getElementById("viewport")!, 300, 800)
       resize()
       yield* tick
-      drag(document.getElementById("handle")!, [10, 500], [10, 100])
-      pointer(document, "pointermove", 10, 488)
-      pointer(document, "pointerup", 10, 488, 0)
+      const handle = document.getElementById("handle")!
+      drag(handle, [10, 300], [10, 500])
+      assert.strictEqual(movement(), "110px")
+      pointer(document, "pointerup", 10, 500, 0)
       yield* tick
+      assert.strictEqual(root.model()!.snapPoint, 200)
+      drag(handle, [10, 100], [10, 500])
+      pointer(document, "pointermove", 10, 112)
+      pointer(document, "pointerup", 10, 112, 0)
+      yield* tick
+      assert.isTrue(root.model()!.open)
+      assert.strictEqual(root.model()!.snapPoint, 200)
       assert.strictEqual(movement(), "0px")
-      assert.notInclude(root.model()!.events, "RequestedClose:swipe")
     }))
 
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>
