@@ -6568,6 +6568,12 @@ describe("Stream", () => {
         )
       }))
 
+    it.effect("Channel.runIntoPubSub - discards the done value of the channel", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        strictEqual(yield* Channel.runIntoPubSub(Channel.end("done"), pubsub), undefined)
+      }))
+
     it.effect("runIntoPubSub - keeps pulling when a dropping PubSub is full", () =>
       Effect.gen(function*() {
         let streamPulled = 0

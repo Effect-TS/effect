@@ -9132,8 +9132,8 @@ export const toPubSub: {
  * The channel's output values are published as individual PubSub messages. Use
  * `options.shutdownOnEnd` to shut down the PubSub when channel execution ends.
  *
- * If the `PubSub` is ended or shut down first, the channel is no longer pulled
- * and the effect completes with `void`.
+ * The effect completes with `void` and discards the done value of the channel. If
+ * the `PubSub` is ended or shut down first, the channel is no longer pulled.
  *
  * @stability stable
  * @category destructors
@@ -9165,6 +9165,7 @@ export const runIntoPubSub: {
     } | undefined
   ) =>
     runWhilePubSubOpen(self, pubsub, (value) => PubSub.publish(pubsub, value)).pipe(
+      Effect.asVoid,
       options?.shutdownOnEnd === true ? Effect.ensuring(PubSub.shutdown(pubsub)) : identity_
     )
 )
