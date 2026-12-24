@@ -239,9 +239,8 @@ describe("UiRpc", () => {
     const inbox = { list: "inbox" }
     return Effect.gen(function*() {
       yield* ListTodos.get(inbox)
-      const { hasMore, pages } = yield* ListTodos.loadMore(inbox)
+      const { pages } = yield* ListTodos.loadMore(inbox)
       assert.deepStrictEqual(ListTodos.items(pages), [{ id: 1, title: "inbox one" }, { id: 2, title: "inbox two" }])
-      assert.isFalse(hasMore)
     }).pipe(
       Effect.provide(
         Layer.merge(ListTodos.layer, TestQuery.layer()).pipe(

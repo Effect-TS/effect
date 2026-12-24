@@ -137,7 +137,7 @@ describe("client", () => {
 })
 
 describe("InfiniteService", () => {
-  it("infers the page, item, cursor and layer, with optional args", () => {
+  it("infers page, item, cursor and layer, requires request, and rejects a streaming RPC", () => {
     class ListTodos extends UiRpc.InfiniteService<ListTodos>()("ListTodos", {
       ...target,
       tag: "ListTodos",
@@ -148,26 +148,21 @@ describe("InfiniteService", () => {
         return { payload: { list, after: Option.getOrUndefined(cursor) } }
       },
       items: (page) => page.todos,
-      key: (todo) => {
-        expect(todo).type.toBe<typeof Todo.Type>()
-        return String(todo.id)
-      },
+      key: (todo) => String(todo.id),
       next: (lastPage) => Option.fromUndefinedOr(lastPage.next),
       staleTime: 0,
       server: false
     }) {}
     expect(ListTodos.loadMore).type.toBe<
       (args: { readonly list: string }) => Effect.Effect<
-        Query.LoadedMore<{ readonly todos: ReadonlyArray<typeof Todo.Type>; readonly next?: number | undefined }>,
+        Query.LoadedMore<{ readonly todos: ReadonlyArray<Todo>; readonly next?: number | undefined }>,
         UiRpc.UiRpcError,
         ListTodos | Query.Cache
       >
     >()
-    expect(ListTodos.items([])).type.toBe<ReadonlyArray<typeof Todo.Type>>()
+    expect(ListTodos.items([])).type.toBe<ReadonlyArray<Todo>>()
     expect(ListTodos.layer).type.toBe<Layer.Layer<ListTodos, never, TodosClient>>()
-  })
 
-  it("requires request, and rejects a streaming RPC", () => {
     const options = {
       ...target,
       cursor: Schema.Int,

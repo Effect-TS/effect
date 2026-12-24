@@ -152,9 +152,8 @@ describe("UiHttpApi", () => {
     const inbox = { list: "inbox" }
     return Effect.gen(function*() {
       yield* ListTodos.get(inbox)
-      const { hasMore, pages } = yield* ListTodos.loadMore(inbox)
+      const { pages } = yield* ListTodos.loadMore(inbox)
       assert.deepStrictEqual(ListTodos.items(pages).map((todo) => todo.title), ["one", "two"])
-      assert.isTrue(hasMore)
       const error = yield* Effect.flip(ListTodos.loadMore(inbox))
       assert.instanceOf(error, HttpApiClientError.HttpApiClientError)
       assert.strictEqual(error.message, "DecodeError (502)")

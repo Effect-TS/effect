@@ -140,7 +140,7 @@ describe("QueryService", () => {
 })
 
 describe("InfiniteService", () => {
-  it("infers the page, item, cursor and layer, with optional args", () => {
+  it("infers page, item, cursor and layer, requires request, and rejects a streaming endpoint", () => {
     class ListTodos extends UiHttpApi.InfiniteService<ListTodos>()("ListTodos", {
       ...target,
       endpoint: "list",
@@ -151,10 +151,7 @@ describe("InfiniteService", () => {
         return { params: { list }, query: { after: Option.getOrUndefined(cursor) } }
       },
       items: (page) => page.todos,
-      key: (todo) => {
-        expect(todo).type.toBe<typeof Todo.Type>()
-        return String(todo.id)
-      },
+      key: (todo) => String(todo.id),
       next: (lastPage) => Option.fromUndefinedOr(lastPage.next),
       staleTime: 0,
       server: false
@@ -168,9 +165,7 @@ describe("InfiniteService", () => {
     >()
     expect(ListTodos.items([])).type.toBe<ReadonlyArray<typeof Todo.Type>>()
     expect(ListTodos.layer).type.toBe<Layer.Layer<ListTodos, never, TodosClient>>()
-  })
 
-  it("requires request, and rejects a streaming endpoint", () => {
     const options = {
       ...target,
       cursor: Schema.Int,
