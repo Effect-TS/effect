@@ -46,12 +46,25 @@ export interface FromHeaders {
  * A span created with `Tracer.DisablePropagation` is encoded as its nearest
  * propagating ancestor. When it has none, the headers are empty.
  *
+ * With `skipUnreported`, spans made by the default tracer are skipped the same
+ * way, because nothing reports them. The nearest ancestor that is not one is
+ * encoded instead. This forwards a context extracted from an upstream request,
+ * and sends no headers when there is none, as the OpenTelemetry Trace API
+ * requires when no tracer is installed:
+ * https://opentelemetry.io/docs/specs/otel/trace/api/#behavior-of-the-api-in-the-absence-of-an-installed-sdk
+ *
  * @stability unstable
  * @category encoding
  * @since 4.0.0
  */
-export const toHeaders = (span: Tracer.Span): Headers.Headers => {
-  const propagated = filterDisablePropagation(span)
+export const toHeaders = (
+  span: Tracer.Span,
+  options?: {
+    /** Skip spans made by the default tracer, which reports nothing. */
+    readonly skipUnreported?: boolean | undefined
+  }
+): Headers.Headers => {
+  const propagated = options?.skipUnreported ? filterUnreported(span) : filterDisablePropagation(span)
   if (Option.isNone(propagated)) return Headers.empty
   const { sampled, spanId, traceId } = propagated.value
   const parent = propagated.value._tag === "Span" ? Option.getOrUndefined(propagated.value.parent) : undefined
@@ -59,6 +72,15 @@ export const toHeaders = (span: Tracer.Span): Headers.Headers => {
     b3: `${traceId}-${spanId}-${sampled ? "1" : "0"}${parent === undefined ? "" : `-${parent.spanId}`}`,
     traceparent: `00-${traceId.padStart(32, "0")}-${spanId}-${sampled ? "01" : "00"}`
   })
+}
+
+// The default tracer makes only `NativeSpan` values, and reports them nowhere.
+const filterUnreported = (span: Tracer.AnySpan | undefined): Option.Option<Tracer.AnySpan> => {
+  const propagated = filterDisablePropagation(span)
+  if (Option.isNone(propagated) || propagated.value._tag !== "Span") return propagated
+  return propagated.value instanceof Tracer.NativeSpan
+    ? filterUnreported(Option.getOrUndefined(propagated.value.parent))
+    : propagated
 }
 
 /**
