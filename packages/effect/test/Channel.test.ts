@@ -961,6 +961,20 @@ describe("Channel", () => {
         assert.deepStrictEqual(caughtDefect, [[1], "finalizer"])
       }))
 
+    it.effect("pipeToOrFail does not let the other channel catch the defect", () =>
+      Effect.gen(function*() {
+        const exit = yield* channel.pipe(
+          Channel.pipeToOrFail(
+            Channel.identity<readonly [number], never, void>().pipe(
+              Channel.catchDefect(() => Channel.succeed("recovered"))
+            )
+          ),
+          Channel.runDrain,
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.die("finalizer"))
+      }))
+
     it.effect("fromWritableStream aborts the writable when closeOnDone is false", () =>
       Effect.gen(function*() {
         let abortReason: unknown = undefined

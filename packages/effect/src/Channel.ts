@@ -4355,7 +4355,8 @@ export const catchCause: {
       let currentPull: Pull.Pull<OutElem | OutElem1, OutErr1, OutDone | OutDone1, Env | Env1> = pull.pipe(
         Effect.catchCause((cause): Pull.Pull<OutElem1, OutErr1, OutDone | OutDone1, Env1> => {
           const done = Pull.filterDone(cause)
-          if (Result.isSuccess(done)) {
+          // Upstream failures from `pipeToOrFail` bypass the handler.
+          if (Result.isSuccess(done) || hasUpstreamFailure(done.failure)) {
             return Effect.failCause(cause as Cause.Cause<Cause.Done<OutDone>>)
           }
           const toClose = forkedScope
