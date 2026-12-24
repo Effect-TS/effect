@@ -3576,18 +3576,19 @@ export const orElseSucceed: {
 export const firstSuccessOf = <Eff extends Effect.Effect<any, any, any>>(
   effects: Iterable<Eff>
 ): Effect.Effect<Effect.Success<Eff>, Effect.Error<Eff>, Effect.Services<Eff>> =>
-  suspend(() => {
-    const iterator = effects[Symbol.iterator]()
-    let state = iterator.next()
-    if (state.done) {
+  withFiber((fiber) => {
+    const cursor = makeCursor(fiber, effects[Symbol.iterator]())
+    if (!cursor.next()) {
       return die(new Error("Received an empty collection of effects"))
     }
-    function loop(current: IteratorYieldResult<Eff>): Eff {
-      const next = iterator.next()
-      if (next.done) return current.value
-      return catch_(current.value, (_) => loop(next)) as any
-    }
-    return loop(state)
+    // Advances only after a failure, so unused fallbacks are never read
+    const loop = (current: Eff): Eff =>
+      catchCauseFilter(
+        current,
+        findRecoverableError as any,
+        (_, cause) => cursor.next() ? loop(cursor.value) : failCause(cause)
+      ) as any
+    return loop(cursor.value)
   })
 
 /** @internal */
@@ -5014,6 +5015,35 @@ export const validate: {
     )
 )
 
+interface Cursor<A> {
+  /** The current element, once `next` returns `true`. */
+  value: A
+  readonly next: () => boolean
+}
+
+// Reads an iterator across effects as `for...of` does: each result is read
+// once, and the iterator is closed when the current `withFiber` evaluation
+// exits, unless it is exhausted or reading a result threw. Only call inside
+// `withFiber`.
+const makeCursor = <A>(fiber: Fiber.Fiber<unknown, unknown>, iterator: Iterator<A>): Cursor<A> => {
+  let open = true
+  const self: Cursor<A> = {
+    value: undefined as A,
+    next() {
+      open = false
+      const result = iterator.next()
+      if (result.done) return false
+      self.value = result.value
+      return open = true
+    }
+  }
+  onExitUnsafe(fiber, () => {
+    if (open) iterator.return?.()
+    return undefined
+  })
+  return self
+}
+
 /** @internal */
 export const findFirst: {
   <A, E, R>(
@@ -5029,32 +5059,20 @@ export const findFirst: {
     elements: Iterable<A>,
     predicate: (a: A, i: number) => Effect.Effect<boolean, E, R>
   ): Effect.Effect<Option.Option<A>, E, R> =>
-    suspend(() => {
-      const iterator = elements[Symbol.iterator]()
-      const next = iterator.next()
-      if (!next.done) {
-        return findFirstLoop(iterator, 0, predicate, next.value)
-      }
-      return succeed(Option.none())
-    })
+    withFiber((fiber) => findFirstLoop(makeCursor(fiber, elements[Symbol.iterator]()), 0, predicate))
 )
 
 const findFirstLoop = <A, E, R>(
-  iterator: Iterator<A>,
+  cursor: Cursor<A>,
   index: number,
-  predicate: (a: A, i: number) => Effect.Effect<boolean, E, R>,
-  value: A
+  predicate: (a: A, i: number) => Effect.Effect<boolean, E, R>
 ): Effect.Effect<Option.Option<A>, E, R> =>
-  flatMap(predicate(value, index), (keep) => {
-    if (keep) {
-      return succeed(Option.some(value))
-    }
-    const next = iterator.next()
-    if (!next.done) {
-      return findFirstLoop(iterator, index + 1, predicate, next.value)
-    }
-    return succeed(Option.none())
-  })
+  cursor.next()
+    ? flatMap(
+      predicate(cursor.value, index),
+      (keep) => keep ? succeed(Option.some(cursor.value)) : findFirstLoop(cursor, index + 1, predicate)
+    )
+    : succeed(Option.none())
 
 /** @internal */
 export const findFirstFilter: {
@@ -5071,32 +5089,23 @@ export const findFirstFilter: {
     elements: Iterable<A>,
     filter: (input: A, i: number) => Effect.Effect<Result.Result<B, X>, E, R>
   ): Effect.Effect<Option.Option<B>, E, R> =>
-    suspend(() => {
-      const iterator = elements[Symbol.iterator]()
-      const next = iterator.next()
-      if (!next.done) {
-        return findFirstFilterLoop(iterator, 0, filter, next.value)
-      }
-      return succeed(Option.none())
-    })
+    withFiber((fiber) => findFirstFilterLoop(makeCursor(fiber, elements[Symbol.iterator]()), 0, filter))
 )
 
 const findFirstFilterLoop = <A, B, X, E, R>(
-  iterator: Iterator<A>,
+  cursor: Cursor<A>,
   index: number,
-  filter: (input: A, i: number) => Effect.Effect<Result.Result<B, X>, E, R>,
-  value: A
+  filter: (input: A, i: number) => Effect.Effect<Result.Result<B, X>, E, R>
 ): Effect.Effect<Option.Option<B>, E, R> =>
-  flatMap(filter(value, index), (result) => {
-    if (Result.isSuccess(result)) {
-      return succeed(Option.some(result.success))
-    }
-    const next = iterator.next()
-    if (!next.done) {
-      return findFirstFilterLoop(iterator, index + 1, filter, next.value)
-    }
-    return succeed(Option.none())
-  })
+  cursor.next()
+    ? flatMap(
+      filter(cursor.value, index),
+      (result) =>
+        Result.isSuccess(result)
+          ? succeed(Option.some(result.success))
+          : findFirstFilterLoop(cursor, index + 1, filter)
+    )
+    : succeed(Option.none())
 
 /** @internal */
 export const whileLoop: <A, E, R>(options: {
@@ -5149,11 +5158,11 @@ export const forEach: {
     readonly discard?: boolean | undefined
   }
 ): Effect.Effect<any, E, R> =>
-  suspend(() => {
+  withFiber((fiber) => {
     const concurrency = resolveConcurrency(options?.concurrency)
 
     if (concurrency === 1) {
-      return forEachSequential(iterable, f, options)
+      return forEachSequential(fiber, iterable, f, options)
     }
 
     const items = Arr.fromIterable(iterable)
@@ -5174,15 +5183,16 @@ export const head = <A, E, R>(
   self: Effect.Effect<Iterable<A>, E, R>
 ): Effect.Effect<A, E | Cause.NoSuchElementError, R> =>
   flatMap(self, (elements) => {
-    const result = elements[Symbol.iterator]().next()
-    return result.done ? fail(new NoSuchElementError()) : succeed(result.value)
+    for (const element of elements) return succeed(element)
+    return fail(new NoSuchElementError())
   })
 
 const arrayValues = Array.prototype[Symbol.iterator]
 const noArgs: [] = []
 
-// Runs inside the `suspend` of `forEach`.
+// Runs inside the `withFiber` of `forEach`.
 const forEachSequential = <A, B, E, R>(
+  fiber: Fiber.Fiber<unknown, unknown>,
   iterable: Iterable<A>,
   f: (a: A, index: number) => Effect.Effect<B, E, R>,
   options?: {
@@ -5209,14 +5219,13 @@ const forEachSequential = <A, B, E, R>(
       }
     })
   } else {
-    const iterator = Reflect.apply(iterate, iterable, noArgs)
-    let state = iterator.next()
+    const cursor = makeCursor(fiber, Reflect.apply(iterate, iterable, noArgs))
     loop = whileLoop({
-      while: () => !state.done,
-      body: () => f(state.value!, index++),
+      // Runs once before each `body`, so it also advances the iterator
+      while: cursor.next,
+      body: () => f(cursor.value, index++),
       step: (b) => {
         if (out) out.push(b)
-        state = iterator.next()
       }
     })
   }
