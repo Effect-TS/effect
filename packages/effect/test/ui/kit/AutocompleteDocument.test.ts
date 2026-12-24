@@ -353,6 +353,20 @@ const type = (value: string) => {
     })
   )
 }
+// happy-dom doesn't fire a button's click from Enter, as the browser does.
+const enterTrigger = () => {
+  const trigger = document.getElementById("trigger")!
+  const down = new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true
+  })
+  trigger.dispatchEvent(down)
+  if (!down.defaultPrevented) {
+    trigger.dispatchEvent(new PointerEvent("click", { bubbles: true, detail: 0 }))
+  }
+  return down
+}
 
 describe("Autocomplete in a document", { concurrent: false }, () => {
   it.effect("with submitOnItemClick, Enter or a click on an item submits the form with the picked label", () =>
@@ -497,6 +511,49 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
         "Updated \"Banana\" item-press",
         "RequestedClose item-press",
         "Submitted \"Banana\""
+      ])
+    }).pipe(Effect.scoped))
+
+  it.effect("with inputInPopup, Enter on the trigger opens the popup and its release leaves it open, while Enter in the input still closes it", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const root = yield* BrowserHost.mountEffect(InPopup, {}, yield* container)
+      yield* tick
+      document.getElementById("trigger")!.focus()
+      const down = enterTrigger()
+      yield* tick
+      assert.isTrue(root.model()?.open)
+      assert.strictEqual(document.activeElement, input())
+      input().dispatchEvent(
+        new KeyboardEvent("keyup", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true
+        })
+      )
+      yield* tick
+      assert.isTrue(root.model()?.open)
+      assert.isTrue(down.defaultPrevented)
+      assert.deepStrictEqual(root.model()?.log, ["RequestedOpen trigger-press"])
+      const inDown = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true
+      })
+      input().dispatchEvent(inDown)
+      assert.isFalse(inDown.defaultPrevented)
+      input().dispatchEvent(
+        new KeyboardEvent("keyup", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true
+        })
+      )
+      yield* tick
+      assert.isFalse(root.model()?.open)
+      assert.deepStrictEqual(root.model()?.log, [
+        "RequestedOpen trigger-press",
+        "RequestedClose none"
       ])
     }).pipe(Effect.scoped))
 

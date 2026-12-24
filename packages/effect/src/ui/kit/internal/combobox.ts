@@ -224,6 +224,9 @@ export const Model = Schema.Struct({
   closeQuery: Schema.NullOr(Schema.String),
   pressedItem: Schema.NullOr(Schema.String),
   pressing: Schema.Boolean,
+  // An Enter press that opened the popup from the trigger; its keyup reaches
+  // the input and must not close the popup.
+  enterFromTrigger: Schema.Boolean,
   typeahead: Typeahead.State,
   placement: Schema.NullOr(Positioning.Placement),
   completion: Schema.NullOr(
@@ -254,6 +257,7 @@ export const init = (): Model => ({
   closeQuery: null,
   pressedItem: null,
   pressing: false,
+  enterFromTrigger: false,
   typeahead: Typeahead.initial,
   placement: null,
   completion: null,
@@ -495,6 +499,7 @@ const open = <E, V extends string>(
     focusLeft: false,
     pressedItem: null,
     typeahead: Typeahead.reset,
+    enterFromTrigger: false,
     pressing: reason === "trigger-press" && props.inputInPopup === true &&
       (method === "mouse" || method === "pen")
   }).emit(props.emits.requestedOpen(reason))
@@ -552,6 +557,7 @@ const dismiss = <E, V extends string>(
     focusLeft,
     pointer: false,
     pressing: false,
+    enterFromTrigger: false,
     completion: null
   })
     .emit(props.emits.requestedClose(reason))
@@ -683,7 +689,7 @@ const edit = <E, V extends string>(
   const auto = autoOf(props)
   const navigable = navigableOf(props)
   const inPopup = props.inputInPopup === true
-  let next = step.evolve({ pointer: false })
+  let next = step.evolve({ pointer: false, enterFromTrigger: false })
   if (composing) {
     if (value === "" && props.openOnInputClick === false && !inPopup) {
       next = dismiss(next, props, "input-clear", null)
@@ -1341,11 +1347,13 @@ export const make = <P, E, V extends string = string>(
         : open(focused, props, "input-press", methodOf(pointerType))
     },
     ChangedInput: ($, { composing, inputType, value }) => edit($, s($), value, inputType, composing),
-    PressedInputKey: ($, { chips, key }) => pressInputKey($, s($), key, chips),
-    ReleasedInputKey: ($, { key }) =>
-      key === "Enter"
-        ? dismiss($, s($), "none", "keyboard")
-        : clear($, s($), "escape-key"),
+    PressedInputKey: ($, { chips, key }) => pressInputKey($.evolve({ enterFromTrigger: false }), s($), key, chips),
+    ReleasedInputKey: ($, { key }) => {
+      if (key !== "Enter") return clear($, s($), "escape-key")
+      return $.model.enterFromTrigger
+        ? $.evolve({ enterFromTrigger: false })
+        : dismiss($, s($), "none", "keyboard")
+    },
     FocusedInput: ($) => {
       if ($.model.saved === null) return $.model
       const props = s($)
@@ -1378,6 +1386,13 @@ export const make = <P, E, V extends string = string>(
       if (key === "ArrowDown" || key === "ArrowUp") {
         const opened = open($, props, "list-navigation", "keyboard", key)
         return props.inputInPopup === true ? opened : focus(opened, Input)
+      }
+      if (
+        key === "Enter" && props.inputInPopup === true && props.inline !== true
+      ) {
+        const wasOpen = props.open
+        const next = toggle($, props, "keyboard")
+        return wasOpen ? next : next.evolve({ enterFromTrigger: true })
       }
       if (props.readOnly === true) return $.model
       const values = valuesOf(props)
@@ -1463,7 +1478,8 @@ export const make = <P, E, V extends string = string>(
         queryChanged: false,
         closeQuery: null,
         pressedItem: null,
-        pressing: false
+        pressing: false,
+        enterFromTrigger: false
       })
       const settled = selectableOf(props)
         ? rewrite(closed, props, rest, rest === "" ? "input-clear" : "none")
@@ -1716,13 +1732,15 @@ export const make = <P, E, V extends string = string>(
               : Message.PressedInputKey({ key, chips: chipsDrawn }),
           { preventDefault: true }
         )
-        // Enter with nothing highlighted closes on keyup, so its keydown can still submit the form, and an
-        // inline list clears on Escape's keyup, so its keydown can still close a dialog around it.
+        // Enter with nothing highlighted closes on keyup, so its keydown can still submit the form, unless the
+        // press opened the popup from the trigger; an inline list clears on Escape's keyup, so its keydown can
+        // still close a dialog around it.
         .on(
           "keyup",
           ({ composing, key }) =>
             !composing &&
-              ((key === "Enter" && open && !inline && highlighted === null) ||
+              ((key === "Enter" && open && !inline &&
+                (highlighted === null || model.enterFromTrigger)) ||
                 (key === "Escape" && inline && !readOnly &&
                   (props.inputValue !== "" || filled)))
               ? Message.ReleasedInputKey({ key })
@@ -1790,6 +1808,7 @@ export const make = <P, E, V extends string = string>(
             event.composing || event.alt || event.ctrl || event.meta
               ? undefined
               : event.key === "ArrowDown" || event.key === "ArrowUp" ||
+                  (inPopup && !inline && event.key === "Enter") ||
                   (inPopup && selectable && !multiple && !open && !readOnly &&
                     Typeahead.isPrintable(event) &&
                     (event.key !== " " || Typeahead.isTyping(model.typeahead)))

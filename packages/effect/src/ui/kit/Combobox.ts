@@ -141,10 +141,10 @@
  * combobox or, without one, the CSS `direction` of the chips for the
  * chip keys, and of the popup or an inline list for the item keys.
  *
- * With `inputInPopup`, ArrowDown and ArrowUp on the trigger open the
- * popup, and typing a letter on the closed trigger selects the next
- * matching item without opening. On the trigger and on a chip, keys held
- * with Alt, Ctrl or Meta are left to the browser.
+ * With `inputInPopup`, Enter and Space on the trigger open or close the
+ * popup, ArrowDown and ArrowUp open it, and typing a letter on the closed
+ * trigger selects the next matching item without opening. On the trigger
+ * and on a chip, keys held with Alt, Ctrl or Meta are left to the browser.
  *
  * Form:
  *

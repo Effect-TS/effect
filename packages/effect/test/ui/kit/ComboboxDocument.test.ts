@@ -333,6 +333,15 @@ const type = (value: string) => {
     })
   )
 }
+// happy-dom doesn't fire a button's click from Enter, as the browser does.
+const enterTrigger = () => {
+  const trigger = byId("trigger")
+  const down = keydown(trigger, "Enter")
+  if (!down.defaultPrevented) {
+    trigger.dispatchEvent(new PointerEvent("click", { bubbles: true, detail: 0 }))
+  }
+  return down
+}
 
 describe("Combobox in a document", { concurrent: false }, () => {
   it.effect("typing filters below the input, and Enter or clicking an item picks while keeping focus in the input", () =>
@@ -629,6 +638,74 @@ describe("Combobox in a document", { concurrent: false }, () => {
         "RequestedClose focus-out",
         "RequestedOpen list-navigation",
         "RequestedClose focus-out"
+      ])
+    }).pipe(Effect.scoped))
+
+  it.effect("with the input in the popup, Enter on the trigger opens the popup and its release leaves it open, while Enter in the input still closes it", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ inputInPopup: true })
+      byId("trigger").focus()
+      const down = enterTrigger()
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(document.activeElement, input())
+      assert.isUndefined(highlighted())
+      // The browser sends the release of the same press to the input it focused.
+      keyup(input(), "Enter")
+      yield* tick
+      assert.isTrue(shown())
+      assert.isTrue(down.defaultPrevented)
+      assert.deepStrictEqual(log(), ["RequestedOpen trigger-press"])
+      assert.isFalse(keydown(input(), "Enter").defaultPrevented)
+      keyup(input(), "Enter")
+      yield* tick
+      assert.isFalse(shown())
+      // Enter on an open trigger closes the popup, as its native click does.
+      byId("trigger").focus()
+      enterTrigger()
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(document.activeElement, input())
+      byId("trigger").focus()
+      enterTrigger()
+      yield* tick
+      assert.isFalse(shown())
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen trigger-press",
+        "RequestedClose none",
+        "RequestedOpen trigger-press",
+        "RequestedClose trigger-press"
+      ])
+    }).pipe(Effect.scoped))
+
+  it.effect("with the input in the popup, Enter on the trigger opens on the selected item and its release leaves the highlight and later input Enter closes", () =>
+    Effect.gen(function*() {
+      const { log, root } = yield* mountPage({ inputInPopup: true })
+      root.send(Message.Picked({ value: ["banana"] }))
+      yield* tick
+      byId("trigger").focus()
+      enterTrigger()
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(document.activeElement, input())
+      assert.strictEqual(highlighted(), "banana")
+      keyup(input(), "Enter")
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(highlighted(), "banana")
+      type("ap")
+      yield* tick
+      assert.isUndefined(highlighted())
+      assert.isFalse(keydown(input(), "Enter").defaultPrevented)
+      keyup(input(), "Enter")
+      yield* tick
+      assert.isFalse(shown())
+      assert.deepStrictEqual(log(), [
+        "Picked banana",
+        "RequestedOpen trigger-press",
+        "RequestedInputValue \"ap\" input-change",
+        "RequestedClose none",
+        "RequestedInputValue \"\" input-clear"
       ])
     }).pipe(Effect.scoped))
 
