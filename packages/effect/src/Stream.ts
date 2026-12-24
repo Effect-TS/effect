@@ -3162,7 +3162,9 @@ export const prepend: {
  * **Details**
  *
  * By default, the merged stream ends when both streams end. Use
- * `haltStrategy` to change the termination behavior.
+ * `haltStrategy` to change the termination behavior. When one stream fails or
+ * the strategy ends the merged stream, the other stream is interrupted. An
+ * element that it has already emitted is still delivered.
  *
  * **Example** (Merging stream values)
  *

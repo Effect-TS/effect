@@ -6709,6 +6709,12 @@ export type HaltStrategy = "left" | "right" | "both" | "either"
  * Returns a new channel, which is the merge of this channel and the specified
  * channel.
  *
+ * **Details**
+ *
+ * By default, the merged channel ends when both channels end. When one channel
+ * fails or `haltStrategy` ends the merged channel, the other channel is
+ * interrupted. An element that it has already emitted is still delivered.
+ *
  * **Example** (Merging channels)
  *
  * ```ts import.meta.vitest
@@ -6811,24 +6817,38 @@ export const merge: {
     const queue = yield* Queue.bounded<OutElem | OutElem1, OutErr | OutErr1 | Cause.Done<OutDone | OutDone1>>(0)
     yield* Scope.addFinalizer(forkedScope, Queue.shutdown(queue))
     let done = 0
+    const fibers: { left?: Fiber.Fiber<unknown, unknown>; right?: Fiber.Fiber<unknown, unknown> } = {}
+    const isOffering = { left: false, right: false }
+    // Ends the channel and interrupts the other side's pull. Interrupting it while
+    // it offers would withdraw an element that the consumer should still receive.
+    const close = (
+      side: "left" | "right",
+      cause: Cause.Cause<OutErr | OutErr1 | Cause.Done<OutDone | OutDone1>>
+    ): Effect.Effect<void> =>
+      Effect.withFiber((fiber) => {
+        Queue.failCauseUnsafe(queue, cause)
+        const other = side === "left" ? "right" : "left"
+        if (!isOffering[other]) fibers[other]?.interruptUnsafe(fiber.id)
+        return Effect.void
+      })
     function onExit(
       side: "left" | "right",
       cause: Cause.Cause<OutErr | OutErr1 | Cause.Done<OutDone | OutDone1>>
     ): Effect.Effect<void> {
       done++
       if (!Pull.isDoneCause(cause)) {
-        return Queue.failCause(queue, cause)
+        return close(side, cause)
       }
       switch (strategy) {
         case "both": {
-          return done === 2 ? Queue.failCause(queue, cause) : Effect.void
+          return done === 2 ? close(side, cause) : Effect.void
         }
         case "left":
         case "right": {
-          return side === strategy ? Queue.failCause(queue, cause) : Effect.void
+          return side === strategy ? close(side, cause) : Effect.void
         }
         case "either": {
-          return Queue.failCause(queue, cause)
+          return close(side, cause)
         }
       }
     }
@@ -6845,11 +6865,21 @@ export const merge: {
       >,
       scope: Scope.Closeable
     ) =>
-      toTransform(channel)(upstream, scope).pipe(
+      // Registered from inside, because a side can end the other while it starts.
+      Effect.withFiber((fiber) => {
+        fibers[side] = fiber
+        return toTransform(channel)(upstream, scope)
+      }).pipe(
         Effect.flatMap((pull) =>
           pull.pipe(
-            Effect.flatMap((value) => Queue.offer(queue, value)),
-            Effect.flatMap(() => Effect.yieldNow),
+            Effect.flatMap((value) => {
+              isOffering[side] = true
+              return Queue.offer(queue, value)
+            }),
+            Effect.flatMap(() => {
+              isOffering[side] = false
+              return Effect.yieldNow
+            }),
             (step) => foreverOpen(queue, step)
           )
         ),
