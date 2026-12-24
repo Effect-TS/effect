@@ -1325,14 +1325,18 @@ const enterTrigger = (
 
 const pointAt = ($: MenuUpdate, value: string, highlights = $.props.highlightItemOnHover !== false): Base => {
   if (!$.props.open) return $
-  return highlights && ($.model.active !== value || $.model.activeSource === "none")
+  if (!highlights) return $.evolve({ pointer: value })
+  // Moving onto the active item must move focus back to it, for example
+  // when the pointer returns from an open submenu to its trigger.
+  const focus = $.model.active === value ? $.model.focus + 1 : $.model.focus
+  return $.model.active !== value || $.model.activeSource === "none"
     ? commit(
       $,
       $.model,
-      UiStruct.evolve($.model, { pointer: value, active: value, activeSource: "pointer" }),
+      UiStruct.evolve($.model, { pointer: value, active: value, activeSource: "pointer", focus }),
       "pointer"
     )
-    : $.evolve({ pointer: value })
+    : $.evolve({ pointer: value, focus })
 }
 
 const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>

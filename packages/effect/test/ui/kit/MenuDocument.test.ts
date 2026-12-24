@@ -618,6 +618,29 @@ describe("Menu in a document", { concurrent: false }, () => {
       ])
     }))
 
+  it.effect("moving the pointer from a submenu back onto its trigger returns focus to the trigger", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      mousedown(byId("trigger"))
+      yield* tick
+      const share = item("share")
+      hover(share)
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      hover(item("email"))
+      yield* tick
+      assert.strictEqual(document.activeElement, item("email"))
+      mouse(item("email"), "mouseleave")
+      hover(share)
+      yield* tick
+      assert.isTrue(share.hasAttribute("data-highlighted"))
+      assert.isFalse(item("email").hasAttribute("data-highlighted"))
+      assert.strictEqual(document.activeElement, share)
+      keydown(document.activeElement!, "Enter")
+      yield* tick
+      assert.notInclude(log(), "share Picked email")
+    }))
+
   it.effect("delivers a submenu pick once when closing the root unmounts the submenu", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ separateShareMenu: true })
