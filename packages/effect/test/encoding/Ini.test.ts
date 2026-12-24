@@ -83,4 +83,12 @@ k=v
       }
     )
   })
+
+  it("keeps a nested section listed before its parent", () => {
+    const expected = { server: { tls: { port: "443", cert: { path: "/etc/cert.pem" } } } }
+    const child = "[server.tls.cert]\npath=/etc/cert.pem\n"
+    const parent = "[server.tls]\nport=443\n"
+    assert.deepStrictEqual(Ini.parse(parent + child), expected)
+    assert.deepStrictEqual(Ini.parse(child + parent), expected)
+  })
 })
