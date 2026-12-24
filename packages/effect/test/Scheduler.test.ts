@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, it, vi } from "@effect/vitest"
-import { Context, Effect, Exit } from "effect"
+import { Cause, Context, Effect, Exit } from "effect"
 import * as Scheduler from "effect/Scheduler"
 
 describe("Scheduler", () => {
@@ -27,6 +27,33 @@ describe("Scheduler", () => {
     const exit = Effect.runSyncExit(Effect.as(Effect.yieldNow, 1))
 
     assert.deepStrictEqual(exit, Exit.succeed(1))
+  })
+
+  it("runSyncExit runs child fibers that yield", () => {
+    const exit = Effect.runSyncExit(
+      Effect.all([Effect.as(Effect.yieldNow, 1), Effect.as(Effect.yieldNow, 2)], { concurrency: 2 })
+    )
+
+    assert.deepStrictEqual(exit, Exit.succeed([1, 2]))
+  })
+
+  it("runSyncExit runs child fibers that yield automatically", () => {
+    const work = Effect.forEach([1, 2, 3], Effect.succeed)
+    const exit = Effect.runSyncExit(
+      Effect.all([work, work], { concurrency: 2 }).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)
+      )
+    )
+
+    assert.deepStrictEqual(exit, Exit.succeed([[1, 2, 3], [1, 2, 3]]))
+  })
+
+  it("runSyncExit fails with AsyncFiberError when a child fiber is asynchronous", () => {
+    const exit = Effect.runSyncExit(
+      Effect.all([Effect.yieldNow, Effect.never], { concurrency: 2 })
+    )
+
+    assert.isTrue(Exit.isFailure(exit) && Cause.isAsyncFiberError(Cause.squash(exit.cause)))
   })
 
   it("runSyncExit does not schedule timers after yielding", () => {
