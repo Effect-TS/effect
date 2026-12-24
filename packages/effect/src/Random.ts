@@ -132,7 +132,7 @@ export const nextBoolean: Effect.Effect<boolean> = randomWith((r) => r.nextDoubl
  * ```ts import.meta.vitest
  * import { Effect, Random } from "effect"
  *
- * await Effect.runPromise(Random.nextInt.pipe(Random.withSeed("example"))) // => -6064002158214091
+ * await Effect.runPromise(Random.nextInt.pipe(Random.withSeed("example"))) // => -6064002158214090
  * ```
  *
  * @stability stable
@@ -534,9 +534,20 @@ function ISAAC_CSPRNG(userSeed?: string | number) {
     return result[generation]
   }
 
+  /**
+   * Returns a safe integer built from 54 bits of the same two results that
+   * `nextDoubleUnsafe` uses, so both advance the sequence equally.
+   */
   function nextIntUnsafe(): number {
-    return Math.floor(nextDoubleUnsafe() * (Number.MAX_SAFE_INTEGER - Number.MIN_SAFE_INTEGER + 1)) +
-      Number.MIN_SAFE_INTEGER
+    const hi = nextInt32()
+    const lo = nextInt32() >>> 0
+
+    // Adding the minimum before the low bits keeps every step exact.
+    // The largest sum is 2^53, hence the clamp.
+    return Math.min(
+      (hi & 0x1FFFFF) * 0x200000000 + Number.MIN_SAFE_INTEGER + lo * 2 + ((hi >>> 21) & 1),
+      Number.MAX_SAFE_INTEGER
+    )
   }
 
   /**

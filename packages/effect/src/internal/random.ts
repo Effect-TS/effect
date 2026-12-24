@@ -5,8 +5,14 @@ import type { Random as RandomService } from "../Random.ts"
 export const Random: Context.Reference<RandomService> = Context.Reference<RandomService>("effect/Random", {
   defaultValue: () => ({
     nextIntUnsafe() {
-      return Math.floor(Math.random() * (Number.MAX_SAFE_INTEGER - Number.MIN_SAFE_INTEGER + 1)) +
-        Number.MIN_SAFE_INTEGER
+      // The safe integers need 54 random bits, more than one draw has, so take 27 from each of two draws.
+      // Adding the minimum before the low bits keeps every step exact. The largest sum is 2^53, hence the clamp.
+      return Math.min(
+        Math.floor(Math.random() * 0x8000000) * 0x8000000 +
+          Number.MIN_SAFE_INTEGER +
+          Math.floor(Math.random() * 0x8000000),
+        Number.MAX_SAFE_INTEGER
+      )
     },
     nextDoubleUnsafe() {
       return Math.random()
