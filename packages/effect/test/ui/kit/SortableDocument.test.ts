@@ -239,7 +239,7 @@ describe("Sortable in a document", { concurrent: false }, () => {
       ])
     }))
 
-  it.effect("horizontal trackDrag does not scroll a single-line list vertically, while still scrolling sideways", () =>
+  it.effect("a horizontal drag scrolls sideways, and vertically only when the list wraps", () =>
     Effect.gen(function*() {
       const { app: scroller, list, place, tiles } = yield* tileList(Array.from({ length: 6 }, (_, i) => `col-${i}`))
       scroller.style.overflowX = "auto"
@@ -295,6 +295,11 @@ describe("Sortable in a document", { concurrent: false }, () => {
       frames.shift()?.(0)
       assert.isTrue(scroller.scrollLeft > 0)
       assert.strictEqual(scroller.scrollTop, 1000)
+
+      // With its last column wrapped onto a second line, the list scrolls up too.
+      place(tiles[5], 0, 40, 120, 40)
+      frames.shift()?.(0)
+      assert.isTrue(scroller.scrollTop < 1000)
 
       pointer(tiles[0], "pointerup", 590, 20, "mouse")
     }))
