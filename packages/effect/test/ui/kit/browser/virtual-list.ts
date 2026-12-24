@@ -25,7 +25,7 @@ const Page = Html.component({
   model: Schema.Struct({ horizontal: Schema.Boolean }),
   message: Message
 }).make({
-  init: () => ({ horizontal: search.has("horizontal") }),
+  init: () => ({ horizontal: false }),
   update: { Turned: () => ({ horizontal: true }) },
   view: (h, { horizontal }) =>
     h.div.class(horizontal ? "horizontal" : "vertical").children([

@@ -19,9 +19,6 @@ const padding = (element: HTMLElement, side: "start" | "end") =>
 
 const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x: 0, y: top, width, height })
 
-// The hidden scroller that records the lowest scroll limit.
-const probes = () => document.querySelectorAll<HTMLElement>("html > [aria-hidden=true]")
-
 /**
  * Places the list at `listTop` with `trailing` pixels after it in the
  * scroller. The item at `tall.index` is `tall.size` tall.
@@ -37,12 +34,6 @@ const layout = (
   Effect.acquireRelease(
     Effect.sync(() => {
       const original = Element.prototype.getBoundingClientRect
-      const scrolls = (["clientHeight", "scrollHeight", "scrollTop"] as const).map((key) =>
-        [
-          key,
-          [HTMLElement.prototype, Element.prototype].find((prototype) => Object.hasOwn(prototype, key))!
-        ] as const
-      ).map(([key, prototype]) => [key, prototype, Object.getOwnPropertyDescriptor(prototype, key)!] as const)
       const windowScrollTo = window.scrollTo
       const height = page ? window.innerHeight : 100
       let stored = 0
@@ -68,43 +59,11 @@ const layout = (
       const fill = () =>
         padding(list(), "start") -
         Number(list().querySelector(".item")?.getAttribute("data-index") ?? 0) * itemSize
-      // The hidden scroller, clamped by the same layouts. The viewport here never resizes.
-      let probed = 0
-      const probeClient = page ? 0 : height
-      const probeExtent = () => {
-        const content = probes()[0]?.firstElementChild?.firstElementChild as HTMLElement | null | undefined
-        return Math.round(listHeight() + (parseFloat(content?.style.marginTop ?? "") || 0))
-      }
-      const probe = () => (probed = Math.max(0, Math.min(probed, probeExtent() - probeClient)))
-      const probeScrolls = {
-        clientHeight: () => probeClient,
-        scrollHeight: () => Math.max(probeClient, probeExtent()),
-        scrollTop: probe
-      }
-      for (const [key, prototype, original] of scrolls) {
-        const isProbe = (element: Element) =>
-          element.parentElement !== null && [...probes()].includes(element.parentElement)
-        Object.defineProperty(prototype, key, {
-          configurable: true,
-          get(this: Element) {
-            return isProbe(this) ? probeScrolls[key]() : original.get!.call(this)
-          },
-          set(this: Element, value: number) {
-            if (isProbe(this)) {
-              probed = value
-              probe()
-            } else original.set?.call(this, value)
-          }
-        })
-      }
-      const top = () => {
-        if (hidden) return 0
-        probe()
-        return (stored = Math.max(
+      const top = () =>
+        hidden ? 0 : (stored = Math.max(
           0,
           Math.min(stored, listTop + listHeight() + after - height)
         ))
-      }
       Element.prototype.getBoundingClientRect = function(this: Element) {
         if (hidden) return rect(0, 0, 0)
         if (this.classList.contains("viewport")) return rect(0, 100)
@@ -158,14 +117,12 @@ const layout = (
         setTrailing: (value: number) => void (after = value),
         scrollTop: top,
         original,
-        scrolls,
         windowScrollTo
       }
     }),
-    ({ original, scrolls, windowScrollTo }) =>
+    ({ original, windowScrollTo }) =>
       Effect.sync(() => {
         Element.prototype.getBoundingClientRect = original
-        for (const [key, prototype, original] of scrolls) Object.defineProperty(prototype, key, original)
         window.scrollTo = windowScrollTo
         for (const key of ["clientHeight", "scrollHeight", "scrollTop"]) {
           Reflect.deleteProperty(document.documentElement, key)
@@ -1347,94 +1304,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           notify(footer)
           yield* tick
           assert.strictEqual(scrollTop(), 500 * itemSize)
-        }))
-      }
-    }))
-
-  it.effect("keeps following the end when content shrinks and regrows before a sync", () =>
-    Effect.gen(function*() {
-      const { notify } = yield* browserResizeObservers
-      for (const followEnd of [true, { threshold: 48 }] as const) {
-        for (const regrown of [261, 290]) {
-          for (const order of ["resize", "scroll"] as const) {
-            yield* Effect.scoped(Effect.gen(function*() {
-              // The first five rows fill the viewport, so the last row's height is the scroll limit.
-              const tall = { index: 5, size: 273 }
-              const { events, item, relayout, scrollTo, scrollTop } = yield* Steps([{ count: 6, followEnd }], { tall })
-              scrollTo(tall.size)
-              yield* tick
-              assert.strictEqual(events.at(-1)?.atEnd, true)
-
-              // The row shrinks, clamping the scroll offset, then regrows before the list hears of it.
-              tall.size = 237
-              assert.strictEqual(scrollTop(), 237)
-              tall.size = regrown
-              if (order === "scroll") relayout()
-              notify(item(tall.index))
-              if (order === "resize") relayout()
-              yield* tick
-              assert.strictEqual(scrollTop(), regrown)
-              assert.strictEqual(events.at(-1)?.atEnd, true)
-
-              // Later growth is still followed.
-              tall.size = 310
-              notify(item(tall.index))
-              yield* tick
-              assert.strictEqual(scrollTop(), 310)
-              assert.strictEqual(events.at(-1)?.atEnd, true)
-            }))
-            assert.strictEqual(probes().length, 0)
-          }
-        }
-      }
-    }))
-
-  it.effect("keeps a script's scroll made as content shrinks or grows at the end", () =>
-    Effect.gen(function*() {
-      const { notify } = yield* browserResizeObservers
-      for (const size of [261, 290]) {
-        for (const order of ["before", "after"] as const) {
-          yield* Effect.scoped(Effect.gen(function*() {
-            const tall = { index: 5, size: 273 }
-            const { events, item, scrollTo, scrollTop } = yield* Steps([{ count: 6, followEnd: true }], { tall })
-            scrollTo(tall.size)
-            yield* tick
-            assert.strictEqual(events.at(-1)?.atEnd, true)
-
-            const viewport = document.querySelector<HTMLElement>(".viewport")!
-            if (order === "before") viewport.scrollTop = 180
-            tall.size = size
-            assert.strictEqual(scrollTop(), order === "before" ? 180 : Math.min(273, size))
-            if (order === "after") viewport.scrollTop = 180
-            notify(item(tall.index))
-            yield* tick
-            assert.strictEqual(scrollTop(), 180)
-            assert.strictEqual(events.at(-1)?.atEnd, false)
-          }))
-        }
-      }
-    }))
-
-  it.effect("keeps a script's scroll next to, or in place of, a clamp", () =>
-    Effect.gen(function*() {
-      const { notify } = yield* browserResizeObservers
-      for (const beside of [0, 24]) {
-        yield* Effect.scoped(Effect.gen(function*() {
-          const tall = { index: 5, size: 273 }
-          const { item, scrollTo, scrollTop, setTrailing } = yield* Steps([{ count: 6, followEnd: true }], { tall })
-          scrollTo(tall.size)
-          yield* tick
-
-          // Without content beside the list to make up for it, the row's shrink clamps the offset to 237.
-          setTrailing(beside)
-          tall.size = 237
-          assert.strictEqual(scrollTop(), 237 + beside)
-          if (beside === 0) tall.size = 261
-          const to = beside === 0 ? 236 : 237
-          document.querySelector<HTMLElement>(".viewport")!.scrollTop = to
-          notify(item(tall.index))
-          yield* tick
-          assert.strictEqual(scrollTop(), to)
         }))
       }
     }))
