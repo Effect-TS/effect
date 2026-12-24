@@ -728,6 +728,14 @@ const firstHealthyAvailable = <A, E>(self: Pool<A, E>): PoolItem<A, E> | undefin
   return item
 }
 
+const countFailedAvailable = <A, E>(self: Pool<A, E>): number => {
+  let count = 0
+  for (let item = self.state.availableHead; item !== undefined; item = item.availableNext) {
+    if (item.exit._tag === "Failure") count++
+  }
+  return count
+}
+
 // The failure count when each kept failure was recorded.
 const failedAt = new WeakMap<PoolItem<unknown, unknown>, number>()
 
@@ -1074,13 +1082,18 @@ const requestResize = <A, E>(self: Pool<A, E>): Effect.Effect<unknown> | undefin
 }
 
 const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effect.Effect<void> =>
-  Effect.suspend(() => {
+  core.withFiber((fiber) => {
     const impl = self as PoolImpl<A, E>
     // The target read below counts every borrower so far.
     impl[ResizePending] = false
     const active = activeSize(self)
     const target = targetSize(self)
-    if (active >= target) return Effect.void
+    if (active >= target) {
+      // Borrowers leave failed slots alone while the pool can grow. If demand
+      // dropped since, nothing else wakes them to replace those slots.
+      if (self.state.waiters.size > 0) wakeWaiters(self, fiber, countFailedAvailable(self))
+      return Effect.void
+    }
     // After a failure, stop unless a borrower is asleep. The bump makes a
     // borrower that relied on this resize, but has not slept yet, check again.
     if (failures !== undefined && impl[Failures] !== failures && firstSleepingWaiter(self) === undefined) {
