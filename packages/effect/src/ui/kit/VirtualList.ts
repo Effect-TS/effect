@@ -450,38 +450,47 @@ const TrackVirtualListArgs = {
 type TrackVirtualListArgs = Schema.Struct<typeof TrackVirtualListArgs>["Type"]
 
 /**
- * Records how far a box's size has moved toward a lower scroll limit, down for
- * the list and up for its viewport, even if it has since moved back. Reading
- * the size later would miss that, but the browser clamps the offset of a hidden
- * scroller sized by the box in the same layout as the viewport's own. Without
+ * Records the lowest scroll limit the list and its viewport have had, even if
+ * it has since moved back up. Reading their sizes later would miss that, but
+ * the browser clamps the offset of a hidden scroller, whose limit is the list's
+ * size less the viewport's, in the same layout as the viewport's own. Without
  * anchor positioning it never moves.
  */
-const sizeProbe = (host: HTMLElement, grows: boolean, horizontal: boolean) => {
-  const document = host.ownerDocument
+const limitProbe = (list: HTMLElement, viewport: HTMLElement | null, horizontal: boolean) => {
+  const document = list.ownerDocument
   const element = document.createElement("div")
   const content = element.appendChild(document.createElement("div"))
   const size = horizontal ? "width" : "height"
   const scroll = horizontal ? "scrollLeft" : "scrollTop"
-  const name = document.defaultView!.getComputedStyle(host).getPropertyValue("anchor-name").split(",")[0]
+  const sizeOf = (host: HTMLElement | null, fallback: string) =>
+    host === null
+      ? "0px"
+      : `anchor-size(${
+        document.defaultView!.getComputedStyle(host).getPropertyValue("anchor-name").split(",")[0]
+      } ${size},${fallback})`
   element.setAttribute("aria-hidden", "true")
-  // WebKit lays out the fallback size first, so it must leave room to scroll.
-  element.style.cssText =
-    `position:fixed;right:100%;bottom:100%;width:1px;height:1px;${size}:anchor-size(${name} ${size},${
-      grows ? "0px" : "1000000px"
-    });overflow:hidden;overflow-anchor:none;visibility:hidden;direction:ltr`
-  content.style.cssText = `width:1px;height:1px;${size}:${grows ? "1000000px" : "200%"}`
+  // WebKit lays out the fallback sizes first, so they must leave room to
+  // scroll. The extra length keeps a list shorter than its viewport measurable.
+  element.style.cssText = `position:fixed;right:100%;bottom:100%;width:1px;height:1px;${size}:calc(${
+    sizeOf(list === viewport ? null : list, "10000000px")
+  } - ${sizeOf(viewport, "0px")} + 100000px);overflow:hidden;overflow-anchor:none;visibility:hidden;direction:ltr`
+  content.style.cssText = `width:1px;height:1px;${size}:200%`
   // An anchor in the top layer only sizes what is in there with it.
-  const root = host.getRootNode()
-  ;(host.closest("dialog,[popover]") ?? (root === document ? document.body : root)).appendChild(element)
+  const root = list.getRootNode()
+  ;(list.closest("dialog,[popover]") ?? (root === document ? document.body : root)).appendChild(element)
+  // Scroll offsets are in the zoomed pixels of their own scroller.
+  element.style.setProperty("zoom", String(list.currentCSSZoom / element.currentCSSZoom))
   let armed = 0
+  let range = 0
   return {
-    host,
+    viewport,
     element,
-    arm: () => {
+    arm: (limit: number) => {
+      range = limit
       element[scroll] = 1e9
       armed = element[scroll]
     },
-    moved: () => armed - element[scroll]
+    lowest: () => Math.max(0, range - armed + element[scroll])
   }
 }
 
@@ -520,7 +529,7 @@ const TrackVirtualList = Mount.makeStream(
         let pinned: Virtualizer.ScrollRequest | null = null
         let seen = 0
         let range = 0
-        let probes: ReadonlyArray<ReturnType<typeof sizeProbe>> = []
+        let probe: ReturnType<typeof limitProbe> | null = null
         let focused: {
           readonly item: Element
           readonly ref: Virtualizer.ItemRef
@@ -626,15 +635,14 @@ const TrackVirtualList = Mount.makeStream(
           if (hidden()) return
           seen = scrollTop()
           range = extent()
-          for (const probe of probes) probe.arm()
+          probe?.arm(range)
         }
-        // The scroll limit now, and the lowest it has been since the last look.
-        const limits = () => [extent(), probes.reduce((limit, probe) => limit - probe.moved(), range)]
         // Shrinking content or a growing viewport clamps scrollTop near the
         // rounded scroll limit, even if the limit has moved back up since.
         const clamped = () => {
           const top = scrollTop()
-          return top < seen && limits().some((limit) => limit < range && Math.abs(top - limit) <= 1.5)
+          return top < seen &&
+            [extent(), probe?.lowest() ?? range].some((limit) => limit < range && Math.abs(top - limit) <= 1.5)
         }
         // Record a clamp so subsequent scrolls count as movement.
         const moved = () => {
@@ -1058,20 +1066,16 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         // Only following the end depends on telling a regrown clamp from a scroll.
-        const probe = () => {
-          const hosts = args.threshold === null
-            ? []
-            : [
-              ...(list === viewport ? [] : [list]),
-              ...(ownViewport === null ? [] : [ownViewport])
-            ]
+        const track = () => {
+          const following = args.threshold !== null
           if (
-            hosts.length === probes.length &&
-            probes.every(({ element, host }, i) => host === hosts[i] && element.isConnected)
+            following
+              ? probe?.viewport === ownViewport && probe.element.isConnected
+              : probe === null
           ) return
-          for (const { element } of probes) element.remove()
-          probes = hosts.map((host) => sizeProbe(host, host === ownViewport, args.horizontal))
-          for (const probe of probes) probe.arm()
+          probe?.element.remove()
+          probe = following ? limitProbe(list, ownViewport, args.horizontal) : null
+          probe?.arm(range)
         }
 
         const bind = () => {
@@ -1126,7 +1130,7 @@ const TrackVirtualList = Mount.makeStream(
         const sync = () => {
           if (disposed) return
           bind()
-          probe()
+          track()
           refocus()
           const request = args.request
           const fresh = args.fresh
@@ -1300,7 +1304,7 @@ const TrackVirtualList = Mount.makeStream(
             clearTimeout(endTimer)
             clearTimeout(inputTimer)
             clearTimeout(rebind)
-            for (const { element } of probes) element.remove()
+            probe?.element.remove()
             resizeObserver?.disconnect()
             mutationObserver?.disconnect()
             structureObserver?.disconnect()
@@ -1461,7 +1465,7 @@ export const VirtualList = Html.component({
       ...spacer("after", after)
     ]
 
-    // Names what `sizeProbe` follows.
+    // Names what `limitProbe` follows.
     const anchor = (part: string) =>
       Virtualizer.endThreshold(props) === null ? "" : `anchor-name:--${id.replace(/[^\w-]/g, "_")}-${part};`
 

@@ -19,7 +19,7 @@ const padding = (element: HTMLElement, side: "start" | "end") =>
 
 const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x: 0, y: top, width, height })
 
-// The hidden scrollers that record how far the list and viewport resized.
+// The hidden scroller that records the lowest scroll limit.
 const probes = () => document.querySelectorAll<HTMLElement>("body > [aria-hidden]")
 
 /**
@@ -63,18 +63,17 @@ const layout = (
       const fill = () =>
         padding(list(), "start") -
         Number(list().querySelector(".item")?.getAttribute("data-index") ?? 0) * itemSize
-      // The hidden scroller sized by the list, clamped by the same layouts.
+      // The hidden scroller, clamped by the same layouts. The viewport here never resizes.
       let probed = 0
       const probe = () => (probed = Math.min(probed, listHeight()))
-      const sizedByList = (element: Element) =>
-        (element.firstElementChild as HTMLElement | null)?.style?.height === "200%"
+      const isProbe = (element: Element) => (element.firstElementChild as HTMLElement | null)?.style?.height === "200%"
       Object.defineProperty(Element.prototype, "scrollTop", {
         configurable: true,
         get(this: Element) {
-          return sizedByList(this) ? probe() : scrollTopOf.get!.call(this)
+          return isProbe(this) ? probe() : scrollTopOf.get!.call(this)
         },
         set(this: Element, value: number) {
-          if (sizedByList(this)) {
+          if (isProbe(this)) {
             probed = value
             probe()
           } else scrollTopOf.set!.call(this, value)
