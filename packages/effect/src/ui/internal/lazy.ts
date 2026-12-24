@@ -55,7 +55,7 @@ function loaded(
   this: Lazy,
   owner: Kernel.Instance,
   rec: Kernel.Rec,
-  at: string | undefined
+  at: Kernel.Drawer | undefined
 ): Kernel.Runnable | null | undefined {
   const state = this.state
   if (state._tag === "Loaded") return state.component as any

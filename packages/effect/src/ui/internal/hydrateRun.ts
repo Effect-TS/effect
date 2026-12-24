@@ -267,7 +267,7 @@ export const make = (
     component
   ) => {
     const view = rec.v as View.Child<any, any>
-    const path = (at || owner.path) + "/" + segment(view)
+    const path = (at ?? owner).path + "/" + segment(view)
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
     active?.child(path, served)
