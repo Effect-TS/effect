@@ -680,63 +680,70 @@ export const layerStoreMemory: Layer.Layer<
           queue.pending.add(entry)
           queue.latch.openUnsafe()
         }),
-      take: Effect.fnUntraced(function*(options) {
-        const queue = getOrCreateQueue(options.name)
-        while (true) {
-          // close before scanning so a mutation after the scan reopens the latch
-          queue.latch.closeUnsafe()
-          const now = clock.currentTimeMillisUnsafe()
-          let item: Entry | undefined
-          let nextVisibleAt = Infinity
-          for (const entry of queue.pending) {
-            if (entry.attempts >= options.maxAttempts) continue
-            if (entry.visibleAt <= now) {
-              item = entry
-              break
-            }
-            nextVisibleAt = Math.min(nextVisibleAt, entry.visibleAt)
-          }
-          if (item === undefined) {
-            yield* nextVisibleAt === Infinity
-              ? queue.latch.await
-              : Effect.race(queue.latch.await, Effect.sleep(Duration.millis(nextVisibleAt - now)))
-            continue
-          }
-          const entry = item
-          entry.state = "processing"
-          entry.attempts += 1
-          queue.pending.delete(entry)
-          queue.latch.openUnsafe()
-          yield* Effect.addFinalizer(
-            Effect.fnUntraced(function*(exit) {
+      take: (options) =>
+        // only the wait is interruptible, so an interrupt cannot land between
+        // claiming an entry and adding the finalizer that releases it
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function*() {
+            const queue = getOrCreateQueue(options.name)
+            while (true) {
+              // close before scanning so a mutation after the scan reopens the latch
+              queue.latch.closeUnsafe()
               const now = clock.currentTimeMillisUnsafe()
-              if (exit._tag === "Success") {
-                entry.state = "completed"
-                entry.stateChangedAt = now
-                return
+              let item: Entry | undefined
+              let nextVisibleAt = Infinity
+              for (const entry of queue.pending) {
+                if (entry.attempts >= options.maxAttempts) continue
+                if (entry.visibleAt <= now) {
+                  item = entry
+                  break
+                }
+                nextVisibleAt = Math.min(nextVisibleAt, entry.visibleAt)
               }
-              if (isDeadLetterCause(exit.cause)) {
-                entry.state = "failed"
-                entry.stateChangedAt = now
-                return
+              if (item === undefined) {
+                yield* restore(
+                  nextVisibleAt === Infinity
+                    ? queue.latch.await
+                    : Effect.race(queue.latch.await, Effect.sleep(Duration.millis(nextVisibleAt - now)))
+                )
+                continue
               }
-              if (Cause.hasInterruptsOnly(exit.cause)) {
-                entry.attempts -= 1
-              } else if (entry.attempts >= options.maxAttempts) {
-                entry.state = "failed"
-                entry.stateChangedAt = now
-                return
-              } else {
-                entry.visibleAt = now + Duration.toMillis(yield* options.retryDelay(entry.attempts))
-              }
-              entry.state = "pending"
-              queue.pending.add(entry)
+              const entry = item
+              entry.state = "processing"
+              entry.attempts += 1
+              queue.pending.delete(entry)
               queue.latch.openUnsafe()
-            })
-          )
-          return { id: entry.id, attempts: entry.attempts, element: entry.element }
-        }
-      }),
+              yield* Effect.addFinalizer(
+                Effect.fnUntraced(function*(exit) {
+                  const now = clock.currentTimeMillisUnsafe()
+                  if (exit._tag === "Success") {
+                    entry.state = "completed"
+                    entry.stateChangedAt = now
+                    return
+                  }
+                  if (isDeadLetterCause(exit.cause)) {
+                    entry.state = "failed"
+                    entry.stateChangedAt = now
+                    return
+                  }
+                  if (Cause.hasInterruptsOnly(exit.cause)) {
+                    entry.attempts -= 1
+                  } else if (entry.attempts >= options.maxAttempts) {
+                    entry.state = "failed"
+                    entry.stateChangedAt = now
+                    return
+                  } else {
+                    entry.visibleAt = now + Duration.toMillis(yield* options.retryDelay(entry.attempts))
+                  }
+                  entry.state = "pending"
+                  queue.pending.add(entry)
+                  queue.latch.openUnsafe()
+                })
+              )
+              return { id: entry.id, attempts: entry.attempts, element: entry.element }
+            }
+          })
+        ),
       cleanup: (options) =>
         Effect.sync(() => {
           const now = clock.currentTimeMillisUnsafe()
@@ -2165,18 +2172,20 @@ export const makeStorageSql: (
           }))
         )
       ),
-    take: (options) => {
-      queueStates.get(options.name).maxAttempts = options.maxAttempts
-      const loop: Effect.Effect<
-        {
-          readonly id: string
-          readonly attempts: number
-          readonly element: unknown
-        },
-        PersistedQueueError,
-        Scope.Scope
-      > = Effect.uninterruptibleMask((restore) =>
-        RcMap.get(mailboxes, options.name).pipe(
+    take: (options) =>
+      // only the wait is interruptible, so an interrupt cannot land between
+      // receiving an element and adding the finalizer that releases it
+      Effect.uninterruptibleMask((restore) => {
+        queueStates.get(options.name).maxAttempts = options.maxAttempts
+        const loop: Effect.Effect<
+          {
+            readonly id: string
+            readonly attempts: number
+            readonly element: unknown
+          },
+          PersistedQueueError,
+          Scope.Scope
+        > = RcMap.get(mailboxes, options.name).pipe(
           Effect.flatMap(({ pollLatch, queue, takenLatch, takers }) => {
             takers.current++
             if (takers.current === 1) {
@@ -2197,7 +2206,6 @@ export const makeStorageSql: (
               }))
           }),
           Effect.scoped,
-          restore,
           Effect.flatMap((element) => {
             let parsed: unknown
             try {
@@ -2231,9 +2239,8 @@ export const makeStorageSql: (
             )
           })
         )
-      )
-      return loop
-    },
+        return loop
+      }),
     cleanup: Effect.fnUntraced(
       function*({ failedTimeToLive, timeToLive }) {
         yield* cleanupState("completed", timeToLive)
