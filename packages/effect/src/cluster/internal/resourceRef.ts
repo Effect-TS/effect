@@ -66,6 +66,20 @@ export class ResourceRef<A> {
     return this.state._tag === "Ready" ? this.state.value : undefined
   }
 
+  /** Returns the acquired value while `prepare` is running. */
+  preparingUnsafe(): A | undefined {
+    return this.state._tag === "Pending" ? this.state.value : undefined
+  }
+
+  /**
+   * Makes the value being prepared ready before `prepare` returns, leaving no
+   * gap between its last step and publication. Ignores superseded values.
+   */
+  publishUnsafe(value: A): void {
+    const s = this.state
+    if (s._tag === "Pending" && s.value === value) this.publish(s, value)
+  }
+
   /** Waits for a ready value; interrupts when the ref closes. */
   readonly await: Effect.Effect<A> = Effect.suspend(() => {
     const s = this.state
@@ -87,9 +101,11 @@ export class ResourceRef<A> {
    *
    * Acceptance immediately blocks waiters; run the returned effect to release
    * the predecessor and build its replacement. Closing or superseding the ref
-   * interrupts the rebuild. Failure wakes waiters with its cause; the next
-   * rebuild must omit `from` and await cleanup. Interruption during predecessor
-   * release instead carries waiters forward without awaiting that release again.
+   * interrupts the rebuild, so a caller running inside the superseded `prepare`
+   * must run the returned effect uninterruptibly. Failure wakes waiters with
+   * its cause; the next rebuild must omit `from` and await cleanup. Interruption
+   * during predecessor release instead carries waiters forward without awaiting
+   * that release again.
    */
   rebuildUnsafe(options?: {
     readonly from?: A | undefined
@@ -163,9 +179,8 @@ export class ResourceRef<A> {
         return prepare ? prepare(value) : Effect.void
       }),
       Effect.flatMap((value) => {
-        if (this.state !== pending) return Effect.interrupt
-        this.publish(pending, value)
-        return Effect.void
+        this.publishUnsafe(value)
+        return this.getUnsafe() === value ? Effect.void : Effect.interrupt
       }),
       Effect.onExit((exit) => {
         if (Exit.isSuccess(exit) || this.state !== pending) {
