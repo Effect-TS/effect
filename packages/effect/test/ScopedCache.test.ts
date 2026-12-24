@@ -1666,6 +1666,28 @@ describe("ScopedCache", () => {
           assert.deepStrictEqual(yield* Fiber.join(second), Option.some(Exit.succeed(42)))
         }))
 
+      it.effect("releases a refreshed resource when TTL calculation throws", () =>
+        Effect.gen(function*() {
+          const released: Array<number> = []
+          let acquired = 0
+          const cache = yield* ScopedCache.makeWith({
+            capacity: 10,
+            lookup: (_key: string) =>
+              Effect.acquireRelease(Effect.sync(() => ++acquired), (id) => Effect.sync(() => released.push(id))),
+            timeToLive: (exit) => {
+              if (Exit.isSuccess(exit) && exit.value === 2) throw new Error("TTL defect")
+              return "1 hour"
+            }
+          })
+
+          yield* ScopedCache.get(cache, "test")
+          const exit = yield* Effect.exit(ScopedCache.refresh(cache, "test"))
+
+          assert.isTrue(Exit.hasDies(exit))
+          assert.deepStrictEqual(released, [2])
+          assert.strictEqual(yield* ScopedCache.get(cache, "test"), 1)
+        }))
+
       it.effect("does not cache an asynchronous failure with zero TTL", () =>
         Effect.gen(function*() {
           let lookupCount = 0
