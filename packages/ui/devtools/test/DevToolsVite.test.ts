@@ -19,6 +19,34 @@ export { B as Bee }
 export const C = B.pipe(Component.provide(layer))
 `
 
+const assertMcp = async (url: string) => {
+  const response = await fetch(url + "/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream"
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" }
+      }
+    })
+  })
+  assert.strictEqual(response.status, 200)
+  await response.body?.cancel()
+}
+
+const assertPortFree = (port: number) =>
+  new Promise<void>((resolve, reject) => {
+    const probe = Net.createServer().once("error", reject)
+    probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()))
+  })
+
 describe("DevToolsVite", () => {
   it("accepts updates to a module's exported components", () => {
     const plugin = DevToolsVite.plugin()
@@ -100,32 +128,6 @@ describe("DevToolsVite", () => {
           probe.close(() => resolve(port))
         })
       })
-    const assertMcp = async (port: number) => {
-      const response = await fetch(DevToolsServer.url({ port }) + "/mcp", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream"
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-06-18",
-            capabilities: {},
-            clientInfo: { name: "test", version: "1" }
-          }
-        })
-      })
-      assert.strictEqual(response.status, 200)
-      await response.body?.cancel()
-    }
-    const assertPortFree = (port: number) =>
-      new Promise<void>((resolve, reject) => {
-        const probe = Net.createServer().once("error", reject)
-        probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()))
-      })
 
     const dir = await Fs.mkdtemp(Path.join(Os.tmpdir(), "devtools-vite-"))
     // Keep Vite from scanning the repository for HTML entries on startup and restart.
@@ -195,7 +197,7 @@ describe("DevToolsVite", () => {
             await serverB.transformIndexHtml("/", "<html><head></head></html>"),
             DevToolsServer.url({ port })
           )
-          await assertMcp(port)
+          await assertMcp(DevToolsServer.url({ port }))
         } finally {
           await serverB?.close()
           await serverA.close()
@@ -206,5 +208,57 @@ describe("DevToolsVite", () => {
       delete configHost[configKey]
       await Fs.rm(dir, { recursive: true, force: true })
     }
+  })
+
+  it("logs and injects the bound port when port is 0", async () => {
+    const dir = await Fs.mkdtemp(Path.join(Os.tmpdir(), "devtools-vite-"))
+    const infos: Array<string> = []
+    const warnings: Array<string> = []
+    const logger = createLogger("silent")
+    logger.info = (message) => infos.push(message)
+    logger.warn = (message) => warnings.push(message)
+    const server = await createServer({
+      root: dir,
+      optimizeDeps: { noDiscovery: true },
+      configFile: false,
+      customLogger: logger,
+      server: { port: 0, watch: null, perEnvironmentStartEndDuringDev: true },
+      // The plugin turns itself off under Vitest.
+      plugins: [{ ...DevToolsVite.plugin({ port: 0 }), apply: "serve" }]
+    })
+    const assertBound = async () => {
+      const html = await server.transformIndexHtml("/", "<html><head></head></html>")
+      const match = html.match(/<meta name="effect-ui-devtools" content="([^"]+)"/)
+      assert.isNotNull(match, "expected effect-ui-devtools meta tag")
+      const { url } = JSON.parse(match![1].replaceAll("&quot;", "\"").replaceAll("&amp;", "&"))
+      assert.isString(url)
+      const parsed = new URL(url)
+      assert.strictEqual(parsed.protocol, "http:")
+      assert.strictEqual(parsed.hostname, "127.0.0.1")
+      const port = Number(parsed.port)
+      assert.isAbove(port, 0)
+      assert.strictEqual(url, "http://127.0.0.1:" + port)
+      assert.include(infos, "Effect UI DevTools: " + url)
+      assert.include(infos, "Effect UI DevTools MCP server: " + url + "/mcp")
+      assert.isEmpty(warnings)
+      await assertMcp(url)
+      return port
+    }
+    let restartedPort: number | undefined
+    try {
+      await server.listen()
+      const firstPort = await assertBound()
+
+      infos.length = 0
+      await server.restart()
+      restartedPort = await assertBound()
+      if (restartedPort !== firstPort) {
+        await assertPortFree(firstPort)
+      }
+    } finally {
+      await server.close()
+      await Fs.rm(dir, { recursive: true, force: true })
+    }
+    await assertPortFree(restartedPort)
   })
 })
