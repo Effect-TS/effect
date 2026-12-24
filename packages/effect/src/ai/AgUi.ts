@@ -198,6 +198,8 @@ const defaultMediaType = {
  *   reasoning parts become a reasoning span holding one reasoning message.
  * - Every message gets a fresh id from `IdGenerator`. Part ids are not used as
  *   message ids, since providers may reuse them across responses.
+ * - A delta without a start part opens its message, and the round's `finish`
+ *   part closes any message still open.
  * - Streamed tool parameters become `TOOL_CALL_START`, `TOOL_CALL_ARGS`, and
  *   `TOOL_CALL_END`. A tool call that arrives without streamed parameters
  *   becomes the same sequence with its parameters as one JSON fragment. Tool
@@ -227,22 +229,27 @@ export const fromStreamParts = <E, R>(
     let inStep = false
     let parentMessageId: string | undefined
     const streamedToolCalls = new Set<string>()
-    // Message ids of the round's open parts by part id. Text and reasoning are
-    // kept apart because a provider may use one part id for both
-    const textIds = new Map<string, string>()
-    const reasoningIds = new Map<string, string>()
-
-    const openMessage = (ids: Map<string, string>, partId: string): Effect.Effect<string> =>
-      Effect.map(idGenerator.generateId(), (messageId) => {
-        ids.set(partId, messageId)
-        return messageId
-      })
-
-    // A custom model may stream deltas without a start part
-    const currentMessage = (ids: Map<string, string>, partId: string): Effect.Effect<string> => {
-      const messageId = ids.get(partId)
-      return messageId === undefined ? openMessage(ids, partId) : Effect.succeed(messageId)
-    }
+    // Text and reasoning are kept apart because a provider may use one part id
+    // for both
+    const text = makeOpenMessages(
+      idGenerator,
+      (messageId) => {
+        parentMessageId = messageId
+        return [{ type: "TEXT_MESSAGE_START", messageId, role: "assistant" }]
+      },
+      (messageId) => [{ type: "TEXT_MESSAGE_END", messageId }]
+    )
+    const reasoning = makeOpenMessages(
+      idGenerator,
+      (messageId) => [
+        { type: "REASONING_START", messageId },
+        { type: "REASONING_MESSAGE_START", messageId, role: "reasoning" }
+      ],
+      (messageId) => [
+        { type: "REASONING_MESSAGE_END", messageId },
+        { type: "REASONING_END", messageId }
+      ]
+    )
 
     const toolCallStart = (id: string, name: string): AgUiSchema.ToolCallStartEvent =>
       parentMessageId === undefined
@@ -252,36 +259,21 @@ export const fromStreamParts = <E, R>(
     const toEvents = (part: Response.AnyPart): Effect.Effect<ReadonlyArray<AgUiSchema.Event>> => {
       switch (part.type) {
         case "text-start":
-          return Effect.map(openMessage(textIds, part.id), (messageId) => {
-            parentMessageId = messageId
-            return [{ type: "TEXT_MESSAGE_START", messageId, role: "assistant" }]
-          })
+          return text.open(part.id)
         case "text-delta":
-          return Effect.map(currentMessage(textIds, part.id), (messageId) => [
-            { type: "TEXT_MESSAGE_CONTENT", messageId, delta: part.delta }
-          ])
+          return text.append(part.id, (messageId) => ({ type: "TEXT_MESSAGE_CONTENT", messageId, delta: part.delta }))
         case "text-end":
-          return Effect.map(currentMessage(textIds, part.id), (messageId) => {
-            textIds.delete(part.id)
-            return [{ type: "TEXT_MESSAGE_END", messageId }]
-          })
+          return Effect.succeed(text.close(part.id))
         case "reasoning-start":
-          return Effect.map(openMessage(reasoningIds, part.id), (messageId) => [
-            { type: "REASONING_START", messageId },
-            { type: "REASONING_MESSAGE_START", messageId, role: "reasoning" }
-          ])
+          return reasoning.open(part.id)
         case "reasoning-delta":
-          return Effect.map(currentMessage(reasoningIds, part.id), (messageId) => [
-            { type: "REASONING_MESSAGE_CONTENT", messageId, delta: part.delta }
-          ])
+          return reasoning.append(part.id, (messageId) => ({
+            type: "REASONING_MESSAGE_CONTENT",
+            messageId,
+            delta: part.delta
+          }))
         case "reasoning-end":
-          return Effect.map(currentMessage(reasoningIds, part.id), (messageId) => {
-            reasoningIds.delete(part.id)
-            return [
-              { type: "REASONING_MESSAGE_END", messageId },
-              { type: "REASONING_END", messageId }
-            ]
-          })
+          return Effect.succeed(reasoning.close(part.id))
         case "tool-params-start": {
           streamedToolCalls.add(part.id)
           return Effect.succeed([toolCallStart(part.id, part.name)])
@@ -318,9 +310,11 @@ export const fromStreamParts = <E, R>(
         case "finish": {
           inStep = false
           parentMessageId = undefined
-          textIds.clear()
-          reasoningIds.clear()
-          return Effect.succeed([{ type: "STEP_FINISHED", stepName: `step-${step}` }])
+          return Effect.succeed([
+            ...reasoning.closeAll(),
+            ...text.closeAll(),
+            { type: "STEP_FINISHED", stepName: `step-${step}` }
+          ])
         }
         case "error":
           return Effect.as(Effect.logError(part.error), [{ type: "RUN_ERROR", message: modelErrorMessage }])
@@ -336,6 +330,47 @@ export const fromStreamParts = <E, R>(
       return Effect.map(toEvents(part), (events) => [started, ...events])
     }).pipe(Stream.flattenIterable)
   }))
+
+// Tracks the open messages of one kind by the id of the part streaming them.
+// Clients reject content and end events for a message that is not open, so a
+// delta opens its message when needed, and closing an unknown part is a no-op
+const makeOpenMessages = (
+  idGenerator: IdGenerator["Service"],
+  onOpen: (messageId: string) => ReadonlyArray<AgUiSchema.Event>,
+  onClose: (messageId: string) => ReadonlyArray<AgUiSchema.Event>
+) => {
+  const messageIds = new Map<string, string>()
+
+  const open = (partId: string): Effect.Effect<ReadonlyArray<AgUiSchema.Event>> =>
+    Effect.map(idGenerator.generateId(), (messageId) => {
+      messageIds.set(partId, messageId)
+      return onOpen(messageId)
+    })
+
+  return {
+    open,
+    append: (
+      partId: string,
+      onAppend: (messageId: string) => AgUiSchema.Event
+    ): Effect.Effect<ReadonlyArray<AgUiSchema.Event>> => {
+      const messageId = messageIds.get(partId)
+      return messageId === undefined
+        ? Effect.map(open(partId), (events) => [...events, onAppend(messageIds.get(partId)!)])
+        : Effect.succeed([onAppend(messageId)])
+    },
+    close: (partId: string): ReadonlyArray<AgUiSchema.Event> => {
+      const messageId = messageIds.get(partId)
+      if (messageId === undefined) return []
+      messageIds.delete(partId)
+      return onClose(messageId)
+    },
+    closeAll: (): ReadonlyArray<AgUiSchema.Event> => {
+      const events = Array.from(messageIds.values()).flatMap(onClose)
+      messageIds.clear()
+      return events
+    }
+  }
+}
 
 const noEvents = Effect.succeed<ReadonlyArray<AgUiSchema.Event>>([])
 

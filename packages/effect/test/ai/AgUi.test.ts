@@ -303,19 +303,39 @@ describe("AgUi", () => {
         ])
       }).pipe(withSequentialIds))
 
-    it.effect("gives deltas streamed without a start part one message id per round", () =>
+    it.effect("opens and closes messages for deltas streamed without start and end parts", () =>
       Effect.gen(function*() {
-        const round = [
+        const events = yield* Stream.fromIterable<Response.AnyPart>([
+          Response.makePart("reasoning-delta", { id: "0", delta: "Thinking" }),
           Response.makePart("text-delta", { id: "0", delta: "a" }),
           Response.makePart("text-delta", { id: "0", delta: "b" }),
+          Response.makePart("tool-call", { id: "call-1", name: "GetWeather", params: {}, providerExecuted: false }),
+          Response.makePart("finish", { reason: "tool-calls", usage }),
+          Response.makePart("text-delta", { id: "0", delta: "c" }),
           Response.makePart("finish", { reason: "stop", usage })
-        ]
-        const events = yield* Stream.fromIterable([...round, ...round]).pipe(AgUi.fromStreamParts, Stream.runCollect)
+        ]).pipe(AgUi.fromStreamParts, Stream.runCollect)
 
-        assert.deepStrictEqual(
-          events.flatMap((event) => event.type === "TEXT_MESSAGE_CONTENT" ? [event.messageId] : []),
-          ["msg-1", "msg-1", "msg-2", "msg-2"]
-        )
+        assert.deepStrictEqual(events, [
+          { type: "STEP_STARTED", stepName: "step-1" },
+          { type: "REASONING_START", messageId: "msg-1" },
+          { type: "REASONING_MESSAGE_START", messageId: "msg-1", role: "reasoning" },
+          { type: "REASONING_MESSAGE_CONTENT", messageId: "msg-1", delta: "Thinking" },
+          { type: "TEXT_MESSAGE_START", messageId: "msg-2", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-2", delta: "a" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-2", delta: "b" },
+          { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "GetWeather", parentMessageId: "msg-2" },
+          { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: "{}" },
+          { type: "TOOL_CALL_END", toolCallId: "call-1" },
+          { type: "REASONING_MESSAGE_END", messageId: "msg-1" },
+          { type: "REASONING_END", messageId: "msg-1" },
+          { type: "TEXT_MESSAGE_END", messageId: "msg-2" },
+          { type: "STEP_FINISHED", stepName: "step-1" },
+          { type: "STEP_STARTED", stepName: "step-2" },
+          { type: "TEXT_MESSAGE_START", messageId: "msg-3", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "msg-3", delta: "c" },
+          { type: "TEXT_MESSAGE_END", messageId: "msg-3" },
+          { type: "STEP_FINISHED", stepName: "step-2" }
+        ])
       }).pipe(withSequentialIds))
   })
 
