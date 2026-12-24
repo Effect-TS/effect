@@ -1865,6 +1865,42 @@ describe("Atom", { concurrent: false }, () => {
     }
   })
 
+  it("keeps a value written in a batch after an indirect dependency changed", () => {
+    const registry = AtomRegistry.make()
+    const count = Atom.make(1)
+    const doubled = Atom.map(count, (n) => n * 2)
+    const total = Atom.writable((get) => get(doubled), (ctx, value: number) => ctx.setSelf(value))
+    try {
+      registry.mount(total)
+
+      Atom.batch(() => {
+        registry.set(count, 2)
+        registry.set(total, 10)
+      })
+      assert.strictEqual(registry.get(total), 10)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("reads see an earlier refresh through observed derived atoms in a batch", () => {
+    const registry = AtomRegistry.make()
+    let current = 1
+    const source = Atom.make(() => current)
+    const label = Atom.map(Atom.map(source, (n) => n * 2), (n) => `value: ${n}`)
+    try {
+      registry.mount(label)
+
+      Atom.batch(() => {
+        current = 2
+        registry.refresh(source)
+        assert.strictEqual(registry.get(label), "value: 4")
+      })
+    } finally {
+      registry.dispose()
+    }
+  })
+
   it("notifies listeners after batch commit", async () => {
     const r = AtomRegistry.make()
     const state = Atom.make(1).pipe(Atom.keepAlive)
