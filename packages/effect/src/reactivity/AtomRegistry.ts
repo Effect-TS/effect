@@ -714,11 +714,6 @@ class NodeImpl<A> {
   invalidatedDuringBuild = false
   // a write asked for a rebuild when the batch commits
   refreshed = false
-  // a batch left an ancestor stale, so the value may be out of date. Reads
-  // settle the parents first: an equal parent keeps this node valid.
-  unchecked = false
-  // the dependents are flagged already, and stay so until this node has a value
-  flaggedChildren = false
   failed = false
 
   // Every parent that holds this node as a child. A stale node keeps the
@@ -773,44 +768,12 @@ class NodeImpl<A> {
 
   _value: A = undefined as any
   value(): A {
-    const failure = this.unchecked ? this.settleParents() : noFailure
     // a build can be superseded by a nested one, and that one staled again
     // before the outer read returns
     while ((this.state & NodeFlags.waitingForValue) !== 0) {
       this.build()
     }
-    if (failure !== noFailure) throw failure
     return this._value
-  }
-
-  // Rebuilds the stale ancestors of a valid node, which goes stale if a parent
-  // changes. Returns the failure of a parent that still has a value; a parent
-  // without one makes this node stale, so its build meets the error.
-  settleParents(all = false): unknown {
-    this.unchecked = false
-    let failure: unknown = noFailure
-    for (const parent of this.parents) {
-      // the parents after a changed one may not be read again
-      if (!all && this.state !== NodeState.valid) break
-      // a running build that reads its own dependent cannot be waited for
-      if (parent.building) continue
-      try {
-        parent.value()
-      } catch (error) {
-        if (failure === noFailure && parent.state === NodeState.valid) failure = error
-      }
-    }
-    // a parent that changed may have flagged this node again
-    if (all) this.unchecked = false
-    return failure
-  }
-
-  uncheckChildren(): void {
-    for (const child of this.children) {
-      if (child.unchecked) continue
-      child.unchecked = true
-      child.uncheckChildren()
-    }
   }
 
   build(): void {
@@ -824,8 +787,6 @@ class NodeImpl<A> {
     }
     this.invalidatedDuringBuild = false
     this.refreshed = false
-    this.unchecked = false
-    this.flaggedChildren = false
     this.lifetime = lifetime
     let value: A
     let read = false
@@ -958,7 +919,6 @@ class NodeImpl<A> {
     // dependents that failed along with this node get another try
     const recovered = this.failed
     this.failed = false
-    this.flaggedChildren = false
     this.state = NodeState.valid
     if (equal) {
       if (recovered) this.invalidateChildren()
@@ -1019,10 +979,6 @@ class NodeImpl<A> {
         this.invalidatedDuringBuild = true
       }
       batchState.stale.push(this)
-      if (!this.flaggedChildren) {
-        this.flaggedChildren = true
-        this.uncheckChildren()
-      }
     } else if (this.isObserved) {
       this.value()
     } else {
@@ -1270,10 +1226,7 @@ const LifetimeProto: Omit<Lifetime<any>, "node" | "finalizers" | "disposed" | "i
 
   setSelf<A>(this: Lifetime<any>, a: A): void {
     if (this.disposed) return
-    const node = this.node
-    const failure = node.unchecked && !node.building ? node.settleParents(true) : noFailure
-    node.setValue(a as any)
-    if (failure !== noFailure) throw failure
+    this.node.setValue(a as any)
   },
 
   set<R, W>(this: Lifetime<any>, atom: Atom.Writable<R, W>, value: W): void {
@@ -1352,14 +1305,11 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.registry.set(atom, value)
   }
   setSelf(value: any) {
-    // a change made before this write must not replace the value later
-    const failure = this.node.unchecked ? this.node.settleParents(true) : noFailure
     // the value replaces a build that is stale until the batch commits
     if (this.node.state === NodeState.stale && !this.node.building) {
       this.node.disposeLifetime()
     }
-    this.node.setValue(value)
-    if (failure !== noFailure) throw failure
+    return this.node.setValue(value)
   }
   refreshSelf() {
     // a write that refreshes its own atom, such as a call of a function atom,
