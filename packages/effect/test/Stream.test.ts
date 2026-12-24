@@ -2453,22 +2453,24 @@ describe("Stream", () => {
         assert.strictEqual(pulls, 1)
       }))
 
-    it.effect("upstream defects bypass sink error handlers", () =>
+    it.effect("upstream defects and interruptions bypass sink error handlers", () =>
       Effect.gen(function*() {
-        const exits: Array<Exit.Exit<unknown>> = []
+        const causes = [Cause.die("defect"), Cause.interrupt(1)]
+        const observedExits: Array<Exit.Exit<unknown>> = []
         const sink = Sink.drain.pipe(
-          Sink.onExit((exit) => Effect.sync(() => exits.push(exit))),
+          Sink.onExit((exit) => Effect.sync(() => observedExits.push(exit))),
           Sink.catchCause(() => Effect.succeed("recovered"))
         )
-        const exit = yield* Stream.make(1, 2).pipe(
-          Stream.concat(Stream.die("defect")),
-          Stream.transduce(sink),
-          Stream.take(1),
-          Stream.runCollect,
-          Effect.exit
-        )
-        assertExitFailure(exit, Cause.die("defect"))
-        deepStrictEqual(exits, [Exit.interrupt()])
+        const exits = yield* Effect.forEach(causes, (cause) =>
+          Stream.make(1, 2).pipe(
+            Stream.concat(Stream.failCause(cause)),
+            Stream.transduce(sink),
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.exit
+          ))
+        deepStrictEqual(exits, causes.map(Exit.failCause))
+        deepStrictEqual(observedExits, causes.map(() => Exit.interrupt()))
       }))
   })
 
