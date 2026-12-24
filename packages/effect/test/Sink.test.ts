@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import {
   assertExitFailure,
   assertExitSuccess,
@@ -7,7 +7,22 @@ import {
   deepStrictEqual,
   strictEqual
 } from "@effect/vitest/utils"
-import { Array, Cause, Deferred, Duration, Effect, Fiber, Option, Ref, Result, Sink, Stream } from "effect"
+import {
+  Array,
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  PubSub,
+  Queue,
+  Ref,
+  Result,
+  Sink,
+  Stream
+} from "effect"
 import { constTrue, pipe } from "effect/Function"
 import { TestClock } from "effect/testing"
 
@@ -138,6 +153,70 @@ describe("Sink", () => {
         strictEqual(cancels, 1)
         strictEqual(readable.locked, false)
         strictEqual(writable.locked, false)
+      }))
+
+    const assertStopsOnClose = Effect.fnUntraced(function*(
+      sink: Sink.Sink<void, number>,
+      close: Effect.Effect<unknown>
+    ) {
+      let pulled = 0
+      let finalized = false
+      const fiber = yield* Stream.fromEffectRepeat(Effect.map(Effect.sleep("10 millis"), () => ++pulled)).pipe(
+        Stream.ensuring(Effect.sync(() => {
+          finalized = true
+        })),
+        Stream.run(sink),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("15 millis")
+      strictEqual(pulled, 1)
+      yield* close
+      yield* TestClock.adjust("1 second")
+      assert.isAtMost(pulled, 2)
+      strictEqual(finalized, true)
+      deepStrictEqual(fiber.pollUnsafe(), Exit.void)
+    })
+
+    it.effect("fromQueue - stops pulling when the queue is ended or shut down", () =>
+      Effect.gen(function*() {
+        const ended = yield* Queue.unbounded<number, Cause.Done>()
+        yield* assertStopsOnClose(Sink.fromQueue(ended), Queue.end(ended))
+
+        const shutDown = yield* Queue.unbounded<number, Cause.Done>()
+        yield* assertStopsOnClose(Sink.fromQueue(shutDown), Queue.shutdown(shutDown))
+      }))
+
+    it.effect("fromPubSub - stops pulling when the PubSub is ended or shut down", () =>
+      Effect.gen(function*() {
+        const ended = yield* PubSub.unbounded<number>()
+        yield* assertStopsOnClose(Sink.fromPubSub(ended), PubSub.end(ended, 0))
+
+        const shutDown = yield* PubSub.unbounded<number>()
+        yield* assertStopsOnClose(Sink.fromPubSub(shutDown), PubSub.shutdown(shutDown))
+      }))
+
+    it.effect("fromQueue and fromPubSub - keep pulling when a dropping target is full", () =>
+      Effect.gen(function*() {
+        let queuePulled = 0
+        const queue = yield* Queue.dropping<number, Cause.Done>(1)
+        yield* Stream.range(1, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() => Effect.sync(() => queuePulled++)),
+          Stream.run(Sink.fromQueue(queue))
+        )
+        strictEqual(queuePulled, 3)
+        deepStrictEqual(yield* Queue.collect(queue), [1])
+
+        let pubsubPulled = 0
+        const pubsub = yield* PubSub.dropping<number>(1)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        yield* Stream.range(1, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() => Effect.sync(() => pubsubPulled++)),
+          Stream.run(Sink.fromPubSub(pubsub))
+        )
+        strictEqual(pubsubPulled, 3)
+        deepStrictEqual(yield* PubSub.takeAll(subscription), [1])
       }))
   })
 

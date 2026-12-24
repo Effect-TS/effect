@@ -18,6 +18,7 @@ import {
   Logger,
   type LogLevel,
   Option,
+  PubSub,
   Pull,
   Queue,
   Ref,
@@ -6499,6 +6500,100 @@ describe("Stream", () => {
         )
         deepStrictEqual(result1, result2)
       })))
+  })
+
+  describe("PubSub sinks", () => {
+    const assertStopsOnClose = Effect.fnUntraced(function*(
+      start: (stream: Stream.Stream<number>) => Effect.Effect<Effect.Effect<unknown>, never, Scope.Scope>
+    ) {
+      let pulled = 0
+      let finalized = false
+      const close = yield* Stream.fromEffectRepeat(Effect.map(Effect.sleep("10 millis"), () => ++pulled)).pipe(
+        Stream.ensuring(Effect.sync(() => {
+          finalized = true
+        })),
+        start
+      )
+      yield* TestClock.adjust("15 millis")
+      strictEqual(pulled, 1)
+      yield* close
+      yield* TestClock.adjust("1 second")
+      assert.isAtMost(pulled, 2)
+      strictEqual(finalized, true)
+    })
+
+    it.effect("runIntoPubSub - stops pulling when its PubSub is ended or shut down", () =>
+      Effect.gen(function*() {
+        for (const close of [(p: PubSub.PubSub<number>) => PubSub.end(p, 0), PubSub.shutdown]) {
+          const streamPubSub = yield* PubSub.unbounded<number>()
+          let streamFiber: Fiber.Fiber<void> | undefined
+          yield* assertStopsOnClose((stream) =>
+            Effect.map(Effect.forkChild(Stream.runIntoPubSub(stream, streamPubSub)), (fiber) => {
+              streamFiber = fiber
+              return close(streamPubSub)
+            })
+          )
+          deepStrictEqual(streamFiber!.pollUnsafe(), Exit.void)
+
+          const channelPubSub = yield* PubSub.unbounded<number>()
+          let channelFiber: Fiber.Fiber<void> | undefined
+          yield* assertStopsOnClose((stream) =>
+            Stream.toChannel(stream).pipe(
+              Channel.flattenArray,
+              Channel.runIntoPubSub(channelPubSub),
+              Effect.forkChild,
+              Effect.map((fiber) => {
+                channelFiber = fiber
+                return close(channelPubSub)
+              })
+            )
+          )
+          deepStrictEqual(channelFiber!.pollUnsafe(), Exit.void)
+        }
+      }))
+
+    it.effect("toPubSub and toPubSubTake - stop pulling when their PubSub is ended or shut down", () =>
+      Effect.gen(function*() {
+        yield* assertStopsOnClose((stream) =>
+          Effect.map(Stream.toPubSub(stream, { capacity: "unbounded" }), (p) => PubSub.end(p, 0))
+        )
+        yield* assertStopsOnClose((stream) =>
+          Effect.map(Stream.toPubSub(stream, { capacity: "unbounded" }), PubSub.shutdown)
+        )
+        yield* assertStopsOnClose((stream) =>
+          Effect.map(Stream.toPubSubTake(stream, { capacity: "unbounded" }), (p) => PubSub.end(p, Exit.void))
+        )
+        yield* assertStopsOnClose((stream) =>
+          Effect.map(Stream.toPubSubTake(stream, { capacity: "unbounded" }), PubSub.shutdown)
+        )
+      }))
+
+    it.effect("runIntoPubSub - keeps pulling when a dropping PubSub is full", () =>
+      Effect.gen(function*() {
+        let streamPulled = 0
+        const streamPubSub = yield* PubSub.dropping<number>(1)
+        const streamSub = yield* PubSub.subscribe(streamPubSub)
+        yield* Stream.range(1, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() => Effect.sync(() => streamPulled++)),
+          Stream.runIntoPubSub(streamPubSub)
+        )
+        strictEqual(streamPulled, 3)
+        deepStrictEqual(yield* PubSub.takeAll(streamSub), [1])
+
+        let channelPulled = 0
+        const channelPubSub = yield* PubSub.dropping<number>(1)
+        const channelSub = yield* PubSub.subscribe(channelPubSub)
+        yield* Stream.range(1, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() => Effect.sync(() => channelPulled++)),
+          Stream.toChannel,
+          Channel.flattenArray,
+          Channel.runIntoPubSub(channelPubSub)
+        )
+        strictEqual(channelPulled, 3)
+        deepStrictEqual(yield* PubSub.takeAll(channelSub), [1])
+      }))
   })
 
   describe("broadcast", () => {
