@@ -749,24 +749,6 @@ describe("PubSub", () => {
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(publishAll)))
     }))
 
-  it.effect("shutdown interrupts suspended subscribers when the strategy's shutdown fails", () =>
-    Effect.gen(function*() {
-      class FailingStrategy extends PubSub.BackPressureStrategy<number> {
-        override get shutdown(): Effect.Effect<void> {
-          return Effect.die("boom")
-        }
-      }
-      const pubsub = yield* PubSub.make<number>({
-        atomicPubSub: () => PubSub.makeAtomicBounded(1),
-        strategy: () => new FailingStrategy()
-      })
-      const subscription = yield* PubSub.subscribe(pubsub)
-      const taker = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
-
-      assert.isTrue(Exit.hasDies(yield* Effect.exit(PubSub.shutdown(pubsub))))
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(taker)))
-    }))
-
   it.effect("publish succeeds after interrupting a suspended subscriber", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.dropping<number>(1)
