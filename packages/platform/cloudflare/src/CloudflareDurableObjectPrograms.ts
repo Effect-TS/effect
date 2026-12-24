@@ -251,7 +251,7 @@ export const makeClusterEntityProgram = (state: DurableObjectProgramState) =>
  * )
  *
  * export const makeRuntime = (name: string | undefined, waitUntil: (promise: Promise<unknown>) => void) =>
- *   CloudflareDurableObjectPrograms.makeEntityRuntime({ name, waitUntil, services: CounterLive })
+ *   CloudflareDurableObjectPrograms.makeEntityRuntime({ name, waitUntil, layer: CounterLive })
  * ```
  *
  * @stability experimental
@@ -265,7 +265,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
     /** Keeps the current event alive for background work. */
     readonly waitUntil: (promise: Promise<unknown>) => void
     /**
-     * Services of this Durable Object for the entity's handlers.
+     * Layer that provides services for this Durable Object's entity handlers.
      *
      * **Details**
      *
@@ -282,7 +282,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
      *   back one opened on the raw storage can also discard another handler's
      *   stored reply, so its request runs again.
      */
-    readonly services?: Layer.Layer<never, never, DurableObjectSqlClient> | undefined
+    readonly layer?: Layer.Layer<never, never, DurableObjectSqlClient> | undefined
   }) {
     const registry = yield* registrations
     const storage = yield* Sql
@@ -319,7 +319,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
       keepAlive,
       waitUntil: (effect) => options.waitUntil(Effect.runPromise(effect)),
       getPeer: (name) => peers.entity(name),
-      services: options.services
+      services: options.layer
     })
     // A stored keep-alive flag arms the heartbeat too. That repairs the chain
     // after Cloudflare dropped an alarm whose retries all failed, or after a

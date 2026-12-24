@@ -101,7 +101,7 @@ export class HostEntity extends HostDurableObject<Programs.ClusterEntityProgram>
       Programs.makeEntityRuntime({
         name: ctx.id.name,
         waitUntil: (promise) => ctx.waitUntil(promise),
-        services: Layer.effect(
+        layer: Layer.effect(
           HostObject,
           Effect.map(Cluster.DurableObjectSqlClient, (sql) => ({
             readName: sql.withTransaction(sql<{ readonly name: string }>`SELECT ${name} AS name`).pipe(
