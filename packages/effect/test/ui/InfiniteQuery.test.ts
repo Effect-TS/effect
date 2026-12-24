@@ -37,6 +37,8 @@ const makeList = (options: {
   ) => Option.Option<number>
 } = {}) => {
   const db = {
+    /** Pages whose fetcher runs `clearSuccess` before it fails. */
+    refuse: new Set<number>(),
     length: 3,
     delay: 10,
     version: "a",
@@ -69,7 +71,8 @@ const makeList = (options: {
           next: index + 1 < db.length ? index + 1 : null
         }
         if (db.delay > 0) yield* Effect.sleep(db.delay)
-        if (db.fail.has(index)) return yield* Effect.fail("nope" + index)
+        if (db.refuse.has(index)) yield* Query.clearSuccess
+        if (db.fail.has(index) || db.refuse.has(index)) return yield* Effect.fail("nope" + index)
         return page
       })
     )
@@ -722,6 +725,38 @@ describe("Query lists", () => {
         "invalidation@1"
       ])
     }).pipe(provide, Effect.provide(Reactivity.layer))
+  })
+
+  it.effect("a page whose fetcher runs clearSuccess drops every page, on a load more and partway through a refetch", () => {
+    const { db, ListMessages, provide } = makeList()
+    return Effect.gen(function*() {
+      const { seen } = yield* watch(ListMessages.changes(room))
+      yield* advance(10)
+      yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* advance(10)
+
+      db.refuse.add(2)
+      const more = yield* Effect.forkScoped(Effect.exit(ListMessages.loadMore(room)))
+      yield* advance(10)
+      assert.deepStrictEqual(yield* Fiber.join(more), Exit.fail("nope2"))
+      assert.deepStrictEqual(seen, ["a0", "a0,a1", "Failure(nope2)"])
+
+      // The list starts again from its first page.
+      yield* ListMessages.invalidate(room)
+      yield* advance(10)
+      yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* advance(10)
+      db.refuse.add(1)
+      yield* ListMessages.invalidate(room)
+      yield* advance(20)
+      assert.deepStrictEqual(seen.slice(3), [
+        "Failure(nope2) waiting",
+        "a0",
+        "a0,a1",
+        "a0,a1 waiting",
+        "Failure(nope1)"
+      ])
+    }).pipe(provide)
   })
 })
 

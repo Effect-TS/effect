@@ -13,6 +13,7 @@
  * - Restored entries start stale with their original timestamp: a watch or
  *   `get` refetches immediately, and a failed refetch keeps the saved value as
  *   `previousSuccess` (including fetches that fail before hydration adoption).
+ * - `Query.clearSuccess` removes the saved entry without the write delay.
  * - Successes from fetches, stream emissions, Command `writes`, and infinite
  *   query `loadMore`/`reset` are saved. Optimistic patches and Failures are not.
  *   Writes batch for one second while visible. Hiding the app or saving while
@@ -161,7 +162,7 @@ export const layerKvs = (options: {
   const maxAge = Duration.toMillis(options.maxAge)
   // JSON keeps prefixes apart: `["app",` doesn't start `["app/u1",…`.
   const start = JSON.stringify([options.prefix]).slice(0, -1) + ","
-  const keyOf = (def: Def, argsKey: string) => JSON.stringify([options.prefix, def.name, argsKey])
+  const keyOf = (query: string, argsKey: string) => JSON.stringify([options.prefix, query, argsKey])
   return Layer.effect(
     queryCore.Persistence,
     Effect.gen(function*() {
@@ -223,9 +224,15 @@ export const layerKvs = (options: {
         Effect.forkScoped
       )
 
+      const drop = (key: string) => {
+        saved.delete(key)
+        dirty.set(key, constVoid)
+        latch.openUnsafe()
+      }
+
       const persistence: queryCore.Persistence = {
         get: (def, argsKey) => {
-          const key = keyOf(def, argsKey)
+          const key = keyOf(def.name, argsKey)
           const entry = persisted(def) ? saved.get(key) : undefined
           if (entry === undefined) return undefined
           try {
@@ -233,9 +240,7 @@ export const layerKvs = (options: {
               timestamp: entry.timestamp
             })
           } catch {
-            saved.delete(key)
-            dirty.set(key, constVoid)
-            latch.openUnsafe()
+            drop(key)
             return undefined
           }
         },
@@ -247,7 +252,7 @@ export const layerKvs = (options: {
           } catch {
             return report(failed(def.name, "encode"))
           }
-          const key = keyOf(def, argsKey)
+          const key = keyOf(def.name, argsKey)
           saved.set(key, {
             version: options.version,
             value,
@@ -256,6 +261,10 @@ export const layerKvs = (options: {
           })
           dirty.set(key, () => report(failed(def.name, "write")))
           latch.openUnsafe()
+        },
+        remove: (query, argsKey) => {
+          drop(keyOf(query, argsKey))
+          immediate.openUnsafe()
         },
         flush: () => {
           if (dirty.size === 0) return

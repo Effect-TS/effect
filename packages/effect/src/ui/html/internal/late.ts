@@ -8,10 +8,10 @@ import * as Deferred from "../../../Deferred.ts"
 import * as Effect from "../../../Effect.ts"
 import * as Exit from "../../../Exit.ts"
 import type * as hydrateRun from "../../internal/hydrateRun.ts"
-import type * as queryCore from "../../internal/queryCore.ts"
+import * as queryCore from "../../internal/queryCore.ts"
 import * as markers from "./markers.ts"
 
-type Tuple = readonly [argsKey: string, tag?: 0 | 1, encoded?: any, timestamp?: number]
+type Tuple = readonly [argsKey: string, tag?: 0 | 1 | 2, encoded?: any, timestamp?: number]
 type Chunk = readonly [query: string, tuple: Tuple]
 
 /** An entry the server was still fetching at the page's first state. */
@@ -34,9 +34,13 @@ const decode = (
     const codec = def.codec()
     return tuple[1] === 0
       ? Effect.map(codec.decodeSuccessEffect(tuple[2]), Exit.succeed)
-      : Effect.succeed(Exit.failCause(Cause.fromReasons(
-        tuple[2].map((error: unknown) => Cause.makeFailReason(codec.decodeError(error)))
-      )))
+      : Effect.as(
+        // Run by the waiting fetch, so it clears that entry.
+        tuple[1] === 2 ? queryCore.loaded!.clearSuccess : Effect.void,
+        Exit.failCause(Cause.fromReasons(
+          tuple[2].map((error: unknown) => Cause.makeFailReason(codec.decodeError(error)))
+        ))
+      )
   }).pipe(Effect.catchCause(() => Effect.succeed("Malformed" as const)))
 
 /**

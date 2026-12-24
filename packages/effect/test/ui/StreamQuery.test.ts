@@ -38,6 +38,7 @@ interface NoteStream {
   readonly fail: (error: string) => void
   readonly end: () => void
   readonly reconnect: () => void
+  readonly clear: () => void
   closed: boolean
 }
 
@@ -78,6 +79,9 @@ const makeNotes = (options: {
               },
               reconnect: () => {
                 Effect.runSyncWith(context)(Query.reconnecting)
+              },
+              clear: () => {
+                Effect.runSyncWith(context)(Query.clearSuccess)
               },
               closed: false
             }
@@ -217,6 +221,33 @@ describe("Stream queries", () => {
         (yield* TestQuery.fetches).map((fetch) => fetch.trigger),
         ["watch", "reconnect"]
       )
+    }).pipe(provide)
+  })
+
+  it.effect("clearSuccess on an open stream shows Initial until the next element, which a get waits for", () => {
+    const { GetNote, provide, streams } = makeNotes()
+    return Effect.gen(function*() {
+      const { seen } = yield* watch(GetNote.changes({ id: "1" }))
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      streams[0].clear()
+      yield* flush
+      assert.deepStrictEqual(seen, ["v1", "v1 waiting", "Initial waiting"])
+      const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
+      yield* flush
+      assert.isUndefined(got.pollUnsafe())
+
+      streams[0].emit("v2")
+      yield* flush
+      assert.strictEqual((yield* Fiber.join(got)).title, "v2")
+      assert.deepStrictEqual(seen.slice(3), ["v2"])
+      assert.strictEqual(streams.length, 1)
+
+      streams[0].clear()
+      streams[0].fail("NoAccess")
+      yield* flush
+      assert.deepStrictEqual(seen.slice(4), ["Failure(NoAccess)"])
     }).pipe(provide)
   })
 

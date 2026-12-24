@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Exit, Layer, Option, Redacted, Request, RequestResolver, Schema } from "effect"
+import { Effect, Exit, Layer, Option, Redacted, Request, RequestResolver, Schedule, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Command, Component, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
@@ -864,6 +864,54 @@ describe("Keyed query fields", () => {
           "subscription",
           `~query/users:${JSON.stringify(JSON.stringify({ id: "boom" }))}`
         ])
+      })
+    )
+  })
+
+  it.effect("clearSuccess takes the value out of a single and a keyed query's result while the fetcher retries", () => {
+    let refused = false
+    class GetNote extends Query.Service<GetNote>()("notes/GetNote", {
+      args: { id: Schema.String },
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: "1 minute",
+      refetchInterval: "5 seconds"
+    }) {
+      static readonly layer = this.toLayer(({ id }) =>
+        Effect.suspend(() => refused && id === "1" ? Effect.fail("NoAccess") : Effect.succeed("note " + id)).pipe(
+          Effect.tapError(() => Query.clearSuccess),
+          Effect.retry(Schedule.spaced("1 second"))
+        )
+      )
+    }
+    const text = (result: Query.Result<typeof GetNote>) => Option.getOrElse(AsyncResult.value(result), () => "…")
+    const Notes = Component.define({
+      name: "Notes",
+      model: Schema.Null,
+      message: Schema.Never,
+      queries: {
+        one: { query: GetNote, args: () => ({ id: "1" }) },
+        many: { queryMany: GetNote, args: () => [{ id: "1" }, { id: "2" }] }
+      }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("p", [text(h.queries.one), ...h.queries.many.map(({ result }) => text(result))].join(", "))
+    })
+    return run(
+      GetNote.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(Notes, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "note 1, note 1, note 2")
+        refused = true
+        yield* TestClock.adjust("5 seconds")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "…, …, note 2")
+        refused = false
+        yield* TestClock.adjust("1 second")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "note 1, note 1, note 2")
       })
     )
   })

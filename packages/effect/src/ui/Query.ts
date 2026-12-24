@@ -1564,7 +1564,72 @@ export const StreamService: <Self>() => <
  * @since 4.2.0
  */
 export const reconnecting: Effect.Effect<void> = Effect.contextWith((context) => {
-  Context.get(context, Reconnect)()
+  const current = Context.get(context, CurrentFetch)
+  if (current === undefined) return Effect.void
+  const { entry, env, fetch } = current
+  if (entry.live !== fetch || fetch.reconnecting) return Effect.void
+  fetch.reconnecting = true
+  env.emitFetch(entry, "reconnect", false, true, undefined, fetch.parent)
+  env.emit(entry)
+  return Effect.void
+})
+
+/**
+ * Clears the current query entry's last Success from the cache and
+ * `QueryPersistence`. Run it in the fetcher when access is revoked or a
+ * record is deleted.
+ *
+ * **Details**
+ *
+ * - The value disappears immediately, even during retries. If the fetch
+ *   fails, watchers see the error without `previousSuccess`.
+ * - Infinite queries drop all pages, even during `loadMore`.
+ * - Streams stay open and cache the next element. Ending before that
+ *   element is a defect.
+ *
+ * **Gotchas**
+ *
+ * This has no effect outside the active fetch's fibers or when `get`
+ * bypasses the cache.
+ *
+ * **Example** (Clear notes when access is revoked)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Query } from "effect/ui"
+ *
+ * client.listNotes.pipe(
+ *   Effect.tapErrorTag("NoAccess", () => Query.clearSuccess)
+ * )
+ * ```
+ *
+ * @see {@link reconnecting} to keep a stream's last value while it reconnects
+ *
+ * @stability experimental
+ * @category utils
+ * @since 4.2.3
+ */
+export const clearSuccess: Effect.Effect<void> = Effect.contextWith((context) => {
+  const current = Context.get(context, CurrentFetch)
+  if (current === undefined) return Effect.void
+  const { entry, env, fetch } = current
+  if (env.isDisposed() || (entry.fetch !== fetch && entry.live !== fetch)) return Effect.void
+  entry.cleared = true
+  env.removeSaved(entry)
+  const result = entry.result
+  if (result === undefined || isBareFailure(result)) return Effect.void
+  entry.result = result._tag === "Failure" && entry.watchers.size > 0
+    ? AsyncResult.failure(result.cause)
+    : undefined
+  confirmHeld(entry)
+  if (entry.live === fetch) {
+    // The open stream is opening again: its next element is a first one.
+    entry.live = undefined
+    entry.fetch = fetch
+    fetch.reconnecting = undefined
+  }
+  // One step later, so watchers of a fetch that fails right away only see its Failure.
+  env.defer(() => env.emit(entry))
   return Effect.void
 })
 
@@ -3291,7 +3356,8 @@ type Dehydrated = Record<
     ]
     | readonly [
       argsKey: string,
-      tag: 1,
+      /** 2: the fetcher ran `clearSuccess`, so the client drops what it persisted. */
+      tag: 1 | 2,
       encodedErrors: ReadonlyArray<unknown>,
       timestamp: number
     ]
@@ -3320,7 +3386,7 @@ interface CacheInternals {
     args: unknown,
     fetcher: Fetcher,
     onChange: (
-      result: Settled,
+      result: AsyncResult.AsyncResult<any, any>,
       patched: boolean,
       more: More<any> | undefined
     ) => void,
@@ -4176,7 +4242,7 @@ export const snapshotMapSchema = (
 
 interface Watcher {
   readonly onChange: (
-    result: Settled,
+    result: AsyncResult.AsyncResult<any, any>,
     patched: boolean,
     more: More<any> | undefined
   ) => void
@@ -4339,6 +4405,8 @@ interface Entry {
   reached: number
   /** Hydrated, and nothing has fetched or written it since. Only means something while the window is open. */
   hydrated: boolean
+  /** The latest fetch ran `clearSuccess`. If it fails, a list keeps no pages. */
+  cleared: boolean
   // -- infinite queries only --
   /** The page count a running or owed walk loads to. */
   target: number | undefined
@@ -4475,7 +4543,7 @@ const settledEffect = (result: Settled): Effect.Effect<any, any> =>
 const isRawTuple = (u: unknown): u is RawTuple =>
   Array.isArray(u) && u.length === 4 && typeof u[0] === "string" &&
   typeof u[3] === "number" &&
-  (u[1] === 0 || (u[1] === 1 && Array.isArray(u[2])))
+  (u[1] === 0 || ((u[1] === 1 || u[1] === 2) && Array.isArray(u[2])))
 
 /** The `~query` payload by query name and args key, or `undefined` when it isn't the tuple shape. */
 const parseRaw = (
@@ -4719,6 +4787,8 @@ interface CacheEnv {
   readonly inWindow: (entry: Entry) => boolean
   readonly cancelIdle: (entry: Entry) => void
   readonly emit: (entry: Entry) => void
+  /** Runs `f` one scheduler step later. */
+  readonly defer: (f: () => void) => void
   readonly emitFetch: (
     entry: Entry,
     trigger: Trigger,
@@ -4747,6 +4817,8 @@ interface CacheEnv {
   readonly store: (entry: Entry, result: Settled) => void
   /** Saves a Success that isn't stored through `store`, keeping its timestamp. */
   readonly save: (entry: Entry, result: Settled) => void
+  /** Removes the entry's saved Success. */
+  readonly removeSaved: (entry: Entry) => void
   readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger) => boolean
   readonly markDefect: (
     entry: Entry,
@@ -5105,7 +5177,7 @@ const listOps: ListOps = {
       const error = out.cause === undefined
         ? undefined
         : Cause.findErrorOption(out.cause)
-      if (fetch.append) {
+      if (fetch.append && !entry.cleared) {
         if (failed === undefined && previous?._tag === "Success") {
           entry.result = AsyncResult.success(out.pages, {
             timestamp: previous.timestamp
@@ -5117,7 +5189,7 @@ const listOps: ListOps = {
           entry.moreError = { error: error.value }
         }
       } else if (
-        failed === undefined || (out.failedAt! >= held && out.failedAt! > 0)
+        failed === undefined || (!entry.cleared && out.failedAt! >= held && out.failedAt! > 0)
       ) {
         env.store(
           entry,
@@ -5285,9 +5357,11 @@ interface LiveOps {
   ) => Effect.Effect<any, any>
 }
 
-/** Set by an open stream's fiber, so `reconnecting` finds its entry. */
-const Reconnect = Context.Reference<() => void>("effect/ui/Query/Reconnect", {
-  defaultValue: () => constVoid
+/** Set on a stored fetch's fiber, so `reconnecting` and `clearSuccess` find its entry. */
+const CurrentFetch = Context.Reference<
+  { readonly env: CacheEnv; readonly entry: Entry; readonly fetch: FetchRec } | undefined
+>("effect/ui/Query/CurrentFetch", {
+  defaultValue: () => undefined
 })
 
 const emptyStream = (def: QueryDef, logKey: string): globalThis.Error =>
@@ -5305,69 +5379,59 @@ const confirmHeld = (entry: Entry): void => {
 const liveOps: LiveOps = {
   body: (env, entry, fetch, build) => {
     const stream: Stream.Stream<any, any> = build.fetcher(entry.args) as any
-    const reconnect = (): void => {
-      if (entry.live !== fetch || fetch.reconnecting) return
-      fetch.reconnecting = true
-      env.emitFetch(entry, "reconnect", false, true, undefined, fetch.parent)
-      env.emit(entry)
-    }
-    return Effect.provideService(
-      Effect.andThen(
-        Stream.runForEachArray(stream, (chunk) =>
-          Effect.suspend(() => {
-            const value = chunk[env.settleOnce ? 0 : chunk.length - 1]
-            const result = AsyncResult.success(value, { timestamp: env.now() })
-            if (entry.live === fetch) {
-              // Save the live value without clearing a pending invalidation.
-              env.save(entry, result)
-              entry.result = result
-              confirmHeld(entry)
-              // Resume current callers before watchers can join a replacement stream.
-              const joined = fetch.reconnecting
-              if (joined) {
-                fetch.reconnecting = undefined
-                env.resumeAll(entry.waiters, Exit.succeed(value))
-              }
-              env.emit(entry)
-              if (joined) env.afterQuiet(entry)
-              return Effect.void
-            }
-            if (entry.fetch !== fetch) return Effect.void
-            entry.kept = false
-            env.store(entry, result)
-            entry.fetch = undefined
-            if (!env.settleOnce) entry.live = fetch
-            env.resumeAll(entry.waiters, Exit.succeed(value))
-            env.afterFetch(entry, true, undefined)
-            env.fetchEnded()
-            // Settled before the unsubscribe, which the fiber still runs and teardown awaits.
-            return env.settleOnce ? Effect.interrupt : Effect.void
-          })),
+    return Effect.andThen(
+      Stream.runForEachArray(stream, (chunk) =>
         Effect.suspend(() => {
-          // Still opening: the stream ended before its first element.
-          if (entry.fetch === fetch) {
-            return Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
+          const value = chunk[env.settleOnce ? 0 : chunk.length - 1]
+          const result = AsyncResult.success(value, { timestamp: env.now() })
+          if (entry.live === fetch) {
+            // Save the live value without clearing a pending invalidation.
+            env.save(entry, result)
+            entry.result = result
+            confirmHeld(entry)
+            // Resume current callers before watchers can join a replacement stream.
+            const joined = fetch.reconnecting
+            if (joined) {
+              fetch.reconnecting = undefined
+              env.resumeAll(entry.waiters, Exit.succeed(value))
+            }
+            env.emit(entry)
+            if (joined) env.afterQuiet(entry)
+            return Effect.void
           }
-          if (entry.live !== fetch) return Effect.void
-          // Detach before callbacks so new reads reopen the stream.
-          entry.live = undefined
-          // Capture callers and their result before notifying watchers.
-          const joined = Array.from(entry.waiters)
-          const exit = Exit.succeed((entry.result as AsyncResult.Success<any, any>).value)
-          entry.waiters.clear()
-          try {
-            env.afterFetch(entry, false, undefined)
-            // No element is left to confirm a patch: a watched entry reopens.
-            if (entry.patches.length > 0) env.invalidateEntry(entry)
-          } finally {
-            // A throwing watcher must not strand these detached callers.
-            for (const waiter of joined) waiter.resume(exit)
-          }
-          return Effect.void
-        })
-      ),
-      Reconnect,
-      reconnect
+          if (entry.fetch !== fetch) return Effect.void
+          entry.kept = false
+          env.store(entry, result)
+          entry.fetch = undefined
+          if (!env.settleOnce) entry.live = fetch
+          env.resumeAll(entry.waiters, Exit.succeed(value))
+          env.afterFetch(entry, true, undefined)
+          env.fetchEnded()
+          // Settled before the unsubscribe, which the fiber still runs and teardown awaits.
+          return env.settleOnce ? Effect.interrupt : Effect.void
+        })),
+      Effect.suspend(() => {
+        // Still opening: the stream ended before its first element.
+        if (entry.fetch === fetch) {
+          return Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
+        }
+        if (entry.live !== fetch) return Effect.void
+        // Detach before callbacks so new reads reopen the stream.
+        entry.live = undefined
+        // Capture callers and their result before notifying watchers.
+        const joined = Array.from(entry.waiters)
+        const exit = Exit.succeed((entry.result as AsyncResult.Success<any, any>).value)
+        entry.waiters.clear()
+        try {
+          env.afterFetch(entry, false, undefined)
+          // No element is left to confirm a patch: a watched entry reopens.
+          if (entry.patches.length > 0) env.invalidateEntry(entry)
+        } finally {
+          // A throwing watcher must not strand these detached callers.
+          for (const waiter of joined) waiter.resume(exit)
+        }
+        return Effect.void
+      })
     )
   },
   once: (def, stream, logKey) =>
@@ -5604,6 +5668,7 @@ const buildCache = (
       touched: 0,
       reached: 0,
       hydrated: false,
+      cleared: false,
       target: undefined,
       owed: undefined,
       moreError: undefined,
@@ -5781,11 +5846,13 @@ const buildCache = (
       patched: true
     }
   }
-  /** Quiet over a cold entry, and skips a state equal to a watcher's last. */
+  /**
+   * Skips a state equal to a watcher's last. Over a cold entry only a watcher that has seen the value
+   * `clearSuccess` removed hears of it.
+   */
   const emit = (entry: Entry): void => {
     if (entry.watchers.size === 0) return
     const server = view(entry)
-    if (server._tag === "Initial") return
     const more = moreOf(entry)
     let patchedView: PatchedView | undefined
     for (const watcher of Array.from(entry.watchers)) {
@@ -5795,6 +5862,7 @@ const buildCache = (
         if (watcher.provisional === entry.result) continue
         watcher.provisional = undefined
       }
+      if (server._tag === "Initial" && watcher.last._tag === "Initial") continue
       let result: AsyncResult.AsyncResult<any, any> = server
       let patched = false
       if (watcher.patched) {
@@ -5811,7 +5879,7 @@ const buildCache = (
       watcher.last = result
       watcher.lastPatched = patched
       watcher.lastMore = more
-      watcher.onChange(result as Settled, patched, more)
+      watcher.onChange(result, patched, more)
     }
   }
   const emitFetch = (
@@ -6035,11 +6103,13 @@ const buildCache = (
       inWindow,
       cancelIdle,
       emit,
+      defer,
       emitFetch,
       startFetch,
       ensureFetch,
       store,
       save,
+      removeSaved,
       storeFailure,
       markDefect,
       afterFetch,
@@ -6077,6 +6147,7 @@ const buildCache = (
       watcher
     }
     entry.fetch = fetch
+    entry.cleared = false
     if (!idleEligible(entry)) cancelIdle(entry)
     const live = entry.def.live
     let body: () => Effect.Effect<any, any> = live === undefined
@@ -6106,16 +6177,20 @@ const buildCache = (
     const key = drainKey(entry)
     const previous = draining.get(key)
     const run = traced(entry.def, trigger, body, effectiveParent)
-    const fiber = runFork(Effect.andThen(
-      previous === undefined
-        ? Effect.yieldNow
-        : Effect.uninterruptible(Fiber.await(previous)),
-      wait === undefined ? run : Effect.flatMap(wait, (exit) => {
-        if (Exit.isExit(exit)) return settle(exit)
-        if (exit === "Malformed") decodeFailed(entry.def, logKeyOf(entry))
-        started()
-        return run
-      })
+    const fiber = runFork(Effect.provideService(
+      Effect.andThen(
+        previous === undefined
+          ? Effect.yieldNow
+          : Effect.uninterruptible(Fiber.await(previous)),
+        wait === undefined ? run : Effect.flatMap(wait, (exit) => {
+          if (Exit.isExit(exit)) return settle(exit)
+          if (exit === "Malformed") decodeFailed(entry.def, logKeyOf(entry))
+          started()
+          return run
+        })
+      ),
+      CurrentFetch,
+      { env: cacheEnv(), entry, fetch }
     ))
     fetch.fiber = fiber
     fetchFibers.add(fiber)
@@ -6188,6 +6263,9 @@ const buildCache = (
     if (persistence === undefined) return
     persistence.save(entry.def, entry.argsKey, result, report)
     if (!visibility.get()) persistence.flush()
+  }
+  const removeSaved = (entry: Entry): void => {
+    if (entry.def.persist) persistence?.remove(entry.def.name, entry.argsKey)
   }
   /** A settle or a stored write: patches held after success are confirmed and go. */
   const store = (entry: Entry, result: Settled): void => {
@@ -7296,6 +7374,10 @@ const buildCache = (
       afterQuiet(entry)
     }
   }
+  /** The server's fetcher ran `clearSuccess`: what this client saved goes too. */
+  const hydrateCleared = (query: string, tuple: RawTuple): void => {
+    if (tuple[1] === 2) persistence?.remove(query, tuple[0])
+  }
   const hydrate: CacheInternals["hydrate"] = (input, hydrateOptions) => {
     if (disposed) return
     const parsed = parseRaw(input)
@@ -7314,6 +7396,9 @@ const buildCache = (
     windowOpen = !hydratedStatic
     adopting = true
     raw = parsed
+    for (const [query, byKey] of raw) {
+      for (const tuple of byKey.values()) hydrateCleared(query, tuple)
+    }
     // Reads the cache has already seen decode at once.
     for (const name of Array.from(raw.keys())) {
       const def = queries.get(name)
@@ -7322,6 +7407,7 @@ const buildCache = (
   }
   const hydrateLate: CacheInternals["hydrateLate"] = (query, tuple) => {
     if (disposed || !isRawTuple(tuple)) return
+    hydrateCleared(query, tuple)
     let byKey = raw.get(query)
     if (byKey === undefined) raw.set(query, byKey = new Map())
     byKey.set(tuple[0], tuple)
@@ -7356,7 +7442,7 @@ const buildCache = (
     windowOpen = false
     for (const [name, byKey] of raw) {
       for (const [argsKey, tuple] of byKey) {
-        if (tuple[1] === 1) byKey.delete(argsKey)
+        if (tuple[1] !== 0) byKey.delete(argsKey)
       }
       if (byKey.size === 0) raw.delete(name)
     }
@@ -7419,7 +7505,7 @@ const buildCache = (
         ]
         : [
           entry.argsKey,
-          1,
+          entry.cleared ? 2 : 1,
           result.cause.reasons.filter(Cause.isFailReason).map((reason) => codec.encodeError(reason.error)),
           entry.settledAt
         ]
@@ -7720,6 +7806,7 @@ const buildCache = (
 queryCore.load({
   bind: componentQueries.bind,
   buildCache,
+  clearSuccess,
   defOf,
   internals,
   run: queryRun,
