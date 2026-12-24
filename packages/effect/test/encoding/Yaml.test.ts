@@ -545,6 +545,77 @@ development:
     })
   })
 
+  // YAML 1.2.2 §7.3.3 (ns-plain-first): these indicators cannot start a plain scalar.
+  // Rejections were checked with yaml 2.9.1 and js-yaml 4.3.2, which only reads `,#` as a comment.
+  describe("plain scalars starting with an indicator", () => {
+    describe.each(["|", ">", "@", "`", "%"])("%s", (indicator) => {
+      it.each([
+        ["a mapping value", `a: ${indicator}b\n`],
+        ["a value on its own line", `a:\n  ${indicator}b\n`],
+        ["a value after an anchor", `a: &x ${indicator}b\n`],
+        ["a sequence entry", `- ${indicator}b\n`],
+        ["a mapping key", `x: 1\n${indicator}a: b\n`],
+        ["a flow sequence entry", `[${indicator}b]\n`],
+        ["a flow mapping value", `{a: ${indicator}b}\n`],
+        ["a flow mapping key", `{${indicator}a: b}\n`]
+      ])("rejects %s", (_, source) => {
+        assert.include(failureMessage(source), `Plain scalars cannot start with '${indicator}'`)
+      })
+    })
+
+    it.each([
+      ["zero as a block scalar's indentation", "a: |0\n", "|"],
+      ["a block scalar indentation of two digits", "a: |10\n  b\n", "|"],
+      ["text on a block scalar's first line", "a: > first line\n  second line\n", ">"],
+      ["a comment touching a block scalar indicator", "a: ># comment\n  b\n", ">"],
+      ["a comment touching a flow comma", "[a, b,#comment\n]\n", "#"],
+      ["a comma before a block value", "a: , b\n", ","],
+      ["an unmatched closing bracket", "a: ]\n", "]"],
+      ["an unmatched closing brace", "a: }\n", "}"]
+    ])("rejects %s", (_, source, indicator) => {
+      assert.include(failureMessage(source), `Plain scalars cannot start with '${indicator}'`)
+    })
+
+    it("keeps the indicators inside plain scalars and on continuation lines", () => {
+      assert.deepStrictEqual(
+        parse("email: ada@example.com\npipe: a | b > c\nfolded: first\n  @second\n  | third\nflow: [a@b, c|d, e#f]\n"),
+        { email: "ada@example.com", pipe: "a | b > c", folded: "first @second | third", flow: ["a@b", "c|d", "e#f"] }
+      )
+    })
+
+    it("keeps other punctuation at the start of a plain scalar", () => {
+      assert.deepStrictEqual(
+        parse("listen: :8080\nrange: =1.2\noption: -x\nquestion: ?a\npath: ~/a\nflow: [:80, =1, -x, ?a, ~/a]\n"),
+        {
+          listen: ":8080",
+          range: "=1.2",
+          option: "-x",
+          question: "?a",
+          path: "~/a",
+          flow: [":80", "=1", "-x", "?a", "~/a"]
+        }
+      )
+    })
+  })
+
+  // YAML 1.2.2 §7.4.1. Expected values and rejections were checked with yaml 2.9.1.
+  describe("empty flow sequence entries", () => {
+    it.each([
+      ["a repeated comma", "[a, , b]\n"],
+      ["a repeated trailing comma", "[a, b, , ]\n"],
+      ["a leading comma", "[ , a]\n"],
+      ["a lone comma", "[,]\n"],
+      ["a repeated comma across lines", "[\n  a,\n  ,\n  b\n]\n"]
+    ])("rejects %s", (_, source) => {
+      assert.include(failureMessage(source), "Flow sequence entries cannot be empty")
+    })
+
+    it("allows one trailing comma and entries with only properties or a colon", () => {
+      assert.deepStrictEqual(parse("[a, ]\n"), ["a"])
+      assert.deepStrictEqual(parse("[!!str , &x , : , a]\n"), ["", null, { "": null }, "a"])
+    })
+  })
+
   describe("scalar conformance boundaries", () => {
     it.each([
       ["colon followed by space", "description: Use when: deploy\n"],
