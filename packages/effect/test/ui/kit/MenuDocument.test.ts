@@ -1315,6 +1315,25 @@ describe("Menu in a document", { concurrent: false }, () => {
       ])
     }))
 
+  it.effect("a submenu trigger that scrolls away and back under a still pointer doesn't take focus from the submenu", () =>
+    Effect.gen(function*() {
+      yield* mountPage()
+      mousedown(byId("trigger"))
+      yield* tick
+      const share = item("share")
+      hover(share)
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      keydown(share, "ArrowRight")
+      yield* tick
+      assert.strictEqual(document.activeElement, item("email"))
+      mouse(share, "mouseleave", 0, 4)
+      rest(share, 4)
+      yield* tick
+      assert.strictEqual(document.activeElement, item("email"))
+      assert.isTrue(item("email").hasAttribute("data-highlighted"))
+    }))
+
   it.effect("moving the pointer onto the trigger of a submenu opened by key takes the highlight and focus back, to the filter if there is one", () =>
     Effect.gen(function*() {
       for (const filter of [false, true]) {
@@ -1337,9 +1356,18 @@ describe("Menu in a document", { concurrent: false }, () => {
           assert.isTrue(share.hasAttribute("data-highlighted"))
           assert.isFalse(email.hasAttribute("data-highlighted"))
           assert.strictEqual(document.activeElement, filter ? item("input") : share)
+          if (filter) {
+            const input = item("input") as HTMLInputElement
+            input.value = "pa"
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+          } else item("paste").focus()
+          yield* tick
+          assert.isFalse(shown("share-positioner"))
+          assert.strictEqual(document.activeElement, item(filter ? "input" : "paste"))
           assert.deepStrictEqual(log(), [
             "root RequestedOpen list-navigation",
-            "share RequestedOpen list-navigation"
+            "share RequestedOpen list-navigation",
+            "share RequestedClose " + (filter ? "none" : "focus-out")
           ])
         }).pipe(Effect.scoped)
       }
