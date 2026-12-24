@@ -211,7 +211,12 @@ export class ClusterPeers extends Context.Service<ClusterPeers, Peers>()(
 
 /**
  * The registrations and workflow state shared by the objects of one cluster.
- * Its contents are private to this package.
+ *
+ * **Details**
+ *
+ * Hosts only pass this value from {@link layerFromPeers} to the object runtimes.
+ * Its contents are opaque so that how handlers are registered can change
+ * without breaking hosts.
  *
  * @stability experimental
  * @category models
