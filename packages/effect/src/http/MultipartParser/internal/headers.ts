@@ -86,22 +86,8 @@ export function make() {
               return error("InvalidHeaderName")
             }
 
-            if (
-              chunk[i + 1] === 32 &&
-              chunk[i + 2] !== 32 &&
-              chunk[i + 2] !== 9
-            ) {
-              start = i + 2
-              state.state = State.value
-              state.size++
-            } else if (chunk[i + 1] !== 32 && chunk[i + 1] !== 9) {
-              start = i + 1
-              state.state = State.value
-            } else {
-              start = i + 1
-              state.state = State.whitespace
-            }
-
+            start = i + 1
+            state.state = State.whitespace
             break
           } else if (constNameChars[chunk[i]] !== 1) {
             return error("InvalidHeaderName")
@@ -114,19 +100,15 @@ export function make() {
       }
 
       if (state.state === State.whitespace) {
-        for (; start < end; start++) {
+        for (; start < end && (chunk[start] === 32 || chunk[start] === 9); start++) {
           if (state.size++ > constMaxSize) {
             return error("HeaderTooLarge")
-          }
-
-          if (chunk[start] !== 32 && chunk[start] !== 9) {
-            state.state = State.value
-            break
           }
         }
         if (start === end) {
           return constContinue
         }
+        state.state = State.value
       }
 
       if (state.state === State.value) {
