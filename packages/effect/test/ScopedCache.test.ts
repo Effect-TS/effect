@@ -1947,6 +1947,32 @@ describe("ScopedCache", () => {
         assert.strictEqual(released, 1)
       }))
 
+    it.effect("releases an abandoned lookup that completes before it is interrupted", () =>
+      Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const proceed = yield* Deferred.make<void>()
+        let released = 0
+        const cache = yield* ScopedCache.make({
+          capacity: 10,
+          lookup: (_key: string) =>
+            Deferred.succeed(started, void 0).pipe(
+              Effect.andThen(Effect.acquireRelease(Deferred.await(proceed), () => Effect.sync(() => released++))),
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, 2048)
+            )
+        })
+        const get = yield* ScopedCache.get(cache, "key").pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* Deferred.await(started)
+        get.interruptUnsafe()
+        // The caller yields between detaching the entry and interrupting the lookup.
+        while ((yield* ScopedCache.size(cache)) !== 0) yield* Effect.yieldNow
+        yield* Deferred.succeed(proceed, void 0)
+        yield* Fiber.await(get)
+        assert.strictEqual(released, 1)
+      }))
+
     it.effect("a get made while an abandoned lookup is finalizing starts a new lookup", () =>
       Effect.gen(function*() {
         let lookups = 0
@@ -2127,6 +2153,32 @@ describe("ScopedCache", () => {
 
         assert.deepStrictEqual(yield* Fiber.await(waiter), Exit.succeed(false))
         assert.strictEqual(yield* ScopedCache.get(cache, "key"), 42)
+      }))
+
+    it.effect("an interrupted get does not poison waiters that yield while joining", () =>
+      Effect.gen(function*() {
+        const finish = yield* Latch.make()
+        const cache = yield* ScopedCache.make({
+          capacity: 10,
+          lookup: (_key: string) => Effect.as(finish.await, 42)
+        })
+        // The budget runs out just after the waiter finds the entry.
+        const fork = <A, E>(waiter: Effect.Effect<A, E>) =>
+          waiter.pipe(
+            Effect.provideService(Scheduler.MaxOpsBeforeYield, 4),
+            Effect.forkChild({ startImmediately: true })
+          )
+
+        const firstA = yield* ScopedCache.get(cache, "a").pipe(Effect.forkChild({ startImmediately: true }))
+        const getOption = yield* fork(ScopedCache.getOption(cache, "a"))
+        yield* Fiber.interrupt(firstA)
+        const firstB = yield* ScopedCache.get(cache, "b").pipe(Effect.forkChild({ startImmediately: true }))
+        const invalidateWhen = yield* fork(ScopedCache.invalidateWhen(cache, "b", () => true))
+        yield* Fiber.interrupt(firstB)
+        yield* finish.open
+
+        assert.deepStrictEqual(yield* Fiber.await(getOption), Exit.succeed(Option.some(42)))
+        assert.deepStrictEqual(yield* Fiber.await(invalidateWhen), Exit.succeed(true))
       }))
 
     it.effect("an interrupted refresh does not poison a get joining its new entry", () =>
