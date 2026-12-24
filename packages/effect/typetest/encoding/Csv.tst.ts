@@ -152,6 +152,17 @@ describe("Csv", () => {
         DecodeService
       >
     >()
+    expect(Csv.decodeSchemaStringResult(schema)({ headers: true })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.RecordResult<{ readonly name: string }>>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<string>,
+        never,
+        unknown,
+        DecodeService
+      >
+    >()
     expect(Csv.encodeSchema(schema)({ columns: ["csv_name"] })).type.toBe<
       Channel.Channel<
         Arr.NonEmptyReadonlyArray<Uint8Array>,

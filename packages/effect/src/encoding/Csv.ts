@@ -22,6 +22,7 @@ import * as InternalAnnotations from "../internal/schema/annotations.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import type * as Record from "../Record.ts"
+import * as Result from "../Result.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaAST from "../SchemaAST.ts"
 import * as SchemaIssue from "../SchemaIssue.ts"
@@ -447,9 +448,12 @@ class Parser {
 interface Decoded {
   readonly value: ReadonlyArray<string | null> | Record.ReadonlyRecord<string, string | null>
   readonly record: number
+  readonly line: number
+  // Only set when width errors are kept.
+  readonly error?: CsvError
 }
 
-const decodeRecords = <IE, Done>(options: DecodeRowOptions | undefined): Channel.Channel<
+const decodeRecords = <IE, Done>(options: DecodeRowOptions | undefined, keepWidthErrors = false): Channel.Channel<
   Arr.NonEmptyReadonlyArray<Decoded>,
   IE | CsvError,
   Done,
@@ -482,22 +486,28 @@ const decodeRecords = <IE, Done>(options: DecodeRowOptions | undefined): Channel
       let next: Pull.Pull<never, CsvError, Done> | undefined
 
       const toRecord = (row: Parsed): Decoded => {
-        if (!useHeaders) return { value: row.cells, record: row.record }
+        if (!useHeaders) return { value: row.cells, record: row.record, line: row.line }
         if (row.cells.length !== headers!.length) {
-          throw new CsvError({
+          const error = new CsvError({
             kind: "Header",
             message: `Expected ${headers!.length} cells, got ${row.cells.length}`,
             record: row.record,
             line: row.line,
             column: undefined
           })
+          if (keepWidthErrors) return { value: row.cells, record: row.record, line: row.line, error }
+          throw error
         }
         if (!assignable) {
-          return { value: Object.fromEntries(headers!.map((name, i) => [name, row.cells[i]])), record: row.record }
+          return {
+            value: Object.fromEntries(headers!.map((name, i) => [name, row.cells[i]])),
+            record: row.record,
+            line: row.line
+          }
         }
         const value: globalThis.Record<string, string | null> = {}
         for (let i = 0; i < headers!.length; i++) value[headers![i]] = row.cells[i]
-        return { value, record: row.record }
+        return { value, record: row.record, line: row.line }
       }
 
       const emit = (
@@ -752,6 +762,13 @@ const headerCodec = memoize(<S extends Schema.Constraint>(codec: S): S => {
   return ast === codec.ast ? codec : Schema.make<S>(ast)
 })
 
+// The codec for one record. Throws when a column does not encode to a string.
+const recordCodec = <S extends Schema.Constraint>(schema: S, options: DecodeSchemaOptions | undefined): S => {
+  const codec = toCodec(schema, options?.disableCodecs)
+  checkCells(SchemaAST.toEncoded(codec.ast), undefined)
+  return options?.headers === true && options.disableCodecs !== true ? headerCodec(codec) : codec
+}
+
 const isStringLeaf = (ast: SchemaAST.AST): boolean => {
   switch (ast._tag) {
     case "String":
@@ -852,6 +869,7 @@ const checkCells = (ast: SchemaAST.AST, columns: ReadonlyArray<string> | undefin
  * ```
  *
  * @see decodeSchema
+ * @see decodeSchemaStringResult
  * @see encodeSchemaString
  * @stability unstable
  * @category decoding
@@ -868,10 +886,7 @@ export const decodeSchemaString =
     Done,
     S["DecodingServices"]
   > => {
-    const codec = toCodec(schema, options?.disableCodecs)
-    checkCells(SchemaAST.toEncoded(codec.ast), undefined)
-    const item = options?.headers === true && options.disableCodecs !== true ? headerCodec(codec) : codec
-    const decode = Schema.decodeUnknownEffect(toArrayCodec(item), parseOptions)
+    const decode = Schema.decodeUnknownEffect(toArrayCodec(recordCodec(schema, options)), parseOptions)
     return Channel.mapEffect(decodeRecords<IE, Done>(options), (records) =>
       Effect.mapError(
         decode(Arr.map(records, (record) => record.value)),
@@ -882,6 +897,7 @@ export const decodeSchemaString =
 /**
  * Creates a channel that parses UTF-8 CSV and decodes each record with a schema.
  *
+ * @see decodeSchemaResult
  * @see decodeSchemaString
  * @stability unstable
  * @category decoding
@@ -901,6 +917,120 @@ export const decodeSchema =
     Channel.pipeTo(
       Channel.decodeText<IE, Done>("utf-8", { ignoreBOM: true }),
       decodeSchemaString(schema)<IE, Done>(options, parseOptions)
+    )
+
+/**
+ * The result of decoding one CSV record, with its position in the input.
+ *
+ * **Details**
+ *
+ * `record` is the 1-based record number, counting the header record. `line` is
+ * the 1-based line the record starts on. The failure is a `CsvError` when the
+ * record does not have one cell per header, or a `SchemaError` when the schema
+ * rejects it.
+ *
+ * @see decodeSchemaResult
+ * @see decodeSchemaStringResult
+ * @stability unstable
+ * @category models
+ * @since 4.2.3
+ */
+export interface RecordResult<A> {
+  readonly record: number
+  readonly line: number
+  readonly result: Result.Result<A, CsvError | Schema.SchemaError>
+}
+
+/**
+ * Creates a channel that decodes each CSV text record to a `RecordResult`, so
+ * that invalid records do not fail the channel.
+ *
+ * **When to use**
+ *
+ * Use to import valid records while counting or reporting the rejected ones.
+ *
+ * **Details**
+ *
+ * Records with the wrong number of cells for the header, and records the schema
+ * rejects, become failed results. Schema issue paths are relative to the
+ * record.
+ *
+ * **Gotchas**
+ *
+ * Syntax errors, duplicate headers and records over `maxRecordSize` still fail
+ * the channel.
+ *
+ * **Example** (Reporting rejected records)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Result, Schema, Stream } from "effect"
+ * import { Csv } from "effect/encoding"
+ *
+ * const Person = Schema.Struct({ name: Schema.String, age: Schema.Number })
+ *
+ * const people = Stream.make("name,age\nAlice,32\nBob\nCarol,unknown").pipe(
+ *   Stream.pipeThroughChannel(Csv.decodeSchemaStringResult(Person)({ headers: true })),
+ *   Stream.map(({ line, result }) =>
+ *     Result.isSuccess(result) ? result.success.name : `line ${line}: ${result.failure._tag}`
+ *   ),
+ *   Stream.runCollect
+ * )
+ * await Effect.runPromise(people) // => ["Alice", "line 3: CsvError", "line 4: SchemaError"]
+ * ```
+ *
+ * @see decodeSchemaResult
+ * @see decodeSchemaString
+ * @stability unstable
+ * @category decoding
+ * @since 4.2.3
+ */
+export const decodeSchemaStringResult =
+  <S extends Schema.Constraint>(schema: S) =>
+  <IE = never, Done = unknown>(options?: DecodeSchemaOptions, parseOptions?: SchemaAST.ParseOptions): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<RecordResult<S["Type"]>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<string>,
+    IE,
+    Done,
+    S["DecodingServices"]
+  > => {
+    const decode = Schema.decodeUnknownEffect(recordCodec(schema, options), parseOptions)
+    return Channel.mapEffect(decodeRecords<IE, Done>(options, true), (records) =>
+      Effect.forEach(
+        records,
+        ({ error, line, record, value }): Effect.Effect<RecordResult<S["Type"]>, never, S["DecodingServices"]> =>
+          error === undefined
+            ? Effect.map(Effect.result(decode(value)), (result) => ({ record, line, result }))
+            : Effect.succeed({ record, line, result: Result.fail(error) }),
+        { concurrency: parseOptions?.concurrency }
+      ))
+  }
+
+/**
+ * Creates a channel that decodes each UTF-8 CSV record to a `RecordResult`, so
+ * that invalid records do not fail the channel.
+ *
+ * @see decodeSchema
+ * @see decodeSchemaStringResult
+ * @stability unstable
+ * @category decoding
+ * @since 4.2.3
+ */
+export const decodeSchemaResult =
+  <S extends Schema.Constraint>(schema: S) =>
+  <IE = never, Done = unknown>(options?: DecodeSchemaOptions, parseOptions?: SchemaAST.ParseOptions): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<RecordResult<S["Type"]>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Uint8Array>,
+    IE,
+    Done,
+    S["DecodingServices"]
+  > =>
+    Channel.pipeTo(
+      Channel.decodeText<IE, Done>("utf-8", { ignoreBOM: true }),
+      decodeSchemaStringResult(schema)<IE, Done>(options, parseOptions)
     )
 
 const textEncoder = new TextEncoder()
