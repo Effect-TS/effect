@@ -283,6 +283,35 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
     })
   })
 
+  it.effect("reports a migration failure after the versionchange transaction has finished", () => {
+    const Table = IndexedDbTable.make({
+      name: "entries",
+      schema: Schema.Struct({ id: Schema.Number }),
+      keyPath: "id"
+    })
+    const awaitComplete = (transaction: IDBTransaction) =>
+      Effect.callback<void>((resume) => {
+        transaction.addEventListener("complete", () => resume(Effect.void))
+      })
+    class Database extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), (api) =>
+      Effect.gen(function*() {
+        yield* api.createObjectStore("entries")
+        yield* awaitComplete(api.transaction)
+        // The open request succeeds before another transaction completes
+        yield* awaitComplete(api.database.current.transaction("entries"))
+        return yield* Effect.fail("migration failed")
+      }))
+    {}
+
+    return Effect.gen(function*() {
+      const error = yield* Effect.flip(
+        Effect.service(IndexedDbDatabase.IndexedDbDatabase).pipe(provideMigration(Database))
+      )
+      assert.strictEqual(error.reason, "UpgradeError")
+      assert.strictEqual(error.cause, "migration failed")
+    })
+  })
+
   it.effect("closes stale connections when a newer version opens", () => {
     const Table = IndexedDbTable.make({
       name: "todo",
