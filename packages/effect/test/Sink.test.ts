@@ -485,4 +485,14 @@ describe("Sink", () => {
         )
       }))
   })
+
+  it.effect("catchCause does not catch the defect of an upstream finalizer", () =>
+    Effect.gen(function*() {
+      const exit = yield* Stream.make(1).pipe(
+        Stream.ensuring(Effect.die("finalizer")),
+        Stream.run(Sink.drain.pipe(Sink.catchCause(() => Effect.void))),
+        Effect.exit
+      )
+      assertExitFailure(exit, Cause.die("finalizer"))
+    }))
 })
