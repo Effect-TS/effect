@@ -2858,10 +2858,20 @@ export class SlidingStrategy<in out A> implements PubSub.Strategy<A> {
   }
 
   slidingPublishUnsafe(pubsub: PubSub.Atomic<A>, elements: Iterable<A>): void {
-    if (pubsub.capacity <= 0) return
-    for (const a of elements) {
-      // A subscriber may have made room since the `PubSub` was found full.
-      while (!pubsub.publish(a)) pubsub.slide()
+    const it = elements[Symbol.iterator]()
+    let next = it.next()
+    if (!next.done && pubsub.capacity > 0) {
+      let a = next.value
+      let loop = true
+      while (loop) {
+        pubsub.slide()
+        const pub = pubsub.publish(a)
+        if (pub && (next = it.next()) && !next.done) {
+          a = next.value
+        } else if (pub) {
+          loop = false
+        }
+      }
     }
   }
 }
