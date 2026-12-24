@@ -974,6 +974,13 @@ const isUnknownChatCompletionEvent = (
 ): event is UnknownChatCompletionEvent =>
   typeof event !== "string" && "_tag" in event && event._tag === "UnknownChatCompletionEvent"
 
+// Once streaming has started, servers can only report a failure in an event,
+// either on its own or next to the fields of an ordinary chunk.
+const getStreamError = (event: ResponseStreamEvent): unknown => {
+  const data = isUnknownChatCompletionEvent(event) ? event.data : event
+  return Predicate.hasProperty(data, "error") ? data.error : undefined
+}
+
 type ActiveToolCall = {
   readonly id: string
   name: string
@@ -1110,6 +1117,7 @@ const makeStreamResponse = Effect.fnUntraced(
     let reasoningStarted = false
     let reasoningId = ""
     let hasToolCalls = false
+    let hasError = false
     const activeToolCalls: Record<number, ActiveToolCall> = {}
 
     return stream.pipe(
@@ -1134,6 +1142,10 @@ const makeStreamResponse = Effect.fnUntraced(
           }
 
           for (const toolCall of Object.values(activeToolCalls)) {
+            parts.push({ type: "tool-params-end", id: toolCall.id })
+            // The response failed, so its tool calls may be incomplete and must
+            // not run.
+            if (hasError) continue
             const toolParams = toolCall.arguments.length > 0 ? toolCall.arguments : "{}"
             const params = yield* parseToolCallParams(
               config,
@@ -1143,7 +1155,6 @@ const makeStreamResponse = Effect.fnUntraced(
               toolCodecs,
               "makeStreamResponse"
             )
-            parts.push({ type: "tool-params-end", id: toolCall.id })
             parts.push({
               type: "tool-call",
               id: toolCall.id,
@@ -1163,7 +1174,9 @@ const makeStreamResponse = Effect.fnUntraced(
           const hasRefusal = refusal.length > 0
           parts.push({
             type: "finish",
-            reason: InternalUtilities.resolveFinishReason(finishReason, hasToolCalls, hasRefusal),
+            reason: hasError
+              ? "error"
+              : InternalUtilities.resolveFinishReason(finishReason, hasToolCalls, hasRefusal),
             usage: getUsage(usage),
             response: buildHttpResponseDetails(response),
             ...(normalizedServiceTier !== undefined || hasRefusal
@@ -1178,6 +1191,12 @@ const makeStreamResponse = Effect.fnUntraced(
               : undefined)
           })
           return parts
+        }
+
+        const error = getStreamError(event)
+        if (Predicate.isNotNullish(error)) {
+          hasError = true
+          parts.push({ type: "error", error })
         }
 
         // Keep unknown events available to direct client consumers; this layer

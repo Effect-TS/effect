@@ -1328,6 +1328,15 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement?.id, "b-field")
     }))
 
+  it.effect("closing the upper of two modal dialogs keeps focus in the lower one, not on the trigger it hides", () =>
+    Effect.gen(function*() {
+      const { app } = yield* mountPage({ siblings: true, b: true })
+      assert.strictEqual(document.activeElement?.id, "b-field")
+      escape()
+      yield* tick
+      assert.isTrue(app.querySelector(".popup-a")!.contains(document.activeElement))
+    }))
+
   it.effect("a dialog reopened during its exit takes focus back from the page and finishes entering", () =>
     Effect.gen(function*() {
       yield* holdExits
@@ -1642,6 +1651,94 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(opens(log()), ["RequestedOpen b trigger-b null"])
       assert.strictEqual(document.activeElement?.id, "b-field")
     }))
+
+  for (
+    const { initialFocus = false, removed = false, reverse = false } of [
+      {},
+      { reverse: true },
+      { initialFocus: true },
+      { reverse: true, initialFocus: true },
+      { initialFocus: true, removed: true }
+    ]
+  ) {
+    it.effect(`opening a modal dialog as another closes focuses its first field and returns focus to the first trigger on close (${reverse ? "opening first" : "closing first"}${initialFocus ? ", initialFocus" : ""}${removed ? ", first removed" : ""})`, () =>
+      Effect.gen(function*() {
+        yield* popovers
+        const SwapMessage = UiSchema.TaggedEnum({
+          Opened: {},
+          Swapped: {},
+          Closed: {}
+        })
+        const Swapped = Html.component({
+          name: "Swapped",
+          props: Schema.Struct({ reverse: Schema.Boolean, initialFocus: Schema.Boolean, removed: Schema.Boolean }),
+          model: Schema.NullOr(Schema.Literals(["actions", "edit"])),
+          message: SwapMessage
+        }).make({
+          init: () => null,
+          update: {
+            Opened: () => "actions" as const,
+            Swapped: () => "edit" as const,
+            Closed: () => null
+          },
+          view: (h, model) => {
+            const trigger = h.button.attr("id", "actions-trigger")
+            const actions = h.props.removed && model !== "actions" ? null : Dialog(h, {
+              key: "actions",
+              props: { open: model === "actions" },
+              onEmit: {
+                RequestedOpen: () => SwapMessage.Opened(),
+                RequestedClose: () => SwapMessage.Closed(),
+                Settled: () => undefined
+              },
+              view: (dialog) =>
+                h.div(
+                  h.props.removed ? null : dialog.trigger(trigger).children("Actions"),
+                  dialog.portal(h.div)?.children(
+                    dialog.popup(h.div).children(
+                      h.button.attr("id", "edit-action").on("click", SwapMessage.Swapped()).children("Edit")
+                    )
+                  )
+                )
+            })
+            const edit = Dialog(h, {
+              key: "edit",
+              props: { open: model === "edit" },
+              onEmit: {
+                RequestedOpen: () => undefined,
+                RequestedClose: () => SwapMessage.Closed(),
+                Settled: () => undefined
+              },
+              view: (dialog) =>
+                h.div(
+                  dialog.portal(h.div)?.children(
+                    dialog.popup(h.div).children(
+                      (h.props.initialFocus ? dialog.initialFocus(h.input) : h.input).attr("id", "edit-field")
+                    )
+                  )
+                )
+            })
+            return h.div(
+              h.props.removed ? trigger.key("trigger").on("click", SwapMessage.Opened()).children("Actions") : null,
+              ...(h.props.reverse ? [edit, actions] : [actions, edit])
+            )
+          }
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Swapped, { reverse, initialFocus, removed }, app)
+        yield* tick
+        byId("actions-trigger").focus()
+        byId("actions-trigger").click()
+        yield* tick
+        assert.strictEqual(document.activeElement?.id, "edit-action")
+        byId("edit-action").click()
+        yield* tick
+        assert.strictEqual(document.activeElement?.id, "edit-field")
+        escape()
+        yield* tick
+        assert.strictEqual(document.activeElement?.id, "actions-trigger")
+      }))
+  }
 
   it.effect("disposing an open dialog leaves focus where the next view puts it", () =>
     Effect.gen(function*() {

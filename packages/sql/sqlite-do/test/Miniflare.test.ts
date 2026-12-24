@@ -52,6 +52,7 @@ const dispatch = Effect.fnUntraced(function*(mode: string) {
 describe("storage transaction scheduling", () => {
   it.live.each([
     { mode: "commit", success: true, count: 64 },
+    { mode: "bound", success: true, count: 64 },
     { mode: "nested", success: true, count: 64 },
     { mode: "rollback", success: false, count: 0 }
   ])(
@@ -73,6 +74,17 @@ describe("storage transaction scheduling", () => {
       Effect.gen(function*() {
         assert.deepStrictEqual(yield* dispatch("concurrent"), {
           rows: [{ n: 3 }]
+        })
+      }),
+    { timeout: 40_000 }
+  )
+
+  it.live(
+    "overlapping transactions, statements and streams across clients on the same storage complete when bodies suspend on timers",
+    () =>
+      Effect.gen(function*() {
+        assert.deepStrictEqual(yield* dispatch("concurrent-clients"), {
+          rows: [{ n: 8 }]
         })
       }),
     { timeout: 40_000 }

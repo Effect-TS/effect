@@ -2778,6 +2778,77 @@ describe("OpenAiLanguageModel", () => {
         )
       }))
 
+    for (const withChoices of [false, true]) {
+      it.effect(
+        `reports a mid-stream error ${withChoices ? "with" : "without"} choices without running pending tool calls`,
+        () =>
+          Effect.gen(function*() {
+            const chunk = (delta: Record<string, unknown>) => ({
+              id: "chatcmpl_error_1",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [{ index: 0, delta }]
+            })
+            const error = { message: "The model crashed", type: "InternalServerError", code: 500 }
+            let toolHandlerCalled = false
+            const toolkitLayer = TestToolkit.toLayer({
+              TestTool: ({ input }) =>
+                Effect.sync(() => {
+                  toolHandlerCalled = true
+                  return { output: input }
+                })
+            })
+            const client = makeHttpClient((request) =>
+              Effect.succeed(sseResponse(request, [
+                { ...chunk({ content: "Half an" }), error: null },
+                chunk({
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_complete",
+                      type: "function",
+                      function: { name: "TestTool", arguments: "{\"input\":\"hello\"}" }
+                    },
+                    {
+                      index: 1,
+                      id: "call_incomplete",
+                      type: "function",
+                      function: { name: "TestTool", arguments: "{\"input\":\"hel" }
+                    }
+                  ]
+                }),
+                withChoices ? { ...chunk({}), error } : { error },
+                "[DONE]"
+              ]))
+            )
+
+            const parts = yield* LanguageModel.streamText({ prompt: "use the tool", toolkit: TestToolkit }).pipe(
+              Stream.runCollect,
+              Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+              Effect.provide(toolkitLayer),
+              Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+              Effect.provideService(HttpClient.HttpClient, client)
+            )
+
+            assert.isFalse(toolHandlerCalled)
+            assert.deepStrictEqual(parts.filter((part) => part.type === "text-delta").map((part) => part.delta), [
+              "Half an"
+            ])
+            assert.deepStrictEqual(parts.filter((part) => part.type === "error").map((part) => part.error), [error])
+            assert.deepStrictEqual(
+              parts.filter((part) => part.type === "tool-call" || part.type === "tool-result"),
+              []
+            )
+            assert.deepStrictEqual(parts.filter((part) => part.type === "tool-params-end").map((part) => part.id), [
+              "call_complete",
+              "call_incomplete"
+            ])
+            assert.strictEqual(parts.find((part) => part.type === "finish")?.reason, "error")
+          })
+      )
+    }
+
     it.effect("assembles streamed tool args when continuation fragments have function.name: null", () =>
       Effect.gen(function*() {
         // Some OpenAI-compatible providers (e.g. Fireworks) only send the tool

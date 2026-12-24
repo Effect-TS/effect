@@ -1,3 +1,4 @@
+export { HostEntity, HostQueue, HostSingleton, HostWorkflow } from "./HostCluster.ts"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
 import * as CloudflareDurableObjects from "@effect/platform-cloudflare/CloudflareDurableObjects"
 import { ClusterEntity as BaseClusterEntity } from "@effect/platform-cloudflare/CloudflareDurableObjects"
@@ -28,6 +29,7 @@ import {
 import { ClusterCron, ClusterSchema, DeliverAt, Entity, EntityResource, Singleton } from "effect/cluster"
 import { Rpc, RpcSchema } from "effect/rpc"
 import { Activity, DurableClock, DurableDeferred, DurableQueue, Workflow } from "effect/workflow"
+import { handleHostCluster } from "./HostCluster.ts"
 
 // ---------------------------------------------------------------------------
 // Observable module state. It lives in the Worker isolate, is shared with the
@@ -990,6 +992,9 @@ export default {
     ctx: { waitUntil: (promise: Promise<unknown>) => void }
   ): Promise<Response> {
     const url = new URL(request.url)
+    if (url.pathname === "/host-cluster" || url.pathname === "/host-cluster/workflow-poll") {
+      return Response.json(await handleHostCluster(url.pathname, env))
+    }
     if (url.pathname === "/initialization/block") {
       blockInitialization()
       return Response.json({ blocked: true })

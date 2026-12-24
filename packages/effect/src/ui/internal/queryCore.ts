@@ -63,6 +63,7 @@ export interface CacheOptions {
 export interface Loaded extends
   Pick<
     typeof Query,
+    | "clearSuccess"
     | "defOf"
     | "internals"
     | "makeSnapshot"
@@ -397,6 +398,8 @@ export interface Persistence {
     result: AsyncResult.AsyncResult<any, any>,
     report: (problem: Query.Problem.Any) => void
   ) => void
+  /** Without delay. By name: a hydrated entry's query may not have registered yet. */
+  readonly remove: (query: string, argsKey: string) => void
   readonly flush: () => void
 }
 

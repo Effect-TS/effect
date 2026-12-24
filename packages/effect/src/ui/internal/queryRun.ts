@@ -407,12 +407,12 @@ const watch = (
     inst.tree.watched?.(inst, def.name, marker.argsKey)
     const at = { args: marker.args, argsKey: marker.argsKey }
     let last: {
-      readonly result: Settled
+      readonly result: AsyncResult.AsyncResult<any, any>
       readonly patched: boolean
       readonly more: unknown
     } | undefined
     const send = (
-      result: Settled,
+      result: AsyncResult.AsyncResult<any, any>,
       patched: boolean,
       more: Query.More<any> | undefined
     ) => {
@@ -425,7 +425,9 @@ const watch = (
       last = { result, patched, more }
       if (running.marker.keyed) {
         const run = state.keyed.get(running.marker.entry.name)!
-        run.values.set(at.argsKey, { args: at.args, result, patched })
+        // `Initial`: `Query.clearSuccess` removed the value.
+        if (result._tag === "Initial") run.values.delete(at.argsKey)
+        else run.values.set(at.argsKey, { args: at.args, result, patched })
         run.changes.add(at.argsKey)
         return requestKeyed(inst, state)
       }
@@ -437,7 +439,9 @@ const watch = (
           inst,
           state,
           entry,
-          bound.snapshot(entry, at, result, patched, more),
+          result._tag === "Initial"
+            ? bound.empty[entry.name]
+            : bound.snapshot(entry, at, result, patched, more),
           [],
           logKey
         )
@@ -475,7 +479,7 @@ const watch = (
       const fold = () => {
         const current = handle.patchedView()
         if (current.result._tag !== "Initial") {
-          send(current.result as Settled, current.patched, handle.more())
+          send(current.result, current.patched, handle.more())
         }
       }
       if (folds !== undefined) folds.push(fold)
@@ -569,7 +573,8 @@ const deliverKeyed = (
   const held = loaded().snapshotMapData(results?.[group.name])
   let prune = false
   for (const key of held?.entries.keys() ?? []) {
-    if (!declared.has(key)) {
+    // Changed without a value: it was cleared.
+    if (!declared.has(key) || (run.changes.has(key) && !run.values.has(key))) {
       prune = true
       break
     }

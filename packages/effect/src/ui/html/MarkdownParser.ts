@@ -83,6 +83,21 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * frontmatter block is a problem. Strict parsing fails with the first problem;
  * lenient parsing returns diagnostics and recovers the document.
  *
+ * The flat format is not YAML: values are strings, lists, comments and
+ * multi-line values are not supported, and a trailing `# comment` is part of
+ * the value. To read another format, set `parseFrontmatter`, for example to
+ * `Yaml.parse` from `effect/encoding`. It receives the text between the fences
+ * after a blank line, so line numbers in its errors match the source. It must
+ * succeed with an object of fields, or with `null` or `undefined` for an empty
+ * block.
+ *
+ * **Gotchas**
+ *
+ * The schema decodes whatever `parseFrontmatter` returns. YAML reads
+ * `order: 3` as a number, so use `Schema.Number` instead of
+ * `Schema.NumberFromString`, and `title: 2026` fails `Schema.String` unless
+ * the value is quoted.
+ *
  * @stability experimental
  * @category models
  * @since 4.2.0
@@ -93,6 +108,7 @@ export interface Options<
   readonly islands?: Markdown.IslandDefinitions | undefined
   readonly inlineIslands?: Markdown.IslandDefinitions | undefined
   readonly frontmatter?: F | undefined
+  readonly parseFrontmatter?: ((block: string) => Result.Result<unknown, { readonly message: string }>) | undefined
 }
 
 /**
@@ -230,6 +246,23 @@ export const parseMarkdownLenient = <
  *
  * order("---\ntitle: Hello\norder: 3\n---\n\n# Hello") // => Option.some(3)
  * order("---\ntitle: Hello\nordr: 3\n---\n\n# Hello") // => "line 3"
+ * ```
+ *
+ * **Example** (Reading YAML frontmatter)
+ *
+ * ```ts import.meta.vitest
+ * import { Option, Result, Schema } from "effect"
+ * import { Yaml } from "effect/encoding"
+ * import { MarkdownParser } from "effect/ui/html"
+ *
+ * const { frontmatter } = Result.getOrThrow(
+ *   MarkdownParser.parseMarkdownWithFrontmatter("---\ntags: [a, b]\norder: 3 # third\n---\n\n# Hello", {
+ *     frontmatter: Schema.Struct({ tags: Schema.Array(Schema.String), order: Schema.Number }),
+ *     parseFrontmatter: Yaml.parse
+ *   })
+ * )
+ *
+ * frontmatter // => Option.some({ tags: ["a", "b"], order: 3 })
  * ```
  *
  * @see {@link parseMarkdownLenient} to recover unsupported syntax and collect diagnostics.

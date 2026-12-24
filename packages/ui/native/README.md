@@ -60,7 +60,7 @@ In development Metro serves the sources. Editing a module that exports only comp
 
 To inspect an app with DevTools, see [React Native](../devtools/README.md#react-native) in the `@effect/ui-devtools` README.
 
-The package has a native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers. Android also has `EffectUIKeyboardView`, which `KeyboardAvoidingView` uses to follow the keyboard as it slides with `behavior: "position"`, and iOS and macOS have a host for views the app registers (see [Native views](#native-views)). Autolinking adds them as a pod on iOS and macOS and as a Gradle module on Android, so they are in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have them: lists there show headers that scroll with their rows, and `KeyboardAvoidingView` moves in one step.
+The package has a native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers. Android and iOS also have `EffectUIKeyboardView`, which `KeyboardAvoidingView` uses to follow the keyboard as it slides with `behavior: "position"`, and iOS and macOS have a host for views the app registers (see [Native views](#native-views)). Autolinking adds them as a pod on iOS and macOS and as a Gradle module on Android, so they are in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have them: lists there show headers that scroll with their rows, and `KeyboardAvoidingView` moves in one step.
 
 ## macOS
 

@@ -988,6 +988,10 @@ export const failCauseSync = <E>(evaluate: LazyArg<Cause.Cause<E>>): Stream<neve
  * Finite fractional values are rounded down, while `NaN` and non-positive
  * values are treated as `1`.
  *
+ * If the stream stops before the iterator is exhausted, the iterator's
+ * `return` method is called when it has one. A generator closed this way cannot
+ * be resumed by running the stream again.
+ *
  * **Example** (Consuming values from an iterator)
  *
  * ```ts import.meta.vitest
@@ -2821,16 +2825,17 @@ export const timeoutOrElse: {
     const duration = Duration.fromInputUnsafe(options.duration)
     if (!Duration.isFinite(duration)) return self
     if (Duration.isZero(duration)) return suspend(options.orElse)
+    // The source can complete with any done value, so compare by identity.
     const timeoutSymbol = Symbol()
-    return catchCause(
-      suspend(() => {
+    return fromChannel(Channel.concatWith(
+      Channel.suspend(() => {
         const parent = Fiber.getCurrent()!
         const clock = parent.getRef(Clock)
         const durationMs = Duration.toMillis(duration)
         let deadline: number | undefined = undefined
         const latch = Latch.makeUnsafe(false)
-        return merge(
-          transformPull(self, (pull, _scope) =>
+        return Channel.interruptWhen(
+          toChannel(transformPull(self, (pull, _scope) =>
             Effect.suspend(() => {
               deadline = clock.currentTimeMillisUnsafe() + durationMs
               latch.openUnsafe()
@@ -2842,8 +2847,8 @@ export const timeoutOrElse: {
                 return arr
               }),
               Effect.succeed
-            )),
-          fromEffectDrain(Effect.gen(function*() {
+            ))),
+          Effect.gen(function*() {
             while (true) {
               yield* latch.await
               if (deadline === undefined) continue
@@ -2851,18 +2856,14 @@ export const timeoutOrElse: {
               if (deadline === undefined) continue
               const remaining = deadline - clock.currentTimeMillisUnsafe()
               if (remaining > 0) continue
-              return yield* Effect.die(timeoutSymbol)
+              return timeoutSymbol
             }
-          })),
-          { haltStrategy: "left" }
+          })
         )
       }),
-      (cause): Stream<B, E | E2, R2> => {
-        const isTimeout = cause.reasons.find((r) => r._tag === "Die" && r.defect === timeoutSymbol)
-        if (isTimeout) return options.orElse()
-        return failCause(cause as Cause.Cause<E>)
-      }
-    )
+      (done): Channel.Channel<Arr.NonEmptyReadonlyArray<B>, E2, void, unknown, unknown, unknown, R2> =>
+        toChannel(done === timeoutSymbol ? options.orElse() : empty)
+    ))
   }
 )
 
@@ -6100,16 +6101,7 @@ export const unwrapReason: {
     self: Stream<A, E, R>,
     errorTag: K
   ): Stream<A, ExcludeTag<E, K> | ReasonOf<ExtractTag<E, K>>, R> =>
-    catchFilter(
-      self,
-      (e: any) => {
-        if (isTagged(e, errorTag) && hasProperty(e, "reason")) {
-          return Result.succeed(e.reason)
-        }
-        return Result.fail(e)
-      },
-      fail as any
-    ) as any
+    mapError(self, (e: any) => isTagged(e, errorTag) && hasProperty(e, "reason") ? e.reason : e) as any
 )
 
 /**
@@ -8559,26 +8551,24 @@ const throttleEnforceEffect = <A, E, R, E2, R2>(
 ): Stream<A, E | E2, R | R2> =>
   transformPull(self, (pull) =>
     Effect.clockWith((clock) => {
-      const durationMs = Duration.toMillis(Duration.fromInputUnsafe(duration))
+      const durationMs = Math.max(0, Duration.toMillis(Duration.fromInputUnsafe(duration)))
       const max = units + burst < 0 ? Number.POSITIVE_INFINITY : units + burst
       let tokens = units
-      let timestampMs = clock.currentTimeMillisUnsafe()
       let timestampNanos = clock.monotonicTimeNanosUnsafe()
 
       return Effect.succeed(
         Effect.flatMap(pull, function loop(arr): Pull.Pull<Arr.NonEmptyReadonlyArray<A>, E | E2, void, R | R2> {
           return Effect.flatMap(cost(arr), (weight) => {
-            const currentMs = clock.currentTimeMillisUnsafe()
             const currentNanos = clock.monotonicTimeNanosUnsafe()
             // Subtract before converting to avoid rounding errors at refill boundaries.
-            const elapsed = durationMs > 0 ? Number(currentNanos - timestampNanos) / 1_000_000 : currentMs - timestampMs
+            const elapsed = Number(currentNanos - timestampNanos) / 1_000_000
             const cycles = elapsed / durationMs
             const sum = tokens + (cycles * units)
-            const available = sum < 0 ? max : Math.min(sum, max)
+            // An infinite refill rate makes `sum` NaN when no time has elapsed.
+            const available = sum >= 0 ? Math.min(sum, max) : max
 
             if (weight <= available) {
               tokens = available - weight
-              timestampMs = currentMs
               timestampNanos = currentNanos
               return Effect.succeed(arr)
             }
@@ -9093,6 +9083,17 @@ export const groupAdjacentBy: {
 /**
  * Applies a sink transducer to the stream and emits each sink result.
  *
+ * **Details**
+ *
+ * The sink runs repeatedly, and leftovers from one run are the first input of
+ * the next. When the upstream ends or fails, any remaining leftovers are
+ * processed before the stream ends or fails.
+ *
+ * **Gotchas**
+ *
+ * A sink that keeps returning all of its input as leftovers never makes
+ * progress, so the stream never ends.
+ *
  * **Example** (Transducing with a sink)
  *
  * ```ts import.meta.vitest
@@ -9131,19 +9132,18 @@ export const transduce: {
       Effect.sync(() => {
         let done: Exit.Exit<never, Cause.Done<void> | E> | undefined
         let leftover: Arr.NonEmptyReadonlyArray<A> | undefined
+        const upstreamUntilDone = Effect.catch(upstream, (error) => {
+          done = Exit.fail(error)
+          return Cause.done()
+        })
         const upstreamWithLeftover = Effect.suspend(() => {
           if (leftover !== undefined) {
             const chunk = leftover
             leftover = undefined
             return Effect.succeed(chunk)
           }
-          return upstream
-        }).pipe(
-          Effect.catch((error) => {
-            done = Exit.fail(error)
-            return Cause.done()
-          })
-        )
+          return done ? Cause.done() : upstreamUntilDone
+        })
         const pull = Effect.map(
           Effect.suspend(() => sink.transform(upstreamWithLeftover, scope)),
           ([value, leftover_]) => {
@@ -9156,7 +9156,7 @@ export const transduce: {
           E | E2,
           void,
           R2
-        > => done ? done : pull)
+        > => done && leftover === undefined ? done : pull)
       }))
 )
 

@@ -61,6 +61,11 @@ export class OpenApiGenerator extends Context.Service<
  * as objects or arrays, are dropped with a `cookie-parameter-dropped` warning.
  * The `httpapi` format drops all non-security cookie parameters.
  *
+ * `HttpApiEndpoint` headers must encode to a string, so the `httpapi` format
+ * generates header parameters without a primitive schema, including those
+ * described by `content` instead of `schema`, as strings, with a
+ * `header-parameter-approximated` warning.
+ *
  * The `Cookie` header is set before the request reaches the supplied
  * `HttpClient`, so it is subject to that client's request transformations.
  * Browsers manage the `Cookie` header themselves and ignore explicit values,
@@ -80,6 +85,7 @@ export type OpenApiGeneratorFormat = "httpclient" | "httpclient-type-only" | "ht
  */
 export type OpenApiGeneratorWarningCode =
   | "cookie-parameter-dropped"
+  | "header-parameter-approximated"
   | "additional-tags-dropped"
   | "sse-operation-skipped"
   | "response-headers-ignored"
@@ -473,7 +479,23 @@ const parseOpenApi = (
           op.querySchemaOptional = queryParameterSchema.optional
         }
 
-        const headerParameterSchema = buildParameterSchema(op.parameters.header)
+        const headerParameterSchema = buildParameterSchema(op.parameters.header.map((parameter) => {
+          const schema: unknown = parameter.schema
+          // Schemas with `properties` would be expanded into `name[property]` fields
+          if (isPrimitiveSchema(schema, resolveRef) && !(Predicate.isObject(schema) && "properties" in schema)) {
+            return parameter
+          }
+          warnForOperation(emitWarning, op, {
+            code: "header-parameter-approximated",
+            message:
+              `Header parameter "${parameter.name}" was approximated as a string because only primitive header parameter schemas are supported.`
+          })
+          const description = resolveReference(schema, resolveRef, true)?.description
+          return {
+            ...parameter,
+            schema: { type: "string", ...(typeof description === "string" ? { description } : undefined) }
+          }
+        }))
         if (headerParameterSchema !== undefined) {
           op.headersSchema = addSchema(`${schemaId}Headers`, headerParameterSchema.schema, op)
           op.headersSchemaOptional = headerParameterSchema.optional
@@ -561,6 +583,21 @@ const parseOpenApi = (
               binaryContentTypes.push(contentType)
             } else {
               skippedContentTypes.push(contentType)
+            }
+          }
+          // Other JSON media types are only used when no other body can be sent,
+          // so they never replace the payload of an existing client.
+          if (Predicate.isUndefined(op.payload) && binaryContentTypes.length === 0) {
+            const jsonContentTypes = skippedContentTypes.filter((contentType) =>
+              isSendableJsonContent(contentType, content[contentType])
+            )
+            const contentType = jsonContentTypes.find((contentType) =>
+              normalizeMediaType(contentType) === "application/json"
+            ) ?? jsonContentTypes[0]
+            if (Predicate.isNotUndefined(contentType)) {
+              op.payload = addSchema(`${schemaId}RequestJson`, content[contentType].schema, op)
+              op.payloadContentType = contentType
+              skippedContentTypes.splice(skippedContentTypes.indexOf(contentType), 1)
             }
           }
           if (Predicate.isUndefined(op.payload)) {
@@ -1335,6 +1372,17 @@ const isBinaryContent = (
   return true
 }
 
+// A wildcard is not a valid `content-type`, and streamed bodies are not a single
+// JSON document.
+const isSendableJsonContent = (contentType: string, mediaType: unknown): boolean => {
+  const normalized = normalizeMediaType(contentType)
+  return isJsonMediaType(normalized) &&
+    !normalized.includes("*") &&
+    Predicate.isObject(mediaType) &&
+    Predicate.isNotUndefined(mediaType.schema) &&
+    Predicate.isUndefined(getEffectStreamEncoding(mediaType))
+}
+
 const isSuccessStatus = (status: string): boolean => {
   const statusMajorNumber = Number(status[0])
   return !Number.isNaN(statusMajorNumber) && statusMajorNumber < 4
@@ -1498,8 +1546,9 @@ const primitiveSchemaTypes = new Set(["string", "number", "integer", "boolean", 
 const isPrimitiveValue = (value: unknown): boolean =>
   value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean"
 
-// Cookie values are serialized with `String(value)`, so only schemas whose
-// values are always primitives can be represented.
+// Cookie values are serialized with `String(value)` and `HttpApi` headers must
+// encode to a string, so only schemas whose values are always primitives can
+// be represented.
 const isPrimitiveSchema = (
   input: unknown,
   resolveRef: (ref: string) => unknown,
@@ -1536,7 +1585,12 @@ const resolveReference = (
 ): any => {
   let current = input
   let description: string | undefined
+  const seen = new Set<string>()
   while (Predicate.isObject(current) && typeof current.$ref === "string") {
+    if (seen.has(current.$ref)) {
+      throw new Error(`Circular $ref ${JSON.stringify(current.$ref)}`)
+    }
+    seen.add(current.$ref)
     if (preserveDescription && typeof current.description === "string") {
       description ??= current.description
     }
