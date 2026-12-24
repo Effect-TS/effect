@@ -6432,10 +6432,12 @@ type TaggedUnionUtils<
  * @category combinators
  * @since 4.0.0
  */
-export type toTaggedUnion<
+export interface toTaggedUnion<
   Tag extends PropertyKey,
   Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>
-> = Union<Members> & TaggedUnionUtils<Tag, Members>
+> extends Union<Members>, TaggedUnionUtils<Tag, Members> {
+  readonly "Rebuild": toTaggedUnion<Tag, Members>
+}
 /**
  * Augments a {@link Union} of tagged structs or nested unions with utility methods
  * and an ordered tuple of discriminant values.
@@ -6476,7 +6478,14 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
   return <const Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>>(
     self: Union<Members>
   ): toTaggedUnion<Tag, Members> => {
-    return Object.assign(self, taggedUnionInfo(tag, self.members, {}, [])) as any
+    const rebuild = self.rebuild
+    const utils = {
+      ...taggedUnionInfo(tag, self.members, {}, []),
+      rebuild(this: Union<Members>, ast: Union<Members>["ast"]) {
+        return Object.assign(rebuild.call(this, ast), utils)
+      }
+    }
+    return Object.assign(self, utils) as any
   }
 }
 
