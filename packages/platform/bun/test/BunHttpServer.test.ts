@@ -910,6 +910,130 @@ describe("BunHttpServer", () => {
       yield* Deferred.await(checked)
     }).pipe(Effect.timeout("5 seconds")), 10000)
 
+  for (const method of ["write", "writeAll"] as const) {
+    it.live(`applies backpressure to WebSocket ${method} without dropping frames`, () =>
+      Effect.gen(function*() {
+        const frameSize = 64 * 1024
+        const totalFrames = 256
+        const frames = Array.from({ length: totalFrames }, (_, index) => {
+          const frame = new Uint8Array(frameSize)
+          new DataView(frame.buffer).setUint32(0, index)
+          return frame
+        }) as [Uint8Array, ...Array<Uint8Array>]
+        const paused = yield* Deferred.make<void>()
+        const writeStarted = yield* Deferred.make<void>()
+        const writesDone = yield* Deferred.make<void, Socket.SocketError>()
+        const received = yield* Deferred.make<ReadonlyArray<number>, Error>()
+        const server = yield* BunHttpServer.make({
+          hostname: "127.0.0.1",
+          port: 0,
+          gracefulShutdownTimeout: "100 millis",
+          websocket: { backpressureLimit: 16 * 1024 }
+        })
+        yield* Effect.addFinalizer(() => Deferred.succeed(paused, undefined))
+        yield* server.serve(Effect.gen(function*() {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          const socket = yield* request.upgrade
+          const writer = yield* socket.writer
+          yield* Deferred.await(paused)
+          yield* Deferred.succeed(writeStarted, undefined)
+          yield* Deferred.complete(
+            writesDone,
+            Effect.gen(function*() {
+              if (method === "write") {
+                for (const frame of frames) {
+                  yield* writer.write(frame)
+                }
+              } else {
+                yield* writer.writeAll(frames)
+              }
+              yield* writer.write("done")
+              yield* writer.write(new Socket.CloseEvent(1000))
+            })
+          )
+          return HttpServerResponse.empty()
+        }))
+        const port = (server.address as NetAddress.InetAddress).port
+        const client = yield* Effect.acquireRelease(
+          Effect.sync(() => Net.createConnection({ host: "127.0.0.1", port })),
+          (socket) => Effect.sync(() => socket.destroy())
+        )
+        let buffer = Buffer.alloc(0)
+        let upgraded = false
+        const numbers: Array<number> = []
+        client.on("connect", () => {
+          client.write([
+            "GET / HTTP/1.1",
+            `Host: 127.0.0.1:${port}`,
+            "Connection: Upgrade",
+            "Upgrade: websocket",
+            "Sec-WebSocket-Version: 13",
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+            "",
+            ""
+          ].join("\r\n"))
+        })
+        client.on("error", (error) => Deferred.doneUnsafe(received, Exit.fail(error)))
+        client.on("end", () => Deferred.doneUnsafe(received, Exit.succeed(numbers)))
+        client.on("close", () => Deferred.doneUnsafe(received, Exit.succeed(numbers)))
+        client.on("data", (chunk) => {
+          const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+          buffer = buffer.length === 0 ? bytes : Buffer.concat([buffer, bytes])
+          if (!upgraded) {
+            const headerEnd = buffer.indexOf("\r\n\r\n")
+            if (headerEnd === -1) return
+            if (!buffer.subarray(0, headerEnd).toString().startsWith("HTTP/1.1 101")) {
+              Deferred.doneUnsafe(received, Exit.fail(new Error("WebSocket upgrade was refused")))
+              return
+            }
+            upgraded = true
+            buffer = buffer.subarray(headerEnd + 4)
+            client.pause()
+            Deferred.doneUnsafe(paused, Exit.void)
+            return
+          }
+          while (buffer.length >= 2) {
+            const length = buffer[1] & 0x7f
+            let headerLength = 2
+            let payloadLength = length
+            if (length === 126) {
+              if (buffer.length < 4) return
+              headerLength = 4
+              payloadLength = buffer.readUInt16BE(2)
+            } else if (length === 127) {
+              if (buffer.length < 10) return
+              headerLength = 10
+              payloadLength = Number(buffer.readBigUInt64BE(2))
+            }
+            if (buffer.length < headerLength + payloadLength) return
+            const opcode = buffer[0] & 0x0f
+            const payload = buffer.subarray(headerLength, headerLength + payloadLength)
+            buffer = buffer.subarray(headerLength + payloadLength)
+            if (opcode === 2) {
+              numbers.push(payload.readUInt32BE(0))
+            } else if (opcode === 1 && payload.toString() === "done") {
+              Deferred.doneUnsafe(received, Exit.succeed(numbers))
+              return
+            } else if (opcode === 8) {
+              Deferred.doneUnsafe(received, Exit.succeed(numbers))
+              return
+            }
+          }
+        })
+
+        yield* Deferred.await(writeStarted)
+        yield* Effect.sleep("50 millis")
+        const doneWhilePaused = yield* Deferred.isDone(writesDone)
+        client.resume()
+
+        const actual = yield* Deferred.await(received)
+        yield* Deferred.await(writesDone)
+        assert.strictEqual(actual.length, totalFrames)
+        assert.isTrue(actual.every((seq, index) => seq === index))
+        assert.isFalse(doneWhilePaused)
+      }).pipe(Effect.timeout("5 seconds")), 10000)
+  }
+
   it.effect("fails upgrades to protocols other than WebSocket", () =>
     Effect.gen(function*() {
       const server = yield* BunHttpServer.make({ hostname: "127.0.0.1", port: 0 })
