@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix sliding `PubSub`s dropping a message that still fits when `publishAll` hands one to a waiting subscriber.
+Fix sliding `PubSub.publishAll` dropping messages that still fit or that a waiting subscriber could receive.

@@ -51,17 +51,21 @@ describe("PubSub", () => {
     )
   }
 
-  it.effect.each([2, 3])(
-    "sliding publishAll keeps messages that fit once a waiting subscriber takes one (capacity: %s)",
+  it.effect.each([1, 2, 3])(
+    "sliding publishAll keeps messages that fit once waiting takes are completed (capacity: %s)",
     (capacity) =>
       Effect.gen(function*() {
         const pubsub = yield* PubSub.sliding<number>(capacity)
         const subscription = yield* PubSub.subscribe(pubsub)
-        const taker = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
-        const values = Array.range(1, capacity + 1)
+        const first = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+        const second = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+        const values = Array.range(1, capacity + 2)
         yield* PubSub.publishAll(pubsub, values)
 
-        assert.deepStrictEqual([yield* Fiber.join(taker), ...yield* PubSub.takeAll(subscription)], values)
+        assert.deepStrictEqual(
+          [yield* Fiber.join(first), yield* Fiber.join(second), ...yield* PubSub.takeUpTo(subscription, capacity)],
+          values
+        )
       })
   )
 
