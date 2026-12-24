@@ -335,7 +335,8 @@ function compareTypedArrays(self: Uint8Array, that: Uint8Array): boolean {
     return false
   }
   for (let i = 0; i < self.length; i++) {
-    if (self[i] !== that[i]) {
+    // `compareBoth` treats `NaN` as equal to itself; only mismatches pay for the call.
+    if (self[i] !== that[i] && !compareBoth(self[i], that[i])) {
       return false
     }
   }
