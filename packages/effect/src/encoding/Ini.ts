@@ -46,6 +46,11 @@ const splitSections = (value: string): Array<string> => {
   return sections
 }
 
+// Counts escaped dots too, so that `a\.b` and `a.b` keep their order. Leading and
+// intermediate `__proto__` parts are skipped when sections are placed.
+const sectionDepth = (section: string): number =>
+  section.split(".").filter((part, index, parts) => part !== "__proto__" || index === parts.length - 1).length
+
 const isQuoted = (value: string): boolean =>
   value.length >= 2 &&
   ((value.startsWith("\"") && value.endsWith("\"")) ||
@@ -157,9 +162,9 @@ export const parse = (input: string): Record<string, unknown> => {
 
   const remove: Array<string> = []
   // Place parents before their children, so that a parent cannot replace a
-  // record that already holds nested sections. A parent's name always has fewer
-  // dots, and names with the same number of dots keep their order.
-  const sections = Object.keys(output).sort((a, b) => a.split(".").length - b.split(".").length)
+  // record that already holds nested sections. Sections with the same depth keep
+  // their order.
+  const sections = Object.keys(output).sort((a, b) => sectionDepth(a) - sectionDepth(b))
   for (const section of sections) {
     if (!isRecord(output[section])) {
       continue
