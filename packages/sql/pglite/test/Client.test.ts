@@ -73,18 +73,6 @@ describe("PgliteClient", { concurrent: false }, () => {
         assert.deepStrictEqual(yield* sql`SELECT name FROM test WHERE id NOT IN ${sql.in([])}`, [{ name: "hello" }])
       }).pipe(Effect.provide(Migrations)))
 
-    it.effect("in helper with an empty list after a quoted or block-commented --", () =>
-      Effect.gen(function*() {
-        const sql = yield* PgliteClient.PgliteClient
-        yield* sql`INSERT INTO test (name) VALUES ('hello')`
-        assert.deepStrictEqual(yield* sql`SELECT name FROM test WHERE name <> '--' AND id IN ${sql.in([])}`, [])
-        assert.deepStrictEqual(yield* sql`SELECT name FROM test WHERE /* -- */ id IN ${sql.in([])}`, [])
-        assert.deepStrictEqual(
-          yield* sql`SELECT name FROM test WHERE name <> '--' AND id NOT IN ${sql.in([])}`,
-          [{ name: "hello" }]
-        )
-      }).pipe(Effect.provide(Migrations)))
-
     it.effect("in helper is not rewritten inside a line comment", () =>
       Effect.gen(function*() {
         const sql = yield* PgliteClient.PgliteClient

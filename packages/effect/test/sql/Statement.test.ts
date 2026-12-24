@@ -142,6 +142,44 @@ describe("Statement", () => {
     )
   })
 
+  it("rewrites empty sql.in after quoted or block-commented --", () => {
+    const pg = Statement.make(
+      Effect.void as any,
+      Statement.makeCompiler({
+        dialect: "pg",
+        placeholder: (index) => `$${index}`,
+        onIdentifier: Statement.defaultEscape("\""),
+        onRecordUpdate: () => ["", []],
+        onCustom: () => ["", []]
+      }),
+      [],
+      undefined
+    )
+    const sqlite = Statement.make(Effect.void as any, Statement.makeCompilerSqlite(), [], undefined)
+
+    assert.strictEqual(
+      pg`SELECT name FROM test WHERE name <> '--' AND id IN ${pg.in([])}`.compile()[0],
+      "SELECT name FROM test WHERE name <> '--' AND id = ANY('{}')"
+    )
+    assert.strictEqual(
+      pg`SELECT name FROM test WHERE "a--b" = 1 AND id NOT IN ${pg.in([])}`.compile()[0],
+      "SELECT name FROM test WHERE \"a--b\" = 1 AND id <> ALL('{}')"
+    )
+    assert.strictEqual(
+      pg`SELECT name FROM test WHERE /* -- */ id IN ${pg.in([])}`.compile()[0],
+      "SELECT name FROM test WHERE /* -- */ id = ANY('{}')"
+    )
+    assert.strictEqual(
+      sqlite`SELECT name FROM test WHERE name <> '--' AND \`a--b\` = 1 AND /* -- */ id IN ${sqlite.in([])}`
+        .compile()[0],
+      "SELECT name FROM test WHERE name <> '--' AND `a--b` = 1 AND /* -- */ id IN (SELECT NULL WHERE 1=0)"
+    )
+    assert.strictEqual(
+      pg`SELECT '--' -- check in\n${pg.in([])} AS x`.compile()[0],
+      "SELECT '--' -- check in\n() AS x"
+    )
+  })
+
   it.effect("reads propagation overrides when executing existing statements and streams", () =>
     Effect.gen(function*() {
       let expected = "none"
