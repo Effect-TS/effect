@@ -267,8 +267,8 @@ describe("Context", () => {
     const stale = Object.assign(Context.add(left, Cached, 2), {
       cacheRoot: (left as unknown as { cacheRoot: unknown }).cacheRoot
     })
-    assertFalse(Context.hasSameCache(left, Context.merge(left, stale)))
-    assertFalse(Context.hasSameCache(left, Context.merge(stale, stale)))
+    assertFalse(hasSameCache(left, Context.merge(left, stale)))
+    assertFalse(hasSameCache(left, Context.merge(stale, stale)))
   })
 
   it("merges diverging contexts from the same base without copying", () => {
