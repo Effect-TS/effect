@@ -44,46 +44,29 @@ export function make(
     state.previousChunkLength = seed.length
   }
 
-  function makeIndexOf(): (
-    chunk: Uint8Array,
-    needle: Uint8Array,
-    fromIndex: number
-  ) => number {
-    // on node.js use the Buffer api
-    if (
-      "Buffer" in globalThis &&
-      !("Bun" in globalThis || "Deno" in globalThis)
-    ) {
-      return function(chunk, needle, fromIndex) {
-        return Buffer.prototype.indexOf.call(chunk, needle, fromIndex)
-      }
-    }
-
-    const skipTable = new Uint8Array(256).fill(state.needle.length)
-    for (let i = 0, lastIndex = state.needle.length - 1; i < lastIndex; ++i) {
-      skipTable[state.needle[i]] = lastIndex - i
-    }
-
-    return function(chunk, needle, fromIndex) {
-      const lengthTotal = chunk.length
-      let i = fromIndex + state.needleLength - 1
-
-      while (i < lengthTotal) {
-        for (
-          let j = state.needleLength - 1, k = i;
-          j >= 0 && chunk[k] === needle[j];
-          j--, k--
-        ) {
-          if (j === 0) return k
-        }
-        i += skipTable[chunk[i]]
-      }
-
-      return -1
-    }
+  const skipTable = new Uint32Array(256).fill(state.needleLength)
+  for (let i = 0, lastIndex = state.needleLength - 1; i < lastIndex; ++i) {
+    skipTable[state.needle[i]] = lastIndex - i
   }
 
-  const indexOf = makeIndexOf()
+  // Boyer-Moore-Horspool, but comparing each window from its start. The `\r` that
+  // starts a multipart needle cannot occur in the boundary, so partial matches
+  // never overlap and the search stays linear for any boundary a client sends.
+  function indexOf(chunk: Uint8Array, needle: Uint8Array, fromIndex: number): number {
+    const lastIndex = needle.length - 1
+    const chunkLength = chunk.length
+    let end = fromIndex + lastIndex
+
+    while (end < chunkLength) {
+      const start = end - lastIndex
+      let i = 0
+      while (i <= lastIndex && chunk[start + i] === needle[i]) i++
+      if (i > lastIndex) return start
+      end += skipTable[chunk[end]]
+    }
+
+    return -1
+  }
 
   function write(chunk: Uint8Array): void {
     let chunkLength = chunk.length
