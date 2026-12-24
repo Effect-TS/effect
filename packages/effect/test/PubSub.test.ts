@@ -51,6 +51,20 @@ describe("PubSub", () => {
     )
   }
 
+  it.effect.each([2, 3])(
+    "sliding publishAll keeps messages that fit once a waiting subscriber takes one (capacity: %s)",
+    (capacity) =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.sliding<number>(capacity)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const taker = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+        const values = Array.range(1, capacity + 1)
+        yield* PubSub.publishAll(pubsub, values)
+
+        assert.deepStrictEqual([yield* Fiber.join(taker), ...yield* PubSub.takeAll(subscription)], values)
+      })
+  )
+
   it.effect.each([1, 2, 3])(
     "unsubscribing after a slide preserves the other subscriber's messages (capacity: %s)",
     (capacity) =>
