@@ -954,8 +954,10 @@ export const endUnsafe: {
       if (last) Deferred.doneUnsafe(deferred, Exit.succeed(false))
     }
   }
-  // A waiting subscriber has nothing buffered, so it receives the final
-  // message right away.
+  // A subscriber resumed by an ongoing publish can end the PubSub before the
+  // others were notified, so deliver buffered messages first. Subscribers still
+  // waiting afterwards have nothing buffered.
+  self.strategy.completeSubscribersUnsafe(self.pubsub, self.subscribers)
   const exit = Exit.succeed(value)
   for (const pollersSet of self.subscribers.values()) {
     for (const pollers of pollersSet) {
@@ -1485,7 +1487,10 @@ const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
 const pollForItem = <A>(self: Subscription<A>) =>
   internalEffect.callbackNoSignal<A>((resume) => {
     if (self.shutdownFlag.current) return resume(Effect.interrupt)
-    if (Option.isSome(self.ended.current)) return resume(Effect.succeed(self.ended.current.value))
+    // Other takers may still be waiting for messages buffered before the end.
+    if (Option.isSome(self.ended.current) && self.subscription.isEmpty()) {
+      return resume(Effect.succeed(self.ended.current.value))
+    }
     const deferred = Deferred.makeUnsafe<A>()
     let set = self.subscribers.get(self.subscription)
     if (!set) {
