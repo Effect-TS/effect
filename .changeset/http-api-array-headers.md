@@ -3,7 +3,7 @@
 "@effect/openapi-generator": patch
 ---
 
-Reject `HttpApi` request and response header schemas that encode to an array or object, which could never round trip, in the types and when the endpoint is defined.
+Reject `HttpApi` request and response header schemas that encode to an array, which could never round trip, in the types.
 
 Declare list-valued headers with an explicit string codec:
 

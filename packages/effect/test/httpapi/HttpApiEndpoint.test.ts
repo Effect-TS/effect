@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 
 const Events = Schema.Struct({
   event: Schema.Literal("user.created"),
@@ -157,108 +157,6 @@ describe("HttpApiEndpoint path parameter validation", () => {
     HttpApiEndpoint.get("union", "/users/:a", {
       params: Schema.Union([Schema.Struct({ a: Schema.String }), Schema.Struct({ b: Schema.String })])
     })
-  })
-})
-
-describe("HttpApiEndpoint header validation", () => {
-  it("rejects array request and response header schemas", () => {
-    assert.throws(() =>
-      HttpApiEndpoint.get("record", "/e", {
-        headers: { "x-a": Schema.Array(Schema.String) } as any
-      })
-    )
-    assert.throws(() =>
-      HttpApiEndpoint.get("struct", "/e", {
-        headers: Schema.Struct({ "x-a": Schema.Array(Schema.String) }) as any
-      })
-    )
-    assert.throws(() =>
-      HttpApiEndpoint.get("optional", "/e", {
-        headers: { "x-a": Schema.optional(Schema.Array(Schema.String)) } as any
-      })
-    )
-    assert.throws(() =>
-      HttpApiEndpoint.get("disabled", "/e", {
-        disableCodecs: true,
-        headers: { "x-a": Schema.Array(Schema.String) } as any
-      })
-    )
-    assert.throws(() =>
-      HttpApiEndpoint.get("withHeaders", "/e", {
-        success: HttpApiSchema.WithHeaders(Schema.String, {
-          "x-a": Schema.Array(Schema.String)
-        } as any)
-      })
-    )
-    assert.throws(() =>
-      HttpApiEndpoint.get("encodeToWithHeaders", "/e", {
-        error: Schema.String.pipe(
-          HttpApiSchema.encodeToWithHeaders(
-            {
-              body: Schema.String,
-              headers: { "x-a": Schema.Array(Schema.String) } as any
-            },
-            {
-              decode: ({ body }) => body,
-              encode: (body) => ({ body, headers: { "x-a": ["a"] } }) as any
-            }
-          )
-        )
-      })
-    )
-    assert.throws(() =>
-      HttpApiEndpoint.get("upgrade", "/e", {
-        success: HttpApiSchema.Upgrade({
-          protocol: "tcp",
-          headers: { "x-a": Schema.Array(Schema.String) } as any
-        })
-      })
-    )
-  })
-
-  it("reports the endpoint and every header that does not encode to a string", () => {
-    assert.throws(
-      () =>
-        HttpApiEndpoint.get("e", "/e", {
-          headers: {
-            "x-set": Schema.ReadonlySet(Schema.String),
-            "x-struct": Schema.Struct({ a: Schema.String }),
-            "x-ok": Schema.String
-          }
-        }),
-      /HttpApiEndpoint "e" \(GET \/e\): request headers "x-set", "x-struct" must encode to a string/
-    )
-  })
-
-  it("rejects array response headers in middleware errors", () => {
-    class ArrayHeaderError extends HttpApiMiddleware.Service<ArrayHeaderError>()("ArrayHeaderError", {
-      error: HttpApiSchema.WithHeaders(Schema.String, { "x-a": Schema.Array(Schema.String) } as any)
-    }) {}
-
-    assert.throws(
-      () => HttpApiEndpoint.get("e", "/e").middleware(ArrayHeaderError),
-      /HttpApiMiddleware "ArrayHeaderError": response header "x-a" must encode to a string/
-    )
-  })
-
-  it("allows explicit string codecs for array-valued headers", () => {
-    const JsonArray = Schema.fromJsonString(Schema.Array(Schema.String))
-    const endpoint = HttpApiEndpoint.get("ok", "/e", {
-      headers: {
-        "x-tags": JsonArray,
-        link: Schema.LinkHeaderFromString,
-        "x-count": Schema.Finite,
-        "x-flag": Schema.Boolean,
-        "x-date": Schema.Date,
-        "x-optional": Schema.optional(Schema.String)
-      },
-      success: HttpApiSchema.WithHeaders(Schema.String, {
-        "x-tags": JsonArray,
-        link: Schema.LinkHeaderFromString
-      })
-    })
-
-    assert.isDefined(endpoint.headers)
   })
 })
 

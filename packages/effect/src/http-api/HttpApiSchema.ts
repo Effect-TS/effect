@@ -941,10 +941,10 @@ export type WithHeadersValueTypeId = typeof WithHeadersValueTypeId
  * - `schema` is the inner response schema. Success responses may wrap
  *   `StreamSse` and `StreamUint8Array`; error responses remain non-streaming.
  *   Nesting `WithHeaders` is rejected at construction.
- * - `headers` is a schema whose fields each encode to a string; endpoint
- *   construction applies a StringTree codec unless codecs are disabled, and
- *   rejects headers that encode to an array or an object. Optional headers that
- *   encode to `undefined` are omitted from the response.
+ * - `headers` is a schema whose fields each encode to a string, not an array;
+ *   endpoint construction applies a StringTree codec unless codecs are
+ *   disabled. Optional headers that encode to `undefined` are omitted from the
+ *   response.
  * - Status and response-encoding annotations are resolved from the wrapper
  *   first, falling through to the inner schema.
  * - A header-carrying response cannot share its status and content type with

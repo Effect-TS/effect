@@ -1,11 +1,10 @@
 import type * as Schema from "../../Schema.ts"
-import * as SchemaAST from "../../SchemaAST.ts"
 
 type EncodedHeaders<Headers> = Headers extends Schema.Constraint ? Headers["Encoded"]
   : { readonly [K in keyof Headers]: Headers[K] extends Schema.Constraint ? Headers[K]["Encoded"] : never }
 
 // Encoded types that admit any `StringTree`, such as `any` and `unknown`, are
-// opaque, so they are left to the runtime check.
+// opaque, so they are allowed.
 type ArrayHeaderNames<Encoded> = [Schema.StringTree] extends [Encoded] ? never
   : Encoded extends object ? {
       [K in keyof Encoded]-?: [Schema.StringTree] extends [Encoded[K]] ? never
@@ -32,43 +31,3 @@ export type ValidateHeaders<Headers> = {
     readonly "~headers must encode to a string": ArrayHeaderNames<EncodedHeaders<Headers>>
   }
 }["err" extends HeadersStatus<Headers> ? "err" : "ok"]
-
-/**
- * Throws when a header encodes to an array or object. Headers are flat strings
- * on the wire, so neither can be decoded again.
- *
- * @internal
- */
-export function assertHeaders(owner: string, kind: "request" | "response", schema: Schema.Constraint | undefined) {
-  if (schema === undefined) return
-  const names = new Set<string>()
-  collectStructuralHeaders(schema.ast, names)
-  if (names.size === 0) return
-  throw new Error(
-    `${owner}: ${kind} ${names.size === 1 ? "header" : "headers"} ${
-      Array.from(names, (name) => `"${name}"`).join(", ")
-    } must encode to a string. Use an explicit string codec, such as Schema.fromJsonString`
-  )
-}
-
-function collectStructuralHeaders(ast: SchemaAST.AST, names: Set<string>): void {
-  ast = SchemaAST.getLastEncoding(ast)
-  if (SchemaAST.isUnion(ast)) {
-    ast.types.forEach((type) => collectStructuralHeaders(type, names))
-  } else if (SchemaAST.isObjects(ast)) {
-    for (const ps of ast.propertySignatures) {
-      if (isStructural(ps.type)) names.add(String(ps.name))
-    }
-    for (const is of ast.indexSignatures) {
-      if (isStructural(is.type)) names.add("[string]")
-    }
-  }
-}
-
-// Suspended schemas are not forced, because they may reference declarations
-// that are not initialized yet.
-function isStructural(ast: SchemaAST.AST): boolean {
-  ast = SchemaAST.getLastEncoding(ast)
-  return SchemaAST.isArrays(ast) || SchemaAST.isObjects(ast) ||
-    (SchemaAST.isUnion(ast) && ast.types.some(isStructural))
-}
