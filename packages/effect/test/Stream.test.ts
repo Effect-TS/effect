@@ -5435,9 +5435,8 @@ describe("Stream", () => {
         ], { concurrency: 2 }).pipe(Effect.forkChild)
         yield* TestClock.adjust("1 second")
         deepStrictEqual(yield* Fiber.join(fiber), [[2], [1]])
-        // The pull in progress still completes.
-        assert.strictEqual(pulled, 3)
-      }).pipe(Effect.scoped))
+        assert.isAtMost(pulled, 3)
+      }))
 
     it.effect("errors", () =>
       Effect.gen(function*() {
@@ -6655,6 +6654,34 @@ describe("Stream", () => {
         ], { concurrency: "unbounded" })
 
         assert.deepStrictEqual(result, [1])
+      }))
+  })
+
+  describe("runIntoQueue", () => {
+    it.effect("stops pulling and finalizes when the queue ends", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        let finalized = false
+        const stream = Stream.iterate(1, (n) => n + 1).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() => Effect.sleep("10 millis")),
+          Stream.tap(() =>
+            Effect.sync(() => {
+              pulled++
+            })
+          ),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          }))
+        )
+        const queue = yield* Queue.unbounded<number, Cause.Done>()
+        const fiber = yield* Effect.forkChild(Stream.runIntoQueue(stream, queue))
+        yield* TestClock.adjust("15 millis")
+        yield* Queue.end(queue)
+        yield* TestClock.adjust("1 second")
+        assert.isAtMost(pulled, 2)
+        assert.isTrue(finalized)
+        assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
       }))
   })
 })

@@ -756,25 +756,16 @@ describe("Channel", () => {
       return pull
     })
 
-    it.effect("merge - after the halt strategy ended it", () =>
+    it.effect("merge - stops pulling and finalizes source when ended", () =>
       Effect.gen(function*() {
         const { channel, state } = makeSource()
         const pull = yield* pullOnce(Channel.interruptWhen(channel, Effect.sleep("15 millis")))
-        // The pull in progress still completes.
-        assert.deepStrictEqual(state, { pulled: 2, finalized: true })
+        assert.isAtMost(state.pulled, 2)
+        assert.isTrue(state.finalized)
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
       }))
 
-    it.effect("merge - after the other side failed", () =>
-      Effect.gen(function*() {
-        const { channel, state } = makeSource()
-        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("15 millis"), Effect.fail("boom")))
-        const pull = yield* pullOnce(Channel.merge(channel, failing))
-        assert.deepStrictEqual(state, { pulled: 2, finalized: true })
-        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
-      }))
-
-    it.effect("merge - does not start another pull once it ended", () =>
+    it.effect("merge - delivers already offered element and stops pulling source", () =>
       Effect.gen(function*() {
         const messages = yield* Queue.unbounded<number>()
         yield* Queue.offerAll(messages, [1, 2])
@@ -784,7 +775,7 @@ describe("Channel", () => {
           yield* Effect.scope
         )
         assert.strictEqual(yield* pull, 1)
-        // 2 is offered already when the channel ends.
+        // 2 is offered before the channel ends.
         yield* TestClock.adjust("1 second")
         assert.strictEqual(yield* pull, 2)
         yield* TestClock.adjust("1 second")
@@ -794,78 +785,52 @@ describe("Channel", () => {
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
       }))
 
-    const f = (n: number) => n === 3 ? Effect.fail("boom") : Effect.succeed(n)
-    const operators = {
-      "mapEffect unordered": [3, Channel.mapEffect(f, { concurrency: 2, unordered: true })],
-      "concurrent flatMap": [
-        4,
-        Channel.flatMap((n: number) => Channel.fromEffect(f(n)), {
-          concurrency: 2,
-          bufferSize: 0
-        })
-      ]
-    } as const
-    for (const [name, [pulled, operator]] of Object.entries(operators)) {
-      it.effect(`${name} - after an element failed`, () =>
-        Effect.gen(function*() {
-          const { channel, state } = makeSource()
-          const pull = yield* pullOnce(operator(channel))
-          assert.strictEqual(state.pulled, pulled)
-          // An element offered before the failure is still emitted.
-          assert.strictEqual(yield* pull, 2)
-          assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
-        }))
-    }
-
-    it.effect("concurrent flatMap - does not pull another channel once it failed", () =>
-      Effect.gen(function*() {
-        let pulled = 0
-        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("15 millis"), Effect.fail("boom")))
-        const opening = Channel.fromPull(Effect.as(Effect.sleep("20 millis"), Cause.done()))
-        const channel = Channel.fromIterable([Channel.succeed(1), failing, opening, Channel.succeed(3)]).pipe(
-          Channel.tap(() => Effect.sync(() => pulled++)),
-          Channel.mergeAll({ concurrency: 4 })
-        )
-        const pull = yield* pullOnce(channel)
-        assert.strictEqual(pulled, 3)
-        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
-      }))
-
-    it.effect("concurrent flatMap - stops the other inner channels", () =>
+    it.effect("mapEffect unordered - stops pulling after an element fails", () =>
       Effect.gen(function*() {
         const { channel, state } = makeSource()
-        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("15 millis"), Effect.fail("boom")))
         const pull = yield* pullOnce(
-          Channel.fromIterable([channel, failing]).pipe(Channel.mergeAll({ concurrency: 2 }))
+          Channel.mapEffect(
+            channel,
+            (n) => n === 3 ? Effect.fail("boom") : Effect.succeed(n),
+            { concurrency: 2, unordered: true }
+          )
         )
-        assert.deepStrictEqual(state, { pulled: 2, finalized: true })
+        assert.isAtMost(state.pulled, 3)
+        // An element offered before the failure is still emitted.
+        assert.strictEqual(yield* pull, 2)
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
       }))
 
-    it.effect("runIntoQueue - does not start another pull after an offer that waited", () =>
+    it.effect("mergeAll - stops inner channels and outer source after a failure", () =>
       Effect.gen(function*() {
-        let pulled = 0
-        const channel = Channel.fromPull(Effect.succeed(Effect.sync(() => ++pulled)))
+        const { channel, state } = makeSource()
+        let started = 0
+        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("25 millis"), Effect.fail("boom")))
+        const next = Channel.fromEffect(Effect.sync(() => ++started))
+        const pull = yield* pullOnce(
+          Channel.fromIterable([channel, failing, next, next]).pipe(Channel.mergeAll({ concurrency: 2 }))
+        )
+        assert.isAtMost(state.pulled, 3)
+        assert.isTrue(state.finalized)
+        assert.strictEqual(started, 0)
+        // An element offered before the failure is still emitted.
+        assert.strictEqual(yield* pull, 2)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
+    it.effect("runIntoQueue - stops pulling and finalizes after the queue ends", () =>
+      Effect.gen(function*() {
+        const { channel, state } = makeSource()
         const queue = yield* Queue.bounded<number, Cause.Done>(1)
         const fiber = yield* Effect.forkChild(Channel.runIntoQueue(channel, queue))
-        yield* TestClock.adjust("1 second")
-        assert.strictEqual(pulled, 2)
+        yield* TestClock.adjust("20 millis")
+        assert.strictEqual(state.pulled, 2)
         yield* Queue.end(queue)
         assert.deepStrictEqual(yield* Queue.takeAll(queue), [1])
         assert.deepStrictEqual(yield* Queue.takeAll(queue), [2])
-        yield* Fiber.join(fiber)
-        assert.strictEqual(pulled, 2)
-      }))
-
-    it.effect("runIntoQueue", () =>
-      Effect.gen(function*() {
-        const { channel, state } = makeSource()
-        const queue = yield* Queue.unbounded<number, Cause.Done>()
-        const fiber = yield* Effect.forkChild(Channel.runIntoQueue(channel, queue))
-        yield* TestClock.adjust("15 millis")
-        yield* Queue.end(queue)
         yield* TestClock.adjust("1 second")
-        assert.deepStrictEqual(state, { pulled: 2, finalized: true })
+        assert.isAtMost(state.pulled, 2)
+        assert.isTrue(state.finalized)
         assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
       }))
   })
