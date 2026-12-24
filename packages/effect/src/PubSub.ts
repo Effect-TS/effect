@@ -842,8 +842,10 @@ export const isEmpty = <A>(self: PubSub<A>): Effect.Effect<boolean> => Effect.ma
 export const shutdown = <A>(self: PubSub<A>): Effect.Effect<void> =>
   Effect.uninterruptible(Effect.withFiber((fiber) => {
     MutableRef.set(self.shutdownFlag, true)
-    return Scope.close(self.scope, Exit.interrupt(fiber.id)).pipe(
-      Effect.andThen(self.strategy.shutdown),
+    // Closing the subscriptions makes room, which would admit waiting publishers
+    // instead of interrupting them.
+    return self.strategy.shutdown.pipe(
+      Effect.ensuring(Scope.close(self.scope, Exit.interrupt(fiber.id))),
       Effect.when(self.shutdownHook.open),
       Effect.asVoid
     )
