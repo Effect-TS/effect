@@ -1549,11 +1549,9 @@ export const times: {
         if (Number.isInteger(times)) return make(nanos * BigInt(times))
         const nanosNumber = Number(nanos)
         const scaled = nanosNumber * times
-        // Small products round like millisecond-backed durations. From 2 ** 43 a double is no longer
-        // accurate to 0.001 nanoseconds, so its rounding can move the result to the wrong nanosecond.
         if (
           !Number.isFinite(times) ||
-          (Number.isSafeInteger(nanosNumber) && Math.abs(scaled) < 2 ** 43)
+          (Number.isSafeInteger(nanosNumber) && Math.abs(scaled) <= Number.MAX_SAFE_INTEGER)
         ) {
           return fromNanosNumber(scaled)
         }
