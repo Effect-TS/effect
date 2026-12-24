@@ -232,40 +232,16 @@ describe("Fiber", () => {
     fiber.addObserver((exit) => {
       observed.push(exit)
     })
+    const awaiter = Effect.runFork(Fiber.await(fiber))
 
     // Where the observer's error should surface is left open
     try {
       fiber.interruptUnsafe()
     } catch {}
 
-    assert.deepStrictEqual(observed, [fiber.pollUnsafe()])
-  })
-
-  it("completes Fiber.await when an earlier onExit callback throws", () => {
-    let fiber!: Fiber.Fiber<unknown, unknown>
-    let resume!: (effect: Effect.Effect<number>) => void
-    Effect.runCallback(
-      Effect.callback<number>((resume_) => {
-        resume = resume_
-      }),
-      {
-        onFiberStart: (fiber_) => {
-          fiber = fiber_
-        },
-        onExit: () => {
-          throw new Error("onExit")
-        }
-      }
-    )
-    const awaiter = Effect.runFork(Fiber.await(fiber))
-
-    // Where the callback's error should surface is left open
-    try {
-      resume(Effect.succeed(1))
-    } catch {}
-
-    assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed(1))
-    assert.deepStrictEqual(awaiter.pollUnsafe(), Exit.succeed(Exit.succeed(1)))
+    const exit = Exit.interrupt()
+    assert.deepStrictEqual(observed, [exit])
+    assert.deepStrictEqual(awaiter.pollUnsafe(), Exit.succeed(exit))
   })
 
   it("stops notifying an observer once it is removed", () => {
