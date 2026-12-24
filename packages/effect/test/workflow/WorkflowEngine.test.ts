@@ -13,6 +13,7 @@ import {
   Random,
   Ref,
   Schedule,
+  Scheduler,
   Schema,
   Scope
 } from "effect"
@@ -1928,4 +1929,64 @@ describe("WorkflowEngine", () => {
       const result = yield* workflow.execute({ id: "a" }).pipe(Effect.provide(layer))
       assert.strictEqual(result, "Die,Die")
     }))
+
+  for (const interrupted of [false, true]) {
+    it.effect(
+      `layerMemory execute joins an execution whose ${
+        interrupted ? "interrupted " : ""
+      }first caller has not started it`,
+      () =>
+        Effect.gen(function*() {
+          const runs = new Map<string, number>()
+          const workflow = Workflow.make("WorkflowEngine/ConcurrentExecute", {
+            payload: {},
+            success: Schema.Number,
+            idempotencyKey: () => "one"
+          })
+          const layer = workflow.toLayer((_, executionId) =>
+            Effect.sync(() => {
+              const count = (runs.get(executionId) ?? 0) + 1
+              runs.set(executionId, count)
+              return count
+            })
+          ).pipe(
+            Layer.provideMerge(WorkflowEngine.layerMemory)
+          )
+          yield* Effect.gen(function*() {
+            const engine = yield* WorkflowEngine.WorkflowEngine
+            const base = yield* Scheduler.Scheduler
+            let yields = 0
+            for (let budget = 1;; budget++) {
+              const executionId = `exec-${budget}`
+              const execute = engine.execute(workflow, { executionId, payload: {} })
+              let active = true
+              let yielded = false
+              const first = yield* execute.pipe(
+                Effect.provideService(Scheduler.Scheduler, {
+                  executionMode: base.executionMode,
+                  makeDispatcher: () => base.makeDispatcher(),
+                  shouldYield: (fiber) => {
+                    if (active && fiber.currentOpCount >= budget) {
+                      active = false
+                      yielded = true
+                      return true
+                    }
+                    return base.shouldYield(fiber)
+                  }
+                }),
+                Effect.forkChild({ startImmediately: true })
+              )
+              active = false
+              if (interrupted) yield* Fiber.interrupt(first)
+              assert.strictEqual(yield* execute, 1, `budget ${budget}`)
+              if (!interrupted) assert.strictEqual(yield* Fiber.join(first), 1, `budget ${budget}`)
+              assert.strictEqual(runs.get(executionId), 1, `budget ${budget}`)
+              if (!yielded) break
+              yields++
+            }
+            assert.isAbove(yields, 0)
+          }).pipe(Effect.provide(layer))
+        })
+    )
+  }
 })
