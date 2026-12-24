@@ -1,5 +1,5 @@
 /**
- * A module-level registration map shared between the Worker layer and the
+ * A registration map shared between the Worker layer and the
  * Durable Object instances of the same isolate. Unregistering only removes
  * the exact registration that was added, so a finalizer racing a re-register
  * cannot drop the replacement.

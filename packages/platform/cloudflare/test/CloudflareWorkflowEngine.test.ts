@@ -1,6 +1,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types"
 import * as CloudflareWorkflowEngine from "@effect/platform-cloudflare/CloudflareWorkflowEngine"
 import { encodeName } from "@effect/platform-cloudflare/internal/clusterName"
+import { sharedRegistry } from "@effect/platform-cloudflare/internal/clusterRegistry"
 import {
   makeWorkflowRuntime,
   type WorkflowAlarm,
@@ -93,6 +94,7 @@ class FakeWorkflowNamespace {
     if (runtime === undefined) {
       const store = this.store(name)
       runtime = makeWorkflowRuntime({
+        registry: sharedRegistry,
         name,
         sql: store.sql.sql,
         alarm: store.alarm.alarm,

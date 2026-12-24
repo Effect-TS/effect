@@ -92,9 +92,12 @@ const finalize = (run: () => Promise<void>): Effect.Effect<void> => Effect.orDie
  * @category constructors
  * @since 4.1.3
  */
-export const make = (options: LayerOptions): PersistedQueue.PersistedQueueStore["Service"] => {
-  const stubFor = (name: string): QueueStub =>
-    options.queueNamespace.getByName(encodeName("PersistedQueue", name)) as unknown as QueueStub
+export const make = (options: LayerOptions): PersistedQueue.PersistedQueueStore["Service"] =>
+  makeFromPeers((name) => options.queueNamespace.getByName(name) as unknown as QueueStub)
+
+/** @internal */
+export const makeFromPeers = (resolve: (name: string) => QueueStub): PersistedQueue.PersistedQueueStore["Service"] => {
+  const stubFor = (name: string): QueueStub => resolve(encodeName("PersistedQueue", name))
 
   return PersistedQueue.PersistedQueueStore.of({
     cleanup: () =>
