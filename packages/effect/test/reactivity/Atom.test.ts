@@ -1565,6 +1565,58 @@ describe("Atom", { concurrent: false }, () => {
     }
   )
 
+  it("rebuilds an atom once when its dependency is also read by one of its dependents", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const doubled = Atom.map(source, (n) => n * 2)
+    let rebuilds = 0
+    const sum = Atom.make((get) => {
+      rebuilds += 1
+      return get(source) + get(doubled)
+    })
+    const label = Atom.make((get) => `${get(doubled)}, ${get(sum)}`)
+    const seen: Array<string> = []
+
+    try {
+      registry.mount(sum)
+      registry.subscribe(label, (value) => seen.push(value))
+      assert.strictEqual(rebuilds, 1)
+
+      registry.set(source, 2)
+      assert.strictEqual(rebuilds, 2)
+      assert.deepStrictEqual(seen, ["4, 6"])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("does not rebuild an atom read during an update when its withEquality dependency is unchanged", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const parity = Atom.make((get) => ({ odd: get(source) % 2 === 1 })).pipe(
+      Atom.withEquality<{ odd: boolean }>((a, b) => a.odd === b.odd)
+    )
+    let rebuilds = 0
+    const label = Atom.make((get) => {
+      rebuilds += 1
+      return get(parity).odd ? "odd" : "even"
+    })
+    const summary = Atom.make((get) => `${get(source)} is ${get(label)}`)
+
+    try {
+      registry.mount(summary)
+      registry.set(source, 3)
+      assert.strictEqual(registry.get(summary), "3 is odd")
+      assert.strictEqual(rebuilds, 1)
+
+      registry.set(source, 4)
+      assert.strictEqual(registry.get(summary), "4 is even")
+      assert.strictEqual(rebuilds, 2)
+    } finally {
+      registry.dispose()
+    }
+  })
+
   it.each([false, true])(
     "does not rebuild a remounted atom in a batch when its withEquality dependency is unchanged (mountFirst: %s)",
     (mountFirst) => {
