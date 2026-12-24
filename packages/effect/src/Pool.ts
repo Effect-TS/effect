@@ -1080,11 +1080,7 @@ const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effec
     impl[ResizePending] = false
     const active = activeSize(self)
     const target = targetSize(self)
-    if (active >= target) {
-      // Fewer borrowers can have lowered the target since this resize was
-      // requested. One still asleep then has to replace a failed slot itself.
-      return core.withFiberSucceed((fiber) => wakeWaiters(self, fiber, 1))
-    }
+    if (active >= target) return Effect.void
     // After a failure, stop unless a borrower is asleep. The bump makes a
     // borrower that relied on this resize, but has not slept yet, check again.
     if (failures !== undefined && impl[Failures] !== failures && firstSleepingWaiter(self) === undefined) {
