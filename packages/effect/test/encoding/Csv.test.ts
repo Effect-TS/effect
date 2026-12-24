@@ -212,6 +212,21 @@ describe("Csv", () => {
       }
     }))
 
+  it.effect("distinguishes nulls from empty strings before and after resuming", () =>
+    Effect.gen(function*() {
+      const bytes = new TextEncoder().encode("Zoë,,\"\"\r\nAna,\"\",")
+      const rows = yield* run([bytes], Csv.decodeWithPosition({ nullMarker: "" }))
+      assert.deepStrictEqual(rows, [
+        { cells: ["Zoë", null, ""], record: 1, line: 1, next: { offset: 10, record: 2, line: 2 } },
+        { cells: ["Ana", "", null], record: 2, line: 2, next: { offset: 17, record: 3, line: 2 } }
+      ])
+      const from = rows[0].next
+      assert.deepStrictEqual(
+        yield* run([bytes.subarray(from.offset)], Csv.decodeWithPosition({ from, nullMarker: "" })),
+        [rows[1]]
+      )
+    }))
+
   it.effect("keeps a BOM character and error locations when resuming", () =>
     Effect.gen(function*() {
       const rows: Array<Csv.PositionedRow> = []

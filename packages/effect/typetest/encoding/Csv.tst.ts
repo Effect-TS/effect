@@ -1,4 +1,4 @@
-import { type Array as Arr, type Channel, Schema, SchemaGetter } from "effect"
+import { type Array as Arr, type Channel, Schema, SchemaGetter, Stream } from "effect"
 import { Csv } from "effect/encoding"
 import { describe, expect, it } from "tstyche"
 
@@ -76,9 +76,22 @@ describe("Csv", () => {
       >
     >()
     expect(Csv.decodeSchemaString(person)).type.not.toBeCallableWith(options)
-    expect(Csv.decodeWithPosition).type.not.toBeCallableWith(
-      {} as Csv.DecodeRecordOptions & { readonly headers?: false }
-    )
+  })
+
+  it("infers positioned cells from the null marker", () => {
+    const bytes = Stream.make(new Uint8Array())
+    const options = {} as Csv.DecodeRecordOptions & { readonly headers?: false }
+    expect(bytes.pipe(Stream.pipeThroughChannel(Csv.decodeWithPosition()))).type.toBe<
+      Stream.Stream<Csv.PositionedRow, Csv.CsvError>
+    >()
+    expect(bytes.pipe(
+      Stream.pipeThroughChannel(Csv.decodeWithPosition({ nullMarker: "" })),
+      Stream.map((row) => row.cells)
+    )).type.toBe<Stream.Stream<ReadonlyArray<string | null>, Csv.CsvError>>()
+    expect(bytes.pipe(Stream.pipeThroughChannel(Csv.decodeWithPosition(options)))).type.toBe<
+      Stream.Stream<Csv.PositionedRow<string | null>, Csv.CsvError>
+    >()
+    expect(Csv.decodeWithPosition).type.not.toBeCallableWith({ headers: true, nullMarker: "" })
   })
 
   it("selects encoded input from literal columns", () => {
