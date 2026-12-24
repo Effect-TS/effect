@@ -10604,6 +10604,38 @@ pointed message
         deepStrictEqual(schema.cases.A, A)
         deepStrictEqual(schema.cases.B, B)
       })
+
+      it("preserves helpers after annotate, annotateKey, check, and rebuild", () => {
+        const A = Schema.Struct({ type: Schema.tag("A"), a: Schema.String })
+        const B = Schema.Struct({ type: Schema.tag("B"), b: Schema.Number })
+        const union = Schema.Union([A, B])
+        const schema = union.pipe(Schema.toTaggedUnion("type"))
+        const annotated = schema.annotate({ description: "annotated" })
+        const keyAnnotated = annotated.annotateKey({ description: "key" })
+        const checked = schema.check(Schema.makeFilter((value) => value.type === "A"))
+        const rebuilt = schema.rebuild(SchemaAST.annotate(schema.ast, { description: "rebuilt" }))
+
+        strictEqual(schema, union)
+        strictEqual(Schema.resolveAnnotations(annotated)?.description, "annotated")
+        strictEqual(Schema.resolveAnnotationsKey(keyAnnotated)?.description, "key")
+        strictEqual(Schema.resolveAnnotations(rebuilt)?.description, "rebuilt")
+        assertTrue(Schema.is(schema)({ type: "B", b: 1 }))
+        assertFalse(Schema.is(checked)({ type: "B", b: 1 }))
+
+        for (const variant of [annotated, keyAnnotated, checked, rebuilt]) {
+          strictEqual(variant.tag, "type")
+          deepStrictEqual(variant.discriminants, ["A", "B"])
+          strictEqual(variant.cases.A, A)
+          strictEqual(variant.cases.B, B)
+          assertTrue(variant.isAnyOf(["A"])({ type: "A", a: "x" }))
+          assertFalse(variant.isAnyOf(["A"])({ type: "B", b: 1 }))
+          assertTrue(variant.guards.A({ type: "A", a: "x" }))
+          assertFalse(variant.guards.A({ type: "B", b: 1 }))
+          strictEqual(variant.match({ type: "A", a: "x" }, { A: (x) => x.a, B: (x) => String(x.b) }), "x")
+          strictEqual(variant.matchOrElse({ type: "B", b: 1 }, { A: (x) => x.a }, (x) => x.b), 1)
+          deepStrictEqual(variant.members, [A, B])
+        }
+      })
     })
 
     describe("TaggedUnion", () => {
