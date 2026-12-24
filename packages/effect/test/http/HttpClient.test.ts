@@ -662,6 +662,25 @@ Missing key
         assert.strictEqual(request.headers.traceparent, `00-${clientSpan.traceId}-${clientSpan.spanId}-01`)
       }))
 
+    it.effect("sends trace headers when the tracer delegates to the native tracer", () =>
+      Effect.gen(function*() {
+        const { client, sent } = makeCapturingClient()
+        let clientSpan: Tracer.Span | undefined
+        const tracer = Tracer.make({
+          span(options) {
+            clientSpan = Tracer.nativeTracer.span(options)
+            return clientSpan
+          }
+        })
+
+        yield* client.get("http://test/").pipe(Effect.provideService(Tracer.Tracer, tracer))
+
+        const request = sent()
+        assert(request !== undefined)
+        assert(clientSpan !== undefined)
+        assert.strictEqual(request.headers.traceparent, `00-${clientSpan.traceId}-${clientSpan.spanId}-01`)
+      }))
+
     it.effect("omits trace headers when no tracer is installed", () =>
       Effect.gen(function*() {
         const { client, sent } = makeCapturingClient()

@@ -6208,6 +6208,22 @@ export const filterDisablePropagation = (span: Tracer.AnySpan | undefined): Opti
     : Option.some(span)
 }
 
+/**
+ * Finds the span to send to a remote service, skipping ancestors that disable
+ * propagation or that no tracer reports.
+ *
+ * @internal
+ */
+export const propagatedSpan = (span: Tracer.AnySpan | undefined): Tracer.AnySpan | undefined => {
+  while (
+    span !== undefined &&
+    ((span as Tracer.NativeSpan)._unreported || Context.get(span.annotations, Tracer.DisablePropagation))
+  ) {
+    span = span._tag === "Span" ? Option.getOrUndefined(span.parent) : undefined
+  }
+  return span
+}
+
 /** @internal */
 export const makeSpanUnsafe = <XA, XE>(
   fiber: Fiber.Fiber<XA, XE>,
@@ -6260,6 +6276,11 @@ export const makeSpanUnsafe = <XA, XE>(
           ? false
           : !isLogLevelGreaterThan(fiber.getRef(Tracer.MinimumTraceLevel), level))
     })
+    // Marked here and not by `nativeTracer`, as tracers that delegate to it do
+    // report its spans.
+    if (tracer === Tracer.nativeTracer) {
+      ;(span as Tracer.NativeSpan)._unreported = true
+    }
 
     for (const key in annotationsFromEnv) {
       span.attribute(key, annotationsFromEnv[key])

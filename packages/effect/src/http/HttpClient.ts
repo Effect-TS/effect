@@ -2366,6 +2366,10 @@ export const TracerHeaderFilter = Context.Reference<
  * W3C `traceparent` header. The default is on. The client span is still
  * created when this is `false`.
  *
+ * Without an installed `Tracer` nothing reports the client span, so the headers
+ * carry the nearest reported or external ancestor, such as the span of an
+ * incoming `traceparent`, and are omitted when there is none.
+ *
  * **Gotchas**
  *
  * A browser preflight fails when the target does not list `b3` and

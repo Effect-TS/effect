@@ -949,7 +949,7 @@ describe("HttpServer", () => {
         Layer.build
       )
       const client = yield* HttpClient.HttpClient
-      const requestSpan = yield* Effect.makeSpan("client request")
+      let requestSpan: Tracer.NativeSpan | undefined
       const body = yield* client.get("/").pipe(
         Effect.flatMap((r) => r.json),
         Effect.provideService(
@@ -963,6 +963,7 @@ describe("HttpServer", () => {
                 throw new Error("Expected span parent")
               }
               assert.strictEqual(options.parent.value.name, "request parent")
+              requestSpan = new Tracer.NativeSpan(options)
               return requestSpan
             }
           })
@@ -971,6 +972,7 @@ describe("HttpServer", () => {
         Effect.repeat({ times: 2 })
       )
       expect((body as any).parent._tag).toEqual("Some")
+      assert(requestSpan !== undefined)
       expect((body as any).parent.value.spanId).toEqual(requestSpan.spanId)
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
