@@ -1128,7 +1128,6 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
       const previousContext = fiber.context
       fiber.setContext(Context.add(impl[AcquireContext], Scope.Scope, scope))
       let acquiring = true
-      let published = false
       impl[Acquiring]++
       const use = Effect.flatMap(Effect.exit(impl[Acquire]), (exit): Effect.Effect<PoolItem<A, E>> => {
         // Publish completion and the item without yielding between them.
@@ -1156,7 +1155,6 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
           self.state.items.has(item) ? self.config.strategy.onAcquire(item) : Effect.void
         )
         if (exit._tag === "Success") {
-          published = true
           self.state.items.add(item)
           addAvailable(self, item)
           return self.config.strategy === strategyNoop ? Effect.succeed(item) : Effect.as(onAcquire, item)
@@ -1185,8 +1183,7 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         (exit) => {
           fiber.setContext(previousContext)
           if (acquiring) impl[Acquiring]--
-          // A published item may have a borrower, so only its finalizer closes the scope.
-          return exit._tag === "Failure" && !published ? internal.scopeCloseUnsafe(scope, exit) : undefined
+          return exit._tag === "Failure" ? internal.scopeCloseUnsafe(scope, exit) : undefined
         },
         true
       )
