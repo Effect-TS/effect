@@ -151,10 +151,9 @@ errors, so policy failures keep their original cause.
 
 Error mapping is not recovery. `Effect.mapError`, `mapErrorEager`, `mapBoth`
 and `mapBothEager`, `Exit.mapError` and `mapBoth`, `Stream.mapError` and
-`mapBoth`, `Channel.mapError`, and `unwrapReason` in `Effect`, `Stream` and
-`Channel` now map every typed error in place while preserving defects,
-interrupts and reason order. Eager and suspended inputs follow the same rule.
-For example, `Fail(e) + Interrupt + Die(d)` becomes
+`mapBoth`, and `Channel.mapError` now map every typed error in place while
+preserving defects, interrupts and reason order. Eager and suspended inputs
+follow the same rule. For example, `Fail(e) + Interrupt + Die(d)` becomes
 `Fail(f(e)) + Interrupt + Die(d)`, not an elected defect cause.
 
 Previously these operators mapped only the first typed error and discarded

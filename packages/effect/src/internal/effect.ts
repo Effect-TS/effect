@@ -3179,6 +3179,9 @@ export const catchFilter: {
       const result = filter(error.success)
       if (Result.isSuccess(result)) return f(result.success)
       if (orElse) return orElse(result.failure)
+      if (cause.reasons.length === 1 && result.failure === error.success as unknown) {
+        return failCause(cause as any as Cause.Cause<E3>)
+      }
       return failCause(causeMap(cause, (e): any => {
         const rejected = e === error.success ? result : filter(e)
         return Result.isFailure(rejected) ? rejected.failure : e
