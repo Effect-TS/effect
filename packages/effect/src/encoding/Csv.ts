@@ -110,8 +110,8 @@ export interface Position {
  * @category models
  * @since 4.2.3
  */
-export interface PositionedRow {
-  readonly cells: Row
+export interface PositionedRow<Cell extends string | null = string> {
+  readonly cells: ReadonlyArray<Cell>
   readonly record: number
   readonly line: number
   readonly next: Position
@@ -762,9 +762,12 @@ class PositionParser extends Parser {
  * `from` is the position of the first input byte. Positions and `CsvError`
  * locations continue from it, and a BOM is only stripped at offset `0`. The
  * header is emitted as an ordinary row, because a resumed input does not
- * contain it.
+ * contain it. With `nullMarker`, unquoted header cells equal to it are also
+ * `null`.
  *
  * **Gotchas**
+ *
+ * A position does not store the options, so pass the same ones when resuming.
  *
  * When the last record has no line break, its `next` is the end of the input.
  * If the file grows later, resuming there reads the added line break as an
@@ -798,20 +801,45 @@ class PositionParser extends Parser {
  * @category decoding
  * @since 4.2.3
  */
-export const decodeWithPosition = <IE = never, Done = unknown>(
-  options?: DecodeOptions & {
-    readonly headers?: false | undefined
-    readonly nullMarker?: undefined
-    readonly from?: Position | undefined
-  }
+export const decodeWithPosition: {
+  <IE = never, Done = unknown>(
+    options?: DecodeOptions & {
+      readonly headers?: false | undefined
+      readonly nullMarker?: undefined
+      readonly from?: Position | undefined
+    }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<PositionedRow>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Uint8Array>,
+    IE,
+    Done
+  >
+  <IE = never, Done = unknown>(
+    options?: DecodeRecordOptions & {
+      readonly headers?: false | undefined
+      readonly from?: Position | undefined
+    }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<PositionedRow<string | null>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Uint8Array>,
+    IE,
+    Done
+  >
+} = <IE, Done>(
+  options?: DecodeRecordOptions & { readonly from?: Position | undefined }
 ): Channel.Channel<
-  Arr.NonEmptyReadonlyArray<PositionedRow>,
+  Arr.NonEmptyReadonlyArray<PositionedRow<any>>,
   IE | CsvError,
   Done,
   Arr.NonEmptyReadonlyArray<Uint8Array>,
   IE,
   Done
 > => {
+  type Output = PositionedRow<string | null>
   const makeParser = parserFactory(options)
   const from = options?.from
   return Channel.fromTransform((upstream, _scope) =>
@@ -833,17 +861,16 @@ export const decodeWithPosition = <IE = never, Done = unknown>(
       let heldCR = false
       let next: Pull.Pull<never, CsvError, Done> | undefined
 
-      const push = (out: Array<PositionedRow>, row: Parsed, offset: number, nextLine: number) => {
+      const push = (out: Array<Output>, row: Parsed, offset: number, nextLine: number) => {
         out.push({
-          // Without a null marker, every cell is a string.
-          cells: row.cells as Row,
+          cells: row.cells,
           record: row.record,
           line: row.line,
           next: { offset, record: row.record + 1, line: nextLine }
         })
       }
 
-      const feed = (bytes: Uint8Array, out: Array<PositionedRow>) => {
+      const feed = (bytes: Uint8Array, out: Array<Output>) => {
         const length = bytes.length
         if (length === 0) return
         const rows: Array<PositionParsed> = []
@@ -877,7 +904,7 @@ export const decodeWithPosition = <IE = never, Done = unknown>(
         position += length
       }
 
-      const end = (out: Array<PositionedRow>) => {
+      const end = (out: Array<Output>) => {
         const rows: Array<PositionParsed> = []
         parser.feed((heldCR ? "\r" : "") + decoder.decode(), rows)
         parser.end(rows)
@@ -887,9 +914,9 @@ export const decodeWithPosition = <IE = never, Done = unknown>(
       }
 
       const emit = (
-        run: (out: Array<PositionedRow>) => void
-      ): Pull.Pull<Arr.NonEmptyReadonlyArray<PositionedRow>, IE | CsvError, Done> => {
-        const out: Array<PositionedRow> = []
+        run: (out: Array<Output>) => void
+      ): Pull.Pull<Arr.NonEmptyReadonlyArray<Output>, IE | CsvError, Done> => {
+        const out: Array<Output> = []
         try {
           run(out)
         } catch (error) {
@@ -899,7 +926,7 @@ export const decodeWithPosition = <IE = never, Done = unknown>(
         return Arr.isArrayNonEmpty(out) ? Effect.succeed(out) : pull
       }
 
-      const pull: Pull.Pull<Arr.NonEmptyReadonlyArray<PositionedRow>, IE | CsvError, Done> = Effect.suspend(() => {
+      const pull: Pull.Pull<Arr.NonEmptyReadonlyArray<Output>, IE | CsvError, Done> = Effect.suspend(() => {
         if (next !== undefined) return next
         return Pull.matchEffect(upstream, {
           onSuccess: (chunks) =>

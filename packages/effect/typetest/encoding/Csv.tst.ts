@@ -76,9 +76,30 @@ describe("Csv", () => {
       >
     >()
     expect(Csv.decodeSchemaString(person)).type.not.toBeCallableWith(options)
-    expect(Csv.decodeWithPosition).type.not.toBeCallableWith(
-      {} as Csv.DecodeRecordOptions & { readonly headers?: false }
-    )
+    expect(Csv.decodeWithPosition()).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.PositionedRow>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
+    >()
+    expect(
+      Csv.decodeWithPosition({} as (Csv.DecodeRecordOptions & { readonly headers?: false }) | undefined)
+    ).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.PositionedRow<string | null>>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeWithPosition).type.toBeCallableWith({ nullMarker: "" })
+    expect(Csv.decodeWithPosition).type.not.toBeCallableWith({ headers: true, nullMarker: "" })
   })
 
   it("selects encoded input from literal columns", () => {
