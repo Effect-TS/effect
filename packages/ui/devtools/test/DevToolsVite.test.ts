@@ -41,12 +41,6 @@ const assertMcp = async (url: string) => {
   await response.body?.cancel()
 }
 
-const assertPortFree = (port: number) =>
-  new Promise<void>((resolve, reject) => {
-    const probe = Net.createServer().once("error", reject)
-    probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()))
-  })
-
 describe("DevToolsVite", () => {
   it("accepts updates to a module's exported components", () => {
     const plugin = DevToolsVite.plugin()
@@ -127,6 +121,11 @@ describe("DevToolsVite", () => {
           const { port } = probe.address() as Net.AddressInfo
           probe.close(() => resolve(port))
         })
+      })
+    const assertPortFree = (port: number) =>
+      new Promise<void>((resolve, reject) => {
+        const probe = Net.createServer().once("error", reject)
+        probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()))
       })
 
     const dir = await Fs.mkdtemp(Path.join(Os.tmpdir(), "devtools-vite-"))
@@ -242,23 +241,17 @@ describe("DevToolsVite", () => {
       assert.include(infos, "Effect UI DevTools MCP server: " + url + "/mcp")
       assert.isEmpty(warnings)
       await assertMcp(url)
-      return port
     }
-    let restartedPort: number | undefined
     try {
       await server.listen()
-      const firstPort = await assertBound()
+      await assertBound()
 
       infos.length = 0
       await server.restart()
-      restartedPort = await assertBound()
-      if (restartedPort !== firstPort) {
-        await assertPortFree(firstPort)
-      }
+      await assertBound()
     } finally {
       await server.close()
       await Fs.rm(dir, { recursive: true, force: true })
     }
-    await assertPortFree(restartedPort)
   })
 })

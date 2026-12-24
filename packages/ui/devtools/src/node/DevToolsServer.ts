@@ -50,6 +50,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
 import * as Effect from "effect/Effect"
 import * as HttpRouter from "effect/http/HttpRouter"
+import * as HttpServer from "effect/http/HttpServer"
 import type * as HttpServerError from "effect/http/HttpServerError"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
@@ -101,7 +102,7 @@ export const defaultPort = Control.defaultPort
  * @since 4.2.0
  */
 export interface Options {
-  /** The port, `defaultPort` by default. */
+  /** The port, `defaultPort` by default. With 0, the server listens on a free port. */
   readonly port?: number | undefined
   /**
    * The entries kept per session, 1,000 by default. Give pages the same
@@ -124,8 +125,7 @@ export interface Options {
   readonly fields?: ReadonlyArray<string> | undefined
 }
 
-/** @internal */
-export const app = (options?: Options) =>
+const app = (options?: Options) =>
   Layer.unwrap(Effect.sync(() => {
     const size = Math.max(1, options?.size ?? 1_000)
     const { routes, server } = Server.make({
@@ -143,8 +143,7 @@ export const app = (options?: Options) =>
     )
   }))
 
-/** @internal */
-export const listener = (options?: Options) =>
+const listener = (options?: Options) =>
   NodeHttpServer.layer(createServer, {
     port: options?.port ?? defaultPort,
     host: "127.0.0.1"
@@ -175,8 +174,25 @@ export const layer = (
 ): Layer.Layer<never, HttpServerError.ServeError> => Layer.provide(app(options), listener(options))
 
 /**
+ * Starts the server in the current scope and returns the URL it listens on,
+ * which has the bound port when `port` is 0.
+ *
+ * @internal
+ */
+export const start = (options?: Options) =>
+  Layer.build(Layer.provideMerge(app(options), listener(options))).pipe(
+    Effect.flatMap((context) => Effect.provide(HttpServer.addressFormattedWith(Effect.succeed), context))
+  )
+
+/**
  * The URL a page and an MCP client use for a server started with these
  * options, and the server's own page. Add `/mcp` for the MCP endpoint.
+ *
+ * **Gotchas**
+ *
+ * This formats the requested port without looking at a running server, so with
+ * `port: 0` the URL has port 0, not the free port the server listens on.
+ * `DevToolsVite.plugin` and the `effect-ui-devtools` bin print the real URL.
  *
  * @stability experimental
  * @category constructors
