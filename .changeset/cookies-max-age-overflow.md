@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Cookies.mergeIntoArray` storing a cookie with a very large `Max-Age` that is then never sent.
+Fix `Cookies.mergeIntoArray` storing cookies that are never sent when their `Max-Age` is outside the range of `Date`.

@@ -977,6 +977,7 @@ export const toSetCookieHeaders = (self: Cookies): Array<string> => self.cookies
  * domain-matches it. Without a `Path` attribute the cookie uses the default
  * path of `url`. `Max-Age` takes precedence over `Expires`, and both are
  * converted to an absolute `expires` computed from `now` (epoch milliseconds).
+ * A `Max-Age` beyond the range of `Date` uses the latest or earliest date.
  *
  * A cookie replaces the existing cookie with the same name, domain and path,
  * keeping its position. A cookie that is already expired removes that existing
@@ -1093,6 +1094,12 @@ const defaultPath = (pathname: string): string => {
   return index <= 0 ? "/" : pathname.slice(0, index)
 }
 
+const maxDateMillis = 8.64e15 // the range of `Date`
+
+// An out of range `Date` is invalid, and compares as neither expired nor active.
+const expiresFromMaxAge = (maxAge: Duration.Input, now: number): Date =>
+  new Date(Math.max(-maxDateMillis, Math.min(maxDateMillis, now + Duration.toMillis(maxAge))))
+
 const scopeCookie = (url: URL, cookie: Cookie, now: number): Cookie | undefined => {
   const host = url.hostname
   let domain = host
@@ -1120,7 +1127,7 @@ const scopeCookie = (url: URL, cookie: Cookie, now: number): Cookie | undefined 
       domain,
       hostOnly: hostOnly || undefined,
       path: options.path?.startsWith("/") ? options.path : defaultPath(url.pathname),
-      expires: maxAge !== undefined ? new Date(now + Duration.toMillis(maxAge)) : options.expires
+      expires: maxAge !== undefined ? expiresFromMaxAge(maxAge, now) : options.expires
     }
   })
 }
