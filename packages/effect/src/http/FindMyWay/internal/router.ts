@@ -349,7 +349,8 @@ class RouterImpl<A> implements Router.Router<A> {
     let decodeParam: ((param: string) => string | undefined) | undefined
     const useSemicolonDelimiter = this.options.useSemicolonDelimiter
 
-    // Skip normalization for canonical lowercase paths.
+    // Skip normalization for canonical lowercase paths. Any non-ASCII character
+    // may need lower-casing.
     let clean = path.charCodeAt(0) === 47 &&
       (path.length === 1 || path.charCodeAt(path.length - 1) !== 47)
     if (clean) {
@@ -357,7 +358,7 @@ class RouterImpl<A> implements Router.Router<A> {
         const code = path.charCodeAt(i)
         if (
           code === 37 || code === 63 || (code === 59 && useSemicolonDelimiter) || code === 35 ||
-          (code >= 65 && code <= 90) ||
+          (code >= 65 && code <= 90) || code > 127 ||
           (code === 47 && path.charCodeAt(i - 1) === 47)
         ) {
           clean = false

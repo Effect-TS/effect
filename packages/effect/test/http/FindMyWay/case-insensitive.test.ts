@@ -162,3 +162,16 @@ it("keeps parameters aligned when lower case is longer than the original", () =>
   assert.deepEqual(router.find("GET", "/%C4%B0/aBc")?.params, { id: "aBc" })
   assert.deepEqual(router.find("GET", "/%C4%B0/STATIC")?.params, {})
 })
+
+it("matches unencoded non-ASCII paths in any case", () => {
+  const router = make()
+  router.on("GET", "/É/:id", true)
+  router.on("GET", "/É/static", true)
+  router.on("GET", "/users/:name/posts", true)
+
+  assert.deepEqual(router.find("GET", "/É/a")?.params, { id: "a" })
+  assert.deepEqual(router.find("GET", "/é/a")?.params, { id: "a" })
+  assert.deepEqual(router.find("GET", "/É/static")?.params, {})
+  assert.deepEqual(router.find("GET", "/users/Éa/posts")?.params, { name: "Éa" })
+  assert.deepEqual(router.find("GET", "/users/İa/posts")?.params, { name: "İa" })
+})
