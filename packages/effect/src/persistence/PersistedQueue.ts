@@ -680,70 +680,63 @@ export const layerStoreMemory: Layer.Layer<
           queue.pending.add(entry)
           queue.latch.openUnsafe()
         }),
-      take: (options) =>
-        // Uninterruptible outside `restore`, so an interrupt cannot land between
-        // claiming an element and adding the finalizer that releases it.
-        Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function*() {
-            const queue = getOrCreateQueue(options.name)
-            while (true) {
-              // close before scanning so a mutation after the scan reopens the latch
-              queue.latch.closeUnsafe()
-              const now = clock.currentTimeMillisUnsafe()
-              let item: Entry | undefined
-              let nextVisibleAt = Infinity
-              for (const entry of queue.pending) {
-                if (entry.attempts >= options.maxAttempts) continue
-                if (entry.visibleAt <= now) {
-                  item = entry
-                  break
-                }
-                nextVisibleAt = Math.min(nextVisibleAt, entry.visibleAt)
-              }
-              if (item === undefined) {
-                yield* restore(
-                  nextVisibleAt === Infinity
-                    ? queue.latch.await
-                    : Effect.race(queue.latch.await, Effect.sleep(Duration.millis(nextVisibleAt - now)))
-                )
-                continue
-              }
-              const entry = item
-              entry.state = "processing"
-              entry.attempts += 1
-              queue.pending.delete(entry)
-              queue.latch.openUnsafe()
-              yield* Effect.addFinalizer(
-                Effect.fnUntraced(function*(exit) {
-                  const now = clock.currentTimeMillisUnsafe()
-                  if (exit._tag === "Success") {
-                    entry.state = "completed"
-                    entry.stateChangedAt = now
-                    return
-                  }
-                  if (isDeadLetterCause(exit.cause)) {
-                    entry.state = "failed"
-                    entry.stateChangedAt = now
-                    return
-                  }
-                  if (Cause.hasInterruptsOnly(exit.cause)) {
-                    entry.attempts -= 1
-                  } else if (entry.attempts >= options.maxAttempts) {
-                    entry.state = "failed"
-                    entry.stateChangedAt = now
-                    return
-                  } else {
-                    entry.visibleAt = now + Duration.toMillis(yield* options.retryDelay(entry.attempts))
-                  }
-                  entry.state = "pending"
-                  queue.pending.add(entry)
-                  queue.latch.openUnsafe()
-                })
-              )
-              return { id: entry.id, attempts: entry.attempts, element: entry.element }
+      take: Effect.fnUntraced(function*(options) {
+        const queue = getOrCreateQueue(options.name)
+        while (true) {
+          // close before scanning so a mutation after the scan reopens the latch
+          queue.latch.closeUnsafe()
+          const now = clock.currentTimeMillisUnsafe()
+          let item: Entry | undefined
+          let nextVisibleAt = Infinity
+          for (const entry of queue.pending) {
+            if (entry.attempts >= options.maxAttempts) continue
+            if (entry.visibleAt <= now) {
+              item = entry
+              break
             }
-          })
-        ),
+            nextVisibleAt = Math.min(nextVisibleAt, entry.visibleAt)
+          }
+          if (item === undefined) {
+            yield* nextVisibleAt === Infinity
+              ? queue.latch.await
+              : Effect.race(queue.latch.await, Effect.sleep(Duration.millis(nextVisibleAt - now)))
+            continue
+          }
+          const entry = item
+          entry.state = "processing"
+          entry.attempts += 1
+          queue.pending.delete(entry)
+          queue.latch.openUnsafe()
+          yield* Effect.addFinalizer(
+            Effect.fnUntraced(function*(exit) {
+              const now = clock.currentTimeMillisUnsafe()
+              if (exit._tag === "Success") {
+                entry.state = "completed"
+                entry.stateChangedAt = now
+                return
+              }
+              if (isDeadLetterCause(exit.cause)) {
+                entry.state = "failed"
+                entry.stateChangedAt = now
+                return
+              }
+              if (Cause.hasInterruptsOnly(exit.cause)) {
+                entry.attempts -= 1
+              } else if (entry.attempts >= options.maxAttempts) {
+                entry.state = "failed"
+                entry.stateChangedAt = now
+                return
+              } else {
+                entry.visibleAt = now + Duration.toMillis(yield* options.retryDelay(entry.attempts))
+              }
+              entry.state = "pending"
+              queue.pending.add(entry)
+              queue.latch.openUnsafe()
+            })
+          )
+          return { id: entry.id, attempts: entry.attempts, element: entry.element }
+        }
+      }),
       cleanup: (options) =>
         Effect.sync(() => {
           const now = clock.currentTimeMillisUnsafe()
@@ -2204,6 +2197,7 @@ export const makeStorageSql: (
               }))
           }),
           Effect.scoped,
+          restore,
           Effect.flatMap((element) => {
             let parsed: unknown
             try {
@@ -2211,7 +2205,7 @@ export const makeStorageSql: (
             } catch (defect) {
               // a row that cannot be parsed will never succeed, so dead-letter
               // it and take the next element
-              return Effect.andThen(fail(element, Cause.die(defect)), restore(loop))
+              return Effect.andThen(fail(element, Cause.die(defect)), loop)
             }
             return Effect.as(
               Effect.addFinalizer((exit) => {

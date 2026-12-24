@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { Duration, Effect, Fiber, Layer, Schedule, Scheduler, Schema } from "effect"
+import { Effect, Fiber, Layer, Schedule, Scheduler, Schema } from "effect"
 import { PersistedQueue } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import * as PersistedQueueTest from "./PersistedQueueTest.ts"
@@ -78,22 +78,49 @@ it.layer(
     }))
 })
 
-it.layer(PersistedQueue.layerStoreMemory)("PersistedQueue.layerStoreMemory", (it) => {
-  it.effect("an interrupt right after an element is claimed releases it", () =>
+it.layer(
+  PersistedQueue.layer.pipe(Layer.provideMerge(PersistedQueue.layerStoreMemory))
+)("PersistedQueue.layerStoreMemory", (it) => {
+  it.effect("interrupting take at any step before the handler releases the element", () =>
     Effect.gen(function*() {
-      const store = yield* PersistedQueue.PersistedQueueStore
-      const options = { name: "claim-interrupt", maxAttempts: 10, retryDelay: () => Effect.succeed(Duration.zero) }
-      yield* store.offer({ name: options.name, id: "job", element: "job", isCustomId: true })
+      const queue = yield* PersistedQueue.make({ name: "claim-interrupt", schema: Item })
+      const base = yield* Scheduler.Scheduler
 
-      // the budget makes the take yield once it has claimed the element
-      const fiber = yield* Effect.scoped(store.take(options)).pipe(
-        Effect.provideService(Scheduler.MaxOpsBeforeYield, 8),
-        Effect.forkChild({ startImmediately: true })
+      yield* queue.offer({ n: 42n })
+
+      for (let targetOp = 1;; targetOp++) {
+        let op = 0
+        let reached = false
+        const scheduler: Scheduler.Scheduler = {
+          executionMode: base.executionMode,
+          makeDispatcher: () => base.makeDispatcher(),
+          shouldYield: (fiber) => {
+            if (++op === targetOp) {
+              fiber.interruptUnsafe()
+              return true
+            }
+            return base.shouldYield(fiber)
+          }
+        }
+
+        const fiber = yield* queue.take(() => {
+          reached = true
+          return Effect.interrupt
+        }).pipe(
+          Effect.provideService(Scheduler.Scheduler, scheduler),
+          Effect.forkScoped
+        )
+        for (let i = 0; i < 4 && fiber.pollUnsafe() === undefined; i++) {
+          yield* Effect.yieldNow
+        }
+        assert.isDefined(fiber.pollUnsafe(), `take stalled after interrupting at op ${targetOp - 1}`)
+        if (reached) break
+      }
+
+      const next = yield* queue.take((value, { attempts }) => Effect.succeed({ value, attempts })).pipe(
+        Effect.forkScoped({ startImmediately: true })
       )
-      yield* Fiber.interrupt(fiber)
-
-      const again = yield* store.take(options).pipe(Effect.forkScoped({ startImmediately: true }))
-      assert.isDefined(again.pollUnsafe(), "the element was not released")
-      assert.deepStrictEqual(yield* Fiber.join(again), { id: "job", attempts: 1, element: "job" })
+      assert.isDefined(next.pollUnsafe(), "the element was not released")
+      assert.deepStrictEqual(yield* Fiber.join(next), { value: { n: 42n }, attempts: 1 })
     }))
 })

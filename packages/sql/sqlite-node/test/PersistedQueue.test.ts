@@ -1,10 +1,10 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, it } from "@effect/vitest"
-import { Clock, Duration, Effect, Fiber, FileSystem, Latch, Layer, Scheduler, Schema } from "effect"
+import { Clock, Effect, Fiber, FileSystem, Latch, Layer, Scheduler, Schema } from "effect"
 import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
 import { PersistedQueue } from "effect/persistence"
-import { SqlClient, Statement } from "effect/sql"
+import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 
 const ClientLayer = Effect.gen(function*() {
@@ -100,55 +100,69 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
     assert.strictEqual(sleeps, 0)
   }).pipe(Effect.scoped, Effect.provide(ClientLayer)))
 
-const takeOptions = {
-  name: "interrupt-test",
-  maxAttempts: 10,
-  retryDelay: () => Effect.succeed(Duration.zero)
-}
+const MemorySqlLayer = PersistedQueue.layer.pipe(
+  Layer.provide(PersistedQueue.layerStoreSql({ pollInterval: "10 millis" })),
+  Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" }))
+)
 
-it.effect("an interrupt right after an element is taken releases its claim", () =>
+it.live("interrupting take at any step before the handler releases the element", () =>
   Effect.gen(function*() {
-    const sql = (yield* SqlClient.SqlClient).withoutTransforms()
-    const store = yield* PersistedQueue.makeStoreSql()
-    const rows = sql<{ acquired_by: string | null; attempts: number }>`SELECT acquired_by, attempts FROM effect_queue`
-    yield* store.offer({ name: takeOptions.name, id: "job", element: "job", isCustomId: true })
+    const queue = yield* PersistedQueue.make({ name: "claim-interrupt", schema: Schema.String })
+    const base = yield* Scheduler.Scheduler
 
-    // Interrupting the only take while its element is being claimed leaves the
-    // element ready for the next take.
-    const claiming = Latch.makeUnsafe()
-    const claim = Latch.makeUnsafe()
-    const first = yield* Effect.scoped(store.take(takeOptions)).pipe(
-      Effect.provideService(Statement.CurrentTransformer, (statement) =>
-        statement.compile()[0].includes("attempts = attempts + 1")
-          ? Effect.as(Effect.andThen(claiming.open, claim.await), statement)
-          : Effect.succeed(statement)),
-      Effect.forkChild
-    )
-    yield* claiming.await
-    yield* Fiber.interrupt(first)
-    yield* claim.open
-    while ((yield* rows)[0].acquired_by === null) {
-      yield* Effect.yieldNow
+    yield* queue.offer("warmup")
+    yield* queue.take(Effect.succeed)
+    yield* queue.offer("job")
+
+    for (let targetOp = 1;; targetOp++) {
+      let op = 0
+      let reached = false
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: base.executionMode,
+        makeDispatcher: () => base.makeDispatcher(),
+        shouldYield: (fiber) => {
+          if (++op === targetOp) {
+            fiber.interruptUnsafe()
+            return true
+          }
+          return base.shouldYield(fiber)
+        }
+      }
+
+      const fiber = yield* queue.take(() => {
+        reached = true
+        return Effect.interrupt
+      }).pipe(
+        Effect.provideService(Scheduler.Scheduler, scheduler),
+        Effect.forkScoped
+      )
+      yield* Fiber.await(fiber).pipe(Effect.timeout("1 second"))
+      if (reached) break
     }
-    yield* Effect.yieldNow
 
-    // the budget makes this take yield once it has the element
-    const second = yield* Effect.scoped(store.take(takeOptions)).pipe(
-      Effect.provideService(Scheduler.MaxOpsBeforeYield, 22),
-      Effect.forkChild({ startImmediately: true })
+    assert.deepStrictEqual(
+      yield* queue.take((value, { attempts }) => Effect.succeed({ value, attempts })).pipe(
+        Effect.timeout("1 second")
+      ),
+      { value: "job", attempts: 1 }
     )
-    yield* Fiber.interrupt(second)
-    assert.deepStrictEqual({ ...(yield* rows)[0] }, { acquired_by: null, attempts: 0 })
-  }).pipe(Effect.scoped, Effect.provide(ClientLayer)))
+  }).pipe(Effect.scoped, Effect.provide(MemorySqlLayer)))
 
-it.effect("a take that skipped an unparsable element can be interrupted", () =>
+it.live("a take that skipped an unparsable element can be interrupted", () =>
   Effect.gen(function*() {
     const sql = (yield* SqlClient.SqlClient).withoutTransforms()
-    const store = yield* PersistedQueue.makeStoreSql()
-    yield* store.offer({ name: takeOptions.name, id: "job", element: "job", isCustomId: true })
+    const queue = yield* PersistedQueue.make({ name: "unparsable-interrupt", schema: Schema.String })
+
+    yield* queue.offer("job")
     yield* sql`UPDATE effect_queue SET element = '{'`
 
-    const fiber = yield* Effect.scoped(store.take(takeOptions)).pipe(Effect.forkScoped)
-    while ((yield* sql`SELECT id FROM effect_queue WHERE state = 'failed'`).length === 0) yield* Effect.yieldNow
-    yield* Fiber.interrupt(fiber).pipe(Effect.timeout("2 seconds"), TestClock.withLive)
-  }).pipe(Effect.scoped, Effect.provide(ClientLayer)))
+    const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
+    while ((yield* sql`SELECT id FROM effect_queue WHERE state = 'failed'`).length === 0) {
+      yield* Effect.yieldNow
+    }
+    yield* Effect.forkDetach(Fiber.interrupt(fiber))
+    yield* Fiber.await(fiber).pipe(
+      Effect.timeout("1 second"),
+      Effect.onError(() => Effect.ignore(queue.offer("unblock")))
+    )
+  }).pipe(Effect.scoped, Effect.provide(MemorySqlLayer)))
