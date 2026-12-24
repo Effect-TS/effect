@@ -900,6 +900,17 @@ describe("PgTypes", () => {
       }
     })
 
+    it("truncates sub-microsecond parameters toward zero in the BigInt path", () => {
+      assert.deepStrictEqual(
+        PgTypes.encode(253402300799999.53125, PgTypes.OID.timestamp),
+        int64Bytes(BigInt("252455615999999531"))
+      )
+      assert.deepStrictEqual(
+        PgTypes.encode(-247834029645541.53125, PgTypes.OID.timestamp),
+        int64Bytes(BigInt("-248780714445541531"))
+      )
+    })
+
     it("truncates sub-millisecond values toward zero on both sides of the PostgreSQL epoch", () => {
       const before = new Uint8Array(8)
       const after = new Uint8Array(8)
