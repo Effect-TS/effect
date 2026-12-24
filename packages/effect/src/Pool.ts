@@ -39,7 +39,7 @@ interface PoolImpl<A, E> extends Pool<A, E> {
   readonly [Acquire]: Effect.Effect<A, E, Scope.Scope>
   readonly [AcquireContext]: Context.Context<Scope.Scope>
   readonly [PoolClock]: Clock
-  /** Counts failed acquisitions. */
+  /** Counts failed acquisitions and resizes stopped after one. */
   [Failures]: number
   /** Whether a borrower forked a resize that has not read the target yet. */
   [ResizePending]: boolean
@@ -620,33 +620,40 @@ const getSlowWith = <A, E, X, R>(
       ),
       () => loop
     )
-    const loop: Effect.Effect<X, any, R> = core.withFiber((fiber) => {
+    const step: Effect.Effect<X, any, R> = core.withFiber((fiber) => {
       if (state.isShuttingDown) {
         state.usage--
         return internal.interrupt
       }
-      waiter.failures = (self as PoolImpl<A, E>)[Failures]
-      requestResize(self, fiber)
       // A borrower that has not waited yet queues behind the borrowers already
       // waiting. Waiters keep their place until they take an item, so this
       // also holds while a woken waiter has yet to run.
       if (state.waiters.size > 0 && !state.waiters.has(waiter)) {
         return wait
       }
-      const item = firstTakeable(self)
+      // Replace failed slots only when the pool cannot grow.
+      const item = firstHealthyAvailable(self) ??
+        (targetSize(self) <= activeSize(self) ? state.availableHead : undefined)
       if (item === undefined) {
         return wait
       }
       if (item.exit._tag === "Failure") {
+        // A failure kept since the last check is this borrower's; `wait` delivers it.
+        if (waiter.failures !== (self as PoolImpl<A, E>)[Failures]) return wait
         removeFailedItem(self, item)
         return loop
       }
       state.waiters.delete(waiter)
-      const leased = lease(self, item, fiber, restore)
-      // Wakes that arrived while this borrower was awake skipped it, so pass on
-      // the capacity it leaves behind.
-      if (state.availableHead !== undefined) wakeWaiters(self, fiber, 1)
-      return leased
+      return lease(self, item, fiber, restore)
+    })
+    const loop: Effect.Effect<X, any, R> = internal.suspend(() => {
+      if (state.isShuttingDown) {
+        state.usage--
+        return internal.interrupt
+      }
+      waiter.failures = (self as PoolImpl<A, E>)[Failures]
+      const grow = requestResize(self)
+      return grow === undefined ? step : internal.flatMap(grow, () => step)
     })
     return loop
   })
@@ -721,11 +728,6 @@ const firstHealthyAvailable = <A, E>(self: Pool<A, E>): PoolItem<A, E> | undefin
   return item
 }
 
-// The item a borrower takes next. Failed slots are replaced only when the pool
-// cannot grow.
-const firstTakeable = <A, E>(self: Pool<A, E>): PoolItem<A, E> | undefined =>
-  firstHealthyAvailable(self) ?? (targetSize(self) <= activeSize(self) ? self.state.availableHead : undefined)
-
 // The failure count when each kept failure was recorded.
 const failedAt = new WeakMap<PoolItem<unknown, unknown>, number>()
 
@@ -745,8 +747,8 @@ const firstFailureAfter = <A, E>(self: Pool<A, E>, failures: number): PoolItem<A
  * one has been woken and has yet to take an item, wait again or leave.
  *
  * `failures` is the pool's failure count at the borrower's last check. A
- * failure while the borrower is awake is not delivered to it, so it looks for
- * one before sleeping.
+ * failure while the borrower is awake is not delivered to it, so it compares
+ * the count before sleeping.
  */
 interface Waiter<A, E> {
   (failure?: Exit.Failure<A, E>): void
@@ -766,26 +768,23 @@ const makeWaiter = <A, E>(): Waiter<A, E> => {
   return waiter
 }
 
-// The borrower may have yielded since it checked the pool, and nothing that
-// happens while it is awake wakes it. So check again, and request any missing
-// resize, in the same step that puts it to sleep.
 const waitForItem = <A, E>(self: Pool<A, E>, waiter: Waiter<A, E>): Effect.Effect<void, E> =>
   internal.callbackNoSignal((resume) => {
     const state = self.state
-    const fiber = internal.getCurrentFiber()!
-    const isNext = state.waiters.size === 0 || state.waiters.has(waiter)
-    if (state.isShuttingDown || (isNext && firstHealthyAvailable(self) !== undefined)) {
+    if (
+      state.isShuttingDown ||
+      (state.waiters.size === 0 && firstHealthyAvailable(self) !== undefined)
+    ) {
       return resume(internal.void)
     }
-    const failed = firstFailureAfter(self, waiter.failures)
-    if (failed !== undefined) {
+    if (waiter.failures !== (self as PoolImpl<A, E>)[Failures]) {
+      // An acquisition failed since the last check: take the kept failure, or
+      // check the pool again.
+      const failed = firstFailureAfter(self, waiter.failures)
+      if (failed === undefined) return resume(internal.void)
       removeFailedItem(self, failed)
-      // Borrowers already asleep counted on the slot this just emptied.
-      if (state.waiters.size > 0) requestResize(self, fiber)
       return resume(failed.exit as Exit.Failure<A, E>)
     }
-    if (isNext && firstTakeable(self) !== undefined) return resume(internal.void)
-    requestResize(self, fiber)
     waiter.resume = resume
     // Re-adding a registered waiter keeps its position.
     state.waiters.add(waiter)
@@ -952,8 +951,8 @@ export const reserve: {
           removeAvailable(self, poolItem)
           // Borrowers already queued sized the pool for the capacity this just
           // removed, and nothing else grows it while they sleep.
-          if (self.state.waiters.size > 0) requestResize(self, internal.getCurrentFiber()!)
-          return Effect.succeed(poolItem)
+          const grow = self.state.waiters.size > 0 ? requestResize(self) : undefined
+          return grow === undefined ? Effect.succeed(poolItem) : Effect.as(grow, poolItem)
         }
         return Effect.undefined
       }),
@@ -1064,14 +1063,14 @@ const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): E
 const resize = <A, E>(self: Pool<A, E>, failures?: number): Effect.Effect<void> =>
   self.state.resizeSemaphore.withPermits(1)(resizeLoop(self, failures))
 
-// Forks a resize for the borrowers waiting on the pool, unless none is needed.
-// A pending resize has yet to read the target, so it will count them. A running
-// one may not.
-const requestResize = <A, E>(self: Pool<A, E>, fiber: Fiber.Fiber<unknown, unknown>): void => {
+// Forks a resize for the borrowers waiting on the pool, or returns `undefined`
+// when none is needed. A pending resize has yet to read the target, so it will
+// count them. A running one may not.
+const requestResize = <A, E>(self: Pool<A, E>): Effect.Effect<unknown> | undefined => {
   const impl = self as PoolImpl<A, E>
-  if (impl[ResizePending] || targetSize(self) <= activeSize(self)) return
+  if (impl[ResizePending] || targetSize(self) <= activeSize(self)) return undefined
   impl[ResizePending] = true
-  Fiber.runIn(internal.forkUnsafe(fiber, resize(self, impl[Failures]), false, true), self.state.scope)
+  return Effect.forkIn(Effect.interruptible(resize(self, impl[Failures])), self.state.scope)
 }
 
 const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effect.Effect<void> =>
@@ -1082,9 +1081,10 @@ const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effec
     const active = activeSize(self)
     const target = targetSize(self)
     if (active >= target) return Effect.void
-    // After a failure, stop unless a borrower is asleep. One that is awake
-    // requests another resize before it sleeps.
+    // After a failure, stop unless a borrower is asleep. The bump makes a
+    // borrower that relied on this resize, but has not slept yet, check again.
     if (failures !== undefined && impl[Failures] !== failures && firstSleepingWaiter(self) === undefined) {
+      impl[Failures]++
       return Effect.void
     }
     const toAcquire = target - active

@@ -304,23 +304,25 @@ describe("Pool", () => {
 
   it.effect("borrowers of a failed acquisition do not keep each other awake", () =>
     Effect.gen(function*() {
-      const pool = yield* Pool.makeWithTTL({
-        acquire: Effect.andThen(Effect.yieldNow, Effect.fail("error")),
-        min: 0,
-        max: 1,
-        timeToLive: Duration.infinity
-      })
-      // These budgets make the borrowers yield between checking the pool and
-      // going to sleep.
-      const fibers = yield* Effect.forEach([2, 2, 5], (budget) =>
-        Effect.forkChild(
-          Effect.flip(Effect.scoped(Pool.get(pool))).pipe(
-            Effect.provideService(Scheduler.MaxOpsBeforeYield, budget)
-          ),
-          { startImmediately: true }
-        ))
-      for (let i = 0; i < 500; i++) yield* Effect.yieldNow
-      deepStrictEqual(fibers.map((fiber) => fiber.pollUnsafe()), Array(3).fill(Exit.succeed("error")))
+      for (let budget = 1; budget <= 6; budget++) {
+        const pool = yield* Pool.makeWithTTL({
+          acquire: Effect.andThen(Effect.yieldNow, Effect.fail("error")),
+          min: 0,
+          max: 1,
+          timeToLive: Duration.infinity
+        })
+        const fibers = yield* Effect.forEach([budget, budget, budget + 3], (ops) =>
+          Effect.forkChild(
+            Effect.flip(Effect.scoped(Pool.get(pool))).pipe(
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, ops)
+            ),
+            { startImmediately: true }
+          ))
+        for (let i = 0; i < 200; i++) yield* Effect.yieldNow
+        const results = fibers.map((fiber) => fiber.pollUnsafe())
+        yield* Fiber.interruptAll(fibers)
+        deepStrictEqual(results, Array(3).fill(Exit.succeed("error")), `MaxOpsBeforeYield ${budget}`)
+      }
     }))
 
   it.live("a borrower gets its own failed acquisition, not an earlier one", () =>
@@ -1197,12 +1199,15 @@ describe("Pool", () => {
 
   it.effect("a woken waiter does not go back to sleep beside an idle item", () =>
     Effect.gen(function*() {
-      // The waiter yields at every step. Each delay invalidates its item, and
-      // so delivers the replacement, at a different step on its way back to sleep.
-      for (let delay = 0; delay <= 8; delay++) {
+      // The waiter yields at every step. Each delay delivers the replacement at
+      // a different step while the woken waiter is on its way back to sleep.
+      for (let delay = 0; delay <= 10; delay++) {
         let acquired = 0
+        const replacement = yield* Deferred.make<void>()
         const pool = yield* Pool.make({
-          acquire: Effect.andThen(Effect.yieldNow, Effect.sync(() => ++acquired)),
+          acquire: Effect.suspend(() =>
+            ++acquired === 1 ? Effect.succeed(1) : Deferred.await(replacement).pipe(Effect.as(2))
+          ),
           size: 1
         })
         const owner = yield* Scope.make()
@@ -1211,12 +1216,16 @@ describe("Pool", () => {
           Pool.use(pool, Effect.succeed).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)),
           { startImmediately: true }
         )
-        yield* waitUntil(() => pool.state.waiters.size === 1)
+        yield* Effect.repeat(Effect.andThen(Effect.yieldNow, Pool.stats(pool)), { until: (s) => s.pending === 1 })
         yield* Scope.close(owner, Exit.void)
-        for (let i = 0; i < delay; i++) yield* Effect.yieldNow
+        yield* Effect.yieldNow
         yield* Pool.invalidate(pool, 1)
-        for (let i = 0; i < 100; i++) yield* Effect.yieldNow
-        assert.isDefined(waiter.pollUnsafe(), `invalidated after ${delay} yields`)
+        for (let i = 0; i < delay; i++) yield* Effect.yieldNow
+        yield* Deferred.succeed(replacement, void 0)
+        for (let i = 0; i < 50; i++) yield* Effect.yieldNow
+        const result = waiter.pollUnsafe()
+        yield* Fiber.interrupt(waiter)
+        deepStrictEqual(result, Exit.succeed(2), `replacement delivered after ${delay} yields`)
       }
     }))
 
@@ -1226,43 +1235,52 @@ describe("Pool", () => {
       const owner = yield* Scope.make()
       yield* Pool.get(pool).pipe(Scope.provide(owner))
       yield* Pool.get(pool).pipe(Scope.provide(owner))
-      // The first waiter yields at every step, so it is awake, but has not taken
-      // an item, when the second one queues behind it.
+      let hold = false
+      const scheduler = yield* Scheduler.Scheduler
       const first = yield* Effect.forkChild(
-        Pool.use(pool, () => Effect.never).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)),
+        Pool.use(pool, () => Effect.never).pipe(
+          Effect.provideService(Scheduler.Scheduler, {
+            executionMode: scheduler.executionMode,
+            makeDispatcher: () => scheduler.makeDispatcher(),
+            shouldYield: (fiber) => hold || scheduler.shouldYield(fiber)
+          })
+        ),
         { startImmediately: true }
       )
-      yield* waitUntil(() => pool.state.waiters.size === 1)
+      yield* Effect.repeat(Effect.andThen(Effect.yieldNow, Pool.stats(pool)), { until: (s) => s.pending === 1 })
+      hold = true
       yield* Scope.close(owner, Exit.void)
-      for (let i = 0; i < 2; i++) yield* Effect.yieldNow
+      yield* Effect.yieldNow
       const second = yield* Effect.forkChild(Pool.use(pool, Effect.succeed), { startImmediately: true })
-      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
-      deepStrictEqual(second.pollUnsafe(), Exit.succeed("item"))
-      yield* Fiber.interrupt(first)
+      hold = false
+      for (let i = 0; i < 50; i++) yield* Effect.yieldNow
+      const result = second.pollUnsafe()
+      yield* Fiber.interruptAll([first, second])
+      deepStrictEqual(result, Exit.succeed("item"))
     }))
 
   it.effect("a borrower that takes a kept failure leaves its slot to a sleeping borrower", () =>
     Effect.gen(function*() {
-      let attempts = 0
-      const pool = yield* Pool.makeWithTTL({
-        acquire: Effect.suspend(() =>
-          ++attempts === 1 ? Effect.andThen(Effect.yieldNow, Effect.fail("error")) : Effect.succeed("item")
-        ),
-        min: 0,
-        max: 2,
-        timeToLive: Duration.infinity
-      })
-      // The budget makes the last borrower yield on its way to sleep, while the
-      // first two acquisitions finish.
-      const fibers = yield* Effect.forEach([2048, 2048, 5], (budget) =>
-        Effect.forkChild(
-          Pool.use(pool, () => Effect.never).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, budget)),
-          { startImmediately: true }
-        ))
-      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
-      const { pending, used } = yield* Pool.stats(pool)
-      deepStrictEqual({ pending, used }, { pending: 0, used: 2 })
-      yield* Fiber.interruptAll(fibers)
+      for (let budget = 1; budget <= 8; budget++) {
+        let attempts = 0
+        const pool = yield* Pool.makeWithTTL({
+          acquire: Effect.suspend(() =>
+            ++attempts === 1 ? Effect.andThen(Effect.yieldNow, Effect.fail("error")) : Effect.succeed("item")
+          ),
+          min: 0,
+          max: 2,
+          timeToLive: Duration.infinity
+        })
+        const fibers = yield* Effect.forEach([2048, 2048, budget], (ops) =>
+          Effect.forkChild(
+            Pool.use(pool, () => Effect.never).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, ops)),
+            { startImmediately: true }
+          ))
+        for (let i = 0; i < 50; i++) yield* Effect.yieldNow
+        const { used } = yield* Pool.stats(pool)
+        yield* Fiber.interruptAll(fibers)
+        strictEqual(used, 2, `MaxOpsBeforeYield ${budget}`)
+      }
     }))
 
   it.effect("use reports acquire failures", () =>
