@@ -607,15 +607,22 @@ const fileBytes: (
  * parentheses and square brackets in a document name, so anything else is
  * folded into a space. The file extension is dropped because the format is
  * carried separately.
+ *
+ * Names are limited to 200 characters and must be distinct within a request, so
+ * long names are shortened and repeated ones get a numbered suffix. A name only
+ * depends on the documents before it, which keeps it stable as turns are added.
  */
-const documentName = (fileName: string | undefined, position: number): string => {
-  if (Predicate.isNotUndefined(fileName)) {
-    const name = fileName.replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9\s\-()[\]]/g, " ").replace(/\s+/g, " ").trim()
-    if (name.length > 0) {
-      return name
-    }
+const documentName = (fileName: string | undefined, usedNames: Set<string>): string => {
+  const baseName =
+    fileName?.replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9\s\-()[\]]/g, " ").replace(/\s+/g, " ").trim() ||
+    `document ${usedNames.size + 1}`
+  let name = baseName.slice(0, 200).trimEnd()
+  for (let copy = 2; usedNames.has(name); copy++) {
+    const suffix = ` (${copy})`
+    name = baseName.slice(0, 200 - suffix.length).trimEnd() + suffix
   }
-  return `document ${position}`
+  usedNames.add(name)
+  return name
 }
 
 const toolResultContent = (result: unknown): Array<typeof ToolResultContentBlock.Encoded> => {
@@ -640,9 +647,7 @@ const prepareMessages: (options: LanguageModel.ProviderOptions) => Effect.Effect
 
     const system: Array<typeof SystemContentBlock.Encoded> = []
     const messages: Array<typeof Message.Encoded> = []
-    // Document names must be present and distinct within a request, so
-    // unnamed documents are numbered across the whole conversation.
-    let documentCount = 0
+    const documentNames = new Set<string>()
 
     for (let i = 0; i < groups.length; i++) {
       const group = groups[i]!
@@ -684,11 +689,10 @@ const prepareMessages: (options: LanguageModel.ProviderOptions) => Effect.Effect
                           image: { format: imageFormat, source: { bytes: yield* fileBytes(part.data) } }
                         })
                       } else if (Predicate.isNotUndefined(documentFormat)) {
-                        documentCount += 1
                         content.push({
                           document: {
                             format: documentFormat,
-                            name: documentName(part.fileName, documentCount),
+                            name: documentName(part.fileName, documentNames),
                             source: { bytes: yield* fileBytes(part.data) }
                           }
                         })

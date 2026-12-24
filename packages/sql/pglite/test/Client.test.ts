@@ -1,10 +1,9 @@
 import { PgliteClient } from "@effect/sql-pglite"
 import { assert, describe, it, layer } from "@effect/vitest"
 import * as Pglite from "@electric-sql/pglite"
-import { Effect, Exit, Layer, Queue, Schema, Scope, String } from "effect"
+import { Effect, Exit, Layer, Queue, Scope, String } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlClient } from "effect/sql/SqlClient"
-import * as SqlSchema from "effect/sql/SqlSchema"
 
 const ClientLayer = PgliteClient.layer()
 
@@ -136,24 +135,6 @@ describe("PgliteClient", { concurrent: false }, () => {
         const dump = yield* sql.dumpDataDir("none")
         assert.isAbove((dump as Blob).size, 0)
       }))
-
-    it.effect("decodes int8 values as bigint by default", () =>
-      Effect.gen(function*() {
-        const sql = yield* PgliteClient.PgliteClient
-        const query = SqlSchema.findOne({
-          Request: Schema.Void,
-          Result: Schema.Struct({
-            small: Schema.BigInt,
-            large: Schema.BigInt
-          }),
-          execute: () => sql`SELECT 1::int8 AS small, 9223372036854775807::int8 AS large`
-        })
-        const result = yield* query(undefined)
-        assert.deepStrictEqual(result, {
-          small: 1n,
-          large: 9223372036854775807n
-        })
-      }))
   })
 
   describe("fromClient", () => {
@@ -204,20 +185,4 @@ describe("PgliteClient", { concurrent: false }, () => {
       assert.strictEqual(sql.driver, "pglite")
       assert.strictEqual(sql.withoutTransforms().driver, "pglite")
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)), { timeout: 30_000 })
-
-  it.effect("preserves custom int8 parser overrides", () =>
-    Effect.gen(function*() {
-      const sql = yield* PgliteClient.make({
-        parsers: {
-          [Pglite.types.INT8]: (value) => value
-        }
-      })
-      const rows = yield* sql<{ small: string; large: string }>`
-        SELECT 1::int8 AS small, 9223372036854775807::int8 AS large
-      `
-      assert.deepStrictEqual(rows, [{
-        small: "1",
-        large: "9223372036854775807"
-      }])
-    }).pipe(Effect.provide(Reactivity.layer)), { timeout: 30_000 })
 })

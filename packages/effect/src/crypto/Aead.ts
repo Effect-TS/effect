@@ -211,7 +211,7 @@ export const isKey = (u: unknown): u is Key => Predicate.hasProperty(u, TypeId)
  * **Example** (Encrypting with XChaCha20-Poly1305)
  *
  * ```ts import.meta.vitest
- * import { Effect } from "effect"
+ * import { Effect, Layer } from "effect"
  * import { Aead, SecureRandom } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
@@ -224,7 +224,8 @@ export const isKey = (u: unknown): u is Key => Predicate.hasProperty(u, TypeId)
  *   return [sealed.length, new TextDecoder().decode(opened)]
  * })
  *
- * await Effect.runPromise(program.pipe(Effect.provide(Aead.layerWebCrypto))) // => [22, "secret"]
+ * const layer = Aead.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto))
+ * await Effect.runPromise(program.pipe(Effect.provide(layer))) // => [22, "secret"]
  * ```
  *
  * @stability unstable
@@ -352,13 +353,14 @@ const runImplementation = (
  * **Example** (Running ChaCha20-Poly1305 natively)
  *
  * ```ts
- * import { Aead } from "effect/crypto"
+ * import { Layer } from "effect"
+ * import { Aead, SecureRandom } from "effect/crypto"
  *
  * declare const nativeChacha: Aead.Implementation
  *
  * const layer = Aead.layerWebCryptoWith({
  *   implementations: { chacha20Poly1305: nativeChacha }
- * })
+ * }).pipe(Layer.provide(SecureRandom.layerWebCrypto))
  * ```
  *
  * @stability unstable
@@ -367,7 +369,7 @@ const runImplementation = (
  */
 export const layerWebCryptoWith = (options: {
   readonly implementations?: Partial<Record<Algorithm["name"], Implementation>> | undefined
-}): Layer.Layer<Aead> =>
+}): Layer.Layer<Aead, never, SecureRandom.SecureRandom> =>
   Layer.effect(
     Aead,
     Effect.gen(function*() {
@@ -433,11 +435,6 @@ export const layerWebCryptoWith = (options: {
 /**
  * Layer that provides `Aead` on the `WebCrypto` reference.
  *
- * **When to use**
- *
- * Use when the runtime has no platform crypto layer, such as Workers. On
- * Node.js, prefer `NodeCrypto.layerAead`, which runs ChaCha20-Poly1305 on `node:crypto`.
- *
  * **Details**
  *
  * AES-GCM runs on `crypto.subtle`. The layer imports a byte-backed key on
@@ -450,7 +447,7 @@ export const layerWebCryptoWith = (options: {
  * @category layers
  * @since 4.0.0
  */
-export const layerWebCrypto: Layer.Layer<Aead> = layerWebCryptoWith({})
+export const layerWebCrypto: Layer.Layer<Aead, never, SecureRandom.SecureRandom> = layerWebCryptoWith({})
 
 /**
  * Builds a key from raw key bytes.

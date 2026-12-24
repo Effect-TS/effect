@@ -880,6 +880,71 @@ describe.concurrent("Sharding", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("sending another request to a repeatedly defecting entity does not stall other entities", () => {
+    const Box = Entity.make("DefectingRequestBox", [
+      Rpc.make("Send", { payload: { die: Schema.Boolean }, success: Schema.String })
+    ]).annotateRpcs(ClusterSchema.Persisted, true)
+    const layer = Box.toLayer({
+      Send: ({ payload }) => payload.die ? Effect.die("boom") : Effect.succeed("ok")
+    }).pipe(Layer.provideMerge(TestSharding))
+    return Effect.gen(function*() {
+      yield* TestClock.adjust(1)
+      const client = yield* Box.client
+      const dying = yield* client("a").Send({ die: true }).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(1000)
+      const queued = yield* client("a").Send({ die: false }).pipe(Effect.forkChild({ startImmediately: true }))
+
+      const healthy = yield* client("b").Send({ die: false }).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(1000)
+      assert.deepStrictEqual(healthy.pollUnsafe(), Exit.succeed("ok"))
+
+      yield* Fiber.interrupt(dying)
+      yield* TestClock.adjust("10 seconds")
+      assert.deepStrictEqual(queued.pollUnsafe(), Exit.succeed("ok"))
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("acknowledging a stream chunk on a repeatedly defecting entity does not stall other entities", () => {
+    const Box = Entity.make("DefectingStreamBox", [
+      Rpc.make("Stream", { success: Schema.Number, stream: true }),
+      Rpc.make("Send", { payload: { die: Schema.Boolean }, success: Schema.String })
+    ]).annotateRpcs(ClusterSchema.Persisted, true)
+    return Effect.gen(function*() {
+      const chunks = yield* Queue.make<number, Cause.Done>()
+      const layer = Box.toLayer({
+        Stream: () => Stream.fromQueue(chunks),
+        Send: ({ payload }) => payload.die ? Effect.die("boom") : Effect.succeed("ok")
+      }, { concurrency: "unbounded" }).pipe(Layer.provideMerge(TestSharding))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const client = yield* Box.client
+        const queue = yield* client("a").Stream(undefined, { asQueue: true, streamBufferSize: 1 })
+        yield* Queue.offer(chunks, 0)
+        yield* TestClock.adjust(1)
+        // Fill the client buffer so the next chunk's AckChunk waits until we take 0.
+        yield* Queue.offer(chunks, 1)
+        yield* TestClock.adjust(1)
+
+        const dying = yield* client("a").Send({ die: true }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1000)
+
+        assert.strictEqual(yield* Queue.take(queue), 0)
+        yield* TestClock.adjust(1000)
+
+        const healthy = yield* client("b").Send({ die: false }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1000)
+        assert.deepStrictEqual(healthy.pollUnsafe(), Exit.succeed("ok"))
+
+        assert.strictEqual(yield* Queue.take(queue), 1)
+        yield* Fiber.interrupt(dying)
+        yield* TestClock.adjust("10 seconds")
+        yield* Queue.offer(chunks, 2)
+        assert.strictEqual(yield* Queue.take(queue), 2)
+      }).pipe(Effect.provide(layer))
+    })
+  })
+
   it.effect("interrupts aren't sent for durable messages on shutdown", () =>
     Effect.gen(function*() {
       let driver!: MessageStorage.MemoryDriver["Service"]

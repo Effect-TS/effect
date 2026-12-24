@@ -557,6 +557,135 @@ describe("BrowserHost", { concurrent: false }, () => {
         ])
       }).pipe(Effect.scoped))
 
+    const mountComposingForm = Effect.fnUntraced(function*(outerForm = false) {
+      const Form = Html.component({
+        name: "Form",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "fixed",
+        update: (_, value) => value,
+        view: (h, value) => outerForm ? h.input.value(value) : h.form(h.input.value(value))
+      })
+      const host = yield* container
+      const app = outerForm
+        ? host.appendChild(document.createElement("form")).appendChild(document.createElement("div"))
+        : host
+      const root = yield* BrowserHost.mountEffect(Form, {}, app)
+      const field = app.querySelector("input")!
+      const form = field.form!
+      const compose = () => {
+        field.focus()
+        field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+        field.value = "fkad"
+        field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }))
+      }
+      return { root, field, form, compose }
+    })
+
+    it.effect("a form around the container is reset to what the Model says", () =>
+      Effect.gen(function*() {
+        const { field, form } = yield* mountComposingForm(true)
+        form.reset()
+        yield* tick
+        assert.strictEqual(field.value, "fixed")
+      }))
+
+    for (const outer of [false, true]) {
+      it.effect(
+        `a controlled field recovers when ${outer ? "an outer" : "a mounted"} form resets during composition`,
+        () =>
+          Effect.gen(function*() {
+            const { compose, field, form, root } = yield* mountComposingForm(outer)
+            compose()
+            yield* tick
+            assert.strictEqual(field.value, "fkad")
+            // A canceled reset must neither change the field nor end composition.
+            // happy-dom resets controls on form.reset() even when prevented, so dispatch the event directly.
+            form.addEventListener("reset", (event) => event.preventDefault(), { once: true })
+            form.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))
+            root.send("still-composing")
+            yield* tick
+            assert.strictEqual(field.value, "fkad")
+            // Chromium ends composition on form.reset() without dispatching compositionend.
+            form.reset()
+            yield* tick
+            assert.strictEqual(field.value, "still-composing")
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          })
+      )
+    }
+
+    it.effect("a reset keeps a composition that starts right after it", () =>
+      Effect.gen(function*() {
+        const { compose, field, form } = yield* mountComposingForm()
+        compose()
+        form.reset()
+        compose()
+        yield* tick
+        assert.strictEqual(field.value, "fkad")
+        field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
+        yield* tick
+        assert.strictEqual(field.value, "fixed")
+      }))
+
+    it.effect("a reset restores only the controls of the root that owns them", () =>
+      Effect.gen(function*() {
+        const sibling = yield* mountComposingForm()
+        const scope = yield* Scope.make()
+        const { compose, field, form } = yield* mountComposingForm().pipe(Scope.provide(scope))
+        compose()
+        field.setSelectionRange(1, 3)
+        // The other root's form leaves this composition alone, and gets its own value back.
+        sibling.form.reset()
+        yield* tick
+        assert.strictEqual(sibling.field.value, "fixed")
+        assert.deepStrictEqual([field.value, field.selectionStart, field.selectionEnd], ["fkad", 1, 3])
+        // Once its root is gone, nothing restores the field.
+        yield* Scope.close(scope, Exit.void)
+        document.body.append(form)
+        yield* Effect.addFinalizer(() => Effect.sync(() => form.remove()))
+        form.reset()
+        yield* tick
+        assert.strictEqual(field.value, "")
+      }))
+
+    it.effect("a form with a control named elements is reset to what the Model says", () =>
+      Effect.gen(function*() {
+        const { field, form } = yield* mountComposingForm()
+        // Happy DOM doesn't let a control named "elements" shadow the form's property, as browsers do.
+        Object.defineProperty(form, "elements", { value: field })
+        form.reset()
+        yield* tick
+        assert.strictEqual(field.value, "fixed")
+      }))
+
+    it.effect("a controlled field recovers when removed and reinserted during composition", () =>
+      Effect.gen(function*() {
+        const { compose, field, form, root } = yield* mountComposingForm()
+        compose()
+        yield* tick
+        assert.strictEqual(field.value, "fkad")
+        // Chromium ends composition on DOM removal without dispatching compositionend.
+        field.remove()
+        form.appendChild(field)
+        field.focus()
+        yield* tick
+        assert.strictEqual(field.value, "fixed")
+        root.send("new")
+        yield* tick
+        assert.strictEqual(field.value, "new")
+        // Firefox sends no event at all for the removal.
+        compose()
+        field.remove()
+        form.appendChild(field)
+        root.send("newer")
+        yield* tick
+        assert.strictEqual(field.value, "newer")
+      }))
+
     it.effect("accepting what the user typed leaves the caret where it is", () =>
       Effect.gen(function*() {
         const app = yield* container
@@ -2775,11 +2904,30 @@ describe("BrowserHost", { concurrent: false }, () => {
           const shadowUpper = shadow.querySelector<HTMLInputElement>(
             "[aria-label=Upper]"
           )!
+          fixed.focus()
           HtmlLocator.type(fixed, "x")
           fixed.dispatchEvent(
             new CompositionEvent("compositionstart", { bubbles: true })
           )
+          yield* tick
+          expect(fixed.value).toBe("x")
+          fixed.dispatchEvent(
+            new CompositionEvent("compositionend", { bubbles: true })
+          )
+          yield* tick
+          expect(fixed.value).toBe("fixed")
+
+          upper.focus()
           compose(upper, "ka")
+          yield* tick
+          expect(upper.value).toBe("ka")
+          upper.dispatchEvent(
+            new CompositionEvent("compositionend", { bubbles: true })
+          )
+          yield* tick
+          expect(upper.value).toBe("KA")
+
+          shadowUpper.focus()
           shadowUpper.value = "ka"
           retarget(
             shadowUpper,
@@ -2790,17 +2938,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             })
           )
           yield* tick
-          expect([upper.value, fixed.value, shadowUpper.value]).toEqual([
-            "ka",
-            "x",
-            "ka"
-          ])
-          upper.dispatchEvent(
-            new CompositionEvent("compositionend", { bubbles: true })
-          )
-          fixed.dispatchEvent(
-            new CompositionEvent("compositionend", { bubbles: true })
-          )
+          expect(shadowUpper.value).toBe("ka")
           retarget(
             shadowUpper,
             new CompositionEvent("compositionend", {
@@ -2809,11 +2947,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             })
           )
           yield* tick
-          expect([upper.value, fixed.value, shadowUpper.value]).toEqual([
-            "KA",
-            "fixed",
-            "KA"
-          ])
+          expect(shadowUpper.value).toBe("KA")
         }).pipe(Effect.scoped))
     })
 

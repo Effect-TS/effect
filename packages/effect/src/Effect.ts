@@ -4858,7 +4858,7 @@ export const orElseSucceed: {
  *
  * This function executes the provided effects in sequence, stopping at the
  * first success. If an effect succeeds, its result is returned immediately and
- * no further effects in the sequence are executed.
+ * no further effects in the sequence are read from the iterable or executed.
  *
  * If all effects fail, the returned effect fails with the error from the last
  * effect. If the collection is empty, the returned effect defects with an

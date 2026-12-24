@@ -5970,6 +5970,19 @@ describe("Effect", () => {
         assert.deepStrictEqual(resetValues, [[], ["scoped"], ["scoped", "external"]])
         assert.deepStrictEqual(result, ["external"])
       }))
+
+    it.effect("does not leak out of provideContext when it provides the current context", () =>
+      Effect.gen(function*() {
+        const before = yield* References.CurrentLogLevel
+        const context = yield* Effect.context<Scope.Scope>()
+        const during = yield* Effect.updateServiceScoped(References.CurrentLogLevel, () => "Fatal" as const).pipe(
+          Effect.andThen(References.CurrentLogLevel),
+          Effect.provideContext(context)
+        )
+
+        assert.strictEqual(during, "Fatal")
+        assert.strictEqual(yield* References.CurrentLogLevel, before)
+      }))
   })
 
   describe("provide", () => {
@@ -6127,5 +6140,97 @@ describe("Effect", () => {
         .map(({ type }) => type)
       assert.deepStrictEqual(leaks, [])
     })
+  })
+
+  describe("closing source iterators", () => {
+    it.effect("closes the source iterator once, unless it is exhausted", () =>
+      Effect.gen(function*() {
+        const cases = [[Effect.fail("boom"), 1], [Effect.die("boom"), 1], [Effect.interrupt, 1], [
+          Effect.void,
+          0
+        ]] as const
+        for (const [stop, expected] of cases) {
+          let returns = 0
+          let index = 0
+          const source: Iterable<number> = {
+            [Symbol.iterator]: () => ({
+              next: () => index < 3 ? { done: false, value: ++index } : { done: true, value: undefined },
+              return: () => {
+                returns++
+                return { done: true, value: undefined }
+              }
+            })
+          }
+          yield* Effect.forEach(source, (n) => n === 2 ? stop : Effect.void).pipe(Effect.exit)
+          assert.strictEqual(returns, expected)
+        }
+      }))
+
+    it.effect("follows for...of when the source iterator throws", () =>
+      Effect.gen(function*() {
+        const error = new Error("iterator")
+        let returns = 0
+        const source = (next: () => IteratorResult<number>): Iterable<number> => ({
+          [Symbol.iterator]: () => ({
+            next,
+            return: () => {
+              returns++
+              throw error
+            }
+          })
+        })
+
+        const nextThrows = source(() => {
+          throw error
+        })
+        assertExitDefect(yield* Effect.forEach(nextThrows, Effect.succeed).pipe(Effect.exit), error)
+        assert.strictEqual(returns, 0)
+
+        const returnThrows = source(() => ({ done: false, value: 1 }))
+        assert.deepStrictEqual(
+          yield* Effect.forEach(returnThrows, () => Effect.die("boom")).pipe(Effect.exit),
+          Exit.failCause(Cause.combine(Cause.die("boom"), Cause.die(error)))
+        )
+        assert.strictEqual(returns, 1)
+      }))
+
+    it.effect("accesses the source iterator as for...of does", () =>
+      Effect.gen(function*() {
+        const log: Array<string> = []
+        const source = (done: boolean): Iterable<Effect.Effect<number>> => ({
+          [Symbol.iterator]: () => ({
+            next: () => ({
+              get done() {
+                log.push("done")
+                return done
+              },
+              get value() {
+                log.push("value")
+                return Effect.succeed(1)
+              }
+            }),
+            get return() {
+              log.push("return")
+              return () => ({ done: true as const, value: undefined })
+            }
+          })
+        })
+        const accesses = (effect: Effect.Effect<unknown, unknown>) =>
+          Effect.exit(effect).pipe(Effect.map(() => log.splice(0)))
+
+        const consumers: ReadonlyArray<
+          (source: Iterable<Effect.Effect<number>>) => Effect.Effect<unknown, unknown>
+        > = [
+          Effect.forEach(() => Effect.fail("boom")),
+          (source) => Effect.head(Effect.succeed(source)),
+          Effect.findFirst(() => Effect.succeed(true)),
+          Effect.findFirstFilter(() => Effect.succeed(Result.succeed(1))),
+          Effect.firstSuccessOf
+        ]
+        for (const consume of consumers) {
+          assert.deepStrictEqual(yield* accesses(consume(source(false))), ["done", "value", "return"])
+          assert.deepStrictEqual(yield* accesses(consume(source(true))), ["done"])
+        }
+      }))
   })
 })

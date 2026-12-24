@@ -1,7 +1,7 @@
 /**
  * Defines the shared parameter model for CLI arguments and flags.
  *
- * A `Param<Kind, A, R>` describes how to consume parsed command-line input and
+ * A `Param<Kind, A>` describes how to consume parsed command-line input and
  * return a typed value. The `Kind` decides whether the parameter reads
  * positional arguments or named flags. `Argument` and `Flag` build on this
  * module to share parsing structure, primitive constructors, help metadata,
@@ -36,17 +36,16 @@ const TypeId = "~effect/cli/Param"
  * **Details**
  *
  * A parameter knows whether it consumes positional arguments or flags and
- * parses a `ParsedArgs` value into its typed result. `R` tracks the services
- * needed in addition to the CLI environment.
+ * parses a `ParsedArgs` value into its typed result.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export interface Param<Kind extends ParamKind, out A, out R = never> extends Param.Variance<A, R> {
+export interface Param<Kind extends ParamKind, out A> extends Param.Variance<A> {
   readonly _tag: "Single" | "Map" | "Transform" | "Optional" | "Variadic"
   readonly kind: Kind
-  readonly parse: Parse<A, R>
+  readonly parse: Parse<A>
 }
 
 /**
@@ -99,7 +98,7 @@ export const flagKind: "flag" = "flag" as const
  * @category models
  * @since 4.0.0
  */
-export type Any<R = unknown> = Param<ParamKind, unknown, R>
+export type Any = Param<ParamKind, unknown>
 
 /**
  * Represents any positional argument parameter.
@@ -108,7 +107,7 @@ export type Any<R = unknown> = Param<ParamKind, unknown, R>
  * @category models
  * @since 4.0.0
  */
-export type AnyArgument<R = unknown> = Param<typeof argumentKind, unknown, R>
+export type AnyArgument = Param<typeof argumentKind, unknown>
 
 /**
  * Represents any flag parameter.
@@ -117,7 +116,7 @@ export type AnyArgument<R = unknown> = Param<typeof argumentKind, unknown, R>
  * @category models
  * @since 4.0.0
  */
-export type AnyFlag<R = unknown> = Param<typeof flagKind, unknown, R>
+export type AnyFlag = Param<typeof flagKind, unknown>
 
 /**
  * Function type used by parameters to parse currently available flags and
@@ -132,10 +131,10 @@ export type AnyFlag<R = unknown> = Param<typeof flagKind, unknown, R>
  * @category models
  * @since 4.0.0
  */
-export type Parse<A, R = never> = (args: ParsedArgs) => Effect.Effect<
+export type Parse<A> = (args: ParsedArgs) => Effect.Effect<
   readonly [leftover: ReadonlyArray<string>, value: A],
   CliError.CliError,
-  Environment | R
+  Environment
 >
 
 /**
@@ -152,10 +151,9 @@ export declare namespace Param {
    * @category models
    * @since 4.0.0
    */
-  export interface Variance<out A, out R = never> extends Pipeable {
+  export interface Variance<out A> extends Pipeable {
     readonly [TypeId]: {
       readonly _A: Covariant<A>
-      readonly _R: Covariant<R>
     }
   }
 }
@@ -192,9 +190,9 @@ export interface ParsedArgs {
  * @category models
  * @since 4.0.0
  */
-export type FallbackPrompt<A, R = never> =
+export type FallbackPrompt<A> =
   | Prompt.Prompt<A>
-  | Effect.Effect<Prompt.Prompt<A>, CliError.CliError, Environment | R>
+  | Effect.Effect<Prompt.Prompt<A>, CliError.CliError, Environment>
 
 /**
  * Leaf parameter that reads one named argument or flag with a primitive parser.
@@ -208,13 +206,13 @@ export type FallbackPrompt<A, R = never> =
  * @category models
  * @since 4.0.0
  */
-export interface Single<Kind extends ParamKind, out A, R = never> extends Param<Kind, A, R> {
+export interface Single<Kind extends ParamKind, out A> extends Param<Kind, A> {
   readonly _tag: "Single"
   readonly kind: Kind
   readonly name: string
   readonly description: Option.Option<string>
   readonly aliases: ReadonlyArray<string>
-  readonly primitiveType: Primitive.Primitive<A, R>
+  readonly primitiveType: Primitive.Primitive<A>
   readonly typeName?: string | undefined
   readonly hidden: boolean
   /**
@@ -241,10 +239,10 @@ export interface Single<Kind extends ParamKind, out A, R = never> extends Param<
  * @category models
  * @since 4.0.0
  */
-export interface Map<Kind extends ParamKind, in out A, out B, R = never> extends Param<Kind, B, R> {
+export interface Map<Kind extends ParamKind, in out A, out B> extends Param<Kind, B> {
   readonly _tag: "Map"
   readonly kind: Kind
-  readonly param: Param<Kind, A, R>
+  readonly param: Param<Kind, A>
   readonly f: (value: A) => B
 }
 
@@ -257,15 +255,15 @@ export interface Map<Kind extends ParamKind, in out A, out B, R = never> extends
  * @category models
  * @since 4.0.0
  */
-export interface Transform<Kind extends ParamKind, in out A, out B, R = never> extends Param<Kind, B, R> {
+export interface Transform<Kind extends ParamKind, in out A, out B> extends Param<Kind, B> {
   readonly _tag: "Transform"
   readonly kind: Kind
-  readonly param: Param<Kind, A, R>
-  readonly alternatives: ReadonlyArray<LazyArg<Param<Kind, unknown, R>>>
+  readonly param: Param<Kind, A>
+  readonly alternatives: ReadonlyArray<LazyArg<Param<Kind, unknown>>>
   readonly f: (
-    parse: Parse<A, R>,
-    alternatives: ReadonlyArray<LazyArg<Parse<unknown, R>>>
-  ) => Parse<B, R>
+    parse: Parse<A>,
+    alternatives: ReadonlyArray<LazyArg<Parse<unknown>>>
+  ) => Parse<B>
   /**
    * Structural description of the fallback this node adds when the parameter
    * is missing, if any. Set by `withDefault`, `withFallbackConfig` and
@@ -309,10 +307,10 @@ export type Fallback =
  * @category models
  * @since 4.0.0
  */
-export interface Optional<Kind extends ParamKind, A, R = never> extends Param<Kind, Option.Option<A>, R> {
+export interface Optional<Kind extends ParamKind, A> extends Param<Kind, Option.Option<A>> {
   readonly _tag: "Optional"
   readonly kind: Kind
-  readonly param: Param<Kind, A, R>
+  readonly param: Param<Kind, A>
 }
 
 /**
@@ -324,18 +322,17 @@ export interface Optional<Kind extends ParamKind, A, R = never> extends Param<Ki
  * @category models
  * @since 4.0.0
  */
-export interface Variadic<Kind extends ParamKind, A, R = never> extends Param<Kind, ReadonlyArray<A>, R> {
+export interface Variadic<Kind extends ParamKind, A> extends Param<Kind, ReadonlyArray<A>> {
   readonly _tag: "Variadic"
   readonly kind: Kind
-  readonly param: Param<Kind, A, R>
+  readonly param: Param<Kind, A>
   readonly min: Option.Option<number>
   readonly max: Option.Option<number>
 }
 
 const Proto = {
   [TypeId]: {
-    _A: identity,
-    _R: identity
+    _A: identity
   },
   pipe() {
     return pipeArguments(this, arguments)
@@ -359,7 +356,7 @@ const Proto = {
  * @category guards
  * @since 4.0.0
  */
-export const isParam = (u: unknown): u is Any => Predicate.hasProperty(u, TypeId)
+export const isParam = (u: unknown): u is Param<any, ParamKind> => Predicate.hasProperty(u, TypeId)
 
 /**
  * Type guard to check if a param is a Single param (not composed).
@@ -380,18 +377,18 @@ export const isParam = (u: unknown): u is Any => Predicate.hasProperty(u, TypeId
  * @category guards
  * @since 4.0.0
  */
-export const isSingle = <const Kind extends ParamKind, A, R = never>(
-  param: Param<Kind, A, R>
-): param is Single<Kind, A, R> => Predicate.isTagged(param, "Single")
+export const isSingle = <const Kind extends ParamKind, A>(
+  param: Param<Kind, A>
+): param is Single<Kind, A> => Predicate.isTagged(param, "Single")
 
 /**
  * Type guard to check if a Single param is a flag (not an argument).
  *
  * @internal
  */
-export const isFlagParam = <A, R = never>(
-  single: Single<ParamKind, A, R>
-): single is Single<typeof flagKind, A, R> => single.kind === "flag"
+export const isFlagParam = <A>(
+  single: Single<ParamKind, A>
+): single is Single<typeof flagKind, A> => single.kind === "flag"
 
 /**
  * Constructs a leaf `Single` parameter from its kind, name, primitive parser,
@@ -406,10 +403,10 @@ export const isFlagParam = <A, R = never>(
  * @category constructors
  * @since 4.0.0
  */
-export const makeSingle = <const Kind extends ParamKind, A, R = never>(params: {
+export const makeSingle = <const Kind extends ParamKind, A>(params: {
   readonly kind: Kind
   readonly name: string
-  readonly primitiveType: Primitive.Primitive<A, R>
+  readonly primitiveType: Primitive.Primitive<A>
   readonly typeName?: string | undefined
   readonly description?: Option.Option<string> | undefined
   readonly aliases?: ReadonlyArray<string> | undefined
@@ -417,8 +414,8 @@ export const makeSingle = <const Kind extends ParamKind, A, R = never>(params: {
   readonly optionalValue?: string | undefined
   readonly negation?: string | false | undefined
   readonly annotations?: Context.Context<never> | undefined
-}): Single<Kind, A, R> => {
-  const parse: Parse<A, R> = (args) =>
+}): Single<Kind, A> => {
+  const parse: Parse<A> = (args) =>
     params.kind === argumentKind
       ? parsePositional(params.name, params.primitiveType, args)
       : parseFlag(params.name, params.primitiveType, args)
@@ -918,12 +915,12 @@ export const FileParse = <Kind extends ParamKind>(
  * @category constructors
  * @since 4.0.0
  */
-export const FileSchema = <Kind extends ParamKind, A, R = never>(
+export const FileSchema = <Kind extends ParamKind, A>(
   kind: Kind,
   name: string,
-  schema: Schema.ConstraintDecoder<A, Environment | R>,
+  schema: Schema.ConstraintDecoder<A, Environment>,
   options?: Primitive.FileSchemaOptions | undefined
-): Param<Kind, A, Exclude<R, Environment>> =>
+): Param<Kind, A> =>
   makeSingle({
     name,
     primitiveType: Primitive.FileSchema(schema, options),
@@ -1042,10 +1039,10 @@ const FLAG_DASH_REGEXP = /^-+/
  * @since 4.0.0
  */
 export const withAlias: {
-  <Kind extends ParamKind, A>(alias: string): <R>(self: Param<Kind, A, R>) => Param<Kind, A, R>
-  <Kind extends ParamKind, A, R = never>(self: Param<Kind, A, R>, alias: string): Param<Kind, A, R>
-} = dual(2, <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>, alias: string) => {
-  return transformSingle(self, <X>(single: Single<Kind, X, R>) =>
+  <Kind extends ParamKind, A>(alias: string): (self: Param<Kind, A>) => Param<Kind, A>
+  <Kind extends ParamKind, A>(self: Param<Kind, A>, alias: string): Param<Kind, A>
+} = dual(2, <Kind extends ParamKind, A>(self: Param<Kind, A>, alias: string) => {
+  return transformSingle(self, <X>(single: Single<Kind, X>) =>
     makeSingle({
       ...single,
       aliases: [...single.aliases, alias.replace(FLAG_DASH_REGEXP, "")]
@@ -1077,10 +1074,10 @@ export const withAlias: {
  * @since 4.0.0
  */
 export const withDescription: {
-  <Kind extends ParamKind, A>(description: string): <R>(self: Param<Kind, A, R>) => Param<Kind, A, R>
-  <Kind extends ParamKind, A, R = never>(self: Param<Kind, A, R>, description: string): Param<Kind, A, R>
-} = dual(2, <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>, description: string) => {
-  return transformSingle(self, <X>(single: Single<Kind, X, R>) =>
+  <Kind extends ParamKind, A>(description: string): (self: Param<Kind, A>) => Param<Kind, A>
+  <Kind extends ParamKind, A>(self: Param<Kind, A>, description: string): Param<Kind, A>
+} = dual(2, <Kind extends ParamKind, A>(self: Param<Kind, A>, description: string) => {
+  return transformSingle(self, <X>(single: Single<Kind, X>) =>
     makeSingle({
       ...single,
       description: Option.some(description)
@@ -1111,8 +1108,8 @@ export const withDescription: {
  * @category metadata
  * @since 4.0.0
  */
-export const withHidden = <Kind extends ParamKind, A, R = never>(self: Param<Kind, A, R>): Param<Kind, A, R> =>
-  transformSingle(self, <X>(single: Single<Kind, X, R>) =>
+export const withHidden = <Kind extends ParamKind, A>(self: Param<Kind, A>): Param<Kind, A> =>
+  transformSingle(self, <X>(single: Single<Kind, X>) =>
     makeSingle({
       ...single,
       hidden: true
@@ -1159,18 +1156,18 @@ export const annotate: {
   <I, S>(
     key: Context.Key<I, S>,
     value: NoInfer<S>
-  ): <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>) => Param<Kind, A, R>
-  <Kind extends ParamKind, A, I, S, R = never>(
-    self: Param<Kind, A, R>,
+  ): <Kind extends ParamKind, A>(self: Param<Kind, A>) => Param<Kind, A>
+  <Kind extends ParamKind, A, I, S>(
+    self: Param<Kind, A>,
     key: Context.Key<I, S>,
     value: NoInfer<S>
-  ): Param<Kind, A, R>
-} = dual(3, <Kind extends ParamKind, A, I, S, R>(
-  self: Param<Kind, A, R>,
+  ): Param<Kind, A>
+} = dual(3, <Kind extends ParamKind, A, I, S>(
+  self: Param<Kind, A>,
   key: Context.Key<I, S>,
   value: NoInfer<S>
-): Param<Kind, A, R> =>
-  transformSingle(self, <X>(single: Single<Kind, X, R>) =>
+): Param<Kind, A> =>
+  transformSingle(self, <X>(single: Single<Kind, X>) =>
     makeSingle({
       ...single,
       annotations: Context.add(single.annotations, key, value)
@@ -1195,10 +1192,10 @@ export const annotate: {
  * @since 4.0.0
  */
 export const map: {
-  <A, B>(f: (a: A) => B): <Kind extends ParamKind, R>(self: Param<Kind, A, R>) => Param<Kind, B, R>
-  <Kind extends ParamKind, A, B, R = never>(self: Param<Kind, A, R>, f: (a: A) => B): Param<Kind, B, R>
-} = dual(2, <Kind extends ParamKind, A, B, R>(self: Param<Kind, A, R>, f: (a: A) => B) => {
-  const parse: Parse<B, R> = (args: ParsedArgs) =>
+  <A, B>(f: (a: A) => B): <Kind extends ParamKind>(self: Param<Kind, A>) => Param<Kind, B>
+  <Kind extends ParamKind, A, B>(self: Param<Kind, A>, f: (a: A) => B): Param<Kind, B>
+} = dual(2, <Kind extends ParamKind, A, B>(self: Param<Kind, A>, f: (a: A) => B) => {
+  const parse: Parse<B> = (args: ParsedArgs) =>
     Effect.map(
       self.parse(args),
       ([operands, value]) => [operands, f(value)] as const
@@ -1212,16 +1209,16 @@ export const map: {
   })
 })
 
-const transform = <Kind extends ParamKind, A, B, R, R2, RAlt = never>(
-  self: Param<Kind, A, R>,
+const transform = <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
   f: (
-    parse: Parse<A, R>,
-    alternatives: ReadonlyArray<LazyArg<Parse<unknown, RAlt>>>
-  ) => Parse<B, R2>,
-  alternatives: ReadonlyArray<LazyArg<Param<Kind, unknown, RAlt>>> = [],
+    parse: Parse<A>,
+    alternatives: ReadonlyArray<LazyArg<Parse<unknown>>>
+  ) => Parse<B>,
+  alternatives: ReadonlyArray<LazyArg<Param<Kind, unknown>>> = [],
   fallback?: Fallback | undefined,
   preservesValue?: boolean | undefined
-): Transform<Kind, A, B, R | R2 | RAlt> => {
+): Transform<Kind, A, B> => {
   const alternativeParsers = alternatives.map((alternative) => () => alternative().parse)
   return Object.assign(Object.create(Proto), {
     _tag: "Transform",
@@ -1241,12 +1238,14 @@ const transform = <Kind extends ParamKind, A, B, R, R2, RAlt = never>(
  * **Example** (Mapping parsed values effectfully)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { CliError, Param } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1254,7 +1253,11 @@ const transform = <Kind extends ParamKind, A, B, R, R2, RAlt = never>(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const validatedEmail = Param.String(Param.flagKind, "email").pipe(
@@ -1286,20 +1289,20 @@ const transform = <Kind extends ParamKind, A, B, R, R2, RAlt = never>(
  * @since 4.0.0
  */
 export const mapEffect: {
-  <A, B, R2 = never>(
-    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
-  ): <Kind extends ParamKind, R>(self: Param<Kind, A, R>) => Param<Kind, B, R | Exclude<R2, Environment>>
-  <Kind extends ParamKind, A, B, R = never, R2 = never>(
-    self: Param<Kind, A, R>,
-    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
-  ): Param<Kind, B, R | Exclude<R2, Environment>>
-} = dual(2, <Kind extends ParamKind, A, B, R, R2 = never>(
-  self: Param<Kind, A, R>,
-  f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
+  <A, B>(
+    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
+  ): <Kind extends ParamKind>(self: Param<Kind, A>) => Param<Kind, B>
+  <Kind extends ParamKind, A, B>(
+    self: Param<Kind, A>,
+    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
+  ): Param<Kind, B>
+} = dual(2, <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
+  f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
 ) =>
   transform(
     self,
-    (parse: Parse<A, R>) => (args: ParsedArgs) =>
+    (parse: Parse<A>) => (args: ParsedArgs) =>
       Effect.flatMap(parse(args), ([leftover, a]) =>
         f(a).pipe(
           Effect.map((b) => [leftover, b] as const)
@@ -1313,12 +1316,14 @@ export const mapEffect: {
  * **Example** (Mapping thrown errors)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Param } from "effect/cli"
+ * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
+ *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1326,7 +1331,11 @@ export const mapEffect: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   }))
+ *   })),
+ *   Layer.succeed(
+ *     ChildProcessSpawner.ChildProcessSpawner,
+ *     ChildProcessSpawner.make(() => Effect.die("unused"))
+ *   )
  * )
  *
  * const parsedJson = Param.String(Param.flagKind, "config").pipe(
@@ -1354,14 +1363,14 @@ export const mapTryCatch: {
   <A, B>(
     f: (a: A) => B,
     onError: (error: unknown) => string
-  ): <Kind extends ParamKind, R>(self: Param<Kind, A, R>) => Param<Kind, B, R>
-  <Kind extends ParamKind, A, B, R = never>(
-    self: Param<Kind, A, R>,
+  ): <Kind extends ParamKind>(self: Param<Kind, A>) => Param<Kind, B>
+  <Kind extends ParamKind, A, B>(
+    self: Param<Kind, A>,
     f: (a: A) => B,
     onError: (error: unknown) => string
-  ): Param<Kind, B, R>
-} = dual(3, <Kind extends ParamKind, A, B, R>(
-  self: Param<Kind, A, R>,
+  ): Param<Kind, B>
+} = dual(3, <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
   f: (a: A) => B,
   onError: (error: unknown) => string
 ) =>
@@ -1396,10 +1405,10 @@ export const mapTryCatch: {
  * @category combinators
  * @since 4.0.0
  */
-export const optional = <Kind extends ParamKind, A, R = never>(
-  param: Param<Kind, A, R>
-): Param<Kind, Option.Option<A>, R> => {
-  const parse: Parse<Option.Option<A>, R> = (args) =>
+export const optional = <Kind extends ParamKind, A>(
+  param: Param<Kind, A>
+): Param<Kind, Option.Option<A>> => {
+  const parse: Parse<Option.Option<A>> = (args) =>
     param.parse(args).pipe(
       Effect.map(([leftover, value]) => [leftover, Option.some(value)] as const),
       // Catch both MissingOption (for flags) and MissingArgument (for positional arguments)
@@ -1448,17 +1457,17 @@ export const optional = <Kind extends ParamKind, A, R = never>(
  * @since 4.0.0
  */
 export const withDefault: {
-  <const B, R2 = never>(
-    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment | R2>
-  ): <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>) => Param<Kind, A | B, R | Exclude<R2, Environment>>
-  <Kind extends ParamKind, A, const B, R = never, R2 = never>(
-    self: Param<Kind, A, R>,
-    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment | R2>
-  ): Param<Kind, A | B, R | Exclude<R2, Environment>>
-} = dual(2, <Kind extends ParamKind, A, const B, R, R2 = never>(
-  self: Param<Kind, A, R>,
-  defaultValue: B | Effect.Effect<B, CliError.CliError, Environment | R2>
-): Param<Kind, A | B, R | R2> => {
+  <const B>(
+    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment>
+  ): <Kind extends ParamKind, A>(self: Param<Kind, A>) => Param<Kind, A | B>
+  <Kind extends ParamKind, A, const B>(
+    self: Param<Kind, A>,
+    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment>
+  ): Param<Kind, A | B>
+} = dual(2, <Kind extends ParamKind, A, const B>(
+  self: Param<Kind, A>,
+  defaultValue: B | Effect.Effect<B, CliError.CliError, Environment>
+): Param<Kind, A | B> => {
   if (!Effect.isEffect(defaultValue)) {
     return transform(
       optional(self),
@@ -1473,8 +1482,8 @@ export const withDefault: {
   }
   return transform(
     optional(self),
-    (parse): Parse<A | B, R | R2> => (args) =>
-      Effect.flatMap(parse(args), ([leftover, value]): ReturnType<Parse<A | B, R | R2>> =>
+    (parse): Parse<A | B> => (args) =>
+      Effect.flatMap(parse(args), ([leftover, value]): ReturnType<Parse<A | B>> =>
         Option.match(value, {
           onNone: () => Effect.map(defaultValue, (b) => [leftover, b] as const),
           onSome: (a) => Effect.succeed([leftover, a] as const)
@@ -1510,12 +1519,12 @@ export const withDefault: {
  * @since 4.0.0
  */
 export const withFallbackConfig: {
-  <B>(config: Config.Config<B>): <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>) => Param<Kind, A | B, R>
-  <Kind extends ParamKind, A, B, R = never>(self: Param<Kind, A, R>, config: Config.Config<B>): Param<Kind, A | B, R>
-} = dual(2, <Kind extends ParamKind, A, B, R>(
-  self: Param<Kind, A, R>,
+  <B>(config: Config.Config<B>): <Kind extends ParamKind, A>(self: Param<Kind, A>) => Param<Kind, A | B>
+  <Kind extends ParamKind, A, B>(self: Param<Kind, A>, config: Config.Config<B>): Param<Kind, A | B>
+} = dual(2, <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
   config: Config.Config<B>
-): Param<Kind, A | B, R> => {
+): Param<Kind, A | B> => {
   const toInvalidValue = (
     error: CliError.MissingOption | CliError.MissingArgument,
     configError: Config.ConfigError
@@ -1575,17 +1584,12 @@ export const withFallbackConfig: {
  * @since 4.0.0
  */
 export const withFallbackPrompt: {
-  <B, R2 = never>(
-    prompt: FallbackPrompt<B, R2>
-  ): <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>) => Param<Kind, A | B, R | Exclude<R2, Environment>>
-  <Kind extends ParamKind, A, B, R = never, R2 = never>(
-    self: Param<Kind, A, R>,
-    prompt: FallbackPrompt<B, R2>
-  ): Param<Kind, A | B, R | Exclude<R2, Environment>>
-} = dual(2, <Kind extends ParamKind, A, B, R, R2 = never>(
-  self: Param<Kind, A, R>,
-  prompt: FallbackPrompt<B, R2>
-): Param<Kind, A | B, R | R2> => {
+  <B>(prompt: FallbackPrompt<B>): <Kind extends ParamKind, A>(self: Param<Kind, A>) => Param<Kind, A | B>
+  <Kind extends ParamKind, A, B>(self: Param<Kind, A>, prompt: FallbackPrompt<B>): Param<Kind, A | B>
+} = dual(2, <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
+  prompt: FallbackPrompt<B>
+): Param<Kind, A | B> => {
   const runPrompt = Effect.fnUntraced(function*(
     error: CliError.MissingOption | CliError.MissingArgument,
     args: ParsedArgs
@@ -1660,12 +1664,12 @@ export type VariadicParamOptions = {
  * @category combinators
  * @since 4.0.0
  */
-export const variadic = <Kind extends ParamKind, A, R = never>(
-  self: Param<Kind, A, R>,
+export const variadic = <Kind extends ParamKind, A>(
+  self: Param<Kind, A>,
   options?: VariadicParamOptions | undefined
-): Param<Kind, ReadonlyArray<A>, R> => {
+): Param<Kind, ReadonlyArray<A>> => {
   const single = getUnderlyingSingleOrThrow(self)
-  const parse: Parse<ReadonlyArray<A>, R> = (args) => {
+  const parse: Parse<ReadonlyArray<A>> = (args) => {
     if (single.kind === "argument") {
       return parsePositionalVariadic(self, single, args, options)
     } else {
@@ -1719,16 +1723,9 @@ export const variadic = <Kind extends ParamKind, A, R = never>(
  * @since 4.0.0
  */
 export const between: {
-  <A>(
-    min: number,
-    max: number
-  ): <Kind extends ParamKind, R>(self: Param<Kind, A, R>) => Param<Kind, ReadonlyArray<A>, R>
-  <Kind extends ParamKind, A, R = never>(
-    self: Param<Kind, A, R>,
-    min: number,
-    max: number
-  ): Param<Kind, ReadonlyArray<A>, R>
-} = dual(3, <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>, min: number, max: number) => {
+  <A>(min: number, max: number): <Kind extends ParamKind>(self: Param<Kind, A>) => Param<Kind, ReadonlyArray<A>>
+  <Kind extends ParamKind, A>(self: Param<Kind, A>, min: number, max: number): Param<Kind, ReadonlyArray<A>>
+} = dual(3, <Kind extends ParamKind, A>(self: Param<Kind, A>, min: number, max: number) => {
   if (min < 0) {
     throw new Error("between: min must be non-negative")
   }
@@ -1767,9 +1764,9 @@ export const between: {
  * @since 4.0.0
  */
 export const atMost: {
-  <A>(max: number): <Kind extends ParamKind, R>(self: Param<Kind, A, R>) => Param<Kind, ReadonlyArray<A>, R>
-  <Kind extends ParamKind, A, R = never>(self: Param<Kind, A, R>, max: number): Param<Kind, ReadonlyArray<A>, R>
-} = dual(2, <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>, max: number) => {
+  <A>(max: number): <Kind extends ParamKind>(self: Param<Kind, A>) => Param<Kind, ReadonlyArray<A>>
+  <Kind extends ParamKind, A>(self: Param<Kind, A>, max: number): Param<Kind, ReadonlyArray<A>>
+} = dual(2, <Kind extends ParamKind, A>(self: Param<Kind, A>, max: number) => {
   if (max < 0) {
     throw new Error("atMost: max must be non-negative")
   }
@@ -1805,9 +1802,9 @@ export const atMost: {
  * @since 4.0.0
  */
 export const atLeast: {
-  <A>(min: number): <Kind extends ParamKind, R>(self: Param<Kind, A, R>) => Param<Kind, ReadonlyArray<A>, R>
-  <Kind extends ParamKind, A, R = never>(self: Param<Kind, A, R>, min: number): Param<Kind, ReadonlyArray<A>, R>
-} = dual(2, <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>, min: number) => {
+  <A>(min: number): <Kind extends ParamKind>(self: Param<Kind, A>) => Param<Kind, ReadonlyArray<A>>
+  <Kind extends ParamKind, A>(self: Param<Kind, A>, min: number): Param<Kind, ReadonlyArray<A>>
+} = dual(2, <Kind extends ParamKind, A>(self: Param<Kind, A>, min: number) => {
   if (min < 0) {
     throw new Error("atLeast: min must be non-negative")
   }
@@ -1845,14 +1842,14 @@ export const filterMap: {
   <A, B>(
     filter: (a: A) => Option.Option<B>,
     onNone: (a: A) => string
-  ): <Kind extends ParamKind, R>(self: Param<Kind, A, R>) => Param<Kind, B, R>
-  <Kind extends ParamKind, A, B, R = never>(
-    self: Param<Kind, A, R>,
+  ): <Kind extends ParamKind>(self: Param<Kind, A>) => Param<Kind, B>
+  <Kind extends ParamKind, A, B>(
+    self: Param<Kind, A>,
     filter: (a: A) => Option.Option<B>,
     onNone: (a: A) => string
-  ): Param<Kind, B, R>
-} = dual(3, <Kind extends ParamKind, A, B, R>(
-  self: Param<Kind, A, R>,
+  ): Param<Kind, B>
+} = dual(3, <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
   filter: (a: A) => Option.Option<B>,
   onNone: (a: A) => string
 ) =>
@@ -1892,14 +1889,14 @@ export const filter: {
   <A>(
     predicate: Predicate.Predicate<A>,
     onFalse: (a: A) => string
-  ): <Kind extends ParamKind, R>(self: Param<Kind, A, R>) => Param<Kind, A, R>
-  <Kind extends ParamKind, A, R = never>(
-    self: Param<Kind, A, R>,
+  ): <Kind extends ParamKind>(self: Param<Kind, A>) => Param<Kind, A>
+  <Kind extends ParamKind, A>(
+    self: Param<Kind, A>,
     predicate: Predicate.Predicate<A>,
     onFalse: (a: A) => string
-  ): Param<Kind, A, R>
-} = dual(3, <Kind extends ParamKind, A, R>(
-  self: Param<Kind, A, R>,
+  ): Param<Kind, A>
+} = dual(3, <Kind extends ParamKind, A>(
+  self: Param<Kind, A>,
   predicate: Predicate.Predicate<A>,
   onFalse: (a: A) => string
 ) =>
@@ -1944,10 +1941,10 @@ export const filter: {
  * @since 4.0.0
  */
 export const withMetavar: {
-  <K extends ParamKind>(metavar: string): <A, R>(self: Param<K, A, R>) => Param<K, A, R>
-  <K extends ParamKind, A, R = never>(self: Param<K, A, R>, metavar: string): Param<K, A, R>
-} = dual(2, <K extends ParamKind, A, R>(
-  self: Param<K, A, R>,
+  <K extends ParamKind>(metavar: string): <A>(self: Param<K, A>) => Param<K, A>
+  <K extends ParamKind, A>(self: Param<K, A>, metavar: string): Param<K, A>
+} = dual(2, <K extends ParamKind, A>(
+  self: Param<K, A>,
   metavar: string
 ) =>
   transformSingle(self, (single) =>
@@ -1983,10 +1980,10 @@ export const withMetavar: {
  * @since 4.1.0
  */
 export const withOptionalValue: {
-  (value: string): <A, R>(self: Param<typeof flagKind, A, R>) => Param<typeof flagKind, A, R>
-  <A, R = never>(self: Param<typeof flagKind, A, R>, value: string): Param<typeof flagKind, A, R>
-} = dual(2, <A, R>(
-  self: Param<typeof flagKind, A, R>,
+  (value: string): <A>(self: Param<typeof flagKind, A>) => Param<typeof flagKind, A>
+  <A>(self: Param<typeof flagKind, A>, value: string): Param<typeof flagKind, A>
+} = dual(2, <A>(
+  self: Param<typeof flagKind, A>,
   value: string
 ) =>
   transformSingle(self, (single) =>
@@ -2020,10 +2017,10 @@ export const withOptionalValue: {
  * @since 4.1.0
  */
 export const withNegation: {
-  (name: string): <A, R>(self: Param<typeof flagKind, A, R>) => Param<typeof flagKind, A, R>
-  <A, R = never>(self: Param<typeof flagKind, A, R>, name: string): Param<typeof flagKind, A, R>
-} = dual(2, <A, R>(
-  self: Param<typeof flagKind, A, R>,
+  (name: string): <A>(self: Param<typeof flagKind, A>) => Param<typeof flagKind, A>
+  <A>(self: Param<typeof flagKind, A>, name: string): Param<typeof flagKind, A>
+} = dual(2, <A>(
+  self: Param<typeof flagKind, A>,
   name: string
 ) =>
   transformSingle(self, (single) =>
@@ -2056,7 +2053,7 @@ export const withNegation: {
  * @category combinators
  * @since 4.1.0
  */
-export const withoutNegation = <A, R = never>(self: Param<typeof flagKind, A, R>): Param<typeof flagKind, A, R> =>
+export const withoutNegation = <A>(self: Param<typeof flagKind, A>): Param<typeof flagKind, A> =>
   transformSingle(self, (single) =>
     makeSingle({
       ...single,
@@ -2088,18 +2085,18 @@ export const withoutNegation = <A, R = never>(self: Param<typeof flagKind, A, R>
  * @since 4.0.0
  */
 export const withSchema: {
-  <A, B, R2 = never>(
-    schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
-  ): <Kind extends ParamKind, R>(
-    self: Param<Kind, A, R>
-  ) => Param<Kind, B, R | Exclude<R2, Environment>>
-  <Kind extends ParamKind, A, B, R = never, R2 = never>(
-    self: Param<Kind, A, R>,
-    schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
-  ): Param<Kind, B, R | Exclude<R2, Environment>>
-} = dual(2, <Kind extends ParamKind, A, B, R, R2 = never>(
-  self: Param<Kind, A, R>,
-  schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
+  <A, B>(
+    schema: Schema.ConstraintCodec<B, A, Environment, unknown>
+  ): <Kind extends ParamKind>(
+    self: Param<Kind, A>
+  ) => Param<Kind, B>
+  <Kind extends ParamKind, A, B>(
+    self: Param<Kind, A>,
+    schema: Schema.ConstraintCodec<B, A, Environment, unknown>
+  ): Param<Kind, B>
+} = dual(2, <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
+  schema: Schema.ConstraintCodec<B, A, Environment, unknown>
 ) => {
   const decodeParam = Schema.decodeUnknownEffect(schema)
   return mapEffect(self, (value) =>
@@ -2128,21 +2125,19 @@ export const withSchema: {
  * @since 4.0.0
  */
 export const orElse: {
-  <B, Kind extends ParamKind, R2 = never>(
-    orElse: LazyArg<Param<Kind, B, R2>>
-  ): <A, R>(self: Param<Kind, A, R>) => Param<Kind, A | B, R | R2>
-  <Kind extends ParamKind, A, B, R = never, R2 = never>(
-    self: Param<Kind, A, R>,
-    orElse: LazyArg<Param<Kind, B, R2>>
-  ): Param<Kind, A | B, R | R2>
-} = dual(2, <Kind extends ParamKind, A, B, R, R2 = never>(
-  self: Param<Kind, A, R>,
-  orElse: LazyArg<Param<Kind, B, R2>>
+  <B, Kind extends ParamKind>(orElse: LazyArg<Param<Kind, B>>): <A>(self: Param<Kind, A>) => Param<Kind, A | B>
+  <Kind extends ParamKind, A, B>(
+    self: Param<Kind, A>,
+    orElse: LazyArg<Param<Kind, B>>
+  ): Param<Kind, A | B>
+} = dual(2, <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
+  orElse: LazyArg<Param<Kind, B>>
 ) =>
   transform(
     self,
-    (parse: Parse<A, R>, alternatives): Parse<A | B, R | R2> => (args: ParsedArgs) =>
-      Effect.catch(parse(args), (error) => parseAlternative(alternatives[0]!() as Parse<B, R2>, args, error)),
+    (parse: Parse<A>, alternatives): Parse<A | B> => (args: ParsedArgs) =>
+      Effect.catch(parse(args), (error) => parseAlternative(alternatives[0]!() as Parse<B>, args, error)),
     [orElse]
   ))
 
@@ -2172,25 +2167,25 @@ export const orElse: {
  * @since 4.0.0
  */
 export const orElseResult: {
-  <Kind extends ParamKind, B, R2 = never>(
-    orElse: LazyArg<Param<Kind, B, R2>>
-  ): <A, R>(self: Param<Kind, A, R>) => Param<Kind, Result.Result<A, B>, R | R2>
-  <Kind extends ParamKind, A, B, R = never, R2 = never>(
-    self: Param<Kind, A, R>,
-    orElse: LazyArg<Param<Kind, B, R2>>
-  ): Param<Kind, Result.Result<A, B>, R | R2>
-} = dual(2, <Kind extends ParamKind, A, B, R, R2 = never>(
-  self: Param<Kind, A, R>,
-  orElse: LazyArg<Param<Kind, B, R2>>
+  <Kind extends ParamKind, B>(
+    orElse: LazyArg<Param<Kind, B>>
+  ): <A>(self: Param<Kind, A>) => Param<Kind, Result.Result<A, B>>
+  <Kind extends ParamKind, A, B>(
+    self: Param<Kind, A>,
+    orElse: LazyArg<Param<Kind, B>>
+  ): Param<Kind, Result.Result<A, B>>
+} = dual(2, <Kind extends ParamKind, A, B>(
+  self: Param<Kind, A>,
+  orElse: LazyArg<Param<Kind, B>>
 ) => {
   return transform(
     self,
-    (parse: Parse<A, R>, alternatives): Parse<Result.Result<A, B>, R | R2> => (args: ParsedArgs) =>
+    (parse: Parse<A>, alternatives): Parse<Result.Result<A, B>> => (args: ParsedArgs) =>
       Effect.catch(
         Effect.map(parse(args), ([leftover, value]) => [leftover, Result.succeed(value)] as const),
         (error) =>
           Effect.map(
-            parseAlternative(alternatives[0]!() as Parse<B, R2>, args, error),
+            parseAlternative(alternatives[0]!() as Parse<B>, args, error),
             ([leftover, value]) => [leftover, Result.fail(value)] as const
           )
       ),
@@ -2203,23 +2198,19 @@ export const orElseResult: {
 // =============================================================================
 
 // Preserve the primary validation error so an absent alternate cannot trigger a default.
-const parseAlternative = <A, R>(
-  parse: Parse<A, R>,
-  args: ParsedArgs,
-  error: CliError.CliError
-): ReturnType<Parse<A, R>> =>
+const parseAlternative = <A>(parse: Parse<A>, args: ParsedArgs, error: CliError.CliError): ReturnType<Parse<A>> =>
   error._tag === "MissingOption" || error._tag === "MissingArgument"
     ? parse(args)
     : Effect.catchTag(parse(args), ["MissingOption", "MissingArgument"], () => Effect.fail(error))
 
-const parsePositional: <A, R>(
+const parsePositional: <A>(
   name: string,
-  primitiveType: Primitive.Primitive<A, R>,
+  primitiveType: Primitive.Primitive<A>,
   args: ParsedArgs
 ) => Effect.Effect<
   readonly [leftover: ReadonlyArray<string>, value: A],
   CliError.CliError,
-  Environment | R
+  Environment
 > = Effect.fnUntraced(function*(name, primitiveType, args) {
   if (args.arguments.length === 0) {
     return yield* new CliError.MissingArgument({ argument: name })
@@ -2240,14 +2231,14 @@ const parsePositional: <A, R>(
   return [args.arguments.slice(1), value] as const
 })
 
-const parseFlag: <A, R>(
+const parseFlag: <A>(
   name: string,
-  primitiveType: Primitive.Primitive<A, R>,
+  primitiveType: Primitive.Primitive<A>,
   args: ParsedArgs
 ) => Effect.Effect<
   readonly [remainingOperands: ReadonlyArray<string>, value: A],
   CliError.CliError,
-  Environment | R
+  Environment
 > = Effect.fnUntraced(function*(name, primitiveType, args) {
   const providedValues = args.flags[name]
 
@@ -2279,18 +2270,18 @@ const parseFlag: <A, R>(
   return [args.arguments, value] as const
 })
 
-const parsePositionalVariadic: <Kind extends ParamKind, A, R>(
-  self: Param<Kind, A, R>,
-  single: Single<Kind, A, R>,
+const parsePositionalVariadic: <Kind extends ParamKind, A>(
+  self: Param<Kind, A>,
+  single: Single<Kind, A>,
   args: ParsedArgs,
   options?: VariadicParamOptions | undefined
 ) => Effect.Effect<
   readonly [remainingOperands: ReadonlyArray<string>, value: ReadonlyArray<A>],
   CliError.CliError,
-  Environment | R
-> = Effect.fnUntraced(function*<A, Kind extends ParamKind, R>(
-  self: Param<Kind, A, R>,
-  single: Single<Kind, A, R>,
+  Environment
+> = Effect.fnUntraced(function*<A, Kind extends ParamKind>(
+  self: Param<Kind, A>,
+  single: Single<Kind, A>,
   args: ParsedArgs,
   options?: VariadicParamOptions | undefined
 ) {
@@ -2324,18 +2315,18 @@ const parsePositionalVariadic: <Kind extends ParamKind, A, R>(
   return [currentArgs, results] as const
 })
 
-const parseOptionVariadic: <Kind extends ParamKind, A, R>(
-  self: Param<Kind, A, R>,
-  single: Single<Kind, A, R>,
+const parseOptionVariadic: <Kind extends ParamKind, A>(
+  self: Param<Kind, A>,
+  single: Single<Kind, A>,
   args: ParsedArgs,
   options?: VariadicParamOptions | undefined
 ) => Effect.Effect<
   readonly [remainingOperands: ReadonlyArray<string>, value: ReadonlyArray<A>],
   CliError.CliError,
-  Environment | R
-> = Effect.fnUntraced(function*<A, Kind extends ParamKind, R>(
-  self: Param<Kind, A, R>,
-  single: Single<Kind, A, R>,
+  Environment
+> = Effect.fnUntraced(function*<A, Kind extends ParamKind>(
+  self: Param<Kind, A>,
+  single: Single<Kind, A>,
   args: ParsedArgs,
   options?: VariadicParamOptions | undefined
 ) {
@@ -2377,29 +2368,29 @@ const parseOptionVariadic: <Kind extends ParamKind, A, R>(
   return [args.arguments, results] as const
 })
 
-type AnyParam<Kind extends ParamKind, A, R> =
-  | Single<Kind, A, R>
-  | Map<Kind, any, A, R>
-  | Transform<Kind, any, A, R>
-  | Optional<Kind, A, R>
-  | Variadic<Kind, A, R>
+type AnyParam<Kind extends ParamKind, A> =
+  | Single<Kind, A>
+  | Map<Kind, any, A>
+  | Transform<Kind, any, A>
+  | Optional<Kind, A>
+  | Variadic<Kind, A>
 
 /**
  * Type-safe param matcher that handles the unsafe casting internally.
  * This provides a clean API for pattern matching on param types while
  * maintaining type safety at the call site.
  */
-const matchParam = <Kind extends ParamKind, A, Z, R>(
-  param: Param<Kind, A, R>,
+const matchParam = <Kind extends ParamKind, A, R>(
+  param: Param<Kind, A>,
   patterns: {
-    Single: (single: Single<Kind, A, R>) => Z
-    Map: <X>(mapped: Map<Kind, X, A, R>) => Z
-    Transform: <X>(mapped: Transform<Kind, X, A, R>) => Z
-    Optional: <X>(optional: Optional<Kind, X, R>) => Z
-    Variadic: <X>(variadic: Variadic<Kind, X, R>) => Z
+    Single: (single: Single<Kind, A>) => R
+    Map: <X>(mapped: Map<Kind, X, A>) => R
+    Transform: <X>(mapped: Transform<Kind, X, A>) => R
+    Optional: <X>(optional: Optional<Kind, X>) => R
+    Variadic: <X>(variadic: Variadic<Kind, X>) => R
   }
-): Z => {
-  const p = param as AnyParam<Kind, A, R>
+): R => {
+  const p = param as AnyParam<Kind, A>
   switch (p._tag) {
     case "Single":
       return patterns.Single(p)
@@ -2418,10 +2409,10 @@ const matchParam = <Kind extends ParamKind, A, Z, R>(
  * Recursively transforms a param by applying a function to any `Single` nodes.
  * This is used internally by combinators like `withAlias` to traverse the param tree.
  */
-const transformSingle = <Kind extends ParamKind, A, R>(
-  param: Param<Kind, A, R>,
-  f: <X>(single: Single<Kind, X, R>) => Single<Kind, X, R>
-): Param<Kind, A, R> => {
+const transformSingle = <Kind extends ParamKind, A>(
+  param: Param<Kind, A>,
+  f: <X>(single: Single<Kind, X>) => Single<Kind, X>
+): Param<Kind, A> => {
   return matchParam(param, {
     Single: (single) => f(single),
     Map: (mapped) => map(transformSingle(mapped.param, f), mapped.f),
@@ -2433,12 +2424,12 @@ const transformSingle = <Kind extends ParamKind, A, R>(
         mapped.fallback,
         mapped.preservesValue
       ),
-    Optional: (p) => optional(transformSingle(p.param, f)) as Param<Kind, A, R>,
+    Optional: (p) => optional(transformSingle(p.param, f)) as Param<Kind, A>,
     Variadic: (p) =>
       variadic(transformSingle(p.param, f), {
         min: Option.getOrUndefined(p.min),
         max: Option.getOrUndefined(p.max)
-      }) as Param<Kind, A, R>
+      }) as Param<Kind, A>
   })
 }
 
@@ -2448,11 +2439,11 @@ const transformSingle = <Kind extends ParamKind, A, R>(
  *
  * @internal
  */
-export const extractSingleParams = <Kind extends ParamKind, A, R = never>(
-  param: Param<Kind, A, R>
-): Array<Single<Kind, unknown, R>> => {
+export const extractSingleParams = <Kind extends ParamKind, A>(
+  param: Param<Kind, A>
+): Array<Single<Kind, unknown>> => {
   return matchParam(param, {
-    Single: (single) => [single as Single<Kind, unknown, R>],
+    Single: (single) => [single as Single<Kind, unknown>],
     Map: (mapped) => extractSingleParams(mapped.param),
     Transform: (mapped) => [
       ...extractSingleParams(mapped.param),
@@ -2582,8 +2573,8 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
 /**
  * Alternative parameters do not identify the selected flag or argument for error reporting.
  */
-const invalidValue = <Kind extends ParamKind, A, R>(
-  self: Param<Kind, A, R>,
+const invalidValue = <Kind extends ParamKind, A>(
+  self: Param<Kind, A>,
   value: unknown,
   expected: string
 ): CliError.InvalidValue | CliError.ValidationError => {
@@ -2605,9 +2596,9 @@ const invalidValue = <Kind extends ParamKind, A, R>(
  *
  * @internal
  */
-export const getUnderlyingSingleOrThrow = <Kind extends ParamKind, A, R = never>(
-  param: Param<Kind, A, R>
-): Single<Kind, A, R> => {
+export const getUnderlyingSingleOrThrow = <Kind extends ParamKind, A>(
+  param: Param<Kind, A>
+): Single<Kind, A> => {
   const singles = extractSingleParams(param)
 
   if (singles.length === 0) {
@@ -2620,7 +2611,7 @@ export const getUnderlyingSingleOrThrow = <Kind extends ParamKind, A, R = never>
     )
   }
 
-  return singles[0] as Single<Kind, A, R>
+  return singles[0] as Single<Kind, A>
 }
 
 /**
@@ -2647,7 +2638,7 @@ export interface ParamMetadata {
  *
  * @internal
  */
-export const getParamMetadata = <Kind extends ParamKind, A, R = never>(param: Param<Kind, A, R>): ParamMetadata => {
+export const getParamMetadata = <Kind extends ParamKind, A>(param: Param<Kind, A>): ParamMetadata => {
   const metadata = collectParamMetadata(param)
   return {
     ...metadata,
@@ -2656,8 +2647,8 @@ export const getParamMetadata = <Kind extends ParamKind, A, R = never>(param: Pa
   }
 }
 
-const collectParamMetadata = <Kind extends ParamKind, A, R>(
-  param: Param<Kind, A, R>
+const collectParamMetadata = <Kind extends ParamKind, A>(
+  param: Param<Kind, A>
 ): Omit<ParamMetadata, "isRequired"> =>
   matchParam(param, {
     Single: () => ({

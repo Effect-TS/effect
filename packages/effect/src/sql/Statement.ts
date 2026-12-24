@@ -175,32 +175,15 @@ export const SpanPropagationEnabled = Context.Reference<boolean>("effect/sql/Spa
  *
  * Defaults to {@link spanName}. Resolved when each statement runs, leaving
  * span attributes such as `db.namespace` and `server.address` unchanged.
- * The second argument's `getQueryText` compiles the statement's SQL on
- * demand, so a generator can name spans after an OpenTelemetry
- * `db.query.summary` derived from the query. It also applies to
- * single-statement batches, but not to multi-statement batches, which are
- * named `BATCH <target>`, or to transaction spans.
  *
- * **Gotchas**
- *
- * `getQueryText` returns the SQL before {@link CurrentTransformer} runs,
- * because the transformer receives the span the name is chosen for.
- *
- * **Example** (Naming spans after the query)
+ * **Example** (Using a stable statement span name)
  *
  * ```ts
  * import { Effect } from "effect"
  * import { Statement } from "effect/sql"
  *
- * // Replace with a SQL summarizer, for example one producing "SELECT users".
- * declare const summarize: (sql: string) => string | undefined
- *
- * const withQuerySpanNames = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
- *   Effect.provideService(
- *     effect,
- *     Statement.SpanNameGenerator,
- *     (spanAttributes, { getQueryText }) => summarize(getQueryText()) ?? Statement.spanName(spanAttributes)
- *   )
+ * const withStableSpanName = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+ *   Effect.provideService(effect, Statement.SpanNameGenerator, () => "sql.execute")
  * ```
  *
  * @stability unstable
@@ -208,10 +191,7 @@ export const SpanPropagationEnabled = Context.Reference<boolean>("effect/sql/Spa
  * @since 4.1.7
  */
 export const SpanNameGenerator = Context.Reference<
-  (
-    spanAttributes: ReadonlyArray<readonly [string, unknown]>,
-    options: { readonly getQueryText: () => string }
-  ) => string
+  (spanAttributes: ReadonlyArray<readonly [string, unknown]>) => string
 >("effect/sql/Statement/SpanNameGenerator", {
   defaultValue: () => spanName
 })
@@ -1517,7 +1497,7 @@ const StatementProto: Omit<
   ): Effect.Effect<XA, E | SqlError> {
     return Effect.withFiber((fiber) =>
       Effect.useSpan(
-        statementSpanName(fiber, this, withoutTransform),
+        fiber.getRef(SpanNameGenerator)(this.spanAttributes),
         { kind: "client" },
         (span) =>
           this.withConnectionSpan(
@@ -1570,7 +1550,9 @@ const StatementProto: Omit<
   get stream(): Stream.Stream<any, SqlError> {
     const self = this as StatementImpl<any>
     return Stream.unwrap(Effect.flatMap(
-      Effect.withFiber((fiber) => Effect.makeSpanScoped(statementSpanName(fiber, self, false), { kind: "client" })),
+      Effect.withFiber((fiber) =>
+        Effect.makeSpanScoped(fiber.getRef(SpanNameGenerator)(self.spanAttributes), { kind: "client" })
+      ),
       (span) =>
         withStatement(self, span, (statement, fiber) => {
           const [sql, params] = statement.compile()
@@ -1622,7 +1604,7 @@ const StatementProto: Omit<
     evaluate(fiber) {
       const span = internalEffect.makeSpanUnsafe(
         fiber,
-        statementSpanName(fiber, this, false),
+        fiber.getRef(SpanNameGenerator)(this.spanAttributes),
         { kind: "client" }
       )
       const clock = fiber.getRef(Clock)
@@ -1655,15 +1637,6 @@ const StatementProto: Omit<
     }
   }
 }
-
-const statementSpanName = (
-  fiber: Fiber.Fiber<unknown, unknown>,
-  self: StatementImpl<unknown>,
-  withoutTransform: boolean
-): string =>
-  fiber.getRef(SpanNameGenerator)(self.spanAttributes, {
-    getQueryText: () => self.compile(withoutTransform)[0]
-  })
 
 /**
  * Runs `f` on a connection from the borrower, or one acquired for the call.
@@ -1732,11 +1705,10 @@ export const executeBatch = (
   if (statements.length === 0) return Effect.succeed([])
   // OpenTelemetry names multi-statement batches `BATCH <target>`.
   const isBatch = statements.length > 1
-  return Effect.withFiber((fiber) => {
-    const name = isBatch
-      ? batchSpanName(spanAttributes)
-      : fiber.getRef(SpanNameGenerator)(spanAttributes, { getQueryText: () => statements[0].compile()[0] })
-    return Effect.useSpan(name, { kind: "client" }, (span) => {
+  const target = spanTarget(spanAttributes)
+  const name = !isBatch ? spanName(spanAttributes) : target === undefined ? "BATCH" : `BATCH ${target}`
+  return Effect.useSpan(name, { kind: "client" }, (span) =>
+    Effect.withFiber((fiber) => {
       const transform = fiber.getRef(CurrentTransformer)
       const impls = statements as ReadonlyArray<StatementImpl<unknown>>
       const resolved = transform === undefined
@@ -1765,13 +1737,7 @@ export const executeBatch = (
                 return transformRows === undefined ? rows : transformRows(rows)
               })))
       })
-    })
-  })
-}
-
-const batchSpanName = (spanAttributes: ReadonlyArray<readonly [string, unknown]>): string => {
-  const target = spanTarget(spanAttributes)
-  return target === undefined ? "BATCH" : `BATCH ${target}`
+    }))
 }
 
 const isSegment = (u: unknown): u is Segment => hasProperty(u, SegmentTypeId)

@@ -99,9 +99,11 @@ const decodeProtectedHeader = Schema.decodeUnknownOption(ProtectedHeader)
  * **Example** (Encrypting and decrypting a message)
  *
  * ```ts import.meta.vitest
- * import { Effect, Redacted } from "effect"
- * import { Aead } from "effect/crypto"
+ * import { Effect, Layer, Redacted } from "effect"
+ * import { Aead, SecureRandom } from "effect/crypto"
  * import { Jwe, Jwk } from "effect/jose"
+ *
+ * const layer = Aead.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto))
  *
  * const plaintext = await Effect.runPromise(Effect.gen(function*() {
  *   // Fixed public example material; generate application secrets securely.
@@ -112,7 +114,7 @@ const decodeProtectedHeader = Schema.decodeUnknownOption(ProtectedHeader)
  *   const token = yield* Jwe.encrypt(new TextEncoder().encode("private message"), key)
  *   const decrypted = yield* Jwe.decrypt(token, key)
  *   return new TextDecoder().decode(decrypted.plaintext)
- * }).pipe(Effect.provide(Aead.layerWebCrypto)))
+ * }).pipe(Effect.provide(layer)))
  * plaintext // => "private message"
  * ```
  *
@@ -128,7 +130,7 @@ export const encrypt = Effect.fnUntraced(function*<
   plaintext: Uint8Array,
   key: SecretKey<"dir">,
   header?: Header & H
-): Effect.fn.Return<Redacted.Redacted<string>, JoseError.JoseError, Aead.Aead> {
+): Effect.fn.Return<Redacted.Redacted<string>, JoseError.JoseError, Aead.Aead | SecureRandom.SecureRandom> {
   const protectedHeader = yield* encodeHeader({ alg: "dir", enc: "A256GCM" }, key.kid, header, ["crit", "zip"])
   const random = yield* SecureRandom.SecureRandom
   const aead = yield* Aead.Aead

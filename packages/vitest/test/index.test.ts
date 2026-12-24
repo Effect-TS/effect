@@ -1,4 +1,5 @@
 import {
+  addEqualityTesters,
   afterAll,
   assert,
   beforeAll,
@@ -13,7 +14,22 @@ import {
   type TestError
 } from "@effect/vitest"
 import * as testAssert from "@effect/vitest/utils"
-import { Clock, Context, Duration, Effect, Fiber, Layer, Schema } from "effect"
+import {
+  BigDecimal,
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Equal,
+  Exit,
+  Fiber,
+  HashMap,
+  HashSet,
+  Layer,
+  Option,
+  Redacted,
+  Schema
+} from "effect"
 import * as Arbitrary from "effect/Arbitrary"
 import { TestClock } from "effect/testing"
 
@@ -740,4 +756,65 @@ describe("property failures", () => {
       ),
     { fails: true, timeout: 10, arbitrary: { runs: 1, maxDiscards: 0, seed: "property-timeout" } }
   )
+})
+
+describe("addEqualityTesters", () => {
+  addEqualityTesters()
+
+  it("compares HashSet values after Equal.equals", () => {
+    const set = HashSet.make("a")
+    expect(Equal.equals(set, HashSet.make("a"))).toBe(true)
+    expect(set).toEqual(HashSet.make("a"))
+    expect(set).toStrictEqual(HashSet.make("a"))
+    expect(set).not.toEqual(HashSet.make("b"))
+  })
+
+  it("compares HashMap values created via mutate", () => {
+    const map = HashMap.mutate(HashMap.empty<string, number>(), (draft) => {
+      HashMap.set(draft, "a", 1)
+    })
+    expect(map).toEqual(HashMap.make(["a", 1]))
+    expect(map).toStrictEqual(HashMap.make(["a", 1]))
+    expect({ map }).toEqual({ map: HashMap.make(["a", 1]) })
+    expect(map).not.toEqual(HashMap.make(["a", 2]))
+  })
+
+  it("compares Equal values by Equal.equals", () => {
+    expect(BigDecimal.make(10n, 1)).toEqual(BigDecimal.make(1n, 0))
+    expect(Duration.millis(1)).toEqual(Duration.nanos(1_000_000n))
+    expect(Redacted.make("a")).toEqual(Redacted.make("a"))
+    expect(Redacted.make("a")).not.toEqual(Redacted.make("b"))
+  })
+
+  it("evaluates asymmetric matchers inside Equal values", () => {
+    const number = expect.any(Number)
+    expect(Option.some(1)).toEqual(Option.some(number))
+    expect(Option.some("a")).not.toEqual(Option.some(number))
+    expect(Option.none()).not.toEqual(Option.some(number))
+    expect(Exit.fail(1)).toStrictEqual(Exit.fail(number))
+    expect(Exit.die(1)).not.toEqual(Exit.fail(number))
+    expect(Option.some({ a: 1, b: 2 })).toEqual(Option.some(expect.objectContaining({ a: 1 })))
+    expect(Option.some(new Map([["a", 1]]))).toEqual(Option.some(new Map([["a", number]])))
+    const key = Symbol("key")
+    expect(Option.some({ [key]: 1 })).toEqual(Option.some({ [key]: number }))
+    expect(Option.some(new Error("a", { cause: 1 }))).toEqual(Option.some(new Error("a", { cause: number })))
+  })
+
+  it("does not evaluate asymmetric matchers inside HashMap and HashSet values", () => {
+    const number = expect.any(Number)
+    expect(HashMap.make(["a", 1])).not.toEqual(HashMap.make(["a", number]))
+    expect(HashSet.make(1)).not.toEqual(HashSet.make(number))
+    expect(Option.some(HashMap.make(["a", 1]))).not.toEqual(Option.some(HashMap.make(["a", number])))
+  })
+
+  it("compares Equal values next to an asymmetric matcher by Equal.equals", () => {
+    const actual = Option.some({ id: 1, secret: Redacted.make("a") })
+    const id = expect.any(Number)
+    expect(actual).toEqual(Option.some({ id, secret: Redacted.make("a") }))
+    expect(actual).not.toEqual(Option.some({ id, secret: Redacted.make("b") }))
+  })
+
+  it("matches Equal values against plain objects", () => {
+    expect(Option.some({ a: 1, b: 2 })).toMatchObject({ value: { a: 1 } })
+  })
 })

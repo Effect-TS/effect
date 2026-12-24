@@ -1,6 +1,7 @@
 import type { DurableObjectNamespace, DurableObjectState } from "@cloudflare/workers-types"
 import * as SqliteClient from "@effect/sql-sqlite-do/SqliteClient"
-import { Effect, Exit, Fiber, Scheduler } from "effect"
+import { Effect, Exit, Fiber, Scheduler, Stream } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
 
 export class TransactionObject {
@@ -19,6 +20,31 @@ export class TransactionObject {
         yield* Effect.forEach(
           [1, 2, 3],
           (id) => sql.withTransaction(Effect.andThen(sql`INSERT INTO writes VALUES (${id})`, Effect.sleep(0))),
+          { concurrency: "unbounded", discard: true }
+        )
+        return { rows: yield* sql`SELECT count(*) AS n FROM writes` }
+      }
+      if (mode === "/concurrent-clients") {
+        const clients = yield* Effect.replicateEffect(SqliteClient.make({ storage }), 4).pipe(
+          Effect.provide(Reactivity.layer)
+        )
+        // Four clients and three kinds of work give every client each kind.
+        yield* Effect.forEach(
+          Array.from({ length: 12 }, (_, id) => id),
+          (id) => {
+            const client = clients[id % clients.length]
+            const next = clients[(id + 1) % clients.length]
+            const insert = client`INSERT INTO writes VALUES (${id})`
+            return id % 3 === 0
+              ? client.withTransaction(Effect.andThen(insert, Effect.sleep(0)))
+              : id % 3 === 1
+              ? insert
+              // Keeps a cursor open while other statements and transactions run.
+              : client`SELECT 1 UNION ALL SELECT 2`.stream.pipe(
+                Stream.mapEffect(() => next`SELECT count(*) FROM writes`),
+                Stream.runDrain
+              )
+          },
           { concurrency: "unbounded", discard: true }
         )
         return { rows: yield* sql`SELECT count(*) AS n FROM writes` }

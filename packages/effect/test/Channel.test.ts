@@ -205,6 +205,67 @@ describe("Channel", () => {
         assert.deepStrictEqual(result, [[0, 1, 1], [2, 3]])
       }))
 
+    for (
+      const [name, make] of [
+        ["fromIterator", (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIterator(iter)],
+        [
+          "fromIteratorArray",
+          (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIteratorArray(iter, 1)
+        ]
+      ] as const
+    ) {
+      it.effect(`${name} closes the source iterator only on early close`, () =>
+        Effect.gen(function*() {
+          let returns = 0
+          let index = 0
+          const iterator: Iterator<number> = {
+            next: () => index < 2 ? { done: false, value: ++index } : { done: true, value: undefined },
+            return: () => {
+              returns++
+              return { done: true, value: undefined }
+            }
+          }
+          yield* Channel.runDrain(make(() => iterator))
+          assert.strictEqual(returns, 0)
+
+          iterator.next = () => {
+            throw new Error("boom")
+          }
+          yield* Channel.runDrain(make(() => iterator)).pipe(Effect.exit)
+          assert.strictEqual(returns, 0)
+
+          const interrupted = yield* Channel.runDrain(make(() => {
+            Fiber.getCurrent()!.interruptUnsafe()
+            return iterator
+          })).pipe(Effect.forkChild)
+          yield* Fiber.await(interrupted)
+          assert.strictEqual(returns, 1)
+        }))
+
+      it.effect(`${name} accesses the source iterator as for...of does`, () =>
+        Effect.gen(function*() {
+          const log: Array<string> = []
+          const iterator: Iterator<number> = {
+            next: () => ({
+              get done() {
+                log.push("done")
+                return false
+              },
+              get value() {
+                log.push("value")
+                return 1
+              }
+            }),
+            get return() {
+              log.push("return")
+              return () => ({ done: true as const, value: undefined })
+            }
+          }
+          yield* Effect.scoped(Effect.flatten(Channel.toPull(make(() => iterator))))
+          assert.deepStrictEqual(log, ["done", "value", "return"])
+        }))
+    }
+
     it.effect("fromIteratorArray - normalizes the chunk size", () =>
       Effect.gen(function*() {
         const results = yield* Effect.forEach([Number.NaN, -1, 0.5, 1.9], (chunkSize) =>
