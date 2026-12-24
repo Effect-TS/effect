@@ -4,9 +4,7 @@ import { BrowserHost, Html } from "effect/ui/html"
 import { VirtualList } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
-const horizontal = search.has("horizontal")
 const root = document.getElementById("root")!
-root.classList.toggle("horizontal", horizontal)
 if (search.has("rtl")) root.dir = "rtl"
 // `?contained` makes an RTL body the containing block of fixed elements.
 if (search.has("contained")) {
@@ -18,19 +16,22 @@ root.style.zoom = search.get("zoom") ?? ""
 const target = search.has("dialog") ? root.appendChild(document.createElement("dialog")) : root
 if (target instanceof HTMLDialogElement) target.showModal()
 
+const Message = UiSchema.TaggedEnum({ Turned: {} })
+
 // Five 20px items fill the viewport, so the sixth's size is the scroll limit.
 const Page = Html.component({
   name: "Page",
   props: Schema.Struct({}),
-  model: Schema.Struct({}),
-  message: UiSchema.TaggedEnum({ Ignored: {} })
+  model: Schema.Struct({ horizontal: Schema.Boolean }),
+  message: Message
 }).make({
-  init: () => ({}),
-  update: { Ignored: ($) => $.model },
-  view: (h) =>
-    h.div(
+  init: () => ({ horizontal: search.has("horizontal") }),
+  update: { Turned: () => ({ horizontal: true }) },
+  view: (h, { horizontal }) =>
+    h.div.class(horizontal ? "horizontal" : "vertical").children([
+      h.button.attrs({ id: "turn", hidden: "" }).on("click", Message.Turned()),
       VirtualList(h, {
-        props: { count: 6, itemSize: 20, followEnd: true, ...(horizontal ? { horizontal } : {}) },
+        props: { count: 6, itemSize: 20, followEnd: true, horizontal },
         onEmit: () => undefined,
         view: (list) =>
           list.viewport(h.div.class("viewport")).children([
@@ -42,7 +43,7 @@ const Page = Html.component({
             h.div.class("footer")
           ])
       })
-    )
+    ])
 })
 
 BrowserHost.mount(Page, {}, target).pipe(

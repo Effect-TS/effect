@@ -492,6 +492,7 @@ const limitProbe = (list: HTMLElement, viewport: HTMLElement | null, horizontal:
   let armed = 0
   return {
     viewport,
+    horizontal,
     element,
     arm: (limit: number) => {
       const next = rest + limit - room()
@@ -500,6 +501,7 @@ const limitProbe = (list: HTMLElement, viewport: HTMLElement | null, horizontal:
       armed = scroller.scrollTop
     },
     // If anything else changed size, the viewport may never have had this limit.
+    // A change that has since been undone can't be seen.
     clamped: (top: number, limit: number) =>
       scroller.scrollTop < armed && Math.abs(top - scroller.scrollTop) < 1 && Math.abs(room() - limit) < 1
   }
@@ -1081,7 +1083,7 @@ const TrackVirtualList = Mount.makeStream(
           const following = args.threshold !== null
           if (
             following
-              ? probe?.viewport === ownViewport && probe.element.isConnected
+              ? probe?.viewport === ownViewport && probe.horizontal === args.horizontal && probe.element.isConnected
               : probe === null
           ) return
           probe?.element.remove()

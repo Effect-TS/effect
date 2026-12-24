@@ -62,11 +62,19 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
       return { scrollHeight, scrollWidth }
     })
 
-  for (const query of ["", "?horizontal", "?horizontal&rtl", "?dialog", "?zoom=2", "?horizontal&rtl&contained"]) {
+  // `?turned` turns a vertical list horizontal.
+  for (
+    const query of ["", "?horizontal", "?horizontal&rtl", "?turned", "?dialog", "?zoom=2", "?horizontal&rtl&contained"]
+  ) {
     for (const { kept, name, steps } of cases) {
       const what = `${name} (${query})`
       await page.goto(url + "virtual-list.html" + query)
       await page.waitForSelector(".item[data-index='5']")
+      if (query === "?turned") {
+        await settle()
+        await page.evaluate(() => document.querySelector("#turn").click())
+        await page.waitForSelector(".horizontal")
+      }
       await page.evaluate(() => {
         const rtl = document.querySelector("[dir=rtl]") !== null
         document.querySelector(".viewport").scrollTo(rtl ? -1e6 : 1e6, 1e6)
