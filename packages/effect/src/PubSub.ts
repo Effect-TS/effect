@@ -160,6 +160,13 @@ export declare namespace PubSub {
   export interface Strategy<in out A> {
     /**
      * Describes any finalization logic associated with this strategy.
+     *
+     * **Details**
+     *
+     * `PubSub.shutdown` runs this before it closes the subscriptions, so that
+     * waiting publishers can be interrupted before closing a subscription frees
+     * space for them. It must not wait for subscribers to finish, as they are
+     * only interrupted afterwards.
      */
     readonly shutdown: Effect.Effect<void>
 
@@ -842,8 +849,10 @@ export const isEmpty = <A>(self: PubSub<A>): Effect.Effect<boolean> => Effect.ma
 export const shutdown = <A>(self: PubSub<A>): Effect.Effect<void> =>
   Effect.uninterruptible(Effect.withFiber((fiber) => {
     MutableRef.set(self.shutdownFlag, true)
-    return Scope.close(self.scope, Exit.interrupt(fiber.id)).pipe(
-      Effect.andThen(self.strategy.shutdown),
+    // Closing a subscription frees space, which would admit waiting publishers
+    // instead of interrupting them.
+    return self.strategy.shutdown.pipe(
+      Effect.ensuring(Scope.close(self.scope, Exit.interrupt(fiber.id))),
       Effect.when(self.shutdownHook.open),
       Effect.asVoid
     )
