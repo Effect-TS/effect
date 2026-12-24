@@ -34,6 +34,7 @@ import * as Net from "node:net"
 import type { Duplex } from "node:stream"
 import * as Tls from "node:tls"
 import type { ConnectionOptions } from "node:tls"
+import { tlsServerEndPoint } from "./internal/channelBinding.ts"
 import { resolveConfig, type ResolvedConfig } from "./internal/config.ts"
 import { type ConnectionInternals, internalsKey, rootConnectSpan } from "./internal/connection.ts"
 import * as PasswordInternal from "./internal/password.ts"
@@ -100,6 +101,25 @@ export interface Config {
   readonly port?: number | undefined
   readonly path?: string | undefined
   readonly ssl?: boolean | ConnectionOptions | undefined
+  /**
+   * Binds SCRAM logins to the server's TLS certificate, so a proxy that
+   * terminates TLS cannot relay them. Overrides the URL's `channel_binding`.
+   *
+   * **Details**
+   *
+   * - `"prefer"` (the default) uses channel binding when the server offers it
+   *   over TLS.
+   * - `"require"` fails unless a channel-bound login completes. It needs TLS and
+   *   never sends the password to a server that asks for another method.
+   * - `"disable"` never uses channel binding.
+   *
+   * **Gotchas**
+   *
+   * Logins fail behind a proxy that terminates TLS but forwards the server's
+   * `SCRAM-SHA-256-PLUS` offer, as they do with `psql`. Use `"disable"` if you
+   * trust the proxy.
+   */
+  readonly channelBinding?: "disable" | "prefer" | "require" | undefined
   readonly database?: string | undefined
   readonly username?: string | undefined
   /**
@@ -2489,6 +2509,7 @@ const connect = (
     let parser: PgProtocol.Parser<unknown> | undefined
     let sslErrorParser: PgProtocol.Parser | undefined
     let scram: PgAuth.ScramState | undefined
+    let channelBound = false
     let processId = 0
     let secretKey = 0
 
@@ -2522,7 +2543,16 @@ const connect = (
         "refused"
       )
 
-    const password = (): string | undefined => {
+    // Every password-based method asks here first, so `require` never answers an
+    // unbound one, even after the server has offered channel binding.
+    const password = (bound: boolean): string | undefined => {
+      if (config.channelBinding === "require" && !bound) {
+        failAuth(
+          new Error("The server did not offer SCRAM-SHA-256-PLUS, or its certificate does not support channel binding"),
+          "PgConnection: Channel binding is required but not available"
+        )
+        return undefined
+      }
       if (resolvedPassword === undefined) {
         failAuth(
           new Error("The server requested password authentication"),
@@ -2541,13 +2571,13 @@ const connect = (
         case "ParameterStatus":
           return
         case "AuthenticationCleartextPassword": {
-          const secret = password()
+          const secret = password(false)
           if (secret === undefined) return
           socket.write(PgProtocol.encodePasswordMessage({ password: secret }))
           return
         }
         case "AuthenticationMD5Password": {
-          const secret = password()
+          const secret = password(false)
           if (secret === undefined) return
           const hashed = PgAuth.md5Password({ user: config.username, password: secret, salt: message.salt })
           if (EffectResult.isFailure(hashed)) {
@@ -2557,21 +2587,30 @@ const connect = (
           return
         }
         case "AuthenticationSASL": {
-          if (!message.mechanisms.includes(PgAuth.SCRAM_SHA_256)) {
+          const binding = encrypted && config.channelBinding !== "disable"
+            ? tlsServerEndPoint(socket as Tls.TLSSocket)
+            : undefined
+          channelBound = binding !== undefined && message.mechanisms.includes(PgAuth.SCRAM_SHA_256_PLUS)
+          const mechanism = channelBound ? PgAuth.SCRAM_SHA_256_PLUS : PgAuth.SCRAM_SHA_256
+          if (!message.mechanisms.includes(mechanism)) {
             return failAuth(
               new Error(`Unsupported SASL mechanisms: ${message.mechanisms.join(", ")}`),
               `PgConnection: Only ${PgAuth.SCRAM_SHA_256} is supported`
             )
           }
-          const secret = password()
+          const secret = password(channelBound)
           if (secret === undefined) return
-          const init = PgAuth.scramInit({ password: secret, nonce: randomBytes(18).toString("base64") })
+          const init = PgAuth.scramInit({
+            password: secret,
+            nonce: randomBytes(18).toString("base64"),
+            channelBinding: channelBound ? binding : binding && "not-offered"
+          })
           if (EffectResult.isFailure(init)) {
             return failAuth(init.failure, "PgConnection: SCRAM authentication failed")
           }
           scram = init.success.state
           socket.write(PgProtocol.encodeSASLInitialResponse({
-            mechanism: PgAuth.SCRAM_SHA_256,
+            mechanism,
             initialResponse: init.success.response
           }))
           return
@@ -2618,6 +2657,12 @@ const connect = (
             return failAuth(
               new Error("The server completed authentication without proving its identity"),
               "PgConnection: SCRAM exchange did not complete"
+            )
+          }
+          if (config.channelBinding === "require" && !channelBound) {
+            return failAuth(
+              new Error("The server completed authentication without channel binding"),
+              "PgConnection: Channel binding is required but was not used"
             )
           }
           done = true

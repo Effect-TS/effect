@@ -1,14 +1,15 @@
 /**
- * Password authentication for the PostgreSQL protocol: MD5 and
- * SCRAM-SHA-256.
+ * Password authentication for the PostgreSQL protocol: MD5, SCRAM-SHA-256 and
+ * SCRAM-SHA-256-PLUS.
  *
  * Message framing lives in `PgProtocol` - SASL payloads travel as opaque
  * bytes - so this module only computes what goes inside them. Cleartext
  * authentication needs nothing from here; send the password as a
  * `PasswordMessage`.
  *
- * `SCRAM-SHA-256-PLUS` is not implemented: channel binding needs the TLS
- * socket, which this codec does not own. Passwords are used as UTF-8 without
+ * `SCRAM-SHA-256-PLUS` needs the `tls-server-end-point` data of the TLS
+ * session, which the caller supplies because this codec does not own the
+ * socket. Passwords are used as UTF-8 without
  * SASLprep normalisation, so non-ASCII passwords that require normalisation
  * are not supported. Server iteration counts above 1,000,000 are rejected
  * before password derivation.
@@ -19,6 +20,7 @@
 import * as Data from "effect/Data"
 import * as Base64 from "effect/encoding/Base64"
 import * as Result from "effect/Result"
+import { Buffer } from "node:buffer"
 import { createHash, createHmac, pbkdf2Sync } from "node:crypto"
 
 /**
@@ -118,13 +120,22 @@ export const md5Password = (options: {
 }): Result.Result<string, AuthError> => result(() => md5PasswordUnsafe(options))
 
 /**
- * The only SASL mechanism this module implements.
+ * The SASL mechanism for SCRAM without channel binding.
  *
  * @stability unstable
  * @category SCRAM
  * @since 4.0.0
  */
 export const SCRAM_SHA_256 = "SCRAM-SHA-256"
+
+/**
+ * The SASL mechanism for SCRAM bound to the server's TLS certificate.
+ *
+ * @stability unstable
+ * @category SCRAM
+ * @since 4.2.3
+ */
+export const SCRAM_SHA_256_PLUS = "SCRAM-SHA-256-PLUS"
 
 /**
  * State after the client's first message, awaiting the server's challenge.
@@ -138,6 +149,8 @@ export interface ScramFirst {
   readonly password: string
   readonly clientNonce: string
   readonly clientFirstMessageBare: string
+  /** The `c=` attribute: base64 of the GS2 header and any channel binding data. */
+  readonly channelBinding: string
 }
 
 /**
@@ -175,10 +188,6 @@ export interface ScramSaltedPassword {
  */
 export type ScramState = ScramFirst | ScramFinal
 
-const GS2_HEADER = "n,,"
-/** Base64 of the GS2 header, the `c=` attribute value without channel binding. */
-const CHANNEL_BINDING = "biws"
-
 const parseAttributes = (message: string): Map<string, string> => {
   const attributes = new Map<string, string>()
   for (const part of message.split(",")) {
@@ -204,7 +213,7 @@ const attribute = (attributes: Map<string, string>, key: string): string =>
  * randomness.
  *
  * The successful result contains the `initialResponse` bytes for a
- * `SASLInitialResponse` message with mechanism `SCRAM_SHA_256`.
+ * `SASLInitialResponse` message.
  *
  * @category SCRAM
  * @since 4.0.0
@@ -212,24 +221,41 @@ const attribute = (attributes: Map<string, string>, key: string): string =>
 const scramInitUnsafe = (options: {
   readonly password: string
   readonly nonce: string
+  readonly channelBinding?: Uint8Array | "not-offered" | undefined
 }): { readonly state: ScramFirst; readonly response: Uint8Array } => {
   if (!/^[\x21-\x2b\x2d-\x7e]+$/.test(options.nonce)) {
     return fail("SCRAM nonce must contain only printable ASCII characters other than comma")
   }
   const clientFirstMessageBare = `n=,r=${options.nonce}`
+  const binding = options.channelBinding
+  const gs2Header = binding === undefined ? "n,," : binding === "not-offered" ? "y,," : "p=tls-server-end-point,,"
+  const header = textEncoder.encode(gs2Header)
   return {
     state: {
       _tag: "ScramFirst",
       password: options.password,
       clientNonce: options.nonce,
-      clientFirstMessageBare
+      clientFirstMessageBare,
+      channelBinding: toBase64(binding instanceof Uint8Array ? Buffer.concat([header, binding]) : header)
     },
-    response: textEncoder.encode(GS2_HEADER + clientFirstMessageBare)
+    response: textEncoder.encode(gs2Header + clientFirstMessageBare)
   }
 }
 
 /**
- * Creates the first SCRAM-SHA-256 client message.
+ * Creates the first SCRAM client message.
+ *
+ * **Details**
+ *
+ * `channelBinding` selects how the exchange treats the TLS session:
+ *
+ * - `tls-server-end-point` bytes bind the login to the server's certificate.
+ *   Send the response with mechanism `SCRAM_SHA_256_PLUS`.
+ * - `"not-offered"` tells the server that the client supports channel binding
+ *   but was not offered it, so a server that did offer it detects the downgrade.
+ *   Send the response with mechanism `SCRAM_SHA_256`.
+ * - When omitted, the client does not support channel binding. Send the response
+ *   with mechanism `SCRAM_SHA_256`.
  *
  * @stability unstable
  * @category SCRAM
@@ -238,6 +264,7 @@ const scramInitUnsafe = (options: {
 export const scramInit = (options: {
   readonly password: string
   readonly nonce: string
+  readonly channelBinding?: Uint8Array | "not-offered" | undefined
 }): Result.Result<{ readonly state: ScramFirst; readonly response: Uint8Array }, AuthError> =>
   result(() => scramInitUnsafe(options))
 
@@ -291,7 +318,7 @@ const scramContinueUnsafe = (
     }
   const clientKey = hmacSha256(saltedPassword.bytes, textEncoder.encode("Client Key"))
   const storedKey = sha256(clientKey)
-  const clientFinalMessageWithoutProof = `c=${CHANNEL_BINDING},r=${nonce}`
+  const clientFinalMessageWithoutProof = `c=${state.channelBinding},r=${nonce}`
   const authMessage = textEncoder.encode(
     `${state.clientFirstMessageBare},${serverFirstMessage},${clientFinalMessageWithoutProof}`
   )

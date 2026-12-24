@@ -177,6 +177,8 @@ const dumpConnection = Effect.fnUntraced(function*(options: PgClientConfig) {
       application_name: startup.application_name,
       options: startup.options,
       connect_timeout: connectTimeout,
+      // "prefer" is also libpq's default, and libpq before 13 rejects the parameter
+      channel_binding: config.channelBinding === "prefer" ? undefined : config.channelBinding,
       ...yield* tlsParameters(config)
     }),
     password: yield* Password.resolve(config.password)

@@ -1212,11 +1212,14 @@ describe("PgConnection in-process server", () => {
       return Buffer.concat([Buffer.from([tag]), derLength(body.length), body])
     }
 
-    const makeTlsCertificate = () => {
+    const makeTlsCertificate = (digest: "sha256" | "sha384" = "sha256") => {
       const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
       const spki = publicKey.export({ type: "spki", format: "der" })
-      // ecdsa-with-SHA256 (1.2.840.10045.4.3.2), so RFC 5929 tls-server-end-point uses SHA-256.
-      const algorithm = der(0x30, der(0x06, Buffer.from([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])))
+      // ecdsa-with-SHA256 is 1.2.840.10045.4.3.2 and ecdsa-with-SHA384 is 1.2.840.10045.4.3.3.
+      const algorithm = der(
+        0x30,
+        der(0x06, Buffer.from([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, digest === "sha256" ? 0x02 : 0x03]))
+      )
       const subject = der(
         0x30,
         der(0x31, der(0x30, der(0x06, Buffer.from([0x55, 0x04, 0x03])), der(0x0c, Buffer.from("localhost"))))
@@ -1237,13 +1240,13 @@ describe("PgConnection in-process server", () => {
         spki,
         der(0xa3, der(0x30, san))
       )
-      const signature = sign("sha256", tbs, privateKey)
+      const signature = sign(digest, tbs, privateKey)
       const certDer = der(0x30, tbs, algorithm, der(0x03, Buffer.from([0]), signature))
       const certPem = `-----BEGIN CERTIFICATE-----\n${
         certDer.toString("base64").replace(/.{1,64}/g, "$&\n")
       }-----END CERTIFICATE-----\n`
       const keyPem = privateKey.export({ type: "pkcs8", format: "pem" })
-      const bindingHash = createHash("sha256").update(certDer).digest()
+      const bindingHash = createHash(digest).update(certDer).digest()
       return { certPem, keyPem, bindingHash }
     }
 
@@ -1295,7 +1298,7 @@ describe("PgConnection in-process server", () => {
         readonly password: string
         readonly mechanisms: ReadonlyArray<string>
         readonly expectedBindingHash?: Buffer | undefined
-        readonly requirePlus: boolean
+        readonly expectedGs2Header?: string | undefined
       }
     ) => {
       const salt = Buffer.from("0123456789abcdef")
@@ -1320,13 +1323,16 @@ describe("PgConnection in-process server", () => {
           const initialResponse = responseLength > 0
             ? message.subarray(nul + 5, nul + 5 + responseLength).toString("utf8")
             : ""
-          if (!options.mechanisms.includes(mechanism) || (options.requirePlus && mechanism !== "SCRAM-SHA-256-PLUS")) {
-            socket.end(errorResponse([["S", "FATAL"], ["C", "28P01"], ["M", "SCRAM-SHA-256-PLUS required"]]))
-            return
-          }
           const firstComma = initialResponse.indexOf(",")
           const secondComma = initialResponse.indexOf(",", firstComma + 1)
           gs2Header = initialResponse.slice(0, secondComma + 1)
+          if (
+            !options.mechanisms.includes(mechanism) ||
+            (options.expectedGs2Header !== undefined && gs2Header !== options.expectedGs2Header)
+          ) {
+            socket.end(errorResponse([["S", "FATAL"], ["C", "28P01"], ["M", `Unexpected ${mechanism} ${gs2Header}`]]))
+            return
+          }
           clientFirstBare = initialResponse.slice(secondComma + 1)
           const clientNonce = parseScramAttributes(clientFirstBare).get("r") ?? ""
           serverNonce = `${clientNonce}servernonce`
@@ -1380,6 +1386,8 @@ describe("PgConnection in-process server", () => {
       {
         name: "sslmode=disable",
         url: "postgres://test:secret@localhost/db?sslmode=disable&channel_binding=require",
+        message:
+          "PgConnection: Channel binding is required but TLS is off. Set sslmode=require in the URL, or the ssl option",
         stream: () => {
           const socket: Duplex = new Duplex({
             read() {},
@@ -1394,15 +1402,16 @@ describe("PgConnection in-process server", () => {
       {
         name: "plaintext TLS fallback",
         url: "postgres://test:secret@localhost/db?sslmode=prefer&channel_binding=require",
+        message: "PgConnection: Server refused TLS",
         stream: () => makeSslStream("N", false).socket
       }
-    ])("channel_binding=require fails without TLS ($name)", ({ stream, url }) =>
+    ])("channel_binding=require fails without TLS ($name)", ({ message, stream, url }) =>
       Effect.gen(function*() {
         const error = yield* Effect.flip(PgConnection.make({
           url: Redacted.make(url),
           stream
         }))
-        assert.isTrue(error.reason._tag === "ConnectionError" || error.reason._tag === "AuthenticationError")
+        assert.strictEqual(error.reason.message, message)
       }))
 
     it.live.each([
@@ -1437,8 +1446,7 @@ describe("PgConnection in-process server", () => {
         serve: (socket: Tls.TLSSocket) => {
           attachScramServer(socket, {
             password: "secret",
-            mechanisms: ["SCRAM-SHA-256"],
-            requirePlus: false
+            mechanisms: ["SCRAM-SHA-256"]
           })
         }
       }
@@ -1454,7 +1462,8 @@ describe("PgConnection in-process server", () => {
             ssl: { ca: cert.certPem }
           }))
 
-          assert.isTrue(error.reason._tag === "AuthenticationError" || error.reason._tag === "ConnectionError")
+          assert.strictEqual(error.reason._tag, "AuthenticationError")
+          assert.match(error.reason.message, /^PgConnection: Channel binding is required/)
         })
     )
 
@@ -1466,8 +1475,7 @@ describe("PgConnection in-process server", () => {
           attachScramServer(socket, {
             password: "secret",
             mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
-            expectedBindingHash: backendCert.bindingHash,
-            requirePlus: false
+            expectedBindingHash: backendCert.bindingHash
           })
         })
 
@@ -1479,25 +1487,80 @@ describe("PgConnection in-process server", () => {
         assert.strictEqual(error.reason._tag, "AuthenticationError")
       }))
 
-    it.live("channel_binding=require completes SCRAM-SHA-256-PLUS bound to the TLS certificate", () =>
+    it.live("channel_binding=require never sends the password after a SCRAM-SHA-256-PLUS offer is withdrawn", () =>
       Effect.gen(function*() {
         const cert = makeTlsCertificate()
+        let responses = 0
         const { port } = yield* withTlsPgServer(cert, (socket) => {
-          attachScramServer(socket, {
-            password: "secret",
-            mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
-            expectedBindingHash: cert.bindingHash,
-            requirePlus: true
+          consumeFrontend(socket, (tag) => {
+            if (tag === undefined) socket.write(authentication(10, Buffer.from("SCRAM-SHA-256-PLUS\0\0")))
+            else if (tag === "p" && ++responses === 1) socket.write(authentication(3))
+            else if (tag === "p") socket.end()
           })
         })
 
-        const connection = yield* PgConnection.make({
-          url: Redacted.make(`postgres://test:secret@127.0.0.1:${port}/db?sslmode=require&channel_binding=require`),
+        const error = yield* Effect.flip(PgConnection.make({
+          url: Redacted.make(`postgres://test:secret@127.0.0.1:${port}/db?channel_binding=require`),
           ssl: { ca: cert.certPem }
-        })
+        }))
 
-        assert.strictEqual(connection.processId, 1234)
+        assert.strictEqual(error.reason.message, "PgConnection: Channel binding is required but not available")
+        assert.strictEqual(responses, 1)
       }))
+
+    it.live.each(
+      [
+        {
+          name: "require",
+          query: "?channel_binding=require",
+          digest: "sha256",
+          mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
+          expectedGs2Header: "p=tls-server-end-point,,"
+        },
+        {
+          name: "default with a SHA-384 certificate",
+          query: "",
+          digest: "sha384",
+          mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
+          expectedGs2Header: "p=tls-server-end-point,,"
+        },
+        {
+          name: "default without a server offer",
+          query: "",
+          digest: "sha256",
+          mechanisms: ["SCRAM-SHA-256"],
+          expectedGs2Header: "y,,"
+        },
+        {
+          name: "disable",
+          query: "?channel_binding=disable",
+          digest: "sha256",
+          mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
+          expectedGs2Header: "n,,"
+        }
+      ] as const
+    )(
+      "negotiates channel binding ($name)",
+      ({ digest, expectedGs2Header, mechanisms, query }) =>
+        Effect.gen(function*() {
+          const cert = makeTlsCertificate(digest)
+          const { port } = yield* withTlsPgServer(cert, (socket) => {
+            attachScramServer(socket, {
+              password: "secret",
+              mechanisms,
+              expectedBindingHash: cert.bindingHash,
+              expectedGs2Header
+            })
+          })
+
+          const connection = yield* PgConnection.make({
+            url: Redacted.make(`postgres://test:secret@127.0.0.1:${port}/db${query}`),
+            ssl: { ca: cert.certPem }
+          })
+
+          assert.strictEqual(connection.processId, 1234)
+        })
+    )
   })
 
   it.live("lets URL query host and port override the authority", () =>

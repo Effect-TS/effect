@@ -16,6 +16,7 @@ export interface ResolvedConfig {
   readonly path: string | undefined
   readonly ssl: boolean | ConnectionOptions
   readonly sslOptional: boolean
+  readonly channelBinding: ChannelBinding
   readonly username: string
   readonly password: Redacted.Redacted | Effect.Effect<Redacted.Redacted> | undefined
   readonly scramSlot: ScramSlot | undefined
@@ -25,6 +26,8 @@ export interface ResolvedConfig {
   readonly stream: (() => Duplex) | undefined
   readonly maxMessageSize: number | undefined
 }
+
+type ChannelBinding = NonNullable<Config["channelBinding"]>
 
 export interface ScramSlot {
   current: ScramSaltedPassword | undefined
@@ -76,6 +79,13 @@ export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, Sq
     if (username === undefined) {
       return Effect.fail(configError("No username configured"))
     }
+    const ssl = options.ssl ?? (url.ssl === "prefer" ? true : url.ssl ?? false)
+    const channelBinding = options.channelBinding ?? url.channelBinding ?? "prefer"
+    if (channelBinding === "require" && ssl === false) {
+      return Effect.fail(
+        configError("Channel binding is required but TLS is off. Set sslmode=require in the URL, or the ssl option")
+      )
+    }
     const keepAlive = options.keepAlive === undefined ? undefined : keepAliveMillis(options.keepAlive)
     if (options.keepAlive !== undefined && keepAlive === undefined) {
       return Effect.fail(configError("keepAlive must be between 1 and 2147483647 seconds"))
@@ -117,8 +127,9 @@ export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, Sq
       host,
       port,
       path: options.path ?? (host.startsWith("/") ? `${host}/.s.PGSQL.${port}` : undefined),
-      ssl: options.ssl ?? (url.ssl === "prefer" ? true : url.ssl ?? false),
-      sslOptional: options.ssl === undefined && url.ssl === "prefer",
+      ssl,
+      sslOptional: options.ssl === undefined && url.ssl === "prefer" && channelBinding !== "require",
+      channelBinding,
       username,
       password: password ?? (url.password !== undefined ? Redacted.make(url.password) : undefined),
       scramSlot: password === undefined
@@ -144,6 +155,7 @@ interface UrlConfig {
   options?: string | undefined
   connectTimeout?: Duration.Duration | undefined
   ssl?: boolean | "prefer" | undefined
+  channelBinding?: ChannelBinding | undefined
 }
 
 const decodeComponent = (value: string, what: string): EffectResult.Result<string, SqlError> => {
@@ -253,7 +265,14 @@ const parseUrl = (raw: string): EffectResult.Result<UrlConfig, SqlError> => {
             return EffectResult.fail(configError(`Unrecognized sslmode in URL: "${value}"`))
         }
         break
-        // Unknown query parameters are ignored, matching libpq.
+      case "channel_binding":
+        if (value !== "disable" && value !== "prefer" && value !== "require") {
+          return EffectResult.fail(configError(`Unrecognized channel_binding in URL: "${value}"`))
+        }
+        config.channelBinding = value
+        break
+        // Unknown query parameters are ignored. libpq rejects them, but URLs
+        // often carry parameters meant for poolers and ORMs.
     }
   }
   return EffectResult.succeed(config)
