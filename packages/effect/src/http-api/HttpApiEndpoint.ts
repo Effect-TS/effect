@@ -92,6 +92,7 @@ import type * as HttpApiError from "./HttpApiError.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
 import * as HttpApiSchema from "./HttpApiSchema.ts"
+import type { ValidateHeaders } from "./internal/headers.ts"
 import * as HttpApiPath from "./internal/path.ts"
 import { toCodecHttpProperties } from "./internal/toCodecHttpProperties.ts"
 
@@ -1273,6 +1274,12 @@ type ErrorNoStream<S extends ErrorConstraint> = [
  * an explicit codec such as `Schema.fromJsonString(...)`, or declare bracket
  * keys literally, for example `"page[size]": Schema.String`.
  *
+ * Headers are flat strings on the wire, so each request or response header must
+ * encode to a string. Headers that encode to an array are rejected by the types.
+ * Declare list-valued headers with an explicit string codec, such as
+ * `Schema.fromJsonString(Schema.Array(Schema.String))` or
+ * `Schema.LinkHeaderFromString`.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -1294,7 +1301,7 @@ export const make = <Method extends HttpMethod>(method: Method): {
       readonly disableCodecs?: false | undefined
       readonly params?: (Params & ValidatePathParams<Types.NoInfer<Path>, Types.NoInfer<Params>>) | undefined
       readonly query?: Query | undefined
-      readonly headers?: Headers | undefined
+      readonly headers?: (Headers & ValidateHeaders<Types.NoInfer<Headers>>) | undefined
       readonly payload?: Payload | undefined
       readonly success?: Success | undefined
       readonly error?: (Error & ErrorNoStream<Types.NoInfer<Error>>) | undefined
