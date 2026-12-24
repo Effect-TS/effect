@@ -29,6 +29,60 @@ describe("Scheduler", () => {
     assert.deepStrictEqual(exit, Exit.succeed(1))
   })
 
+  it("runSyncExit runs child fibers that yield", () => {
+    const child = Effect.as(Effect.yieldNow, 1)
+    const exit = Effect.runSyncExit(Effect.all([child, child], { concurrency: 2 }))
+
+    assert.deepStrictEqual(exit, Exit.succeed([1, 1]))
+  })
+
+  it("runSyncExit takes turns between the root fiber and its children", () => {
+    let turns = 0
+    const exit = Effect.runSyncExit(Effect.gen(function*() {
+      const child = yield* Effect.forkChild(Effect.as(Effect.yieldNow, "done"))
+      while (child.pollUnsafe() === undefined && turns++ < 10) yield* Effect.yieldNow
+      return child.pollUnsafe()
+    }))
+
+    assert.deepStrictEqual(exit, Exit.succeed(Exit.succeed("done")))
+  })
+
+  it("runSyncExit runs detached fibers to completion", () => {
+    let turns = 0
+    const exit = Effect.runSyncExit(
+      Effect.sync(() => turns++).pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ times: 9 }),
+        Effect.forkDetach
+      )
+    )
+
+    assert.isTrue(Exit.isSuccess(exit))
+    assert.strictEqual(turns, 10)
+  })
+
+  it("runSyncExit goes on after the root yielded to another scheduler", () => {
+    const other = Effect.provideService(Effect.yieldNow, Scheduler.Scheduler, new Scheduler.MixedScheduler())
+    const exit = Effect.runSyncExit(
+      Effect.andThen(other, Effect.all([Effect.yieldNow, Effect.yieldNow], { concurrency: 2 }))
+    )
+
+    assert.isTrue(Exit.isSuccess(exit))
+  })
+
+  it("fibers that outlive runSyncExit get a queue each", () => {
+    const waiting = Effect.forkDetach(Effect.andThen(Effect.yieldNow, Effect.never))
+    const [first, second] = Effect.runSync(Effect.all([waiting, waiting]))
+    const ran: Array<string> = []
+    first.currentDispatcher.scheduleTask(() => ran.push("first"), 0)
+    second.currentDispatcher.scheduleTask(() => ran.push("second"), 0)
+
+    first.currentDispatcher.flush()
+    assert.deepStrictEqual(ran, ["first"])
+    second.currentDispatcher.flush()
+    assert.deepStrictEqual(ran, ["first", "second"])
+  })
+
   it("runSyncExit does not schedule timers after yielding", () => {
     const setImmediate = vi.spyOn(globalThis, "setImmediate").mockImplementation(() => {
       throw new Error("setImmediate is not supported")
