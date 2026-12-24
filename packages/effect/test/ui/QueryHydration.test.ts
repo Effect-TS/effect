@@ -15,9 +15,10 @@ import {
   Schema,
   Stream
 } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Query } from "effect/ui"
+import { Query, QueryPersistence } from "effect/ui"
 import { redactAST } from "effect/ui/internal/schemaRedact"
 import { TestQuery } from "effect/ui/testing"
 
@@ -440,6 +441,44 @@ describe("Query hydration", () => {
       assert.deepStrictEqual(yield* fetchLog, ["get"])
       yield* Fiber.interrupt(watcher)
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
+  })
+
+  it.effect("a server fetcher's clearSuccess removes what the client saved, before the query registers", () => {
+    let refused = false
+    class ListNotes extends Query.Service<ListNotes>()("notes/ListNotes", {
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: 0,
+      persist: true
+    }) {
+      static readonly layer = this.toLayer(() =>
+        refused ? Effect.andThen(Query.clearSuccess, Effect.fail("NoAccess")) : Effect.succeed("rows")
+      )
+    }
+    const client = Layer.merge(ListNotes.layer, TestQuery.layer()).pipe(
+      Layer.provide(QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" }))
+    )
+    return Effect.gen(function*() {
+      const memory = yield* KeyValueStore.KeyValueStore
+      yield* ListNotes.get({}).pipe(Effect.provide(client))
+      assert.strictEqual((yield* memory.keys).length, 1)
+
+      refused = true
+      const wire = yield* Effect.gen(function*() {
+        yield* Effect.exit(ListNotes.get({}))
+        return (yield* cache).dehydrate()
+      }).pipe(Effect.provide(Layer.merge(ListNotes.layer, settleOnce([]))))
+      assert.deepStrictEqual(wire["notes/ListNotes"].map((tuple) => tuple.slice(0, 3)), [["{}", 2, ["NoAccess"]]])
+
+      yield* Effect.gen(function*() {
+        const query = yield* cache
+        query.hydrate(JSON.parse(JSON.stringify(wire)))
+        query.closeWindow()
+        yield* flush
+        assert.deepStrictEqual(yield* memory.keys, [])
+        assert.strictEqual((yield* ListNotes.peek({}))._tag, "Initial")
+      }).pipe(Effect.provide(client))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
   it.effect("an invalidation still fetches inside the window, and a tag drops every raw entry", () => {

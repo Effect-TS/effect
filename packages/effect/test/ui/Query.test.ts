@@ -8,13 +8,14 @@ import {
   Layer,
   Option,
   Redacted,
+  Schedule,
   Scheduler,
   Schema,
   SchemaTransformation,
   Scope,
   Stream
 } from "effect"
-import type { Duration } from "effect"
+import type { Context, Duration } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
@@ -2023,6 +2024,113 @@ describe("Query", () => {
       },
       { discard: true }
     ))
+
+  it.effect("clearSuccess drops the last Success from the entry and the store until the next Success", () =>
+    Effect.forEach([false, true], (watched) => {
+      let answer = "rows"
+      class ListNotes extends Query.Service<ListNotes>()("notes/Refused", {
+        success: Schema.String,
+        error: Schema.Literals(["NoAccess", "Unavailable"]),
+        staleTime: 0,
+        idleTimeToLive: "Infinity",
+        persist: true
+      }) {
+        static readonly layer = this.toLayer(() =>
+          Effect.suspend((): Effect.Effect<string, "NoAccess" | "Unavailable"> =>
+            answer === "NoAccess" || answer === "Unavailable" ? Effect.fail(answer) : Effect.succeed(answer)
+          ).pipe(Effect.tapError((error) => error === "NoAccess" ? Query.clearSuccess : Effect.void))
+        )
+      }
+      const held = Effect.map(ListNotes.peek({}), (result) => Option.getOrUndefined(AsyncResult.value(result)))
+      return Effect.gen(function*() {
+        const memory = yield* KeyValueStore.KeyValueStore
+        const session = yield* persisted(ListNotes.layer)
+        yield* Effect.gen(function*() {
+          const seen: Array<string> = []
+          if (watched) {
+            yield* Effect.forkScoped(Stream.runForEach(
+              ListNotes.changes({}),
+              (result) =>
+                Effect.sync(() => {
+                  if (!result.waiting) {
+                    seen.push(result._tag + " " + Option.getOrElse(AsyncResult.value(result), () => "none"))
+                  }
+                })
+            ))
+            yield* flush
+          }
+          const after = Effect.fnUntraced(function*(next: string) {
+            answer = next
+            yield* Effect.exit(ListNotes.get({}))
+            yield* flush
+            return yield* held
+          })
+          assert.strictEqual(yield* after("rows"), "rows")
+          assert.strictEqual(yield* after("Unavailable"), "rows")
+          yield* advance("1 second")
+          assert.strictEqual((yield* memory.keys).length, 1)
+
+          // The saved entry goes without the write delay.
+          assert.strictEqual(yield* after("NoAccess"), undefined)
+          assert.deepStrictEqual(yield* memory.keys, [])
+          assert.strictEqual(yield* after("Unavailable"), undefined)
+          if (watched) {
+            // Never `Initial`: the fetch failed right after it cleared.
+            assert.deepStrictEqual(seen.slice(-3), ["Failure rows", "Failure none", "Failure none"])
+          }
+        }).pipe(Effect.scoped, Effect.provide(session))
+
+        yield* Effect.gen(function*() {
+          assert.strictEqual((yield* ListNotes.peek({}))._tag, "Initial")
+          answer = "new rows"
+          yield* ListNotes.get({})
+          assert.strictEqual(yield* held, "new rows")
+        }).pipe(Effect.provide(session))
+        assert.strictEqual((yield* memory.keys).length, 1)
+      }).pipe(Effect.provide(KeyValueStore.layerMemory))
+    }, { discard: true }))
+
+  it.effect("clearSuccess reaches watchers while the fetcher retries, and does nothing once the fetch is over", () => {
+    let refused = false
+    let late: Effect.Effect<void> = Effect.void
+    class GetNote extends Query.Service<GetNote>()("notes/Retried", {
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(() =>
+        Effect.contextWith((context: Context.Context<never>) => {
+          late = Effect.provideContext(Query.clearSuccess, context)
+          return refused ? Effect.fail("NoAccess") : Effect.succeed("note")
+        }).pipe(
+          Effect.tapError(() => Query.clearSuccess),
+          Effect.retry(Schedule.spaced("1 second"))
+        )
+      )
+    }
+    return Effect.gen(function*() {
+      const seen: Array<string> = []
+      yield* Effect.forkScoped(Stream.runForEach(
+        GetNote.changes({}),
+        (result) =>
+          Effect.sync(() =>
+            seen.push((AsyncResult.isSuccess(result) ? result.value : result._tag) + (result.waiting ? " waiting" : ""))
+          )
+      ))
+      yield* flush
+      refused = true
+      yield* GetNote.invalidate({})
+      yield* flush
+      assert.deepStrictEqual(seen, ["note", "note waiting", "Initial waiting"])
+
+      refused = false
+      yield* advance("1 second")
+      assert.deepStrictEqual(seen.slice(3), ["note"])
+      yield* late
+      yield* flush
+      assert.strictEqual((yield* GetNote.peek({}))._tag, "Success")
+    }).pipe(Effect.provide(Layer.merge(GetNote.layer, TestQuery.layer())))
+  })
 
   it.effect("the startup read only prunes its own entries, and keeps one it can't read", () => {
     class GetNotes extends Query.Service<GetNotes>()("notes/Store", {

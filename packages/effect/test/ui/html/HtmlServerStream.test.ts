@@ -2,9 +2,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { HttpRouter } from "effect/http"
+import { KeyValueStore } from "effect/persistence"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Component, Query, Route } from "effect/ui"
+import { Component, Query, QueryPersistence, Route } from "effect/ui"
 import { Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { vi } from "vitest"
@@ -33,7 +34,8 @@ class GetItem extends Query.Service<GetItem>()("GetItem", {
   args: { id: Schema.String },
   success: Schema.String,
   error: Schema.String,
-  staleTime: "30 seconds"
+  staleTime: "30 seconds",
+  persist: true
 }) {
   static readonly layer = this.toLayer(Effect.map(Api, (api) => ({ id }) => api.get(id)))
 }
@@ -41,7 +43,9 @@ class GetItem extends Query.Service<GetItem>()("GetItem", {
 const text = AsyncResult.match({
   onInitial: () => "loading",
   onFailure: (result: AsyncResult.Failure<string, string>) =>
-    Option.match(AsyncResult.error(result), { onNone: () => "defect", onSome: (error) => `failed: ${error}` }),
+    Option.isSome(result.previousSuccess)
+      ? result.previousSuccess.value.value
+      : Option.match(AsyncResult.error(result), { onNone: () => "defect", onSome: (error) => `failed: ${error}` }),
   onSuccess: (result: AsyncResult.Success<string, string>) => result.value
 })
 
@@ -195,6 +199,36 @@ describe("HtmlHydrate on a streamed page", { concurrent: false }, () => {
       assert.strictEqual(document.getElementById("slow"), node)
       assert.deepStrictEqual(client.started, [])
     }))
+
+  it.effect("a late Failure whose fetcher ran clearSuccess drops the value the client had saved", () =>
+    Effect.gen(function*() {
+      const memory = yield* KeyValueStore.KeyValueStore
+      const persistence = QueryPersistence.layerKvs({ prefix: "items", maxAge: "7 days" })
+      const saved = Layer.merge(
+        GetItem.layer.pipe(Layer.provide(api({ slow: Effect.succeed("Saved") }).layer)),
+        Query.layer()
+      )
+      for (
+        const [slow, expected] of [
+          [Effect.fail("NoAccess"), "Saved"],
+          [Effect.andThen(Query.clearSuccess, Effect.fail("NoAccess")), "failed: NoAccess"]
+        ] as const
+      ) {
+        yield* GetItem.get({ id: "slow" }).pipe(Effect.provide(saved.pipe(Layer.provide(persistence))))
+        assert.strictEqual((yield* memory.keys).length, 1)
+        const page = yield* served(slow)
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { append, client, hydrate } = yield* hydrated(page)
+          yield* hydrate.pipe(Effect.provideContext(yield* Layer.build(persistence)))
+          yield* eventually(() => assert.strictEqual(shown("slow"), "Saved"))
+          append(page.chunk)
+          yield* quiet
+          assert.strictEqual(shown("slow"), expected)
+          assert.deepStrictEqual(client.started, [])
+        }))
+      }
+      assert.deepStrictEqual((yield* memory.keys).filter((key) => key.includes("slow")), [])
+    }).pipe(Effect.provide(KeyValueStore.layerMemory)))
 
   it.effect("shows a result the page already had, without a fetch, on the nodes the server sent", () =>
     Effect.gen(function*() {
