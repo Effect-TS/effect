@@ -4386,6 +4386,32 @@ describe("Effect", () => {
       }))
   })
 
+  describe("catchFilter", () => {
+    it.effect("re-fails with only the filter failures", () =>
+      Effect.gen(function*() {
+        const exit = yield* Effect.failCause(Cause.fromReasons<string | number>([
+          Cause.makeFailReason(1),
+          Cause.makeInterruptReason(1),
+          Cause.makeFailReason("accepted"),
+          Cause.makeFailReason(2)
+        ])).pipe(
+          Effect.catchFilter(
+            (e) => typeof e === "string" ? Result.succeed(e) : Result.fail(`rejected: ${e}`),
+            () => Effect.succeed("recovered")
+          ),
+          Effect.exit
+        )
+        assertExitFailure(
+          exit,
+          Cause.fromReasons([
+            Cause.makeFailReason("rejected: 1"),
+            Cause.makeInterruptReason(1),
+            Cause.makeFailReason("rejected: 2")
+          ])
+        )
+      }))
+  })
+
   describe("catchIf with predicate", () => {
     it.effect("predicate match recovers", () =>
       Effect.gen(function*() {
@@ -4722,6 +4748,21 @@ describe("Effect", () => {
           ]))))
           assert.isTrue(Exit.isSuccess(exit), name)
         }
+      }))
+
+    it.effect("a skipped catchTag does not expose the excluded error downstream", () =>
+      Effect.gen(function*() {
+        class CodeError extends Data.TaggedError("CodeError")<{ readonly code: string }> {}
+        const exit = yield* Effect.failCause(Cause.fromReasons<CodeError | MixedError>([
+          Cause.makeFailReason(new CodeError({ code: "a" })),
+          Cause.makeInterruptReason(1),
+          Cause.makeFailReason(error)
+        ])).pipe(
+          Effect.catchTag("MixedError", () => recovered),
+          Effect.catchFilter((e) => Result.fail(e.code.toUpperCase()), Effect.succeed),
+          Effect.exit
+        )
+        assert.deepStrictEqual(reasonsOf(exit), [["Fail", "A"], ["Interrupt", 1]])
       }))
 
     it.effect("error mapping keeps defects and interrupts", () =>
@@ -5613,6 +5654,19 @@ describe("Effect", () => {
           Effect.exit
         )
         assertExitFailure(exit, Cause.fail(error))
+      }))
+
+    it.effect("keeps the other errors in the cause", () =>
+      Effect.gen(function*() {
+        const reason = new RateLimitError({ retryAfter: 60 })
+        const other = Cause.makeFailReason(new OtherError({ message: "test" }))
+        const exit = yield* Effect.failCause(
+          Cause.fromReasons<AiError | OtherError>([Cause.makeFailReason(new AiError({ reason })), other])
+        ).pipe(
+          Effect.unwrapReason("AiError"),
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.fromReasons<RateLimitError | OtherError>([Cause.makeFailReason(reason), other]))
       }))
   })
 
