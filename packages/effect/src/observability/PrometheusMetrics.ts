@@ -139,7 +139,7 @@ export const formatUnsafe = (
   const metricsByName = new Map<string, Array<Metric.Metric.Snapshot>>()
   for (let i = 0; i < snapshot.length; i++) {
     const metric = snapshot[i]
-    const name = prefix + sanitizeMetricName(mapper(metric.id)) || "_"
+    const name = prefix + sanitizeMetricName(mapper(metric.id))
     const existing = metricsByName.get(name)
     if (existing) {
       existing.push(metric)
