@@ -1846,6 +1846,20 @@ describe("ScopedCache", () => {
       assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.succeed("evicted"))
     }))
 
+  it.effect("a fiber of an expired entry can list the keys", () =>
+    Effect.gen(function*() {
+      const start = yield* Latch.make()
+      const cache: ScopedCache.ScopedCache<string, Fiber.Fiber<Array<string>>> = yield* ScopedCache.make({
+        capacity: 1,
+        timeToLive: 0,
+        lookup: (_key: string) =>
+          start.await.pipe(Effect.andThen(Effect.suspend(() => ScopedCache.keys(cache))), Effect.forkScoped)
+      })
+      const fiber = yield* ScopedCache.get(cache, "expired")
+      yield* start.open
+      assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.succeed([]))
+    }))
+
   describe("integration tests", () => {
     describe("TestClock Integration", () => {
       it.effect("resource cleanup timing is correct", () =>
