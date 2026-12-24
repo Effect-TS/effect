@@ -97,8 +97,9 @@ async function checkElement(chunks) {
 }
 
 async function checkFeatures(chunks) {
-  // Skipped with `--package`, which may measure a base that still bundles them.
-  if (packageDir === undefined) {
+  // Skipped with `--package`, which may measure a base that still bundles them,
+  // and with `--development`, whose hot reload uses them.
+  if (packageDir === undefined && !development) {
     for (const chunk of chunks) {
       for (const [id, { renderedLength }] of Object.entries(chunk.modules)) {
         const name = path.basename(id, ".js")
