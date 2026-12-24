@@ -847,13 +847,12 @@ export const setPartsUtc: {
 
 const constDayMillis = 24 * 60 * 60 * 1000
 
-// The first instant after the gap that skips `adjustedMillis`.
-const findGapEnd = (
+const clampBeforeGap = (
   adjustedMillis: number,
   lo: number,
   hi: number,
   zone: DateTime.TimeZone.Named
-): number => {
+): DateTime.Zoned => {
   while (lo + 1 < hi) {
     const mid = lo + Math.floor((hi - lo) / 2)
     if (toDate(makeZonedProto(mid, zone)).getTime() <= adjustedMillis) {
@@ -862,13 +861,13 @@ const findGapEnd = (
       hi = mid
     }
   }
-  return hi
+  return makeZonedProto(lo, zone)
 }
 
 const makeZonedFromAdjusted = (
   adjustedMillis: number,
   zone: DateTime.TimeZone,
-  disambiguation: DateTime.Disambiguation | "startOf" | "endOf"
+  disambiguation: DateTime.Disambiguation | "endOf"
 ): DateTime.Zoned => {
   if (zone._tag === "Offset") {
     return makeZonedProto(adjustedMillis - zone.offset, zone)
@@ -906,16 +905,13 @@ const makeZonedFromAdjusted = (
         case "earlier":
           return makeZonedProto(adjustedMillis - afterOffset, zone)
 
-        case "startOf":
-        case "endOf": {
-          const gapEnd = findGapEnd(
+        case "endOf":
+          return clampBeforeGap(
             adjustedMillis,
             adjustedMillis - afterOffset,
             adjustedMillis - beforeOffset,
             zone
           )
-          return makeZonedProto(disambiguation === "startOf" ? gapEnd : gapEnd - 1, zone)
-        }
 
         case "compatible":
         case "later":
@@ -930,7 +926,7 @@ const makeZonedFromAdjusted = (
     zone
   )
   if (currentBeforeOffset === beforeOffset) {
-    if (disambiguation === "earlier" || disambiguation === "compatible" || disambiguation === "startOf") {
+    if (disambiguation === "earlier" || disambiguation === "compatible") {
       return makeZonedProto(adjustedMillis - beforeOffset, zone)
     }
     const laterOffset = calculateNamedOffset(
@@ -978,7 +974,7 @@ const calculateNamedOffset = (
 const mutateInternal = (
   self: DateTime.DateTime,
   f: (date: Date) => void,
-  disambiguation: DateTime.Disambiguation | "startOf" | "endOf" = "compatible"
+  disambiguation: DateTime.Disambiguation | "endOf" = "compatible"
 ): DateTime.DateTime => {
   if (self._tag === "Utc") {
     const date = toDateUtc(self)
@@ -1006,7 +1002,7 @@ export const mutate: {
 const mutateWithOffset = (
   self: DateTime.DateTime,
   f: (date: Date) => void,
-  disambiguation: DateTime.Disambiguation | "startOf" | "endOf" = "compatible"
+  disambiguation: DateTime.Disambiguation | "endOf" = "compatible"
 ): DateTime.DateTime => {
   if (self._tag === "Utc" || self.zone._tag === "Offset") {
     return mutateInternal(self, f, disambiguation)
@@ -1166,7 +1162,7 @@ const mutateRounding = (
   self: DateTime.DateTime,
   part: DateTime.DateTime.UnitSingular,
   f: (date: Date) => void,
-  disambiguation: "startOf" | "endOf"
+  disambiguation?: DateTime.Disambiguation | "endOf"
 ): DateTime.DateTime =>
   part === "day" || part === "week" || part === "month" || part === "year"
     ? mutateInternal(self, f, disambiguation)
@@ -1223,7 +1219,7 @@ export const startOf: {
   }): A
 } = dual(isDateTimeArgs, (self: DateTime.DateTime, part: DateTime.DateTime.UnitSingular, options?: {
   readonly weekStartsOn?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | undefined
-}): DateTime.DateTime => mutateRounding(self, part, (date) => startOfDate(date, part, options), "startOf"))
+}): DateTime.DateTime => mutateRounding(self, part, (date) => startOfDate(date, part, options)))
 
 const endOfDate = (date: Date, part: DateTime.DateTime.UnitSingular, options?: {
   readonly weekStartsOn?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | undefined
@@ -1305,7 +1301,7 @@ export const nearest: {
     } else {
       date.setTime(endMillis)
     }
-  }, "startOf"))
+  }))
 
 // =============================================================================
 // formatting

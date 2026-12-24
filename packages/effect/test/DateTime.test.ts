@@ -189,8 +189,9 @@ describe("DateTime", () => {
   })
 
   it("starts a part after the gap that skips its first instant", () => {
-    const casey = DateTime.makeZonedUnsafe("2022-10-01T16:30:00.000Z", { timeZone: "Antarctica/Casey" })
+    const casey = DateTime.makeZonedUnsafe("2022-10-01T16:10:00.000Z", { timeZone: "Antarctica/Casey" })
     strictEqual(DateTime.formatIsoOffset(DateTime.startOf(casey, "hour")), "2022-10-02T03:01:00.000+11:00")
+    strictEqual(DateTime.formatIsoOffset(DateTime.nearest(casey, "hour")), "2022-10-02T03:01:00.000+11:00")
     const toronto = DateTime.makeZonedUnsafe("1919-03-31T04:45:00.000Z", { timeZone: "America/Toronto" })
     strictEqual(DateTime.formatIsoOffset(DateTime.startOf(toronto, "day")), "1919-03-31T00:30:00.000-04:00")
     const torontoDayBefore = DateTime.makeZonedUnsafe("1919-03-31T04:00:00.000Z", { timeZone: "America/Toronto" })
