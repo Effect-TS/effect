@@ -350,12 +350,13 @@ describe("Socket", () => {
         writer: Effect.succeed({ write: () => write, writeAll: () => write })
       })
 
-    it.effect("reports the defect of an upstream finalizer while a pull is suspended", () =>
+    it.live("reports the defect of an upstream finalizer while a pull is suspended", () =>
       Effect.gen(function*() {
         const exit = yield* Stream.make("hello").pipe(
           Stream.ensuring(Effect.die("finalizer")),
           Stream.pipeThroughChannel(Socket.toChannel(idleSocket(Effect.void))),
           Stream.runDrain,
+          Effect.timeout("1 second"),
           Effect.exit
         )
 
