@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { Effect, Fiber, Layer, Schedule, Schema } from "effect"
+import { Duration, Effect, Fiber, Layer, Schedule, Scheduler, Schema } from "effect"
 import { PersistedQueue } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import * as PersistedQueueTest from "./PersistedQueueTest.ts"
@@ -75,5 +75,25 @@ it.layer(
       yield* queue.offer({ n: 3n }, { id: "cleanup-layer-id" })
       yield* TestClock.adjust(1000)
       assert.deepStrictEqual(yield* Fiber.join(fiber), { n: 3n })
+    }))
+})
+
+it.layer(PersistedQueue.layerStoreMemory)("PersistedQueue.layerStoreMemory", (it) => {
+  it.effect("an interrupt right after an element is claimed releases it", () =>
+    Effect.gen(function*() {
+      const store = yield* PersistedQueue.PersistedQueueStore
+      const options = { name: "claim-interrupt", maxAttempts: 10, retryDelay: () => Effect.succeed(Duration.zero) }
+      yield* store.offer({ name: options.name, id: "job", element: "job", isCustomId: true })
+
+      // the budget makes the take yield once it has claimed the element
+      const fiber = yield* Effect.scoped(store.take(options)).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 8),
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Fiber.interrupt(fiber)
+
+      const again = yield* store.take(options).pipe(Effect.forkScoped({ startImmediately: true }))
+      assert.isDefined(again.pollUnsafe(), "the element was not released")
+      assert.deepStrictEqual(yield* Fiber.join(again), { id: "job", attempts: 1, element: "job" })
     }))
 })
