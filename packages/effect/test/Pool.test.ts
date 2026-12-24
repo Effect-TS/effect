@@ -1208,7 +1208,7 @@ describe("Pool", () => {
       yield* Scope.close(scope, Exit.void)
     }))
 
-  it.effect("shutdown releases an acquisition that fails while the pool's scope is closing", () =>
+  it.effect("shutdown releases and waits for an acquisition that fails while the pool's scope is closing", () =>
     Effect.gen(function*() {
       const released: Array<number> = []
       let acquired = 0
@@ -1216,7 +1216,7 @@ describe("Pool", () => {
       const pool = yield* Pool.make({
         acquire: Effect.acquireRelease(
           Effect.sync(() => ++acquired),
-          (id) => Effect.delay(Effect.sync(() => released.push(id)), "100 millis")
+          (id) => Effect.delay(Effect.sync(() => released.push(id)), id === 1 ? "100 millis" : "200 millis")
         ).pipe(
           Effect.andThen(Effect.sleep("40 millis")),
           Effect.andThen(Effect.fail("boom"))
@@ -1233,9 +1233,12 @@ describe("Pool", () => {
       // The close is still waiting for the first release when the second
       // acquisition fails.
       const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void), { startImmediately: true })
+      yield* TestClock.adjust("100 millis")
+      const closedBeforeSecondRelease = closing.pollUnsafe()
       yield* TestClock.adjust("1 second")
       yield* Fiber.join(closing)
       deepStrictEqual(released, [1, 2])
+      assert.isUndefined(closedBeforeSecondRelease)
     }))
 
   it.effect("shutdown releases a failed acquisition whose cleanup has just started", () =>
