@@ -842,6 +842,54 @@ describe("PubSub", () => {
       assert.strictEqual(yield* PubSub.publishAll(pubsub, [1, 2, 3]), false)
     }))
 
+  it.effect("sliding publish and publishAll return false and store no surplus when shutdown happens before completion", () =>
+    Effect.gen(function*() {
+      const cases = [
+        {
+          name: "publish",
+          capacity: 1,
+          surplus: 2,
+          publish: (pubsub: PubSub.PubSub<number>) => PubSub.publish(pubsub, 2)
+        },
+        {
+          name: "publishAll",
+          capacity: 2,
+          surplus: 3,
+          publish: (pubsub: PubSub.PubSub<number>) => PubSub.publishAll(pubsub, [2, 3])
+        }
+      ] as const
+
+      const failed: Array<string> = []
+      for (const { capacity, name, publish, surplus } of cases) {
+        let sawYield = false
+        let sawCompletion = false
+        for (let ops = 3; ops <= 64; ops++) {
+          const ok = yield* Effect.scoped(Effect.gen(function*() {
+            const pubsub = yield* PubSub.sliding<number>({ capacity, replay: capacity })
+            yield* PubSub.subscribe(pubsub)
+            yield* PubSub.publish(pubsub, 1)
+            const publisher = yield* Effect.forkChild(
+              publish(pubsub).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, ops)),
+              { startImmediately: true }
+            )
+            const completedBeforeShutdown = publisher.pollUnsafe() !== undefined
+            yield* PubSub.shutdown(pubsub)
+            const published = yield* Fiber.join(publisher)
+            if (completedBeforeShutdown) {
+              sawCompletion = true
+              return published === true
+            }
+            sawYield = true
+            return published === false && !pubsub.pubsub.replayWindow().takeAll().includes(surplus)
+          }))
+          if (!ok) failed.push(`${name}@${ops}`)
+        }
+        assert.isTrue(sawYield)
+        assert.isTrue(sawCompletion)
+      }
+      assert.deepStrictEqual(failed, [])
+    }))
+
   describe("end", () => {
     // Yield after the empty check, before the subscriber registers its waiter.
     it.effect("take delivers data published during waiter registration before the final message", () =>
