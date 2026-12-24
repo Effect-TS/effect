@@ -1650,6 +1650,81 @@ describe("Atom", { concurrent: false }, () => {
     expect(count).toEqual(3)
   })
 
+  it("reads and updates see earlier writes through other derived atoms in a batch", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const doubled = Atom.map(source, (value) => value * 2)
+    const parity = Atom.map(doubled, (value) => value % 2)
+    let parityReaders = 0
+    const parityReader = Atom.make((get) => {
+      parityReaders += 1
+      return get(parity)
+    })
+    const copied = Atom.map(doubled, (value) => value)
+    const total = Atom.writable((get) => get(copied), (ctx, value: number) => ctx.setSelf(value))
+    registry.mount(parityReader)
+    registry.mount(total)
+
+    Atom.batch(() => {
+      registry.set(source, 2)
+      assert.strictEqual(registry.get(total), 4)
+      registry.set(source, 3)
+      registry.update(total, (value) => value + 1)
+      registry.set(source, 4)
+      registry.set(total, 100)
+      assert.strictEqual(registry.get(total), 100)
+      assert.strictEqual(registry.get(parityReader), 0)
+    })
+
+    assert.strictEqual(registry.get(total), 100)
+    assert.strictEqual(parityReaders, 1)
+    registry.dispose()
+  })
+
+  it("keeps a value written in a batch after several of the atom's parents changed", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const near = [Atom.map(source, (value) => value), Atom.map(source, (value) => value)]
+    const far = near.map((atom) => Atom.map(atom, (value) => value))
+
+    for (const parents of [near, far]) {
+      for (const isContext of [false, true]) {
+        let setSelf = (_: number) => {}
+        const total = Atom.writable((get) => {
+          setSelf = (value) => get.setSelf(value)
+          return get(parents[0]) + get(parents[1])
+        }, (ctx, value: number) => ctx.setSelf(value))
+        registry.mount(total)
+        Atom.batch(() => {
+          registry.update(source, (value) => value + 1)
+          if (isContext) setSelf(100)
+          else registry.set(total, 100)
+          assert.strictEqual(registry.get(total), 100)
+        })
+        assert.strictEqual(registry.get(total), 100)
+      }
+    }
+    registry.dispose()
+  })
+
+  it("runs an atom once per batch when a write reaches it by paths of different lengths", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const near = Atom.map(source, (value) => value)
+    const step1 = Atom.map(source, (value) => value)
+    const step2 = Atom.map(step1, (value) => value)
+    const far = Atom.map(step2, (value) => value)
+    const runs: Array<readonly [number, number]> = []
+    registry.mount(Atom.make((get) => {
+      runs.push([get(near), get(far)])
+    }))
+
+    Atom.batch(() => registry.set(source, 2))
+
+    assert.deepStrictEqual(runs, [[1, 1], [2, 2]])
+    registry.dispose()
+  })
+
   it("notifies listeners after batch commit", async () => {
     const r = AtomRegistry.make()
     const state = Atom.make(1).pipe(Atom.keepAlive)
