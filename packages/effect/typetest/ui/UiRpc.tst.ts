@@ -1,4 +1,4 @@
-import { Context, type Effect, type Layer, Schema, type Stream } from "effect"
+import { Context, type Effect, type Layer, Option, Schema, type Stream } from "effect"
 import type { AsyncResult } from "effect/reactivity"
 import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } from "effect/rpc"
 import { type Command, type Query, UiRpc } from "effect/ui"
@@ -20,6 +20,10 @@ const TodoRpcs = RpcGroup.make(
     payload: { id: Schema.NumberFromString, full: Schema.optionalKey(Schema.Boolean) },
     success: Todo,
     error: TodoNotFound
+  }),
+  Rpc.make("ListTodos", {
+    payload: { list: Schema.String, after: Schema.optional(Schema.Int) },
+    success: Schema.Struct({ todos: Schema.Array(Todo), next: Schema.optional(Schema.Int) })
   }),
   Rpc.make("Echo", { payload: Schema.NumberFromString, success: Schema.String }),
   Rpc.make("WatchTodo", { payload: { id: Schema.Int }, success: Todo, error: TodoNotFound, stream: true })
@@ -128,6 +132,57 @@ describe("client", () => {
       client: TenantClient,
       tag: "Health",
       staleTime: 0
+    })
+  })
+})
+
+describe("InfiniteService", () => {
+  it("infers the page, item, cursor and layer, with optional args", () => {
+    class ListTodos extends UiRpc.InfiniteService<ListTodos>()("ListTodos", {
+      ...target,
+      tag: "ListTodos",
+      args: { list: Schema.String },
+      cursor: Schema.Int,
+      request: ({ list }, cursor) => {
+        expect(cursor).type.toBe<Option.Option<number>>()
+        return { payload: { list, after: Option.getOrUndefined(cursor) } }
+      },
+      items: (page) => page.todos,
+      key: (todo) => {
+        expect(todo).type.toBe<typeof Todo.Type>()
+        return String(todo.id)
+      },
+      next: (lastPage) => Option.fromUndefinedOr(lastPage.next),
+      staleTime: 0,
+      server: false
+    }) {}
+    expect(ListTodos.loadMore).type.toBe<
+      (args: { readonly list: string }) => Effect.Effect<
+        Query.LoadedMore<{ readonly todos: ReadonlyArray<typeof Todo.Type>; readonly next?: number | undefined }>,
+        UiRpc.UiRpcError,
+        ListTodos | Query.Cache
+      >
+    >()
+    expect(ListTodos.items([])).type.toBe<ReadonlyArray<typeof Todo.Type>>()
+    expect(ListTodos.layer).type.toBe<Layer.Layer<ListTodos, never, TodosClient>>()
+  })
+
+  it("requires request, and rejects a streaming RPC", () => {
+    const options = {
+      ...target,
+      cursor: Schema.Int,
+      items: () => [],
+      key: () => "",
+      next: () => Option.none(),
+      staleTime: 0
+    } as const
+    const request = () => ({ payload: { list: "inbox" } })
+    expect(UiRpc.InfiniteService<never>()).type.toBeCallableWith("X", { ...options, tag: "ListTodos", request })
+    expect(UiRpc.InfiniteService<never>()).type.not.toBeCallableWith("X", { ...options, tag: "ListTodos" })
+    expect(UiRpc.InfiniteService<never>()).type.not.toBeCallableWith("X", {
+      ...options,
+      tag: "WatchTodo",
+      request: () => ({ payload: { id: 1 } })
     })
   })
 })

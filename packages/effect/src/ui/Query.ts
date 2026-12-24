@@ -1011,6 +1011,30 @@ export interface InfiniteService<
 }
 
 /**
+ * The options of an infinite query that name no Schema. `InfiniteService`
+ * and the `UiRpc` and `UiHttpApi` infinite services take them alike.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export interface InfiniteOptions<Args, Page, Item, Cursor, E> extends HostRefetchOptions {
+  /** The items of one page. Write it before `key`, which takes its item type from here. */
+  readonly items: (page: Page) => ReadonlyArray<Item>
+  /** Identifies an item. A later item with a key already seen is left out. */
+  readonly key: (item: NoInfer<Item>) => string
+  /** The cursor of the page after `lastPage`, `None` when the list has ended. It must be pure. */
+  readonly next: (lastPage: Page, allPages: readonly [Page, ...Array<Page>]) => Option.Option<Cursor>
+  readonly staleTime: StaleTime<Args, ReadonlyArray<Page>, E>
+  readonly idleTimeToLive?: Duration.Input | undefined
+  readonly refetchInterval?: RefetchInterval<Args, ReadonlyArray<Page>, E> | undefined
+  readonly tags?: ReadonlyArray<Tag> | undefined
+  readonly persist?: boolean | undefined
+  readonly reactivityKeys?: ((args: Args) => Reactivity.KeysInput) | undefined
+  readonly server?: boolean | undefined
+}
+
+/**
  * Defines an infinite query: a query that holds every page of an accumulating list
  * in one entry, and loads more of them on request.
  *
@@ -1121,34 +1145,13 @@ export const InfiniteService: <Self>() => <
 >(
   name: Name,
   options:
-    & HostRefetchOptions
+    & InfiniteOptions<Service.ArgsSchema<Args>["Type"], PageSchema["Type"], Item, CursorSchema["Type"], Error["Type"]>
     & NoInfer<Given<"args", Args, {}> & Given<"error", Error, Schema.Never>>
     & {
       readonly args?: Args | undefined
       readonly page: PageSchema
-      readonly items: (page: PageSchema["Type"]) => ReadonlyArray<Item>
-      readonly key: (item: NoInfer<Item>) => string
       readonly error?: Error | undefined
       readonly cursor: CursorSchema
-      readonly next: (
-        lastPage: PageSchema["Type"],
-        allPages: readonly [PageSchema["Type"], ...Array<PageSchema["Type"]>]
-      ) => Option.Option<CursorSchema["Type"]>
-      readonly staleTime: StaleTime<Service.ArgsSchema<Args>["Type"], ReadonlyArray<PageSchema["Type"]>, Error["Type"]>
-      readonly idleTimeToLive?: Duration.Input | undefined
-      readonly refetchInterval?:
-        | RefetchInterval<
-          Service.ArgsSchema<Args>["Type"],
-          ReadonlyArray<PageSchema["Type"]>,
-          Error["Type"]
-        >
-        | undefined
-      readonly tags?: ReadonlyArray<Tag> | undefined
-      readonly persist?: boolean | undefined
-      readonly reactivityKeys?:
-        | ((args: Service.ArgsSchema<Args>["Type"]) => Reactivity.KeysInput)
-        | undefined
-      readonly server?: boolean | undefined
     }
 ) => InfiniteService<
   Self,
@@ -1161,21 +1164,11 @@ export const InfiniteService: <Self>() => <
 > = (): any =>
 (
   name: string,
-  options: HostRefetchOptions & {
+  options: InfiniteOptions<any, any, any, any, any> & {
     readonly args?: Schema.Top | Schema.Struct.Fields | undefined
     readonly page: Schema.Top
-    readonly items: (page: any) => ReadonlyArray<any>
-    readonly key: (item: any) => string
     readonly error?: Schema.Top | undefined
     readonly cursor: Schema.Top
-    readonly next: (lastPage: any, allPages: any) => Option.Option<any>
-    readonly staleTime: StaleTime<any, any, any>
-    readonly idleTimeToLive?: Duration.Input | undefined
-    readonly refetchInterval?: RefetchInterval<any, any, any> | undefined
-    readonly tags?: ReadonlyArray<Tag> | undefined
-    readonly persist?: boolean | undefined
-    readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
-    readonly server?: boolean | undefined
   }
 ): any => {
   const def = makeDef(
