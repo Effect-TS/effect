@@ -305,6 +305,15 @@ describe("PrometheusMetrics", () => {
           assert.include(output, "metric_with_dashes_and_dots 1")
         }))
 
+      it.effect("keeps a name when every character is replaced", () =>
+        Effect.gen(function*() {
+          yield* Metric.update(Metric.counter("\u8bf7\u6c42\u6570"), 1)
+
+          const output = yield* PrometheusMetrics.format()
+
+          assert.strictEqual(output, "# TYPE _ counter\n_ 1\n")
+        }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
       it.effect("handles metric names starting with digits", () =>
         Effect.gen(function*() {
           const counter = Metric.counter("123_metric", {
