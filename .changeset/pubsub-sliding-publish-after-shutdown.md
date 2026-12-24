@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix publishing to a full sliding `PubSub` returning `true` when the `PubSub` is shut down before the message is stored.
+Fix `PubSub.publish` and `PubSub.publishAll` storing messages in a full sliding or bounded `PubSub` that was shut down in the meantime.

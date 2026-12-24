@@ -802,6 +802,33 @@ describe("PubSub", () => {
       })
     ))
 
+  it.effect("a sliding publish that has not stored its message returns false after shutdown", () =>
+    interruptAtEveryYield((budget) =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.sliding<number>({ capacity: 1, replay: 1 })
+        yield* PubSub.subscribe(pubsub)
+        yield* PubSub.publish(pubsub, 1)
+        const fiber = yield* Effect.forkChild(budget(PubSub.publish(pubsub, 2)), { startImmediately: true })
+        const stored = fiber.pollUnsafe() !== undefined
+        yield* PubSub.shutdown(pubsub)
+        return (yield* Fiber.join(fiber)) === stored && pubsub.pubsub.replayWindow().take() === (stored ? 2 : 1)
+      })
+    ))
+
+  it.effect("a backpressured publish never stores its message without succeeding after shutdown", () =>
+    interruptAtEveryYield((budget) =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.bounded<number>({ capacity: 1, replay: 1 })
+        yield* PubSub.subscribe(pubsub)
+        yield* PubSub.publish(pubsub, 1)
+        const fiber = yield* Effect.forkChild(budget(PubSub.publish(pubsub, 2)), { startImmediately: true })
+        yield* PubSub.shutdown(pubsub)
+        const exit = yield* Fiber.await(fiber)
+        const published = Exit.isSuccess(exit) && exit.value === true
+        return pubsub.pubsub.replayWindow().take() === (published ? 2 : 1)
+      })
+    ))
+
   it.effect("shutdown interrupts suspended takeAll subscribers", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<number>()
@@ -832,21 +859,6 @@ describe("PubSub", () => {
       yield* PubSub.shutdown(pubsub)
 
       assert.strictEqual(yield* PubSub.publish(pubsub, 1), false)
-    }))
-
-  it.effect("a sliding publish that yields before handling its surplus returns false after shutdown", () =>
-    Effect.gen(function*() {
-      const pubsub = yield* PubSub.sliding<number>({ capacity: 1, replay: 1 })
-      yield* PubSub.subscribe(pubsub)
-      yield* PubSub.publish(pubsub, 1)
-      const publisher = yield* PubSub.publish(pubsub, 2).pipe(
-        Effect.provideService(Scheduler.MaxOpsBeforeYield, 3),
-        Effect.forkChild({ startImmediately: true })
-      )
-      assert.isUndefined(publisher.pollUnsafe())
-      yield* PubSub.shutdown(pubsub)
-      assert.isFalse(yield* Fiber.join(publisher))
-      assert.strictEqual(pubsub.pubsub.replayWindow().take(), 1)
     }))
 
   it.effect("publishAll returns false after shutdown", () =>
