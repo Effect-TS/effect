@@ -162,16 +162,13 @@ describe("Statement", () => {
       "SELECT $$--$$ WHERE '--' <> '' AND id = ANY('{}')"
     )
     assert.strictEqual(
-      pg`SELECT '--', "a--b" /* -- */ WHERE id NOT IN\n${pg.in([])}`.compile()[0],
-      "SELECT '--', \"a--b\" /* -- */ WHERE id <> ALL('{}')"
+      sqlite`SELECT "a--b" /* -- */ WHERE id NOT IN ${sqlite.in([])}`.compile()[0],
+      "SELECT \"a--b\" /* -- */ WHERE id NOT IN (SELECT NULL WHERE 1=0)"
     )
+    // the newline ends the comment, so it must not be removed
     assert.strictEqual(
-      sqlite`SELECT \`a--b\` WHERE id IN\n${sqlite.in([])}`.compile()[0],
-      "SELECT `a--b` WHERE id IN\n(SELECT NULL WHERE 1=0)"
-    )
-    assert.strictEqual(
-      pg`SELECT '--' -- check in\n${pg.in([])} AS x`.compile()[0],
-      "SELECT '--' -- check in\n() AS x"
+      pg`SELECT $$it's$$ -- don't check in\r\n${pg.in([])} AS x`.compile()[0],
+      "SELECT $$it's$$ -- don't check in\r\n() AS x"
     )
   })
 
