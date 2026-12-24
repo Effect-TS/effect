@@ -190,6 +190,12 @@ export const make: <
  *   in the same schedule step.
  * - Changing a running workflow's policy can stop replay early or repeat
  *   completed waits.
+ * - Under `Workflow.SuspendOnFailure`, the final attempt also runs when `while`
+ *   or `until` stops the policy, or after a defect. Do not rely on them to
+ *   prevent an unsafe second run.
+ * - `resume` only reruns activities that failed. If the activities in a wrapped
+ *   effect succeed and the code around them fails, their stored results replay
+ *   and the effect fails the same way.
  *
  * @stability unstable
  * @category error handling

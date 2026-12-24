@@ -1708,6 +1708,40 @@ describe("WorkflowEngine", () => {
       }).pipe(Effect.provide(layer))
     }))
 
+  it.effect("layerMemory lets a durable timeout win DurableDeferred.raceAll after an activity fails", () =>
+    Effect.gen(function*() {
+      const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRaceTimeout", {
+        payload: { id: Schema.String },
+        success: Schema.String,
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      }).annotate(Workflow.SuspendOnFailure, true)
+      const layer = workflow.toLayer(() =>
+        DurableDeferred.raceAll({
+          name: "race",
+          success: Schema.String,
+          error: Schema.String,
+          effects: [
+            Activity.make({
+              name: "step",
+              success: Schema.String,
+              error: Schema.String,
+              execute: Effect.fail("boom")
+            }),
+            DurableClock.sleep({ name: "timeout", duration: "10 minutes" }).pipe(Effect.as("timeout"))
+          ]
+        })
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* TestClock.adjust("10 minutes")
+        const completed = yield* pollUntil(workflow, executionId, "Complete")
+        assert.deepStrictEqual(completed, new Workflow.Complete({ exit: Exit.succeed("timeout") }))
+      }).pipe(Effect.provide(layer))
+    }))
+
   it.effect("layerMemory isolates RetryingExecution when a child started inside Activity.retry wakes its parent", () =>
     Effect.gen(function*() {
       const gate = DurableDeferred.make("WorkflowEngine/ChildWakeRetryIsolationGate")

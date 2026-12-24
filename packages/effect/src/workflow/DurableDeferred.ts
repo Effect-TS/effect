@@ -301,21 +301,21 @@ const recordExit = (
 
 /**
  * Runs `effect` as one activity of the enclosing workflow and records its exit
- * into `self`, returning a previously recorded exit instead when `checkCache`
- * is set. The hold spans the lookup, `effect` and the write, so a parked
- * sibling cannot suspend the run before the continuation starts.
+ * into `self`. A race returns a previously recorded exit instead. The hold spans
+ * the lookup, `effect` and the write, so a parked sibling cannot suspend the run
+ * before the continuation starts.
  */
 const recordHeld = Effect.fnUntraced(function*<A, E, R>(
   effect: Effect.Effect<A, E, R>,
   self: DurableDeferred<any, any>,
-  checkCache: boolean
+  isRace: boolean
 ): Effect.fn.Return<A, E, R | WorkflowEngine | WorkflowInstance> {
   const engine = yield* EngineTag
   const instance = yield* InstanceTag
   let parked: Cause.Cause<unknown> | undefined
   const exit = yield* Workflow.wrapActivityResult(
     Effect.gen(function*() {
-      if (checkCache) {
+      if (isRace) {
         const cached = yield* engine.deferredResult(self)
         if (Option.isSome(cached)) return cached
       }
@@ -354,13 +354,15 @@ const recordHeld = Effect.fnUntraced(function*<A, E, R>(
         // race. The waits then move to the enclosing owner, if any, to be released
         // when that race settles, and a failure that needs an explicit `resume`
         // moves to the enclosing instance so an automatic wake cannot replay it.
+        // A race keeps accepting automatic wakes, as another branch, such as a
+        // durable timeout or a child workflow, can still win it.
         Effect.onExit((result) =>
           Effect.sync(() => {
             if (Exit.isSuccess(result) && Option.isSome(result.value)) {
               releaseAwaits(instance, owned)
             } else {
               awaitOwners.get(instance)?.push(...owned)
-              if (local.failed) instance.failed = true
+              if (local.failed && !isRace) instance.failed = true
               if (local.cause) {
                 instance.cause = instance.cause ? Cause.combine(instance.cause, local.cause) : local.cause
               }
