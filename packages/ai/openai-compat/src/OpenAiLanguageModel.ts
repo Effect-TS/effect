@@ -1332,7 +1332,7 @@ const annotateResponse = (span: Span, response: CreateResponse200): void => {
     },
     usage: {
       inputTokens: response.usage?.prompt_tokens,
-      outputTokens: response.usage?.completion_tokens
+      outputTokens: getUsage(response.usage).outputTokens.total
     },
     openai: {
       response: {
@@ -1886,13 +1886,13 @@ const getUsage = (usage: CreateResponse200["usage"]): Response.Usage => {
   }
 
   const inputTokens = usage.prompt_tokens
-  const outputTokens = usage.completion_tokens
   const promptDetails = usage.prompt_tokens_details
   const cachedTokens = getUsageDetailNumber(promptDetails, "cached_tokens") ?? 0
   const cacheWriteTokens = getUsageDetailNumber(promptDetails, "cache_write_tokens") ??
     getUsageDetailNumber(promptDetails, "cache_creation_tokens") ??
     getUsageDetailNumber(promptDetails, "cached_creation_tokens")
   const reasoningTokens = getUsageDetailNumber(usage.completion_tokens_details, "reasoning_tokens") ?? 0
+  const outputTokens = getOutputTokens(usage, reasoningTokens)
 
   return {
     inputTokens: {
@@ -1907,6 +1907,24 @@ const getUsage = (usage: CreateResponse200["usage"]): Response.Usage => {
       reasoning: reasoningTokens
     }
   }
+}
+
+// `completion_tokens` should include reasoning tokens, but some providers (e.g.
+// xAI) report them separately, which only `total_tokens` can reveal when there
+// are fewer reasoning than completion tokens.
+const getOutputTokens = (
+  usage: NonNullable<CreateResponse200["usage"]>,
+  reasoningTokens: number
+): number => {
+  const completionTokens = usage.completion_tokens
+  const separateTotal = completionTokens + reasoningTokens
+  const reportedTotal = usage.total_tokens - usage.prompt_tokens
+  if (reasoningTokens <= completionTokens) {
+    return reportedTotal === separateTotal ? separateTotal : completionTokens
+  }
+  // `completion_tokens` cannot include the reasoning tokens, so prefer the
+  // reported total unless it omits them too.
+  return reportedTotal >= reasoningTokens ? reportedTotal : separateTotal
 }
 
 const getUsageDetailNumber = (
