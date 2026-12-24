@@ -33,10 +33,14 @@
  * top of the surface when the surface doesn't start there, such as in a
  * native screen with a header.
  *
- * On Android `"position"` follows the keyboard as it slides, moved by the
- * native `EffectUIKeyboardView` view. That needs a build with
+ * On Android and iOS `"position"` follows the keyboard as it slides, moved
+ * by the native `EffectUIKeyboardView` view. That needs a build with
  * `@effect/ui-native`'s native code, such as a development build. The other
- * behaviors, other platforms and Expo Go adjust the view in one step.
+ * behaviors and Expo Go adjust the view in one step.
+ *
+ * On iOS the view stays in place while a scroll view with
+ * `keyboardDismissMode` `"interactive"` drags the keyboard, and follows it
+ * once it's let go.
  *
  * **Example** (A form that stays above the keyboard)
  *
@@ -178,8 +182,8 @@ const insetOf = (props: Props, model: Model): number => {
   )
 }
 
-// Android's `EffectUIKeyboardView`, which offsets itself from where Fabric
-// lays it out to follow the keyboard frame by frame. Fabric's layout still
+// `EffectUIKeyboardView` on Android and iOS, which offsets itself from where
+// Fabric lays it out to follow the keyboard as it slides. Fabric's layout still
 // has the inset, so presses and measurements are right once it settles.
 const following = Native.defineView(
   () => new Native.ViewElement("keyboardAvoidingView"),
