@@ -884,6 +884,15 @@ describe("PgTypes", () => {
       }
     })
 
+    it("encodes far-future and far-past milliseconds exactly", () => {
+      for (const ms of [253402300799999, 247834029645541, -247834029645541, 8.64e15, -210866803200000]) {
+        const encoded = PgTypes.encode(new Date(ms), PgTypes.OID.timestamptz)
+        const micros = new DataView(encoded.buffer).getBigInt64(0)
+        assert.strictEqual(micros, BigInt(ms - 946684800000) * BigInt(1000))
+        assert.deepStrictEqual(PgTypes.decode(encoded, PgTypes.OID.timestamptz, 1), new Date(ms))
+      }
+    })
+
     it("truncates sub-millisecond values toward zero on both sides of the PostgreSQL epoch", () => {
       const before = new Uint8Array(8)
       const after = new Uint8Array(8)
