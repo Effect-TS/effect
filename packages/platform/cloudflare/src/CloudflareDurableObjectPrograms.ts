@@ -220,12 +220,9 @@ export type ClusterEntityProgram = {
  * @since 4.1.3
  */
 export const makeClusterEntityProgram = (state: DurableObjectProgramState) =>
-  Effect.gen(function*() {
-    const context = yield* Effect.context<never>()
-    return yield* makeEntityRuntime({
-      name: state.id.name,
-      waitUntil: (promise) => state.waitUntil(Effect.runPromiseWith(context)(promise))
-    })
+  makeEntityRuntime({
+    name: state.id.name,
+    waitUntil: (promise) => state.waitUntil(promise)
   }).pipe(provideState(state))
 
 /**
