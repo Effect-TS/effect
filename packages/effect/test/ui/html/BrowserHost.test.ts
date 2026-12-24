@@ -6126,6 +6126,105 @@ describe("BrowserHost", { concurrent: false }, () => {
           expect(api!.deref()).toBeUndefined()
         }).pipe(Effect.scoped)
     )
+
+    it.effect("renders property and attribute changes made by a listener during mount", () =>
+      Effect.gen(function*() {
+        const Events = UiSchema.TaggedEnum({ Ready: {} })
+        const Widget = Html.component({
+          name: "CeMountProps",
+          props: Schema.Struct({ label: Schema.String, tag: Schema.String }),
+          model: Schema.Null,
+          message: Schema.Never,
+          events: Events
+        }).make({
+          init: ($) => $.set(null).emit(Events.Ready()),
+          update: ($) => $.model,
+          view: (h) => h.span(`${h.props.label}:${h.props.tag}`)
+        })
+
+        yield* Layer.build(
+          BrowserHost.defineElement("ce-mount-props", Widget, {
+            props: { label: "initial", tag: "before" },
+            attributes: { tag: Schema.String }
+          })
+        )
+
+        const app = yield* container
+        const element = document.createElement("ce-mount-props") as HTMLElement & {
+          label: string
+          tag: string
+        }
+        element.addEventListener("ready", () => {
+          element.label = "updated"
+          element.setAttribute("tag", "after")
+        })
+        app.appendChild(element)
+        yield* tick
+
+        assert.strictEqual(element.label, "updated")
+        assert.strictEqual(element.tag, "after")
+        assert.strictEqual(element.textContent, "updated:after")
+      }))
+
+    it.effect("keeps a single root when a listener moves the element during mount", () =>
+      Effect.gen(function*() {
+        const Events = UiSchema.TaggedEnum({ Ready: {} })
+        let mounted = 0
+        let closed = 0
+        const Track = Mount.make(
+          "CeMountMoveTrack",
+          { args: {} },
+          () =>
+            Effect.gen(function*() {
+              mounted++
+              return yield* Effect.onExit(Effect.never, () =>
+                Effect.sync(() => {
+                  closed++
+                }))
+            })
+        )
+        const Widget = Html.component({
+          name: "CeMountMove",
+          model: Schema.Null,
+          message: Schema.Never,
+          events: Events
+        }).make({
+          init: ($) => $.set(null).emit(Events.Ready()),
+          update: ($) => $.model,
+          view: (h) => h.div.onMount(Track()).children("mounted")
+        })
+
+        const layerScope = yield* Scope.make()
+        yield* Layer.buildWithScope(
+          BrowserHost.defineElement("ce-mount-move", Widget, { props: {} }),
+          layerScope
+        )
+
+        const firstParent = yield* container
+        const secondParent = yield* container
+        const element = document.createElement("ce-mount-move")
+        let moved = false
+        element.addEventListener("ready", () => {
+          if (moved) return
+          moved = true
+          secondParent.appendChild(element)
+        })
+
+        firstParent.appendChild(element)
+        yield* tick
+
+        assert.strictEqual(element.parentElement, secondParent)
+        assert.strictEqual(mounted, 1)
+        assert.strictEqual(closed, 0)
+        assert.strictEqual(element.textContent, "mounted")
+
+        element.remove()
+        yield* tick
+        assert.strictEqual(closed, 1)
+
+        yield* Scope.close(layerScope, Exit.void)
+        assert.strictEqual(closed, 1)
+      }))
   })
 })
 
