@@ -20,7 +20,6 @@ import type { Inspectable } from "./Inspectable.ts"
 import * as core from "./internal/core.ts"
 import { PipeInspectableProto } from "./internal/core.ts"
 import * as Count from "./internal/count.ts"
-import type { FiberImpl } from "./internal/effect.ts"
 import * as internalEffect from "./internal/effect.ts"
 import * as MutableList from "./MutableList.ts"
 import * as Option from "./Option.ts"
@@ -1517,7 +1516,7 @@ export const take: <A, E>(self: Dequeue<A, E>) => Effect<A, E> = core.makePrimit
     const self = this[core.args]
     const exit = takeUnsafe(self)
     return exit !== undefined
-      ? deliverTake(exit, fiber)
+      ? (exit as unknown as core.Primitive)[core.evaluate](fiber)
       : internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), take(self))
   }
 })
@@ -2069,25 +2068,9 @@ const suspendTake: <A, E>(f: () => Effect<A, E>) => Effect<A, E> = core.makePrim
   op: "QueueTake",
   [core.evaluate](fiber) {
     const effect = this[core.args]()
-    return core.isExit(effect) ? deliverTake(effect, fiber) : effect
+    return core.isExit(effect) ? (effect as unknown as core.Primitive)[core.evaluate](fiber) : effect
   }
 })
-
-// Releasing capacity resumes producers inside the take, and one of them can
-// interrupt the taking fiber. The messages are already dequeued, so deliver
-// them first and let the interrupt stop the fiber at its next step.
-const deliverTake = (exit: Exit<unknown, unknown>, fiber: FiberImpl): core.Primitive | core.Yield => {
-  const primitive = exit as unknown as core.Primitive
-  if (!fiber._deferredInterrupt) return primitive[core.evaluate](fiber)
-  fiber._deferredInterrupt = false
-  try {
-    return primitive[core.evaluate](fiber)
-  } finally {
-    // Delivery can enter an uninterruptible region, which ends by checking for
-    // the interrupt itself.
-    if (fiber.interruptible) fiber._deferredInterrupt = true
-  }
-}
 
 // Whether a take of at least `min` messages can complete without waiting.
 // A closing queue receives no more messages, so any remainder satisfies `min`.
