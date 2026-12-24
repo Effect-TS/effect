@@ -1007,6 +1007,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       expectBlocks("    a" + "\n".repeat(n) + "    b", [
         { _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "a" + "\n".repeat(n) + "b" }
       ])
+      expectProse("`".repeat(n) + "a`")
       expectProse("a\n-|-" + spaces + "x")
       expectProse("a|b|c\n-|-\n".repeat(n / 10) + "end")
       // Catch repeated indentation scans across nested list items.
