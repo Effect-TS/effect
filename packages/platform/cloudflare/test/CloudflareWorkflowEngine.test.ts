@@ -1237,7 +1237,7 @@ describe("deferred self-completion", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("parks an exhausted Activity.retry under SuspendOnFailure and starts the policy over on resume", () => {
+  it.effect("parks an exhausted Activity.retry under SuspendOnFailure and reruns the final attempt on resume", () => {
     class Failed extends Schema.TaggedError<Failed>()("Failed", {}) {}
     const namespace = new FakeWorkflowNamespace()
     let broken = true
@@ -1266,20 +1266,20 @@ describe("deferred self-completion", () => {
       const suspended = yield* pollUntil(workflow, executionId, "Suspended")
       assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
       assert.strictEqual(runs, 1)
-      assert.deepStrictEqual(attempts, [1, 2, 3])
+      assert.deepStrictEqual(attempts, [1, 2, 3, 4])
 
       yield* workflow.resume(executionId)
       yield* namespace.settle()
       const replayed = yield* pollUntil(workflow, executionId, "Suspended")
       assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
       assert.strictEqual(runs, 2)
-      assert.deepStrictEqual(attempts, [1, 2, 3, 4, 5, 6])
+      assert.deepStrictEqual(attempts, [1, 2, 3, 4, 4])
 
       broken = false
       yield* workflow.resume(executionId)
       const completed = yield* pollUntil(workflow, executionId, "Complete")
       assert.deepStrictEqual(completed, new Workflow.Complete({ exit: Exit.void }))
-      assert.deepStrictEqual(attempts, [1, 2, 3, 4, 5, 6, 7])
+      assert.deepStrictEqual(attempts, [1, 2, 3, 4, 4, 4])
     }).pipe(Effect.provide(layer))
   })
 })

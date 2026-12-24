@@ -8,7 +8,6 @@ import type { Scope } from "../../Scope.ts"
 import type { Activity } from "../Activity.ts"
 import * as Workflow from "../Workflow.ts"
 import type { WorkflowEngine, WorkflowInstance } from "../WorkflowEngine.ts"
-import { RetryingExecution } from "./retry.ts"
 
 /** @internal */
 export const TypeId = "~effect/workflow/Activity"
@@ -120,8 +119,6 @@ const makeExecute = Effect.fnUntraced(function*<
   const engine = yield* EngineTag
   const instance = yield* InstanceTag
   const attempt = yield* CurrentAttempt
-  const retrying = yield* RetryingExecution
-  if (retrying) retrying.firstActivity ??= activity.name
   yield* Effect.annotateCurrentSpan({ executionId: instance.executionId })
   const result = yield* Workflow.wrapActivityResult(
     Effect.map(engine.activityExecute(activity, attempt), (result) => {
@@ -133,7 +130,6 @@ const makeExecute = Effect.fnUntraced(function*<
   if (result._tag === "Suspended") {
     return yield* Workflow.suspend(instance)
   }
-  if (retrying && result.exit._tag === "Failure") retrying.activityFailed = true
   return yield* result.exit
 }, (effect, activity) =>
   Effect.withSpan(effect, activity.name, {
