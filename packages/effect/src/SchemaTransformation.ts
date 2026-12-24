@@ -1287,18 +1287,28 @@ type JsonError = {
   name?: string
   stack?: string
   cause?: Json
+  [property: string]: Json
 }
 
 const isJsonError = (input: unknown): input is JsonError =>
   Predicate.isObject(input) && typeof input["message"] === "string"
 
-const decodeJsonError = (input: JsonError): Error => {
+const isErrorField = (key: string): boolean => key === "name" || key === "message" || key === "stack" || key === "cause"
+
+const decodeJsonError = (input: JsonError, options: ErrorOptions | undefined): Error => {
   const hasCause = Object.hasOwn(input, "cause")
   const err = hasCause
-    ? new Error(input.message, { cause: decodeDefect(input.cause as Json) })
+    ? new Error(input.message, { cause: decodeDefect(input.cause as Json, options) })
     : new Error(input.message)
   if (typeof input.name === "string" && input.name !== "Error") err.name = input.name
   if (typeof input.stack === "string") err.stack = input.stack
+  if (options?.includeProperties) {
+    for (const key of Object.keys(input)) {
+      if (isErrorField(key)) continue
+      // defineProperty keeps keys such as "__proto__" as own data properties
+      Object.defineProperty(err, key, { value: input[key], enumerable: true, writable: true, configurable: true })
+    }
+  }
   return err
 }
 
@@ -1319,6 +1329,13 @@ const encodeJsonError = (
   const encoded: JsonError = {
     name: input.name,
     message: typeof input.message === "string" ? input.message : ""
+  }
+  if (options?.includeProperties) {
+    for (const key of Object.keys(input)) {
+      if (isErrorField(key)) continue
+      const value = (input as unknown as Record<string, unknown>)[key]
+      if (value !== undefined) encoded[key] = encodeDefect(value)
+    }
   }
   if (options?.includeStack && typeof input.stack === "string") {
     encoded.stack = input.stack
@@ -1346,19 +1363,20 @@ const makeEncodeDefect = (options?: ErrorOptions): (input: unknown) => Json => {
   return encode
 }
 
-const decodeDefect = (input: Json): unknown => isJsonError(input) ? decodeJsonError(input) : input
+const decodeDefect = (input: Json, options: ErrorOptions | undefined): unknown =>
+  isJsonError(input) ? decodeJsonError(input, options) : input
 
 /** @internal */
 export const errorFromJsonError = (options?: ErrorOptions): Transformation<Error, JsonError> =>
   transform({
-    decode: decodeJsonError,
+    decode: (input) => decodeJsonError(input, options),
     encode: (input) => makeEncodeDefect(options)(input) as JsonError
   })
 
 /** @internal */
 export const defectFromJson = (options?: ErrorOptions) =>
   transform({
-    decode: decodeDefect,
+    decode: (input: Json) => decodeDefect(input, options),
     encode: makeEncodeDefect(options)
   })
 
