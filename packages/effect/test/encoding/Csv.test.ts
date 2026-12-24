@@ -182,6 +182,50 @@ describe("Csv", () => {
       ]])
     }))
 
+  it.effect("resumes from the position after any row", () =>
+    Effect.gen(function*() {
+      const encoder = new TextEncoder()
+      const bytes = Uint8Array.of(
+        ...encoder.encode("\uFEFFé,\"x\r\ny\rz\"\r\n\n"),
+        0xFF,
+        ...encoder.encode("\r東")
+      )
+      const rows: ReadonlyArray<Csv.PositionedRow> = [
+        { cells: ["é", "x\r\ny\rz"], record: 1, line: 1, next: { offset: 16, record: 2, line: 4 } },
+        { cells: [""], record: 2, line: 4, next: { offset: 17, record: 3, line: 5 } },
+        { cells: ["\uFFFD"], record: 3, line: 5, next: { offset: 19, record: 4, line: 6 } },
+        { cells: ["東"], record: 4, line: 6, next: { offset: 22, record: 5, line: 6 } }
+      ]
+      for (const ignoreEmptyLines of [false, true]) {
+        const expected = ignoreEmptyLines ? rows.filter((row) => row.record !== 2) : rows
+        for (let i = 0; i <= bytes.length; i++) {
+          const input = [bytes.subarray(0, i), bytes.subarray(i)]
+          assert.deepStrictEqual(yield* run(input, Csv.decodeWithPosition({ ignoreEmptyLines })), expected)
+        }
+        for (let i = 0; i < expected.length; i++) {
+          const from = expected[i].next
+          assert.deepStrictEqual(
+            yield* run([bytes.subarray(from.offset)], Csv.decodeWithPosition({ ignoreEmptyLines, from })),
+            expected.slice(i + 1)
+          )
+        }
+      }
+    }))
+
+  it.effect("keeps a BOM character and error locations when resuming", () =>
+    Effect.gen(function*() {
+      const rows: Array<Csv.PositionedRow> = []
+      const error = yield* Stream.make(new TextEncoder().encode("\uFEFFb\n\"c\"x")).pipe(
+        Stream.pipeThroughChannel(Csv.decodeWithPosition({ from: { offset: 2, record: 2, line: 2 } })),
+        Stream.runForEach((row) => Effect.sync(() => rows.push(row))),
+        Effect.flip
+      )
+      assert.deepStrictEqual(rows, [
+        { cells: ["\uFEFFb"], record: 2, line: 2, next: { offset: 7, record: 3, line: 3 } }
+      ])
+      assert.deepStrictEqual([error.kind, error.record, error.line], ["Syntax", 3, 3])
+    }))
+
   it.effect("decodes schemas and rebases issue paths onto record numbers", () =>
     Effect.gen(function*() {
       const text = "Full Name,Age (years)\nAlice,32\n\nBob,oops\nCarol,x\n"

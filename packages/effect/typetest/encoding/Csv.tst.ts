@@ -76,6 +76,9 @@ describe("Csv", () => {
       >
     >()
     expect(Csv.decodeSchemaString(person)).type.not.toBeCallableWith(options)
+    expect(Csv.decodeWithPosition).type.not.toBeCallableWith(
+      {} as Csv.DecodeRecordOptions & { readonly headers?: false }
+    )
   })
 
   it("selects encoded input from literal columns", () => {

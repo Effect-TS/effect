@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import {
   HttpApi,
@@ -16,7 +16,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, type Query, UiHttpApi } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
-import { TestHost } from "effect/ui/testing"
+import { TestHost, TestQuery } from "effect/ui/testing"
 
 class TodoNotFound extends Schema.TaggedError<TodoNotFound>()("TodoNotFound", { id: Schema.String }, {
   httpApiStatus: 404
@@ -30,7 +30,12 @@ const Api = HttpApi.make("Api").add(
       success: Todo,
       error: [TodoNotFound, HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenNoContent]
     }),
-    HttpApiEndpoint.post("create", "/todos", { payload: Schema.Struct({ title: Schema.String }), success: Todo })
+    HttpApiEndpoint.post("create", "/todos", { payload: Schema.Struct({ title: Schema.String }), success: Todo }),
+    HttpApiEndpoint.get("list", "/lists/:list", {
+      params: { list: Schema.String },
+      query: { after: Schema.optional(Schema.NumberFromString) },
+      success: Schema.Struct({ todos: Schema.Array(Todo), next: Schema.optional(Schema.Int) })
+    })
   ),
   HttpApiGroup.make("root", { topLevel: true }).add(
     HttpApiEndpoint.get("health", "/health", { success: Schema.String })
@@ -46,6 +51,8 @@ const responses: Record<string, () => Response> = {
   "GET /v2/todos/3": () => new Response(null, { status: 401 }),
   "GET /v2/todos/4": () => new Response(null, { status: 403 }),
   "GET /v2/todos/5": () => json({ id: "s3cret" }, 200),
+  "GET /v2/lists/inbox": () => json({ todos: [{ id: 1, title: "one" }], next: 1 }, 200),
+  "GET /v2/lists/inbox?after=1": () => json({ todos: [{ id: 2, title: "two" }], next: 2 }, 200),
   "POST /v2/todos": () => json({ id: 9, title: "new" }, 200)
 }
 
@@ -55,10 +62,10 @@ class TodosClient extends Context.Service<TodosClient, HttpApiClient.ForApi<type
     HttpApiClient.make(Api, { baseUrl: "http://todos.internal:8080/v2" })
   ).pipe(Layer.provide(Layer.succeed(
     HttpClient.HttpClient,
-    HttpClient.make((request) =>
+    HttpClient.make((request, url) =>
       Effect.succeed(HttpClientResponse.fromWeb(
         request,
-        responses[`${request.method} ${new URL(request.url).pathname}`]?.() ??
+        responses[`${request.method} ${url.pathname}${url.search}`]?.() ??
           new Response("upstream stack: s3cret", { status: 502 })
       ))
     )
@@ -125,6 +132,33 @@ describe("UiHttpApi", () => {
     }).pipe(
       Effect.provide(Layer.mergeAll(GetTodo.layer, Health.layer).pipe(Layer.provide(TodosClient.layer))),
       Effect.provide(TestHost.layer())
+    )
+  })
+
+  it.effect("an infinite query sends the cursor, joins the pages and wraps a later page's failure", () => {
+    class ListTodos extends UiHttpApi.InfiniteService<ListTodos>()("todos/ListTodos", {
+      api: Api,
+      client: TodosClient,
+      group: "todos",
+      endpoint: "list",
+      args: { list: Schema.String },
+      cursor: Schema.Int,
+      request: ({ list }, cursor) => ({ params: { list }, query: { after: Option.getOrUndefined(cursor) } }),
+      items: (page) => page.todos,
+      key: (todo) => String(todo.id),
+      next: (lastPage) => Option.fromUndefinedOr(lastPage.next),
+      staleTime: Infinity
+    }) {}
+    const inbox = { list: "inbox" }
+    return Effect.gen(function*() {
+      yield* ListTodos.get(inbox)
+      const { pages } = yield* ListTodos.loadMore(inbox)
+      assert.deepStrictEqual(ListTodos.items(pages).map((todo) => todo.title), ["one", "two"])
+      const error = yield* Effect.flip(ListTodos.loadMore(inbox))
+      assert.instanceOf(error, HttpApiClientError.HttpApiClientError)
+      assert.strictEqual(error.message, "DecodeError (502)")
+    }).pipe(
+      Effect.provide(Layer.merge(ListTodos.layer.pipe(Layer.provide(TodosClient.layer)), TestQuery.layer()))
     )
   })
 

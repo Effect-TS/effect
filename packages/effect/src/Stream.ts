@@ -988,6 +988,10 @@ export const failCauseSync = <E>(evaluate: LazyArg<Cause.Cause<E>>): Stream<neve
  * Finite fractional values are rounded down, while `NaN` and non-positive
  * values are treated as `1`.
  *
+ * If the stream stops before the iterator is exhausted, the iterator's
+ * `return` method is called when it has one. A generator closed this way cannot
+ * be resumed by running the stream again.
+ *
  * **Example** (Consuming values from an iterator)
  *
  * ```ts import.meta.vitest
@@ -6097,16 +6101,7 @@ export const unwrapReason: {
     self: Stream<A, E, R>,
     errorTag: K
   ): Stream<A, ExcludeTag<E, K> | ReasonOf<ExtractTag<E, K>>, R> =>
-    catchFilter(
-      self,
-      (e: any) => {
-        if (isTagged(e, errorTag) && hasProperty(e, "reason")) {
-          return Result.succeed(e.reason)
-        }
-        return Result.fail(e)
-      },
-      fail as any
-    ) as any
+    mapError(self, (e: any) => isTagged(e, errorTag) && hasProperty(e, "reason") ? e.reason : e) as any
 )
 
 /**

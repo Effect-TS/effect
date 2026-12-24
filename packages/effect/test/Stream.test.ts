@@ -637,6 +637,26 @@ describe("Stream", () => {
         assert.deepStrictEqual(result, [[1, 2], [3, 4], [5]])
       }))
 
+    it.effect("fromIterable - closes the source iterator on early stop", () =>
+      Effect.gen(function*() {
+        let closed = 0
+        function* values() {
+          try {
+            yield 1
+            yield 2
+            yield 3
+          } finally {
+            closed++
+          }
+        }
+        const result = yield* Stream.fromIterable(values(), { chunkSize: 1 }).pipe(
+          Stream.take(1),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(result, [1])
+        assert.strictEqual(closed, 1)
+      }))
+
     it.effect("fromIterable - normalizes the chunk size", () =>
       Effect.gen(function*() {
         const results = yield* Effect.forEach([Number.NaN, 0, 2.9], (chunkSize) =>
@@ -1655,6 +1675,16 @@ describe("Stream", () => {
             const exit = yield* Effect.exit(Stream.runCollect(mapped))
             assert.deepStrictEqual(reasonsOf(exit), [["Fail", "mapped"], ["Interrupt", 1], ["Die", defect]], name)
           }
+        }))
+
+      it.effect("unwrapReason keeps the other errors", () =>
+        Effect.gen(function*() {
+          class ReasonError extends Data.TaggedError("ReasonError")<{ readonly reason: MixedError }> {}
+          const exit = yield* Stream.failCause(Cause.fromReasons<ReasonError | "other">([
+            Cause.makeFailReason(new ReasonError({ reason: error })),
+            Cause.makeFailReason("other")
+          ])).pipe(Stream.unwrapReason("ReasonError"), Stream.runCollect, Effect.exit)
+          assert.deepStrictEqual(reasonsOf(exit), [["Fail", error], ["Fail", "other"]])
         }))
     })
   })
