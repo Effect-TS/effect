@@ -9372,6 +9372,8 @@ export const forkChild: <
  * If a child from {@link forkChild} closes the scope, the fiber is interrupted,
  * but the close does not wait for it, because the fiber waits for its child. Its
  * finalizers can still be running while the resources of the scope are released.
+ * The same goes for a fiber of a scope that the fiber opened with {@link scoped},
+ * and for the fibers of a stream that it runs.
  *
  * An uninterruptible fiber can delay scope closure.
  *
@@ -9452,6 +9454,8 @@ export const forkIn: {
  * If a child from {@link forkChild} closes the scope, the fiber is interrupted,
  * but the close does not wait for it, because the fiber waits for its child. Its
  * finalizers can still be running while the resources of the scope are released.
+ * The same goes for a fiber of a scope that the fiber opened with {@link scoped},
+ * and for the fibers of a stream that it runs.
  *
  * An uninterruptible fiber can delay scope closure.
  *

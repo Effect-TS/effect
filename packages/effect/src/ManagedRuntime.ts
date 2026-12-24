@@ -17,7 +17,12 @@ import * as Deferred from "./Deferred.ts"
 import * as Effect from "./Effect.ts"
 import * as Exit from "./Exit.ts"
 import * as Fiber from "./Fiber.ts"
-import { fiberEnterUninterruptibleUnsafe, type FiberImpl, scopeRemoveFinalizerUnsafe } from "./internal/effect.ts"
+import {
+  fiberAwaitedBy,
+  fiberEnterUninterruptibleUnsafe,
+  type FiberImpl,
+  scopeRemoveFinalizerUnsafe
+} from "./internal/effect.ts"
 import * as Layer from "./Layer.ts"
 import { hasProperty } from "./Predicate.ts"
 import * as Scope from "./Scope.ts"
@@ -404,7 +409,7 @@ export const make = <R, ER>(
         for (
           let current = fiber as FiberImpl<any, any> | undefined;
           current;
-          current = current._waiter ?? current._parent
+          current = fiberAwaitedBy(current)
         ) {
           if (managedFibers.has(current)) return Effect.void
         }
@@ -418,7 +423,7 @@ export const make = <R, ER>(
       for (
         let current = fiber as FiberImpl<any, any> | undefined;
         current;
-        current = current._waiter ?? current._parent
+        current = fiberAwaitedBy(current)
       ) {
         disposingFibers.add(current)
         scopeRemoveFinalizerUnsafe(fiberScope, current)

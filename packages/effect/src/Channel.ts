@@ -45,6 +45,7 @@ import {
   findRecoverableError,
   ignoreCauseLogger,
   scopeAddFinalizerUnsafe,
+  scopeMakeOwnedUnsafe,
   scopeRemoveFinalizerUnsafe
 } from "./internal/effect.ts"
 import { addSpanStackTrace } from "./internal/tracer.ts"
@@ -7821,8 +7822,8 @@ const runWith = <
   f: (pull: Pull.Pull<OutElem, OutErr, OutDone>) => Effect.Effect<void, EX, RX>,
   onHalt?: (leftover: OutDone) => Effect.Effect<AH, EH, RH>
 ): Effect.Effect<AH, Pull.ExcludeDone<EX> | EH, Env | RX | RH> =>
-  Effect.suspend(() => {
-    const scope = Scope.makeUnsafe()
+  Effect.withFiber((fiber) => {
+    const scope = scopeMakeOwnedUnsafe(fiber as any)
     const makePull = toTransform(self)(Cause.done(), scope)
     return Pull.catchDone(Effect.flatMap(makePull, f), onHalt ? onHalt : Effect.succeed as any).pipe(
       Effect.onExit((exit) => Scope.close(scope, exit))
