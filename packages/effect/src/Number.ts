@@ -808,12 +808,28 @@ export const round: {
   (precision: number): (self: number) => number
   (self: number, precision: number): number
 } = dual(2, (self: number, precision: number): number => {
-  if (precision > 0 && Number.isInteger(precision) && Number.isInteger(self)) {
+  const scaled = timesPow10(self, precision)
+  // From 2 ** 51, scaling an already rounded number can land on a half, which `Math.round` would move up a step.
+  // From 2 ** 53, doubles are at least one rounding step apart, so `self` is already the closest one.
+  const magnitude = Math.abs(scaled)
+  if (magnitude >= 2 ** 51 && (magnitude >= 2 ** 53 || timesPow10(Math.floor(scaled), -precision) === self)) {
     return self
   }
-  const factor = Math.pow(10, precision)
-  return Math.round(self * factor) / factor
+  return timesPow10(Math.round(scaled), -precision)
 })
+
+// Powers of ten are exact doubles only up to 10 ** 22, so negative exponents divide by the positive power, and
+// larger exponents are added to the decimal exponent of `n` instead.
+function timesPow10(n: number, exponent: number): number {
+  if (Math.abs(exponent) > 22 && Number.isInteger(exponent)) {
+    if (n === 0 || !Number.isFinite(n)) {
+      return n
+    }
+    const [digits, e = "0"] = String(n).split("e")
+    return Number(`${digits}e${Number(e) + exponent}`)
+  }
+  return exponent < 0 ? n / Math.pow(10, -exponent) : n * Math.pow(10, exponent)
+}
 
 /**
  * Reducer for combining `number`s using addition.
