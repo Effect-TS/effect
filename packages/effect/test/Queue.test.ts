@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Option, Queue, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Latch, Option, Queue, Stream } from "effect"
 import * as Scheduler from "effect/Scheduler"
 
 describe("Queue", () => {
@@ -596,6 +596,38 @@ describe("Queue", () => {
             const taken = Exit.isSuccess(exit) ? exit.value : []
             assert.deepStrictEqual([...taken, ...yield* Queue.clear(queue)], [1], `interrupted at yield check ${at}`)
           } while (seen >= at)
+        })
+    )
+  }
+
+  for (const [name, dequeue] of dequeues) {
+    it.effect.each([{ capacity: 1 }, { capacity: 0 }])(
+      `${name} delivers its message when the producer it resumes interrupts it, capacity=$capacity`,
+      ({ capacity }) =>
+        Effect.gen(function*() {
+          const queue = yield* Queue.bounded<number>(capacity)
+          const latch = yield* Latch.make()
+          if (capacity > 0) yield* Queue.offer(queue, 1)
+          let continued = false
+          const taken: Array<number> = []
+          const taker = yield* latch.await.pipe(
+            Effect.andThen(dequeue(queue)),
+            Effect.map((messages) => taken.push(...messages)),
+            Effect.andThen(Effect.yieldNow),
+            Effect.andThen(Effect.sync(() => {
+              continued = true
+            })),
+            Effect.forkChild({ startImmediately: true })
+          )
+          yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 2), Fiber.interrupt(taker)), {
+            startImmediately: true
+          })
+          yield* latch.open
+          const exit = yield* Fiber.await(taker)
+
+          assert.deepStrictEqual([...taken, ...yield* Queue.clear(queue)], capacity > 0 ? [1, 2] : [2])
+          assert.isTrue(Exit.hasInterrupts(exit))
+          assert.isFalse(continued)
         })
     )
   }
