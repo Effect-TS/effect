@@ -179,6 +179,27 @@ export const suiteWith = <R>(
         assert.strictEqual(yield* awaitDelivery(fiber), 2)
       }), testOptions)
 
+    it.effect("does not redeliver after an infinite retry delay", () =>
+      Effect.gen(function*() {
+        const queue = yield* PersistedQueue.make({
+          name: "test-queue-retry-infinite",
+          schema: Item,
+          retrySchedule: Schedule.spaced(Duration.infinity)
+        })
+
+        yield* queue.offer({ n: 1n })
+
+        const error = yield* queue.take(() => Effect.fail("boom")).pipe(Effect.flip)
+        assert.strictEqual(error, "boom")
+
+        const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
+        yield* assertNotDelivered(fiber)
+
+        // later elements are still delivered
+        yield* queue.offer({ n: 2n })
+        assert.deepStrictEqual(yield* awaitDelivery(fiber), { n: 2n })
+      }), testOptions)
+
     it.effect("delays first delivery with the offer delay", () =>
       Effect.gen(function*() {
         const queue = yield* PersistedQueue.make({
