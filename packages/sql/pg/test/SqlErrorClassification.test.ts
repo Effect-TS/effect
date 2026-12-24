@@ -33,6 +33,16 @@ describe("PostgreSQL SQLSTATE classification", () => {
     assert.strictEqual(queryFailureReason({ code: "ZZZZZ" })._tag, "UnknownError")
   })
 
+  it.each(["08006", "53300", "57P01", "57P02", "57P03"])("classifies %s as a retryable ConnectionError", (code) => {
+    const reason = queryFailureReason({ code })
+    assert.strictEqual(reason._tag, "ConnectionError")
+    assert.isTrue(reason.isRetryable)
+  })
+
+  it.each(["53100", "53200", "53400", "57P04"])("does not classify %s as a ConnectionError", (code) => {
+    assert.strictEqual(queryFailureReason({ code })._tag, "UnknownError")
+  })
+
   it("classifies 23505 as UniqueViolation and trims the constraint name", () => {
     assertUniqueViolation(queryFailureReason({ code: "23505", constraint: "  users_email_key  " }), "users_email_key")
   })

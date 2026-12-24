@@ -69,10 +69,11 @@ export interface Config extends PgConnection.Config {
   readonly connectionTTL?: Duration.Input | undefined
   /**
    * Retries a checkout that fails to open a connection while
-   * `error.isRetryable`, such as a socket error, `connectTimeout`, or
-   * SQLSTATE class `08`. Authentication failures are not retried. Statements
-   * and transaction bodies are never replayed. `acquireTimeout` bounds the
-   * retries and their delays, and interrupting the caller cancels them. A
+   * `error.isRetryable`, such as a socket error, `connectTimeout`, SQLSTATE
+   * class `08`, or a server that is starting up, shutting down, or out of
+   * connections. Authentication failures are not retried. Statements and
+   * transaction bodies are never replayed. `acquireTimeout` bounds the retries
+   * and their delays, and interrupting the caller cancels them. A
    * configuration error such as a malformed URL is a retryable
    * `ConnectionError` here too, so bound the schedule or set
    * `acquireTimeout`.
