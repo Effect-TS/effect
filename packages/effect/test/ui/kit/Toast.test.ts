@@ -386,6 +386,23 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, region)
       assert.isTrue(press(region, "F6"))
       assert.strictEqual(document.activeElement, post)
+
+      // Tab past either end does too, but only for focus that F6 brought.
+      const tab = (from: Element, shiftKey = false) => {
+        const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true })
+        from.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      for (const [end, shiftKey] of [["close-t1", false], ["t2", true]] as const) {
+        press(post, "F6")
+        byId(end)!.focus()
+        assert.isFalse(tab(byId(end)!, !shiftKey))
+        assert.isTrue(tab(byId(end)!, shiftKey), end)
+        assert.strictEqual(document.activeElement, post)
+        byId(end)!.focus()
+        assert.isFalse(tab(byId(end)!, shiftKey), end)
+        post.focus()
+      }
     }))
 
   it.effect("focus that lands on a closing toast moves on in the direction it came from", () =>

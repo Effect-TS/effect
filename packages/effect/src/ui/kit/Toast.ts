@@ -105,7 +105,8 @@
  *
  * F6 enters the viewport while it holds a toast. F6 again returns focus to
  * the page. Shift+Tab or Escape does the same when the viewport itself has
- * focus. Tab moves through toast roots and buttons. Escape closes the
+ * focus, and so do Tab from the last toast's last button and Shift+Tab from the
+ * first toast. Tab moves through toast roots and buttons. Escape closes the
  * focused toast unless it has `dismissible: false`.
  *
  * When a toast with keyboard focus closes, focus moves to the next toast, or
@@ -226,7 +227,7 @@ import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
 import { attrSelector, flag, visuallyHidden, withStyle } from "./internal/attributes.ts"
-import { activeOf, focusVisible, listenTrees } from "./internal/dom.ts"
+import { activeOf, focusVisible, listenTrees, tabbablesIn } from "./internal/dom.ts"
 import { isHover, lateClick, onHover } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
 import {
@@ -601,6 +602,9 @@ const TrackViewport = Mount.makeStream(
         // Where focus was before it entered the viewport, by F6, Tab or a
         // press, while it's still in the page.
         let previous: HTMLElement | null = null
+        // F6 jumped here from `previous`, so Tab past either end goes back
+        // there instead of on from where the viewport is drawn.
+        let jumped = false
         const restore = (): boolean => {
           if (previous === null || !previous.isConnected) return false
           if (previous === document.body) {
@@ -640,10 +644,16 @@ const TrackViewport = Mount.makeStream(
             } else if (count > 0) {
               event.preventDefault()
               previous = focusedElement()
+              jumped = true
               node.focus(
                 { preventScroll: true, focusVisible: true } as FocusOptions
               )
             }
+          } else if (
+            event.key === "Tab" && jumped && active() !== node &&
+            tabbablesIn(node).at(event.shiftKey ? 0 : -1)?.contains(active()) === true
+          ) {
+            if (restore()) event.preventDefault()
           } else if (active() === node) {
             // Not `event.target`, which is the host when the viewport is in
             // a closed shadow root.
@@ -675,6 +685,7 @@ const TrackViewport = Mount.makeStream(
         const onFocusOut = (event: FocusEvent) => {
           if (node.contains(event.relatedTarget as Node | null)) return
           previous = null
+          jumped = false
           if (!focused) return
           focused = false
           Queue.offerUnsafe(queue, ToastProviderMessage.BlurredViewport())
