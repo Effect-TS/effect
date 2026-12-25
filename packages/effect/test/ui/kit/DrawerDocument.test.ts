@@ -533,9 +533,18 @@ describe("Drawer in a document", { concurrent: false }, () => {
       touch(handle, "touchend", 10, 50)
       yield* tick
       scroller.scrollTop = 0
+      // The finger scrolls away from the edge, back to it and on: the drawer
+      // moves by what is left once the content is back at its edge.
+      swipeTouch(scroller, [10, 60], [10, 10], 1)
+      touch(scroller, "touchmove", 10, 60)
+      touch(scroller, "touchmove", 10, 70)
+      assert.strictEqual(movement(), "10px")
+      touch(scroller, "touchend", 10, 70)
+      yield* tick
+      // At the edge from the start, nothing scrolled, so all of the way counts.
       const swiping = swipeTouch(scroller, [10, 10], [10, 250])
       assert.isTrue(swiping.every((event) => event.defaultPrevented))
-      assert.strictEqual(movement(), "180px")
+      assert.strictEqual(movement(), "240px")
       touch(scroller, "touchend", 10, 250)
       yield* tick
       assert.include(root.model()!.events, "RequestedClose:swipe")

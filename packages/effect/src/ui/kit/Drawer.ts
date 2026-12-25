@@ -1284,7 +1284,7 @@ const TrackSwipe = Mount.makeStream(
             { x: first.clientX, y: first.clientY },
             event.timeStamp,
             null,
-            scrollTarget !== null
+            touch.allowSwipe === false
           )
         }
         const yields = (
@@ -1358,6 +1358,8 @@ const TrackSwipe = Mount.makeStream(
                 event.preventDefault()
               } else {
                 state.allowSwipe = false
+                // The content took what the finger moved so far.
+                g.first = true
               }
             } else if (event.cancelable) {
               event.preventDefault()
