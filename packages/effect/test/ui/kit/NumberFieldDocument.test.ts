@@ -465,6 +465,31 @@ describe("NumberField in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("Escape takes a scrub drag back to the value it began with, uncommitted, and is the drag's own", () =>
+    Effect.gen(function*() {
+      const lock = yield* pointerLock
+      const { app, input, taken } = yield* mount({ locale: "en-US" }, 5.25)
+      let dialogs = 0
+      const closes = () => dialogs++
+      document.addEventListener("keydown", closes)
+      yield* Effect.addFinalizer(() => Effect.sync(() => document.removeEventListener("keydown", closes)))
+      pointer(app.querySelector(".scrub")!, "pointerdown", { clientX: 10, clientY: 10 })
+      yield* tick
+      pointer(window, "pointermove", { clientX: 10, clientY: 10, movementX: 40 })
+      yield* tick
+      assert.isTrue(blocks(input, "Escape"))
+      pointer(window, "pointermove", { clientX: 90, clientY: 10, movementX: 40 })
+      pointer(window, "pointerup")
+      yield* tick
+      assert.deepStrictEqual(taken(), ["updated 45.25 scrub", "updated 5.25 scrub"])
+      assert.strictEqual(input.value, "5.25")
+      assert.isNull(lock.held())
+      assert.strictEqual(dialogs, 0)
+      // Without a drag, Escape is left to the page.
+      assert.isFalse(blocks(input, "Escape"))
+      assert.strictEqual(dialogs, 1)
+    }))
+
   it.effect("ignores additional pointers during an active scrub drag", () =>
     Effect.gen(function*() {
       const { app, input, taken } = yield* mount({ locale: "en-US" }, 50)

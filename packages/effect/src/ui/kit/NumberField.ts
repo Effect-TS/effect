@@ -111,7 +111,9 @@
  * the pointer lock, so it can go on past the edge of the screen, and
  * `scrubAreaCursor` stands in for the pointer the lock hides. The browser
  * may show a notice for the lock. Touch, WebKit and a refused lock drag
- * without it, and then no cursor is drawn.
+ * without it, and then no cursor is drawn. Escape takes the drag back, to
+ * the value it began with. While the pointer is locked, a browser can take
+ * the first Escape to end the lock.
  *
  * With `allowWheelScrub`, the wheel over the focused input steps the value.
  *
@@ -120,8 +122,8 @@
  * `Updated` reports each value the user asks for: while typing, once the
  * text reads as a number, and for each step. `Committed` reports the value
  * once the user is done: when the input loses focus, after each key and
- * wheel turn, and when a button or a drag is released. Both carry a
- * `reason`. To refuse a change, don't store it: the typed text stays until
+ * wheel turn, and when a button or a drag is released. A drag taken back
+ * ends on an `Updated` with the value it began with. Both carry a `reason`. To refuse a change, don't store it: the typed text stays until
  * the input loses focus, and then it shows the stored value again.
  *
  * While typing, the input shows the text as typed, and the value is kept
@@ -510,7 +512,7 @@ const NumberFieldMessage = UiSchema.TaggedEnum({
   StartedScrub: { focus: Schema.Boolean },
   ChangedPointerLock: { locked: Schema.Boolean },
   MovedScrub: { amount: Schema.Number, ...Modifiers },
-  EndedScrub: { commit: Schema.Boolean },
+  EndedScrub: { by: Schema.Literals(["release", "escape", "removal"]) },
   FocusedFormInput: {},
   Autofilled: { value: Schema.String }
 })
@@ -521,6 +523,7 @@ const NumberFieldModel = Schema.Struct({
   text: Schema.NullOr(Schema.String),
   pending: Schema.Boolean,
   scrubbing: Schema.Boolean,
+  before: Schema.NullOr(Schema.Number),
   cursor: Schema.Boolean,
   focus: Schema.Number,
   ios: Schema.Boolean
@@ -1046,7 +1049,7 @@ const TrackScrub = Mount.makeStream(
       if (args.scrubbing) {
         Queue.offerUnsafe(
           queue,
-          NumberFieldMessage.EndedScrub({ commit: false })
+          NumberFieldMessage.EndedScrub({ by: "removal" })
         )
       }
       const unlock = () => {
@@ -1091,15 +1094,15 @@ const TrackScrub = Mount.makeStream(
             bottom: visual.offsetTop + visual.height
           }
       }
-      const stop = (commit: boolean) => {
+      const stop = (by: "release" | "escape" | "removal") => {
         scrubbing = false
         dragging?.abort()
-        Queue.offerUnsafe(queue, NumberFieldMessage.EndedScrub({ commit }))
+        Queue.offerUnsafe(queue, NumberFieldMessage.EndedScrub({ by }))
       }
       const onUp = (event: PointerEvent) => {
         if (!scrubbing || event.pointerId !== pointerId) return
         const pressedOn = moved ? null : target
-        stop(true)
+        stop("release")
         const release = () => {
           exit = undefined
           unlock()
@@ -1124,7 +1127,7 @@ const TrackScrub = Mount.makeStream(
       }
       const interrupt = () => {
         if (!scrubbing) return
-        stop(true)
+        stop("release")
         unlock()
       }
       const onCancel = (event: PointerEvent) => {
@@ -1194,6 +1197,14 @@ const TrackScrub = Mount.makeStream(
         node.addEventListener("lostpointercapture", onCancel, options)
         // Bubble phase hears only window blur, not element focus changes.
         view.addEventListener("blur", interrupt, { signal: dragging.signal })
+        view.addEventListener("keydown", (pressed) => {
+          if (pressed.key !== "Escape") return
+          // The drag's own, so a dialog around the field stays open.
+          pressed.preventDefault()
+          pressed.stopPropagation()
+          stop("escape")
+          unlock()
+        }, options)
         Queue.offerUnsafe(
           queue,
           NumberFieldMessage.StartedScrub({ focus: mouse })
@@ -1281,7 +1292,7 @@ const TrackScrub = Mount.makeStream(
           current = next
           if (!scrubbing) return
           if (next.locked) {
-            stop(false)
+            stop("removal")
             unlock()
           } else if (next.cursor) {
             place()
@@ -1302,7 +1313,7 @@ const WatchScrub = Mount.makeStream(
           const end = () =>
             Queue.offerUnsafe(
               queue,
-              NumberFieldMessage.EndedScrub({ commit: false })
+              NumberFieldMessage.EndedScrub({ by: "removal" })
             )
           scrubRoots.set(args.cursorId, end)
           if (!liveScrubs.has(args.cursorId)) end()
@@ -1372,6 +1383,7 @@ export const NumberField = Html.component({
     text: null,
     pending: false,
     scrubbing: false,
+    before: null,
     cursor: false,
     focus: 0,
     ios: false
@@ -1528,6 +1540,7 @@ export const NumberField = Html.component({
         ? $.model
         : $.evolve({
           scrubbing: true,
+          before: $.props.value,
           cursor: false,
           focus: focus ? $.model.focus + 1 : $.model.focus
         }),
@@ -1548,13 +1561,16 @@ export const NumberField = Html.component({
           )
         )
     },
-    EndedScrub: ($, { commit: done }) => {
+    EndedScrub: ($, { by }) => {
       if (!$.model.scrubbing) return $.model
       const s = settingsOf($.props)
+      const { before } = $.model
       const next = UiStruct.evolve($.model, { scrubbing: false, cursor: false })
-      return done && !s.locked
-        ? commit($, { model: next, value: s.value }, "scrub")
-        : next
+      if (s.locked || by === "removal") return next
+      if (by === "release") return commit($, { model: next, value: s.value }, "scrub")
+      return $.set(next).evolve({ pending: false }).emit(
+        ...(before === s.value ? [] : [NumberFieldEvents.Updated({ value: before, reason: "scrub" })])
+      )
     },
     FocusedFormInput: ($) => $.evolve({ focus: (n) => n + 1 }),
     Autofilled: ($, { value }) => {

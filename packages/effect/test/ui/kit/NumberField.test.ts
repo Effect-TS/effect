@@ -39,6 +39,7 @@ const idle = {
   text: null,
   pending: false,
   scrubbing: false,
+  before: null,
   cursor: false,
   focus: 0,
   ios: false
