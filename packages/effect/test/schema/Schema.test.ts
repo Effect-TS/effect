@@ -10636,6 +10636,22 @@ pointed message
           deepStrictEqual(variant.members, [A, B])
         }
       })
+
+      it("retagging keeps a custom rebuild and replaces the previous tag", () => {
+        const base = Schema.Union([Schema.Struct({ type: Schema.tag("A"), kind: Schema.tag("B") })])
+        let calls = 0
+        class Custom extends base {
+          static override rebuild(ast: typeof base.ast) {
+            calls++
+            return super.rebuild(ast)
+          }
+        }
+        const schema = Custom.pipe(Schema.toTaggedUnion("type"), Schema.toTaggedUnion("kind")).annotate({})
+
+        strictEqual(calls, 1)
+        strictEqual(schema.tag, "kind")
+        deepStrictEqual(schema.discriminants, ["B"])
+      })
     })
 
     describe("TaggedUnion", () => {

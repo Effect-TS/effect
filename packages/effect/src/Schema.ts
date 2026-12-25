@@ -6478,16 +6478,23 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
   return <const Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>>(
     self: Union<Members>
   ): toTaggedUnion<Tag, Members> => {
-    // Read from the prototype so that retagging replaces the previous rebuild instead of wrapping it.
-    const { rebuild } = Object.getPrototypeOf(self)
-    const utils = {
-      ...taggedUnionInfo(tag, self.members, {}, []),
-      rebuild(this: Union<Members>, ast: Union<Members>["ast"]) {
-        return Object.assign(rebuild.call(this, ast), utils)
-      }
+    // Retagging replaces the rebuild of a previous tag instead of wrapping it.
+    const current: TaggedUnionRebuild = self.rebuild
+    const base = current[UntaggedRebuildKey] ?? current
+    const rebuild: TaggedUnionRebuild = function(this: unknown, ast) {
+      return Object.assign(base.call(this, ast), utils)
     }
+    rebuild[UntaggedRebuildKey] = base
+    const utils = { ...taggedUnionInfo(tag, self.members, {}, []), rebuild }
     return Object.assign(self, utils) as any
   }
+}
+
+const UntaggedRebuildKey = "~effect/Schema/toTaggedUnion/rebuild"
+
+interface TaggedUnionRebuild {
+  (ast: any): any
+  [UntaggedRebuildKey]?: TaggedUnionRebuild
 }
 
 function taggedUnionInfo<Tag extends PropertyKey>(
