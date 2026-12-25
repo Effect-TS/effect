@@ -752,6 +752,46 @@ function propagateAlone(f: () => void): void {
   propagateUpdate(f)
 }
 
+// Brings the parents of a node up to date. One that really changed makes the
+// node dirty. Walks up without recursion, as a chain can outgrow the call stack.
+function settle(root: NodeImpl<any>): void {
+  const reading = propagation.reading
+  propagation.reading = true
+  // the nodes below the one being settled, and the parents they have left
+  const path: Array<readonly [node: NodeImpl<any>, parents: Iterator<NodeImpl<any>>]> = []
+  let visited: Set<NodeImpl<any>> | undefined
+  let node = root
+  let parents: Iterator<NodeImpl<any>> = root.parents.values()
+  while (true) {
+    const next = node.pending === Pending.check ? parents.next() : undefined
+    if (next === undefined || next.done) {
+      if (node.pending === Pending.check && node.parentsSettled) node.pending = Pending.none
+      const below = path.pop()
+      if (below === undefined) break
+      if (node.pending === Pending.dirty) node.rebuild()
+      node = below[0]
+      parents = below[1]
+      continue
+    }
+    const parent = next.value
+    // A parent that is building is what reads this node, which can only offer
+    // the value it has. One that failed before the update is left alone, as
+    // the update does not reach it.
+    if (parent.building || parent.settled) continue
+    if (parent.pending !== Pending.check) {
+      parent.rebuild()
+      continue
+    }
+    visited ??= new Set([root])
+    if (visited.has(parent)) continue
+    visited.add(parent)
+    path.push([node, parents])
+    node = parent
+    parents = parent.parents.values()
+  }
+  propagation.reading = reading
+}
+
 class NodeImpl<A> {
   constructor(
     registry: RegistryImpl,
@@ -774,7 +814,7 @@ class NodeImpl<A> {
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
   marked = 0
-  // a deferred notification has yet to run
+  // the value is committed and the listeners have yet to hear of it
   unheard = false
   // a write asked for a rebuild when the batch commits
   refreshed = false
@@ -843,48 +883,50 @@ class NodeImpl<A> {
   _value: A = undefined as any
   value(): A {
     // a batch reads the values from before it until it commits
-    const pending = this.pending !== Pending.none && batchState.phase !== BatchPhase.collect
-    if (pending && this.state === NodeState.valid) this.settle()
-    try {
-      // a build can be superseded by a nested one, and that one staled again
-      // before the outer read returns
-      while (
-        (this.state & NodeFlags.waitingForValue) !== 0 ||
-        (this.pending === Pending.dirty && batchState.phase !== BatchPhase.collect)
-      ) {
-        this.build()
-      }
-    } catch (error) {
-      // the update fails even if the reader recovers, as it does when this node
-      // is rebuilt before anything reads it
-      if (pending) recordFailure(propagation.update!, error)
-      throw error
-    }
+    if (this.pending !== Pending.none && batchState.phase !== BatchPhase.collect) this.catchUp()
+    // a build can be superseded by a nested one, and that one staled again
+    // before the outer read returns
+    while (this.outdated) this.build()
     return this._value
   }
 
-  // Brings the parents up to date. One that really changed makes this node dirty.
-  settle(): void {
-    const reading = propagation.reading
-    propagation.reading = true
-    for (const parent of Array.from(this.parents)) {
-      if (this.pending !== Pending.check) break
-      // its build is what reads this node, which can only offer the value it has
-      if (parent.building) continue
-      try {
-        parent.value()
-      } catch (error) {
-        recordFailure(propagation.update!, error)
-      }
-    }
-    propagation.reading = reading
-    if (this.pending === Pending.check && Array.from(this.parents).every((parent) => parent.settled)) {
-      this.pending = Pending.none
+  get outdated(): boolean {
+    return (this.state & NodeFlags.waitingForValue) !== 0 ||
+      (this.pending === Pending.dirty && batchState.phase !== BatchPhase.collect)
+  }
+
+  // Rebuilds the node if the update being propagated changed a parent.
+  catchUp(): void {
+    if (this.state === NodeState.valid || this.failed) settle(this)
+    if (this.pending !== Pending.dirty) return
+    try {
+      while (this.outdated) this.build()
+    } catch (error) {
+      // the update fails even if the reader recovers, as it does when this node
+      // is rebuilt before anything reads it
+      recordFailure(propagation.update!, error)
+      throw error
     }
   }
 
+  get parentsSettled(): boolean {
+    for (const parent of this.parents) {
+      if (!parent.settled) return false
+    }
+    return true
+  }
+
+  rebuild(): void {
+    try {
+      this.value()
+    } catch (error) {
+      recordFailure(propagation.update!, error)
+    }
+  }
+
+  // whether the update being propagated has nothing left to change here
   get settled(): boolean {
-    return this.state === NodeState.valid && this.pending === Pending.none
+    return this.pending === Pending.none && !this.building && (this.state === NodeState.valid || this.failed)
   }
 
   build(): void {
@@ -1016,6 +1058,7 @@ class NodeImpl<A> {
       this.skipInitialRun = skipInitialRun
       this.state = NodeState.stale
       this._value = value
+      this.unheard = true
       if (this.listeners.size > 0) {
         this.announce()
       }
@@ -1048,6 +1091,7 @@ class NodeImpl<A> {
     }
 
     this._value = value
+    this.unheard = true
     let failure: unknown = noFailure
     try {
       // A first value cannot replace one held by a dependent. Recovery still
@@ -1056,8 +1100,9 @@ class NodeImpl<A> {
     } catch (error) {
       failure = error
     }
-    // the value is committed, so its listeners hear of it even when a dependent failed
-    if (this.listeners.size > 0) {
+    // the value is committed, so its listeners hear of it even when a dependent
+    // failed, unless a write nested in the update has told them already
+    if (this.unheard && this.listeners.size > 0) {
       try {
         this.announce()
       } catch (error) {
@@ -1074,8 +1119,6 @@ class NodeImpl<A> {
     }
     const queue = deferTo()
     if (queue !== undefined) {
-      this.unheard = true
-      // a nested write may have delivered the value by then
       queue.push(() => {
         if (this.unheard) this.notify()
       })
@@ -1135,7 +1178,7 @@ class NodeImpl<A> {
     // Everything the change can reach hears of it before anything is rebuilt,
     // so that a rebuild cannot read a value the change has yet to replace.
     for (const child of this.children) {
-      if (child.affectedBy(this)) child.mark(Pending.dirty)
+      if (child.affectedBy(this)) child.mark()
     }
     if (waiting !== undefined) {
       waiting.push(() => this.invalidateEach(true))
@@ -1160,13 +1203,22 @@ class NodeImpl<A> {
     if (failure !== noFailure) throw failure
   }
 
-  // A node marked already has marked everything below it.
-  mark(pending: Pending): void {
+  // Marks this node as changed and everything below it as possibly changed,
+  // except below a node marked already. Walks down without recursion, as a
+  // chain can outgrow the call stack.
+  mark(): void {
     const marked = this.pending !== Pending.none
-    if (pending > this.pending) this.pending = pending
-    if (pending === Pending.dirty) this.failedIn = -1
+    this.pending = Pending.dirty
+    this.failedIn = -1
     if (marked || this.children.size === 0) return
-    for (const child of this.children) child.mark(Pending.check)
+    const nodes: Array<NodeImpl<any>> = [this]
+    for (const node of nodes) {
+      for (const child of node.children) {
+        if (child.pending !== Pending.none) continue
+        child.pending = Pending.check
+        if (child.children.size > 0) nodes.push(child)
+      }
+    }
   }
 
   // Whether a change of the parent reaches this node: it holds the parent's

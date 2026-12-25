@@ -1617,25 +1617,32 @@ describe("Atom", { concurrent: false }, () => {
     }
   })
 
-  it("notifies a listener once when another listener writes during the update", () => {
-    const registry = AtomRegistry.make()
-    const source = Atom.make(0)
-    const copy = Atom.map(source, (n) => n)
-    const pair = Atom.make((get) => [get(source), get(copy)])
-    const seen: Array<number> = []
+  it.each(["before", "after"] as const)(
+    "notifies a listener once when a listener added %s it writes during the update",
+    (order) => {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(0)
+      const copy = Atom.map(source, (n) => n)
+      const other = Atom.map(source, (n) => n)
+      const pair = Atom.make((get) => order === "before" ? [get(source), get(copy)] : [get(copy), get(other)])
+      const seen: Array<number> = []
+      const subscribePair = () =>
+        registry.subscribe(pair, ([n]) => {
+          if (n === 1) registry.set(source, 2)
+        })
 
-    try {
-      registry.subscribe(pair, ([n]) => {
-        if (n === 1) registry.set(source, 2)
-      })
-      registry.subscribe(copy, (n) => seen.push(n))
+      try {
+        if (order === "before") subscribePair()
+        registry.subscribe(copy, (n) => seen.push(n))
+        if (order === "after") subscribePair()
 
-      registry.set(source, 1)
-      assert.deepStrictEqual(seen, [2])
-    } finally {
-      registry.dispose()
+        registry.set(source, 1)
+        assert.deepStrictEqual(seen, [2])
+      } finally {
+        registry.dispose()
+      }
     }
-  })
+  )
 
   it("throws the failure of a dependency that recovers when it is read again during the update", () => {
     const registry = AtomRegistry.make()
@@ -1653,6 +1660,64 @@ describe("Atom", { concurrent: false }, () => {
       registry.mount(label)
       assert.throws(() => registry.set(source, 1), "boom")
       assert.strictEqual(registry.get(label), "1, 1")
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("does not throw an earlier failure that the update does not reach", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const parity = Atom.map(source, (n) => n % 2)
+    const failed = Atom.make((get): number => {
+      get(parity)
+      throw new Error("offline")
+    })
+    const recover = (get: Atom.AtomContext) => {
+      try {
+        return get(failed)
+      } catch {
+        return -1
+      }
+    }
+    let rebuilds = 0
+    const label = Atom.make((get) => {
+      rebuilds += 1
+      return get(parity) + recover(get)
+    })
+    const summary = Atom.make((get) => [get(source), get(label)])
+    const direct = Atom.make((get) => [get(source), recover(get)])
+
+    try {
+      registry.mount(summary)
+      registry.set(source, 2)
+      assert.deepStrictEqual(registry.get(summary), [2, -1])
+      assert.strictEqual(rebuilds, 1)
+
+      registry.mount(direct)
+      registry.set(source, 4)
+      assert.deepStrictEqual(registry.get(direct), [4, -1])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("updates an atom that also reads a long unchanged chain", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    let end: Atom.Atom<number> = Atom.map(source, (n) => n % 2)
+    registry.mount(end)
+    for (let i = 0; i < 10_000; i++) {
+      end = Atom.map(end, (n) => n)
+      // built one at a time, as the first build of the whole chain is recursive
+      registry.mount(end)
+    }
+    const pair = Atom.make((get) => [get(source), get(end)])
+
+    try {
+      registry.mount(pair)
+      registry.set(source, 2)
+      assert.deepStrictEqual(registry.get(pair), [2, 0])
     } finally {
       registry.dispose()
     }
