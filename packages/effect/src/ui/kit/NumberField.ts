@@ -129,7 +129,8 @@
  * While typing, the input shows the text as typed, and the value is kept
  * within `min` and `max` unless `allowOutOfRange` is set. When the input
  * loses focus it shows the value, formatted. Text that doesn't read as a
- * number is dropped then.
+ * number is dropped then, and `Rejected` reports it, as it does a pasted text
+ * that holds no number or more than one.
  *
  * **Forms**
  *
@@ -176,7 +177,8 @@
  *           },
  *           onEmit: {
  *             Updated: ({ value }) => CartMessage.UpdatedPrice({ value }),
- *             Committed: () => undefined
+ *             Committed: () => undefined,
+ *             Rejected: () => undefined
  *           },
  *           view: (numberField) =>
  *             numberField.root(field.root(h.div)).children(
@@ -452,6 +454,30 @@ export const NumberFieldCommitReason = Schema.Literals([
  */
 export type NumberFieldCommitReason = typeof NumberFieldCommitReason.Type
 
+/**
+ * Where the text a `NumberField` couldn't read came from: `"input-change"`
+ * for typing with a virtual keyboard or an input method, `"input-paste"` for
+ * a paste, and `"input-blur"` for text left in the input.
+ *
+ * @stability experimental
+ * @category schemas
+ * @since 4.2.0
+ */
+export const NumberFieldRejectReason = Schema.Literals([
+  "input-change",
+  "input-paste",
+  "input-blur"
+])
+
+/**
+ * Where the text a `NumberField` couldn't read came from.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type NumberFieldRejectReason = typeof NumberFieldRejectReason.Type
+
 const Direction = Schema.Literals([-1, 1])
 
 type Direction = typeof Direction.Type
@@ -465,6 +491,8 @@ type Direction = typeof Direction.Type
  *   `direction`, `1` up or `-1` down.
  * - `Committed`: reports that the user is done changing the value, and `value`
  *   is the one they left.
+ * - `Rejected`: reports `text` the field doesn't read as a number, which it
+ *   dropped, so the consumer can say so. A key it refuses reports nothing.
  *
  * @stability experimental
  * @category schemas
@@ -479,7 +507,8 @@ export const NumberFieldEvents = UiSchema.TaggedEnum({
   Committed: {
     value: Schema.NullOr(Schema.Number),
     reason: NumberFieldCommitReason
-  }
+  },
+  Rejected: { text: Schema.String, reason: NumberFieldRejectReason }
 })
 
 /**
@@ -501,6 +530,7 @@ interface Modifiers {
 const NumberFieldMessage = UiSchema.TaggedEnum({
   UpdatedInput: { value: Schema.String },
   PastedText: { value: Schema.String },
+  RefusedPaste: { text: Schema.String },
   BlurredInput: { disabled: Schema.Boolean },
   PressedKey: { key: Schema.String, ...Modifiers },
   TurnedWheel: { direction: Direction, ...Modifiers },
@@ -570,6 +600,9 @@ const parse = (s: Settings, text: string): number | null => parseNumber(text, s.
 const atBound = (s: Settings, direction: Direction): boolean =>
   s.value !== null &&
   (direction === 1 ? s.value >= highest(s) : s.value <= lowest(s))
+
+const rejected = (text: string, reason: NumberFieldRejectReason): NumberFieldEvents =>
+  NumberFieldEvents.Rejected({ text, reason })
 
 const reasonOf = (direction: Direction) => direction === 1 ? "increment-press" : "decrement-press"
 
@@ -729,18 +762,20 @@ const TrackInput = Mount.makeStream(
         const onPaste = (event: ClipboardEvent) => {
           if (event.defaultPrevented || current.locked) return
           event.preventDefault()
+          const clipboard = event.clipboardData?.getData("text/plain") ?? ""
+          const refuse = () => Queue.offerUnsafe(queue, NumberFieldMessage.RefusedPaste({ text: clipboard }))
           const pasted = numberIn(
-            event.clipboardData?.getData("text/plain") ?? "",
+            clipboard,
             current.locale,
             current.format as Format | undefined,
             current
           )
-          if (pasted === undefined) return
+          if (pasted === undefined) return refuse()
           const start = node.selectionStart ?? node.value.length
           const end = node.selectionEnd ?? start
           const text = node.value.slice(0, start) + pasted +
             node.value.slice(end)
-          if (!staysNumber(text, current)) return
+          if (!staysNumber(text, current)) return refuse()
           node.setRangeText(pasted, start, end, "end")
           Queue.offerUnsafe(
             queue,
@@ -1404,7 +1439,7 @@ export const NumberField = Html.component({
           )
         )
       }
-      if (!allowsText(value, typingFor(s))) return $.model
+      if (!allowsText(value, typingFor(s))) return $.emit(rejected(value, "input-change"))
       const typed = UiStruct.evolve($.model, { text: value })
       const parsed = parse(s, value)
       return parsed === null
@@ -1427,6 +1462,7 @@ export const NumberField = Html.component({
           )
         )
     },
+    RefusedPaste: ($, { text }) => $.emit(rejected(text, "input-paste")),
     BlurredInput: ($, { disabled }) => {
       const s = settingsOf($.props)
       if (disabled || s.locked) return $.model
@@ -1435,7 +1471,7 @@ export const NumberField = Html.component({
       const synced = typed ? UiStruct.evolve($.model, { text: null }) : $.model
       const empty = text.trim() === ""
       const read = empty ? null : typed ? parse(s, text) : s.value
-      if (read === null && !empty) return synced
+      if (read === null && !empty) return $.set(synced).emit(rejected(text, "input-blur"))
       const reason = empty ? "input-clear" : "input-blur"
       const value = read === null ? null : rounded(read, s.format)
       const change = value === s.value

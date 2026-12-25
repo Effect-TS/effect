@@ -70,6 +70,7 @@ const updated = (value: number | null, reason: string, direction?: 1 | -1) =>
     ? { _tag: "Updated", value, reason }
     : { _tag: "Updated", value, reason, direction }) as NumberFieldEvents
 const committed = (value: number | null, reason: string) => ({ _tag: "Committed", value, reason }) as NumberFieldEvents
+const rejected = (text: string, reason: string) => ({ _tag: "Rejected", text, reason }) as NumberFieldEvents
 const keyed = (
   value: number,
   direction?: 1 | -1
@@ -410,13 +411,11 @@ describe("NumberField", () => {
       scene.blur(input).emitted(committed(null, "input-clear"))
 
       scene.props({ value: 5, locale: "en-US" })
-      scene.type(input, "12a").expectHandled()
-      quiet(scene)
-      scene.type(input, "$12")
-      quiet(scene)
+      scene.type(input, "12a").emitted(rejected("12a", "input-change"))
+      scene.type(input, "$12").emitted(rejected("$12", "input-change"))
       scene.type(input, "-").expectHandled()
-      scene.blur(input).expectHandled()
       quiet(scene)
+      scene.blur(input).emitted(rejected("-", "input-blur"))
       assert.strictEqual(text(scene), "5")
 
       scene.type(input, "20").emitted(updated(20, "input-change"))

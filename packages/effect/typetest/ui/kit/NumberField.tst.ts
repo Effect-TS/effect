@@ -139,6 +139,11 @@ describe("NumberField", () => {
             | "scrub"
           >()
           return Msg.Changed({ value: event.value })
+        },
+        Rejected: (event) => {
+          expect(event.text).type.toBe<string>()
+          expect(event.reason).type.toBe<"input-change" | "input-paste" | "input-blur">()
+          return undefined
         }
       },
       view: (numberField) => numberField.root(h.div)

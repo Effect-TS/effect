@@ -13,7 +13,8 @@ const locales = ["en-US", "de-DE", "de-CH", "fr-FR", "pt-PT", "sv-SE", "en-IN", 
 const Value = Schema.NullOr(Schema.Number)
 const Message = UiSchema.TaggedEnum({
   Updated: { value: Value, reason: Schema.String },
-  Committed: { value: Value, reason: Schema.String }
+  Committed: { value: Value, reason: Schema.String },
+  Rejected: { text: Schema.String, reason: Schema.String }
 })
 
 interface Parent {
@@ -48,6 +49,10 @@ const mount = Effect.fnUntraced(function*(
       Committed: ($, { reason, value }) => {
         log.push("committed " + value + " " + reason)
         return hideScrubOnCommit ? { ...$.model, committed: true } : $.model
+      },
+      Rejected: ($, { reason, text }) => {
+        log.push("rejected " + text + " " + reason)
+        return $.model
       }
     },
     view: (h, model) =>
@@ -55,7 +60,8 @@ const mount = Effect.fnUntraced(function*(
         props: { ...props, value: model.value },
         onEmit: {
           Updated: ({ reason, value }) => Message.Updated({ value, reason }),
-          Committed: ({ reason, value }) => Message.Committed({ value, reason })
+          Committed: ({ reason, value }) => Message.Committed({ value, reason }),
+          Rejected: ({ reason, text }) => Message.Rejected({ text, reason })
         },
         view: (numberField) =>
           numberField.root(h.div).children(
@@ -260,7 +266,7 @@ describe("NumberField in a document", { concurrent: false }, () => {
       assert.isTrue(paste(input, "-"))
       assert.strictEqual(input.value, "1,250.75")
       yield* tick
-      assert.deepStrictEqual(taken(), [])
+      assert.deepStrictEqual(taken(), ["rejected abc input-paste", "rejected - input-paste"])
     }))
 
   it.effect("a pasted number keeps its value, whatever locale wrote it", () =>
@@ -307,7 +313,11 @@ describe("NumberField in a document", { concurrent: false }, () => {
         const { input, taken } = yield* mount({ locale: "en-US", ...props }, null)
         paste(input, text)
         yield* tick
-        assert.deepStrictEqual(taken(), value === null ? [] : [`updated ${value} input-paste`], text)
+        assert.deepStrictEqual(
+          taken(),
+          [value === null ? `rejected ${text} input-paste` : `updated ${value} input-paste`],
+          text
+        )
       }
 
       // Into a number that has a sign and a decimal separator already.
