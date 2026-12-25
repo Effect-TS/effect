@@ -305,6 +305,19 @@ describe("PrometheusMetrics", () => {
           assert.include(output, "metric_with_dashes_and_dots 1")
         }))
 
+      it.effect("replaces empty metric and label names with an underscore", () =>
+        Effect.gen(function*() {
+          yield* Metric.update(Metric.counter("请求数"), 2)
+          yield* Metric.update(Metric.counter("valid_counter", { attributes: { "": "x" } }), 5)
+
+          const output = yield* PrometheusMetrics.format()
+
+          assert.strictEqual(
+            output,
+            "# TYPE _ counter\n_ 2\n# TYPE valid_counter counter\nvalid_counter{_=\"x\"} 5\n"
+          )
+        }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
       it.effect("handles metric names starting with digits", () =>
         Effect.gen(function*() {
           const counter = Metric.counter("123_metric", {
