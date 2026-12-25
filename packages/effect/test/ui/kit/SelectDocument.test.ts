@@ -512,7 +512,8 @@ describe("Select in a document", { concurrent: false }, () => {
       yield* until(() => scrolled.length > 0)
       assert.deepStrictEqual(scrolled, ["dark with the popup at 330px"])
       scrolled.length = 0
-      mouse(item("system"), "mouseenter")
+      mouse(item("system"), "mouseover")
+      mouse(item("system"), "mousemove", 0, 1)
       yield* tick
       assert.strictEqual(document.activeElement, item("system"))
       assert.deepStrictEqual(scrolled, [])
@@ -629,6 +630,33 @@ describe("Select in a document", { concurrent: false }, () => {
         "Picked light",
         "RequestedClose item-press"
       ])
+    }).pipe(Effect.scoped))
+
+  it.effect("a still pointer leaves the keyboard highlight alone as the list scrolls under it, and moving it highlights the item it's over", () =>
+    Effect.gen(function*() {
+      yield* mountPage()
+      const focused = () => (document.activeElement as HTMLElement).dataset.testid
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      mouse(item("dark"), "mouseover", 0, 20)
+      mouse(item("dark"), "mouseenter", 0, 20)
+      mouse(item("dark"), "mousemove", 0, 24)
+      yield* tick
+      assert.strictEqual(focused(), "dark")
+      keydown(item("dark"), "ArrowDown")
+      yield* tick
+      mouse(item("dark"), "mouseleave", 0, 24)
+      mouse(item("light"), "mouseover", 0, 24)
+      mouse(item("light"), "mouseenter", 0, 24)
+      mouse(item("light"), "mousemove", 0, 24)
+      yield* tick
+      assert.strictEqual(focused(), "system")
+      mouse(item("light"), "mousemove", 0, 28)
+      yield* tick
+      assert.strictEqual(focused(), "light")
+      mouse(item("light"), "mouseleave", 0, 28)
+      yield* tick
+      assert.isUndefined(focused())
     }).pipe(Effect.scoped))
 
   it.effect("a close the consumer makes returns focus, whatever the last dismissal did, unless focus is still outside", () =>

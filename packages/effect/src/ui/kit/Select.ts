@@ -107,6 +107,12 @@
  * or Meta, Escape included, are left to the browser. Holding Enter down
  * picks once.
  *
+ * Pointer:
+ *
+ * The item under the pointer is highlighted once the pointer moves over the
+ * popup. A pointer at rest doesn't take the highlight from the keyboard when
+ * the popup opens or scrolls under it.
+ *
  * Placement:
  *
  * By default the popup covers the trigger, with the selected item over the
@@ -235,6 +241,7 @@ import {
 } from "./internal/attributes.ts"
 import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./internal/blocker.ts"
 import {
+  elementOf,
   focusedOf,
   focusFinal,
   focusWith,
@@ -247,7 +254,7 @@ import {
   rootOf
 } from "./internal/dom.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valueSchema, valuesOf } from "./internal/formInputs.ts"
-import { dragDistance, methodOf, onceKey, onHover } from "./internal/interaction.ts"
+import { dragDistance, methodOf, onceKey, onHover, watchPointerMoves } from "./internal/interaction.ts"
 import { grouped, valued } from "./internal/list.ts"
 import { holdLayer, nextLayerOrder } from "./internal/modal.ts"
 import { listenOutside, releasedOutside } from "./internal/outside.ts"
@@ -523,6 +530,7 @@ const SelectMessage = UiSchema.TaggedEnum({
   ReleasedSpace: {},
   EnteredItem: { value: Schema.String },
   LeftItem: {},
+  MovedPointer: { value: Schema.NullOr(Schema.String) },
   PressedItem: {},
   ReleasedItem: { value: Schema.String, pointerType: Schema.String },
   ClickedItem: { value: Schema.String, pointerType: Schema.String },
@@ -555,6 +563,8 @@ const SelectModel = Schema.Struct({
   focusLeft: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeByKey: Schema.Boolean,
+  // Whether the pointer moved since the highlight last moved without it.
+  pointer: Schema.Boolean,
   typeahead: Typeahead.State,
   spaceDown: Schema.Boolean,
   placement: Schema.NullOr(Positioning.Placement),
@@ -701,7 +711,7 @@ const highlight = (
   const item = props.items[index]
   return item === undefined
     ? model
-    : UiStruct.evolve(model, { active: item.value, activeByKey: true })
+    : UiStruct.evolve(model, { active: item.value, activeByKey: true, pointer: false })
 }
 
 const hover = (model: SelectModel, active: string | null): SelectModel =>
@@ -723,7 +733,7 @@ const typeKey = <V extends string>(
   )
   const item = props.items[index]
   const moved = props.open && item !== undefined
-    ? { active: item.value, activeByKey: true }
+    ? { active: item.value, activeByKey: true, pointer: false }
     : undefined
   const typed = $.evolve({ typeahead: state, ...moved }).run(
     Typeahead.waitReset(SelectMessage.CompletedWaitBeforeResetTyping)
@@ -818,6 +828,7 @@ const TrackSelectArgs = {
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
   pressing: Schema.Boolean,
+  watchPointer: Schema.Boolean,
   finalFocus: Schema.Boolean,
   focusLeft: Schema.Boolean,
   closeMethod: Schema.NullOr(SelectInteraction),
@@ -1298,6 +1309,11 @@ const watch = (
         document.addEventListener("pointerdown", onPointerDown, captured)
         listenTrees(node, "mouseup", onMouseUp, captured)
         listenTrees(node, "focusin", onFocusIn, captured)
+        watchPointerMoves(node, signal, (event) => {
+          if (!current.watchPointer) return
+          const item = elementOf(event.target)?.closest("[data-select-item]")
+          send(SelectMessage.MovedPointer({ value: item?.getAttribute("data-select-item") ?? null }))
+        })
         node.addEventListener("pointermove", onPointerMove, { signal })
         node.addEventListener("mousemove", onMouseMove, { signal })
         node.addEventListener("mouseleave", stopArrow, { signal })
@@ -1436,6 +1452,7 @@ export const makeSelect = <V extends string>(
       focusLeft: false,
       active: null,
       activeByKey: false,
+      pointer: false,
       typeahead: Typeahead.initial,
       spaceDown: false,
       placement: null,
@@ -1526,8 +1543,12 @@ export const makeSelect = <V extends string>(
           ? pick(next, $, events, $.model.active, "keyboard")
           : next
       },
-      EnteredItem: ($, { value }) => hover($.model, value),
-      LeftItem: ($) => hover($.model, null),
+      EnteredItem: ($, { value }) => $.model.pointer ? hover($.model, value) : $.model,
+      LeftItem: ($) => $.model.pointer ? hover($.model, null) : $.model,
+      MovedPointer: ($, { value }) => {
+        const next = UiStruct.evolve($.model, { pointer: true })
+        return value === null ? next : hover(next, value)
+      },
       PressedItem: ($) => $.evolve({ pressedItem: true }),
       ReleasedItem: ($, { pointerType, value }) => {
         if ($.model.pressedItem || !$.props.open) return $.model
@@ -1549,7 +1570,7 @@ export const makeSelect = <V extends string>(
       ShowedPopup: ($) =>
         $.evolve(
           $.props.open
-            ? { mounted: true, closeMethod: null, focusLeft: false }
+            ? { mounted: true, closeMethod: null, focusLeft: false, pointer: false }
             : { mounted: true }
         ),
       RenderedFirstFrame: ($) => $.props.open ? $.evolve({ started: true }) : $.model,
@@ -1819,6 +1840,7 @@ export const makeSelect = <V extends string>(
               : null,
             scroll: model.activeByKey,
             pressing: model.pressing,
+            watchPointer: hovers && !model.pointer,
             finalFocus: props.finalFocus !== false,
             focusLeft: model.focusLeft,
             closeMethod: model.closeMethod,
@@ -1914,6 +1936,7 @@ export const makeSelect = <V extends string>(
           b.attrs({
             id: itemId(value),
             role: "option",
+            "data-select-item": value,
             "aria-selected": `${selected}`,
             "aria-disabled": off ? "true" : undefined,
             tabindex: open && active ? "0" : "-1",

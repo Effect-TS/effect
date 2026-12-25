@@ -461,13 +461,19 @@ describe("Select", () => {
       scene.fire(item("dark"), "click", pointer("mouse"))
     }))
 
-  it.effect("the pointer highlights the item it's over, unless highlightItemOnHover is false", () =>
+  it.effect("the pointer highlights the item it's over once it moves, unless highlightItemOnHover is false", () =>
     Effect.gen(function*() {
       const scene = yield* open({ value: "light" })
       scene.fire(item("dark"), "pointerenter")
-      assert.strictEqual(partsOf(scene).highlighted, "dark")
+      assert.strictEqual(partsOf(scene).highlighted, "light")
+      scene.mounted(tracked(scene), sent("MovedPointer", { value: "dark" }))
       scene.fire(item("dark"), "pointerleave")
-      assert.isNull(partsOf(scene).highlighted)
+      scene.fire(item("system"), "pointerenter")
+      scene.fire(popup, "keydown", key("ArrowDown"))
+      scene.fire(item("system"), "pointerleave")
+      scene.fire(item("light"), "pointerenter")
+      assert.strictEqual(partsOf(scene).highlighted, "solar")
+      scene.mounted(tracked(scene), sent("ScrolledByArrow"))
       scene.props({
         open: true,
         items,
