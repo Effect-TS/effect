@@ -161,6 +161,7 @@ export const TrackViewport = Mount.makeStream(
       let anchored = (): void => {}
       let resizing = 0
       let transition = 0
+      let still = true
       let released = false
 
       const positionerOf = () => document.getElementById(current.positionerId)
@@ -190,6 +191,7 @@ export const TrackViewport = Mount.makeStream(
         const popup = positioner === null ? null : popupOf(positioner)
         if (positioner === null || popup === null) return
         const mine = ++resizing
+        still = false
         anchored()
         anchored = anchoring(popup)
         sized(popup, "--popup", "auto")
@@ -218,7 +220,12 @@ export const TrackViewport = Mount.makeStream(
         if (before !== null) sized(popup, "--popup", before)
         restores.reverse().forEach((restore) => restore())
         sized(positioner, "--positioner", next)
-        if (before === null) return
+        growth?.disconnect()
+        growth?.observe(popup)
+        if (before === null) {
+          still = true
+          return
+        }
         outgoingSize = before
         const live = () => mine === resizing && !released
         frame(() => {
@@ -228,10 +235,28 @@ export const TrackViewport = Mount.makeStream(
             () => [popup],
             frame,
             live,
-            () => sized(popup, "--popup", "auto")
+            () => {
+              sized(popup, "--popup", "auto")
+              still = true
+            }
           )
         })
       }
+
+      // Between moves the popup has its content's size, so content that loads late resizes it. The positioner follows
+      // a frame later, as sizing it in this callback would resize the popup's parent, which the browser reports as a
+      // loop.
+      const onGrowth = () =>
+        frame(() => {
+          const positioner = positionerOf()
+          const popup = positioner === null ? null : popupOf(positioner)
+          if (!still || released || !current.open || positioner === null || popup === null) return
+          committed = sizeOf(popup)
+          sized(positioner, "--positioner", committed)
+        })
+      const growth = typeof document.defaultView?.ResizeObserver === "function"
+        ? new document.defaultView.ResizeObserver(onGrowth)
+        : undefined
 
       const fill = (): void => {
         const previous = containerOf(node, "data-previous")
@@ -300,6 +325,7 @@ export const TrackViewport = Mount.makeStream(
         () =>
           Effect.sync(() => {
             released = true
+            growth?.disconnect()
             anchored()
             const positioner = positionerOf()
             unsized(positioner, "--positioner")

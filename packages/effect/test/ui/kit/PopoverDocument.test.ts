@@ -253,6 +253,41 @@ describe("Popover in a document", { concurrent: false }, () => {
       assert.isFalse(viewport.hasAttribute("data-transitioning"))
     }))
 
+  it.effect("content that grows once it has loaded resizes the positioner, so the popover is placed again", () =>
+    Effect.gen(function*() {
+      const view = document.defaultView!
+      const Real = view.ResizeObserver
+      const watching = new Map<Element, () => void>()
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          view.ResizeObserver = class {
+            constructor(readonly callback: ResizeObserverCallback) {}
+            observe(target: Element) {
+              watching.set(target, () => this.callback([{ target } as ResizeObserverEntry], this))
+            }
+            unobserve(target: Element) {
+              watching.delete(target)
+            }
+            disconnect() {
+              watching.clear()
+            }
+          }
+        }),
+        () => Effect.sync(() => (view.ResizeObserver = Real))
+      )
+      yield* mountPage()
+      click(byId("a"))
+      yield* tick
+      const popup = document.querySelector<HTMLElement>("[role=dialog]")!
+      const height = () =>
+        document.querySelector<HTMLElement>("[data-positioner]")!.style.getPropertyValue("--positioner-height")
+      assert.notStrictEqual(height(), "260px")
+      popup.style.height = "260px"
+      watching.get(popup)?.()
+      yield* tick
+      assert.strictEqual(height(), "260px")
+    }))
+
   it.effect("hover opens without focus and closes once the pointer leaves, and a press or the consumer's open takes focus", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ modal: true, holdHoverExit: true })
