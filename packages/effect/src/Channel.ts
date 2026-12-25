@@ -7193,8 +7193,16 @@ const UpstreamFailure = Symbol.for("effect/Channel/UpstreamFailure")
 
 const isUpstreamFailure = (
   reason: Cause.Reason<unknown>
-): reason is Cause.Die & { readonly defect: { readonly [UpstreamFailure]: Cause.Cause<unknown> } } =>
-  reason._tag === "Die" && hasProperty(reason.defect, UpstreamFailure)
+): reason is Cause.Die & { readonly defect: { readonly [UpstreamFailure]: Cause.Cause<unknown> } } => {
+  if (reason._tag !== "Die") {
+    return false
+  }
+  try {
+    return hasProperty(reason.defect, UpstreamFailure) && Cause.isCause(reason.defect[UpstreamFailure])
+  } catch {
+    return false
+  }
+}
 
 /** @internal */
 export const hasUpstreamFailure = (cause: Cause.Cause<unknown>): boolean => cause.reasons.some(isUpstreamFailure)
