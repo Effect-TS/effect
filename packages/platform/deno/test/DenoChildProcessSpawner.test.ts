@@ -2,11 +2,12 @@ import * as DenoChildProcessSpawner from "@effect/platform-deno/DenoChildProcess
 import * as DenoPath from "@effect/platform-deno/DenoPath"
 import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
-import { ChildProcess } from "effect/process"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
 import * as ChildProcessSpawnerTest from "../../../effect/test/process/ChildProcessSpawnerTest.ts"
@@ -152,4 +153,62 @@ describe("DenoChildProcessSpawner options", () => {
       const result = yield* output(ChildProcess.make("printf custom-shell", { shell: "/bin/sh" }))
       assert.strictEqual(result, "custom-shell")
     }))
+})
+
+describe.skipIf(Deno.build.os === "windows")("DenoChildProcessSpawner stdio", { concurrent: false }, () => {
+  const openFds = () => Array.from(Deno.readDirSync("/dev/fd")).length
+
+  it.live("closes unused stdio when the scope closes", () =>
+    Effect.gen(function*() {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const command = ChildProcess.make("sh", ["-c", "echo out; echo err >&2"])
+      yield* spawner.string(command)
+      const before = openFds()
+      for (let i = 0; i < 10; i++) {
+        assert.strictEqual(yield* spawner.string(command), "out\n")
+        assert.strictEqual(yield* spawner.exitCode(command), 0)
+      }
+      while (openFds() > before) yield* Effect.sleep("10 millis")
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(layer)))
+
+  it.live("keeps output readable after exit until the scope closes", () =>
+    Effect.gen(function*() {
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make("sh", ["-c", "echo out; echo err >&2"])
+        assert.strictEqual(yield* handle.exitCode, 0)
+        assert.strictEqual(yield* handle.stdout.pipe(Stream.decodeText(), Stream.mkString), "out\n")
+        return handle
+      }))
+      const error = yield* Stream.runDrain(handle.stderr).pipe(Effect.flip)
+      assert.strictEqual(error._tag, "PlatformError")
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(layer)))
+
+  it.live("closes stdio that a fiber still uses when the scope closes", () =>
+    Effect.gen(function*() {
+      const before = openFds()
+      const fibers = yield* Effect.scoped(Effect.gen(function*() {
+        // The background process inherits the pipes, so stdout does not end
+        const handle = yield* ChildProcess.make("sh", ["-c", "sleep 5 & echo out"], { stderr: "ignore" })
+        const reader = yield* Effect.forkDetach(Stream.runDrain(handle.stdout))
+        const writer = yield* Effect.forkDetach(Stream.run(Stream.never, handle.stdin))
+        assert.strictEqual(yield* handle.exitCode, 0)
+        return [reader, writer]
+      }))
+      for (const fiber of fibers) {
+        const error = yield* Effect.flip(Fiber.join(fiber))
+        assert.strictEqual(error._tag, "PlatformError")
+      }
+      while (openFds() > before) yield* Effect.sleep("10 millis")
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(layer)))
+
+  it.live("keeps the stdio of an unrefed process open when the scope closes", () =>
+    Effect.gen(function*() {
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make("cat")
+        yield* handle.unref
+        return handle
+      }))
+      yield* Stream.make("input").pipe(Stream.encodeText, Stream.run(handle.stdin))
+      assert.strictEqual(yield* handle.stdout.pipe(Stream.decodeText(), Stream.mkString), "input")
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(layer)))
 })
