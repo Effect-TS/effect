@@ -2890,13 +2890,9 @@ const strategyCompletePollersUnsafe = <A>(
         addSubscribers(subscribers, subscription, pollers)
       }
     } else {
-      const pollResult = subscription.poll()
-      if (pollResult === MutableList.Empty) {
-        MutableList.prepend(pollers, poller)
-      } else {
-        Deferred.doneUnsafe(poller, Exit.succeed(pollResult))
-        strategy.onPubSubEmptySpaceUnsafe(pubsub, subscribers)
-      }
+      // The subscription is not empty, so even `MutableList.Empty` is a message.
+      Deferred.doneUnsafe(poller, Exit.succeed(subscription.poll() as A))
+      strategy.onPubSubEmptySpaceUnsafe(pubsub, subscribers)
     }
   }
 }

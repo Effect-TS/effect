@@ -876,6 +876,21 @@ describe("PubSub", () => {
         assert.deepStrictEqual([first, last], [[1], [0]])
       }))
 
+    it.effect("takeAll delivers MutableList.Empty published during waiter registration before the final message", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.bounded<symbol | number>(1)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const fiber = yield* Effect.forkChild(
+          PubSub.takeAll(subscription).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 3)),
+          { startImmediately: true }
+        )
+        PubSub.publishUnsafe(pubsub, MutableList.Empty)
+        PubSub.endUnsafe(pubsub, 0)
+
+        assert.deepStrictEqual(yield* Fiber.join(fiber), [MutableList.Empty])
+        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [0])
+      }))
+
     it.effect("delivers buffered messages before the final message and rejects later publishes", () =>
       Effect.gen(function*() {
         const pubsub = yield* PubSub.bounded<number>(4)
