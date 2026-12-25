@@ -209,7 +209,8 @@ export const press = (target: Element, pointerType = "mouse") =>
       composed: true,
       isPrimary: true,
       pointerType,
-      button: 0
+      button: 0,
+      buttons: 1
     })
   )
 

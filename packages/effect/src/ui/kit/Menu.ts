@@ -2256,7 +2256,7 @@ const pressable = <B extends Handles<any>>(
     .on(
       "mousedown",
       ({ button, pointerType }: Html.PointerPayload) =>
-        button === 0 && pointerType !== "touch" ? press(pointerType) : undefined
+        button === 0 && pointerType !== "touch" && pointerType !== "" ? press(pointerType) : undefined
     )
     .on("click", ({ pointerType }: Html.PointerPayload) =>
       pointerType === "" || pointerType === "touch"

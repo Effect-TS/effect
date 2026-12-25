@@ -284,7 +284,8 @@ export type PointerType = "mouse" | "touch" | "pen" | ""
  *
  * **Details**
  *
- * `pointerType` is `""` for a click from the keyboard or a script. A pointer
+ * `pointerType` is `""` for a click from the keyboard or a script, and for
+ * the mouse events and the click of a press a screen reader makes. A pointer
  * event reports its own. Otherwise the browser host reads it from the
  * `pointerdown` before the event, since some browsers report a tap's `click`
  * as a mouse's. A browser that sends no pointer events reports `"mouse"`.
