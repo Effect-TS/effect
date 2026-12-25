@@ -4,7 +4,17 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Dialog, Field, Select } from "effect/ui/kit"
-import { byId, container, holdExits, inIframe, mouse, popovers, press, tick } from "./utils/document.ts"
+import {
+  byId,
+  container,
+  holdExits,
+  inIframe,
+  mouse,
+  popovers,
+  press,
+  pressAndRelease,
+  tick
+} from "./utils/document.ts"
 
 type Rect = {
   readonly x: number
@@ -558,6 +568,26 @@ describe("Select in a document", { concurrent: false }, () => {
         "RequestedOpen list-navigation",
         "Picked light",
         "RequestedClose item-press"
+      ])
+    }).pipe(Effect.scoped))
+
+  it.effect("an opening press that slips off the trigger's edge keeps it open, and one dragged away cancels it", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      for (const [x, stays] of [[97, true], [40, false]] as const) {
+        const release = pressAndRelease(byId("trigger"), x, 310)
+        yield* tick
+        release()
+        yield* tick
+        assert.strictEqual(shown(), stays)
+        if (stays) keydown(item("light"), "Escape")
+        yield* tick
+      }
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen trigger-press",
+        "RequestedClose escape-key",
+        "RequestedOpen trigger-press",
+        "RequestedClose cancel-open"
       ])
     }).pipe(Effect.scoped))
 

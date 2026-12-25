@@ -245,7 +245,7 @@ import {
   rootOf
 } from "./internal/dom.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valueSchema, valuesOf } from "./internal/formInputs.ts"
-import { methodOf, onHover } from "./internal/interaction.ts"
+import { dragDistance, methodOf, onHover } from "./internal/interaction.ts"
 import { grouped, valued } from "./internal/list.ts"
 import { holdLayer, nextLayerOrder } from "./internal/modal.ts"
 import { listenOutside, releasedOutside } from "./internal/outside.ts"
@@ -1207,7 +1207,7 @@ const watch = (
         event.target.closest("[role=\"option\"]") === null
       ) return
       dragY += event.movementY
-      if (dragY ** 2 >= 64) {
+      if (Math.abs(dragY) >= dragDistance) {
         dragged = true
         send(SelectMessage.DraggedPointer())
       }

@@ -214,6 +214,14 @@ export const press = (target: Element, pointerType = "mouse") =>
     })
   )
 
+/** A mouse press on `from`, released on the page at a point outside it. */
+export const pressAndRelease = (from: Element, clientX: number, clientY: number) => {
+  const init = { bubbles: true, cancelable: true, composed: true, button: 0 }
+  press(from)
+  from.dispatchEvent(new MouseEvent("mousedown", init))
+  return () => from.ownerDocument.body.dispatchEvent(new MouseEvent("mouseup", { ...init, clientX, clientY }))
+}
+
 /** A cancelable `keydown` of `key`, returned so a test can check it was handled. */
 export const key = (target: Element, key: string) => {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })

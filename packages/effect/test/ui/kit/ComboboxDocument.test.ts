@@ -14,6 +14,7 @@ import {
   mouse,
   popovers,
   press,
+  pressAndRelease,
   tick
 } from "./utils/document.ts"
 
@@ -711,6 +712,28 @@ describe("Combobox in a document", { concurrent: false }, () => {
       assert.isTrue(shown())
       assert.isNotNull(input().closest("[inert]"))
       assert.strictEqual(document.activeElement, byId("trigger"))
+    }).pipe(Effect.scoped))
+
+  it.effect("an opening press that slips off the trigger's edge keeps it open, and one dragged away cancels it", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ inputInPopup: true })
+      rects.set("trigger", { x: 100, y: 300, width: 120, height: 30 })
+      yield* Effect.addFinalizer(() => Effect.sync(() => rects.delete("trigger")))
+      for (const [x, stays] of [[97, true], [40, false]] as const) {
+        const release = pressAndRelease(byId("trigger"), x, 310)
+        yield* tick
+        release()
+        yield* tick
+        assert.strictEqual(shown(), stays)
+        if (stays) keydown(input(), "Escape")
+        yield* tick
+      }
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen trigger-press",
+        "RequestedClose escape-key",
+        "RequestedOpen trigger-press",
+        "RequestedClose cancel-open"
+      ])
     }).pipe(Effect.scoped))
 
   it.effect("with the input in the popup, a touch opens with focus on the popup, and Escape there closes it", () =>
