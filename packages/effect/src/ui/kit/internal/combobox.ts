@@ -1028,7 +1028,7 @@ const watch = (
       )
     }
     const onFocusIn = (event: FocusEvent) => {
-      if (current.inputInPopup || current.touch || !current.open) return
+      if (current.touch || !current.open) return
       const target = event.target
       if (!isElement(target)) return
       if (target !== popup()) {

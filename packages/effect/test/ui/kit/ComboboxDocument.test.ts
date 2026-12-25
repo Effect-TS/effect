@@ -778,6 +778,19 @@ describe("Combobox in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(log(), ["RequestedOpen trigger-press", "RequestedInputValue \"zzz\" input-change"])
     }).pipe(Effect.scoped))
 
+  it.effect("with the input in the popup, focus that lands on the popup or its list goes back to the input", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ inputInPopup: true })
+      byId("trigger").focus()
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      for (const target of ["[role=dialog]", "[role=listbox]"]) {
+        document.querySelector<HTMLElement>(target)!.focus()
+        yield* tick
+        assert.strictEqual(document.activeElement, input())
+      }
+    }).pipe(Effect.scoped))
+
   it.effect("with the input in the popup, a touch opens with focus on the popup, and Escape there closes it", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ inputInPopup: true })
