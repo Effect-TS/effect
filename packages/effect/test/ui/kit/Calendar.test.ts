@@ -231,17 +231,18 @@ describe("Calendar", () => {
         "data-readonly": undefined
       })
       // min is Nov 5 and max is Nov 28, so both previous and next are disabled
+      // but stay focusable
       owns(scene, loc("prev"), {
         type: "button",
-        disabled: "",
-        "aria-disabled": undefined,
+        disabled: undefined,
+        "aria-disabled": "true",
         "aria-label": "Previous month",
         "data-disabled": ""
       })
       owns(scene, loc("next"), {
         type: "button",
-        disabled: "",
-        "aria-disabled": undefined,
+        disabled: undefined,
+        "aria-disabled": "true",
         "aria-label": "Next month",
         "data-disabled": ""
       })
@@ -761,8 +762,8 @@ describe("Calendar", () => {
 
       // Bounds inside Esfand 1404 (Feb 20 to Mar 20)
       scene.props(persian({ month: utc("2026-03-01"), min: utc("2026-02-25"), max: utc("2026-03-15") }))
-      owns(scene, loc("prev"), { disabled: "" })
-      owns(scene, loc("next"), { disabled: "" })
+      owns(scene, loc("prev"), { disabled: undefined, "aria-disabled": "true" })
+      owns(scene, loc("next"), { disabled: undefined, "aria-disabled": "true" })
     }))
 
   it.effect("shows multiple consecutive months with one tab stop, disabled duplicate outside days, and cross-grid keyboard navigation", () =>
@@ -886,7 +887,7 @@ describe("Calendar", () => {
         CalendarEvents.RequestedMonth({ month: utc("2027-01-01") })
       )
       scene.props(december({ max: utc("2027-01-31") }))
-      owns(scene, loc("next"), { disabled: "", "data-disabled": "" })
+      owns(scene, loc("next"), { disabled: undefined, "aria-disabled": "true", "data-disabled": "" })
 
       // Changing `months` keeps focus on a day still in its grid...
       scene.focus(dayIn(0, "2026-12-20"))
@@ -934,110 +935,60 @@ describe("Calendar", () => {
       ])
     }))
 
-  it.effect("keeps focus inside the calendar when previous or next reaches min or max", () =>
+  it.effect("keeps focus on previous or next when it reaches min or max", () =>
     Effect.gen(function*() {
       const Message = UiSchema.TaggedEnum({
-        Picked: { date: Schema.DateTimeUtc },
         RequestedMonth: { month: Schema.DateTimeUtc }
       })
 
       const BoundedCalendar = Html.component({
         name: "BoundedCalendar",
-        model: Schema.Struct({
-          month: Schema.DateTimeUtc,
-          picked: Schema.NullOr(Schema.DateTimeUtc)
-        }),
+        model: Schema.Struct({ month: Schema.DateTimeUtc }),
         message: Message
       }).make({
-        init: () => ({ month: utc("2026-11-01"), picked: null }),
+        init: () => ({ month: utc("2026-11-01") }),
         update: {
-          Picked: ($, { date }) => $.evolve({ picked: date }),
           RequestedMonth: ($, { month }) => $.evolve({ month })
         },
         view: (h, model) =>
-          h.div(
-            h.output.class("picked").children(
-              model.picked === null ? "" : iso(model.picked)
-            ),
-            Calendar(h, {
-              props: {
-                value: model.picked,
-                month: model.month,
-                today: utc("2026-11-26"),
-                min: utc("2026-10-10"),
-                max: utc("2026-12-20"),
-                locale: "en-US"
-              },
-              onEmit: {
-                Picked: ({ date }) => Message.Picked({ date }),
-                RequestedMonth: ({ month }) => Message.RequestedMonth({ month })
-              },
-              view: (calendar) => {
-                const [month] = calendar.months
-                return calendar.root(h.div.class("root")).children(
-                  month.heading(h.h2.class("heading")).children(month.title),
-                  calendar.previous(h.button.class("prev")).children("Prev"),
-                  calendar.next(h.button.class("next")).children("Next"),
-                  month.grid(h.table).children(
-                    h.tbody(
-                      ...month.weeks.map((week) =>
-                        h.tr(
-                          ...week.map((date) => {
-                            const key = iso(date)
-                            return month.cell({ element: h.td, date }).children(
-                              month.day({
-                                element: h.button.class("day-" + key),
-                                date
-                              }).children(calendar.dayNumber(date))
-                            )
-                          })
-                        )
-                      )
-                    )
-                  )
-                )
-              }
-            })
-          )
+          Calendar(h, {
+            props: {
+              value: null,
+              month: model.month,
+              today: utc("2026-11-26"),
+              min: utc("2026-10-10"),
+              max: utc("2026-12-20"),
+              locale: "en-US"
+            },
+            onEmit: {
+              Picked: () => undefined,
+              RequestedMonth: ({ month }) => Message.RequestedMonth({ month })
+            },
+            view: (calendar) =>
+              calendar.root(h.div).children(
+                calendar.months[0].heading(h.h2.class("heading")).children(calendar.months[0].title),
+                calendar.previous(h.button.class("prev")).children("Prev"),
+                calendar.next(h.button.class("next")).children("Next")
+              )
+          })
       })
 
       const play = yield* HtmlPlay.make(BoundedCalendar, {})
       const host = yield* TestHtmlHost.TestHtmlHost
 
-      const activeInCalendar = () => {
-        const root = play.root.get(loc("root"))
-        const active = host.activeElement()
-        for (let current = active; current !== undefined; current = current.parent) {
-          if (current === root) return active
-        }
-        return undefined
-      }
+      const reachesBound = Effect.fnUntraced(function*(button: "prev" | "next", title: string) {
+        yield* play.focus(loc(button))
+        yield* play.click(loc(button))
+        yield* play.expect(loc("heading")).toHaveText(title)
+        assert.strictEqual(host.activeElement(), play.root.get(loc(button)))
+        // Pressing again at the bound does nothing
+        yield* play.click(loc(button))
+        yield* play.expect(loc("heading")).toHaveText(title)
+      })
 
-      yield* play.focus(loc("next"))
-      yield* play.click(loc("next"))
-      yield* play.expect(loc("heading")).toHaveText("December 2026")
-      const atMax = activeInCalendar()
-      assert.isDefined(atMax)
-      if (atMax.tag === "button") {
-        yield* play.click(loc(atMax.attrs.class!))
-        yield* play.expect(loc("heading")).toHaveText("December 2026")
-        yield* play.expect(loc("picked")).toHaveText("")
-        assert.isDefined(activeInCalendar())
-      }
-
-      yield* play.focus(loc("prev"))
+      yield* reachesBound("next", "December 2026")
       yield* play.click(loc("prev"))
-      yield* play.expect(loc("heading")).toHaveText("November 2026")
-      yield* play.click(loc("prev"))
-      yield* play.expect(loc("heading")).toHaveText("October 2026")
-      const atMin = activeInCalendar()
-      assert.isDefined(atMin)
-      if (atMin.tag === "button") {
-        yield* play.click(loc(atMin.attrs.class!))
-        yield* play.expect(loc("heading")).toHaveText("October 2026")
-        yield* play.expect(loc("picked")).toHaveText("")
-        assert.isDefined(activeInCalendar())
-      }
+      yield* reachesBound("prev", "October 2026")
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost.layer()))
