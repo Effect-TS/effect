@@ -702,31 +702,54 @@ const Pending = {
 } as const
 type Pending = typeof Pending[keyof typeof Pending]
 
-// The update being propagated. A node rebuilt because a build read it leaves
-// its dependents and listeners to `queue`: run there and then, they could read
+interface Update {
+  // dependents and listeners that have to wait for a build to finish
+  readonly queue: Array<() => void>
+  failure: unknown
+}
+
+// A node rebuilt because a build read it leaves its dependents and listeners to
+// the queue of the update being propagated: run there and then, they could read
 // the node that is still building.
 const propagation = {
-  queue: undefined as Array<() => void> | undefined,
-  reading: false
+  update: undefined as Update | undefined,
+  reading: false,
+  // the mark of a node that knows of no change, raised when the outermost
+  // update ends so that the marks it leaves behind count for nothing
+  unmarked: 0
 }
 
 // the queue to leave dependents and listeners to, if they have to wait
 const deferTo = (): Array<() => void> | undefined =>
-  propagation.reading && batchState.phase !== BatchPhase.collect ? propagation.queue : undefined
+  propagation.reading && batchState.phase !== BatchPhase.collect ? propagation.update?.queue : undefined
+
+function recordFailure(update: Update, error: unknown): void {
+  if (update.failure === noFailure) update.failure = error
+}
+
+// Runs `f` and all that it leaves waiting, then rethrows the first failure.
+function propagateUpdate(f: () => void): void {
+  const { reading, update: outer } = propagation
+  const update: Update = propagation.update = { queue: [f], failure: noFailure }
+  propagation.reading = false
+  for (const run of update.queue) {
+    try {
+      run()
+    } catch (error) {
+      recordFailure(update, error)
+    }
+  }
+  propagation.update = outer
+  propagation.reading = reading
+  if (outer === undefined) propagation.unmarked += Pending.dirty
+  if (update.failure !== noFailure) throw update.failure
+}
 
 // A write or refresh made while an update propagates is an update of its own,
 // complete when it returns.
 function propagateAlone(f: () => void): void {
-  const { queue, reading } = propagation
-  if (queue === undefined && !reading) return f()
-  propagation.queue = undefined
-  propagation.reading = false
-  try {
-    f()
-  } finally {
-    propagation.queue = queue
-    propagation.reading = reading
-  }
+  if (propagation.update === undefined && !propagation.reading) return f()
+  propagateUpdate(f)
 }
 
 class NodeImpl<A> {
@@ -750,10 +773,14 @@ class NodeImpl<A> {
   // reaching the effect, such as one waiting for a runtime
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
-  pending: Pending = Pending.none
+  marked = 0
+  // a deferred notification has yet to run
+  unheard = false
   // a write asked for a rebuild when the batch commits
   refreshed = false
   failed = false
+  // the update whose dependents have heard that this node failed
+  failedIn = -1
 
   // Every parent that holds this node as a child. A stale node keeps the
   // parents of its last build, so they are not released and their next change
@@ -805,40 +832,54 @@ class NodeImpl<A> {
     }
   }
 
+  get pending(): Pending {
+    return Math.max(this.marked - propagation.unmarked, Pending.none) as Pending
+  }
+
+  set pending(pending: Pending) {
+    this.marked = propagation.unmarked + pending
+  }
+
   _value: A = undefined as any
   value(): A {
-    if (this.pending === Pending.check && this.state === NodeState.valid) this.settle()
-    // a build can be superseded by a nested one, and that one staled again
-    // before the outer read returns
-    while ((this.state & NodeFlags.waitingForValue) !== 0 || this.pending === Pending.dirty) {
-      this.build()
+    // a batch reads the values from before it until it commits
+    const pending = this.pending !== Pending.none && batchState.phase !== BatchPhase.collect
+    if (pending && this.state === NodeState.valid) this.settle()
+    try {
+      // a build can be superseded by a nested one, and that one staled again
+      // before the outer read returns
+      while (
+        (this.state & NodeFlags.waitingForValue) !== 0 ||
+        (this.pending === Pending.dirty && batchState.phase !== BatchPhase.collect)
+      ) {
+        this.build()
+      }
+    } catch (error) {
+      // the update fails even if the reader recovers, as it does when this node
+      // is rebuilt before anything reads it
+      if (pending) recordFailure(propagation.update!, error)
+      throw error
     }
     return this._value
   }
 
   // Brings the parents up to date. One that really changed makes this node dirty.
   settle(): void {
-    let failure: unknown = noFailure
     const reading = propagation.reading
     propagation.reading = true
     for (const parent of Array.from(this.parents)) {
+      if (this.pending !== Pending.check) break
       // its build is what reads this node, which can only offer the value it has
       if (parent.building) continue
       try {
         parent.value()
       } catch (error) {
-        // a parent without a value fails the rebuild of this node instead
-        if (failure === noFailure && parent.state === NodeState.valid) failure = error
+        recordFailure(propagation.update!, error)
       }
-      if (this.pending !== Pending.check) break
     }
     propagation.reading = reading
     if (this.pending === Pending.check && Array.from(this.parents).every((parent) => parent.settled)) {
       this.pending = Pending.none
-    }
-    if (failure !== noFailure) {
-      this.value()
-      throw failure
     }
   }
 
@@ -904,6 +945,12 @@ class NodeImpl<A> {
   // pulled or observed. The read's error is the one reported.
   fail(): void {
     this.failed = true
+    if (propagation.update !== undefined && this.isObserved) {
+      // a retry that changes nothing: two dependents that recover from the
+      // failure would otherwise rebuild each other forever
+      if (this.failedIn === propagation.unmarked) return
+      this.failedIn = propagation.unmarked
+    }
     try {
       this.invalidateChildren()
     } catch {
@@ -1027,7 +1074,11 @@ class NodeImpl<A> {
     }
     const queue = deferTo()
     if (queue !== undefined) {
-      queue.push(() => this.notify())
+      this.unheard = true
+      // a nested write may have delivered the value by then
+      queue.push(() => {
+        if (this.unheard) this.notify()
+      })
     } else {
       this.notify()
     }
@@ -1035,6 +1086,7 @@ class NodeImpl<A> {
 
   invalidate(): void {
     this.pending = Pending.none
+    this.failedIn = -1
     if (this.state === NodeState.valid) {
       this.state = NodeState.stale
       try {
@@ -1089,16 +1141,8 @@ class NodeImpl<A> {
       waiting.push(() => this.invalidateEach(true))
       return
     }
-    if (propagation.queue !== undefined) return this.invalidateEach(true)
-    const reading = propagation.reading
-    const queue = propagation.queue = [() => this.invalidateEach(true)]
-    propagation.reading = false
-    try {
-      runAll(queue, invoke)
-    } finally {
-      propagation.queue = undefined
-      propagation.reading = reading
-    }
+    if (propagation.update !== undefined) return this.invalidateEach(true)
+    propagateUpdate(() => this.invalidateEach(true))
   }
 
   // A marked child is no longer dirty once the read of another one rebuilt it.
@@ -1120,6 +1164,7 @@ class NodeImpl<A> {
   mark(pending: Pending): void {
     const marked = this.pending !== Pending.none
     if (pending > this.pending) this.pending = pending
+    if (pending === Pending.dirty) this.failedIn = -1
     if (marked || this.children.size === 0) return
     for (const child of this.children) child.mark(Pending.check)
   }
@@ -1137,6 +1182,7 @@ class NodeImpl<A> {
   }
 
   notify(): void {
+    this.unheard = false
     if (batchState.phase === BatchPhase.commit) {
       batchState.notify.delete(this)
     }
