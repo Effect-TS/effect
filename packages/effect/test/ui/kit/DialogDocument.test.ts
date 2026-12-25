@@ -323,6 +323,64 @@ const Page = Html.component({
   }
 })
 
+// A list whose rows a dialog deletes, drawn in the row it asks about or once
+// beside the list.
+const RowsMessage = UiSchema.TaggedEnum({
+  Asked: { row: Schema.String },
+  Kept: {},
+  Deleted: {}
+})
+const Rows = Html.component({
+  name: "Rows",
+  props: Schema.Struct({ within: Schema.Boolean }),
+  model: Schema.Struct({
+    rows: Schema.Array(Schema.String),
+    asked: Schema.NullOr(Schema.String)
+  }),
+  message: RowsMessage
+}).make({
+  init: () => ({ rows: ["a", "b", "c"], asked: null }),
+  update: {
+    Asked: ($, { row }) => $.evolve({ asked: row }),
+    Kept: ($) => $.evolve({ asked: null }),
+    Deleted: ($) => ({ rows: $.model.rows.filter((row) => row !== $.model.asked), asked: null })
+  },
+  view: (h, model) => {
+    const ask = (id: string, open: boolean, row: string | null) =>
+      Dialog(h, {
+        key: id,
+        props: { id, open, triggerId: row },
+        onEmit: {
+          RequestedOpen: () => undefined,
+          RequestedClose: () => RowsMessage.Kept(),
+          Settled: () => undefined
+        },
+        view: (dialog) =>
+          h.div(
+            dialog.portal(h.div)?.children(
+              dialog.popup(h.div).children(
+                h.button.attr("id", "delete").on("click", RowsMessage.Deleted()).children("Delete")
+              )
+            )
+          )
+      })
+    return h.div(
+      h.ul(model.rows.map((row) =>
+        h.li.key(row).children(
+          h.a.attrs({ id: `open-${row}`, href: `/${row}` }).children(row),
+          DialogTrigger(h, {
+            element: h.button.attr("id", row),
+            props: { open: model.asked === row, popupId: h.props.within ? `ask-${row}` : "ask" },
+            onPress: () => RowsMessage.Asked({ row })
+          }).children("Delete"),
+          h.props.within ? ask(`ask-${row}`, model.asked === row, row) : null
+        )
+      )),
+      h.props.within ? null : ask("ask", model.asked !== null, model.asked)
+    )
+  }
+})
+
 // A shell with document shortcuts, and a modal it opens over itself.
 const ShellMessage = UiSchema.TaggedEnum({
   Shortcut: { name: Schema.String },
@@ -1803,6 +1861,28 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       yield* tick
       assert.strictEqual(document.activeElement?.id, "page")
+    }))
+
+  it.effect("a dialog that deletes the row it was opened from gives focus to the control nearest to it", () =>
+    Effect.gen(function*() {
+      for (const within of [true, false]) {
+        for (const [rows, nearest] of [[["b"], "open-c"], [["b", "c"], "a"]] as const) {
+          yield* Effect.scoped(Effect.gen(function*() {
+            yield* popovers
+            yield* BrowserHost.mountEffect(Rows, { within }, yield* container)
+            for (const row of rows) {
+              byId(row).focus()
+              byId(row).click()
+              yield* tick
+              assert.strictEqual(document.activeElement?.id, "delete")
+              byId("delete").click()
+              yield* tick
+              assert.isNull(byId(row))
+            }
+            assert.strictEqual(document.activeElement?.id, nearest, `${rows} ${within}`)
+          }))
+        }
+      }
     }))
 
   it.effect("without a backdrop, a mouse press that focuses a late button keeps the dialog open, and Tab out closes it", () =>

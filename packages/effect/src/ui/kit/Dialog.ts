@@ -90,14 +90,15 @@
  * unless the dialog closed because focus left it, or because a press outside
  * gave focus to an element of the page. Otherwise, if focus was inside the
  * dialog, it moves to the trigger that opened it, or else to what had focus
- * before it opened. Focus that a press outside gave to the page or to
- * another dialog stays there. A dialog removed while focus is inside gives
- * focus back the same way. When a modal dialog opens as this one closes, focus
- * moves into it instead, and that dialog gives it back when it closes. A touch
- * that closes the dialog moves focus once the finger lifts, so a tap on a field
- * of the page keeps the field focused. The popup is `inert` while the dialog
- * closes, so during the exit transition Tab skips it and screen readers don't
- * reach it. Tab stays
+ * before it opened, or else to the control nearest to where that was, such as
+ * the next row's when the dialog deleted the row it was opened from. Focus that
+ * a press outside gave to the page or to another dialog stays there. A dialog
+ * removed while focus is inside gives focus back the same way. When a modal
+ * dialog opens as this one closes, focus moves into it instead, and that dialog
+ * gives it back when it closes. A touch that closes the dialog moves focus once
+ * the finger lifts, so a tap on a field of the page keeps the field focused. The
+ * popup is `inert` while the dialog closes, so during the exit transition Tab
+ * skips it and screen readers don't reach it. Tab stays
  * inside a dialog with `modal: true` or `modal: "trap-focus"`. With `modal: true`,
  * the dialog takes focus back when an outside press or script focuses the
  * page, including an ancestor of its portal. It also takes back focus moved from
@@ -289,6 +290,7 @@ import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
   byAttribute,
+  composedParent,
   deepest,
   deferReturn,
   focusable,
@@ -305,7 +307,14 @@ import {
 import { lateClick, methodOf, onScrollbar, trackComposing } from "./internal/interaction.ts"
 import { type Claim, handOff, join, type Layer, rewatch, type Stack, stackOf, topFor } from "./internal/layers.ts"
 import { blocked, holdLayer, isolate, modalOf, nextLayerOrder } from "./internal/modal.ts"
-import { dialogBox, dialogPortal, inKept, layered, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
+import {
+  dialogBox,
+  dialogPortal,
+  inKept,
+  layered,
+  portalStyle,
+  raiseAboveShown
+} from "./internal/topLayer.ts"
 import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transition.ts"
 
 /**
@@ -663,6 +672,31 @@ const TrackDialog = Mount.makeStream(
         return isHTMLElement(inner) && !node.contains(focused) ? inner : null
       }
       let before = focusInside ? null : beforeOf(active)
+      // What stands beside the opener, nearest first, in case it is gone at the
+      // close, as when the dialog deletes the row it was opened from. A dialog
+      // the opener is in gives focus back by itself, so the walk ends there.
+      let beside: Array<readonly [element: Element | null, nearest: 0 | -1]> = []
+      const lookBeside = () => {
+        const opener = trigger?.isConnected ? trigger : before
+        if (!opener?.isConnected) return
+        beside = []
+        for (let at: Node | null = opener; at !== null && at !== document.body; at = composedParent(at)) {
+          if (!isElement(at)) continue
+          if (at.matches(dialogPortal)) break
+          beside.push([at.nextElementSibling, 0], [at.previousElementSibling, -1])
+        }
+      }
+      lookBeside()
+      const stopBeside = (): HTMLElement | undefined => {
+        for (const [element, nearest] of beside) {
+          if (!element?.isConnected) continue
+          const stop = tabbablesIn(element.parentNode!)
+            .filter((stop) => element.contains(stop) && !node.contains(stop))
+            .at(nearest)
+          if (stop !== undefined) return stop
+        }
+        return undefined
+      }
       // Where layers that closed behind this modal would have returned focus.
       const backs: Array<HTMLElement> = []
       const visited: Array<HTMLElement> = []
@@ -1118,9 +1152,9 @@ const TrackDialog = Mount.makeStream(
         // had focus if the opener was removed.
         const unfocused = before === document.body
         giveBack(
-          [trigger, unfocused ? null : before, ...backs, before, ...[...visited].reverse()].find((element) =>
-            element != null && !node.contains(element) && focusable(element)
-          )
+          [trigger, unfocused ? null : before, ...backs, stopBeside(), before, ...[...visited].reverse()].find((
+            element
+          ) => element != null && !node.contains(element) && focusable(element))
         )
       }
       const restore = (
@@ -1158,6 +1192,7 @@ const TrackDialog = Mount.makeStream(
         if (next.mounted && !previous.mounted) shows()
         if (next.open && next.triggerId !== previous.triggerId) {
           trigger = activeTrigger()
+          lookBeside()
         }
         // Focus left on the page moves in when switching to modal mode.
         if (
@@ -1174,6 +1209,7 @@ const TrackDialog = Mount.makeStream(
           const focused = focusedNow()
           before = beforeOf(focused) ?? before
           backs.length = 0
+          lookBeside()
           opening(focused, ringFor(current.openMethod, focused))
           starting()
           send(DialogMessage.ShowedPortal())

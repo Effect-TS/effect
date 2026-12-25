@@ -257,7 +257,7 @@ const tabOrder = (element: HTMLElement): number => {
 
 const tabbable = (element: HTMLElement): boolean => tabOrder(element) >= 0 && focusable(element) && !radioOut(element)
 
-export const tabbablesIn = (root: Element): Array<HTMLElement> =>
+export const tabbablesIn = (root: ParentNode): Array<HTMLElement> =>
   Array.from(root.querySelectorAll<HTMLElement>(tabbableSelector))
     .filter(tabbable)
 
