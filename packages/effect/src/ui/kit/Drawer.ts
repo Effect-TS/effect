@@ -77,9 +77,11 @@
  * - `swipeArea`: `data-open` / `data-closed`, `data-disabled`,
  *   `data-swipe-direction` and `data-swiping`
  *
- * The popup sets the CSS variables `--nested-drawers`, `--drawer-height`,
- * `--drawer-frontmost-height` (the height of the frontmost nested drawer),
- * `--drawer-snap-point-offset`, `--drawer-swipe-movement-x` and
+ * The popup sets the CSS variables `--nested-drawers`, `--drawer-height` (its
+ * own height, which stays while a nested drawer is open and through a
+ * transition of `height`), `--drawer-frontmost-height` (the height of the
+ * frontmost nested drawer), `--drawer-snap-point-offset`,
+ * `--drawer-swipe-movement-x` and
  * `--drawer-swipe-movement-y`, and `--drawer-swipe-strength`, from `0.1` to `1`:
  * a faster swipe's close ends sooner, as in
  * `transition-duration: calc(var(--drawer-swipe-strength) * 400ms)`. The
@@ -1030,8 +1032,14 @@ const TrackSwipe = Mount.makeStream(
           const root = document.documentElement
           const fontSize = Number.parseFloat(view?.getComputedStyle(root).fontSize ?? "") || 16
           const area = viewport()
+          // Under another drawer and on the way back from there, styles give the
+          // popup a height, such as that drawer's, so the last one of its own stands.
+          const styled = !args.enabled ||
+            node.getAnimations?.().some((running) =>
+              (running as Partial<CSSTransition>).transitionProperty?.includes("height")
+            )
           const sizes = {
-            height: node.offsetHeight,
+            height: styled && args.height > 0 ? args.height : node.offsetHeight,
             viewport: area !== null ? area.offsetHeight : root.clientHeight,
             fontSize
           }

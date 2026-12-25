@@ -4,7 +4,9 @@ import { Effect, Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand } from "effect/ui/html"
 import { Drawer, DrawerProvider } from "effect/ui/kit"
-import { byId, container,
+import {
+  byId,
+  container,
   holdExits,
   inIframe,
   popovers,
@@ -734,6 +736,25 @@ describe("Drawer in a document", { concurrent: false }, () => {
       pointer(document, "pointerup", 10, 60, 0)
       yield* tick
       assert.deepStrictEqual(progress(), ["0", "0", "0"])
+    }))
+
+  it.effect("a popup keeps its own height under another drawer and until it is back at it", () =>
+    Effect.gen(function*() {
+      const { resize } = yield* resizeObservers
+      yield* popovers
+      yield* BrowserHost.mountEffect(Stack, {}, yield* container)
+      yield* tick
+      const heights = Effect.fnUntraced(function*(measured: ReadonlyArray<number>) {
+        measured.forEach((height, index) => sized(stacked()[index]!, 300, height))
+        resize()
+        yield* tick
+        return stacked().map((popup) => popup.style.getPropertyValue("--drawer-height"))
+      })
+      assert.deepStrictEqual(yield* heights([400, 300, 200]), ["400px", "300px", "200px"])
+      // The two below take the topmost one's height, which changes its own.
+      assert.deepStrictEqual(yield* heights([250, 250, 250]), ["400px", "300px", "250px"])
+      stacked()[2]!.getAnimations = () => [{ transitionProperty: "height" } as CSSTransition]
+      assert.deepStrictEqual(yield* heights([400, 300, 170]), ["400px", "300px", "250px"])
     }))
 
   it.effect("rests the indent at the backdrop's progress at a lower snap point, and at 0 once closed", () =>
