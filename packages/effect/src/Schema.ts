@@ -6477,7 +6477,7 @@ export interface toTaggedUnion<
 export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
   return <const Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>>(
     self: Union<Members>
-  ): toTaggedUnion<Tag, Members> => assignTaggedUnionInfo(self, taggedUnionInfo(tag, self.members, {}, []))
+  ): toTaggedUnion<Tag, Members> => assignTaggedUnionInfo(self, tag)
 }
 
 const UntaggedRebuildKey = "~effect/Schema/toTaggedUnion/rebuild"
@@ -6487,13 +6487,20 @@ interface TaggedUnionRebuild {
   [UntaggedRebuildKey]?: TaggedUnionRebuild
 }
 
-function assignTaggedUnionInfo(self: any, info: object): any {
+function assignTaggedUnionInfo(
+  self: any,
+  tag: PropertyKey,
+  previous?: { readonly members: ReadonlyArray<Constraint>; readonly info: object }
+): any {
+  const members: ReadonlyArray<Constraint> = self.members
+  // Rebuilding a class that overrides `members` restores the original members.
+  const info = previous?.members === members ? previous.info : taggedUnionInfo(tag, members, {}, [])
   // Retagging replaces the rebuild of a previous tag instead of wrapping it.
   const current: TaggedUnionRebuild = self.rebuild
   const base = current[UntaggedRebuildKey] ?? current
   // A rebuilt schema keeps its own rebuild, which can differ from `base`.
   const rebuild: TaggedUnionRebuild = function(this: unknown, ast) {
-    return assignTaggedUnionInfo(base.call(this, ast), info)
+    return assignTaggedUnionInfo(base.call(this, ast), tag, { members, info })
   }
   rebuild[UntaggedRebuildKey] = base
   return Object.assign(self, info, { rebuild })

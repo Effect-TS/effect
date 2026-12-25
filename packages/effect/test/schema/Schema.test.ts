@@ -10657,6 +10657,18 @@ pointed message
         strictEqual(schema.tag, "kind")
         deepStrictEqual(schema.discriminants, ["B"])
       })
+
+      it("recomputes helpers when rebuilding restores overridden members", () => {
+        const A = Schema.Struct({ type: Schema.tag("A"), a: Schema.String })
+        class Custom extends Schema.Union([A]) {
+          static override readonly members = [A.check(Schema.makeFilter(() => false))] as const
+        }
+        const schema = Custom.pipe(Schema.toTaggedUnion("type")).annotate({})
+
+        strictEqual(schema.members[0], A)
+        strictEqual(schema.cases.A, A)
+        assertTrue(schema.guards.A({ type: "A", a: "x" }))
+      })
     })
 
     describe("TaggedUnion", () => {
