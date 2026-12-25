@@ -11,3 +11,8 @@ export class CurrentActivationScope extends Context.Service<CurrentActivationSco
 export class CurrentRetirementLatch extends Context.Service<CurrentRetirementLatch, Latch.Latch>()(
   "effect/cluster/internal/CurrentRetirementLatch"
 ) {}
+
+/** Opens before the RPC server interrupts a generation being replaced. @internal */
+export class CurrentRebuildLatch extends Context.Service<CurrentRebuildLatch, Latch.Latch>()(
+  "effect/cluster/internal/CurrentRebuildLatch"
+) {}

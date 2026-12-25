@@ -46,8 +46,9 @@ import { ShardingConfig } from "../ShardingConfig.ts"
 import * as Snowflake from "../Snowflake.ts"
 import type { ActiveTeardowns } from "./activeTeardowns.ts"
 import * as ClusterAbandon from "./clusterAbandon.ts"
-import { CurrentActivationScope, CurrentRetirementLatch } from "./entityActivation.ts"
+import { CurrentActivationScope, CurrentRebuildLatch, CurrentRetirementLatch } from "./entityActivation.ts"
 import { EntityReaper } from "./entityReaper.ts"
+import { CurrentTransaction } from "./entityTransaction.ts"
 import { ResourceMap } from "./resourceMap.ts"
 import { ResourceRef } from "./resourceRef.ts"
 
@@ -98,6 +99,7 @@ export interface Residency {
 }
 
 interface RequestTransaction {
+  rollback: boolean
   settle?: ((outcome: Exit.Exit<unknown, unknown>) => Effect.Effect<void>) | undefined
 }
 
@@ -365,12 +367,14 @@ export const make = Effect.fnUntraced(function*<
       scope,
       Effect.fnUntraced(function*(handlerScope) {
         let isShuttingDown = false
+        const rebuilding = Latch.makeUnsafe()
 
         const handlerContext = context.pipe(
           Context.add(CurrentAddress, address),
           Context.add(CurrentRunnerAddress, options.runnerAddress),
           Context.add(KeepAliveLatch, keepAliveLatch),
           Context.add(CurrentActivationScope, scope),
+          Context.add(CurrentRebuildLatch, rebuilding),
           Context.add(CurrentRetirementLatch, retired),
           Context.add(Scope.Scope, handlerScope),
           Context.add(CurrentLogAnnotations, {})
@@ -499,6 +503,15 @@ export const make = Effect.fnUntraced(function*<
                 if (!transaction) return respond(exit)
 
                 if (Exit.isSuccess(exit)) {
+                  if (transaction.rollback) {
+                    // The handler encoded its failure in a successful reply. Roll
+                    // back without exposing that failure to the SQL retry policy.
+                    transaction.settle = (outcome) =>
+                      !options.disableFatalDefects && Exit.isFailure(outcome) && Cause.hasDies(outcome.cause)
+                        ? restartFrom(outcome.cause)
+                        : respond(exit)
+                    return Effect.interrupt
+                  }
                   transaction.settle = (outcome) => {
                     if (Exit.isSuccess(outcome)) return complete(requestId)
                     if (fenced) return abandon(requestId)
@@ -658,6 +671,7 @@ export const make = Effect.fnUntraced(function*<
           handlerScope,
           Effect.sync(() => {
             isShuttingDown = true
+            if (isActive()) rebuilding.openUnsafe()
           })
         )
 
@@ -994,14 +1008,14 @@ export const make = Effect.fnUntraced(function*<
       : <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         // Interrupts during commit must not hide the outcome from settle.
         Effect.uninterruptibleMask((restore) => {
-          const transaction: RequestTransaction = {}
+          const transaction: RequestTransaction = { rollback: false }
           entry.transaction = transaction
           entry.beginFailure = undefined
           let begun = false
           return Effect.onExit(
             options.storage.withTransaction(Effect.suspend(() => {
               begun = true
-              return restore(effect)
+              return restore(Effect.provideService(effect, CurrentTransaction, transaction))
             })),
             (outcome) => {
               if (entry.transaction === transaction) entry.transaction = undefined
