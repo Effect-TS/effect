@@ -749,6 +749,32 @@ describe("PubSub", () => {
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(publishAll)))
     }))
 
+  it.effect("shutdown interrupts all waiters when a fiber observer throws", () =>
+    Effect.gen(function*() {
+      const full = yield* PubSub.bounded<number>(1)
+      yield* PubSub.subscribe(full)
+      yield* PubSub.publish(full, 1)
+      const empty = yield* PubSub.bounded<number>(1)
+      const subscription = yield* PubSub.subscribe(empty)
+
+      for (
+        const [pubsub, wait] of [
+          [full, Effect.asVoid(PubSub.publish(full, 2))],
+          [empty, Effect.asVoid(PubSub.take(subscription))]
+        ] as const
+      ) {
+        const first = yield* Effect.forkChild(wait, { startImmediately: true })
+        const second = yield* Effect.forkChild(wait, { startImmediately: true })
+        first.addObserver(() => {
+          throw new Error("boom")
+        })
+
+        assert.isTrue(Exit.hasDies(yield* Effect.exit(PubSub.shutdown(pubsub))))
+        const exit = second.pollUnsafe()
+        assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit))
+      }
+    }))
+
   it.effect("publish succeeds after interrupting a suspended subscriber", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.dropping<number>(1)

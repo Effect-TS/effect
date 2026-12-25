@@ -1300,16 +1300,20 @@ export const subscribe = <A>(self: PubSub<A>): Effect.Effect<Subscription<A>, ne
     })
   )
 
+// Interrupting a waiter can run its fiber's observers synchronously. If one
+// throws, the remaining waiters must still be interrupted.
+const interruptAll = <A>(waiters: Iterable<Deferred.Deferred<A>>, fiberId: number): Effect.Effect<void> =>
+  Effect.flatMap(
+    Effect.forEach(waiters, (waiter) => Effect.exit(Deferred.interruptWith(waiter, fiberId))),
+    Exit.asVoidAll
+  )
+
 const unsubscribe = <A>(self: Subscription<A>): Effect.Effect<void> =>
   Effect.uninterruptible(
     Effect.withFiber<void>((state) => {
       MutableRef.set(self.shutdownFlag, true)
-      return Effect.forEach(
-        MutableList.takeAll(self.pollers),
-        (d) => Deferred.interruptWith(d, state.id),
-        { discard: true, concurrency: "unbounded" }
-      ).pipe(
-        Effect.tap(() =>
+      return interruptAll(MutableList.takeAll(self.pollers), state.id).pipe(
+        Effect.ensuring(
           Effect.sync(() => {
             self.subscribers.delete(self.subscription)
             self.subscription.unsubscribe()
@@ -2603,11 +2607,8 @@ export class BackPressureStrategy<in out A> implements PubSub.Strategy<A> {
 
   get shutdown(): Effect.Effect<void> {
     return Effect.withFiber((fiber) =>
-      Effect.forEach(
-        MutableList.takeAll(this.publishers),
-        ([_, deferred, last]) => last ? Deferred.interruptWith(deferred, fiber.id) : Effect.void,
-        { concurrency: "unbounded", discard: true }
-      )
+      // A `publishAll` waits with one entry per message, sharing a deferred.
+      interruptAll(new Set(MutableList.takeAll(this.publishers).map(([_, deferred]) => deferred)), fiber.id)
     )
   }
 
