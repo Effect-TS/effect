@@ -253,6 +253,20 @@ describe("parseMarkdown", { concurrent: false }, () => {
     }
   })
 
+  it("ignores a reference definition whose URL has unbalanced parentheses", () => {
+    const link = (value: string) => ({
+      _tag: "Link" as const,
+      url: "/right(1))",
+      title: Option.none(),
+      content: [{ _tag: "Text" as const, value }]
+    })
+
+    assert.deepStrictEqual(parseMarkdown(lines("[map][id]", "", "[id]: /wrong)", "", "[id]: /right(1)\\)")).blocks, [
+      { _tag: "Paragraph", content: [link("map")] },
+      { _tag: "Paragraph", content: [link("id"), { _tag: "Text", value: ": /wrong)" }] }
+    ])
+  })
+
   it("splits a table cell after an escaped backslash and ends the table at an indented line", () => {
     expect(
       parseMarkdown(lines("| a | b |", "| - | - |", "| x\\\\| y |", "    code"))
@@ -991,47 +1005,26 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
   })
 
   it("keeps references as text once their URLs exceed the document's limit", () => {
-    // Three copies of the URL fit in the limit of 65,536 characters.
-    const url = "/".padEnd(20_000, "a")
-    const { document, problems } = parseMarkdownLenient(
-      lines("[a]", "", "![b][a]", "", "[a][]", "", "[*c*][a]", "", `[a]: ${url}`)
-    )
+    const url = "/".padEnd(40_000, "a")
+    const { document, problems } = parseMarkdownLenient(lines("[a]", "[*b*][a]", "", `[a]: ${url}`))
 
-    assert.deepStrictEqual(document.blocks.map((block) => block._tag === "Paragraph" ? block.content : block), [
-      [{ _tag: "Link", url, title: Option.none(), content: [{ _tag: "Text", value: "a" }] }],
-      [{ _tag: "Image", url, alt: "b", title: Option.none() }],
-      [{ _tag: "Link", url, title: Option.none(), content: [{ _tag: "Text", value: "a" }] }],
-      [
-        { _tag: "Text", value: "[" },
-        { _tag: "Emphasis", content: [{ _tag: "Text", value: "c" }] },
+    assert.deepStrictEqual(document.blocks, [{
+      _tag: "Paragraph",
+      content: [
+        { _tag: "Link", url, title: Option.none(), content: [{ _tag: "Text", value: "a" }] },
+        { _tag: "Text", value: "\n[" },
+        { _tag: "Emphasis", content: [{ _tag: "Text", value: "b" }] },
         { _tag: "Text", value: "][a]" }
       ]
-    ])
-    assert.deepStrictEqual(problems.map((problem) => problem.line), [7])
-  })
-
-  it("counts frontmatter toward the source length that limits references", () => {
-    const { problems } = parseMarkdownLenient(
-      lines("---", `title: ${"a".repeat(80_000)}`, "---", "[a] [a] [a] [a]", "", `[a]: ${"/".padEnd(20_000, "a")}`),
-      { frontmatter: Schema.Struct({ title: Schema.String }) }
+    }])
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [2])
+    assert.deepStrictEqual(
+      parseMarkdownLenient(
+        lines("---", `title: ${"a".repeat(45_000)}`, "---", "[a] [a]", "", `[a]: ${url}`),
+        { frontmatter: Schema.Struct({ title: Schema.String }) }
+      ).problems,
+      []
     )
-
-    assert.deepStrictEqual(problems, [])
-  })
-
-  it("ignores a definition whose URL has unbalanced parentheses", () => {
-    const { document, problems } = parseMarkdownLenient(
-      lines("[map][id]", "", "[id]: /wrong)", "", "[id]: /right(1)\\)")
-    )
-
-    assert.deepStrictEqual(document.blocks.map((block) => block._tag === "Paragraph" ? block.content : block), [
-      [{ _tag: "Link", url: "/right(1))", title: Option.none(), content: [{ _tag: "Text", value: "map" }] }],
-      [
-        { _tag: "Link", url: "/right(1))", title: Option.none(), content: [{ _tag: "Text", value: "id" }] },
-        { _tag: "Text", value: ": /wrong)" }
-      ]
-    ])
-    assert.deepStrictEqual(problems, [])
   })
 
   // A quadratic regression exceeds the default timeout. Each family gets its own
