@@ -128,10 +128,12 @@
  * or Meta, Escape included, are left to the browser.
  *
  * With a filter, focus stays in the input and the highlighted item is its
- * `aria-activedescendant`. The arrow keys move the highlight and pass
- * through the input on their way round, except with `autoHighlight`. Enter
- * picks the item, and Space picks it while the input is empty. Home and End
- * move the caret once there's text.
+ * `aria-activedescendant`. A menu opened by hovering leaves focus alone until
+ * the pointer reaches an item, and one opened by touch or pen leaves the
+ * input to a tap, which raises the on-screen keyboard. The arrow keys move
+ * the highlight and pass through the input on their way round, except with
+ * `autoHighlight`. Enter picks the item, and Space picks it while the input
+ * is empty. Home and End move the caret once there's text.
  *
  * **Pointer**
  *
@@ -1587,6 +1589,8 @@ const watch = (
       layer.inert = false
     }
 
+    // Focus in a text field raises the on-screen keyboard over the items.
+    const touched = () => current.openMethod === "touch" || current.openMethod === "pen"
     const focusActive = (
       scroll: boolean,
       visible: boolean | undefined,
@@ -1598,7 +1602,7 @@ const watch = (
         : document.getElementById(current.active)
       const field = input()
       if (field !== null) {
-        if (document.activeElement !== field) {
+        if (document.activeElement !== field && !touched()) {
           field.focus({ preventScroll: true })
         }
         if (item !== null) item.scrollIntoView?.({ block: "nearest" })
@@ -1673,8 +1677,9 @@ const watch = (
       cut(anchor)
       fit()
       const field = input()
-      if (field !== null) field.focus({ preventScroll: true })
-      else if (current.active !== null) focusActive(false, visible)
+      if (field !== null) {
+        if (!current.hoverClose && !touched()) field.focus({ preventScroll: true })
+      } else if (current.active !== null) focusActive(false, visible)
       else if (current.initialFocus) focusWith(popup(), visible)
       if (node.contains(document.activeElement)) keepFocus(anchor)
       if (!current.started) {

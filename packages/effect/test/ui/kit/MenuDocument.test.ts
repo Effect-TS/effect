@@ -631,6 +631,25 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(log(), ["trigger-press"])
     }))
 
+  it.effect("a filter takes focus from a hover once the pointer reaches an item, and never from a touch", () =>
+    Effect.gen(function*() {
+      yield* mountCommands({ items: ["one"], filter: true, openOnHover: true })
+      const open = () => shown("commands-positioner")
+      byId("field").focus()
+      mouse(byId("commands"), "mouseenter", 140, 110)
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      assert.deepStrictEqual([open(), focusedItem()], [true, "field"])
+      hover(item("one"))
+      yield* tick
+      assert.strictEqual(focusedItem(), "filter")
+      keydown(item("filter"), "Escape")
+      yield* tick
+      byId("field").focus()
+      yield* pressed(byId("commands"), touchPress, 1)
+      assert.deepStrictEqual([open(), focusedItem()], [true, "field"])
+    }))
+
   it.effect("the pointer coming back to a trigger reopens the menu at once while it still fades out", () =>
     Effect.gen(function*() {
       const { finish } = yield* holdExits
