@@ -755,6 +755,32 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(shown(), [false, false])
     }).pipe(Effect.scoped))
 
+  it.effect("a pointer that comes back while the tooltip still closes opens it at once", () =>
+    Effect.gen(function*() {
+      const { finish } = yield* holdExits
+      const root = yield* mountPage()
+      const open = () => root.model()!.open
+      const enter = (x: number) => {
+        mouse(byId("trigger"), "mouseenter", x, 710)
+        return tick
+      }
+      const leave = Effect.suspend(() => {
+        mouse(byId("trigger"), "mouseleave", 410, 710)
+        mouse(document.body, "mousemove", 900, 790)
+        return tick
+      })
+      yield* enter(410)
+      yield* leave
+      assert.isFalse(open())
+      yield* enter(430)
+      assert.isTrue(open())
+      yield* leave
+      finish()
+      yield* tick
+      yield* enter(430)
+      assert.isFalse(open())
+    }).pipe(Effect.scoped))
+
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
     Effect.gen(function*() {
       const root = yield* mountPage()

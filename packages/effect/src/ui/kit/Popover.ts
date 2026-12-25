@@ -109,7 +109,8 @@
  * back when it closes, is never modal, doesn't close when focus moves, and its
  * backdrop takes no presses. It asks to close, with `trigger-hover`,
  * `closeDelay` milliseconds after the pointer has left the trigger, the
- * positioner and the way between them, as `Tooltip` describes. A layer that
+ * positioner and the way between them, as `Tooltip` describes. A pointer that
+ * comes back while the popover still closes opens it at once. A layer that
  * covers the trigger and gives the pointer back where it rested is no new
  * hover. A press on the trigger within 500
  * milliseconds of the hover keeps it open, as a popover opened by a press, so
@@ -1005,7 +1006,7 @@ export const Popover = Html.component({
       return dismiss($, reason)
     },
     SettledDialog: ($, { open }) =>
-      $.evolve(open ? {} : { switched: false, transition: null }).emit(
+      $.evolve(open ? {} : { switched: false, transition: null, closeReason: null }).emit(
         PopoverEvents.Settled({ open })
       ),
     EnteredTrigger: ($, { at, closeDelay, delay, drawn, triggerId }) => {
@@ -1026,7 +1027,10 @@ export const Popover = Html.component({
         return uncovered
           ? next
           : $.set(next).run(
-            WaitBeforeOpening.make({ delay, drawn: drawn ? triggerId : null })
+            WaitBeforeOpening.make({
+              delay: $.model.closeReason === "trigger-hover" ? 0 : delay,
+              drawn: drawn ? triggerId : null
+            })
           )
       }
       const active = activeOf($.model, $.props)

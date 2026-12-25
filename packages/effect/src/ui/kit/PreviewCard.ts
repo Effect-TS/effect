@@ -980,7 +980,8 @@ export const PreviewCard = Html.component({
             pending: "trigger-hover",
             pendingTrigger: triggerId
           }).run(
-            WaitBeforeOpening.make({ delay })
+            // Back while the pointer's leaving still closes it, the card never went away.
+            WaitBeforeOpening.make({ delay: $.model.mounted && $.model.closeReason === "trigger-hover" ? 0 : delay })
           )
       }
       const active = activeOf($.model, $.props)

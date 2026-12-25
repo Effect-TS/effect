@@ -5,7 +5,18 @@ import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Popover, PopoverTrigger } from "effect/ui/kit"
-import { activate, byId, click, container, mouse, pointer, popovers, tick, traveller } from "./utils/document.ts"
+import {
+  activate,
+  byId,
+  click,
+  container,
+  holdExits,
+  mouse,
+  pointer,
+  popovers,
+  tick,
+  traveller
+} from "./utils/document.ts"
 
 const Third = Schema.Literals(["on", "off", "gone"])
 
@@ -347,6 +358,36 @@ describe("Popover in a document", { concurrent: false }, () => {
         yield* tick
       }
     }))
+
+  it.effect("a pointer that comes back while the popover still closes opens it at once", () =>
+    Effect.gen(function*() {
+      const { finish } = yield* holdExits
+      const { log } = yield* mountPage()
+      const enter = (id: string, x: number) => {
+        mouse(byId(id), "mouseenter", x, 10)
+        return tick
+      }
+      const leave = (id: string) => {
+        mouse(byId(id), "mouseleave", 10, 90)
+        mouse(document.body, "mousemove", 500, 500)
+        return tick
+      }
+      for (const id of ["c", "detached-c"]) {
+        yield* enter(id, 10)
+        yield* TestClock.adjust("30 millis")
+        yield* tick
+        yield* leave(id)
+        assert.strictEqual(log().at(-1), "RequestedClose trigger-hover")
+        yield* enter(id, 90)
+        assert.strictEqual(log().at(-1), `RequestedOpen ${id} trigger-hover`)
+        yield* leave(id)
+      }
+      finish()
+      yield* tick
+      yield* enter("c", 10)
+      assert.strictEqual(log().at(-1), "RequestedClose trigger-hover")
+      yield* leave("c")
+    }).pipe(Effect.scoped))
 
   it.effect("hover opens without focus and closes once the pointer leaves, and a press or the consumer's open takes focus", () =>
     Effect.gen(function*() {

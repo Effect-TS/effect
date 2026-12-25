@@ -119,8 +119,9 @@
  * have ended, or, with `holdExit`, until a script says so.
  *
  * A tooltip opens once the pointer has rested on its trigger for `delay`. A
- * pointer that only crosses the trigger opens nothing. A tooltip whose trigger
- * leaves the page asks to close.
+ * pointer that only crosses the trigger opens nothing. One that comes back
+ * while the tooltip still closes after it left opens it at once. A tooltip
+ * whose trigger leaves the page asks to close.
  *
  * On its own, a tooltip waits its own `delay` on every hover. Below a
  * `TooltipProvider`, once one tooltip of the group
@@ -920,7 +921,9 @@ export const Tooltip = Html.component({
           Command.interrupt(WaitBeforeOpening)
         ).emit(requestedOpenFor(triggerId))
       }
-      return entered.evolve({ at }).run(WaitBeforeOpening.make({ delay: delayOf($.props) }))
+      // Back while the pointer's leaving still closes it, the tooltip never went away.
+      const returns = $.model.mounted && $.model.instant !== "dismiss"
+      return entered.evolve({ at }).run(WaitBeforeOpening.make({ delay: returns ? 0 : delayOf($.props) }))
     },
     RemovedTrigger: ($) =>
       $.evolve({ onTrigger: false, hoverTrigger: null, focused: false, inArea: false }).emit(requestedClose),

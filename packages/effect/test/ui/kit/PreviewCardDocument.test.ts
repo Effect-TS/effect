@@ -229,6 +229,36 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       assert.isTrue(byId("card").inert)
     }))
 
+  it.effect("a pointer that comes back while the card still closes opens it at once", () =>
+    Effect.gen(function*() {
+      const { finish } = yield* holdExits
+      const { log } = yield* mountPage()
+      const enter = Effect.suspend(() => {
+        mouse(byId("wrapped"), "mouseenter", 10, 10)
+        return tick
+      })
+      yield* enter
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      mouse(byId("wrapped"), "mouseleave", 10, 90)
+      mouse(document.body, "mousemove", 500, 500)
+      yield* tick
+      yield* TestClock.adjust("300 millis")
+      yield* tick
+      assert.strictEqual(log().at(-1), "RequestedClose trigger-hover")
+      yield* enter
+      assert.strictEqual(log().at(-1), "RequestedOpen wrapped trigger-hover")
+      mouse(byId("wrapped"), "mouseleave", 10, 90)
+      mouse(document.body, "mousemove", 500, 500)
+      yield* tick
+      yield* TestClock.adjust("300 millis")
+      yield* tick
+      finish()
+      yield* tick
+      yield* enter
+      assert.strictEqual(log().at(-1), "RequestedClose trigger-hover")
+    }))
+
   it.effect("a press on the link keeps it open, and a press outside closes it", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
