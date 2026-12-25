@@ -10641,12 +10641,17 @@ pointed message
         const base = Schema.Union([Schema.Struct({ type: Schema.tag("A"), kind: Schema.tag("B") })])
         let calls = 0
         class Custom extends base {
-          static override rebuild(ast: typeof base.ast) {
+          static record() {
             calls++
+          }
+          static override rebuild(ast: typeof base.ast) {
+            this.record()
             return super.rebuild(ast)
           }
         }
-        const schema = Custom.pipe(Schema.toTaggedUnion("type"), Schema.toTaggedUnion("kind")).annotate({})
+        const tagged = Custom.pipe(Schema.toTaggedUnion("type"), Schema.toTaggedUnion("kind"))
+        // The first rebuild returns a plain union, so the second must not run the override.
+        const schema = tagged.annotate({}).annotateKey({})
 
         strictEqual(calls, 1)
         strictEqual(schema.tag, "kind")
