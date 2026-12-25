@@ -144,8 +144,9 @@
  *
  * With `inputInPopup`, ArrowDown and ArrowUp on the trigger open the
  * popup, and typing a letter on the closed trigger selects the next
- * matching item without opening. On the trigger and on a chip, keys held
- * with Alt, Ctrl or Meta are left to the browser.
+ * matching item without opening. Enter in the input with nothing
+ * highlighted does nothing. On the trigger and on a chip, keys held with Alt,
+ * Ctrl or Meta are left to the browser.
  *
  * Form:
  *
@@ -155,6 +156,8 @@
  * the browser can autofill it, and the value is submitted. Autofill picks
  * the item whose value, then whose label, matches. A `multiple` combobox
  * submits one hidden input per value. An empty string counts as no value.
+ * The input in the popup is a search and belongs to no form, so Enter in it
+ * doesn't submit the one around the combobox.
  *
  * Limits:
  *
@@ -775,7 +778,8 @@ export const makeCombobox = <V extends string>(
  *   `disabled`, `value`, and `autocomplete="off"`, `spellcheck`,
  *   `autocorrect` and `autocapitalize`. Its `id` is the one already on
  *   the builder, as from `field.control`. Otherwise it's the `id` prop, or
- *   a generated one with `inputInPopup`.
+ *   a generated one with `inputInPopup`, which also adds `name="search"` and
+ *   a `form` that names no element, unless the builder has its own.
  * - `trigger`: `type="button"`, `aria-expanded`, `aria-haspopup`
  *   (`"dialog"` with `inputInPopup`, else as on the input),
  *   `aria-controls` while open, `disabled`, and `tabindex="-1"` and a

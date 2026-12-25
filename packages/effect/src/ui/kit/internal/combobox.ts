@@ -1757,7 +1757,12 @@ export const make = <P, E, V extends string = string>(
             !selectingTypes.has(node.elementAttrs.type ?? "text")
           ? node.attr("value", props.inputValue).value(props.inputValue)
           : node
-        const named = defaults(labelledBy(kept), { id: inputId })
+        // A search in the popup is no field of the form around it: Enter would submit that form. `form` names no
+        // element, which takes the input out of it, and the name keeps Safari from offering contacts.
+        const named = defaults(labelledBy(kept), {
+          id: inputId,
+          ...(inPopup && { form: p.id("no-form"), name: "search" })
+        })
         return inPopup || inputs.length === 0
           ? named
           : inputsBox.children(named, ...inputs)

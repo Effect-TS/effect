@@ -376,8 +376,10 @@ describe("Autocomplete", () => {
         "aria-hidden": "true"
       })
       assert.strictEqual(scene.get(trigger).attrs?.form, "search")
-      assert.isUndefined(scene.get(input).attrs?.name)
-      assert.isUndefined(scene.get(input).attrs?.required)
+      const search = scene.get(input).attrs
+      assert.strictEqual(search?.name, "search")
+      assert.notStrictEqual(search?.form, "search")
+      assert.isUndefined(search?.required)
     }))
 
   it("makeAutocompleteFilter matches as the autocomplete does", () => {

@@ -137,7 +137,7 @@
  * so the text is submitted and validated as typed. With `inputInPopup`
  * the input isn't always drawn, so the trigger is wrapped in a
  * `display: contents` span that holds a visually hidden input with them
- * and the text instead. With
+ * and the text instead, and the input in the popup belongs to no form. With
  * `submitOnItemClick`, picking an item submits that form, the one named
  * by `form` or around the autocomplete, once the picked label is drawn.
  *

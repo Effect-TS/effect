@@ -762,6 +762,22 @@ describe("Combobox in a document", { concurrent: false }, () => {
       ])
     }).pipe(Effect.scoped))
 
+  it.effect("with the input in the popup, it belongs to no form, and Enter with nothing highlighted changes nothing", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ inputInPopup: true })
+      click(byId("trigger"), "touch")
+      yield* tick
+      type("zzz")
+      yield* tick
+      assert.isNull(document.getElementById(input().getAttribute("form")!))
+      keydown(input(), "Enter")
+      keyup(input(), "Enter")
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(input().value, "zzz")
+      assert.deepStrictEqual(log(), ["RequestedOpen trigger-press", "RequestedInputValue \"zzz\" input-change"])
+    }).pipe(Effect.scoped))
+
   it.effect("with the input in the popup, a touch opens with focus on the popup, and Escape there closes it", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ inputInPopup: true })
