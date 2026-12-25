@@ -1043,6 +1043,34 @@ describe("SqlMessageStorage", () => {
           )
         }))
 
+      it.effect("clearReplies lets a stream run again from its first chunk", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const request = yield* makeRequest({ rpc: StreamRpc, payload: StreamRpc.payloadSchema.make({ id: 123 }) })
+          const { requestId } = request.envelope
+          yield* storage.saveRequest(request)
+          for (const guarded of [false, true]) {
+            const acked = yield* makeChunkReply(request, 0)
+            yield* storage.saveReply(acked)
+            yield* storage.saveEnvelope(yield* makeAckChunk(request, acked))
+            const lateAcked = yield* makeChunkReply(request, 1)
+            yield* storage.saveReply(lateAcked)
+            yield* storage.saveReply(yield* makeChunkReply(request, 2))
+            const completed = yield* makeReply(request)
+            yield* storage.saveReply(completed)
+            yield* storage.saveEnvelope(yield* makeAckChunk(request, lateAcked))
+            yield* storage.clearReplies(requestId, guarded ? { expectedReplyId: completed.reply.id } : undefined)
+
+            assert.deepStrictEqual(yield* storage.repliesForUnfiltered([requestId]), [])
+            const messages = yield* storage.unprocessedMessages([request.envelope.address.shardId])
+            assert.deepStrictEqual(messages.map(({ envelope }) => envelope._tag), ["Request"])
+            assert(messages[0]._tag === "IncomingRequest")
+            assert.deepStrictEqual(messages[0].lastSentReply, Option.none())
+          }
+          yield* storage.saveReply(yield* makeChunkReply(request, 0))
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
       it.effect("clearReplies with a stale expected reply preserves a newer completion and processed state", () =>
         Effect.gen(function*() {
           yield* truncate
