@@ -157,11 +157,12 @@ const fieldOf = (
     : element) as HTMLInputElement
 
 interface Press {
-  readonly target: Node
+  // The elements it went down in, kept since any of them can leave the document before the release.
+  readonly path: ReadonlyArray<EventTarget>
   readonly composing: boolean
 }
 
-// The keys held down, by `code`.
+// The keys held down, by `keyId`.
 const presses = new Map<string, Press>()
 // Cache the press after releasing the key so all listeners of the event agree.
 const released = new WeakMap<Event, Press>()
@@ -170,6 +171,11 @@ const released = new WeakMap<Event, Press>()
 const isComposingKey = (event: KeyboardEvent): boolean =>
   event.isComposing === true ||
   (event as { readonly keyCode?: number }).keyCode === 229
+
+// Virtual keyboards and injected events can leave `code` empty. A named `key` such as Enter then identifies
+// the key, unlike a character, which can change with Shift before the release, or a composing key.
+const keyId = (event: KeyboardEvent): string =>
+  event.code || (event.key?.length > 1 && !isComposingKey(event) ? event.key : "")
 
 // Observe releases outside the host too, since focus can move while a key is held.
 // Window blur clears held keys whose releases may occur in another window or frame.
@@ -194,18 +200,22 @@ const forgetKeys = (): void => {
  */
 export const noteKey = (event: Event): void => {
   const e = event as KeyboardEvent
-  if (!e.code) return
-  const press = presses.get(e.code)
+  const id = keyId(e)
+  if (!id) return
+  const press = presses.get(id)
   if (e.type === "keydown") {
     const composing = isComposingKey(e)
     // Auto-repeat still belongs to the press, even after focus moves or the composition ends.
     if (e.repeat && !composing) return
-    const target = e.repeat && press !== undefined ? press.target : event.target as Node
+    const target = event.target as Node
     watch((target.ownerDocument ?? target as Document).defaultView ?? null)
-    presses.set(e.code, { target, composing })
+    presses.set(id, {
+      path: e.repeat && press !== undefined ? press.path : event.composedPath(),
+      composing
+    })
   } else if (press !== undefined) {
     released.set(event, press)
-    presses.delete(e.code)
+    presses.delete(id)
     if (presses.size === 0) watch(null)
   }
 }
@@ -256,9 +266,8 @@ export const payloadOf = (
         ...modifiers(event),
         composing: isComposingKey(e) || press?.composing === true,
         repeat: e.repeat === true,
-        pressedElsewhere: name === "keyup" && !!e.code &&
-          (press === undefined ||
-            (press.target !== target && !element.contains(press.target))),
+        pressedElsewhere: name === "keyup" && keyId(e) !== "" &&
+          !press?.path.some((node) => node === element || node === target),
         editable: isEditable(event.composedPath()[0] ?? target),
         ...selectionOf(target)
       }

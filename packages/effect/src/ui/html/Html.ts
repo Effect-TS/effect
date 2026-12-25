@@ -346,7 +346,8 @@ export interface ClickPayload extends PointerPayload {
  * element holding the handler, as when a button opens a popup on Enter's
  * `keydown` and focus moves to a field in it before the key is released. A
  * handler acting on `keyup` can leave those to the element that was pressed.
- * It's false on `keydown`, and on an event without a `code`.
+ * It's false on `keydown`, and on an event with no `code` whose `key` is a
+ * character, since that can change before the release.
  *
  * `editable` is true when the event's innermost target (through open shadow
  * roots) takes typed characters: a `textarea`, a `select`, an `input` other
