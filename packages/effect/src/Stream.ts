@@ -12058,14 +12058,14 @@ export const toAsyncIterableWith: {
             if (Exit.isSuccess(exit)) {
               currentIter = exit.value[Symbol.iterator]()
               return currentIter.next()
-            } else if (Pull.isDoneCause(exit.cause)) {
-              return close(Exit.void)
             }
+            const done = Pull.filterDone(exit.cause)
+            if (Result.isSuccess(done)) return close(Exit.void)
             if (closePromise && Cause.hasInterruptsOnly(exit.cause)) {
               return closePromise
             }
-            await closeAndReportError(exit)
-            throw Cause.squash(exit.cause)
+            await closeAndReportError(Exit.failCause(done.failure))
+            throw Cause.squash(done.failure)
           } finally {
             const resume = queuedReads.shift()
             if (resume) resume()

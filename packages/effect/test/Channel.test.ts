@@ -936,6 +936,64 @@ describe("Channel", () => {
       }))
   })
 
+  describe("finalizer defect at channel end", () => {
+    const channel: Channel.Channel<readonly [number], string> = Channel.succeed([1] as const).pipe(
+      Channel.ensuring(Effect.die("finalizer"))
+    )
+
+    it.effect("catchCause observes the defect", () =>
+      Effect.gen(function*() {
+        let caught: Cause.Cause<string> | undefined
+        const result = yield* channel.pipe(
+          Channel.catchCause((cause) => {
+            caught = cause
+            return Channel.succeed("recovered")
+          }),
+          Channel.runCollect
+        )
+        assert.deepStrictEqual(result, [[1], "recovered"])
+        assert.deepStrictEqual(caught, Cause.die("finalizer"))
+      }))
+
+    it.effect("fromWritableStream aborts when closeOnDone is false", () =>
+      Effect.gen(function*() {
+        let abortReason: unknown = undefined
+        const exit = yield* channel.pipe(
+          Channel.pipeToOrFail(Channel.fromWritableStream<never, string, number>({
+            evaluate: () =>
+              new WritableStream({
+                abort(reason) {
+                  abortReason = reason
+                }
+              }),
+            onError: String,
+            closeOnDone: false
+          })),
+          Channel.runDrain,
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.die("finalizer"))
+        assert.deepStrictEqual(abortReason, Cause.die("finalizer"))
+      }))
+
+    it.live("fromTransformStream fails when closeOnDone is false", () =>
+      Effect.gen(function*() {
+        const exit = yield* channel.pipe(
+          Channel.pipeToOrFail(
+            Channel.fromTransformStream<never, number, number, string>({
+              evaluate: () => new TransformStream(),
+              onError: String,
+              closeOnDone: false
+            }).pipe(Channel.catchCause(() => Channel.succeed("recovered")))
+          ),
+          Channel.runDrain,
+          Effect.timeout("1 second"),
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.die("finalizer"))
+      }))
+  })
+
   describe("typed recovery with mixed causes", () => {
     class MixedError extends Data.TaggedError("MixedError") {}
     const error = new MixedError()
