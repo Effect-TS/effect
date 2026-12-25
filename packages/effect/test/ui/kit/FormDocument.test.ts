@@ -3,8 +3,8 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Command, UiSchema, Validation } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Field, Form, FormFocusInvalid, RadioGroup } from "effect/ui/kit"
-import { container, focusability, tick } from "./utils/document.ts"
+import { Checkbox, Field, Form, FormFocusInvalid, RadioGroup } from "effect/ui/kit"
+import { byId, container, focusability, key, tick } from "./utils/document.ts"
 
 const SignupValidation = Validation.make({
   plan: { required: "Pick a plan" },
@@ -160,12 +160,72 @@ const Signup = Html.component({
   }
 })
 
+const items = [{ value: "s" }, { value: "m" }]
+
+// A native control beside each of the kit's, and a radio group outside the
+// form it names.
+const Choices = Html.component({
+  name: "Choices",
+  props: Schema.Struct({ sending: Schema.Boolean }),
+  model: Schema.Null,
+  message: Schema.Never
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => {
+    const size = (id: string, form?: string) =>
+      RadioGroup(h, {
+        key: id,
+        props: { value: "s", items, form },
+        view: (radioGroup) =>
+          radioGroup.root(h.div).children(
+            radioGroup.radio({ element: h.button.attr("id", id), value: "s" })
+          )
+      })
+    return h.div(
+      h.button.attrs({ id: "other", type: "submit" }).children("Of no form"),
+      size("outside", "order"),
+      Form(h, {
+        view: (form) =>
+          form.root(h.form.attr("id", "order")).children(
+            Checkbox(h, {
+              props: { checked: false, readOnly: true },
+              view: (checkbox) => checkbox.root(h.button.attr("id", "agree"))
+            }),
+            size("inside"),
+            h.button.attrs({ id: "later", type: "button" }).children("Later"),
+            h.button.attr("id", "send").disabled(h.props.sending).children("Send"),
+            h.button.attrs({ id: "draft", type: "submit" }).children("Save as draft")
+          )
+      })
+    )
+  }
+})
+
 const type = (input: HTMLInputElement, value: string) => {
   input.value = value
   input.dispatchEvent(new Event("input", { bubbles: true }))
 }
 
 describe("Form in a document", { concurrent: false }, () => {
+  it.effect("Enter on a checkbox or a radio presses the form's default button, and nothing while that is disabled", () =>
+    Effect.gen(function*() {
+      for (const sending of [false, true]) {
+        yield* Effect.gen(function*() {
+          const app = yield* container
+          yield* BrowserHost.mountEffect(Choices, { sending }, app)
+          yield* tick
+          const submits: Array<string | undefined> = []
+          app.addEventListener("submit", (event) => submits.push((event as SubmitEvent).submitter?.id), true)
+          for (const id of ["agree", "inside", "outside"]) {
+            assert.isTrue(key(byId(id), "Enter").defaultPrevented)
+            yield* tick
+          }
+          assert.deepStrictEqual(submits, sending ? [] : ["send", "send", "send"])
+        }).pipe(Effect.scoped)
+      }
+    }).pipe(Effect.scoped))
+
   it.effect("focuses the first invalid control on submit, outside the form too, and after a rejected save, and leaves focus alone when valid or invalidated later", () =>
     Effect.gen(function*() {
       yield* focusability

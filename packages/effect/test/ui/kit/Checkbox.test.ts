@@ -83,12 +83,14 @@ describe("Checkbox", () => {
       assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
-  it.effect("Enter is cancelled, so it doesn't toggle the button, and other keys are left alone", () =>
+  it.effect("Enter is cancelled, so it doesn't toggle the button but submits its form, and other keys are left alone", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Checkbox, { checked: false }, standIn)
       scene.fire(root, "keydown", { key: "Enter" })
         .expectDefaultPrevented()
       assert.deepStrictEqual(scene.current.emitted, [])
+      const [submit] = scene.current.pending
+      scene.resolve(submit!.command as never, undefined as never)
       scene.fire(root, "keydown", { key: " " })
         .expectIgnored()
         .expectDefaultPrevented(false)

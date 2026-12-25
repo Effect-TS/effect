@@ -1,9 +1,14 @@
 import * as Effect from "../../../Effect.ts"
+import * as Option from "../../../Option.ts"
+import * as Schema from "../../../Schema.ts"
+import * as Command from "../../Command.ts"
 import * as Component from "../../Component.ts"
 import * as Html from "../../html/Html.ts"
 import * as Mount from "../../Mount.ts"
+import * as Renderer from "../../Renderer.ts"
 import * as View from "../../View.ts"
-import { visuallyHidden } from "./attributes.ts"
+import { idSelector, visuallyHidden } from "./attributes.ts"
+import { isElement } from "./dom.ts"
 import { input } from "./formInputs.ts"
 
 // The props of a control that submits one value when on and another, or
@@ -94,3 +99,25 @@ export const validated = <Msg, R>(
     native.attrs({ type: "checkbox", ...validator }).checked(checked).disabled(disabled)
   )
 }
+
+// Enter on a native checkbox or radio presses the default button of its form,
+// the first one that submits, and does nothing while that is disabled.
+export const PressDefaultButton = Command.make(
+  "PressDefaultButton",
+  { args: { ref: Renderer.Ref, form: Schema.optional(Schema.String) } },
+  ({ form: id, ref }) =>
+    Renderer.Refs.use((refs) => refs.lookup(ref)).pipe(
+      Effect.map(Option.map((control) => {
+        if (!isElement(control)) return
+        const root = control.getRootNode() as ParentNode
+        const form = id === undefined
+          ? (control as HTMLButtonElement).form
+          : root.querySelector(idSelector(id))
+        if (form === null) return
+        Array.from(root.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input"))
+          .find((button) => button.form === form && (button.type === "submit" || button.type === "image"))
+          ?.click()
+      })),
+      Effect.as(Component.noop)
+    )
+)

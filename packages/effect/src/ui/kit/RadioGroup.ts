@@ -61,7 +61,8 @@
  * In a right-to-left layout, Left and Right swap.
  * In a read-only group or on a read-only item, arrow keys move focus and
  * the tab stop without emitting `Picked`. Space picks the focused radio
- * through the native button click; Enter is cancelled. Arrow keys with
+ * through the native button click. Enter presses the default button of the
+ * group's form, as on a native radio, and picks nothing. Arrow keys with
  * Ctrl, Alt or Meta held are left alone.
  *
  * **Example** (A labelled radio group whose value lives in the consumer's Model)
@@ -128,7 +129,7 @@ import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, flag } from "./internal/attributes.ts"
 import { rightToLeft, watchDirectionWhile } from "./internal/direction.ts"
-import { field, validator } from "./internal/field.ts"
+import { field, PressDefaultButton, validator } from "./internal/field.ts"
 import { input } from "./internal/formInputs.ts"
 import { keyed } from "./internal/list.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
@@ -254,7 +255,7 @@ const RadioGroupMessage = UiSchema.TaggedEnum({
   ClickedRadio: { value: Schema.String },
   FocusedRadio: { value: Schema.String },
   PressedArrow: { value: Schema.String, direction: Schema.Literals([1, -1]) },
-  PressedEnter: {},
+  PressedEnter: { value: Schema.String },
   FocusedInput: { value: Schema.String },
   SyncedValue: { value: Schema.NullOr(Schema.String) },
   MountedIndicator: { value: Schema.String },
@@ -546,7 +547,7 @@ export const makeRadioGroup = <V extends string>(
           ? moved.emit(events.Picked({ value: target.value }))
           : moved
       },
-      PressedEnter: ($) => $.model,
+      PressedEnter: ($, { value }) => $.run(PressDefaultButton.make({ ref: Radio.at(value), form: $.props.form })),
       FocusedInput: ($, { value }) => $.run(focusRadio(value)),
       SyncedValue: ($, { value }) => {
         if ($.model.current === value) return $.evolve({ highlighted: null })
@@ -656,7 +657,7 @@ export const makeRadioGroup = <V extends string>(
           .on("click", RadioGroupMessage.ClickedRadio({ value }))
           .on("focus", RadioGroupMessage.FocusedRadio({ value }))
           .on("keydown", ({ alt, ctrl, key, meta }) => {
-            if (key === "Enter") return RadioGroupMessage.PressedEnter()
+            if (key === "Enter") return RadioGroupMessage.PressedEnter({ value })
             if (ctrl || alt || meta) return undefined
             if (key === "ArrowDown") {
               return RadioGroupMessage.PressedArrow({ value, direction: 1 })

@@ -159,7 +159,7 @@ describe("RadioGroup", () => {
       assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
-  it.effect("arrow keys navigate wrapping around disabled items, pick nothing from or onto a read-only radio, follow RTL, and cancel Enter", () =>
+  it.effect("arrow keys navigate wrapping around disabled items, pick nothing from or onto a read-only radio, follow RTL, and Enter submits the form", () =>
     Effect.gen(function*() {
       const scene = yield* openScene()
 
@@ -186,6 +186,8 @@ describe("RadioGroup", () => {
       scene.fire(radio("ssd"), "keydown", { key: "Enter" })
         .expectDefaultPrevented()
       assert.deepStrictEqual(scene.current.emitted, [])
+      const [submit] = scene.current.pending
+      scene.resolve(submit!.command as never, undefined as never)
 
       for (
         const init of [{ key: " " }, { key: "Home" }, { key: "End" }, {

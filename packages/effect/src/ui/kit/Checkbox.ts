@@ -62,9 +62,9 @@
  *
  * The root is a native `<button>`, so the browser's defaults do the work:
  * Space toggles it and Tab moves focus. A click on a `<label>` that names
- * it toggles it too. Enter doesn't toggle it, as it doesn't toggle a
- * native checkbox: the root's `keydown` handler cancels Enter and leaves
- * every other key's default alone.
+ * it toggles it too. Enter presses the default button of its form, as on a
+ * native checkbox, and doesn't toggle it: the root's `keydown` handler
+ * cancels Enter and leaves every other key's default alone.
  *
  * That handler also means the root gets every `keydown` while it has
  * focus. A host gives an event only to the innermost element with a
@@ -133,7 +133,7 @@ import * as HtmlCommand from "../html/HtmlCommand.ts"
 import * as UiSchema from "../UiSchema.ts"
 import { type Attributed, defaults, flag } from "./internal/attributes.ts"
 import { CheckboxGroupKey, CheckboxGroupMessage } from "./internal/checkboxGroup.ts"
-import { field, validated } from "./internal/field.ts"
+import { field, PressDefaultButton, validated } from "./internal/field.ts"
 import { input } from "./internal/formInputs.ts"
 
 /**
@@ -393,8 +393,7 @@ export const Checkbox = Html.component({
           return toggled
       }
     },
-    // Enter means nothing to a checkbox: the message only cancels it.
-    PressedEnter: ($) => $.model,
+    PressedEnter: ($) => $.run(PressDefaultButton.make({ ref: Root })),
     FocusedInput: ($) => $.run(HtmlCommand.Focus.make({ ref: Root }).pipe(Command.asNoop))
   },
   parts: (p) => {
@@ -445,8 +444,9 @@ export const Checkbox = Html.component({
             // The form field goes after the children already on the button, and
             // before the ones the consumer chains afterward.
             .children(hidden)
+            .ref(Root)
           return resolved.required
-            ? root.ref(Root).forward((node) => validated(node, resolved.checked, native(input())))
+            ? root.forward((node) => validated(node, resolved.checked, native(input())))
             : root
         }
       ),
