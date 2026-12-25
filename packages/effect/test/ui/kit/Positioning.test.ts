@@ -320,6 +320,7 @@ describe("trackArgs", () => {
         arrowId: null,
         offsetAsPadding: false,
         leaveCoordinates: false,
+        keepSide: false,
         inline: false,
         inlineHit: null,
         topLayer: true

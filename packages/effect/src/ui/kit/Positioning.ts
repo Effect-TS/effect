@@ -47,6 +47,9 @@
  * a component that places the positioner itself and still wants the
  * variables and the `Placement`.
  *
+ * With `keepSide`, a popup that flipped keeps that side while it's open, for
+ * a list that gets shorter as the user types.
+ *
  * They survive view-rendered changes to the positioner's `style` attribute,
  * and stay after the mount ends, so a closing popup keeps its place through
  * an exit transition.
@@ -1144,6 +1147,9 @@ export type Placement = typeof Placement.Type
  *   without leaving the popup.
  * - `leaveCoordinates`: don't write `left` and `top`, and leave whatever
  *   is there. False when left out.
+ * - `keepSide`: once placed, prefer the side the popup is on to the side in
+ *   `options`, so a popup that changes size only moves to the other side when
+ *   it no longer fits. False when left out.
  * - `inline`: the anchor is inline text, such as a link, that can wrap over
  *   several lines. The popup is placed against one line instead of the box
  *   around all of them: the line `inlineHit` names, or else the line under
@@ -1170,6 +1176,7 @@ export const TrackPositionArgs = Schema.Struct({
   arrowId: Schema.NullOr(Schema.String),
   offsetAsPadding: Schema.Boolean,
   leaveCoordinates: Schema.optional(Schema.Boolean),
+  keepSide: Schema.optional(Schema.Boolean),
   inline: Schema.optional(Schema.Boolean),
   inlineHit: Schema.optional(Schema.NullOr(InlineHit)),
   topLayer: Schema.optional(Schema.Boolean)
@@ -1205,6 +1212,7 @@ const arrowY = "--ui-kit-arrow-y"
  * - `arrowId`: the id of its arrow, when it draws one.
  * - `offsetAsPadding`: see `TrackPositionArgs`. False when left out.
  * - `leaveCoordinates`: see `TrackPositionArgs`. False when left out.
+ * - `keepSide`: see `TrackPositionArgs`. False when left out.
  * - `inline` and `inlineHit`: see `TrackPositionArgs`. False and `null`
  *   when left out. `inlineHit` is dropped while `props.anchor` gives
  *   another anchor, an element or a rectangle, since the pointer rested on
@@ -1230,6 +1238,7 @@ export const trackArgs = (
     readonly arrowId?: string | null | undefined
     readonly offsetAsPadding?: boolean | undefined
     readonly leaveCoordinates?: boolean | undefined
+    readonly keepSide?: boolean | undefined
     readonly inline?: boolean | undefined
     readonly inlineHit?: InlineHit | null | undefined
   }
@@ -1249,6 +1258,7 @@ export const trackArgs = (
   arrowId: popup.arrowId ?? null,
   offsetAsPadding: popup.offsetAsPadding === true,
   leaveCoordinates: popup.leaveCoordinates === true,
+  keepSide: popup.keepSide === true,
   inline: popup.inline === true,
   inlineHit: props.anchor === undefined ? popup.inlineHit ?? null : null,
   topLayer: props.topLayer !== false
@@ -1560,6 +1570,7 @@ export const trackPosition = (
     const view = document.defaultView!
     let current = args
     let reported: Placement | null = null
+    let kept: Side | null = null
     let owned = written.get(node) ?? new Map<string, string>()
 
     // WebKit client rects are relative to the visual viewport.
@@ -1632,7 +1643,7 @@ export const trackPosition = (
       return { x: left, y: top, width: right - left, height: bottom - top }
     }
 
-    const pass = (popup: Size): void => {
+    const pass = (popup: Size): Side => {
       const virtual = current.anchorRect ?? null
       const anchor = virtual === null
         ? root.querySelector(current.anchorSelector)
@@ -1657,9 +1668,9 @@ export const trackPosition = (
           origin
         ),
         rtl,
-        options: current.options
+        options: kept === null ? current.options : { ...current.options, side: kept }
       }
-      const requested = physicalSide(current.options.side, rtl)
+      const requested = physicalSide(input.options.side, rtl)
       let rawAnchor = virtual ??
         (anchor === null
           ? zero
@@ -1722,17 +1733,18 @@ export const trackPosition = (
         reported = report
         Queue.offerUnsafe(queue, report)
       }
+      return placed.side
     }
 
     let placedSize: Size | null = null
 
     const update = (): void => {
       const before = popupSize()
-      pass(before)
+      const first = pass(before)
       const after = popupSize()
-      if (before.width !== after.width || before.height !== after.height) {
-        pass(after)
-      }
+      const side = before.width !== after.width || before.height !== after.height ? pass(after) : first
+      // Not the first pass's side: a popup capped by the space it was just given can fit after all.
+      kept = current.keepSide === true ? side : null
       placedSize = after
     }
 
@@ -1816,6 +1828,7 @@ export const trackPosition = (
           Effect.forkScoped(Stream.runForEach(changes, (next) =>
             Effect.sync(() => {
               if (sameArgs(next, current)) return
+              if (next.options.side !== current.options.side) kept = null
               current = next
               start()
             })))

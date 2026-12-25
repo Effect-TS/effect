@@ -265,6 +265,36 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(node.style.top, "55px")
     }).pipe(Effect.scoped))
 
+  it.effect("with keepSide, a popup capped by the space it's given settles on the side it fits, and stays there as it shrinks", () =>
+    Effect.gen(function*() {
+      yield* geometry
+      document.body.innerHTML = `<button id="anchor"></button><div id="positioner"></div>`
+      const node = document.getElementById("positioner")!
+      let rows = 40
+      let cap = 80
+      // Uncapped until the first pass writes the space, as `min(80px, var(--available-height))` is.
+      Object.defineProperty(node, "offsetHeight", {
+        get: () => Math.min(rows * 30, node.style.getPropertyValue("--available-height") === "" ? Infinity : cap)
+      })
+      rects.set("anchor", { x: 100, y: 650, width: 80, height: 20 })
+      const args = Positioning.trackArgs({}, { side: "bottom", anchorSelector: "#anchor", keepSide: true })
+      const placements: Array<Positioning.Placement> = []
+      yield* Positioning.trackPosition(node, args, Stream.never).pipe(
+        Stream.runForEach((placement) => Effect.sync(() => placements.push(placement))),
+        Effect.forkScoped
+      )
+      yield* tick
+      assert.strictEqual(placements.at(-1)?.side, "bottom")
+      const resize = (height: number, count: number) => {
+        cap = height
+        rows = count
+        window.dispatchEvent(new Event("resize"))
+        return Effect.map(tick, () => placements.at(-1)?.side)
+      }
+      assert.strictEqual(yield* resize(300, 40), "top")
+      assert.strictEqual(yield* resize(300, 1), "top")
+    }).pipe(Effect.scoped))
+
   it.effect("a rectangle given as the anchor takes the element's place", () =>
     Effect.gen(function*() {
       const { node, placements } = yield* track(false, {
