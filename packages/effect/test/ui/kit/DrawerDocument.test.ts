@@ -4,8 +4,7 @@ import { Effect, Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand } from "effect/ui/html"
 import { Drawer, DrawerProvider } from "effect/ui/kit"
-import {
-  container,
+import { byId, container,
   holdExits,
   inIframe,
   popovers,
@@ -164,6 +163,36 @@ const Page = Html.component({
       : drawer
   }
 })
+
+// Three drawers, each in the one before, that stay open whatever is asked.
+const Stack = Html.component({
+  name: "Stack",
+  model: Schema.Null,
+  message: UiSchema.TaggedEnum({})
+}).make({
+  init: () => null,
+  update: {},
+  view: (h) => {
+    const nest = (level: number): ReturnType<typeof h.div.children> =>
+      h.div(Drawer(h, {
+        key: "drawer",
+        props: { open: true },
+        onEmit: () => undefined,
+        view: (drawer) =>
+          h.div(
+            drawer.portal(h.div)?.children(
+              drawer.popup(h.div).children(
+                h.p.attr("id", `handle-${level}`).children("Handle"),
+                level < 3 ? nest(level + 1) : null
+              )
+            )
+          )
+      }))
+    return nest(1)
+  }
+})
+
+const stacked = () => Array.from(document.querySelectorAll<HTMLElement>("[data-drawer-popup]"))
 
 let time = 100
 const pointer = (
@@ -690,6 +719,21 @@ describe("Drawer in a document", { concurrent: false }, () => {
         backdrop.style.getPropertyValue("--drawer-swipe-progress"),
         "0"
       )
+    }))
+
+  it.effect("the popups below the topmost drawer follow its swipe", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      yield* BrowserHost.mountEffect(Stack, {}, yield* container)
+      yield* tick
+      const popups = stacked()
+      const progress = () => popups.map((popup) => popup.style.getPropertyValue("--drawer-swipe-progress"))
+      popups.forEach((popup) => sized(popup, 300, 200))
+      drag(byId("handle-3"), [10, 10], [10, 60])
+      assert.deepStrictEqual(progress(), ["0.25", "0.25", "0"])
+      pointer(document, "pointerup", 10, 60, 0)
+      yield* tick
+      assert.deepStrictEqual(progress(), ["0", "0", "0"])
     }))
 
   it.effect("rests the indent at the backdrop's progress at a lower snap point, and at 0 once closed", () =>

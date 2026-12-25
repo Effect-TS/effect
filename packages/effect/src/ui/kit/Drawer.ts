@@ -86,6 +86,8 @@
  * backdrop sets the strength too, so it fades as fast, and
  * `--drawer-swipe-progress`, from `0` when open to `1` when
  * swiped away, so `opacity: calc(1 - var(--drawer-swipe-progress))` fades it.
+ * The popup of a drawer below others sets it for the swipe of the topmost one,
+ * so a stack can spread as that one leaves.
  * With snap points it runs from `0` at the tallest snap point to `1` at the
  * next one, and rests there, so the backdrop shows only while the drawer is
  * expanded.
@@ -911,9 +913,16 @@ const ProgressArgs = {
 
 type ProgressArgs = Schema.Struct<typeof ProgressArgs>["Type"]
 
+const popupsAround = (popup: HTMLElement): ReadonlyArray<HTMLElement> => {
+  const around = popup.parentElement?.closest<HTMLElement>("[" + popupAttribute + "]") ?? null
+  return around === null ? [] : [around, ...popupsAround(around)]
+}
+
+// `below` are the popups of the drawers this one is nested in.
 const writeProgress = (
   document: Document,
   args: ProgressArgs,
+  below: ReadonlyArray<HTMLElement>,
   value: number | null,
   size = 0
 ): void => {
@@ -921,6 +930,7 @@ const writeProgress = (
   const backdrop = byAttribute(document, "data-drawer-backdrop", args.drawerId)
   setVar(backdrop, progressVar, String(value ?? args.rest))
   setVar(backdrop, heightVar, height)
+  below.forEach((popup) => setVar(popup, progressVar, String(value ?? 0)))
   if (args.indent === null) return
   const indent = document.getElementById(args.indent)
   setVar(indent, progressVar, String(value ?? (args.open ? args.rest : 0)))
@@ -1030,6 +1040,9 @@ const TrackSwipe = Mount.makeStream(
           measured = key
           send(DrawerMessage.Measured(sizes))
         }
+        const below = popupsAround(node)
+        const progress = (value: number | null, of: ProgressArgs = args) =>
+          writeProgress(document, of, below, value, value === null ? 0 : node.offsetHeight)
         const rest = () => {
           node.style.setProperty(movementX, "0px")
           node.style.setProperty(movementY, "0px")
@@ -1137,7 +1150,7 @@ const TrackSwipe = Mount.makeStream(
           const shown = shownOf(g)
           if (changed) write(shown)
           record(g.velocity, movement, time)
-          writeProgress(document, args, progressOf(g, shown), node.offsetHeight)
+          progress(progressOf(g, shown))
         }
         const end = (g: Gesture) => {
           gesture = null
@@ -1179,7 +1192,7 @@ const TrackSwipe = Mount.makeStream(
           if (!g.active) return
           g.frozen?.thaw()
           rest()
-          writeProgress(document, args, null)
+          progress(null)
           send(DrawerMessage.CancelledSwipe())
         }
         const takeBack = () =>
@@ -1190,7 +1203,7 @@ const TrackSwipe = Mount.makeStream(
           })
         const decided = () => {
           pending = null
-          writeProgress(document, args, null)
+          progress(null)
           if (!args.dismissed) return rest()
           if (args.open) takeBack()
         }
@@ -1415,7 +1428,7 @@ const TrackSwipe = Mount.makeStream(
               if (area !== null) observer.observe(area)
             }
             if (args.open && args.dismissed) send(DrawerMessage.ShowedPopup())
-            if (args.open && !args.area) writeProgress(document, args, null)
+            if (args.open && !args.area) progress(null)
           }),
           () =>
             Effect.sync(() => {
@@ -1423,7 +1436,7 @@ const TrackSwipe = Mount.makeStream(
               observer?.disconnect()
               gesture?.stop?.()
               gesture?.frozen?.thaw()
-              writeProgress(document, { ...args, open: false }, null)
+              progress(null, { ...args, open: false })
             })
         )
         yield* Stream.runForEach(changes, (next) =>
@@ -1438,7 +1451,7 @@ const TrackSwipe = Mount.makeStream(
               gesture === null && pending === null && !next.area &&
               (next.open !== previous.open || next.rest !== previous.rest ||
                 next.indent !== previous.indent)
-            ) writeProgress(document, next, null)
+            ) progress(null)
             if (previous.area && !next.area && next.open && gesture === null) {
               if (next.dismissed) takeBack()
               else rest()
@@ -1485,6 +1498,7 @@ interface AreaGesture {
   moved: number
   started: boolean
   popup: HTMLElement | null
+  below: ReadonlyArray<HTMLElement>
   size: number
   frozen: Frozen | null
   stop: (() => void) | null
@@ -1506,6 +1520,7 @@ const TrackSwipeArea = Mount.makeStream(
             const popup = byAttribute(document, popupAttribute, args.drawerId)
             if (popup === null) return
             g.popup = popup
+            g.below = popupsAround(popup)
             g.frozen = freeze(popup)
           }
           if (g.size <= 0) {
@@ -1523,6 +1538,7 @@ const TrackSwipeArea = Mount.makeStream(
           writeProgress(
             document,
             args,
+            g.below,
             closed > 0 ? clamp(remaining / closed, 0, 1) : 0,
             g.popup.offsetHeight
           )
@@ -1531,7 +1547,7 @@ const TrackSwipeArea = Mount.makeStream(
           gesture = null
           g.stop?.()
           g.frozen?.thaw()
-          if (g.popup !== null) writeProgress(document, args, null)
+          if (g.popup !== null) writeProgress(document, args, g.below, null)
         }
         const begin = (
           point: Point,
@@ -1546,6 +1562,7 @@ const TrackSwipeArea = Mount.makeStream(
             moved: 0,
             started: false,
             popup: null,
+            below: [],
             size: 0,
             frozen: null,
             stop: null
@@ -2023,6 +2040,7 @@ export const Drawer = Html.component({
                       : undefined,
                     "--drawer-snap-point-offset:" + awayFrom(swipeDirection) * (snapping?.offset ?? 0) + "px",
                     strength,
+                    progressVar + ":0",
                     movementX + ":0px",
                     movementY + ":0px"
                   ].filter((entry) => entry !== undefined).join(";")
