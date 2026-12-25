@@ -134,12 +134,12 @@
  * to let the tooltip remember the last request. Until the first request,
  * all such triggers share the description, as with a single trigger.
  *
- * On its way from the trigger to the popup, the pointer can cross the
- * triangle between where it left the trigger and the positioner's near edge
- * without starting the close, so a narrow trigger and a wide popup can be
- * crossed diagonally. A pointer that stops in that triangle keeps the
- * tooltip open until it moves out. With `disableHoverablePopup`, the
- * tooltip closes `closeDelay` after the pointer leaves the trigger.
+ * On its way from the trigger to the popup, the pointer can cross what lies
+ * between them without starting the close, so a narrow trigger and a wide
+ * popup can be crossed diagonally. It is on its way while it heads for the
+ * popup and comes nearer. One that rests there for `delay` is after what lies
+ * under it, and counts as gone. With `disableHoverablePopup`, the tooltip
+ * closes `closeDelay` after the pointer leaves the trigger.
  *
  * **Example** (A toolbar button with a tooltip whose open state lives in the consumer's Model)
  *
@@ -307,8 +307,8 @@ export type TooltipAlign = typeof TooltipAlign.Type
  * - `delay`: milliseconds the pointer rests on the trigger before the
  *   tooltip opens, 600 by default.
  * - `closeDelay`: milliseconds after the pointer leaves the trigger, the
- *   positioner and the triangle between them before the tooltip closes, 0
- *   by default.
+ *   positioner and the way between them before the tooltip closes, 0 by
+ *   default.
  * - `keepOpenWhenFocused`: keep the tooltip open while the trigger has
  *   keyboard focus, true by default. Set to `false` to allow closing on
  *   pointer exit after `closeDelay`.

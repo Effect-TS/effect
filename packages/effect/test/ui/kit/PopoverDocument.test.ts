@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Popover, PopoverTrigger } from "effect/ui/kit"
-import { activate, byId, click, container, mouse, pointer, popovers, tick } from "./utils/document.ts"
+import { activate, byId, click, container, mouse, pointer, popovers, tick, traveller } from "./utils/document.ts"
 
 const Third = Schema.Literals(["on", "off", "gone"])
 
@@ -288,23 +288,57 @@ describe("Popover in a document", { concurrent: false }, () => {
       assert.strictEqual(height(), "260px")
     }))
 
+  it.effect("a popover opened by hover stays while the pointer is on its way to it, also over another trigger, and closes once it turns away", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      const boxes = new Map<Element, readonly [number, number, number, number]>([
+        [byId("a"), [300, 200, 80, 30]],
+        [byId("b"), [390, 200, 80, 30]]
+      ])
+      const at = (x: number, y: number) =>
+        [...boxes].find(([, [left, top, width, height]]) =>
+          x >= left && x < left + width && y >= top && y < top + height
+        )?.[0] ?? document.body
+      const place = (element: Element, box: readonly [number, number, number, number]) => {
+        boxes.set(element, box)
+        element.getBoundingClientRect = () => new DOMRect(...box)
+      }
+      for (const [element, box] of boxes) place(element, box)
+      const move = traveller(at)
+      const travel = (points: ReadonlyArray<readonly [number, number]>) => {
+        points.forEach(([x, y]) => move(x, y))
+        return tick
+      }
+      yield* travel([[340, 215]])
+      place(document.querySelector("[data-positioner]")!, [90, 230, 500, 100])
+      // Out of A's side, over B's corner, to the popup's right half.
+      yield* travel([[375, 220], [385, 223], [395, 227], [405, 231], [440, 260]])
+      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover"])
+      yield* travel([[340, 215], [340, 190], [340, 100]])
+      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover", "RequestedClose trigger-hover"])
+    }))
+
   it.effect("hover opens without focus and closes once the pointer leaves, and a press or the consumer's open takes focus", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ modal: true, holdHoverExit: true })
       const show = byId("show")
       const focusedInside = () => byId("popover").contains(document.activeElement)
       const positioner = () => document.querySelector("[data-positioner]")!
+      let under: Element = document.body
+      const move = traveller(() => under)
+      const over = (element: Element, x: number, y: number) => {
+        under = element
+        move(x, y)
+      }
       show.focus()
-      mouse(byId("a"), "mouseenter", 10, 10)
+      over(byId("a"), 10, 10)
       yield* tick
       assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover"])
       assert.strictEqual(document.activeElement, show)
-      mouse(byId("a"), "mouseleave", 20, 10)
-      mouse(byId("b"), "mouseenter", 20, 10)
+      over(byId("b"), 20, 10)
       yield* tick
       assert.deepStrictEqual(log().slice(1), ["RequestedOpen b trigger-hover"])
-      mouse(byId("b"), "mouseleave", 20, 30)
-      mouse(positioner(), "mouseenter", 20, 30)
+      over(positioner(), 20, 30)
       yield* tick
       assert.deepStrictEqual(log().slice(2), [])
       click(byId("b"))
@@ -316,11 +350,10 @@ describe("Popover in a document", { concurrent: false }, () => {
       yield* tick
 
       show.focus()
-      mouse(byId("a"), "mouseenter", 10, 10)
+      over(byId("a"), 10, 10)
       yield* tick
-      mouse(byId("a"), "mouseleave", 10, 30)
-      mouse(positioner(), "mouseenter", 10, 30)
-      mouse(positioner(), "mouseleave", 10, 60)
+      over(positioner(), 10, 30)
+      over(document.body, 10, 60)
       yield* tick
       yield* tick
       assert.deepStrictEqual(log().slice(4), [

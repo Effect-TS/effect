@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { type Component, type Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
-import { Dialog, Popover, type PopoverEvents, type PopoverProps, PopoverTrigger, Positioning } from "effect/ui/kit"
+import { Dialog, Popover, type PopoverEvents, type PopoverProps, PopoverTrigger } from "effect/ui/kit"
 import { Locator } from "effect/ui/testing"
 import { declared } from "./utils/style.ts"
 
@@ -77,7 +77,7 @@ const running = <
     mountOn(scene, popup)
   )
 
-const completed = (tag: string) => ({ _tag: tag }) as never
+const completed = (tag: string, fields: object = {}) => ({ _tag: tag, ...fields }) as never
 const opened = (triggerId: string, reason: "trigger-press" | "trigger-hover") =>
   ({ _tag: "RequestedOpen", triggerId, reason }) as PopoverEvents
 const dismissed = (reason: string) => ({ _tag: "RequestedClose", reason }) as PopoverEvents
@@ -126,7 +126,7 @@ describe("Popover", () => {
         style: "color:red;position:absolute;inset:auto;margin:0;--available-width:100vw;--available-height:100vh"
       })
       assert.notInclude(scene.get(backdrop).attrs?.style, "pointer-events")
-      scene.mounted(Positioning.TrackPosition, top)
+      scene.mounted(mountOn(scene, positioner), completed("ChangedPlacement", { placement: top }))
       assert.deepInclude(scene.get(positioner).attrs, {
         "data-side": "top",
         "data-align": "start",
@@ -176,8 +176,8 @@ describe("Popover", () => {
       assert.deepStrictEqual(scene.current.emitted, [])
 
       scene.fire(hover, "pointerleave")
-      scene.fire(positioner, "pointerenter")
-      scene.fire(positioner, "pointerleave")
+      scene.mounted(mountOn(scene, positioner), completed("EnteredPositioner"))
+      scene.mounted(mountOn(scene, positioner), completed("LeftPositioner"))
       const closing = scene.current.pending.find((entry) => entry.command.name === "WaitBeforeClosing")
       assert.deepStrictEqual(closing?.command.args, { delay: 50 })
       scene.resolve(closing!.command, completed("CompletedWaitBeforeClosing"))

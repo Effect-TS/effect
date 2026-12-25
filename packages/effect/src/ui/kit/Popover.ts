@@ -108,9 +108,10 @@
  * `trigger-hover`. A popover opened that way takes no focus, gives no focus
  * back when it closes, is never modal, doesn't close when focus moves, and its
  * backdrop takes no presses. It asks to close, with `trigger-hover`,
- * `closeDelay` milliseconds after the pointer has left both the trigger and
- * the positioner. A layer that covers the trigger and gives the pointer back
- * where it rested is no new hover. A press on the trigger within 500
+ * `closeDelay` milliseconds after the pointer has left the trigger, the
+ * positioner and the way between them, as `Tooltip` describes. A layer that
+ * covers the trigger and gives the pointer back where it rested is no new
+ * hover. A press on the trigger within 500
  * milliseconds of the hover keeps it open, as a popover opened by a press, so
  * a click that was already on its way doesn't close it. After that a press
  * closes it. Hovering another trigger with `openOnHover` while the popover is
@@ -284,6 +285,7 @@ import {
 } from "./Dialog.ts"
 import { type Attributed, attrSelector, flag, idOf, idSelector, type Keyed, withStyle } from "./internal/attributes.ts"
 import { detachedChannel } from "./internal/detached.ts"
+import { watchHoverArea } from "./internal/hoverArea.ts"
 import { isHover, methodOf, onHover, Point, pointOf } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
 import { atDocumentOrigin } from "./internal/topLayer.ts"
@@ -529,7 +531,7 @@ const PopoverModel = Schema.Struct({
   rest: Schema.NullOr(
     Schema.Struct({ triggerId: Schema.NullOr(Schema.String), ...Point.fields })
   ),
-  closeDelay: Schema.Number,
+  ...Hover.fields,
   reason: Schema.NullOr(PopoverOpenReason),
   stale: Schema.Boolean,
   patient: Schema.Boolean,
@@ -626,7 +628,8 @@ const openFor = (
     trigger: triggerId,
     method,
     closeReason: null,
-    onPositioner: $.props.open && model.onPositioner,
+    // The hover area reports a pointer that is on neither the trigger, the positioner nor its way there.
+    onPositioner: reason === "trigger-hover" || ($.props.open && model.onPositioner),
     switched: $.props.open && model.switched &&
       triggerId === activeOf(model, $.props),
     transition: $.props.open ? model.transition : null
@@ -731,6 +734,49 @@ const TrackDetachedTrigger = Mount.makeStream(
           })
       )
     })
+)
+
+const TrackPopover = Mount.makeStream(
+  "TrackPopover",
+  {
+    args: Schema.Struct({
+      position: Positioning.TrackPositionArgs,
+      triggers: Schema.String,
+      delay: Schema.Number,
+      hovered: Schema.Boolean
+    })
+  },
+  (node: HTMLElement, args, changes) =>
+    Stream.merge(
+      Stream.callback<PopoverMessage>((queue) => {
+        let current = args
+        return Effect.acquireRelease(
+          Effect.sync(() => {
+            const controller = new AbortController()
+            watchHoverArea(node, controller.signal, {
+              triggers: () => current.triggers,
+              rest: () => current.delay,
+              live: () => current.hovered,
+              report: (away) => {
+                Queue.offerUnsafe(queue, away ? PopoverMessage.LeftPositioner() : PopoverMessage.EnteredPositioner())
+              }
+            })
+            return controller
+          }).pipe(
+            Effect.tap(() =>
+              Effect.forkScoped(Stream.runForEach(changes, (next) =>
+                Effect.sync(() => {
+                  current = next
+                })))
+            )
+          ),
+          (controller) => Effect.sync(() => controller.abort())
+        )
+      }),
+      Positioning.trackPosition(node, args.position, Stream.map(changes, (next) => next.position)).pipe(
+        Stream.map((placement) => PopoverMessage.ChangedPlacement({ placement }))
+      )
+    )
 )
 
 const TrackSwitch = Mount.makeStream(
@@ -932,6 +978,7 @@ export const Popover = Html.component({
     onPositioner: false,
     hoverTrigger: null,
     rest: null,
+    delay: 0,
     closeDelay: 0,
     reason: null,
     stale: false,
@@ -965,6 +1012,7 @@ export const Popover = Html.component({
       const next = UiStruct.evolve($.model, {
         onTrigger: true,
         hoverTrigger: triggerId,
+        delay,
         closeDelay,
         rest: null
       })
@@ -1110,15 +1158,11 @@ export const Popover = Html.component({
     )
     const positionerStyle = Positioning.positionerStyle(tracked.positionMethod)
     const positioner = p.part("div", (b) => {
-      const decorated = onHover(
-        shown(b).attrs({
-          id: positionerId,
-          role: "presentation",
-          "data-anchor-hidden": flag(open && placement?.anchorHidden)
-        }),
-        PopoverMessage.EnteredPositioner(),
-        PopoverMessage.LeftPositioner()
-      )
+      const decorated = shown(b).attrs({
+        id: positionerId,
+        role: "presentation",
+        "data-anchor-hidden": flag(open && placement?.anchorHidden)
+      })
         .forward((node) =>
           node.attr(
             "style",
@@ -1127,9 +1171,12 @@ export const Popover = Html.component({
         )
       return open
         ? decorated.onMount(
-          Positioning.TrackPosition(tracked).pipe(
-            Mount.map((placement) => PopoverMessage.ChangedPlacement({ placement }))
-          )
+          TrackPopover({
+            position: tracked,
+            triggers: attrSelector("data-dialog-trigger", popupId),
+            delay: model.delay,
+            hovered: byHover
+          })
         )
         : decorated
     })
