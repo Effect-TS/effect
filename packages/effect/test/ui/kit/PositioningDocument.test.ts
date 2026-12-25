@@ -321,6 +321,20 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("a popup stays where it was once its anchor has left the page, and reports it hidden", () =>
+    Effect.gen(function*() {
+      const { node, placements } = yield* track(false, { sideOffset: 5 })
+      const before = [node.style.left, node.style.top, node.style.getPropertyValue("--anchor-width")]
+      document.getElementById("anchor")!.remove()
+      window.dispatchEvent(new Event("resize"))
+      yield* tick
+      assert.deepStrictEqual([node.style.left, node.style.top, node.style.getPropertyValue("--anchor-width")], before)
+      assert.deepStrictEqual(placements.map(({ anchorHidden, side }) => [side, anchorHidden]), [
+        ["bottom", false],
+        ["bottom", true]
+      ])
+    }).pipe(Effect.scoped))
+
   it.effect("a rectangle given as the anchor takes the element's place", () =>
     Effect.gen(function*() {
       const { node, placements } = yield* track(false, {

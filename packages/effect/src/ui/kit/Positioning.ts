@@ -56,7 +56,7 @@
  *
  * They survive view-rendered changes to the positioner's `style` attribute,
  * and stay after the mount ends, so a closing popup keeps its place through
- * an exit transition.
+ * an exit transition. They also stay once the anchor has left the page.
  *
  * While it runs, the mount places the popup again when the window resizes,
  * when the visual viewport resizes or scrolls, when the positioner changes
@@ -1652,6 +1652,11 @@ export const trackPosition = (
       const anchor = virtual === null
         ? root.querySelector(current.anchorSelector)
         : null
+      if (virtual === null && anchor === null && reported !== null) {
+        // It would measure as nothing in the page's corner, and take the popup there.
+        if (!reported.anchorHidden) Queue.offerUnsafe(queue, reported = { ...reported, anchorHidden: true })
+        return reported.side
+      }
       const arrow = current.arrowId === null
         ? null
         : root.getElementById(current.arrowId)
