@@ -722,18 +722,16 @@ const makeReturnLease = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): () => Ef
   }
 }
 
+const hasFailedAvailable = <A, E>(self: Pool<A, E>): boolean => {
+  let item = self.state.availableHead
+  while (item !== undefined && item.exit._tag === "Success") item = item.availableNext
+  return item !== undefined
+}
+
 const firstHealthyAvailable = <A, E>(self: Pool<A, E>): PoolItem<A, E> | undefined => {
   let item = self.state.availableHead
   while (item !== undefined && item.exit._tag === "Failure") item = item.availableNext
   return item
-}
-
-const countFailedAvailable = <A, E>(self: Pool<A, E>): number => {
-  let count = 0
-  for (let item = self.state.availableHead; item !== undefined; item = item.availableNext) {
-    if (item.exit._tag === "Failure") count++
-  }
-  return count
 }
 
 // The failure count when each kept failure was recorded.
@@ -1090,8 +1088,9 @@ const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effec
     const target = targetSize(self)
     if (active >= target) {
       // Borrowers leave failed slots alone while the pool can grow. If demand
-      // dropped since, nothing else wakes them to replace those slots.
-      if (self.state.waiters.size > 0) wakeWaiters(self, fiber, countFailedAvailable(self))
+      // dropped since, nothing else wakes one to replace a slot. One wake is
+      // enough: replacing a slot requests another resize, which wakes the next.
+      if (self.state.waiters.size > 0 && hasFailedAvailable(self)) wakeWaiters(self, fiber, 1)
       return Effect.void
     }
     // After a failure, stop unless a borrower is asleep. The bump makes a
