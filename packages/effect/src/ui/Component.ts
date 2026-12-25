@@ -696,6 +696,8 @@ type IsOptional<E> = E extends { readonly optional: true } ? true : false
  * Each provider's current value under the local name a reader's `reads`
  * lists it by, or `undefined` for an optional provider that isn't above.
  *
+ * **Details**
+ *
  * In a headless child's `view` closure, `h.reads` holds what the providers
  * around that child share, the child included.
  *

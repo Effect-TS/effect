@@ -340,7 +340,8 @@ describe("h.reads in a provider's view closure", () => {
       const Page = Component.define({ name: "Page", model: Schema.Null, message: TipMessage }).make({
         init: () => null,
         update: ($) => $.model,
-        view: (h) => TipsProvider(h, { key: "outer", props: { label: " outer" }, view: () => Around(h, { key: "around" }) })
+        view: (h) =>
+          TipsProvider(h, { key: "outer", props: { label: " outer" }, view: () => Around(h, { key: "around" }) })
       })
       const root = yield* TestHost.mount(Page, {})
       assert.strictEqual(root.text(), " outer inner outer")
