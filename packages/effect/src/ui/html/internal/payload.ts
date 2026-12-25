@@ -137,6 +137,20 @@ export const isDisabled = (target: EventTarget | null): boolean =>
   typeof (target as globalThis.Element | null)?.matches === "function" &&
   (target as globalThis.Element).matches(":disabled")
 
+// A window that loses focus sends `blur` to the element that has it and keeps it as the document's active one, and
+// `focus` again once the window is back. Nobody moved focus then.
+let left: EventTarget | null = null
+const leaves = (target: EventTarget | null): void => {
+  left = target !== null && (target as Partial<globalThis.Element>).ownerDocument?.activeElement === target
+    ? target
+    : null
+}
+const returns = (target: EventTarget | null): boolean => {
+  const same = target !== null && left === target
+  left = null
+  return same
+}
+
 const isFocusVisible = (target: EventTarget | null): boolean => {
   if (typeof (target as globalThis.Element | null)?.matches !== "function") {
     return true
@@ -311,8 +325,9 @@ export const payloadOf = (
     case "scroll":
       return { top: element.scrollTop, left: element.scrollLeft }
     case "focus":
-      return { focusVisible: isFocusVisible(target) }
+      return { focusVisible: !returns(target) && isFocusVisible(target) }
     case "blur":
+      leaves(target)
       // A window listener's `blur` has no element that lost focus.
       return target === element ? { disabled: isDisabled(target) } : {}
     case "focusin":

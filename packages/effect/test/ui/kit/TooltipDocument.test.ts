@@ -680,6 +680,26 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.strictEqual(style("top"), "592px")
     }).pipe(Effect.scoped))
 
+  it.effect("focus that comes back with the window doesn't open a tooltip that Escape closed", () =>
+    Effect.gen(function*() {
+      const root = yield* mountPage()
+      const trigger = byId("trigger")
+      trigger.focus()
+      yield* tick
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+      yield* tick
+      assert.isFalse(root.model()!.open)
+      // The browser sends both to the element that keeps the focus of its document.
+      trigger.dispatchEvent(new FocusEvent("blur"))
+      trigger.dispatchEvent(new FocusEvent("focus"))
+      yield* tick
+      assert.isFalse(root.model()!.open)
+      trigger.blur()
+      trigger.focus()
+      yield* tick
+      assert.isTrue(root.model()!.open)
+    }).pipe(Effect.scoped))
+
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
     Effect.gen(function*() {
       const root = yield* mountPage()
