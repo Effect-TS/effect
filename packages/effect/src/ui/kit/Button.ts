@@ -50,7 +50,10 @@
  * With `onPress` or `focusableWhenDisabled: true`, a caller's `.on("click", ...)`
  * on `element` or chained after `Button(...)` throws at render in every state.
  * A stacked headless part, such as a tooltip trigger, handles the same click
- * on its own layer without clashing.
+ * on its own layer without clashing. A disabled button that stays focusable
+ * keeps presses from those layers, by pointer or by key, so a menu's trigger
+ * opens nothing. Hover, focus and the keys a toolbar moves focus with still
+ * reach them.
  *
  * **Example** (A save button that stays focusable while it saves)
  *
@@ -89,7 +92,9 @@
  * @since 4.2.0
  */
 import type * as Html from "../html/Html.ts"
+import * as View from "../View.ts"
 import { flag } from "./internal/attributes.ts"
+import * as ListNavigation from "./ListNavigation.ts"
 
 /**
  * Options for the button's disabled state, focus behavior and form action.
@@ -130,6 +135,32 @@ export type ButtonElement<Msg, R = never> = Html.Element<
   HTMLButtonElement,
   "button"
 >
+
+const presses = new Set(["click", "mousedown", "pointerdown"])
+
+// A disabled button that stays focusable gets the events a natively disabled
+// one doesn't, so the parts stacked on it hear no press. They keep the keys
+// that move focus: Down and Up open the popup of a trigger, unless it sits in
+// a vertical toolbar.
+const withoutPresses = <Msg, R>(button: View.Element<Msg, R>): View.Element<Msg, R> => {
+  const { "aria-haspopup": popup, "data-orientation": orientation } = button.attrs
+  const movesFocus = (event: Html.KeyPayload) =>
+    ListNavigation.isKey(event, "horizontal") ||
+    ((popup === undefined || orientation === "vertical") && ListNavigation.isKey(event, "vertical"))
+  const forMoves = (handler: View.Handler<any, Html.KeyPayload>) => (event: Html.KeyPayload) =>
+    !movesFocus(event) ? undefined : typeof handler === "function" ? handler(event) : handler
+  return {
+    ...button,
+    owned: button.owned?.map((layer) => ({
+      ...layer,
+      handlers: Object.fromEntries(
+        Object.entries(layer.handlers)
+          .filter(([name]) => !presses.has(name))
+          .map(([name, handler]) => [name, name === "keydown" ? forMoves(handler) : handler])
+      )
+    }))
+  }
+}
 
 /**
  * A button that can stay focusable while disabled. Call it with the
@@ -198,7 +229,7 @@ export const Button = <Msg, R = never>(
     // disabled one receives none. `onPress` only sends: an enabled reset
     // button resets.
     return focusable
-      ? button.on("click", () => undefined, { preventDefault: "always" })
+      ? withoutPresses(View.build(button.on("click", () => undefined, { preventDefault: "always" }), []))
       : !disabled && onPress !== undefined
       ? button.on("click", onPress)
       : button
