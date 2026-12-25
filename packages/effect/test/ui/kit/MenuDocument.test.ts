@@ -616,6 +616,21 @@ describe("Menu in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("Enter in a filter picks no item the pointer has left", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountCommands({ items: ["one", "two"], filter: true })
+      yield* pressed(byId("commands"), mousePress, 1)
+      hover(item("two"))
+      yield* tick
+      assert.deepStrictEqual(lit(), ["two"])
+      mouse(item("two"), "mouseleave")
+      yield* tick
+      assert.deepStrictEqual(lit(), [])
+      keydown(item("filter"), "Enter")
+      yield* tick
+      assert.deepStrictEqual(log(), ["trigger-press"])
+    }))
+
   it.effect("the pointer coming back to a trigger reopens the menu at once while it still fades out", () =>
     Effect.gen(function*() {
       const { finish } = yield* holdExits

@@ -2791,7 +2791,7 @@ export const Menu = Html.component({
     LeftItem: ($) =>
       $.model.pointer === null || $.model.active === null ||
         $.model.submenus.some((submenu) => submenu.open && submenu.item === $.model.active) ||
-        filteringOf($.props)
+        filteringOf($.props) && $.props.autoHighlight === "always"
         ? $.model
         : commit(
           $,
