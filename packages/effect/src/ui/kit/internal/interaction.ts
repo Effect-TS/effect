@@ -8,6 +8,9 @@ export type Point = typeof Point.Type
 
 export const pointOf = ({ x, y }: Partial<Point>): Point | null => x === undefined || y === undefined ? null : { x, y }
 
+/** How far in px a pointer can drift during a press before the press is a drag. */
+export const dragDistance = 8
+
 /**
  * Whether a pointer event hovers: a mouse or pen does. A touch doesn't, since
  * it enters and leaves with each tap.
