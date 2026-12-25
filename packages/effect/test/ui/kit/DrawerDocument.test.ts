@@ -356,6 +356,19 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.strictEqual(movement(), "0px")
     }))
 
+  it.effect("a swipe that grabs the drawer on its way in or back goes on from where it is", () =>
+    Effect.gen(function*() {
+      yield* mount({})
+      sized(popup(), 300, 200)
+      // Its transition has it 80px below its place.
+      popup().getBoundingClientRect = () => new DOMRect(0, popup().style.transition === "none" ? 0 : 80, 300, 200)
+      drag(document.getElementById("handle")!, [10, 10], [10, 30])
+      assert.strictEqual(movement(), "100px")
+      pointer(document, "pointerup", 10, 30, 0)
+      yield* tick
+      assert.strictEqual(movement(), "0px")
+    }))
+
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>
     Effect.gen(function*() {
       const root = yield* mount({})

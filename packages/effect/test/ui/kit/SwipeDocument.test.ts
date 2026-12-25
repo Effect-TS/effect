@@ -149,4 +149,20 @@ describe("Swipe in a document", { concurrent: false }, () => {
       assert.strictEqual(style("--swipe-movement-y"), "-8px")
       assert.strictEqual(row.getAttribute("data-swipe-direction"), "up")
     }))
+
+  it.effect("a drag that grabs the node during a transition goes on from where it was", () =>
+    Effect.gen(function*() {
+      yield* BrowserHost.mountEffect(Page, {}, yield* container)
+      yield* tick
+      const row = byId("row")
+      const style = (name: string) => row.style.getPropertyValue(name)
+      // Its transition has it 50px to the left of its place and 20px below.
+      row.getBoundingClientRect = () =>
+        row.style.transition === "none" ? new DOMRect(0, 0, 200, 40) : new DOMRect(-50, 20, 200, 40)
+      drag(30, 0)
+      assert.strictEqual(style("--swipe-movement-x"), "-20px")
+      assert.strictEqual(style("--swipe-movement-y"), "20px")
+      release(30, 0)
+      assert.strictEqual(style("--swipe-movement-x") + style("--swipe-movement-y"), "")
+    }))
 })

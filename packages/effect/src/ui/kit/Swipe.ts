@@ -34,9 +34,10 @@
  *   are all vertical, so the browser keeps the pan along the axis no
  *   direction uses. With no directions, and when the mount ends, the inline
  *   value it found is put back.
- * - While dragging, inline `transition: none`, and `--swipe-movement-x` or
+ * - While dragging, inline `transition: none`, and `--swipe-movement-x` and
  *   `--swipe-movement-y` in px. Movement against allowed directions uses
- *   square-root damping or `resistance`.
+ *   square-root damping or `resistance`. A drag that grabs the element during
+ *   a transition starts from where the element was.
  * - On `Cancelled`, the movement is removed and the transition restored, so
  *   the element goes back with its own transition.
  * - On `Dismissed`, the transition is restored, the movement stays and

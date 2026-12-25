@@ -64,17 +64,34 @@ export const displacement = (
 export const damp = (delta: number, allowed: boolean): number =>
   allowed ? delta : Math.sign(delta) * Math.abs(delta) ** 0.5
 
-export const freeze = (element: HTMLElement): () => void => {
-  const { transition } = element.style
-  element.style.transition = "none"
-  return () => {
-    element.style.transition = transition
-  }
-}
-
 export interface Point {
   readonly x: number
   readonly y: number
+}
+
+export interface Frozen {
+  readonly held: Point
+  readonly thaw: () => void
+}
+
+const middleOf = (element: HTMLElement): Point => {
+  const { height, left, top, width } = element.getBoundingClientRect()
+  return { x: left + width / 2, y: top + height / 2 }
+}
+
+// Stops a running transition. `held` is how far from its place it had the
+// element, for the swipe to go on from there until `thaw`.
+export const freeze = (element: HTMLElement): Frozen => {
+  const { transition } = element.style
+  const shown = middleOf(element)
+  element.style.transition = "none"
+  const place = middleOf(element)
+  return {
+    held: { x: shown.x - place.x, y: shown.y - place.y },
+    thaw: () => {
+      element.style.transition = transition
+    }
+  }
 }
 
 interface Sample extends Point {
@@ -185,7 +202,7 @@ export const swipe = (
     let horizontal: boolean | undefined
     let point = { x: 0, y: 0 }
     let along = 0
-    let thaw: (() => void) | undefined
+    let frozen: Frozen | undefined
     const directionOf = (delta: number): SwipeDirection =>
       horizontal
         ? (delta < 0 ? "left" : "right")
@@ -203,7 +220,7 @@ export const swipe = (
         if (!directions.some((d) => isHorizontal(d) === horizontal)) {
           return stop?.()
         }
-        thaw = freeze(node)
+        frozen = freeze(node)
         report({ _tag: "StartedSwipe" })
       }
       const delta = horizontal ? point.x : point.y
@@ -213,10 +230,12 @@ export const swipe = (
         : delta === 0
         ? 0
         : delta / (resistance.stiffness + Math.abs(delta) / resistance.limit)
-      node.style.setProperty(horizontal ? movementX : movementY, along + "px")
+      const { x, y } = frozen!.held
+      node.style.setProperty(movementX, x + (horizontal ? along : 0) + "px")
+      node.style.setProperty(movementY, y + (horizontal ? 0 : along) + "px")
     }
     const unfollow = followPointer(node, down.pointerId, move, (ended) => {
-      if (thaw === undefined) return stop?.()
+      if (frozen === undefined) return stop?.()
       // A move with no button down is a lift. Anything else cancels.
       const released = ended.type === "pointerup" ||
         ended.type === "pointermove"
@@ -236,13 +255,16 @@ export const swipe = (
       const dismissed = released && directions.includes(direction) &&
         (moved >= distance || fastEnough)
       if (dismissed) node.setAttribute("data-swipe-direction", direction)
-      else node.style.removeProperty(horizontal ? movementX : movementY)
+      else {
+        node.style.removeProperty(movementX)
+        node.style.removeProperty(movementY)
+      }
       report({ _tag: "EndedSwipe", dismissed, direction })
     })
     stop = () => {
       unfollow()
-      thaw?.()
-      thaw = stop = undefined
+      frozen?.thaw()
+      frozen = stop = undefined
     }
   }
   node.addEventListener("pointerdown", onPointerDown)

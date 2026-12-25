@@ -93,7 +93,7 @@
  * hovering does.
  *
  * While dragging, the root has `data-swiping`, inline `transition: none`,
- * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
+ * and `--toast-swipe-movement-x` and `--toast-swipe-movement-y` in px, for
  * example `translate: var(--toast-swipe-movement-x, 0px)
  * var(--toast-swipe-movement-y, 0px)`. A dismissing swipe keeps the
  * movement and sets `data-swipe-direction`, so the exit can continue that

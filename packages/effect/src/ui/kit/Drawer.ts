@@ -33,7 +33,8 @@
  * `.popup { transform: translateY(var(--drawer-swipe-movement-y)) }`, and
  * `translateY(calc(var(--drawer-snap-point-offset) + var(--drawer-swipe-movement-y)))`
  * with snap points. While a swipe runs the kit sets the popup's inline
- * `transition` to `none`, and puts it back after.
+ * `transition` to `none`, and puts it back after. A swipe that grabs the popup
+ * during its entrance or on its way back goes on from where it was.
  *
  * **Swipes**
  *
@@ -224,6 +225,7 @@ import {
   displacement,
   fastSwipeVelocity,
   freeze,
+  type Frozen,
   ignoreAttribute,
   isHorizontal,
   minSwipeThreshold,
@@ -942,7 +944,7 @@ interface Gesture {
   scale: number
   movement: Point
   readonly velocity: Velocity
-  thaw: (() => void) | null
+  frozen: Frozen | null
   stop: (() => void) | null
 }
 
@@ -1015,10 +1017,12 @@ const TrackSwipe = Mount.makeStream(
         }
         // Where the popup shows. A release decides from `g.movement`, which snap
         // points don't resist, so resistance never reads as a swipe back.
-        const shownOf = ({ movement }: Gesture): Point => {
-          if (!args.snapping) return movement
-          const along = displacement(args.direction, movement.x, movement.y)
-          const shown = snapMovement(args.snapOffset, along, args.snapMin, args.limit)
+        const shownOf = ({ frozen, movement }: Gesture): Point => {
+          const held = frozen?.held ?? { x: 0, y: 0 }
+          const x = held.x + movement.x
+          const y = held.y + movement.y
+          if (!args.snapping) return { x, y }
+          const shown = snapMovement(args.snapOffset, displacement(args.direction, x, y), args.snapMin, args.limit)
           return { x: 0, y: args.direction === "up" ? -shown : shown }
         }
         const progressOf = (g: Gesture, shown: Point): number => {
@@ -1046,7 +1050,7 @@ const TrackSwipe = Mount.makeStream(
           measure()
           g.active = true
           g.scale = scaleOf(node)
-          g.thaw = freeze(node)
+          g.frozen = freeze(node)
           if (!touched) {
             const selection = document.getSelection?.()
             if (
@@ -1134,7 +1138,7 @@ const TrackSwipe = Mount.makeStream(
           // Thaw before the outcome renders, so any layout read after it starts
           // the transition. Reading layout first keeps the last move out of it.
           const { offsetHeight: height, offsetWidth: width } = node
-          g.thaw?.()
+          g.frozen?.thaw()
           pending = args.releases + 1
           send(DrawerMessage.ReleasedSwipe({
             direction: g.intended,
@@ -1154,7 +1158,7 @@ const TrackSwipe = Mount.makeStream(
           if (g === null) return
           end(g)
           if (!g.active) return
-          g.thaw?.()
+          g.frozen?.thaw()
           rest()
           writeProgress(document, args, null)
           send(DrawerMessage.CancelledSwipe())
@@ -1192,7 +1196,7 @@ const TrackSwipe = Mount.makeStream(
             scale: 1,
             movement: { x: 0, y: 0 },
             velocity: velocity(),
-            thaw: null,
+            frozen: null,
             stop: null
           }
           gesture = g
@@ -1395,7 +1399,7 @@ const TrackSwipe = Mount.makeStream(
               listening.abort()
               observer?.disconnect()
               gesture?.stop?.()
-              gesture?.thaw?.()
+              gesture?.frozen?.thaw()
               writeProgress(document, { ...args, open: false }, null)
             })
         )
@@ -1459,7 +1463,7 @@ interface AreaGesture {
   started: boolean
   popup: HTMLElement | null
   size: number
-  thaw: (() => void) | null
+  frozen: Frozen | null
   stop: (() => void) | null
 }
 
@@ -1479,7 +1483,7 @@ const TrackSwipeArea = Mount.makeStream(
             const popup = byAttribute(document, popupAttribute, args.drawerId)
             if (popup === null) return
             g.popup = popup
-            g.thaw = freeze(popup)
+            g.frozen = freeze(popup)
           }
           if (g.size <= 0) {
             g.size = isHorizontal(args.drawerDirection)
@@ -1505,7 +1509,7 @@ const TrackSwipeArea = Mount.makeStream(
         const finish = (g: AreaGesture) => {
           gesture = null
           g.stop?.()
-          g.thaw?.()
+          g.frozen?.thaw()
           if (g.popup !== null) writeProgress(document, args, null)
         }
         const begin = (
@@ -1522,7 +1526,7 @@ const TrackSwipeArea = Mount.makeStream(
             started: false,
             popup: null,
             size: 0,
-            thaw: null,
+            frozen: null,
             stop: null
           }
           record(g.velocity, { x: 0, y: 0 }, time)
