@@ -1216,6 +1216,40 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(item(5).getBoundingClientRect().top, 4)
     }))
 
+  it.effect("moves the visible row by the scroll alone when a row above resizes in the same frame", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (
+        const { first, followEnd = false, page = false, size } of [
+          { first: "scroll", size: 220 },
+          { first: "resize", size: 220 },
+          { first: "scroll", size: 5, followEnd: { threshold: 48 } },
+          { first: "resize", size: 5, page: true }
+        ]
+      ) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 18, size: itemSize }
+          const { item, relayout, scrollTo } = yield* Steps([{ count: 100, followEnd }], { page, tall })
+          const viewport = page ? document.documentElement : document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(400)
+          yield* tick
+          yield* tick
+          const before = item(20).getBoundingClientRect().top
+
+          // A row above is measured at its real size as the user scrolls up 10px.
+          tall.size = size
+          viewport.scrollTop -= 10
+          if (first === "scroll") relayout()
+          notify(item(18))
+          if (first === "resize") relayout()
+          yield* tick
+
+          // A shift under half a pixel is left alone.
+          assert.closeTo(item(20).getBoundingClientRect().top - before, 10, 0.5, JSON.stringify({ first, page, size }))
+        }))
+      }
+    }))
+
   it.effect("recaptures the anchor when the anchored row shrinks above the viewport", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
