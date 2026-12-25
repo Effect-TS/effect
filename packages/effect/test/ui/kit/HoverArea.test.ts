@@ -49,12 +49,14 @@ const popups = fc.record({
   return { left, top, right: left + width, bottom: top + height }
 })
 
+const mostMoves = 60
+
 const ways = popups.chain((popup) =>
   fc.record({
     popup: fc.constant(popup),
     from: within(trigger),
     to: within(popup),
-    moves: fc.integer({ min: 1, max: 60 })
+    moves: fc.integer({ min: 1, max: mostMoves })
   })
 )
 
@@ -89,8 +91,9 @@ describe("The way from a trigger to its popup", { concurrent: false }, () => {
       element.getBoundingClientRect = () => ({ ...box, x: box.left, y: box.top }) as DOMRect
       return document.body.appendChild(element)
     }
-    const rest = 100
     const frame = 16
+    // Longer than a whole way, as a slow one comes no nearer for several frames. So only its stop is a rest.
+    const rest = 3 * (mostMoves + 1) * frame
     try {
       fc.assert(fc.property(
         ways,
