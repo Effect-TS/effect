@@ -76,7 +76,10 @@
  * unless an input method is composing, focus is in a popover drawn above
  * the dialog, such as a toast, or something already cancelled it with
  * `preventDefault`. A refused close keeps the dialog open as often as Escape
- * is pressed.
+ * is pressed. A `keydown` handler of an element around the dialog, such as the
+ * popup of a menu it is drawn in, doesn't hear a key pressed inside the popup.
+ * One on the popup or on what it holds does, and so does a document shortcut
+ * unless `modal: true`.
  *
  * When the dialog opens, focus moves to the `initialFocus` element, or else
  * to the first element in the popup that Tab reaches and that shows without
@@ -1705,6 +1708,8 @@ export const Dialog = Html.component({
         ))
     const popup = p.part("div", (b) => {
       const part = nesting(b)
+        // Keeps a key typed inside from a menu or a list the dialog is drawn in.
+        .on("keydown", () => undefined)
         .attrs({
           id: popupId,
           role: "dialog",

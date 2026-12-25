@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlKeyboard, HtmlSubscription } from "effect/ui/html"
-import { Dialog, DialogTrigger, PreviewCard, ToastProvider, Tooltip } from "effect/ui/kit"
+import { Dialog, DialogTrigger, Menu, PreviewCard, ToastProvider, Tooltip } from "effect/ui/kit"
 import {
   activate,
   byId,
@@ -14,6 +14,7 @@ import {
   focusVisibility,
   holdExits,
   inIframe,
+  key,
   layout,
   popovers,
   press,
@@ -380,6 +381,33 @@ const Rows = Html.component({
       h.props.within ? null : ask("ask", model.asked !== null, model.asked)
     )
   }
+})
+
+// A menu that stays open under the dialog it holds.
+const Renaming = Html.component({
+  name: "Renaming",
+  model: Schema.Null,
+  message: UiSchema.TaggedEnum({})
+}).make({
+  init: () => null,
+  update: {},
+  view: (h) =>
+    Menu(h, {
+      props: { open: true, items: [{ value: "archive", label: "Archive" }] },
+      onEmit: () => undefined,
+      view: (menu) =>
+        menu.positioner(h.div).children(
+          menu.popup(h.div).children(
+            menu.item({ element: h.div, value: "archive" }).children("Archive"),
+            Dialog(h, {
+              props: { open: true },
+              onEmit: () => undefined,
+              view: (dialog) =>
+                h.div(dialog.portal(h.div)?.children(dialog.popup(h.div).children(h.input.attr("id", "name"))))
+            })
+          )
+        )
+    })
 })
 
 // A shell with document shortcuts, and a modal it opens over itself.
@@ -814,6 +842,17 @@ describe("Dialog in a document", { concurrent: false }, () => {
         "RequestedClose escape-key",
         "?"
       ])
+    }))
+
+  it.effect("a menu around a dialog takes none of the keys typed in it", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      yield* BrowserHost.mountEffect(Renaming, {}, yield* container)
+      yield* tick
+      for (const typed of ["a", " ", "ArrowDown", "Home", "Enter"]) {
+        assert.isFalse(key(byId("name"), typed).defaultPrevented, typed)
+      }
+      assert.strictEqual(document.activeElement?.id, "name")
     }))
 
   it.effect("Escape closes a tooltip open in a modal first, and the modal only on the next press", () =>
@@ -1704,7 +1743,11 @@ describe("Dialog in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       const { app, log } = yield* mountPage({ modal: false })
       const popup = app.querySelector(".popup-a")!
-      for (const [parent, asked] of [[popup, []], [app, ["RequestedClose a focus-out"]]] as const) {
+      const presses: ReadonlyArray<readonly [Element, Array<string>]> = [
+        [popup, []],
+        [app, ["RequestedClose a focus-out"]]
+      ]
+      for (const [parent, asked] of presses) {
         const frame = parent.appendChild(document.createElement("iframe"))
         // A press in an iframe sends the page the blur of its window alone.
         const quiet = new AbortController()
