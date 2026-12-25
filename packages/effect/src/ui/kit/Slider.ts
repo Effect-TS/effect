@@ -703,6 +703,8 @@ const TrackPointer = Mount.makeStream(
         const document = node.ownerDocument
         let { disabled, vertical } = args
         let stopDrag: (() => void) | null = null
+        // The thumb of a press that no render has shown yet, or -1.
+        let unfocused = -1
         // Where the pointer grabbed the thumb, from its middle.
         let offset = 0
         const along = (event: PointerEvent): number => vertical ? event.clientY : event.clientX
@@ -732,11 +734,21 @@ const TrackPointer = Mount.makeStream(
           changes,
           (rtl) => Queue.offerUnsafe(queue, SliderMessage.FoundDirection({ rtl }))
         )
+        const focusThumb = (index: number) => {
+          unfocused = -1
+          const input = thumbsIn(node).find((thumb) => thumb.index === index)?.input
+          if (input !== undefined && document.activeElement !== input) {
+            focusWith(input, false)
+          }
+        }
         const end = (message: SliderMessage) => {
           if (stopDrag === null) return
           stopDrag()
           stopDrag = null
           Queue.offerUnsafe(queue, message)
+          // A tap can be over before a render shows its press.
+          if (unfocused >= 0 && message._tag === "ReleasedPointer") focusThumb(unfocused)
+          unfocused = -1
         }
         const onMove = (event: PointerEvent) => {
           // Another element took the pointer's release, which ends the drag.
@@ -799,6 +811,7 @@ const TrackPointer = Mount.makeStream(
             unfollow()
             keys.abort()
           }
+          unfocused = index
           Queue.offerUnsafe(
             queue,
             SliderMessage.PressedPointer({
@@ -855,11 +868,7 @@ const TrackPointer = Mount.makeStream(
             vertical = next.vertical
             // A slider disabled mid-drag lets go.
             if (disabled) end(SliderMessage.ReleasedPointer())
-            if (next.pressed < 0) return
-            const input = thumbsIn(node).find((thumb) => thumb.index === next.pressed)?.input
-            if (input !== undefined && document.activeElement !== input) {
-              focusWith(input, false)
-            }
+            if (next.pressed >= 0) focusThumb(next.pressed)
           })).pipe(Effect.forkScoped)
       })
     )

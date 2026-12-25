@@ -157,4 +157,18 @@ describe("Slider drags", { concurrent: false }, () => {
       }
       assert.isTrue(escape.defaultPrevented)
     }).pipe(Effect.scoped))
+
+  it.effect("a tap that ends before the next render focuses its thumb", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      const root = yield* BrowserHost.mountEffect(Page, {}, app)
+      yield* tick
+      const control = app.querySelector<HTMLElement>(".control")!
+      control.getBoundingClientRect = () => controlRect
+      pointer(control, "pointerdown", 70)
+      pointer(document, "pointerup", 70)
+      yield* tick
+      assert.deepStrictEqual(root.model(), { value: 70, commits: 1 })
+      assert.strictEqual(document.activeElement, app.querySelector("input"))
+    }).pipe(Effect.scoped))
 })
