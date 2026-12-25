@@ -878,7 +878,7 @@ describe("Cron", () => {
       }
     })
 
-    it("next across a spring-forward gap", () => {
+    it("next and prev visit every occurrence around a spring-forward gap", () => {
       // Europe/Berlin skips local 02:00-02:59 on 2026-03-29; 02:30 resolves to 03:30 (01:30Z).
       // Pacific/Chatham skips local 02:45-03:44 on 2022-09-25; 03:00 resolves to 04:00 (14:15Z)
       // and 03:50 exists (14:05Z).
@@ -900,12 +900,12 @@ describe("Cron", () => {
 
       for (const onDstOverlap of ["earlier", "later", "both"] as const) {
         for (const [expr, tz, from, expected] of cases) {
-          const sequence = Cron.sequence(Cron.parseUnsafe(expr, tz, { onDstOverlap }), new Date(from))
-          deepStrictEqual(
-            expected.map(() => sequence.next().value),
-            expected.map((date) => new Date(date)),
-            `${expr} ${tz} ${onDstOverlap} from ${from}`
-          )
+          const cron = Cron.parseUnsafe(expr, tz, { onDstOverlap })
+          const sequence = Cron.sequence(cron, new Date(from))
+          const dates = expected.map((date) => new Date(date))
+          const label = `${expr} ${tz} ${onDstOverlap}`
+          deepStrictEqual(expected.map(() => sequence.next().value), dates, `next ${label}`)
+          deepStrictEqual(dates.slice(1).map((date) => prev(cron, date)), dates.slice(0, -1), `prev ${label}`)
         }
       }
     })
