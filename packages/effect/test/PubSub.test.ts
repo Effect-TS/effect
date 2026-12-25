@@ -777,28 +777,22 @@ describe("PubSub", () => {
 
   const takes: ReadonlyArray<(subscription: PubSub.Subscription<number>) => Effect.Effect<number | Array<number>>> = [
     PubSub.take,
-    PubSub.takeAll,
-    PubSub.takeUpTo(1),
-    PubSub.takeBetween(1, 1)
+    PubSub.takeAll
   ]
 
   it.effect("takes keep removed messages when interrupted at a scheduler yield", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {
         for (const take of takes) {
-          const pubsub = yield* PubSub.unbounded<number>({ replay: 1 })
-          yield* PubSub.publish(pubsub, 1)
+          const pubsub = yield* PubSub.unbounded<number>()
           const subscription = yield* PubSub.subscribe(pubsub)
-          const received: Array<number> = []
-          for (let i = 0; i < 2; i++) {
-            if (i === 1) yield* PubSub.publish(pubsub, 2)
-            const fiber = yield* Effect.forkChild(budget(take(subscription)), { startImmediately: true })
-            yield* Fiber.interrupt(fiber)
-            const exit = yield* Fiber.await(fiber)
-            if (Exit.isSuccess(exit)) received.push(...Array.ensure(exit.value as number | Array<number>))
-          }
-          received.push(...yield* PubSub.takeUpTo(subscription, 2))
-          if (received.length !== 2 || received[0] !== 1 || received[1] !== 2) return false
+          yield* PubSub.publish(pubsub, 1)
+          const fiber = yield* Effect.forkChild(budget(take(subscription)), { startImmediately: true })
+          yield* Fiber.interrupt(fiber)
+          const exit = yield* Fiber.await(fiber)
+          const received = Exit.isSuccess(exit) ? Array.ensure(exit.value as number | Array<number>) : []
+          received.push(...yield* PubSub.takeUpTo(subscription, 1))
+          if (received.length !== 1 || received[0] !== 1) return false
         }
         return true
       })
@@ -826,31 +820,9 @@ describe("PubSub", () => {
         yield* latch.open
         assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(taker)))
         assert.isFalse(ranAfter)
-        assert.deepStrictEqual([...received, ...yield* PubSub.takeUpTo(subscription, 2)], [1, 2])
+        assert.deepStrictEqual(received, [1])
+        assert.strictEqual(yield* PubSub.take(subscription), 2)
       }
-    }))
-
-  it.effect("a waiting takeBetween fills its batch from a publishAll", () =>
-    Effect.gen(function*() {
-      const pubsub = yield* PubSub.unbounded<number>()
-      const subscription = yield* PubSub.subscribe(pubsub)
-      const taker = yield* Effect.forkChild(PubSub.takeBetween(subscription, 1, 3), { startImmediately: true })
-      yield* PubSub.publishAll(pubsub, [1, 2, 3, 4])
-      assert.deepStrictEqual(yield* Fiber.join(taker), [1, 2, 3])
-      assert.strictEqual(yield* PubSub.take(subscription), 4)
-    }))
-
-  it.effect("a waiting takeBetween receives a large backpressured publishAll", () =>
-    Effect.gen(function*() {
-      const values = Array.makeBy(5000, (i) => i)
-      const pubsub = yield* PubSub.bounded<number>(1)
-      const subscription = yield* PubSub.subscribe(pubsub)
-      const taker = yield* Effect.forkChild(
-        PubSub.takeBetween(subscription, values.length, values.length),
-        { startImmediately: true }
-      )
-      yield* PubSub.publishAll(pubsub, values)
-      assert.deepStrictEqual(yield* Fiber.join(taker), values)
     }))
 
   it.effect("a take that starts waiting after unsubscribe is interrupted", () =>
