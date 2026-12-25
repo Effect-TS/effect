@@ -83,7 +83,8 @@
  * `--drawer-swipe-movement-y`, and `--drawer-swipe-strength`, from `0.1` to `1`:
  * a faster swipe's close ends sooner, as in
  * `transition-duration: calc(var(--drawer-swipe-strength) * 400ms)`. The
- * backdrop sets `--drawer-swipe-progress`, from `0` when open to `1` when
+ * backdrop sets the strength too, so it fades as fast, and
+ * `--drawer-swipe-progress`, from `0` when open to `1` when
  * swiped away, so `opacity: calc(1 - var(--drawer-swipe-progress))` fades it.
  * With snap points it runs from `0` at the tallest snap point to `1` at the
  * next one, and rests there, so the backdrop shows only while the drawer is
@@ -1931,6 +1932,7 @@ export const Drawer = Html.component({
     const active = props.snapPoint ?? props.snapPoints?.[0]
     const expanded = active === 1
     const swipeDismiss = model.dismissed && !open
+    const strength = "--drawer-swipe-strength:" + (model.strength ?? 1)
     const content = p.part("div", (b) => b.attr(contentAttribute, ""))
 
     const snapTrigger = p.part("button", (b) => {
@@ -2020,7 +2022,7 @@ export const Drawer = Html.component({
                       ? "--drawer-frontmost-height:" + frontmost + "px"
                       : undefined,
                     "--drawer-snap-point-offset:" + awayFrom(swipeDirection) * (snapping?.offset ?? 0) + "px",
-                    "--drawer-swipe-strength:" + (model.strength ?? 1),
+                    strength,
                     movementX + ":0px",
                     movementY + ":0px"
                   ].filter((entry) => entry !== undefined).join(";")
@@ -2052,7 +2054,7 @@ export const Drawer = Html.component({
             .forward((node) =>
               node.attr(
                 "style",
-                withStyle(node.elementAttrs.style, progressVar + ":" + rest)
+                withStyle(node.elementAttrs.style, progressVar + ":" + rest + ";" + strength)
               )
             ))
 

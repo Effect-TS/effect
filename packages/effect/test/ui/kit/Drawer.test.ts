@@ -284,10 +284,13 @@ describe("Drawer", () => {
         )
         .emitted(swiped)
       assert.isTrue(argsOf(tracked(scene)).dismissed)
-      assert.notInclude(
-        scene.get(popup).attrs?.style,
-        "--drawer-swipe-strength:1;"
-      )
+      const strengths = () =>
+        [popup, Locator.attr("class", "backdrop")].map((part) =>
+          Number(/--drawer-swipe-strength:([\d.]+)/.exec(scene.get(part).attrs?.style ?? "")?.[1])
+        )
+      const [strength, faded] = strengths()
+      assert.isBelow(strength!, 1)
+      assert.strictEqual(faded, strength)
       scene.props({ open: false })
       assert.strictEqual(scene.get(popup).attrs?.["data-swipe-dismiss"], "")
       scene.props({ open: true })
@@ -296,10 +299,7 @@ describe("Drawer", () => {
         sent("RefusedSwipe")
       )
       assert.isFalse(argsOf(tracked(scene)).dismissed)
-      assert.include(
-        scene.get(popup).attrs?.style,
-        "--drawer-swipe-strength:1;"
-      )
+      assert.deepStrictEqual(strengths(), [1, 1])
       scene.props({ open: false })
       assert.isUndefined(scene.get(popup).attrs?.["data-swipe-dismiss"])
       scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
