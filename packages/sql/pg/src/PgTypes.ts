@@ -1134,16 +1134,14 @@ const timestampInt64 = (value: unknown): void => {
     timestampHigh = INT32_MIN
     timestampLow = 0
   } else {
-    const unixMicros = Math.trunc(ms * 1000)
-    if (!Number.isFinite(unixMicros)) {
-      fail(`timestamp out of range: ${ms}`)
-    }
-    const micros = unixMicros - PG_EPOCH_MICROS
+    const micros = Math.trunc(ms * 1000) - PG_EPOCH_MICROS
     if (micros > -MAX_EXACT && micros < MAX_EXACT) {
       timestampHigh = Math.floor(micros / 4294967296)
       timestampLow = micros - timestampHigh * 4294967296
     } else {
-      const exact = BigInt(unixMicros) - BigInt(PG_EPOCH_MICROS)
+      // `ms * 1000` can round here, so scale the whole milliseconds as a BigInt.
+      const wholeMs = Math.trunc(ms)
+      const exact = BigInt(wholeMs - PG_EPOCH_MS) * THOUSAND + BigInt(Math.trunc((ms - wholeMs) * 1000))
       if (exact < INT64_MIN || exact > INT64_MAX) {
         fail(`timestamp out of range: ${ms}`)
       }
