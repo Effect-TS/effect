@@ -229,9 +229,9 @@ describe("Select", () => {
         "aria-labelledby": scene.get(Locator.attr("class", "group-label")).attrs
           ?.id
       })
-      assert.deepInclude(scene.get(Locator.attr("class", "separator")).attrs, {
-        role: "separator"
-      })
+      const separator = scene.get(Locator.attr("class", "separator")).attrs
+      assert.deepInclude(separator, { role: "presentation", "data-orientation": "horizontal" })
+      assert.isUndefined(separator?.["aria-orientation"])
       assert.isUndefined(scene.query(arrow))
       assert.strictEqual(partsOf(scene).openMethod, "mouse")
       const close = Locator.attr("aria-label", "Fermer")

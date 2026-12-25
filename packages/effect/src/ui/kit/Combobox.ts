@@ -819,7 +819,8 @@ export const makeCombobox = <V extends string>(
  * - `groupLabel`: `id` and `aria-hidden="true"`
  * - `icon`, `arrow`, `itemIndicator`: `aria-hidden="true"`, and `id` on
  *   the arrow
- * - `separator`: `role="separator"`, `aria-orientation="horizontal"`
+ * - `separator`: `role="presentation"`, since a listbox can hold only
+ *   options and groups
  * - `empty`, `status`: `role="status"`, `aria-live="polite"`,
  *   `aria-atomic="true"`
  *

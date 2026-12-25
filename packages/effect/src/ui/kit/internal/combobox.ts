@@ -19,9 +19,9 @@ import {
   fallbackLabel,
   fallbackLabelledBy,
   flag,
+  listSeparatorAttrs,
   type Named,
   ownStyle,
-  separatorAttrs,
   visuallyHidden,
   withStyle
 } from "./attributes.ts"
@@ -2136,7 +2136,7 @@ export const make = <P, E, V extends string = string>(
         (b, key: string) => b.attrs({ id: groupLabelId(key), "aria-hidden": "true" })
       )
     )
-    const separator = p.part("div", (b) => separatorAttrs(b, "horizontal"))
+    const separator = p.part("div", listSeparatorAttrs)
 
     const live = <B extends Attributed<B>>(builder: B): B =>
       builder.attrs({

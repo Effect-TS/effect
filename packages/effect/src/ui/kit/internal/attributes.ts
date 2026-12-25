@@ -159,6 +159,10 @@ export const pressedAttrs = <
     })
     .disabled(disabled)
 
+// A listbox can hold only options and groups, so a line between them has no role of its own.
+export const listSeparatorAttrs = <B extends Attributed<B>>(builder: B): B =>
+  builder.attrs({ role: "presentation", "data-orientation": "horizontal" })
+
 export const separatorAttrs = <B extends Attributed<B>>(
   builder: B,
   orientation: "horizontal" | "vertical"

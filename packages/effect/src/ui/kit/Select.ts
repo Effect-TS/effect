@@ -226,9 +226,9 @@ import {
   fallbackLabelledBy,
   flag,
   idSelector,
+  listSeparatorAttrs,
   type Named,
   ownStyle,
-  separatorAttrs,
   withStyle
 } from "./internal/attributes.ts"
 import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./internal/blocker.ts"
@@ -1954,7 +1954,7 @@ export const makeSelect = <V extends string>(
           (b, key: string) => b.attrs({ id: groupLabelId(key), "aria-hidden": "true" })
         )
       )
-      const separator = p.part("div", (b) => separatorAttrs(b, "horizontal"))
+      const separator = p.part("div", listSeparatorAttrs)
 
       const scrollArrow = (direction: "up" | "down") => {
         const visible = (direction === "up" ? model.scrollUp : model.scrollDown) && !touch &&
@@ -2068,7 +2068,8 @@ export const makeSelect = <V extends string>(
  * - `groupLabel`: `id` and `aria-hidden="true"`
  * - `icon`, `arrow`, `itemIndicator`, `scrollUpArrow`,
  *   `scrollDownArrow`: `aria-hidden="true"`, and `id` on the arrow
- * - `separator`: `role="separator"`, `aria-orientation="horizontal"`
+ * - `separator`: `role="presentation"`, since a listbox can hold only
+ *   options and groups
  *
  * With `modal`, the positioner also holds a visually hidden Dismiss button
  * for screen readers.

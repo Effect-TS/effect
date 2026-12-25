@@ -62,7 +62,8 @@ const standIn = {
                   value
                 })?.children("✓")
               )
-            )
+            ),
+            combobox.separator(h.div.class("separator"))
           )
         )
       ),
@@ -277,6 +278,9 @@ describe("Combobox", () => {
         "aria-selected": "true",
         "data-selected": ""
       })
+      const separator = scene.get(Locator.attr("class", "separator")).attrs
+      assert.deepInclude(separator, { role: "presentation", "data-orientation": "horizontal" })
+      assert.isUndefined(separator?.["aria-orientation"])
       assert.deepInclude(scene.get(item("cherry")).attrs, {
         "aria-disabled": "true",
         "data-disabled": ""
