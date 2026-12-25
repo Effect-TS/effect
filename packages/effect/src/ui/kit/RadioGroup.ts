@@ -29,8 +29,8 @@
  * checked item is disabled, `root` appends a hidden `<input>` after any
  * children already on the div and before children chained afterward.
  *
- * A required group also puts a visually hidden native checkbox in `root`, which
- * the browser validates: while nothing is picked it blocks the form's
+ * While nothing is picked, a required group also puts a visually hidden native
+ * radio in `root`, which the browser validates: it blocks the form's
  * submission and matches `:invalid`, and the focus the browser gives it on
  * submit goes to the group's tab stop. A disabled group blocks nothing.
  *
@@ -631,14 +631,16 @@ export const makeRadioGroup = <V extends string>(
         form: props.form
       })
 
-      // A nameless native checkbox the browser validates (it skips a nameless
-      // radio): with nothing picked it blocks the form's submission, and the
-      // focus the browser moves to it goes on to the group's tab stop. A group
-      // with no tab stop, every radio disabled, validates nothing.
+      // A native radio the browser validates, named, as it skips a nameless
+      // one: with nothing picked it blocks the form's submission with the
+      // browser's message for a radio, and the focus the browser moves to it
+      // goes on to the group's tab stop. An unpicked radio submits nothing,
+      // and a picked group draws none. Neither does one with no tab stop,
+      // every radio disabled.
       const validation = p.part("input", (b, tabStop: string) =>
         b
-          .attrs({ type: "checkbox", form: props.form, ...validator })
-          .checked(checkedItem !== undefined)
+          .attrs({ type: "radio", name: p.id("validator"), form: props.form, ...validator })
+          .checked(false)
           .on("focus", RadioGroupMessage.FocusedInput({ value: tabStop })))
 
       const radioPart = keyed(p.part("button", (b, value: V) => {
@@ -710,7 +712,12 @@ export const makeRadioGroup = <V extends string>(
               "data-readonly": flag(readOnly),
               "data-required": flag(required)
             })
-            .children(hidden, required && tabStop !== null ? validation(input(), tabStop) : undefined)
+            .children(
+              hidden,
+              required && tabStop !== null && checkedItem === undefined
+                ? validation(input(), tabStop)
+                : undefined
+            )
             .onMount(TrackGroup({ css: p.reads.direction === undefined }))),
         radio: View.wrapPart(
           radioPart,
