@@ -22,10 +22,11 @@ import type * as Socket from "./Socket.ts"
  *
  * **Details**
  *
- * A connection does not outlive its handler. When the handler succeeds, fails or
- * is interrupted, the connection is closed, even if the handler never acquired
- * the socket's `reader`. It can close while the handler is still running, for
- * example when the peer disconnects or the `reader`'s scope closes.
+ * When a handler succeeds, fails or is interrupted, the server starts closing
+ * its connection, even if the handler never acquired the socket's `reader`. The
+ * connection can stay open after the handler ends while buffered writes are
+ * sent. It can also close while the handler is still running, for example when
+ * the peer disconnects or the `reader`'s scope closes.
  *
  * @stability unstable
  * @category services
