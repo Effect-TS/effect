@@ -234,12 +234,18 @@ export const mapStatusCodeToReason = ({ status, method, url, headers, message, m
         metadata: { "openai-compat": metadata },
         http
       })
+    case 402:
+      return new AiError.QuotaExhaustedError({
+        metadata: { "openai-compat": metadata },
+        http
+      })
     case 429: {
+      // Providers name spent balances differently, e.g. `insufficient_quota` (OpenAI)
+      // or `exceeded_current_quota_error` (Moonshot). Gemini's `RESOURCE_EXHAUSTED`
+      // is a rate limit, as it reports depleted credits with a 402.
       if (
         metadata.errorCode === "insufficient_quota" ||
-        metadata.errorType === "insufficient_quota" ||
-        metadata.errorType?.includes("quota") ||
-        metadata.errorType?.includes("exhausted")
+        metadata.errorType?.includes("quota")
       ) {
         return new AiError.QuotaExhaustedError({
           metadata: { "openai-compat": metadata },

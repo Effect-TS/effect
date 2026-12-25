@@ -453,28 +453,26 @@ describe("OpenAiClient", () => {
         }
       }))))
 
-    it.effect("maps insufficient quota errors to QuotaExhaustedError", () =>
+    it.effect.each([
+      { status: 429, type: "insufficient_quota", code: "insufficient_quota" },
+      { status: 429, type: "exceeded_current_quota_error" },
+      { status: 402 }
+    ])("maps spent balance errors to QuotaExhaustedError: %o", ({ status, ...error }) =>
       Effect.gen(function*() {
         const client = yield* OpenAiClient.OpenAiClient
 
-        const error = yield* client.createResponse({
+        const aiError = yield* client.createResponse({
           model: "gpt-4o-mini",
           messages: [{ role: "user", content: "hello" }]
         }).pipe(Effect.flip)
 
-        assert.strictEqual(error._tag, "AiError")
-        assert.strictEqual(error.method, "createResponse")
-        assert.strictEqual(error.reason._tag, "QuotaExhaustedError")
+        assert.strictEqual(aiError._tag, "AiError")
+        assert.strictEqual(aiError.method, "createResponse")
+        assert.strictEqual(aiError.reason._tag, "QuotaExhaustedError")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Json",
-        status: 429,
-        body: {
-          error: {
-            message: "You exceeded your current quota",
-            type: "insufficient_quota",
-            code: "insufficient_quota"
-          }
-        }
+        status,
+        body: { error: { message: "Your balance is too low", ...error } }
       }))))
 
     it.effect("maps Gemini RESOURCE_EXHAUSTED 429 responses to retryable RateLimitError", () =>
