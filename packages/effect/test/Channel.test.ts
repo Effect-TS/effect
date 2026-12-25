@@ -975,6 +975,23 @@ describe("Channel", () => {
         assertExitFailure(exit, Cause.die("finalizer"))
       }))
 
+    it.effect("pipeToOrFail does not let a channel from another copy of effect catch the defect", () =>
+      Effect.gen(function*() {
+        // A query string loads a second instance of the module.
+        const copy = "../src/Channel.ts?copy"
+        const Other: typeof Channel = yield* Effect.promise(() => import(copy))
+        const exit = yield* channel.pipe(
+          Channel.pipeToOrFail(
+            Channel.identity<readonly [number], never, void>().pipe(
+              Other.catchDefect(() => Channel.succeed("recovered"))
+            )
+          ),
+          Channel.runDrain,
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.die("finalizer"))
+      }))
+
     it.effect("pipeToOrFail does not let fromTransformStream expose the defect to the other channel", () =>
       Effect.gen(function*() {
         const exit = yield* channel.pipe(

@@ -7186,19 +7186,15 @@ export const pipeToOrFail: {
 )
 
 // Upstream failures are hidden from downstream error handlers by encoding them
-// as an `UpstreamFailure` defect, which is unwrapped again once the downstream
-// has exited. The class is private so that no other defect can match it.
-class UpstreamFailure {
-  readonly cause: Cause.Cause<unknown>
-  constructor(cause: Cause.Cause<unknown>) {
-    this.cause = cause
-  }
-}
+// as a defect holding the cause under this key, which is unwrapped again once
+// the downstream has exited. The symbol is registered globally because the
+// downstream can come from another copy of this module.
+const UpstreamFailure = Symbol.for("effect/Channel/UpstreamFailure")
 
 const isUpstreamFailure = (
   reason: Cause.Reason<unknown>
-): reason is Cause.Die & { readonly defect: UpstreamFailure } =>
-  reason._tag === "Die" && reason.defect instanceof UpstreamFailure
+): reason is Cause.Die & { readonly defect: { readonly [UpstreamFailure]: Cause.Cause<unknown> } } =>
+  reason._tag === "Die" && hasProperty(reason.defect, UpstreamFailure)
 
 /** @internal */
 export const hasUpstreamFailure = (cause: Cause.Cause<unknown>): boolean => cause.reasons.some(isUpstreamFailure)
@@ -7209,14 +7205,14 @@ export const upstreamFailureToDefect = <A, E, Done, R>(
 ): Pull.Pull<A, never, Done, R> =>
   Effect.catchCause(pull, (cause) => {
     const done = Pull.filterDone(cause)
-    return Result.isSuccess(done) ? Effect.failCause(cause) : Effect.die(new UpstreamFailure(done.failure))
+    return Result.isSuccess(done) ? Effect.failCause(cause) : Effect.die({ [UpstreamFailure]: done.failure })
   }) as Pull.Pull<A, never, Done, R>
 
 /** @internal */
 export const unwrapUpstreamFailure = <E>(cause: Cause.Cause<E>): Cause.Cause<unknown> =>
   hasUpstreamFailure(cause)
     ? Cause.fromReasons(
-      cause.reasons.flatMap((reason) => isUpstreamFailure(reason) ? reason.defect.cause.reasons : [reason])
+      cause.reasons.flatMap((reason) => isUpstreamFailure(reason) ? reason.defect[UpstreamFailure].reasons : [reason])
     )
     : cause
 
