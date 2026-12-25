@@ -99,7 +99,8 @@
  * - `modal: "trap-focus"`: focus stays inside, and the page still scrolls and
  *   takes clicks.
  * - `modal: true`: the page behind takes no presses and doesn't scroll, and
- *   focus stays inside. A press on the trigger then counts as a press outside.
+ *   focus stays inside. The trigger keeps the pointer, so it keeps its cursor
+ *   and hover styles, and a press on it closes the popover.
  *
  * **Hover**
  *
@@ -285,12 +286,14 @@ import {
   type DialogTriggerElement
 } from "./Dialog.ts"
 import { type Attributed, attrSelector, flag, idOf, idSelector, type Keyed, withStyle } from "./internal/attributes.ts"
+import { blockers, cutPath } from "./internal/blocker.ts"
 import { detachedChannel } from "./internal/detached.ts"
+import { rootOf } from "./internal/dom.ts"
 import { drifted, onRest, watchHoverArea } from "./internal/hoverArea.ts"
 import { isHover, methodOf, Point, pointOf } from "./internal/interaction.ts"
 import { steadyStart } from "./internal/presence.ts"
 import { sleep } from "./internal/sleep.ts"
-import { atDocumentOrigin } from "./internal/topLayer.ts"
+import { atDocumentOrigin, dialogPortal } from "./internal/topLayer.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
 import {
   stepViewport,
@@ -742,12 +745,15 @@ const TrackDetachedTrigger = Mount.makeStream(
     })
 )
 
+const blocking = blockers("data-dialog-blocker")
+
 const TrackPopover = Mount.makeStream(
   "TrackPopover",
   {
     args: Schema.Struct({
       position: Positioning.TrackPositionArgs,
       triggers: Schema.String,
+      trigger: Schema.String,
       delay: Schema.Number,
       hovered: Schema.Boolean
     })
@@ -756,9 +762,18 @@ const TrackPopover = Mount.makeStream(
     Stream.merge(
       Stream.callback<PopoverMessage>((queue) => {
         let current = args
+        // A modal popover locks scrolling, so its trigger stays under the hole.
+        const cut = () => {
+          const layer = Array.from(node.closest(dialogPortal)?.children ?? []).find(blocking.is) as
+            | HTMLElement
+            | undefined
+          const trigger = rootOf(node).querySelector(current.trigger)
+          layer?.style.setProperty("clip-path", trigger === null ? "none" : cutPath([trigger.getBoundingClientRect()]))
+        }
         return Effect.acquireRelease(
           Effect.sync(() => {
             const controller = new AbortController()
+            cut()
             watchHoverArea(node, controller.signal, {
               triggers: () => current.triggers,
               rest: () => current.delay,
@@ -773,6 +788,7 @@ const TrackPopover = Mount.makeStream(
               Effect.forkScoped(Stream.runForEach(changes, (next) =>
                 Effect.sync(() => {
                   current = next
+                  cut()
                 })))
             )
           ),
@@ -1188,6 +1204,7 @@ export const Popover = Html.component({
           TrackPopover({
             position: tracked,
             triggers: attrSelector("data-dialog-trigger", popupId),
+            trigger: triggerSelector,
             delay: model.delay,
             hovered: byHover
           })

@@ -299,6 +299,20 @@ describe("Popover in a document", { concurrent: false }, () => {
       assert.strictEqual(height(), "260px")
     }))
 
+  it.effect("the layer over the page of a modal popover leaves the trigger it is open for uncovered", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ modal: true })
+      byId("a").getBoundingClientRect = () => new DOMRect(300, 200, 80, 30)
+      byId("b").getBoundingClientRect = () => new DOMRect(390, 200, 80, 30)
+      const hole = () => document.querySelector<HTMLElement>("[data-dialog-blocker]")!.style.clipPath
+      click(byId("a"))
+      yield* tick
+      assert.include(hole(), "300px 200px,300px 230px,380px 230px,380px 200px")
+      click(byId("b"))
+      yield* tick
+      assert.include(hole(), "390px 200px,390px 230px,470px 230px,470px 200px")
+    }))
+
   it.effect("a popover opened by hover stays while the pointer is on its way to it, also over another trigger, and closes once it turns away", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
