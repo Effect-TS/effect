@@ -10658,16 +10658,29 @@ pointed message
         deepStrictEqual(schema.discriminants, ["B"])
       })
 
-      it("recomputes helpers when rebuilding restores overridden members", () => {
+      it("keeps overridden members and helpers consistent after rebuilding", () => {
         const A = Schema.Struct({ type: Schema.tag("A"), a: Schema.String })
+        const Never = A.check(Schema.makeFilter(() => false))
         class Custom extends Schema.Union([A]) {
-          static override readonly members = [A.check(Schema.makeFilter(() => false))] as const
+          static override readonly members = [Never] as const
         }
         const schema = Custom.pipe(Schema.toTaggedUnion("type")).annotate({})
 
-        strictEqual(schema.members[0], A)
-        strictEqual(schema.cases.A, A)
-        assertTrue(schema.guards.A({ type: "A", a: "x" }))
+        strictEqual(schema.members[0], Never)
+        strictEqual(schema.cases.A, Never)
+        assertFalse(schema.guards.A({ type: "A", a: "x" }))
+      })
+
+      it("keeps the other fields of a custom union after rebuilding", () => {
+        const { ast, members } = Schema.Union([Schema.Struct({ type: Schema.tag("A") })])
+        const custom = Schema.make<Schema.Union<typeof members> & { readonly custom: string }>(ast, {
+          members,
+          custom: "custom"
+        })
+        const schema = custom.pipe(Schema.toTaggedUnion("type")).annotate({})
+
+        strictEqual((schema as any).custom, "custom")
+        deepStrictEqual(schema.discriminants, ["A"])
       })
     })
 
