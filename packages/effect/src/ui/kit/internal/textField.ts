@@ -61,10 +61,7 @@ export const update = <P extends Props, V, E>(
     keepOnInvalid: boolean
   ) => {
     if ($.model.draft === null) return $.model
-    const text = toAsciiDigits(
-      $.model.draft.replace(formatControls, ""),
-      $.props.locale
-    ).trim()
+    const text = toAsciiDigits($.model.draft.replace(formatControls, "")).trim()
     const value = text === "" ? null : parse(text, $.props)
     if (value === null && text !== "") return keepOnInvalid ? $.model : idle
     return Equal.equals(value, valueOf($.props))

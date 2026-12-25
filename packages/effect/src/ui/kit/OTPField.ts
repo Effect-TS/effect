@@ -183,6 +183,7 @@ import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, flag, visuallyHidden } from "./internal/attributes.ts"
 import { rightToLeft, TrackDirection } from "./internal/direction.ts"
 import { input } from "./internal/formInputs.ts"
+import { toAsciiDigits } from "./internal/number.ts"
 import { isAndroid } from "./internal/platform.ts"
 import { clamp } from "./internal/range.ts"
 
@@ -254,7 +255,8 @@ export type OTPFieldInputMode = typeof OTPFieldInputMode.Type
  *   the id the consumer gave it.
  * - `validationType`: `"numeric"` by default, `"alpha"`,
  *   `"alphanumeric"`, or `"none"` to accept any character and leave the
- *   rule to the consumer's `update`.
+ *   rule to the consumer's `update`. The digits of every script are taken,
+ *   and the value holds them as `0` to `9`, except with `"none"`.
  * - `mask`: draws each slot as a password input, unless the slot has a
  *   `type` of its own.
  * - `inputMode`: the virtual keyboard. By default `"numeric"` for a
@@ -470,11 +472,12 @@ const normalize = (
   const rule = rules[type]
   const kept = rule === undefined
     ? stripped
-    : stripped.replace(rule.rejected, "")
+    // A code is sent in ASCII digits, whatever digits the keyboard writes.
+    : toAsciiDigits(stripped).replace(rule.rejected, "")
   const characters = Array.from(kept)
   return [
     characters.slice(0, length),
-    stripped.length > kept.length || characters.length > length
+    Array.from(stripped).length > characters.length || characters.length > length
   ]
 }
 

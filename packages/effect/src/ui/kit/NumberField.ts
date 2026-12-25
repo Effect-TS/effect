@@ -83,8 +83,8 @@
  * Only the characters the locale and the format can show may be typed: its
  * digits, separators, signs, and the currency or unit. A second sign or
  * decimal separator is refused unless the selection replaces the first.
- * Digits of the Arabic-Indic, Persian, fullwidth and Han systems are read
- * too, and so are a typed percent or permille sign. Pasted text goes in at
+ * The digits of every script are read too, and so are a typed percent or
+ * permille sign. Pasted text goes in at
  * the caret without the characters that may not be typed, and is dropped
  * unless the text then reads as a number. The buttons have
  * `tabindex="-1"`, as the arrows do their job from the input.

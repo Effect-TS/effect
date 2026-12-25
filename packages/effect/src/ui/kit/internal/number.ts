@@ -52,8 +52,8 @@ const percentSigns = "%٪％﹪"
 const permilleSigns = "‰؉"
 const apostropheSigns = "'’"
 const strayMarks = "，٬" + percentSigns + permilleSigns
-const nonAsciiDigit = /[٠-٩۰-۹０-９]/
-const anyNumeral = charClass("0-9٠-٩۰-۹０-９" + hanNumerals)
+const digit = /\p{Nd}/u
+const anyNumeral = charClass("\\p{Nd}" + hanNumerals, "u")
 const arabicOrPersian = /[٠-٩۰-۹]/
 const han = charClass(hanNumerals)
 const anyDigit = charClass("\\p{Nd}" + hanNumerals, "gu")
@@ -135,38 +135,27 @@ const localeDetails = (locale: Locale, format?: Format): LocaleDetails => {
   return { ...details, decimal: decimalOf(locale, format?.numberingSystem) }
 }
 
-const digitsOf = (locale: Locale, format?: Format): ReadonlyArray<string> =>
-  Array.from(
-    formatterOf(locale, {
-      numberingSystem: format?.numberingSystem,
-      useGrouping: false
-    }).format(9876543210)
-  ).reverse()
+// Unicode encodes the digits of a script in a row from zero, and rows next to
+// each other are whole, so the digits before one give its value.
+const digitValue = (character: string): number => {
+  const code = character.codePointAt(0)!
+  let before = 0
+  while (digit.test(String.fromCodePoint(code - before - 1))) before++
+  return before % 10
+}
 
-const toAscii = (value: string, digits: ReadonlyArray<string>): string =>
-  value.replace(anyDigit, (character) => {
-    const localeDigit = digits.indexOf(character)
-    if (localeDigit !== -1) return String(localeDigit)
-    const hanDigit = hanNumerals.indexOf(character)
+export const toAsciiDigits = (text: string): string =>
+  text.replace(anyDigit, (character) => {
+    const han = hanNumerals.indexOf(character)
     // Both zeros come first, so the digit is one less than the index.
-    if (hanDigit !== -1) return String(Math.max(hanDigit - 1, 0))
-    // The bases of these digit ranges are multiples of 16.
-    return nonAsciiDigit.test(character)
-      ? String(character.charCodeAt(0) % 16)
-      : character
+    return String(han === -1 ? digitValue(character) : Math.max(han - 1, 0))
   })
-
-const digitSets = new Map<string, ReadonlyArray<string>>()
-
-export const toAsciiDigits = (text: string, locale: Locale): string =>
-  toAscii(text, cached(digitSets, locale, () => digitsOf(locale)))
 
 interface Reader {
   readonly decimal: string
   readonly localeDecimal: string
   readonly group: string | undefined
   readonly exponent: string | undefined
-  readonly digits: ReadonlyArray<string>
   readonly labels: ReadonlyArray<string>
 }
 
@@ -175,15 +164,13 @@ const readers = new Map<string, Reader>()
 const readerOf = (locale: Locale, format?: Format): Reader =>
   cached(readers, { locale, format }, () => {
     const { decimal, exponentSeparator, group } = localeDetails(locale, format)
-    const digits = digitsOf(locale, format)
     return {
       decimal,
       localeDecimal: decimalOf(locale),
       group: group === "" ? undefined : group,
       exponent: exponentSeparator === undefined || exponentSeparator === ""
         ? undefined
-        : toAscii(exponentSeparator, digits),
-      digits,
+        : toAsciiDigits(exponentSeparator),
       // The formatter's own labels go first, while they still match, so a dot
       // inside one isn't read as a separator.
       labels: partsOf(true, locale, format)
@@ -209,10 +196,7 @@ export const parseNumber = (
     if (arabicOrPersian.test(input)) from = "ar"
     else if (han.test(input)) from = "zh"
   }
-  const { decimal, digits, exponent, group, labels, localeDecimal } = readerOf(
-    from,
-    format
-  )
+  const { decimal, exponent, group, labels, localeDecimal } = readerOf(from, format)
   input = input.replace(minuses, "-").replace(pluses, "+")
   let negative = false
   const takeSign = (_match: string, sign: string): string => {
@@ -221,7 +205,7 @@ export const parseNumber = (
   }
   input = input.replace(/^\s*([+-])/, takeSign)
   for (const label of labels) input = input.replaceAll(label, "")
-  input = toAscii(input, digits)
+  input = toAsciiDigits(input)
   if (exponent !== undefined) input = input.replaceAll(exponent, "e")
   input = input.replace(/(?<![\p{L}\p{M}])([+-])\s*$/u, takeSign)
   if (format?.currencySign === "accounting") {
@@ -292,7 +276,6 @@ export const typingOf = (
     if (details.group !== undefined && apostrophe.test(details.group)) {
       add(apostropheSigns)
     }
-    add(digitsOf(locale, format))
     const style = format?.style
     if (
       style === "percent" || (style === "unit" && format?.unit === "percent")

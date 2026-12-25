@@ -523,6 +523,17 @@ describe("NumberField", () => {
       debt.type(input, "($7.50)").emitted(updated(-7.5, "input-change"))
     }))
 
+  it.effect("reads the digits of every script in a field of any locale", () =>
+    Effect.gen(function*() {
+      const scene = yield* makeScene({ value: 5, locale: "en-US" })
+      for (const numberingSystem of Intl.supportedValuesOf("numberingSystem")) {
+        const written = new Intl.NumberFormat("en", { numberingSystem, useGrouping: false }).format(9876543210)
+        // The others, such as Roman numerals, have no digits.
+        if (Array.from(written).length !== 10) continue
+        scene.type(input, written).emitted(updated(9876543210, "input-change"))
+      }
+    }))
+
   it.effect("ignores input when disabled or read-only", () =>
     Effect.gen(function*() {
       for (const lock of [{ disabled: true }, { readOnly: true }]) {

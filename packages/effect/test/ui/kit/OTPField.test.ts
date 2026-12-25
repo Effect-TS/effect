@@ -241,6 +241,20 @@ describe("OTPField", () => {
       assert.deepStrictEqual(commands(scene), [])
     }))
 
+  it.effect("a code takes the digits of every script, and holds them as ASCII", () =>
+    Effect.gen(function*() {
+      for (const numberingSystem of Intl.supportedValuesOf("numberingSystem")) {
+        const written = new Intl.NumberFormat("en", { numberingSystem, useGrouping: false }).format(9876543210)
+        // The others, such as Roman numerals, have no digits.
+        if (Array.from(written).length !== 10) continue
+        for (const validationType of ["numeric", "alphanumeric"] as const) {
+          const scene = yield* makeScene({ value: "", length: 10, validationType })
+          scene.type(slot(0), written).emitted(updated("9876543210"))
+          commands(scene)
+        }
+      }
+    }))
+
   it.effect("edits made before focus moves or the consumer stores the last one follow the pending slot and code", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene({ value: "", length: 4 })
