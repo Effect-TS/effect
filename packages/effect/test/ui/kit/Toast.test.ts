@@ -434,6 +434,37 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, inner)
     }))
 
+  it.effect("a press on Close gives focus back to the page, and a key press moves it to the next toast", () =>
+    Effect.gen(function*() {
+      const ring = { visible: false }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const { matches } = Element.prototype
+          // happy-dom shows a ring on whatever has focus.
+          Element.prototype.matches = function(selector: string) {
+            return matches.call(this, selector) && (selector !== ":focus-visible" || ring.visible)
+          }
+          return matches
+        }),
+        (matches) => Effect.sync(() => (Element.prototype.matches = matches))
+      )
+      for (const visible of [false, true]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          ring.visible = visible
+          const { byId } = yield* mountPage(0)
+          const post = byId("post")!
+          post.focus()
+          post.click()
+          post.click()
+          yield* tick
+          byId("close-t2")!.focus()
+          byId("close-t2")!.click()
+          yield* tick
+          assert.strictEqual(document.activeElement, visible ? byId("t1") : post)
+        }))
+      }
+    }))
+
   it.effect("F6 then Escape moves focus into the stack and back inside a closed shadow root", () =>
     Effect.gen(function*() {
       const { byId, region } = yield* mountPage(0, { shadow: true })

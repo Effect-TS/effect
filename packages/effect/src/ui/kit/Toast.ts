@@ -108,8 +108,9 @@
  * focus. Tab moves through toast roots and buttons. Escape closes the
  * focused toast unless it has `dismissible: false`.
  *
- * When a focused toast closes, focus moves to the next toast, or the
- * previous toast if none follows. Tab and Shift+Tab skip closing toasts in
+ * When a toast with keyboard focus closes, focus moves to the next toast, or
+ * the previous toast if none follows. After a press on its close part, focus
+ * returns to the page instead, so the other toasts go on timing out. Tab and Shift+Tab skip closing toasts in
  * the direction of travel. With no toast to move to, focus returns to its
  * previous position on the page. If that position is unavailable, focus
  * leaves the viewport so the stack can collapse.
@@ -739,7 +740,9 @@ const TrackViewport = Mount.makeStream(
           const closing = records.some(({ target }) => target.contains(focus))
             ? closingRoot(focus!)
             : null
-          if (closing !== null) passOn(closing)
+          // A press on the close part ends on the page, as the next toast would
+          // take keyboard focus, which holds the stack open.
+          if (closing !== null) focusVisible(focus!) ? passOn(closing) : leave()
           else if (node.querySelector(focusable) === null) leave()
         }
         // Hiding from an iframe sends no blur, and returning to one sends no
