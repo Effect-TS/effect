@@ -1617,6 +1617,98 @@ describe("Atom", { concurrent: false }, () => {
     }
   })
 
+  it("notifies a listener once when another listener writes during the update", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const copy = Atom.map(source, (n) => n)
+    const pair = Atom.make((get) => [get(source), get(copy)])
+    const seen: Array<number> = []
+
+    try {
+      registry.subscribe(pair, ([n]) => {
+        if (n === 1) registry.set(source, 2)
+      })
+      registry.subscribe(copy, (n) => seen.push(n))
+
+      registry.set(source, 1)
+      assert.deepStrictEqual(seen, [2])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("throws the failure of a dependency that recovers when it is read again during the update", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    let failures = 1
+    const checked = Atom.map(Atom.map(source, (n) => n), (n) => {
+      if (n === 1 && failures-- > 0) throw new Error("boom")
+      return n
+    })
+    const copy = Atom.map(source, (n) => n)
+    const result = Atom.map(checked, (n) => n)
+    const label = Atom.make((get) => `${get(copy)}, ${get(result)}`)
+
+    try {
+      registry.mount(label)
+      assert.throws(() => registry.set(source, 1), "boom")
+      assert.strictEqual(registry.get(label), "1, 1")
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("stops retrying a failed dependency when several dependents recover from it", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    let reads = 0
+    const checked = Atom.map(source, (n) => {
+      // the limit ends the update if the dependents keep retrying
+      if (n === 1 && ++reads < 100) throw new Error("boom")
+      return n
+    })
+    const recovering = () =>
+      Atom.make((get) => {
+        try {
+          return get(checked)
+        } catch {
+          return -1
+        }
+      })
+    const first = recovering()
+    const second = recovering()
+
+    try {
+      registry.mount(first)
+      registry.mount(second)
+      assert.throws(() => registry.set(source, 1), "boom")
+      assert.strictEqual(registry.get(first), -1)
+      assert.strictEqual(registry.get(second), -1)
+      assert.isBelow(reads, 100)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("reads the new value in a batch when an earlier update left the atom unchanged", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const label = Atom.map(Atom.map(source, (n) => n % 2), (n) => n)
+
+    try {
+      registry.mount(label)
+      registry.mount(Atom.map(source, (n) => n))
+      registry.set(source, 2)
+
+      Atom.batch(() => {
+        registry.set(source, 3)
+        assert.strictEqual(registry.get(label), 1)
+      })
+    } finally {
+      registry.dispose()
+    }
+  })
+
   it.each([false, true])(
     "does not rebuild a remounted atom in a batch when its withEquality dependency is unchanged (mountFirst: %s)",
     (mountFirst) => {
@@ -1906,6 +1998,117 @@ describe("Atom", { concurrent: false }, () => {
           registry.set(total, 10)
         }), "boom")
       assert.strictEqual(registry.get(total), 10)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("replaces a value written in a batch when a dependency changes after it, even once unmounted", () => {
+    const registry = AtomRegistry.make()
+    const count = Atom.make(1)
+    const doubled = Atom.map(count, (n) => n * 2)
+    const total = Atom.writable((get) => get(doubled), (ctx, value: number) => ctx.setSelf(value))
+    try {
+      const unmount = registry.mount(total)
+
+      Atom.batch(() => {
+        registry.set(count, 2)
+        unmount()
+        registry.set(total, 10)
+        registry.set(count, 3)
+      })
+      assert.strictEqual(registry.get(total), 6)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("keeps a value written in a batch when a later change leaves its dependencies equal", () => {
+    const registry = AtomRegistry.make()
+    const count = Atom.make(1)
+    const other = Atom.make(0)
+    const parity = Atom.map(other, (n) => n % 2)
+    const sum = Atom.make((get) => get(count) + get(parity))
+    const total = Atom.writable((get) => get(sum), (ctx, value: number) => ctx.setSelf(value))
+    try {
+      registry.mount(total)
+
+      Atom.batch(() => {
+        registry.set(count, 2)
+        registry.set(total, 10)
+        registry.set(other, 2)
+      })
+      assert.strictEqual(registry.get(total), 10)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("updates an atom when a batch throws because its equality rejected a write", () => {
+    const registry = AtomRegistry.make()
+    const count = Atom.make(1)
+    const doubled = Atom.map(count, (n) => n * 2)
+    const total = Atom.writable((get) => get(doubled), (ctx, value: number) => ctx.setSelf(value)).pipe(
+      Atom.withEquality((a, b) => {
+        if (b === 10) throw new Error("rejected")
+        return a === b
+      })
+    )
+    try {
+      registry.mount(total)
+
+      assert.throws(() =>
+        Atom.batch(() => {
+          registry.set(count, 2)
+          registry.set(total, 10)
+        }), "rejected")
+      assert.strictEqual(registry.get(total), 4)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("reports the error of a dependency that recovers when a read in the batch retries it", () => {
+    const registry = AtomRegistry.make()
+    const count = Atom.make(1)
+    let failures = 0
+    const checked = Atom.make((get) => {
+      const n = get(count)
+      if (n === 2 && failures++ === 0) throw new Error("boom")
+      return n
+    })
+    const label = Atom.map(checked, (n) => `value: ${n}`)
+    try {
+      registry.mount(label)
+
+      assert.throws(() =>
+        Atom.batch(() => {
+          registry.set(count, 2)
+          assert.strictEqual(registry.get(label), "value: 2")
+        }), "boom")
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("reads in a batch see a write made by a finalizer that the read runs", () => {
+    const registry = AtomRegistry.make()
+    const count = Atom.make(0)
+    const other = Atom.make(0)
+    const copy = Atom.map(count, (n) => n)
+    const parity = Atom.make((get) => {
+      const n = get(other)
+      if (n === 0) get.addFinalizer(() => registry.set(count, 2))
+      return n % 2
+    })
+    const sum = Atom.make((get) => get(copy) + get(parity))
+    try {
+      registry.mount(sum)
+
+      Atom.batch(() => {
+        registry.set(other, 2)
+        assert.strictEqual(registry.get(sum), 2)
+      })
     } finally {
       registry.dispose()
     }
