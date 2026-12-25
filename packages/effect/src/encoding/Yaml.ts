@@ -267,7 +267,10 @@ const isDocumentMarker = (line: Line): boolean =>
 
 const isDocumentStart = (line: Line): boolean => isDocumentMarker(line) && line.raw.startsWith("---")
 
-const directiveIndicatorError = "Plain scalars cannot start with '%'"
+// YAML 1.2.2 §7.3.3 (ns-plain-first): indicators that never start a plain scalar. Quotes, node
+// properties, flow collections and `-`, `?` and `:` are handled where the node is read.
+const invalidPlainStart = /^[,\]}#|>%@`]/
+const plainStartError = (text: string): string => `Plain scalars cannot start with '${text[0]}', quote the text`
 
 const coreTags = new Set(["!!str", "!!int", "!!float", "!!bool", "!!null", "!!seq", "!!map"])
 
@@ -666,7 +669,7 @@ class FlowParser {
     const start = this.offset + this.index
     const raw = this.readUntil(stop, true)
     const text = trimWhite(foldFlowLines(raw))
-    if (text.startsWith("%")) this.fail(directiveIndicatorError)
+    if (invalidPlainStart.test(text)) throw new SyntaxError(`${plainStartError(text)} at flow offset ${start}`)
     // YAML 1.2.2 §7.3.3: `?` directly before a `:` starts a plain scalar. Checked in the source,
     // since the separating `:` is not part of the text.
     if (isExplicitKey(text) && !(raw === "?" && this.peek() === ":")) this.fail(explicitKeyError)
@@ -687,6 +690,8 @@ class FlowParser {
       return output
     }
     while (true) {
+      // YAML 1.2.2 §7.4.1: only a trailing comma may have no entry next to it.
+      if (this.peek() === ",") this.fail("Flow sequence entries cannot be empty")
       output.push(this.parseSequenceEntry())
       this.skipWhitespace()
       if (this.peek() === "]") {
@@ -1142,7 +1147,7 @@ class YamlParser {
   private parseBlockKey(raw: string, fail: (message: string) => never): string {
     const text = trimWhite(raw)
     if (isPropertyIndicatorCode(text.charCodeAt(0))) fail(keyPropertyError)
-    if (text.startsWith("%")) fail(directiveIndicatorError)
+    if (invalidPlainStart.test(text)) fail(plainStartError(text))
     // YAML 1.2.2 §7.3.3: `?` directly before the `:` separator starts a plain key. `raw` ends at
     // the separator, so it ends with `?` only then.
     if (isExplicitKey(text) && !(text === "?" && raw.endsWith("?"))) fail(explicitKeyError)
@@ -1307,8 +1312,16 @@ class YamlParser {
 
   private parsePlainValue(value: string, parentIndent: number): unknown {
     const first = this.lines[this.index - 1]
+    if (invalidPlainStart.test(value)) {
+      // Valid block scalar headers were read before.
+      this.fail(
+        first,
+        /^[|>]/.test(value)
+          ? `Invalid block scalar header, quote text that starts with '${value[0]}'`
+          : plainStartError(value)
+      )
+    }
     if (/:(?:[ \t]|$)/.test(value)) this.fail(first, "Invalid colon in plain scalar")
-    if (value.startsWith("%")) this.fail(first, directiveIndicatorError)
     let output = value
     let terminated = first.comment
     while (!terminated) {

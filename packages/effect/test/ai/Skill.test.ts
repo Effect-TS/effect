@@ -76,9 +76,12 @@ describe("Skill", () => {
       assert.isTrue(Cause.isIllegalArgumentError(badFrontmatter))
 
       const malformedYaml = yield* Effect.flip(
-        Skill.fromFiles({ "SKILL.md": "---\nname: [unclosed\n---\n\nBody" })
+        Skill.fromFiles({ "SKILL.md": "---\nname: refunds\ndescription: > Use when refunding\n---\n\nBody" })
       )
-      assert.strictEqual(malformedYaml.message, "SKILL.md is missing valid YAML frontmatter")
+      assert.strictEqual(
+        malformedYaml.message,
+        "SKILL.md has invalid YAML frontmatter: Invalid block scalar header, quote text that starts with '>' at line 3"
+      )
     }))
 
   it.effect("round-trips text and binary files through JSON", () =>

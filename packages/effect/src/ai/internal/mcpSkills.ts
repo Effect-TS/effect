@@ -5,10 +5,8 @@
 import * as Cause from "../../Cause.ts"
 import * as Digest from "../../crypto/Digest.ts"
 import * as Effect from "../../Effect.ts"
-import * as Yaml from "../../encoding/Yaml.ts"
 import * as Mime from "../../http/Mime.ts"
 import * as Option from "../../Option.ts"
-import * as Predicate from "../../Predicate.ts"
 import * as Result from "../../Result.ts"
 import * as Rpc from "../../rpc/Rpc.ts"
 import * as RpcGroup from "../../rpc/RpcGroup.ts"
@@ -18,6 +16,7 @@ import type * as McpCore from "./mcpCore.ts"
 import * as McpProtocol from "./mcpProtocol.ts"
 import * as Legacy from "./mcpSchema/v2024_11_05.ts"
 import * as Stateless from "./mcpSchema/v2026_07_28.ts"
+import * as SkillMarkdown from "./skillMarkdown.ts"
 
 /**
  * @internal
@@ -290,28 +289,6 @@ const isSafeRelativePath = (path: string): boolean =>
 // neither leading nor trailing, at most 64 characters.
 const isSkillName = (name: string): boolean => name.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)
 
-const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/
-
-/**
- * The YAML frontmatter of a `SKILL.md`, or `undefined` when the file does not
- * begin with a frontmatter block holding a YAML mapping.
- *
- * @internal
- */
-export const parseFrontmatter = (markdown: string): Record<string, unknown> | undefined => {
-  const block = FRONTMATTER.exec(markdown)?.[1]
-  if (block === undefined) return undefined
-  const parsed = Yaml.parse(block)
-  if (Result.isFailure(parsed) || !Predicate.isObject(parsed.success)) return undefined
-  try {
-    // The frontmatter is listed as JSON, so keep only what JSON carries:
-    // `.inf` and `.nan` become `null`.
-    return JSON.parse(JSON.stringify(parsed.success))
-  } catch {
-    return undefined
-  }
-}
-
 // The directory holding a skill's `SKILL.md`, given the `SKILL.md` URI.
 const skillRoot = (uri: string): string => uri.slice(0, -"/SKILL.md".length)
 
@@ -414,8 +391,9 @@ export const makeStaticSkill = (options: {
 
     // The listed frontmatter is parsed from the served SKILL.md, so the two
     // cannot differ.
-    const frontmatter = parseFrontmatter(decodeText("text/markdown", skillMd.content) ?? "")
-    if (frontmatter === undefined) return yield* fail("SKILL.md must begin with YAML frontmatter holding a mapping")
+    const parsed = SkillMarkdown.parse(decodeText("text/markdown", skillMd.content) ?? "")
+    if (Result.isFailure(parsed)) return yield* fail(parsed.failure)
+    const { frontmatter } = parsed.success
     if (frontmatter.name !== name) {
       return yield* fail(`the frontmatter name ${JSON.stringify(frontmatter.name)} must equal "${name}"`)
     }
