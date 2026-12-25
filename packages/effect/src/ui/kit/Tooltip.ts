@@ -120,8 +120,9 @@
  *
  * A tooltip opens once the pointer has rested on its trigger for `delay`. A
  * pointer that only crosses the trigger opens nothing. One that comes back
- * while the tooltip still closes after it left opens it at once. A tooltip
- * whose trigger leaves the page asks to close.
+ * while the tooltip still closes after it left opens it at once. A layer that
+ * covers the trigger and gives the pointer back where it rested is no new
+ * hover. A tooltip whose trigger leaves the page asks to close.
  *
  * On its own, a tooltip waits its own `delay` on every hover. Below a
  * `TooltipProvider`, once one tooltip of the group
@@ -437,7 +438,7 @@ const TriggerId = Schema.NullOr(Schema.String)
 // document, and the ends of the two timers.
 const TooltipMessage = UiSchema.TaggedEnum({
   EnteredTrigger: { triggerId: TriggerId, at: Schema.NullOr(Point) },
-  LeftTrigger: {},
+  LeftTrigger: { at: Schema.NullOr(Point) },
   RemovedTrigger: {},
   FocusedTrigger: { triggerId: TriggerId, visible: Schema.Boolean },
   BlurredTrigger: {},
@@ -472,11 +473,12 @@ const TooltipMessage = UiSchema.TaggedEnum({
 // the pointer is on so a delayed opening can follow it. `trigger` is the one
 // the tooltip last asked to open for; `moved` is whether it moved from one
 // trigger to another since it was shown. `at` is where the wait for a pointer
-// at rest began. `mounted` and `started` follow the popup's transitions.
+// at rest began, `rest` where the pointer left. `mounted` and `started` follow the popup's transitions.
 const TooltipModel = Schema.Struct({
   onTrigger: Schema.Boolean,
   hoverTrigger: TriggerId,
   at: Schema.NullOr(Point),
+  rest: Schema.NullOr(Point),
   mounted: Schema.Boolean,
   started: Schema.Boolean,
   inArea: Schema.Boolean,
@@ -899,6 +901,7 @@ export const Tooltip = Html.component({
     onTrigger: false,
     hoverTrigger: null,
     at: null,
+    rest: null,
     mounted: false,
     started: false,
     inArea: false,
@@ -912,9 +915,12 @@ export const Tooltip = Html.component({
   }),
   update: {
     EnteredTrigger: ($, { at, triggerId }) => {
-      const entered = $.evolve({ onTrigger: true, hoverTrigger: triggerId, at: null })
+      const entered = $.evolve({ onTrigger: true, hoverTrigger: triggerId, at: null, rest: null })
       if ($.props.disabled === true) return entered
       if ($.props.open) return moveTo(entered, $.props, triggerId, null)
+      // A layer drawn over the trigger takes the pointer off it, and gives it back
+      // where it was once it is gone. The pointer didn't move, so that is no hover.
+      if (at !== null && at.x === $.model.rest?.x && at.y === $.model.rest.y) return entered.evolve({ at })
       // A provider's group is open, or closed less than `timeout` ago.
       if ($.reads.group?.instant === true) {
         return entered.evolve({ instant: "delay", trigger: triggerId }).run(
@@ -930,10 +936,10 @@ export const Tooltip = Html.component({
     // While a hoverable tooltip shows, the pointer that leaves the trigger
     // is in the hover area, on its way to the popup, until the positioner's
     // mount says it has left.
-    LeftTrigger: ($) =>
+    LeftTrigger: ($, { at }) =>
       hoverableBy($.props)
-        ? $.evolve({ onTrigger: false, hoverTrigger: null, at: null, inArea: true })
-        : left($, { onTrigger: false, hoverTrigger: null, at: null }),
+        ? $.evolve({ onTrigger: false, hoverTrigger: null, at: null, rest: at, inArea: true })
+        : left($, { onTrigger: false, hoverTrigger: null, at: null, rest: at }),
     // Only a pointer that was in the area leaves it: the mount's first
     // report that the pointer is elsewhere doesn't close a tooltip the
     // consumer opened.
@@ -1062,7 +1068,7 @@ export const Tooltip = Html.component({
             "aria-describedby": isActive ? popupId ?? undefined : undefined
           }),
           (payload) => TooltipMessage.EnteredTrigger({ triggerId: id, at: pointOf(payload) }),
-          () => TooltipMessage.LeftTrigger(),
+          (payload) => TooltipMessage.LeftTrigger({ at: pointOf(payload) }),
           model.hoverTrigger === id ? model.at : null
         )
           .on(

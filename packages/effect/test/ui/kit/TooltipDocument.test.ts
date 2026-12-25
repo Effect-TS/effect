@@ -781,6 +781,27 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.isFalse(open())
     }).pipe(Effect.scoped))
 
+  it.effect("a trigger that a layer covered and gave back under a pointer at rest is no hover, and the next move is", () =>
+    Effect.gen(function*() {
+      const root = yield* mountPage()
+      const open = () => root.model()!.open
+      root.send(Message.Closed())
+      yield* tick
+      const trigger = byId("trigger")
+      for (const type of ["mouseenter", "mouseleave", "mouseenter"] as const) {
+        mouse(trigger, type, 410, 710)
+        yield* tick
+      }
+      yield* TestClock.adjust(600)
+      yield* tick
+      assert.isFalse(open())
+      mouse(trigger, "mousemove", 440, 710)
+      yield* tick
+      yield* TestClock.adjust(600)
+      yield* tick
+      assert.isTrue(open())
+    }).pipe(Effect.scoped))
+
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
     Effect.gen(function*() {
       const root = yield* mountPage()
