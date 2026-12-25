@@ -237,9 +237,7 @@ export const mapStatusCodeToReason = ({ status, method, url, headers, message, m
     case 429: {
       if (
         metadata.errorCode === "insufficient_quota" ||
-        metadata.errorType === "insufficient_quota" ||
-        metadata.errorType?.includes("quota") ||
-        metadata.errorType?.includes("exhausted")
+        metadata.errorType === "insufficient_quota"
       ) {
         return new AiError.QuotaExhaustedError({
           metadata: { "openai-compat": metadata },

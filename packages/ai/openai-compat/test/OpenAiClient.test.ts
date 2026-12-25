@@ -1,7 +1,7 @@
 import { OpenAiClient } from "@effect/ai-openai-compat"
 import * as Errors from "@effect/ai-openai-compat/internal/errors"
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, Layer, Redacted, type Schema, Stream } from "effect"
+import { Context, Duration, Effect, Layer, Redacted, type Schema, Stream } from "effect"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 
 describe("OpenAiClient", () => {
@@ -475,6 +475,34 @@ describe("OpenAiClient", () => {
             code: "insufficient_quota"
           }
         }
+      }))))
+
+    it.effect("maps Gemini RESOURCE_EXHAUSTED errors to a retryable RateLimitError", () =>
+      Effect.gen(function*() {
+        const client = yield* OpenAiClient.OpenAiClient
+
+        const error = yield* client.createResponse({
+          model: "gemini-2.5-flash",
+          messages: [{ role: "user", content: "hello" }]
+        }).pipe(Effect.flip)
+
+        assert.strictEqual(error.reason._tag, "RateLimitError")
+        if (error.reason._tag !== "RateLimitError") {
+          return yield* Effect.die(new Error("Expected RateLimitError"))
+        }
+        assert.isTrue(error.isRetryable)
+        assert.deepStrictEqual(error.reason.retryAfter, Duration.seconds(7))
+      }).pipe(Effect.provide(makeTestLayer({
+        _tag: "Json",
+        status: 429,
+        headers: { "retry-after": "7" },
+        body: [{
+          error: {
+            code: 429,
+            message: "Resource has been exhausted (e.g. check quota).",
+            status: "RESOURCE_EXHAUSTED"
+          }
+        }]
       }))))
   })
 })
