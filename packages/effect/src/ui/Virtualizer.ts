@@ -596,7 +596,7 @@ interface Layout {
   readonly lanes: number
   readonly gap: number
   readonly rows: number
-  readonly offsets: ReadonlyArray<number>
+  readonly offsetAt: (row: number) => number | undefined
   readonly total: number
 }
 
@@ -628,29 +628,67 @@ const layoutOf = (model: Model, props: Props): Layout => {
   const estimate = known.length === 0
     ? props.itemSize
     : known.reduce((sum, size) => sum + size, 0) / known.length
-  const offsets = [0]
-  for (let row = 0; row < rows; row++) {
-    let size = 0
-    for (
-      let index = row * lanes;
-      index < Math.min(count, (row + 1) * lanes);
-      index++
-    ) {
-      const given = props.sizes?.[index]
-      const item = measured
-        ? model.sizes[sizeKey(props, index)] ?? given ?? estimate
-        : given ?? props.itemSize
-      size = Math.max(size, item)
+  const estimateSize = Math.max(0, estimate)
+  // For lists without explicit sizes or keys, an unmeasured row has the
+  // same estimated size as every other unmeasured row. Only deviations
+  // from that estimate need an entry, rather than one offset for every row.
+  // Keep offset arithmetic identical to the dense path. Fractional increments
+  // can accumulate rounding differently and shift a row at a viewport boundary.
+  const sparse = lanes === 1 && props.sizes === undefined && props.keys === undefined &&
+    Number.isSafeInteger(estimateSize) && gap >= 0 && Number.isSafeInteger(gap) &&
+    known.every(Number.isSafeInteger) &&
+    Number.isSafeInteger(count * (known.reduce((max, size) => Math.max(max, size), estimateSize) + gap))
+  let offsetAt: Layout["offsetAt"]
+  if (sparse) {
+    const corrections = measured
+      ? Object.entries(model.sizes).flatMap(([key, size]) => {
+        const index = Number(key)
+        const delta = Math.max(0, size) - estimateSize
+        return Number.isInteger(index) && index >= 0 && index < count &&
+            String(index) === key && delta !== 0
+          ? [{ index, delta }]
+          : []
+      }).sort((a, b) => a.index - b.index)
+      : []
+    const sums = [0]
+    for (const { delta } of corrections) sums.push(sums[sums.length - 1]! + delta)
+    offsetAt = (row) => {
+      if (!Number.isInteger(row) || row < 0 || row > rows) return undefined
+      let low = 0
+      let high = corrections.length
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2)
+        if (corrections[middle]!.index < row) low = middle + 1
+        else high = middle
+      }
+      return row * (estimateSize + gap) + sums[low]!
     }
-    offsets.push(offsets[row]! + size + gap)
+  } else {
+    const offsets = [0]
+    for (let row = 0; row < rows; row++) {
+      let size = 0
+      for (
+        let index = row * lanes;
+        index < Math.min(count, (row + 1) * lanes);
+        index++
+      ) {
+        const given = props.sizes?.[index]
+        const item = measured
+          ? model.sizes[sizeKey(props, index)] ?? given ?? estimate
+          : given ?? props.itemSize
+        size = Math.max(size, item)
+      }
+      offsets.push(offsets[row]! + size + gap)
+    }
+    offsetAt = (row) => offsets[row]
   }
   const layout = {
     count,
     lanes,
     gap,
     rows,
-    offsets,
-    total: rows === 0 ? 0 : offsets[rows]! - gap
+    offsetAt,
+    total: rows === 0 ? 0 : offsetAt(rows)! - gap
   }
   layouts.set(model.sizes, { layout, props })
   return layout
@@ -661,7 +699,7 @@ const rowAt = (layout: Layout, y: number): number => {
   let high = Math.max(0, layout.rows - 1)
   while (low < high) {
     const middle = Math.ceil((low + high) / 2)
-    if (layout.offsets[middle]! <= y) low = middle
+    if (layout.offsetAt(middle)! <= y) low = middle
     else high = middle - 1
   }
   return low
@@ -679,7 +717,7 @@ const positionAt = (props: Props, layout: Layout, start: number): Position => {
   return {
     index: row * layout.lanes,
     key: keyOf(props, row * layout.lanes),
-    offset: start - (layout.offsets[row] ?? 0)
+    offset: start - (layout.offsetAt(row) ?? 0)
   }
 }
 
@@ -693,7 +731,7 @@ const restingBand = (
     return { start: layout.total - model.height, end: layout.total }
   }
   const index = resolve(props, model.position, true) ?? 0
-  const start = layout.offsets[rowOf(layout, index)]! + model.position.offset
+  const start = layout.offsetAt(rowOf(layout, index))! + model.position.offset
   return { start, end: start + model.height }
 }
 
@@ -792,8 +830,8 @@ const pendingBand = (
   if (pending.index !== null) {
     const row = rowOf(layout, pending.index)
     const offset = pending.offset ?? 0
-    const top = layout.offsets[row]! + offset
-    const bottom = layout.offsets[row + 1]! - layout.gap + offset
+    const top = layout.offsetAt(row)! + offset
+    const bottom = layout.offsetAt(row + 1)! - layout.gap + offset
     start = alignedStart(
       top,
       bottom,
@@ -885,7 +923,7 @@ const windowOf = (
   // the viewport has it mounted before the push starts. Without a band the
   // window starts at row 0.
   if (band !== null) {
-    const { offsets } = layout
+    const { offsetAt } = layout
     let before = -1
     let pinned = -1
     let next = layout.rows
@@ -893,13 +931,13 @@ const windowOf = (
       if (index < 0 || index >= layout.count) continue
       const row = rowOf(layout, index)
       if (row < startRow) before = Math.max(before, row)
-      if (offsets[row]! <= band.start) pinned = Math.max(pinned, row)
+      if (offsetAt(row)! <= band.start) pinned = Math.max(pinned, row)
       else next = Math.min(next, row)
     }
     if (before >= 0) keep(rows, [before, before + 1])
     if (
       pinned >= 0 && next < layout.rows &&
-      offsets[next]! < offsets[endRow]! + offsets[pinned + 1]! - offsets[pinned]! - band.end + band.start
+      offsetAt(next)! < offsetAt(endRow)! + offsetAt(pinned + 1)! - offsetAt(pinned)! - band.end + band.start
     ) keep(rows, [next, next + 1])
   }
   const last = rows[rows.length - 1]![1]
@@ -914,14 +952,14 @@ const windowOf = (
     window: ranges[
       rows.findIndex(([start, end]) => start <= startRow && endRow <= end)
     ]!,
-    before: layout.offsets[rows[0]![0]]!,
+    before: layout.offsetAt(rows[0]![0])!,
     after: last >= layout.rows
       ? 0
-      : layout.offsets[layout.rows]! - layout.offsets[last]!,
+      : layout.offsetAt(layout.rows)! - layout.offsetAt(last)!,
     gaps: new Map(
       rows.slice(1).map(([start], i) => [
         start * layout.lanes,
-        layout.offsets[start]! - layout.offsets[rows[i]![1]]!
+        layout.offsetAt(start)! - layout.offsetAt(rows[i]![1])!
       ])
     ),
     visible
@@ -929,8 +967,8 @@ const windowOf = (
 }
 
 const boundsOf = (layout: Layout, row: number): Bounds => ({
-  start: row === 0 ? null : layout.offsets[row]!,
-  end: row >= layout.rows - 1 ? null : layout.offsets[row + 1]!
+  start: row === 0 ? null : layout.offsetAt(row)!,
+  end: row >= layout.rows - 1 ? null : layout.offsetAt(row + 1)!
 })
 
 const lanesOf = (items: ReadonlyArray<MeasuredItem>): number => {
@@ -1037,7 +1075,7 @@ const announce = <M extends Model>(
   }
   // From the host's position, not the band `followEnd` pins to the list's end.
   const row = rowOf(layout, resolve(props, position, true)!)
-  const end = rowAt(layout, layout.offsets[row]! + position.offset + next.height - 1)
+  const end = rowAt(layout, layout.offsetAt(row)! + position.offset + next.height - 1)
   const announced = {
     first: row * layout.lanes,
     last: Math.min(layout.count, (Math.max(row, end) + 1) * layout.lanes) - 1,
@@ -1289,7 +1327,7 @@ export const plan = (stored: Model, props: Props): Plan => {
     fresh,
     request,
     waiting: waiting !== null,
-    offsetOf: (index) => layout.offsets[rowOf(layout, index)]!
+    offsetOf: (index) => layout.offsetAt(rowOf(layout, index))!
   }
 }
 
