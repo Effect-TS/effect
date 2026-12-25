@@ -1146,14 +1146,22 @@ describe("Dialog in a document", { concurrent: false }, () => {
       ])
     }))
 
-  it.effect("focus skips what Tab doesn't reach, and a focused element removed gives focus to the popup", () =>
+  it.effect("focus skips what Tab doesn't reach, and a focused element that can't keep it gives focus to the popup", () =>
     Effect.gen(function*() {
       const { app } = yield* mountPage({ skips: true })
       assert.strictEqual(document.activeElement?.id, "r2")
-      byId("second").focus()
-      byId("second").remove()
-      yield* tick
-      assert.strictEqual(document.activeElement, app.querySelector(".popup-a"))
+      const popup = app.querySelector(".popup-a")!
+      const second = byId("second")
+      for (const change of ["disabled", "inert", "remove"] as const) {
+        second.focus()
+        yield* tick
+        assert.strictEqual(document.activeElement, second, change)
+        if (change === "remove") second.remove()
+        else second.setAttribute(change, "")
+        yield* tick
+        assert.strictEqual(document.activeElement, popup, change)
+        if (change !== "remove") second.removeAttribute(change)
+      }
     }))
 
   it.effect("Tab from static content moves natively, and a stop at the popup's far edge wraps", () =>

@@ -84,7 +84,8 @@
  * instead of the first field, so the on-screen keyboard doesn't open, but
  * still focuses an `initialFocus` element. `initialFocus: false` leaves focus
  * where it is unless `modal: true`, which focuses the popup.
- * If the focused element disappears, focus moves to the popup.
+ * If the focused element disappears or turns disabled, focus moves to the
+ * popup.
  *
  * As soon as the close starts, focus moves to the `finalFocus` element,
  * unless the dialog closed because focus left it, or because a press outside
@@ -1060,11 +1061,9 @@ const TrackDialog = Mount.makeStream(
         frame(() => {
           const focused = focusedNow()
           if (!current.open || !focusInside || lastFocused === null) return
-          if (focused !== null && focused !== document.body) return
-          if (
-            lastFocused.isConnected && lastFocused.getClientRects().length > 0
-          ) return
-          handOff(popup())
+          // Firefox leaves a control that turned disabled as the active element.
+          if (focused !== null && focused !== document.body && focused !== lastFocused) return
+          if (!focusable(lastFocused)) handOff(popup())
         })
       // A shadow host taking focus from inside its root sends no `focusin`,
       // so reclaim focus on `focusout` too.
@@ -1267,7 +1266,7 @@ const TrackDialog = Mount.makeStream(
             subtree: true,
             childList: true,
             attributes: true,
-            attributeFilter: ["class", "style", "hidden"]
+            attributeFilter: ["class", "style", "hidden", "disabled", "inert"]
           })
           hold()
           starting()
