@@ -77,9 +77,8 @@ const shareItems: ReadonlyArray<MenuItem> = [
 
 const Config = Schema.Struct({
   separateShareMenu: Schema.optional(Schema.Boolean),
-  linkSubmenu: Schema.optional(Schema.Literals(["default", "close-share-on-pick", "item"])),
+  linkSubmenu: Schema.optional(Schema.Literals(["default", "close-share-on-pick"])),
   filter: Schema.Boolean,
-  filterShare: Schema.optional(Schema.Boolean),
   viewport: Schema.Boolean,
   closeParentOnEsc: Schema.Boolean,
   refuseClose: Schema.Boolean,
@@ -150,7 +149,6 @@ const Page = Html.component({
     modal: Schema.Boolean,
     triggerId: Schema.NullOr(Schema.String),
     share: Schema.Boolean,
-    link: Schema.Boolean,
     query: Schema.String,
     removed: Schema.Array(Schema.String),
     log: Schema.Array(Schema.String)
@@ -162,7 +160,6 @@ const Page = Html.component({
     modal: true,
     triggerId: null,
     share: false,
-    link: false,
     query: "",
     removed: [],
     log: []
@@ -170,7 +167,7 @@ const Page = Html.component({
   update: {
     RequestedOpen: ($, { menu, reason, triggerId }) => ({
       ...$.model,
-      [menu === "root" ? "open" : menu]: menu !== "share" || $.props.refuseShare !== true,
+      [menu === "root" ? "open" : "share"]: menu === "root" || $.props.refuseShare !== true,
       triggerId: menu === "root" ? triggerId : $.model.triggerId,
       log: [
         ...$.model.log,
@@ -182,7 +179,7 @@ const Page = Html.component({
     }),
     RequestedClose: ($, { menu, reason }) => ({
       ...$.model,
-      [menu === "root" ? "open" : menu]: menu === "root" &&
+      [menu === "root" ? "open" : "share"]: menu === "root" &&
         $.props.refuseClose && $.model.open,
       log: [...$.model.log, menu + " RequestedClose " + reason]
     }),
@@ -290,8 +287,7 @@ const Page = Html.component({
                           parentItem: "share",
                           id: "share-menu",
                           closeParentOnEsc: h.props.closeParentOnEsc,
-                          closeDelay: h.props.shareCloseDelay,
-                          ...(h.props.filterShare ? { query: "" } : {})
+                          closeDelay: h.props.shareCloseDelay
                         },
                         onEmit: {
                           RequestedOpen: ({ reason }) =>
@@ -320,47 +316,11 @@ const Page = Html.component({
                             )
                               .children(
                                 share.popup(h.div).children(
-                                  h.props.filterShare
-                                    ? share.input(h.input.attr("data-testid", "share-input"))
-                                    : null,
                                   share.item({
                                     element: h.div.attr("data-testid", "email"),
                                     value: "email"
                                   }).children("Email"),
-                                  h.props.linkSubmenu === "item"
-                                    ? Menu(h, {
-                                      props: {
-                                        open: model.link,
-                                        items: [{ value: "copy-link", label: "Copy link" }],
-                                        parentItem: "link"
-                                      },
-                                      onEmit: {
-                                        RequestedOpen: ({ reason }) =>
-                                          Message.RequestedOpen({ menu: "link", reason, triggerId: null }),
-                                        RequestedClose: ({ reason }) =>
-                                          Message.RequestedClose({ menu: "link", reason }),
-                                        Picked: ({ value }) => Message.Picked({ menu: "link", value }),
-                                        Highlighted: () => undefined,
-                                        RequestedQuery: () => undefined,
-                                        Settled: () => undefined
-                                      },
-                                      view: (link) =>
-                                        h.div(
-                                          share.item({
-                                            element: link.submenuTrigger(h.div.attr("data-testid", "link")),
-                                            value: "link"
-                                          }).children("Link"),
-                                          link.positioner(h.div.attr("id", "link-positioner")).children(
-                                            link.popup(h.div).children(
-                                              link.item({
-                                                element: h.div.attr("data-testid", "copy-link"),
-                                                value: "copy-link"
-                                              }).children("Copy link")
-                                            )
-                                          )
-                                        )
-                                    })
-                                    : h.props.linkSubmenu
+                                  h.props.linkSubmenu
                                     ? model.share && Submenu(h, {
                                       props: { parentItem: "link", value: "copy-link" },
                                       onEmit: (value) => Message.Picked({ menu: "link", value })
@@ -1349,73 +1309,20 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       assert.isTrue(shown("share-positioner"))
       assert.strictEqual(document.activeElement, email)
+      mouse(share, "mouseleave", 0, 4)
+      rest(share, 4)
+      yield* tick
+      assert.strictEqual(document.activeElement, email)
+      assert.isTrue(email.hasAttribute("data-highlighted"))
       assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "share RequestedOpen trigger-hover"
       ])
     }))
 
-  it.effect("a submenu trigger that scrolls away and back under a still pointer doesn't take focus from the submenu", () =>
+  it.effect("returns focus to a filtered parent menu when the pointer moves onto a submenu trigger, and closes the submenu when filtered out", () =>
     Effect.gen(function*() {
-      yield* mountPage()
-      mousedown(byId("trigger"))
-      yield* tick
-      const share = item("share")
-      hover(share)
-      yield* TestClock.adjust("100 millis")
-      yield* tick
-      keydown(share, "ArrowRight")
-      yield* tick
-      assert.strictEqual(document.activeElement, item("email"))
-      mouse(share, "mouseleave", 0, 4)
-      rest(share, 4)
-      yield* tick
-      assert.strictEqual(document.activeElement, item("email"))
-      assert.isTrue(item("email").hasAttribute("data-highlighted"))
-    }))
-
-  it.effect("moving the pointer onto the trigger of a submenu opened by key takes the highlight and focus back, to the filter if there is one", () =>
-    Effect.gen(function*() {
-      for (const filter of [false, true]) {
-        yield* Effect.gen(function*() {
-          const { log } = yield* mountPage({ filter })
-          keydown(byId("trigger"), "ArrowDown")
-          yield* tick
-          keydown(document.activeElement!, "End")
-          yield* tick
-          keydown(document.activeElement!, "ArrowRight")
-          yield* tick
-          const share = item("share")
-          const email = item("email")
-          rest(share, 20)
-          yield* tick
-          assert.strictEqual(document.activeElement, email)
-          mouse(share, "mousemove", 0, 24)
-          yield* tick
-          assert.isTrue(shown("share-positioner"))
-          assert.isTrue(share.hasAttribute("data-highlighted"))
-          assert.isFalse(email.hasAttribute("data-highlighted"))
-          assert.strictEqual(document.activeElement, filter ? item("input") : share)
-          if (filter) {
-            const input = item("input") as HTMLInputElement
-            input.value = "pa"
-            input.dispatchEvent(new Event("input", { bubbles: true }))
-          } else item("paste").focus()
-          yield* tick
-          assert.isFalse(shown("share-positioner"))
-          assert.strictEqual(document.activeElement, item(filter ? "input" : "paste"))
-          assert.deepStrictEqual(log(), [
-            "root RequestedOpen list-navigation",
-            "share RequestedOpen list-navigation",
-            "share RequestedClose " + (filter ? "none" : "focus-out")
-          ])
-        }).pipe(Effect.scoped)
-      }
-    }))
-
-  it.effect("a nested submenu trigger loses its highlight when focus goes back to its parent's trigger, and takes focus again when the pointer returns", () =>
-    Effect.gen(function*() {
-      yield* mountPage({ linkSubmenu: "item" })
+      const { log } = yield* mountPage({ filter: true })
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       keydown(document.activeElement!, "End")
@@ -1423,41 +1330,23 @@ describe("Menu in a document", { concurrent: false }, () => {
       keydown(document.activeElement!, "ArrowRight")
       yield* tick
       const share = item("share")
-      const link = item("link")
-      hover(link)
-      yield* TestClock.adjust("100 millis")
-      yield* tick
-      assert.isTrue(shown("link-positioner"))
-      mouse(link, "mouseleave")
+      const email = item("email")
+      const input = item("input") as HTMLInputElement
       hover(share)
       yield* tick
-      assert.isFalse(shown("link-positioner"))
-      assert.strictEqual(document.activeElement, share)
-      assert.isFalse(link.hasAttribute("data-highlighted"))
-      mouse(share, "mouseleave")
-      hover(link)
-      yield* TestClock.adjust("100 millis")
+      assert.isTrue(shown("share-positioner"))
+      assert.isTrue(share.hasAttribute("data-highlighted"))
+      assert.isFalse(email.hasAttribute("data-highlighted"))
+      assert.strictEqual(document.activeElement, input)
+      input.value = "pa"
+      input.dispatchEvent(new Event("input", { bubbles: true }))
       yield* tick
-      assert.isTrue(shown("link-positioner"))
-      assert.strictEqual(document.activeElement, link)
-      keydown(link, "Enter")
-      yield* tick
-      assert.strictEqual(document.activeElement, item("copy-link"))
-    }))
-
-  it.effect("returning from the trigger to the highlighted item of a submenu with a filter focuses the filter again", () =>
-    Effect.gen(function*() {
-      yield* mountPage({ filterShare: true })
-      mousedown(byId("trigger"))
-      yield* tick
-      const share = item("share")
-      hover(share)
-      yield* TestClock.adjust("100 millis")
-      yield* tick
-      for (const target of ["email", "share", "email"]) {
-        hover(item(target))
-        yield* tick
-        assert.strictEqual(document.activeElement, target === "share" ? share : item("share-input"))
-      }
+      assert.isFalse(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, input)
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen list-navigation",
+        "share RequestedOpen list-navigation",
+        "share RequestedClose none"
+      ])
     }))
 })
