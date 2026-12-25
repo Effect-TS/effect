@@ -926,9 +926,15 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
         headerRow: row("Step", "Note"),
         bodyRows: [row("7", "leak<br>drip")]
       },
-      paragraph(text("[^a]: first\n[guide]: /guide")),
+      paragraph(text("[^a]: first")),
       { _tag: "Heading", level: 1, content: [emphasis("Title")] },
-      paragraph(text("[^b]: second\n"), emphasis("See"), text(" [the guide][guide] and [^a].")),
+      paragraph(
+        text("[^b]: second\n"),
+        emphasis("See"),
+        text(" "),
+        { _tag: "Link", url: "/guide", title: Option.none(), content: [text("the guide")] },
+        text(" and [^a].")
+      ),
       paragraph(text("click <span title=\"a@example.com\">")),
       paragraph(
         text(":a{title=\"} **in**\"} :b[x [y] **in**] "),
@@ -946,7 +952,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       paragraph(text(":::"))
     ])
     expect(frontmatter).toStrictEqual(Option.none())
-    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 14, 15, 17, 17, 19, 19, 21])
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
@@ -957,7 +963,11 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     const { document, problems } = parseMarkdownLenient(
       lines(
         "Read [**the** guide](javascript:a), ![a *cat* a@b.com](data:b), <javascript:c>.",
-        "cc[sam@example.com](javascript:d).uk a![](data:e)@b.co a[](javascript:f)@b.co"
+        "cc[sam@example.com](javascript:d).uk a![](data:e)@b.co a[](javascript:f)@b.co",
+        "[the *map*][bad]",
+        "",
+        "[bad]: javascript:g",
+        "[unused]: javascript:h"
       )
     )
 
@@ -973,10 +983,31 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
           title: Option.none(),
           content: [text("sam@example.com")]
         },
-        text(".uk a@b.co a@b.co")
+        text(".uk a@b.co a@b.co\nthe "),
+        { _tag: "Emphasis", content: [text("map")] }
       ]
     }])
-    assert.deepStrictEqual(problems.map((problem) => problem.line), [1, 1, 1, 2, 2, 2])
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [1, 1, 1, 2, 2, 2, 3])
+  })
+
+  it("keeps references as text once their URLs exceed the document's limit", () => {
+    // Three copies of the URL fit in the limit of 65,536 characters.
+    const url = "/".padEnd(20_000, "a")
+    const { document, problems } = parseMarkdownLenient(
+      lines("[a]", "", "![b][a]", "", "[a][]", "", "[*c*][a]", "", `[a]: ${url}`)
+    )
+
+    assert.deepStrictEqual(document.blocks.map((block) => block._tag === "Paragraph" ? block.content : block), [
+      [{ _tag: "Link", url, title: Option.none(), content: [{ _tag: "Text", value: "a" }] }],
+      [{ _tag: "Image", url, alt: "b", title: Option.none() }],
+      [{ _tag: "Link", url, title: Option.none(), content: [{ _tag: "Text", value: "a" }] }],
+      [
+        { _tag: "Text", value: "[" },
+        { _tag: "Emphasis", content: [{ _tag: "Text", value: "c" }] },
+        { _tag: "Text", value: "][a]" }
+      ]
+    ])
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [7])
   })
 
   // A quadratic regression exceeds the default timeout. Each family gets its own

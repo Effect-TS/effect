@@ -29,9 +29,6 @@ const guidance = {
   yaml:
     "Frontmatter is not supported without a `frontmatter` schema in the Markdown options. Pass one to enable it, or keep document metadata in application code.",
   html: "Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views.",
-  linkReference: "Reference-style links are not supported. Use an inline link (`[text](url)`).",
-  imageReference: "Reference-style images are not supported. Use an inline image (`![alt](url)`).",
-  definition: "Reference-style link definitions are not supported. Use inline links (`[text](url)`).",
   footnoteReference: "Footnotes are not supported.",
   footnoteDefinition: "Footnotes are not supported.",
   "leaf directive label":
@@ -39,8 +36,14 @@ const guidance = {
 }
 
 const maxNesting = 100
-// Padding is the only output not bounded by the source length, so cap it for the whole document.
+// Padding and resolved references can outgrow the source, so cap each for the whole document.
 const maxPaddedCells = 0x10000
+const minReferenceBudget = 0x10000
+
+interface LinkTarget {
+  readonly url: string
+  readonly title: string | null
+}
 
 const unsupported = (
   type: keyof typeof guidance,
@@ -247,7 +250,7 @@ interface BlockNode {
   header: Array<string>
   rows: Array<Array<string>>
   alignments: Array<Markdown.Alignment>
-  /** The leading reference and footnote definitions, kept as literal text. */
+  /** The leading footnote definitions, kept as literal text. */
   definitions: string
   /** Opening directive line, retained for recovery. */
   source: string
@@ -420,7 +423,8 @@ const parse = (
       message: `Markdown nested more than ${maxNesting} levels deep is not supported (line ${line}).`
     })
   let paddedCells = 0
-  const definitions = new Set<string>()
+  const definitions = new Map<string, LinkTarget>()
+  let referenceBudget = Math.max(input.length, minReferenceBudget)
   // Inline wrapper depths, so each wrap checks only its direct children.
   const depths = new Map<RawInline, number>()
   const footnotes = new Set<string>()
@@ -558,7 +562,6 @@ const parse = (
   }
 
   const stripDefinition = (block: BlockNode, consumed: string) => {
-    block.definitions += consumed
     block.line += consumed.split("\n").length - 1
     block.text = block.text.slice(consumed.length)
     if (block.text === "") {
@@ -571,6 +574,7 @@ const parse = (
       if (footnote !== null) {
         footnotes.add(normalizeLabel(footnote[1]))
         report("footnoteDefinition", block.line)
+        block.definitions += footnote[0]
         stripDefinition(block, footnote[0])
         continue
       }
@@ -578,8 +582,13 @@ const parse = (
       if (definition === null || isBlank(definition[1])) {
         return
       }
-      definitions.add(normalizeLabel(definition[1]))
-      report("definition", block.line)
+      const label = normalizeLabel(definition[1])
+      if (!definitions.has(label)) {
+        definitions.set(label, {
+          url: unescape(definition[2] ?? definition[3]),
+          title: definition[4] === undefined ? null : unescape(definition[4].slice(1, -1))
+        })
+      }
       stripDefinition(block, definition[0])
     }
   }
@@ -1421,10 +1430,7 @@ const parse = (
         ? null
         : unescape(result[1] ?? result[2] ?? result[3])
     }
-    const inlineLink = (): {
-      readonly url: string
-      readonly title: string | null
-    } | null => {
+    const inlineLink = (): LinkTarget | null => {
       const start = pos
       pos++
       spaces()
@@ -1467,8 +1473,7 @@ const parse = (
         return
       }
       const afterBracket = pos
-      const target = subject[pos] === "(" ? inlineLink() : null
-      const rejected = target !== null && disallowed(target.url, opener.index)
+      let target = subject[pos] === "(" ? inlineLink() : null
       if (target === null) {
         const label = match(/^\[(?:[^\\[\]]|\\[\s\S]){0,999}\]/)
         const reference = label !== null && label[0].length > 2
@@ -1481,25 +1486,31 @@ const parse = (
           footnotes.has(normalizeLabel(reference.slice(1)))
         ) {
           report("footnoteReference", lineAt(opener.index), opener.index)
-        } else if (
-          reference !== null && definitions.has(normalizeLabel(reference))
-        ) {
-          report(
-            opener.image ? "imageReference" : "linkReference",
-            lineAt(opener.index),
-            opener.index
-          )
         } else {
-          pos = afterBracket
-          text("]")
-          return
+          target = reference === null ? null : definitions.get(normalizeLabel(reference)) ?? null
+          if (target === null) {
+            pos = afterBracket
+            text("]")
+            return
+          }
+          referenceBudget -= target.url.length + (target.title?.length ?? 0)
+          if (referenceBudget < 0) {
+            const line = lineAt(opener.index)
+            problems.push({
+              line,
+              column: opener.index,
+              message: `Reference links expand to more text than the document allows (line ${line}).`
+            })
+            target = null
+          }
         }
       }
+      const rejected = target !== null && disallowed(target.url, opener.index)
       const from = nodes.lastIndexOf(opener.node)
       processEmphasis(opener.previousDelimiter, from + 1)
       const depth = target === null || rejected || opener.image ? 0 : nest(nodes, opener.index, from + 1)
       if (target === null || depth === undefined) {
-        // A reference, or a link nested too deep, keeps its source as text.
+        // A footnote, a reference past the budget, or a link nested too deep keeps its source as text.
         text(subject.slice(afterBracket - 1, pos), true)
       } else if (opener.image) {
         const alt = plainText(nodes.splice(from + 1))
