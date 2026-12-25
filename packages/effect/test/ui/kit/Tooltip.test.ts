@@ -373,18 +373,21 @@ const top = {
 
 type Track = Mount.Issued<unknown, never, never, unknown>
 type Rendered = { readonly get: (locator: Locator.Locator) => Locator.Node }
-// The positioner's mount, which places it and watches the hover area.
-const tracking = (scene: Rendered): Track =>
-  (scene.get(positioner) as unknown as View.Element<unknown>).owned?.find((
+const mountOn = (scene: Rendered, locator: Locator.Locator): Track =>
+  (scene.get(locator) as unknown as View.Element<unknown>).owned?.find((
     layer
   ) => layer.mount !== undefined)
     ?.mount as unknown as Track
+// The positioner's mount, which places it and watches the hover area.
+const tracking = (scene: Rendered): Track => mountOn(scene, positioner)
+// The popup's mount, which follows its transitions.
+const presence = (scene: Rendered): Track => mountOn(scene, Locator.attr("class", "popup"))
 const sent = (tag: string, fields: object = {}) => ({ _tag: tag, ...fields }) as never
 const placed = (placement: Positioning.Placement = top) => sent("ChangedPlacement", { placement })
 
 const opened = (props: TooltipProps) =>
   HtmlScene.make(Tooltip, props, standIn).pipe(
-    Effect.map((scene) => scene.mounted(tracking(scene), placed()))
+    Effect.map((scene) => scene.mounted(tracking(scene), placed()).expectMount(presence(scene)))
   )
 
 // The message a wait would have produced: the Command's own result.
@@ -403,7 +406,7 @@ describe("Tooltip", () => {
         .emitted({ _tag: "RequestedOpen", triggerId: null })
       assert.isFalse(scene.get(positioner).props?.popoverOpen)
       scene.props({ open: true, side: "bottom", sideOffset: 8 })
-      scene.mounted(tracking(scene), placed())
+      scene.mounted(tracking(scene), placed()).expectMount(presence(scene))
 
       assert.isTrue(scene.get(positioner).props?.popoverOpen)
       // Each part draws the children it was given.
@@ -450,6 +453,7 @@ describe("Tooltip", () => {
       assert.deepStrictEqual(scene.current.emitted, [])
       scene.props({ open: true })
       scene.mounted(tracking(scene), placed())
+        .expectMount(presence(scene))
         .fire(trigger, "pointerenter")
         .fire(trigger, "pointerleave")
         .mounted(tracking(scene), sent("LeftHoverArea"))
@@ -506,6 +510,7 @@ describe("Tooltip", () => {
         .props({ open: true, closeDelay: 300 })
       // A press elsewhere that leaves focus on the trigger still closes it.
       scene.mounted(tracking(scene), placed())
+        .expectMount(presence(scene))
         .mounted(tracking(scene), sent("PressedOutside"))
         .emitted({ _tag: "RequestedClose" })
 
@@ -550,6 +555,8 @@ describe("Tooltip", () => {
         onTrigger: false,
         hoverTrigger: null,
         at: null,
+        mounted: false,
+        started: false,
         inArea: false,
         focused: false,
         trigger: null,
@@ -610,12 +617,13 @@ describe("Tooltip", () => {
         view: (tooltip, h) =>
           h.span(
             tooltip.trigger(h.a.attr("href", "#retention")),
-            tooltip.positioner(h.div).children(tooltip.popup(h.div))
+            tooltip.positioner(h.div).children(tooltip.popup(h.div.class("popup")))
           )
       })
       const link = Locator.tag("a")
       assert.strictEqual(scene.get(link).attrs?.href, "#retention")
       scene.mounted(tracking(scene), placed())
+        .expectMount(presence(scene))
         .fire(link, "click")
         .expectDefaultPrevented(false)
         .emitted({ _tag: "RequestedClose" })
@@ -640,7 +648,7 @@ describe("Tooltip", () => {
           anchorHidden: true,
           arrowUncentered: true
         })
-      )
+      ).expectMount(presence(scene))
       for (const part of [positioner, popup, arrow]) {
         assert.strictEqual(scene.get(part).attrs?.["data-side"], "left")
         assert.strictEqual(scene.get(part).attrs?.["data-align"], "end")

@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Tooltip } from "effect/ui/kit"
-import { byId, click, container, mouse, popovers, press, retarget, tick } from "./utils/document.ts"
+import { byId, click, container, holdExits, mouse, popovers, press, retarget, tick } from "./utils/document.ts"
 
 const rects = new Map<
   string,
@@ -737,6 +737,22 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       byId("s1").remove()
       yield* tick
       assert.isFalse(root.model()!.open)
+    }).pipe(Effect.scoped))
+
+  it.effect("stays shown until its popup's exit has ended", () =>
+    Effect.gen(function*() {
+      const { finish } = yield* holdExits
+      const root = yield* mountPage()
+      const shown = () => [
+        byId("popup").hasAttribute("data-ending-style"),
+        byId("positioner").matches(":popover-open")
+      ]
+      root.send(Message.Closed())
+      yield* tick
+      assert.deepStrictEqual(shown(), [true, true])
+      finish()
+      yield* tick
+      assert.deepStrictEqual(shown(), [false, false])
     }).pipe(Effect.scoped))
 
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>

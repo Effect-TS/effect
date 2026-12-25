@@ -69,9 +69,10 @@
  *
  * - `trigger`: `data-popup-open`, `data-trigger-disabled`
  * - `positioner`: `data-open` / `data-closed`, `data-moved`, `data-side`,
- *   `data-align`, `data-anchor-hidden`
- * - `popup`: `data-open` / `data-closed`, `data-moved`, `data-side`,
- *   `data-align`, `data-instant`
+ *   `data-align`, `data-anchor-hidden`, `data-instant`
+ * - `popup`: `data-open` / `data-closed`, `data-starting-style`,
+ *   `data-ending-style`, `data-moved`, `data-side`, `data-align`,
+ *   `data-instant`
  * - `arrow`: `data-open` / `data-closed`, `data-moved`, `data-side`,
  *   `data-align`, `data-instant`, `data-uncentered`
  *
@@ -109,9 +110,13 @@
  * the edge, keeping `collisionPadding` from the viewport. The tooltip
  * places the arrow too: it gets `position: absolute` and a `left` or `top`
  * that points it at the trigger, so give it only its size and the offset
- * across the edge in your CSS. To animate the popover, use
- * `@starting-style` and `transition-behavior: allow-discrete`. The
- * `Positioning` module does the placing, and a popup of your own can use it.
+ * across the edge in your CSS. The `Positioning` module does the placing, and
+ * a popup of your own can use it.
+ *
+ * To animate the tooltip, style the popup for `data-starting-style`, which it
+ * has for the first frame, and `data-ending-style`, which it has as it closes.
+ * The positioner stays shown until the popup's transitions and animations
+ * have ended, or, with `holdExit`, until a script says so.
  *
  * A tooltip opens once the pointer has rested on its trigger for `delay`. A
  * pointer that only crosses the trigger opens nothing. A tooltip whose trigger
@@ -255,8 +260,10 @@ import { onRest, watchHoverArea } from "./internal/hoverArea.ts"
 import { Point, pointOf } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
 import { watchRemoval } from "./internal/outside.ts"
+import { makeTrackPresence } from "./internal/presence.ts"
 import { sleep } from "./internal/sleep.ts"
 import { layered } from "./internal/topLayer.ts"
+import { statusOf, transitionAttrs, type TransitionStatus } from "./internal/transition.ts"
 import * as Positioning from "./Positioning.ts"
 
 /**
@@ -326,6 +333,8 @@ export type TooltipAlign = typeof TooltipAlign.Type
  * - `describesTrigger`: makes the popup the trigger's accessible description
  *   unless `disabled`. Use it for text that adds to the trigger's label
  *   rather than repeating it. False by default.
+ * - `holdExit`: a closed tooltip stays shown, in its ending state, while this
+ *   is true, for an exit a script animates.
  * - `side`: the side of the trigger the popup shows on, `"top"` by default.
  *   `"inline-start"` and `"inline-end"` follow the writing direction.
  * - `align`: how the popup lines up with the trigger along that side,
@@ -369,6 +378,7 @@ export const TooltipProps = Schema.Struct({
   closeOnClick: Schema.optional(Schema.Boolean),
   disableHoverablePopup: Schema.optional(Schema.Boolean),
   describesTrigger: Schema.optional(Schema.Boolean),
+  holdExit: Schema.optional(Schema.Boolean),
   ...Positioning.PositionerFields
 })
 
@@ -409,6 +419,16 @@ export const TooltipEvents = UiSchema.TaggedEnum({
  */
 export type TooltipEvents = typeof TooltipEvents.Type
 
+/**
+ * Where a tooltip is in its transitions: `"starting"` for the first frame
+ * after it opens, `"ending"` while it closes, `null` otherwise.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export type TooltipTransitionStatus = TransitionStatus
+
 // The `id` of a trigger, `null` for one without.
 const TriggerId = Schema.NullOr(Schema.String)
 
@@ -425,6 +445,9 @@ const TooltipMessage = UiSchema.TaggedEnum({
   LeftHoverArea: {},
   ReturnedToHoverArea: {},
   ShowedPositioner: {},
+  ShowedPopup: {},
+  RenderedFirstFrame: {},
+  FinishedTransition: { open: Schema.Boolean },
   PressedEscape: {},
   PressedOutside: {},
   CompletedWaitBeforeOpening: {},
@@ -448,11 +471,13 @@ const TooltipMessage = UiSchema.TaggedEnum({
 // the pointer is on so a delayed opening can follow it. `trigger` is the one
 // the tooltip last asked to open for; `moved` is whether it moved from one
 // trigger to another since it was shown. `at` is where the wait for a pointer
-// at rest began.
+// at rest began. `mounted` and `started` follow the popup's transitions.
 const TooltipModel = Schema.Struct({
   onTrigger: Schema.Boolean,
   hoverTrigger: TriggerId,
   at: Schema.NullOr(Point),
+  mounted: Schema.Boolean,
+  started: Schema.Boolean,
   inArea: Schema.Boolean,
   focused: Schema.Boolean,
   trigger: TriggerId,
@@ -557,6 +582,12 @@ const TrackTooltip = Mount.makeStream(
       )
     )
 )
+
+const TrackTooltipPresence = makeTrackPresence<typeof TooltipMessage.Type>("TrackTooltipPresence", {
+  showed: TooltipMessage.ShowedPopup,
+  started: TooltipMessage.RenderedFirstFrame,
+  finished: (open) => TooltipMessage.FinishedTransition({ open })
+})
 
 const requestedOpenFor = (triggerId: string | null) => TooltipEvents.RequestedOpen({ triggerId })
 const requestedClose = TooltipEvents.RequestedClose()
@@ -867,6 +898,8 @@ export const Tooltip = Html.component({
     onTrigger: false,
     hoverTrigger: null,
     at: null,
+    mounted: false,
+    started: false,
     inArea: false,
     focused: false,
     trigger: null,
@@ -906,6 +939,10 @@ export const Tooltip = Html.component({
         ? left($, { inArea: false })
         : $.model,
     ShowedPositioner: ($) => $.evolve({ inArea: false }),
+    ShowedPopup: ($) => $.evolve({ mounted: true }),
+    RenderedFirstFrame: ($) => shownBy($.props) ? $.evolve({ started: true }) : $.model,
+    FinishedTransition: ($, { open }) =>
+      open || shownBy($.props) ? $.model : $.evolve({ mounted: false, started: false }),
     ReturnedToHoverArea: ($) =>
       hoverableBy($.props)
         ? $.evolve({ inArea: true }).run(Command.interrupt(WaitBeforeClosing))
@@ -970,6 +1007,8 @@ export const Tooltip = Html.component({
   },
   parts: (p, model) => {
     const shown = shownBy(p.props)
+    const held = shown || model.mounted
+    const transitionStatus: TooltipTransitionStatus = statusOf(model, { open: shown })
     const placement = model.placement
     const triggerId = p.id("trigger")
     const triggers = attrSelector("data-tooltip-trigger", triggerId)
@@ -1048,10 +1087,11 @@ export const Tooltip = Html.component({
       const decorated = placed(b)
         .attrs({
           role: "presentation",
-          "data-anchor-hidden": flag(shown && placement?.anchorHidden)
+          "data-anchor-hidden": flag(shown && placement?.anchorHidden),
+          "data-instant": instantBy ?? undefined
         })
         .forward((node) => node.attr("style", withStyle(node.elementAttrs.style, style)))
-      const layer = layered(decorated, tracked.topLayer !== false, shown)
+      const layer = layered(decorated, tracked.topLayer !== false, held)
       return shown
         ? layer.onMount(
           TrackTooltip({
@@ -1064,10 +1104,23 @@ export const Tooltip = Html.component({
         )
         : layer
     })
-    const popup = p.part("div", (b) =>
-      popupId === null
-        ? instant(b)
-        : instant(b).attrs({ id: popupId, role: "tooltip" }))
+    const popup = p.part("div", (b) => {
+      const drawn = transitionAttrs(instant(b), shown, transitionStatus)
+        .attrs(popupId === null ? {} : { id: popupId, role: "tooltip" })
+      return held
+        ? drawn.onMount(
+          TrackTooltipPresence({
+            open: shown,
+            mounted: model.mounted,
+            started: model.started,
+            holdExit: p.props.holdExit === true,
+            popupId: p.id("popup"),
+            trigger: triggerSelector,
+            restore: false
+          })
+        )
+        : drawn
+    })
     const arrowStyle = Positioning.arrowStyle(side)
     const arrow = p.part("div", (b) =>
       instant(b)
@@ -1079,6 +1132,8 @@ export const Tooltip = Html.component({
         .forward((node) => node.attr("style", withStyle(node.elementAttrs.style, arrowStyle))))
     return {
       open: shown,
+      mounted: held,
+      transitionStatus,
       triggerId: active,
       side,
       align,
