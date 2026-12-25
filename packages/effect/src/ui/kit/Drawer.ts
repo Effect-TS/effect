@@ -807,12 +807,25 @@ const scrollTargetOf = (
 
 const fromStartEdge = (direction: DrawerSwipeDirection): boolean => direction === "down" || direction === "right"
 
+// A right-to-left or a reversed box starts at its right or bottom end, with
+// its position at 0, and scrolls to positions below 0.
+const scrollsFromEnd = (element: HTMLElement, horizontal: boolean): boolean => {
+  const { direction, display, flexDirection } = element.ownerDocument.defaultView!.getComputedStyle(element)
+  const reversed = display.includes("flex") && flexDirection === (horizontal ? "row-reverse" : "column-reverse")
+  return reversed !== (horizontal && direction === "rtl")
+}
+
 const atSwipeEdge = (
   element: HTMLElement,
   direction: DrawerSwipeDirection
 ): boolean => {
-  const { max, offset } = scrollMetrics(element, isHorizontal(direction))
-  return fromStartEdge(direction) ? offset <= 0 : offset >= max
+  const horizontal = isHorizontal(direction)
+  const { max, offset } = scrollMetrics(element, horizontal)
+  const fromEnd = scrollsFromEnd(element, horizontal)
+  const scrolled = fromEnd ? -offset : offset
+  // The two sizes in `max` are rounded to whole px and the position isn't, so
+  // a box scrolled as far as it goes can be up to 1px from `max`.
+  return fromStartEdge(direction) !== fromEnd ? scrolled <= 0 : max - scrolled <= 1
 }
 
 const canSwipeFromEdge = (

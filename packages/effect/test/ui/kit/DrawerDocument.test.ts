@@ -541,6 +541,47 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.include(root.model()!.events, "RequestedClose:swipe")
     }))
 
+  it.effect("hands a touch off at the edge a box is scrolled to, whichever end it scrolls from", () =>
+    Effect.gen(function*() {
+      const horizontal = ["scrollLeft", "scrollWidth", "clientWidth"] as const
+      const vertical = ["scrollTop", "scrollHeight", "clientHeight"] as const
+      for (
+        const [style, direction, edge, away] of [
+          ["overflow-x:auto", "right", 0, 40],
+          ["overflow-x:auto", "left", 800, 760],
+          // The browser stops short of a far edge the rounded sizes put later.
+          ["overflow-x:auto", "left", 799.25, 760],
+          ["overflow-x:auto;direction:rtl", "right", -800, -760],
+          ["overflow-x:auto;direction:rtl", "left", 0, -40],
+          ["overflow-x:auto;display:flex;flex-direction:row-reverse", "right", -799.25, 0],
+          ["overflow-x:auto;display:flex;flex-direction:row-reverse;direction:rtl", "right", 0, 40],
+          ["overflow-y:auto;display:flex;flex-direction:column-reverse", "down", -800, 0],
+          ["overflow-y:auto;display:flex;flex-direction:column-reverse", "up", 0, -40]
+        ] as const
+      ) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* mount({ scroll: true, direction })
+          sized(popup(), 400, 400)
+          const across = direction === "left" || direction === "right"
+          const scroller = document.getElementById("scroller")!
+          scroller.setAttribute("style", style)
+          const [position, full, shown] = across ? horizontal : vertical
+          const swipes = (at: number) => {
+            Object.defineProperties(scroller, {
+              [position]: { configurable: true, value: at },
+              [full]: { configurable: true, value: 1000 },
+              [shown]: { configurable: true, value: 200 }
+            })
+            const by = direction === "right" || direction === "down" ? 40 : -40
+            const moves = swipeTouch(scroller, [200, 200], across ? [200 + by, 200] : [200, 200 + by])
+            touch(scroller, "touchend", 200, 200)
+            return moves.some((event) => event.defaultPrevented)
+          }
+          assert.deepStrictEqual([swipes(away), swipes(edge)], [false, true], `${style} ${direction}`)
+        }))
+      }
+    }))
+
   it.effect("opens from a swipe area, closes if released short, and stays open on a long swipe without its click dismissing", () =>
     Effect.gen(function*() {
       const root = yield* mount({ open: false, area: true, modal: false })
