@@ -32,7 +32,8 @@
  * Style the popup's position from the variables below, so a swipe moves it:
  * `.popup { transform: translateY(var(--drawer-swipe-movement-y)) }`, and
  * `translateY(calc(var(--drawer-snap-point-offset) + var(--drawer-swipe-movement-y)))`
- * with snap points. While a swipe runs the kit sets the popup's inline
+ * with snap points: the offset is below `0` for a drawer that swipes `up`, so
+ * the same style serves both. While a swipe runs the kit sets the popup's inline
  * `transition` to `none`, and puts it back after. A swipe that grabs the popup
  * during its entrance or on its way back goes on from where it was.
  *
@@ -764,6 +765,9 @@ const snapMovement = (base: number, along: number, min: number, limit: number | 
   return end + damp(next - end, false) - base
 }
 
+// The sign of a move that takes a drawer out of view.
+const awayFrom = (direction: DrawerSwipeDirection): 1 | -1 => fromStartEdge(direction) ? 1 : -1
+
 const scrollMetrics = (element: HTMLElement, horizontal: boolean) =>
   horizontal
     ? {
@@ -1493,9 +1497,7 @@ const TrackSwipeArea = Mount.makeStream(
           const closed = Math.max(0, g.size - args.snapOffset)
           const remaining = closed - g.moved
           const offset = remaining >= 0 ? remaining : -Math.sqrt(-remaining)
-          const signed = (args.drawerDirection === "down" || args.drawerDirection === "right"
-            ? offset
-            : -offset) + "px"
+          const signed = awayFrom(args.drawerDirection) * offset + "px"
           const horizontal = isHorizontal(args.drawerDirection)
           g.popup.style.setProperty(movementX, horizontal ? signed : "0px")
           g.popup.style.setProperty(movementY, horizontal ? "0px" : signed)
@@ -1999,7 +2001,7 @@ export const Drawer = Html.component({
                     frontmost > 0
                       ? "--drawer-frontmost-height:" + frontmost + "px"
                       : undefined,
-                    "--drawer-snap-point-offset:" + (snapping?.offset ?? 0) + "px",
+                    "--drawer-snap-point-offset:" + awayFrom(swipeDirection) * (snapping?.offset ?? 0) + "px",
                     "--drawer-swipe-strength:" + (model.strength ?? 1),
                     movementX + ":0px",
                     movementY + ":0px"

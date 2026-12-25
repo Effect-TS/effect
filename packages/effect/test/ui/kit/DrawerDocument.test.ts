@@ -655,6 +655,30 @@ describe("Drawer in a document", { concurrent: false }, () => {
       )
     }))
 
+  it.effect("a drawer from the top rests at its snap points and resists past the tallest, as one from the bottom does", () =>
+    Effect.gen(function*() {
+      for (
+        const [direction, offset, to, moved] of [
+          ["down", "400px", -500, "-410px"],
+          ["up", "-400px", 500, "410px"]
+        ] as const
+      ) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* mount({ direction, snapPoints: [0.5, 1] })
+          sized(popup(), 300, 800)
+          document.querySelectorAll("[role=presentation]").forEach((element) => sized(element, 300, 800))
+          const handle = document.getElementById("handle")!
+          drag(handle, [10, 500], [10, 502])
+          pointer(document, "pointerup", 10, 502, 0)
+          yield* tick
+          assert.strictEqual(popup().style.getPropertyValue("--drawer-snap-point-offset"), offset)
+          drag(handle, [10, 500], [10, 500 + to])
+          assert.strictEqual(movement(), moved)
+          pointer(document, "pointerup", 10, 500 + to, 0)
+        }))
+      }
+    }))
+
   it.effect("registers the per-frame swipe variables as non-inheriting", () =>
     Effect.gen(function*() {
       const app = yield* inIframe
