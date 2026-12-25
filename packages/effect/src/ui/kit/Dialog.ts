@@ -144,7 +144,8 @@
  *
  * A press outside the popup asks the topmost dialog to close: a click with
  * the main mouse button that starts and ends outside, or one finger. A press
- * on a scrollbar doesn't count. With `modal: true`, only a press on the
+ * on a scrollbar doesn't count, and neither does a finger that slides over the
+ * dialog's own backdrop or viewport. With `modal: true`, only a press on the
  * kit's layer, the backdrop or the portal around the popup counts, so a press
  * on a toast above it doesn't close it. In the other modes, any press outside
  * counts, a toast's too, even in a toast viewport drawn after the dialog
@@ -158,9 +159,9 @@
  * In the modes other than `modal: true`, a press directly on the page that
  * closes the dialog still reaches what it landed on, as in Base UI: a tap or
  * a click on a button of the page closes the dialog and presses the button.
- * With `modal: true`, or when a tap lands on the dialog's own backdrop or
- * viewport, a finger closes the dialog as it touches and the tap's click is
- * dropped, so it doesn't land on the page behind it.
+ * A finger on the page closes the dialog as it touches. With `modal: true`, or
+ * when it lands on the dialog's own backdrop or viewport, the dialog closes on
+ * the tap's click, which doesn't reach the page behind it.
  *
  * On Android, in a browser with `CloseWatcher` such as Chrome, the back
  * gesture asks the topmost open dialog to close, with `close-watcher`, and a
@@ -301,7 +302,7 @@ import {
   showsIn,
   tabbablesIn
 } from "./internal/dom.ts"
-import { lateClick, methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
+import { lateClick, methodOf, onScrollbar, trackComposing } from "./internal/interaction.ts"
 import { type Claim, handOff, join, type Layer, rewatch, type Stack, stackOf, topFor } from "./internal/layers.ts"
 import { blocked, holdLayer, isolate, modalOf, nextLayerOrder } from "./internal/modal.ts"
 import { dialogBox, dialogPortal, inKept, layered, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
@@ -852,16 +853,6 @@ const TrackDialog = Mount.makeStream(
       let dismissing: number | undefined
       let ignored: { readonly target: Node; readonly pointerId: number; released: boolean } | undefined
       const listens = (event: Event): boolean => current.open && current.dismissible && topmost("outside-press", event)
-      // A touch dismisses on pointerdown, so the dialog's layer, backdrop or
-      // viewport has left or stopped taking events before the tap's click,
-      // which would land on the page behind it. When the tap landed directly
-      // on the page, its click goes through, as a mouse's does.
-      const swallowClick = (press: PointerEvent) =>
-        onPressClick(document, press, (click, end) => {
-          click.preventDefault()
-          click.stopPropagation()
-          end()
-        })
       const onPointerDown = (event: PointerEvent) => {
         pressed = undefined
         const target = event.target as Node | null
@@ -877,13 +868,15 @@ const TrackDialog = Mount.makeStream(
         if (
           !out || (event.pointerType !== "touch" && onScrollbar(target, event))
         ) return
+        // A touch on the page dismisses at once, as the page goes on with it.
+        // One on the dialog's layer, backdrop or viewport waits for its click,
+        // so the browser tells a tap from a slide, and what follows the tap
+        // still finds the dialog instead of the page behind it.
         if (
-          event.pointerType === "touch" ||
-          (current.modal === "trap-focus" && !hasBackdrop())
+          event.pointerType === "touch"
+            ? !node.contains(target)
+            : current.modal === "trap-focus" && !hasBackdrop()
         ) {
-          if (event.pointerType === "touch" && node.contains(target)) {
-            swallowClick(event)
-          }
           dismissing = event.pointerId
           send(DialogMessage.PressedOutside({ pointerType: event.pointerType }))
         } else {
@@ -1223,6 +1216,9 @@ const TrackDialog = Mount.makeStream(
           listenTrees(node, "pointerup", onPointerEnd, captured)
           listenTrees(node, "pointercancel", onPointerEnd, captured)
           listenTrees(node, "click", onClick, captured)
+          // iOS Safari sends a tap's click to an element that isn't a control
+          // only when the element or one around it, below the body, listens.
+          node.addEventListener("click", () => {}, { signal })
           listenTrees(node, "focus", onFocus, captured)
           listenTrees(node, "focusin", onFocusIn, captured)
           node.addEventListener("beforetoggle", onBeforeToggle, { signal })

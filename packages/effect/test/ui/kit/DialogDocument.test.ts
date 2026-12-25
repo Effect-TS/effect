@@ -5,6 +5,7 @@ import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlKeyboard, HtmlSubscription } from "effect/ui/html"
 import { Dialog, DialogTrigger, PreviewCard, ToastProvider, Tooltip } from "effect/ui/kit"
 import {
+  activate,
   byId,
   click,
   container,
@@ -1185,41 +1186,60 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(app.querySelector(".popup-a"), popup)
     }))
 
-  it.effect("a touch outside dismisses on its press, and its click reaches the page unless the dialog is modal", () =>
+  it.effect("a touch on the page dismisses as it lands and presses it, and one on the dialog's own surface dismisses on its tap alone", () =>
     Effect.gen(function*() {
-      for (const modal of [true, false] as const) {
+      for (
+        const [own, overrides] of [
+          [false, { modal: false }],
+          [true, { modal: true }],
+          [true, { modal: true, backdrop: true }],
+          [true, { modal: false, backdrop: true }],
+          [true, { modal: "trap-focus", viewport: true }]
+        ] satisfies ReadonlyArray<readonly [boolean, Partial<Config>]>
+      ) {
         yield* Effect.scoped(Effect.gen(function*() {
-          const { log } = yield* mountPage({ modal })
+          const { log } = yield* mountPage(overrides)
+          const label = JSON.stringify(overrides)
           const page = byId("page")
-          let clicks = 0
-          page.addEventListener("click", () => clicks++)
-          press(
-            modal === true
-              ? layerOf(document.querySelector("[data-dialog-portal]")!)
-              : page,
-            "touch"
-          )
+          const asked = ["RequestedClose a outside-press"]
+          const surface = !own
+            ? page
+            : byId("backdrop") ?? byId("viewport") ?? layerOf(document.querySelector("[data-dialog-portal]")!)
+          let presses = 0
+          page.addEventListener("click", () => presses++)
+          const finger = (type: string, pointerId = 0) =>
+            surface.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId, pointerType: "touch" }))
+
+          press(surface, "touch")
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [
-            "RequestedClose a outside-press"
-          ], String(modal))
-          page.dispatchEvent(
-            new PointerEvent("pointerup", {
-              bubbles: true,
-              pointerType: "touch"
-            })
-          )
-          page.dispatchEvent(
-            new PointerEvent("click", {
-              bubbles: true,
-              detail: 1,
-              pointerType: "touch"
-            })
-          )
-          const tapped = modal === true ? 0 : 1
-          assert.strictEqual(clicks, tapped, String(modal))
-          click(page)
-          assert.strictEqual(clicks, tapped + 1, String(modal))
+          assert.deepStrictEqual(dismissals(log()), own ? [] : asked, label)
+          if (own) {
+            // A finger that slides away takes its press back, whether or not
+            // the browser scrolls with it, and so does a second finger.
+            finger("pointercancel")
+            activate(surface, "touch")
+            press(surface, "touch")
+            finger("pointerup")
+            press(surface, "touch")
+            finger("pointerdown", 2)
+            activate(surface, "touch")
+            finger("pointerup")
+            finger("pointerup", 2)
+            yield* tick
+            assert.deepStrictEqual(dismissals(log()), [], label)
+            press(surface, "touch")
+          }
+          finger("pointerup")
+          // The browser's mouse events for a tap come after the touch and
+          // before the click, and move focus to what they land on.
+          const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+          surface.dispatchEvent(down)
+          assert.strictEqual(down.defaultPrevented, overrides.modal !== false, label)
+          activate(surface, "touch")
+          yield* tick
+          assert.deepStrictEqual(dismissals(log()), asked, label)
+          assert.strictEqual(presses, own ? 0 : 1, label)
+          assert.strictEqual(document.activeElement?.id, "trigger", label)
         }))
       }
     }))
@@ -1233,30 +1253,6 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
-    }))
-
-  it.effect("a touch on a non-modal dialog's backdrop drops its click", () =>
-    Effect.gen(function*() {
-      const { log } = yield* mountPage({ modal: false, backdrop: true })
-      const page = byId("page")
-      let clicks = 0
-      page.addEventListener("click", () => clicks++)
-      press(byId("backdrop"), "touch")
-      yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
-        "RequestedClose a outside-press"
-      ])
-      page.dispatchEvent(
-        new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" })
-      )
-      page.dispatchEvent(
-        new PointerEvent("click", {
-          bubbles: true,
-          detail: 1,
-          pointerType: "touch"
-        })
-      )
-      assert.strictEqual(clicks, 0)
     }))
 
   it.effect("drawn in place, it isn't modal and opens without moving focus", () =>
