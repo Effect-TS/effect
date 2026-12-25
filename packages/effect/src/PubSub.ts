@@ -1360,7 +1360,9 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
       ? self.subscription.poll()
       : MutableList.Empty
     if (message === MutableList.Empty) {
-      const next = pollForItem(self, fiber, core.exitSucceed)
+      // Register in this step, so that no message can arrive after the empty
+      // check. Registering can also receive a message right away.
+      const next = (pollForItem(self) as any)[core.evaluate](fiber)
       return core.isExit(next) ? internalEffect.deliverExit(next as Exit.Exit<A>, fiber) : next
     }
     self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
@@ -1397,45 +1399,49 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
  * @since 4.0.0
  */
 export const takeAll = <A>(self: Subscription<A>): Effect.Effect<Arr.NonEmptyArray<A>> =>
-  takeLoop(self, 1, Number.POSITIVE_INFINITY, []) as Effect.Effect<Arr.NonEmptyArray<A>>
+  takeBatch(self, 1, Number.POSITIVE_INFINITY) as Effect.Effect<Arr.NonEmptyArray<A>>
 
-// Removes messages until `taken` holds at least `min` of them. The step that
-// reaches `min` also delivers them, as an interruption before the next step
-// would lose them.
+const takeBatch = <A>(self: Subscription<A>, min: number, max: number): Effect.Effect<Array<A>> =>
+  core.withFiber((fiber) => self.shutdownFlag.current ? Effect.interrupt : takeLoop(self, fiber, min, max, []))
+
+// Removes messages until `taken` holds at least `min` of them, then delivers
+// them in the same step, as an interruption before the next step would lose them.
 const takeLoop = <A>(
   self: Subscription<A>,
+  fiber: FiberImpl,
   min: number,
   max: number,
   taken: Array<A>
-): Effect.Effect<Array<A>> =>
-  core.withFiber((fiber) => {
-    if (self.shutdownFlag.current && (taken.length === 0 || taken.length < min)) {
-      return Effect.interrupt
+): Effect.Effect<Array<A>> => {
+  // A message received by waiting has also left space for publishers.
+  let removed = taken.length > 0
+  while (true) {
+    taken = appendAll(taken, self.replayWindow.takeN(max - taken.length))
+    if (self.pollers.length === 0 && taken.length < max) {
+      const polled = self.subscription.pollUpTo(max - taken.length)
+      removed = removed || polled.length > 0
+      taken = appendAll(taken, polled)
     }
-    let messages = appendAll(taken, self.replayWindow.takeN(max - taken.length))
-    const polled = self.pollers.length === 0 && messages.length < max
-      ? self.subscription.pollUpTo(max - messages.length)
-      : []
-    messages = appendAll(messages, polled)
-    if (polled.length > 0) {
+    if (removed) {
       self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
     }
-    if (messages.length >= min) {
-      return internalEffect.deliverExit(core.exitSucceed(messages), fiber)
-    } else if (polled.length > 0) {
-      // Releasing space may have let publishers add more messages.
-      return takeLoop(self, min, max, messages)
+    if (taken.length >= min) {
+      return internalEffect.deliverExit(core.exitSucceed(taken), fiber)
+    } else if (!removed) {
+      const messages = taken
+      // `take` passes its message on in the step that removes it, and the loop
+      // continues in that step.
+      return Effect.flatMap(take(self), (message) => {
+        messages.push(message)
+        return takeLoop(self, fiber, min, max, messages)
+      })
     }
-    const next = pollForItem(self, fiber, (item) => {
-      messages.push(item)
-      return takeLoop(self, min, max, messages)
-    })
-    // Registering can receive the last required message right away.
-    return messages.length >= min ? (next as any)[core.evaluate](fiber) : next
-  })
+    // Releasing space may have let publishers add more messages.
+    removed = false
+  }
+}
 
-// Returns `that` when `self` is empty, so the initial `taken` array is never
-// mutated and a take can run more than once.
+// Avoids copying `that` when `self` is empty.
 const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
   if (self.length === 0) return that
   for (let i = 0; i < that.length; i++) {
@@ -1444,16 +1450,10 @@ const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
   return self
 }
 
-// Registers in the current fiber step, so that no message can arrive between
-// the caller's empty check and the registration.
-const pollForItem = <A, B>(
-  self: Subscription<A>,
-  fiber: FiberImpl,
-  onItem: (item: A) => Effect.Effect<B>
-): Effect.Effect<B> =>
-  (internalEffect.callbackNoSignal<B>((resume) => {
+const pollForItem = <A>(self: Subscription<A>) =>
+  internalEffect.callbackNoSignal<A>((resume) => {
     if (self.shutdownFlag.current) return resume(Effect.interrupt)
-    if (Option.isSome(self.ended.current)) return resume(onItem(self.ended.current.value))
+    if (Option.isSome(self.ended.current)) return resume(Effect.succeed(self.ended.current.value))
     const deferred = Deferred.makeUnsafe<A>()
     let set = self.subscribers.get(self.subscription)
     if (!set) {
@@ -1468,12 +1468,10 @@ const pollForItem = <A, B>(
       self.subscription,
       self.pollers
     )
-    const complete = (exit: Effect.Effect<A>) =>
-      resume(core.isExit(exit) && exit._tag === "Success" ? onItem(exit.value as A) : exit as Effect.Effect<never>)
-    if (deferred.effect) return complete(deferred.effect)
-    deferred.resumes = [complete]
+    if (deferred.effect) return resume(deferred.effect)
+    deferred.resumes = [resume]
     return Effect.sync(() => MutableList.remove(self.pollers, deferred))
-  }, self) as any)[core.evaluate](fiber)
+  }, self)
 
 /**
  * Takes up to the specified number of messages from the subscription without
@@ -1517,7 +1515,7 @@ export const takeUpTo: {
   <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>>
 } = dual(
   2,
-  <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>> => takeLoop(self, 0, Count.normalize(max), [])
+  <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>> => takeBatch(self, 0, Count.normalize(max))
 )
 
 /**
@@ -1562,7 +1560,7 @@ export const takeBetween: {
   <A>(self: Subscription<A>, min: number, max: number): Effect.Effect<Array<A>> => {
     min = Count.normalize(min)
     max = Count.normalize(max)
-    return max < min ? Effect.sync(() => []) : takeLoop(self, min, max, [])
+    return max < min ? Effect.sync(() => []) : takeBatch(self, min, max)
   }
 )
 
