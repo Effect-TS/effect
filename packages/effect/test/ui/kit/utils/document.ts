@@ -248,6 +248,47 @@ export const mouse = (
   target.dispatchEvent(new MouseEvent(type, init))
 }
 
+/**
+ * One mouse that travels over the page: each call moves it to a point and
+ * sends what a browser sends for that move, in its order. `at` finds the
+ * element under a point.
+ */
+export const traveller = (at: (x: number, y: number) => Element) => {
+  let over: Element | null = null
+  const send = (target: Element, type: string, x: number, y: number, relatedTarget: Element | null = null) => {
+    const bubbles = !type.endsWith("enter") && !type.endsWith("leave")
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles,
+        composed: bubbles,
+        pointerType: "mouse",
+        clientX: Math.floor(x),
+        clientY: Math.floor(y),
+        relatedTarget
+      })
+    )
+  }
+  const outside = (element: Element | null, other: Element | null): ReadonlyArray<Element> => {
+    const path: Array<Element> = []
+    for (let node = element; node !== null && !node.contains(other); node = node.parentElement) path.push(node)
+    return path
+  }
+  return (x: number, y: number) => {
+    const next = at(x, y)
+    const last = over
+    over = next
+    if (next !== last) {
+      if (last?.isConnected) {
+        send(last, "pointerout", x, y, next)
+        outside(last, next).forEach((element) => send(element, "pointerleave", x, y, next))
+      }
+      send(next, "pointerover", x, y, last)
+      outside(next, last).reverse().forEach((element) => send(element, "pointerenter", x, y, last))
+    }
+    send(next, "pointermove", x, y)
+  }
+}
+
 export const click = (target: Element, pointerType = "mouse") => {
   press(target, pointerType)
   target.dispatchEvent(
