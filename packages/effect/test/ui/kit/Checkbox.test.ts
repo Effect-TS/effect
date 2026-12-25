@@ -133,6 +133,7 @@ describe("Checkbox", () => {
         "aria-label": "Terms",
         type: "button",
         role: "checkbox",
+        tabindex: "0",
         "aria-checked": "false",
         "data-unchecked": ""
       }
@@ -167,6 +168,7 @@ describe("Checkbox", () => {
       "aria-label": "Terms",
       type: "button",
       role: "checkbox",
+      tabindex: "0",
       "aria-checked": "mixed",
       disabled: "",
       "data-indeterminate": "",

@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Field, Switch } from "effect/ui/kit"
+import { Checkbox, Field, Switch } from "effect/ui/kit"
 import { byId, container, tick } from "./utils/document.ts"
 
 const Message = UiSchema.TaggedEnum({ Toggled: { checked: Schema.Boolean } })
@@ -41,7 +41,40 @@ const Settings = Html.component({
     )
 })
 
+const Fields = Html.component({ name: "Fields", model: Schema.Null, message: Schema.Never }).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    h.div(
+      ...(["checkbox", "switch"] as const).map((name) =>
+        Field(h, {
+          key: name,
+          view: (field) =>
+            field.root(h.div.attr("id", name)).children(
+              name === "checkbox"
+                ? Checkbox(h, { view: (checkbox) => checkbox.root(field.control(h.button)) })
+                : Switch(h, { props: { checked: false }, view: (parts) => parts.root(field.control(h.button)) })
+            )
+        })
+      )
+    )
+})
+
 describe("Switch in a document", { concurrent: false }, () => {
+  it.effect("a press and a leave touch the field of a checkbox and a switch in Safari, which focuses no button without a tabindex", () =>
+    Effect.gen(function*() {
+      yield* BrowserHost.mountEffect(Fields, {}, yield* container)
+      yield* tick
+      for (const id of ["checkbox", "switch"]) {
+        const button = byId(id).querySelector("button")!
+        if (button.hasAttribute("tabindex")) button.focus()
+        yield* tick
+        button.blur()
+        yield* tick
+        assert.isTrue(byId(id).hasAttribute("data-touched"), id)
+      }
+    }).pipe(Effect.scoped))
+
   it.effect("a required switch blocks its form until on, and hands invalid focus to its button, and a disabled one blocks and submits nothing", () =>
     Effect.gen(function*() {
       const app = yield* container

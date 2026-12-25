@@ -140,6 +140,7 @@ describe("Switch", () => {
         "aria-label": "Mute",
         type: "button",
         role: "switch",
+        tabindex: "0",
         "aria-checked": "false",
         "data-unchecked": ""
       }
@@ -157,6 +158,7 @@ describe("Switch", () => {
       "aria-label": "Mute",
       type: "button",
       role: "switch",
+      tabindex: "0",
       "aria-checked": "true",
       disabled: "",
       "data-checked": "",

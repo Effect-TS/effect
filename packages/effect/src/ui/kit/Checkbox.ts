@@ -445,6 +445,8 @@ export const Checkbox = Html.component({
             // before the ones the consumer chains afterward.
             .children(hidden)
             .ref(Root)
+            // Safari focuses a pressed button only when it has a tabindex.
+            .forward((node) => defaults(node, { tabindex: "0" }))
           return resolved.required
             ? root.forward((node) => validated(node, resolved.checked, native(input())))
             : root

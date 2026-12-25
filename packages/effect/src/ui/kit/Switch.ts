@@ -97,7 +97,7 @@
  */
 import type * as Html from "../html/Html.ts"
 import * as View from "../View.ts"
-import { type Attributed, flag } from "./internal/attributes.ts"
+import { type Attributed, defaults, flag } from "./internal/attributes.ts"
 import { field, validated, withoutField } from "./internal/field.ts"
 
 /**
@@ -273,7 +273,8 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
           )
         }
         const disabled = props.disabled === true || node.elementAttrs.disabled !== undefined
-        const root = state(node, { ...props, disabled })
+        // Safari focuses a pressed button only when it has a tabindex.
+        const root = state(defaults(node, { tabindex: "0" }), { ...props, disabled })
           .attrs({
             // Inside a form a button submits by default.
             type: "button",
