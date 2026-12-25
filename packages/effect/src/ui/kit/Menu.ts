@@ -117,8 +117,9 @@
  * vertical `Toolbar`, which moves focus with them. In the popup the
  * arrow keys of its `orientation`, Home and End move between items,
  * disabled ones included, and typing moves to the next item whose label
- * starts with what's typed. Enter and Space pick the highlighted item. Enter
- * held down since the menu opened picks nothing.
+ * starts with what's typed. Enter and Space pick the highlighted item, and
+ * follow it if it's a link. Enter held down since the menu opened picks
+ * nothing.
  * On a submenu trigger, the arrow key towards the submenu in the parent's
  * direction, Enter and Space open it, and in the submenu the arrow key
  * back in the submenu's direction closes it. Escape
@@ -1484,6 +1485,7 @@ const TrackMenuArgs = {
   side: Schema.String,
   context: Schema.Boolean,
   release: Schema.Boolean,
+  typing: Schema.Boolean,
   menubar: Schema.Boolean
 }
 
@@ -1725,7 +1727,14 @@ const watch = (
       )
     }
 
+    let spaced = false
+    const onKeyUp = (event: KeyboardEvent) => {
+      const link = elementOf(event.target)?.closest<HTMLElement>("a[data-menu-item]")
+      if (event.key === " " && spaced && current.open) link?.click()
+      spaced = false
+    }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === " ") spaced = !current.typing
       if (!current.open || event.defaultPrevented) return
       const chord = event.altKey || event.ctrlKey || event.metaKey
       if (event.key === "Tab" && !current.nested && !chord) {
@@ -2061,6 +2070,7 @@ const watch = (
           send(MenuMessage.MovedPointer({ value: item.getAttribute("data-menu-item")! }))
         })
         node.addEventListener("keydown", onKeyDown, { capture: true, signal })
+        node.addEventListener("keyup", onKeyUp, { capture: true, signal })
         node.addEventListener("mousedown", (event) => {
           if (blocker.is(event.target)) {
             event.preventDefault()
@@ -3363,6 +3373,7 @@ export const Menu = Html.component({
           side,
           context,
           release: context && model.releaseArmed,
+          typing: Typeahead.isTyping(model.typeahead),
           menubar: bar !== undefined
         })
       )
@@ -3507,7 +3518,7 @@ export const Menu = Html.component({
         .on("keydown", keyMessage(action), { preventDefault: true })
         .on(
           "keyup",
-          ({ key }) => key === " " ? MenuMessage.ReleasedSpace({ action }) : undefined
+          ({ key }) => key === " " ? MenuMessage.ReleasedSpace({ action: kind === "link" ? null : action }) : undefined
         )
       return shownItem
         ? own

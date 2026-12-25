@@ -565,6 +565,38 @@ describe("Menu in a document", { concurrent: false }, () => {
         assert.deepStrictEqual(log(), ["list-navigation", "picked one", "item-press"])
       }).pipe(Effect.scoped)))
 
+  it.effect("a link item is followed and picked once by Space, and by Enter in a filter, but not by a typed space", () =>
+    Effect.gen(function*() {
+      const space = (target: Element) => {
+        keydown(target, " ")
+        target.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true, cancelable: true }))
+      }
+      for (const filter of [false, true]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { log } = yield* mountCommands({ items: ["#go there", "#go"], filter })
+          const followed: Array<string> = []
+          item("go there").parentElement!.addEventListener("click", (event) => {
+            event.preventDefault()
+            followed.push((event.target as Element).getAttribute("href")!)
+          })
+          keydown(byId("commands"), "ArrowDown")
+          yield* tick
+          space(document.activeElement!)
+          if (filter) keydown(document.activeElement!, "Enter")
+          yield* tick
+          assert.deepStrictEqual(followed, filter ? ["#go there", "#go there"] : ["#go there"])
+          assert.deepStrictEqual(log().slice(1), followed.map(() => "picked #go there"))
+          if (!filter) {
+            keydown(document.activeElement!, "#")
+            yield* tick
+            space(document.activeElement!)
+            yield* tick
+            assert.strictEqual(followed.length, 1)
+          }
+        }))
+      }
+    }))
+
   it.effect("opens from the keyboard onto the first enabled item, moves focus across disabled items right away, and returns focus on Enter", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
