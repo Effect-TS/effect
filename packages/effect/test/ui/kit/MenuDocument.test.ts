@@ -597,6 +597,24 @@ describe("Menu in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("the pointer coming back to a trigger reopens the menu at once while it still fades out", () =>
+    Effect.gen(function*() {
+      const { finish } = yield* holdExits
+      const { log } = yield* mountCommands({ items: ["one"], openOnHover: true })
+      const enter = Effect.fnUntraced(function*(millis: number) {
+        mouse(byId("commands"), "mouseenter", 140, 110)
+        yield* TestClock.adjust(millis)
+        yield* tick
+      })
+      yield* enter(100)
+      mouse(document.body, "mousemove", 900, 700)
+      yield* TestClock.adjust(0)
+      yield* tick
+      yield* enter(0)
+      assert.deepStrictEqual(log(), ["trigger-hover", "trigger-hover", "trigger-hover"])
+      finish()
+    }))
+
   it.effect("a popup is named after its trigger only without a name of its own", () =>
     Effect.gen(function*() {
       const names = ["aria-label", "aria-labelledby"]

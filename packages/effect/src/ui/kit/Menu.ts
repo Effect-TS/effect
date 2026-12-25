@@ -1325,7 +1325,9 @@ const enterTrigger = (
   })
   if (disabledOf($)) return $.set(next)
   if (!props.open) {
-    return resting ? $.set(next) : $.set(next).run(WaitBeforeHoverOpen.make({ delay: message.delay }))
+    return resting
+      ? $.set(next)
+      : $.set(next).run(WaitBeforeHoverOpen.make({ delay: $.model.mounted ? 0 : message.delay }))
   }
   const stay = Command.interrupt(WaitBeforeHoverClose)
   return opensFor($.model, props, message.key, message.triggerId)
