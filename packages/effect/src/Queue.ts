@@ -492,6 +492,7 @@ export const make = <A, E = never>(
     self.strategy = options?.strategy ?? "suspend"
     self.messages = MutableList.make()
     self.scheduleRunning = false
+    self.isAdmitting = false
     self.state = {
       _tag: "Open",
       takers: new Set(),
@@ -818,7 +819,7 @@ export const offerAll: {
   // Admitting what fits and registering the rest are one step, so no take can
   // free capacity between them
   internalEffect.callbackNoSignal<Array<A>>((resume) => {
-    const remaining = offerAllUnsafe(self, messages)
+    const remaining = isAdmitting(self) ? Arr.fromIterable(messages) : offerAllUnsafe(self, messages)
     if (remaining.length === 0 || self.strategy === "dropping") {
       return resume(core.exitSucceed(remaining))
     }
@@ -1661,7 +1662,7 @@ export const takeUnsafe = <A, E>(self: Dequeue<A, E>): Exit<A, E> | undefined =>
     releaseCapacity(self)
     return core.exitSucceed(message)
   } else if (self.capacity <= 0 && self.state.offers.size > 0) {
-    const message = takeOfferUnsafe(self.state.offers)
+    const message = takeOfferUnsafe(self, self.state.offers)
     releaseCapacity(self)
     return core.exitSucceed(message)
   }
@@ -2058,7 +2059,7 @@ const takeBetweenUnsafe = <A, E>(
   }
   const messages = self.messages.length > 0
     ? MutableList.takeN(self.messages, max)
-    : [takeOfferUnsafe(self.state.offers)]
+    : [takeOfferUnsafe(self, self.state.offers)]
   releaseCapacity(self)
   return core.exitSucceed(messages)
 }
@@ -2094,9 +2095,22 @@ const awaitTake = <A, E>(self: Dequeue<A, E>, ready: () => boolean) =>
 
 const offerOrWait = <A, E>(self: Enqueue<A, E>, message: A) =>
   internalEffect.callbackNoSignal<boolean>(
-    (resume) => offerUnsafe(self, message) ? resume(exitTrue) : waitToOffer(self, { _tag: "Single", message, resume }),
+    (resume) =>
+      !isAdmitting(self) && offerUnsafe(self, message)
+        ? resume(exitTrue)
+        : waitToOffer(self, { _tag: "Single", message, resume }),
     self
   )
+
+interface QueueImpl extends Queue<any, any> {
+  // Set while a take resumes producers
+  isAdmitting: boolean
+}
+
+// Pending offers are admitted one by one. A producer resumed by this must offer
+// behind the ones still pending, and is then admitted in turn if its offer fits.
+const isAdmitting = <A, E>(self: Enqueue<A, E>): boolean =>
+  (self as QueueImpl).isAdmitting && self.state._tag === "Open" && self.state.offers.size > 0
 
 const waitToOffer = <A, E>(self: Enqueue<A, E>, entry: Queue.OfferEntry<A>) => {
   if (self.state._tag !== "Open") return resumeUnoffered(entry)
@@ -2117,19 +2131,26 @@ const resumeUnoffered = <A>(entry: Queue.OfferEntry<A>) =>
     : entry.resume(core.exitSucceed(entry.remaining.slice(entry.offset)))
 
 // Reserve a pending message for the consumer before the producer can reenter.
-const takeOfferUnsafe = <A>(offers: Set<Queue.OfferEntry<A>>): A => {
+const takeOfferUnsafe = <A, E>(self: Dequeue<A, E>, offers: Set<Queue.OfferEntry<A>>): A => {
   const entry = offers.values().next().value!
-  if (entry._tag === "Single") {
+  const message = entry._tag === "Single" ? entry.message : entry.remaining[entry.offset++]
+  if (entry._tag === "Single" || entry.offset === entry.remaining.length) {
     offers.delete(entry)
-    entry.resume(exitTrue)
-    return entry.message
-  }
-  const message = entry.remaining[entry.offset++]
-  if (entry.offset === entry.remaining.length) {
-    offers.delete(entry)
-    entry.resume(core.exitSucceed([]))
+    resumeAdmitted(self, entry)
   }
   return message
+}
+
+const resumeAdmitted = <A, E>(self: Dequeue<A, E>, entry: Queue.OfferEntry<A>) => {
+  const queue = self as unknown as QueueImpl
+  const wasAdmitting = queue.isAdmitting
+  queue.isAdmitting = true
+  try {
+    if (entry._tag === "Single") entry.resume(exitTrue)
+    else entry.resume(core.exitSucceed([]))
+  } finally {
+    queue.isAdmitting = wasAdmitting
+  }
 }
 
 const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
@@ -2146,14 +2167,19 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
     }
     return false
   }
+  // At zero capacity the buffer holds one message per waiting taker. Refill it,
+  // or a taker whose message went to another take waits beside these offers.
+  if (self.capacity <= 0) scheduleReleaseTaker(self as Queue<A, E>)
   // Resuming a producer can synchronously take, offer, or shut down this queue.
   for (const entry of self.state.offers) {
-    let n = self.capacity - self.messages.length
+    let n = (self.capacity <= 0 ? self.state.takers.size : self.capacity) - self.messages.length
     if (n <= 0) break
-    else if (entry._tag === "Single") {
+    // A producer resumed earlier in this loop can be waiting for these messages.
+    scheduleReleaseTaker(self as Queue<A, E>)
+    if (entry._tag === "Single") {
       MutableList.append(self.messages, entry.message)
       self.state.offers.delete(entry)
-      entry.resume(exitTrue)
+      resumeAdmitted(self, entry)
     } else {
       for (; entry.offset < entry.remaining.length; entry.offset++) {
         if (n === 0) return false
@@ -2161,7 +2187,7 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
         n--
       }
       self.state.offers.delete(entry)
-      entry.resume(core.exitSucceed([]))
+      resumeAdmitted(self, entry)
     }
     // The resumed producer may have replaced the state with Done.
     const state = self.state as Queue.State<A, E>
@@ -2178,7 +2204,7 @@ const takeAllUnsafe = <A, E>(self: Dequeue<A, E>) => {
     releaseCapacity(self)
     return messages
   } else if (self.state._tag !== "Done" && self.state.offers.size > 0) {
-    const messages = [takeOfferUnsafe(self.state.offers)]
+    const messages = [takeOfferUnsafe(self, self.state.offers)]
     releaseCapacity(self)
     return messages
   }
