@@ -988,8 +988,9 @@ export const Tooltip = Html.component({
     RenderedFirstFrame: ($) => shownBy($.props) ? $.evolve({ started: true }) : $.model,
     FinishedTransition: ($, { open }) =>
       open || shownBy($.props) ? $.model : $.evolve({ mounted: false, started: false }),
+    // A trigger nested in this one lies in the area too, and has the pointer to itself.
     ReturnedToHoverArea: ($) =>
-      hoverableBy($.props)
+      hoverableBy($.props) && !($.model.onTrigger && $.model.nested)
         ? $.evolve({ inArea: true }).run(Command.interrupt(WaitBeforeClosing))
         : $.model,
     FocusedTrigger: ($, { triggerId, visible }) => {
