@@ -1139,7 +1139,7 @@ export const ToastProvider = Html.component({
       transitionStatus: transition === "shown" ? undefined : transition,
       limited: stack.get(data.id)?.limited === true
     }))
-    const frontmost = model.toasts[0]?.height ?? 0
+    const frontmost = model.toasts.find((toast) => toast.transition !== "ending")?.height ?? 0
     const owner = p.id("viewport")
     // The assertive region always exists, so screen readers announce text
     // added to it. Each copy is atomic, so a new one doesn't reread the

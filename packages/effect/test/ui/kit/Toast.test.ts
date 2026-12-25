@@ -569,6 +569,36 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(height(), "120px")
     }))
 
+  it.effect("the frontmost height is that of the toast behind one that leaves, from the start of its exit", () =>
+    Effect.gen(function*() {
+      const { resize } = yield* resizeObservers
+      const leaving = { effect: { getComputedTiming: () => ({ endTime: 200 }) }, finished: new Promise(() => {}) }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const original = Element.prototype.getAnimations
+          Element.prototype.getAnimations = function(this: Element) {
+            return this.hasAttribute("data-ending-style") ? [leaving as unknown as Animation] : []
+          }
+          return original
+        }),
+        (original) => Effect.sync(() => (Element.prototype.getAnimations = original))
+      )
+      const { byId, region } = yield* mountPage(0)
+      const frontmost = () => region.style.getPropertyValue("--toast-frontmost-height")
+      for (const [id, height] of [["t1", 60], ["t2", 40]] as const) {
+        byId("post")!.click()
+        yield* tick
+        Object.defineProperty(byId(id)!, "offsetHeight", { get: () => height })
+      }
+      resize(100)
+      yield* tick
+      assert.strictEqual(frontmost(), "40px")
+      byId("drop")!.click()
+      yield* tick
+      assert.isTrue(byId("t2")!.hasAttribute("data-ending-style"))
+      assert.strictEqual(frontmost(), "60px")
+    }))
+
   it.effect("closing the last focused toast never leaves focus on the empty stack, so later toasts time out", () =>
     Effect.gen(function*() {
       const { byId, region } = yield* mountPage(200)
