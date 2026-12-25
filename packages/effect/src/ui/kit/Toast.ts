@@ -27,15 +27,15 @@
  *
  * **Anatomy**
  *
- * | Part          | Element                                         |
- * | :------------ | :---------------------------------------------- |
- * | `viewport`    | `<div>`, the landmark region that holds the toasts |
- * | `root`        | `<div>`, one toast                                 |
- * | `content`     | `<div>` inside the root, for the visible content   |
- * | `title`       | any element, the toast's label                  |
- * | `description` | any element, the toast's description            |
- * | `action`      | `<button>` for the consumer's own action           |
- * | `close`       | `<button>` that closes the toast                   |
+ * | Part          | Element                                                                          |
+ * | :------------ | :------------------------------------------------------------------------------- |
+ * | `viewport`    | `<div>`, the landmark region that holds the toasts                               |
+ * | `root`        | `<div>`, one toast                                                               |
+ * | `content`     | `<div>` inside the root, for the visible content, whose height the toast follows |
+ * | `title`       | any element, the toast's label                                                   |
+ * | `description` | any element, the toast's description                                             |
+ * | `action`      | `<button>` for the consumer's own action                                         |
+ * | `close`       | `<button>` that closes the toast                                                 |
  *
  * `viewport` takes the consumer's builder. Every other part takes
  * `{ element, toast }`, with a toast from the parts' `toasts`, and returns
@@ -453,6 +453,8 @@ type Tracked =
 
 type Report = (tracked: Tracked) => void
 
+const contentAttr = "data-toast-content"
+
 // A toast's natural height, again whenever its width or content changes.
 const measure = (node: HTMLElement, report: Report) => {
   let last = -1
@@ -478,6 +480,13 @@ const measure = (node: HTMLElement, report: Report) => {
       check()
     })
     : undefined
+  // An image that loads or a `<details>` that opens changes the height of the
+  // content alone, which no height the consumer gives the root holds back.
+  const content = node.querySelector(`[${contentAttr}]`)
+  const grown = content !== null && typeof ResizeObserver === "function"
+    ? new ResizeObserver(check)
+    : undefined
+  if (content !== null) grown?.observe(content)
   const mutation = new MutationObserver(check)
   resize?.observe(node)
   mutation.observe(node, {
@@ -488,6 +497,7 @@ const measure = (node: HTMLElement, report: Report) => {
   check()
   return () => {
     resize?.disconnect()
+    grown?.disconnect()
     mutation.disconnect()
   }
 }
@@ -1282,6 +1292,7 @@ export const ToastProvider = Html.component({
       "div",
       (b, toast: ToastItem) =>
         b.attrs({
+          [contentAttr]: "",
           "data-expanded": flag(expanded),
           "data-behind": flag(
             (stack.get(toast.id)?.index ?? 0) > 0 &&

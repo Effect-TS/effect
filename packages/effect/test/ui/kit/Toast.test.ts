@@ -100,7 +100,8 @@ const Page = Html.component({
             ...toastProvider.toasts.map((toast) =>
               toastProvider.root({ element: h.div.attr("id", toast.id), toast })
                 .children(
-                  toast.title,
+                  toastProvider.content({ element: h.div.attr("id", "content-" + toast.id), toast })
+                    .children(toast.title),
                   Undo(h, { key: toast.id, props: { id: toast.id } }),
                   toastProvider.close({
                     element: h.button.attr("id", "close-" + toast.id),
@@ -541,7 +542,7 @@ describe("ToastProvider", { concurrent: false }, () => {
 
   // Measuring writes `height: auto`, which would cut a consumer's height
   // transition short on every frame of it.
-  it.effect("a resize that keeps the width doesn't measure the toast again, and one that changes it does", () =>
+  it.effect("a resize that keeps the width doesn't measure the toast again, and one that changes it or the content does", () =>
     Effect.gen(function*() {
       const { resize } = yield* resizeObservers
       const { byId } = yield* mountPage(0)
@@ -555,12 +556,17 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(height(), "40px")
       offsetHeight = 80
-      resize(100)
+      resize(100, t1)
       yield* tick
       assert.strictEqual(height(), "40px")
-      resize(200)
+      resize(200, t1)
       yield* tick
       assert.strictEqual(height(), "80px")
+      // An image in it loads.
+      offsetHeight = 120
+      resize(200, byId("content-t1")!)
+      yield* tick
+      assert.strictEqual(height(), "120px")
     }))
 
   it.effect("closing the last focused toast never leaves focus on the empty stack, so later toasts time out", () =>

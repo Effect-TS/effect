@@ -94,22 +94,33 @@ export const holdExits = Effect.acquireRelease(
   ({ original }) => Effect.sync(() => (Element.prototype.getAnimations = original))
 )
 
-/** Replaces `ResizeObserver`. `resize` calls every observer with an entry of `width`. */
+/**
+ * Replaces `ResizeObserver`. `resize` calls every observer with an entry of
+ * `width`, or only the ones that observe `target`.
+ */
 export const resizeObservers = Effect.acquireRelease(
   Effect.sync(() => {
     const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver")
-    const callbacks: Array<(entries: ReadonlyArray<unknown>) => void> = []
+    const observers: Array<
+      { readonly callback: (entries: ReadonlyArray<unknown>) => void; readonly observed: Set<Element> }
+    > = []
     Object.defineProperty(window, "ResizeObserver", {
       configurable: true,
       value: class {
+        readonly observed = new Set<Element>()
         constructor(callback: (entries: ReadonlyArray<unknown>) => void) {
-          callbacks.push(callback)
+          observers.push({ callback, observed: this.observed })
         }
-        observe() {}
+        observe(element: Element) {
+          this.observed.add(element)
+        }
         disconnect() {}
       }
     })
-    const resize = (width = 0) => callbacks.forEach((callback) => callback([{ contentRect: { width } }]))
+    const resize = (width = 0, target?: Element) =>
+      observers.filter(({ observed }) => target === undefined || observed.has(target)).forEach(({ callback }) =>
+        callback([{ contentRect: { width } }])
+      )
     return { original, resize }
   }),
   ({ original }) =>
