@@ -94,8 +94,8 @@ export default defineConfig({
       reportsDirectory: "coverage",
       exclude
     },
-    // The shared cluster storage suite runs MSSQL alongside the other databases.
-    ...(mssqlIntegrationTestsDisabled ? { testNamePattern: /^(?!.*SqlMessageStorage > mssql > )/ } : {}),
+    // The shared cluster storage suites run MSSQL alongside the other databases.
+    ...(mssqlIntegrationTestsDisabled ? { testNamePattern: /^(?!.*Sql(?:Message|Runner)Storage > mssql > )/ } : {}),
     projects: [
       ...project("scripts", "scripts", true, { test: { include: ["**/*.test.ts"] } }),
       // Node reuses workers across effect test files, which skips re-importing
@@ -149,7 +149,20 @@ export default defineConfig({
           conditions: ["browser"]
         },
         test: {
-          environment: "jsdom"
+          environment: "jsdom",
+          exclude: [...exclude, "test/server.test.ts"]
+        }
+      }),
+      // Solid's server build reports signal writes only under "development".
+      ...project("@effect/atom-solid-server", "packages/atom/solid", true, {
+        ssr: {
+          resolve: {
+            conditions: ["node", "development"]
+          }
+        },
+        test: {
+          include: ["test/server.test.ts"],
+          server: { deps: { inline: ["solid-js"] } }
         }
       }),
       ...project("@effect/atom-vue", "packages/atom/vue", true, {

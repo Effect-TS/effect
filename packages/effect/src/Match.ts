@@ -2363,6 +2363,12 @@ export const option: <I, F, R, A, Pr, Ret, Args extends Array<any>>(
  * If any case is still unmatched, the matcher does not type-check as
  * exhaustive.
  *
+ * **Gotchas**
+ *
+ * Object patterns only match when the key is present, so
+ * `{ key: Match.undefined }` does not cover an absent optional key. Handle it
+ * with {@link not} or {@link orElse}.
+ *
  * **Example** (Ensuring all cases are covered)
  *
  * ```ts import.meta.vitest
@@ -2733,6 +2739,22 @@ export declare namespace Types {
     readonly _X: X
   }
 
+  // `Exclude`, except that members whose optional keys may be absent are kept
+  // unless `X` also covers the absent case. TypeScript ignores optionality when
+  // it relates an object to a union by its discriminants, so
+  // `{ a?: 1 | 2 }` extends `{ a: 1 } | { a: 2 }`.
+  type ExcludeMatched<I, X> = I extends X ? I extends Required<I> ? never
+    : [OmitOptional<I>] extends [X] ? never
+    : [ExtendsMember<I, X>] extends [never] ? I
+    : never
+    : I
+
+  type OmitOptional<A> = { [K in keyof A as {} extends Pick<A, K> ? never : K]: A[K] }
+
+  // Relates `A` to each member of `X` separately, which keeps nominal types, such
+  // as classes with private fields, that `OmitOptional` can not represent.
+  type ExtendsMember<A, X> = X extends unknown ? [A] extends [X] ? true : never : never
+
   /**
    * Adds a type to the exclusion filter, expanding what should be filtered out.
    *
@@ -2761,7 +2783,7 @@ export declare namespace Types {
    * @since 4.0.0
    */
   export type AddWithout<A, X> = [A] extends [Without<infer WX>] ? Without<X | WX>
-    : [A] extends [Only<infer OX>] ? Only<Exclude<OX, X>>
+    : [A] extends [Only<infer OX>] ? Only<ExcludeMatched<OX, X>>
     : never
 
   /**
@@ -2790,7 +2812,7 @@ export declare namespace Types {
    * @category utility types
    * @since 4.0.0
    */
-  export type AddOnly<A, X> = [A] extends [Without<infer WX>] ? [X] extends [WX] ? never
+  export type AddOnly<A, X> = [A] extends [Without<infer WX>] ? [ExcludeMatched<X, WX>] extends [never] ? never
     : Only<X>
     : [A] extends [Only<infer OX>] ? [X] extends [OX] ? Only<X>
       : never
@@ -2828,7 +2850,7 @@ export declare namespace Types {
    * @since 4.0.0
    */
   export type ApplyFilters<I, A> = A extends Only<infer X> ? X
-    : A extends Without<infer X> ? Exclude<I, X>
+    : A extends Without<infer X> ? ExcludeMatched<I, X>
     : never
 
   /**

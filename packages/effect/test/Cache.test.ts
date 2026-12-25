@@ -1278,9 +1278,67 @@ describe("Cache", () => {
 
             assert.strictEqual(yield* Fiber.join(first), 1)
             assert.strictEqual(yield* Fiber.join(second), 2)
+            assert.strictEqual(yield* Cache.get(cache, "k"), 2)
             assert.strictEqual(lookups(), 2)
           })
       )
+
+      it.effect.each(
+        [
+          ["invalidate", (cache: Cache.Cache<string, number, string>) => Cache.invalidate(cache, "k")],
+          [
+            "invalidateWhen",
+            (cache: Cache.Cache<string, number, string>) => Cache.invalidateWhen(cache, "k", () => true)
+          ],
+          ["invalidateAll", (cache: Cache.Cache<string, number, string>) => Cache.invalidateAll(cache)]
+        ] as const
+      )("%s stops only earlier refreshes from updating the cache", ([, invalidate]) =>
+        Effect.gen(function*() {
+          const lookups: Array<Deferred.Deferred<number, string>> = []
+          const cache = yield* Cache.makeWith((_key: string) => {
+            const result = Deferred.makeUnsafe<number, string>()
+            lookups.push(result)
+            return Deferred.await(result)
+          }, {
+            capacity: 1,
+            timeToLive: (exit) => Exit.isFailure(exit) ? 0 : "1 hour"
+          })
+          const refresh = Cache.refresh(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+
+          yield* Cache.set(cache, "k", 0)
+          const first = yield* refresh
+          const second = yield* refresh
+          yield* invalidate(cache)
+          yield* Deferred.succeed(lookups[0], 1)
+          assert.strictEqual(yield* Fiber.join(first), 1)
+          assert.isFalse(yield* Cache.has(cache, "k"))
+
+          yield* Cache.set(cache, "k", 2)
+          const third = yield* refresh
+          yield* Deferred.fail(lookups[1], "zero TTL")
+          assert.deepStrictEqual(yield* Fiber.await(second), Exit.fail("zero TTL"))
+          assert.strictEqual(yield* Cache.get(cache, "k"), 2)
+
+          yield* Deferred.succeed(lookups[2], 3)
+          yield* Fiber.join(third)
+          assert.strictEqual(yield* Cache.get(cache, "k"), 3)
+        }))
+
+      it.effect("invalidate stops a refresh from restoring an evicted key", () =>
+        Effect.gen(function*() {
+          const { gate, lookup, started } = yield* makeGatedLookup
+          const cache = yield* Cache.make({ capacity: 1, lookup })
+
+          yield* Cache.set(cache, "a", 0)
+          const refresh = yield* Cache.refresh(cache, "a").pipe(Effect.forkChild)
+          yield* Deferred.await(started)
+          yield* Cache.set(cache, "b", 99)
+          yield* Cache.invalidate(cache, "a")
+          yield* Deferred.succeed(gate, undefined)
+
+          yield* Fiber.join(refresh)
+          assert.deepStrictEqual(Array.from(yield* Cache.keys(cache)), ["b"])
+        }))
     })
 
     describe("invalidateAll", () => {

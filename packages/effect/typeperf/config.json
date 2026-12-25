@@ -189,6 +189,10 @@
         {
           "name": "context-menu",
           "file": "suites/ui/fixtures/context-menu.ts"
+        },
+        {
+          "name": "nested-view-count-10",
+          "file": "suites/ui/fixtures/nested-view-count-10.ts"
         }
       ]
     }

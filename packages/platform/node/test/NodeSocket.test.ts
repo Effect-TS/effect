@@ -365,6 +365,69 @@ describe("Socket", { concurrent: false }, () => {
       assert.strictEqual(received, "firstsecond")
     }))
 
+  it.live("fails writes after the duplex closes while the reader scope stays open", () =>
+    Effect.gen(function*() {
+      const duplex = yield* makePassThrough
+      const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
+      const writer = yield* socket.writer
+      const { pull } = yield* socket.reader
+      duplex.destroy()
+      const close = yield* Effect.flip(pull)
+      assert.strictEqual(close.reason._tag, "SocketCloseError")
+      const writeError = yield* Effect.flip(writer.write("hello")).pipe(Effect.timeout("1 second"))
+      assert.strictEqual(writeError.reason._tag, "SocketWriteError")
+      const writeAllError = yield* Effect.flip(writer.writeAll(["hello", "world"])).pipe(Effect.timeout("1 second"))
+      assert.strictEqual(writeAllError.reason._tag, "SocketWriteError")
+    }))
+
+  it.live("fails writes with the stream error when the duplex destroys itself during write", () =>
+    Effect.gen(function*() {
+      const cause = new Error("write failed")
+      const duplex = new Duplex({
+        read() {},
+        write(_chunk, _encoding, callback) {
+          this.destroy(cause)
+          callback(cause)
+        }
+      })
+      const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
+      const writer = yield* socket.writer
+      yield* socket.reader
+      const error = yield* Effect.flip(writer.writeAll(["hello", "world"])).pipe(Effect.timeout("1 second"))
+      assert.strictEqual(error.reason._tag, "SocketWriteError")
+      assert.strictEqual(error.reason.cause, cause)
+    }))
+
+  it.live("fails client writes after the peer destroys the TCP connection", () =>
+    Effect.gen(function*() {
+      const server = yield* Effect.acquireRelease(
+        Effect.callback<Net.Server>((resume) => {
+          const server = Net.createServer((conn) => conn.once("data", () => conn.destroy()))
+          server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)))
+        }),
+        (server) => Effect.sync(() => server.close())
+      )
+      const socket = yield* NodeSocket.makeNet({
+        host: "127.0.0.1",
+        port: (server.address() as Net.AddressInfo).port
+      })
+      const writer = yield* socket.writer
+      const { pull } = yield* socket.reader
+      yield* writer.write("hello")
+      const close = yield* Effect.flip(pull)
+      assert.strictEqual(close.reason._tag, "SocketCloseError")
+      // Node accepts writes until the closing socket is destroyed, then every write must fail.
+      const error = yield* writer.write("hello").pipe(
+        Effect.andThen(Effect.sleep("10 millis")),
+        Effect.forever,
+        Effect.flip,
+        Effect.timeout("2 seconds")
+      )
+      assert.strictEqual(error.reason._tag, "SocketWriteError")
+      const next = yield* Effect.flip(writer.write("hello")).pipe(Effect.timeout("1 second"))
+      assert.strictEqual(next.reason._tag, "SocketWriteError")
+    }))
+
   it.live("respects a zero open timeout", () =>
     Effect.gen(function*() {
       const socket = yield* NodeSocket.fromDuplex(Effect.never, { openTimeout: 0 })

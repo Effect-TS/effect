@@ -1,5 +1,18 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Context, Deferred, Duration, Effect, Fiber, Layer, Metric, Predicate, Ref } from "effect"
+import {
+  Array,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  Metric,
+  Predicate,
+  Ref,
+  References
+} from "effect"
 import { HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
 import { OtlpExporter, OtlpMetrics, OtlpSerialization } from "effect/observability"
 import { TestClock } from "effect/testing"
@@ -60,6 +73,58 @@ describe("OtlpMetrics", () => {
         findMetric(first, "repro_counter")?.sum?.dataPoints[0].startTimeUnixNano
       )
     }))
+
+  it.effect("warns about partial successes without retrying", () => {
+    const bodies: Array<OtlpExportRequest> = []
+    const warnings: Array<unknown> = []
+    const acknowledgements = [
+      JSON.stringify({ partialSuccess: { rejectedDataPoints: "1", errorMessage: "field limit exceeded" } }),
+      "not json",
+      "{}",
+      // Never closes, so the flush only finishes if reading stops at the size limit.
+      new ReadableStream({ start: (controller) => controller.enqueue(new Uint8Array(64 * 1024 + 1)) }),
+      JSON.stringify({ partialSuccess: { errorMessage: "slow down" } })
+    ]
+    const logger = Logger.make(({ fiber, message }) => {
+      warnings.push([message, fiber.getRef(References.CurrentLogAnnotations).module])
+    })
+    const client = HttpClient.make((request) => {
+      assert(request.body._tag === "Uint8Array")
+      bodies.push(JSON.parse(new TextDecoder().decode(request.body.body)))
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(acknowledgements[bodies.length - 1])))
+    })
+    return Effect.gen(function*() {
+      yield* Metric.update(Metric.counter("alpha"), 1)
+      yield* Metric.update(Metric.counter("beta"), 1)
+      const { flush } = yield* OtlpExporter.Flusher
+      for (const _ of acknowledgements) {
+        yield* flush
+        yield* TestClock.adjust("1 second")
+      }
+
+      assert.deepStrictEqual(
+        bodies.map((body) => ["alpha", "beta"].map((name) => findMetric(body, name)?.sum?.dataPoints[0].asDouble)),
+        [[1, 1], [0, 0], [0, 0], [0, 0], [0, 0]]
+      )
+      assert.deepStrictEqual(warnings, [
+        [["OTLP partial success", { rejected: 1, message: "field limit exceeded" }], "OtlpMetrics"],
+        [["OTLP partial success", { rejected: 0, message: "slow down" }], "OtlpMetrics"]
+      ])
+    }).pipe(
+      Effect.provide(
+        OtlpMetrics.layer({
+          url: "http://localhost:4318/v1/metrics",
+          resource: { serviceName: "repro" },
+          temporality: "delta",
+          exportInterval: "1 hour"
+        }).pipe(
+          Layer.provide([OtlpSerialization.layerJson, Layer.succeed(HttpClient.HttpClient, client)])
+        )
+      ),
+      Effect.provide(Logger.layer([logger])),
+      Effect.provideService(Metric.MetricRegistry, new Map())
+    )
+  })
 
   it.effect("serializes overlapping flushes and sends a fresh delta snapshot", () =>
     Effect.scoped(Effect.gen(function*() {
@@ -442,6 +507,15 @@ describe("OtlpMetrics", () => {
         assert.strictEqual(points[2]?.startTimeUnixNano, points[0]?.startTimeUnixNano)
       }).pipe(Effect.provide(TestLayerDelta), Effect.provideService(Metric.MetricRegistry, new Map())))
   })
+
+  it.effect("snapshot covers the interval from startTime to now", () =>
+    Effect.gen(function*() {
+      yield* TestClock.adjust("1 second")
+      yield* Metric.update(Metric.counter("counter"), 1)
+      const [metric] = yield* OtlpMetrics.snapshot({ startTime: 5n })
+      const point = metric.sum?.dataPoints[0]
+      assert.deepStrictEqual([point?.startTimeUnixNano, point?.timeUnixNano], ["5", "1000000000"])
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("maps unit attributes to UCUM", () =>
     Effect.gen(function*() {

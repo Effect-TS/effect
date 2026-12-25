@@ -37,7 +37,7 @@ import {
   UiSchema,
   View
 } from "effect/ui"
-import { Html, HtmlCommand } from "effect/ui/html"
+import { Html, HtmlCommand, HtmlServer } from "effect/ui/html"
 import * as hydrateRun from "effect/ui/internal/hydrateRun"
 import * as runtime from "effect/ui/internal/runtime"
 import { Locator, Story, TestHost } from "effect/ui/testing"
@@ -7108,6 +7108,21 @@ describe("Runtime", () => {
       assert.strictEqual(Locator.textOf(container), "-6+")
       assert.isAbove(testHost.host.commits(), 1)
     })))
+
+  it.effect("Renderer.hydrate restores saved Models on fresh host nodes, falling back to init", () =>
+    Effect.gen(function*() {
+      const { state } = yield* HtmlServer.renderToHtml(Counter, { initial: 41 }, { key: "one" })
+      const host = TestHost.makeHost()
+      const hydrate = (state: Renderer.State) =>
+        Renderer.hydrate(Counter, { props: { initial: 0 }, container: host.createElement("root", {}), state }).pipe(
+          Effect.provide(Renderer.layer(host))
+        )
+      const restored = yield* hydrate(state)
+      assert.strictEqual(restored.path, "/Counter[one]")
+      assert.deepStrictEqual(restored.model(), { count: 41 })
+      const fallback = yield* hydrate({ ...state, "/Counter[one]": { count: "invalid" } })
+      assert.deepStrictEqual(fallback.model(), { count: 0 })
+    }))
 
   it.effect("Renderer.instanceAt finds the instance that owns a host node, until it unmounts", () =>
     provideHost(Effect.gen(function*() {

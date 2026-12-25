@@ -28,6 +28,13 @@ export const open = (path: string): string => `<!--[${escape(path)}-->`
 export const close = (path: string): string => `<!--]${escape(path)}-->`
 
 /**
+ * On a script that holds one late query result, the path of the root it belongs to.
+ *
+ * @internal
+ */
+export const late = "data-eui-late"
+
+/**
  * Reads a comment's data as a marker.
  *
  * @internal

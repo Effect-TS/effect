@@ -1,4 +1,4 @@
-import type { Session } from "#domain/Session"
+import type { Session } from "#domain/session/Session"
 import type { Html } from "effect/ui/html"
 
 const StatCard = <M>(h: Html.H<M>, title: string, value: string) =>

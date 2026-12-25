@@ -226,7 +226,7 @@ export const payloadOf = (
     case "pointerenter":
     case "pointerleave": {
       const e = event as PointerEvent
-      return {
+      const payload = {
         button: e.button ?? 0,
         x: e.clientX ?? 0,
         y: e.clientY ?? 0,
@@ -234,6 +234,9 @@ export const payloadOf = (
         pointerId: e.pointerId ?? -1,
         pointerType: pressedWith(name, event, pointer)
       }
+      if (name === "contextmenu" || name.startsWith("pointer")) return payload
+      // A `CustomEvent` of the same name carries any `detail`, and a plain `Event` none.
+      return { ...payload, clickCount: typeof e.detail === "number" ? e.detail : 0 }
     }
     case "keydown":
     case "keyup": {

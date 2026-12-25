@@ -663,4 +663,59 @@ describe("Match", () => {
       })
     )
   })
+
+  it("exhaustive rejects object patterns when an optional key may be absent", () => {
+    // https://github.com/Effect-TS/effect/issues/12195
+    type User = { readonly name: string; readonly nickname?: string }
+    const byNickname = Match.type<User>().pipe(
+      Match.when({ nickname: Match.string }, (user) => `hi ${user.nickname}`),
+      Match.when({ nickname: Match.undefined }, (user) => `hi ${user.name}`)
+    )
+    byNickname.pipe(Match.orElse((user) => {
+      expect(user).type.toBe<User>()
+    }))
+    // @ts-expect-error Argument of type
+    Match.exhaustive(byNickname)
+
+    type Member = { readonly name: string; readonly role?: "a" | "b" }
+    const byRole = Match.type<Member>().pipe(
+      Match.when({ role: "a" }, () => "a"),
+      Match.when({ role: "b" }, () => "b")
+    )
+    // @ts-expect-error Argument of type
+    Match.exhaustive(byRole)
+
+    type ExplicitUser = { readonly name: string; readonly nickname: string | undefined }
+    expect(
+      Match.type<ExplicitUser>().pipe(
+        Match.when({ nickname: Match.string }, (user) => `hi ${user.nickname}`),
+        Match.when({ nickname: Match.undefined }, (user) => `hi ${user.name}`),
+        Match.exhaustive
+      )
+    ).type.toBe<(u: ExplicitUser) => string>()
+
+    type TaggedOptional = { readonly kind: "a" | "b"; readonly nickname?: string }
+    expect(
+      Match.type<TaggedOptional>().pipe(
+        Match.when({ kind: "a" }, () => "a"),
+        Match.when({ kind: "b" }, () => "b"),
+        Match.exhaustive
+      )
+    ).type.toBe<(u: TaggedOptional) => string>()
+
+    class PrivateOptional {
+      readonly _tag = "PrivateOptional"
+      readonly nickname?: string
+      private readonly secret = "secret"
+      reveal() {
+        return this.secret
+      }
+    }
+    expect(
+      Match.type<PrivateOptional>().pipe(
+        Match.tag("PrivateOptional", () => "a"),
+        Match.exhaustive
+      )
+    ).type.toBe<(u: PrivateOptional) => string>()
+  })
 })

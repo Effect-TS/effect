@@ -4,6 +4,21 @@ import { SchemaCompiler, SchemaJITCompiler } from "effect/schema"
 import { deepStrictEqual, strictEqual, throws } from "../utils/assert.ts"
 
 describe("SchemaCompiler", () => {
+  it("passes only the public arguments to a custom decoder for a missing field", () => {
+    const field = Schema.optionalKey(Schema.String)
+    const schema = Schema.Struct({ id: Schema.FiniteFromString, field })
+    const calls: Array<ReadonlyArray<unknown>> = []
+    SchemaCompiler.set(field.ast, {
+      decodeEffect(...args) {
+        calls.push(args)
+        return Effect.succeed("default")
+      }
+    })
+    SchemaJITCompiler.enable(schema.ast)
+    deepStrictEqual(Schema.decodeUnknownSync(schema)({ id: "1" }), { id: 1, field: "default" })
+    deepStrictEqual(calls, [[SchemaCompiler.missing, SchemaAST.defaultParseOptions]])
+  })
+
   it("resolves a type guard on first invocation", () => {
     const schema = Schema.String.annotate({ title: "lazy type guard" })
     const ast = SchemaAST.toType(schema.ast)

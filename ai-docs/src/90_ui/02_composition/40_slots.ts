@@ -4,7 +4,7 @@
  * Pass markup and children into a component's named slots, and when to use
  * slots over headless.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

@@ -114,12 +114,12 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     initial
   )
 
-  await page.goto(url + "menu.html")
+  await page.goto(url + "menu.html?check")
   await page.locator("#menu").click()
   await page.getByRole("menuitem", { name: "More" }).click()
   await page.getByRole("menuitem", { name: "Cherry" }).click()
   await page.locator("#close").click()
   await page.waitForTimeout(100)
   const nested = await page.evaluate(() => document.activeElement.id)
-  expect(nested === "menu", "A submenu pick's dialog gives focus back to the root trigger", nested)
+  expect(nested === "menu", "A submenu pick's dialog with an autofocus element gives focus back to the root trigger", nested)
 }, { root: import.meta.dirname })

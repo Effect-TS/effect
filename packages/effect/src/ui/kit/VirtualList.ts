@@ -152,6 +152,14 @@
  * margin in place of the block ones. A `viewport` needs a bounded height
  * (width when horizontal) and an `overflow` that scrolls.
  *
+ * With `followEnd`, `viewport` and `list` also write an `anchor-name`, and a
+ * hidden element in the `<html>` element, or the dialog or popover around the
+ * list, follows their sizes. This lets the list tell the browser moving the
+ * scroll position back as content shrinks from a scroll by a script. Without
+ * CSS anchor positioning, or if anything else in the viewport changes size at
+ * the same time, the list can lose its end when content shrinks and regrows at
+ * once.
+ *
  * **Limits**
  *
  * - `list` carries the component's mount, so it can't take a mount of your own.
@@ -387,7 +395,8 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * height, and `length` is the list's height from its first item's top.
  *
  * `firstOffset` is how far the viewport's top is into `first`, the
- * `offset` of an `Index` or `Key` target that comes back to it.
+ * `offset` of an `Index` or `Key` target that comes back to it. It's
+ * negative when the viewport starts in the gap before `first`.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -422,6 +431,7 @@ const TrackVirtualListArgs = {
   epoch: Schema.Number,
   measure: Schema.Boolean,
   inset: Schema.Number,
+  gap: Schema.Number,
   first: Virtualizer.Bounds,
   last: Virtualizer.Bounds,
   threshold: Schema.NullOr(Schema.Number),
@@ -439,6 +449,63 @@ const TrackVirtualListArgs = {
 }
 
 type TrackVirtualListArgs = Schema.Struct<typeof TrackVirtualListArgs>["Type"]
+
+/**
+ * Records the lowest scroll limit the viewport has had, even if it has since
+ * moved back up. Reading sizes later would miss that, but a hidden scroller as
+ * tall as the viewport, around content as tall as the list, is clamped in the
+ * same layouts. Without anchor positioning it never moves.
+ */
+const limitProbe = (list: HTMLElement, viewport: HTMLElement | null, horizontal: boolean) => {
+  const document = list.ownerDocument
+  const append = (parent: Node, style: string) => {
+    const element = document.createElement("div")
+    element.style.cssText = style
+    return parent.appendChild(element)
+  }
+  const sizeOf = (host: HTMLElement | null, fallback: string) =>
+    host === null
+      ? "0px"
+      : `anchor-size(${document.defaultView!.getComputedStyle(host).getPropertyValue("anchor-name").split(",")[0]} ${
+        horizontal ? "width" : "height"
+      },${fallback})`
+  // An anchor in the top layer only sizes what is in there with it.
+  const root = list.getRootNode()
+  // Only a positioned element can take an anchor's size, so this one passes the
+  // list's on as its width, which percentage padding resolves against. Scaled to
+  // nothing, it can't extend a page. WebKit lays out the fallback sizes first,
+  // so they must leave room to scroll.
+  const element = append(
+    list.closest("dialog,[popover]") ?? (root === document ? document.documentElement : root),
+    `position:fixed;left:0;top:0;transform:scale(0);writing-mode:horizontal-tb;visibility:hidden;width:${
+      sizeOf(list === viewport ? null : list, "10000000px")
+    };height:${sizeOf(viewport, "0px")}`
+  )
+  element.setAttribute("aria-hidden", "true")
+  const scroller = append(element, "height:100%;overflow:hidden;overflow-anchor:none")
+  const content = append(scroller, "padding-top:100%")
+  // Scroll offsets are in the zoomed pixels of their own scroller.
+  element.style.setProperty("zoom", String(list.currentCSSZoom / element.currentCSSZoom))
+  const room = () => scroller.scrollHeight - scroller.clientHeight
+  // The size of everything else in the viewport, such as its padding.
+  let rest = 0
+  let armed = 0
+  return {
+    viewport,
+    horizontal,
+    element,
+    arm: (limit: number) => {
+      const next = rest + limit - room()
+      if (next !== rest) content.style.marginTop = (rest = next) + "px"
+      scroller.scrollTop = 1e9
+      armed = scroller.scrollTop
+    },
+    // If anything else changed size, the viewport may never have had this limit.
+    // A change that has since been undone can't be seen.
+    clamped: (top: number, limit: number) =>
+      scroller.scrollTop < armed && Math.abs(top - scroller.scrollTop) < 1 && Math.abs(room() - limit) < 1
+  }
+}
 
 const TrackVirtualList = Mount.makeStream(
   "TrackVirtualList",
@@ -475,6 +542,7 @@ const TrackVirtualList = Mount.makeStream(
         let pinned: Virtualizer.ScrollRequest | null = null
         let seen = 0
         let range = 0
+        let probe: ReturnType<typeof limitProbe> | null = null
         let focused: {
           readonly item: Element
           readonly ref: Virtualizer.ItemRef
@@ -580,14 +648,18 @@ const TrackVirtualList = Mount.makeStream(
           if (hidden()) return
           seen = scrollTop()
           range = extent()
+          probe?.arm(range)
         }
-        // Shrinking content can clamp scrollTop near the rounded scroll range.
-        // Record the clamp so subsequent scrolls count as movement.
-        const moved = () => {
+        // Shrinking content or a growing viewport clamps scrollTop near the
+        // rounded scroll limit, even if the limit has moved back up since.
+        const clamped = () => {
           const top = scrollTop()
-          const max = extent()
-          const user = !Virtualizer.same(top, seen) &&
-            (max >= range || top > seen || top < max - 1.5)
+          const limit = extent()
+          return top < seen && ((limit < range && top >= limit - 1.5) || probe?.clamped(top, limit) === true)
+        }
+        // Record a clamp so subsequent scrolls count as movement.
+        const moved = () => {
+          const user = !Virtualizer.same(scrollTop(), seen) && !clamped()
           if (!user) look()
           return user
         }
@@ -625,7 +697,7 @@ const TrackVirtualList = Mount.makeStream(
           }
         }
 
-        const keepAnchor = () => {
+        const keepAnchor = (clamp = false) => {
           if (anchor === null || hidden()) return false
           const { id, placed, top } = anchor
           const item = itemsOf().find((item) => identity(item) === id)
@@ -634,6 +706,8 @@ const TrackVirtualList = Mount.makeStream(
           const target = top + (placed < -0.5 ? 0 : placement(view) - placed)
           const rect = placedAt(item)
           const delta = rect.top - view - target
+          // A clamp stops at the end, so only undoing a real scroll would move forward.
+          if (clamp && delta >= 0.5) return false
           const to = scrollTop() + delta
           scrollBy(delta)
           const nextPlaced = placement(view)
@@ -651,7 +725,9 @@ const TrackVirtualList = Mount.makeStream(
           for (const item of itemsOf()) {
             const rect = placedAt(item)
             const top = rect.top - zero
-            if (top > start + 0.5) return null
+            // In a row gap, keep the next item with a negative offset. Farther away
+            // the viewport may be over items that aren't rendered.
+            if (top > start + args.gap + 0.5) return null
             if (rect.bottom - zero > start) {
               return { ...refOf(item), offset: start - top }
             }
@@ -987,9 +1063,9 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
-          // Already-seen scrolls and input-free shifts (e.g. a regrown clamp) go through sync.
+          // Already-seen scrolls, clamps and input-free shifts (e.g. a regrown clamp) go through sync.
           if (
-            scrollTop() === seen ||
+            scrollTop() === seen || clamped() ||
             (!input && args.threshold !== null && gap <= args.threshold)
           ) {
             sync()
@@ -1000,6 +1076,19 @@ const TrackVirtualList = Mount.makeStream(
           capture()
           gap = Infinity
           report(null)
+        }
+
+        // Only following the end depends on telling a regrown clamp from a scroll.
+        const track = () => {
+          const following = args.threshold !== null
+          if (
+            following
+              ? probe?.viewport === ownViewport && probe.horizontal === args.horizontal && probe.element.isConnected
+              : probe === null
+          ) return
+          probe?.element.remove()
+          probe = following ? limitProbe(list, ownViewport, args.horizontal) : null
+          probe?.arm(range)
         }
 
         const bind = () => {
@@ -1054,6 +1143,7 @@ const TrackVirtualList = Mount.makeStream(
         const sync = () => {
           if (disposed) return
           bind()
+          track()
           refocus()
           const request = args.request
           const fresh = args.fresh
@@ -1086,8 +1176,11 @@ const TrackVirtualList = Mount.makeStream(
           } else {
             // Without input, count only the offset moved back so a regrown clamp stays within threshold.
             const back = seen - scrollTop()
-            const shifted = back !== 0
-            if (interrupted()) {
+            const clamp = clamped()
+            // Rounded scroll ranges can leave a followed end up to 1px away.
+            const ended = args.threshold !== null && gap <= Virtualizer.edgeThreshold
+            // During input, a clamp short of the end may be a real scroll, so don't follow.
+            if (interrupted() || (clamp && ended && input && toEnd() >= 0.5)) {
               gap = input ? Infinity : gap + Math.max(0, back)
             }
             let kept = false
@@ -1103,7 +1196,10 @@ const TrackVirtualList = Mount.makeStream(
               gap = Infinity
             } else {
               halt()
-              kept = !shifted && keepAnchor()
+              // Keep the anchor through a clamp, unless at the end, but never undo a scroll.
+              kept = (back === 0 || (clamp && !ended)) && keepAnchor(clamp)
+              // Measure the gap again, so rounding doesn't count as the end moving away.
+              if (kept && clamp && toEnd() <= gap + 1.5) gap = Infinity
             }
             if (!kept) capture()
             report(null)
@@ -1221,6 +1317,7 @@ const TrackVirtualList = Mount.makeStream(
             clearTimeout(endTimer)
             clearTimeout(inputTimer)
             clearTimeout(rebind)
+            probe?.element.remove()
             resizeObserver?.disconnect()
             mutationObserver?.disconnect()
             structureObserver?.disconnect()
@@ -1381,6 +1478,10 @@ export const VirtualList = Html.component({
       ...spacer("after", after)
     ]
 
+    // Names what `limitProbe` follows.
+    const anchor = (part: string) =>
+      Virtualizer.endThreshold(props) === null ? "" : `anchor-name:--${id.replace(/[^\w-]/g, "_")}-${part};`
+
     return {
       items: plan.items,
       count,
@@ -1392,7 +1493,7 @@ export const VirtualList = Html.component({
         b.attrs({
           [viewportAttr]: id,
           tabindex: model.overflowing ? "0" : "-1"
-        }).forward(ownStyle("overflow-anchor:none"))),
+        }).forward(ownStyle(anchor("viewport") + "overflow-anchor:none"))),
       table: p.part(
         ["table", "div"],
         (b) =>
@@ -1421,6 +1522,7 @@ export const VirtualList = Html.component({
             epoch: plan.epoch,
             measure: props.measure !== false,
             inset,
+            gap: plan.gap,
             first: plan.first,
             last: plan.last,
             threshold: Virtualizer.endThreshold(props),
@@ -1438,14 +1540,14 @@ export const VirtualList = Html.component({
           .forward((node) => {
             if (table) {
               const built = View.build(
-                ownStyle("overflow-anchor:none")(node),
+                ownStyle(anchor("list") + "overflow-anchor:none")(node),
                 []
               )
               return { ...built, children: withSpacers(built.children) }
             }
             const style = absolute
-              ? `position:relative;padding-block-start:0px;padding-block-end:${inset + total}px`
-              : `padding-${axis}-start:${before + inset}px;padding-${axis}-end:${after}px`
+              ? `${anchor("list")}position:relative;padding-block-start:0px;padding-block-end:${inset + total}px`
+              : `${anchor("list")}padding-${axis}-start:${before + inset}px;padding-${axis}-end:${after}px`
             return ownStyle(style + ";overflow-anchor:none")(
               defaults(node, { role: "list" })
             )

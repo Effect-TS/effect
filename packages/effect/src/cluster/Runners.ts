@@ -197,7 +197,8 @@ export const make: (
 
   function notifyWith<E>(
     message: Message.Outgoing<any>,
-    afterPersist: (message: Message.Outgoing<any>, isDuplicate: boolean) => Effect.Effect<void, E>
+    afterPersist: (message: Message.Outgoing<any>, isDuplicate: boolean) => Effect.Effect<void, E>,
+    discard = false
   ): Effect.Effect<void, E | PersistenceError> {
     const rpc = message.rpc as any as Rpc.AnyWithProps
     const persisted = Context.get(rpc.annotations, Persisted)
@@ -238,7 +239,12 @@ export const make: (
           if (Option.isSome(lastReceivedReply) && lastReceivedReply.value._tag === "WithExit") {
             return message.respond(lastReceivedReply.value.withRequestId(message.envelope.requestId))
           }
-          requestIdRewrites.set(message.envelope.requestId, originalId)
+          // Only a caller awaiting replies needs its follow-up envelopes
+          // rerouted. A discarded call never receives the final reply that
+          // removes the rewrite.
+          if (!discard) {
+            requestIdRewrites.set(message.envelope.requestId, originalId)
+          }
           return afterPersist(
             new Message.OutgoingRequest({
               ...message,
@@ -499,7 +505,7 @@ export const make: (
         return options.notify(options_).pipe(
           Effect.andThen(replyFromStorage(message))
         )
-      })
+      }, discard)
     },
     notifyLocal(options) {
       const message = options.message
@@ -520,7 +526,7 @@ export const make: (
           notifyEntity(message),
           options.storageOnly ? replyFromStorage(message) : replyFromStorageWithWake(message)
         )
-      })
+      }, options.discard)
     }
   })
 })

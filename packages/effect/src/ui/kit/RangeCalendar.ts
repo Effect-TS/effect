@@ -20,7 +20,7 @@
  *
  * Use each entry of `months` for its own `heading`, `grid`, `cell` and
  * `day`, as in `Calendar`. The parts take the same arguments and add no
- * markup. The parts object also exposes `weekdays` and
+ * markup. The parts object also exposes `weekdays`, `dayNumber` and
  * `anchor`: the first day of a range in progress, or `null`.
  *
  * Inside a `Field`, apply `field.group` to `root`, `field.member` to each
@@ -35,6 +35,9 @@
  * order. Pressing the anchor again picks that one day. An unavailable day
  * can't be an anchor or an end, but a range may span unavailable days:
  * validate that in the consumer.
+ *
+ * As in `Calendar`, `calendar: "persian"` shows Jalali months, and the range
+ * stays a pair of midnight-UTC dates.
  *
  * **Data attributes**
  *
@@ -113,7 +116,7 @@
  *                   ...week.map((date) =>
  *                     month.cell({ element: h.td, date }).children(
  *                       month.day({ element: h.button, date }).children(
- *                         String(DateTime.getPartUtc(date, "day"))
+ *                         rangeCalendar.dayNumber(date)
  *                       )
  *                     )
  *                   )
@@ -145,11 +148,13 @@ import { flag, type Keyed } from "./internal/attributes.ts"
 import {
   CalendarDate,
   CalendarGridPropsFields,
+  CalendarSystem,
   isCopy,
   isOutOfRange,
   normalizeOptional,
   sameDay,
-  toDay
+  toDay,
+  windowOf
 } from "./internal/calendar.ts"
 import { isHover } from "./internal/interaction.ts"
 
@@ -160,9 +165,10 @@ import { isHover } from "./internal/interaction.ts"
  *
  * - `value`: the committed range, or `null`. Both ends are normalized with
  *   `DateTime.removeTime`, and a `start` after `end` is read in order.
- * - The rest are `Calendar`'s: `month`, `months`, `today`, `min`, `max`,
- *   `unavailable`, `firstDayOfWeek`, `locale`, `disabled` and `readOnly`. A
- *   disabled or read-only range calendar sets no anchor and shows no preview.
+ * - The rest are `Calendar`'s: `calendar`, `month`, `months`, `today`,
+ *   `min`, `max`, `unavailable`, `firstDayOfWeek`, `locale`, `disabled` and
+ *   `readOnly`. A disabled or read-only range calendar sets no anchor and
+ *   shows no preview.
  *
  * @stability experimental
  * @category schemas
@@ -172,6 +178,7 @@ export const RangeCalendarProps = Schema.Struct({
   value: Schema.NullOr(
     Schema.Struct({ start: CalendarDate, end: CalendarDate })
   ),
+  calendar: Schema.optional(CalendarSystem),
   ...CalendarGridPropsFields
 })
 
@@ -339,42 +346,46 @@ export const RangeCalendar = Html.component({
         RequestedMonth: ({ month }) => RangeCalendarMessage.RequestedMonth({ month })
       },
       parts: (calendar) => {
-        const visible = {
-          monthStart: calendar.months[0].month,
-          months: calendar.months.length
+        const visible = windowOf(
+          calendar.months[0].month,
+          calendar.months.length,
+          props.calendar
+        )
+        const wrap = (month: typeof calendar.months[0]) => {
+          const grid = windowOf(month.month, 1, props.calendar)
+          return {
+            ...month,
+            grid: p.part(month.grid, (b) => b.attr("aria-multiselectable", "true")),
+            cell: View.wrapPart(
+              cellPart,
+              <B extends Keyed<"td">>(
+                { date, element }: {
+                  readonly element: B
+                  readonly date: DateTime.DateTime
+                }
+              ): ReturnType<B["attr"]> => {
+                const day = toDay(date)
+                return cellPart(month.cell({ element, date: day }), day)
+              }
+            ),
+            day: View.wrapPart(
+              dayPart,
+              <B extends Keyed<"button">>(
+                { date, element }: {
+                  readonly element: B
+                  readonly date: DateTime.DateTime
+                }
+              ): ReturnType<B["attr"]> => {
+                const day = toDay(date)
+                return dayPart(
+                  month.day({ element, date: day }),
+                  day,
+                  isCopy(visible, grid, day) || isOutOfRange(day, min, max)
+                )
+              }
+            )
+          }
         }
-        const wrap = (month: typeof calendar.months[0]) => ({
-          ...month,
-          grid: p.part(month.grid, (b) => b.attr("aria-multiselectable", "true")),
-          cell: View.wrapPart(
-            cellPart,
-            <B extends Keyed<"td">>(
-              { date, element }: {
-                readonly element: B
-                readonly date: DateTime.DateTime
-              }
-            ): ReturnType<B["attr"]> => {
-              const day = toDay(date)
-              return cellPart(month.cell({ element, date: day }), day)
-            }
-          ),
-          day: View.wrapPart(
-            dayPart,
-            <B extends Keyed<"button">>(
-              { date, element }: {
-                readonly element: B
-                readonly date: DateTime.DateTime
-              }
-            ): ReturnType<B["attr"]> => {
-              const day = toDay(date)
-              return dayPart(
-                month.day({ element, date: day }),
-                day,
-                isCopy(visible, month.month, day) || isOutOfRange(day, min, max)
-              )
-            }
-          )
-        })
         const [first, ...rest] = calendar.months
         return {
           ...calendar,

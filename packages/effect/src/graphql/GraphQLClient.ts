@@ -906,9 +906,13 @@ const makeTestMethod = (operation: GraphQL.Any, handler: ErasedTestHandler | und
   if (handler === undefined) {
     const unimplemented = () => {
       const prevLimit = getStackTraceLimit()
+      let error: globalThis.Error
       setStackTraceLimit(2)
-      const error = new Error(`GraphQLClient: Unimplemented operation "${operation.name}"`)
-      setStackTraceLimit(prevLimit)
+      try {
+        error = new Error(`GraphQLClient: Unimplemented operation "${operation.name}"`)
+      } finally {
+        setStackTraceLimit(prevLimit)
+      }
       error.name = "UnimplementedError"
       return subscription ? Stream.die(error) : Effect.die(error)
     }

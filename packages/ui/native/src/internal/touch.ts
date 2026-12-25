@@ -69,7 +69,7 @@ export const touch: {
       down = undefined
       if (phase === 2 && under(n, target)) {
         const { x, y } = pointOf(payload)
-        if (within(rectOf(target), x, y)) fire(target, "press", { x, y })
+        if (within(touchRectOf(target), x, y)) fire(target, "press", { x, y })
       }
     }
   }
@@ -125,7 +125,7 @@ export const pointOf = (
 
 /**
  * The node's left, top, width and height on screen, with transforms unless
- * `transform` is `false`.
+ * `transform` is `false`. Compare touches with {@link touchRectOf} instead.
  *
  * @internal
  */
@@ -136,6 +136,25 @@ export const rectOf = (
   n.shadow === undefined
     ? undefined
     : n.host.ui.getBoundingClientRect(n.shadow, transform)
+
+/**
+ * The node's left, top, width and height in the coordinates of
+ * {@link pointOf}, with transforms. They differ from {@link rectOf} when the
+ * root view isn't at the origin of its window, as in Expo Go on Android.
+ *
+ * @internal
+ */
+export const touchRectOf = (
+  n: NativeNode
+): ReadonlyArray<number> | undefined => {
+  let rect: ReadonlyArray<number> | undefined
+  if (n.shadow !== undefined) {
+    n.host.ui.measure(n.shadow, (_x, _y, width, height, pageX, pageY) => {
+      rect = [pageX, pageY, width, height]
+    })
+  }
+  return rect
+}
 
 /**
  * Whether `x, y` is inside `rect` grown by the given points on each side,

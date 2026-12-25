@@ -175,6 +175,7 @@ export const makeWith = <
       )
     const map = MutableHashMap.empty<Key, Entry<A, E>>()
     self.state = { _tag: "Open", map }
+    self.refreshes = MutableHashMap.empty()
     self.capacity = options.capacity
     self.timeToLive = options.timeToLive
       ? (exit: Exit.Exit<A, E>, key: Key) => Duration.fromInputUnsafe(options.timeToLive!(exit, key))
@@ -406,6 +407,25 @@ const checkCapacity = <K, A, E>(
   return effect.fiberAwaitAll(fibers)
 }
 
+// In-flight refreshes of existing keys, counted per key. They are tracked apart
+// from the entries because a refresh still publishes after its key is evicted,
+// but not after its key is invalidated.
+const refreshesOf = <Key, A, E, R>(
+  self: ScopedCache<Key, A, E, R>
+): MutableHashMap.MutableHashMap<Key, { pending: number }> => (self as any).refreshes
+
+const startRefresh = <Key, A, E, R>(self: ScopedCache<Key, A, E, R>, key: Key): () => boolean => {
+  const refreshes = refreshesOf(self)
+  const group = Option.getOrElse(MutableHashMap.get(refreshes, key), () => ({ pending: 0 }))
+  if (group.pending++ === 0) MutableHashMap.set(refreshes, key, group)
+  // Returns false when the key was invalidated after the refresh started.
+  return () => {
+    if (Option.getOrUndefined(MutableHashMap.get(refreshes, key)) !== group) return false
+    if (--group.pending === 0) MutableHashMap.remove(refreshes, key)
+    return true
+  }
+}
+
 /**
  * Reads an existing unexpired cache entry without running the lookup function.
  *
@@ -608,7 +628,9 @@ export const has: {
  *
  * **Details**
  *
- * If the key is absent, this is a no-op.
+ * In-flight refreshes for this key still return their results to callers
+ * without updating the cache. A refresh that started from an existing entry
+ * closes its own scope when its lookup completes.
  *
  * **Gotchas**
  *
@@ -631,6 +653,7 @@ export const invalidate: {
       if (self.state._tag === "Closed") {
         return effect.interrupt
       }
+      MutableHashMap.remove(refreshesOf(self), key)
       const oentry = MutableHashMap.get(self.state.map, key)
       if (Option.isNone(oentry)) {
         return effect.void
@@ -653,6 +676,10 @@ export const invalidate: {
  *
  * Returns `true` only when a successful cached value matches and is removed. It
  * returns `false` for absent, expired, failed, or non-matching entries.
+ *
+ * If the entry is invalidated, in-flight refreshes for this key still return
+ * their results to callers without updating the cache. Each closes its own scope
+ * when its lookup completes.
  *
  * **Gotchas**
  *
@@ -686,6 +713,7 @@ export const invalidateWhen: {
                   return effect.succeed(false)
                 }
                 MutableHashMap.remove(self.state.map, key)
+                MutableHashMap.remove(refreshesOf(self), key)
                 return effect.as(Scope.close(entry.scope, effect.exitVoid), true)
               }
               return effect.succeed(false)
@@ -707,8 +735,10 @@ export const invalidateWhen: {
  *
  * **Details**
  *
- * It will always invoke the lookup function to construct a new value,
- * overwriting any existing value for that key.
+ * It always invokes the lookup function to replace the cached value.
+ * If the key is invalidated during the refresh, the caller still receives
+ * the lookup result, but the refresh leaves the cache unchanged and closes the
+ * scope it created.
  *
  * @see {@link get} for reusing an unexpired entry before running the lookup
  * @see {@link invalidate} for removing an entry without recomputing it
@@ -729,7 +759,9 @@ export const refresh: {
       const fiber = Fiber.getCurrent()!
       const scope = Scope.makeUnsafe()
       const deferred = Deferred.makeUnsafe<A, E>()
+      const finishRefresh = startRefresh(self, key)
       const exit = yield* effect.exit(effect.suspend(() => restore(Scope.provide(self.lookup(key), scope))))
+      const canPublish = finishRefresh()
       Deferred.doneUnsafe(deferred, exit)
       if (effect.exitHasInterrupts(exit)) {
         yield* Scope.close(scope, exit)
@@ -739,6 +771,10 @@ export const refresh: {
       if (self.state._tag === "Closed") {
         yield* Scope.close(scope, effect.exitVoid)
         return yield* effect.interrupt
+      }
+      if (!canPublish) {
+        yield* Scope.close(scope, effect.exitVoid)
+        return yield* exit
       }
       const ttl = self.timeToLive(exit, key)
       const entry: Entry<A, E> = {
@@ -768,6 +804,10 @@ export const refresh: {
  *
  * **Details**
  *
+ * In-flight refreshes still return their results to callers without updating the
+ * cache. A refresh that started from an existing entry closes its own scope when
+ * its lookup completes.
+ *
  * If the cache is closed, the effect is interrupted.
  *
  * @see {@link invalidate} for removing one cached entry
@@ -781,6 +821,7 @@ export const invalidateAll = <Key, A, E, R>(self: ScopedCache<Key, A, E, R>): Ef
     if (self.state._tag === "Closed") {
       return effect.interrupt
     }
+    MutableHashMap.clear(refreshesOf(self))
     return invalidateAllImpl(parent, self.state.map)
   })
 

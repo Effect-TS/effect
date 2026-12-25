@@ -457,7 +457,18 @@ export const make = (
       yield* Client.make({
         driver: "mysql2",
         acquirer,
-        begin,
+        // Interruptible, as an interrupted statement is killed, or its
+        // connection destroyed, before the interrupt completes.
+        begin: (conn, statement, restore) => restore(begin(conn, statement)),
+        // A destroyed connection has no transaction left to roll back.
+        isTransaction: (conn) => !destroyedConnections.has((conn as ConnectionImpl).conn),
+        // A connection whose ROLLBACK failed may still be in its transaction,
+        // so it is closed rather than returned to the pool.
+        rollback: (conn) =>
+          conn.executeUnprepared("ROLLBACK", [], undefined).pipe(
+            Effect.onError(() => Effect.sync(() => destroy((conn as ConnectionImpl).conn))),
+            Effect.asVoid
+          ),
         releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
         compiler,
         spanAttributes,
@@ -539,6 +550,15 @@ const escape = Statement.defaultEscape("`")
  */
 const cancelTimeoutMillis = 5000
 
+/** Connections destroyed because their transaction state is unknown. */
+const destroyedConnections = new WeakSet<Mysql.PoolConnection>()
+
+/** Removes a connection from the pool and closes it, ending any transaction on it. */
+const destroy = (conn: Mysql.PoolConnection) => {
+  destroyedConnections.add(conn)
+  conn.destroy()
+}
+
 /**
  * A statement running on a pool connection: records when the server is done
  * with it, and can stop it.
@@ -601,7 +621,7 @@ class ActiveStatement {
         if (this.settled) finish()
       }
       const timer = setTimeout(() => {
-        this.conn.destroy()
+        destroy(this.conn)
         finish()
       }, cancelTimeoutMillis)
       this.onSettled = () => {

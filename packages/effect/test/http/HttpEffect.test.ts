@@ -238,6 +238,22 @@ describe("HttpEffect", () => {
       strictEqual(response.headers.get("content-length"), "9007199254740993")
     })
 
+    test.each([
+      { name: "text", response: HttpServerResponse.text("body") },
+      { name: "empty", response: HttpServerResponse.empty() }
+    ])("a synchronous $name response does not read the request signal", async ({ response }) => {
+      let reads = 0
+      const request = new Request("http://localhost:3000/")
+      Object.defineProperty(request, "signal", {
+        get() {
+          reads++
+          return undefined
+        }
+      })
+      await HttpEffect.toWebHandler(Effect.succeed(response))(request)
+      strictEqual(reads, 0)
+    })
+
     test.each(["before the request", "while the handler starts"] as const)(
       "an abort %s interrupts the handler as a client abort",
       async (when) => {

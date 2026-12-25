@@ -42,6 +42,12 @@ export * as Csv from "./Csv.ts"
 export * as EncodingError from "./EncodingError.ts"
 
 /**
+ * @stability unstable
+ * @since 4.2.2
+ */
+export * as Fnv1a from "./Fnv1a.ts"
+
+/**
  * @stability stable
  * @since 4.0.0
  */

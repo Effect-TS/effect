@@ -124,6 +124,32 @@ export interface Options {
   readonly fields?: ReadonlyArray<string> | undefined
 }
 
+/** @internal */
+export const app = (options?: Options) =>
+  Layer.unwrap(Effect.sync(() => {
+    const size = Math.max(1, options?.size ?? 1_000)
+    const { routes, server } = Server.make({
+      size,
+      dispatch: options?.dispatch ?? false,
+      keep: Math.max(0, options?.keep ?? 5),
+      fields: options?.fields
+    })
+    return HttpRouter.serve(
+      Layer.mergeAll(routes, viewer(size, options?.fields), Mcp.layer(server)),
+      {
+        disableLogger: true,
+        disableListenLog: true
+      }
+    )
+  }))
+
+/** @internal */
+export const listener = (options?: Options) =>
+  NodeHttpServer.layer(createServer, {
+    port: options?.port ?? defaultPort,
+    host: "127.0.0.1"
+  })
+
 /**
  * Serves the page, `/mcp`, `/log`, `/control` and `/watch` on `127.0.0.1`
  * at `port`.
@@ -146,30 +172,7 @@ export interface Options {
  */
 export const layer = (
   options?: Options
-): Layer.Layer<never, HttpServerError.ServeError> =>
-  Layer.unwrap(Effect.sync(() => {
-    const size = Math.max(1, options?.size ?? 1_000)
-    const { routes, server } = Server.make({
-      size,
-      dispatch: options?.dispatch ?? false,
-      keep: Math.max(0, options?.keep ?? 5),
-      fields: options?.fields
-    })
-    return HttpRouter.serve(
-      Layer.mergeAll(routes, viewer(size, options?.fields), Mcp.layer(server)),
-      {
-        disableLogger: true,
-        disableListenLog: true
-      }
-    ).pipe(
-      Layer.provide(
-        NodeHttpServer.layer(createServer, {
-          port: options?.port ?? defaultPort,
-          host: "127.0.0.1"
-        })
-      )
-    )
-  }))
+): Layer.Layer<never, HttpServerError.ServeError> => Layer.provide(app(options), listener(options))
 
 /**
  * The URL a page and an MCP client use for a server started with these

@@ -236,6 +236,9 @@ export const fromIterable = (cookies: Iterable<Cookie>): Cookies => setAllCookie
  *
  * Cookies with the same name but a different `Domain` or `Path` are all kept.
  *
+ * `Expires` is parsed like a user agent does (RFC 6265 §5.1.1): the date is
+ * always read as UTC, and the attribute is ignored when the date is invalid.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -251,6 +254,45 @@ export const fromSetCookie = (headers: Iterable<string> | string): Cookies => {
   }
 
   return fromIterable(cookies)
+}
+
+const cookieDateDelimiterRegExp = /[\t\x20-\x2f\x3b-\x40\x5b-\x60\x7b-\x7e]+/
+const cookieTimeRegExp = /^(\d{1,2}):(\d{1,2}):(\d{1,2})(?!\d)/
+const cookieDayRegExp = /^\d{1,2}(?!\d)/
+const cookieYearRegExp = /^\d{2,4}(?!\d)/
+const cookieMonths = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+// RFC 6265 §5.1.1: each token fills the first missing field it matches, and
+// anything else, including the time zone, is ignored
+const parseCookieDate = (input: string): Date | undefined => {
+  let time: RegExpExecArray | null = null
+  let day = -1
+  let month = -1
+  let year = -1
+  for (const token of input.split(cookieDateDelimiterRegExp)) {
+    if (time === null && (time = cookieTimeRegExp.exec(token)) !== null) continue
+    if (day === -1 && cookieDayRegExp.test(token)) {
+      day = parseInt(token, 10)
+      continue
+    }
+    if (month === -1 && (month = cookieMonths.indexOf(token.slice(0, 3).toLowerCase())) !== -1) continue
+    if (year === -1 && cookieYearRegExp.test(token)) {
+      year = parseInt(token, 10)
+    }
+  }
+  if (time === null || day === -1 || month === -1 || year === -1) {
+    return undefined
+  }
+  if (year < 100) {
+    year += year < 70 ? 2000 : 1900
+  }
+  const [hour, minute, second] = time.slice(1).map(Number)
+  if (year < 1601 || hour > 23 || minute > 59 || second > 59) {
+    return undefined
+  }
+  const date = new Date(Date.UTC(year, month, day, hour, minute, second))
+  // an impossible day such as 31 Feb rolls over into another month
+  return date.getUTCDate() === day ? date : undefined
 }
 
 const cookieDomain = (cookie: Cookie): string | undefined =>
@@ -305,8 +347,8 @@ function parseSetCookie(header: string): Cookie | undefined {
         if (value === undefined) {
           break
         }
-        const date = new Date(value)
-        if (!isNaN(date.getTime())) {
+        const date = parseCookieDate(value)
+        if (date !== undefined) {
           options.expires = date
         }
         break
@@ -935,6 +977,7 @@ export const toSetCookieHeaders = (self: Cookies): Array<string> => self.cookies
  * domain-matches it. Without a `Path` attribute the cookie uses the default
  * path of `url`. `Max-Age` takes precedence over `Expires`, and both are
  * converted to an absolute `expires` computed from `now` (epoch milliseconds).
+ * A `Max-Age` beyond the range of `Date` uses the latest or earliest date.
  *
  * A cookie replaces the existing cookie with the same name, domain and path,
  * keeping its position. A cookie that is already expired removes that existing
@@ -1051,6 +1094,12 @@ const defaultPath = (pathname: string): string => {
   return index <= 0 ? "/" : pathname.slice(0, index)
 }
 
+const maxDateMillis = 8.64e15 // the range of `Date`
+
+// An out of range `Date` is invalid, and compares as neither expired nor active.
+const expiresFromMaxAge = (maxAge: Duration.Input, now: number): Date =>
+  new Date(Math.max(-maxDateMillis, Math.min(maxDateMillis, now + Duration.toMillis(maxAge))))
+
 const scopeCookie = (url: URL, cookie: Cookie, now: number): Cookie | undefined => {
   const host = url.hostname
   let domain = host
@@ -1078,7 +1127,7 @@ const scopeCookie = (url: URL, cookie: Cookie, now: number): Cookie | undefined 
       domain,
       hostOnly: hostOnly || undefined,
       path: options.path?.startsWith("/") ? options.path : defaultPath(url.pathname),
-      expires: maxAge !== undefined ? new Date(now + Duration.toMillis(maxAge)) : options.expires
+      expires: maxAge !== undefined ? expiresFromMaxAge(maxAge, now) : options.expires
     }
   })
 }

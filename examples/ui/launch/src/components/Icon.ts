@@ -1,4 +1,4 @@
-import { type IconName, icons } from "#domain/Icons"
+import { type IconName, icons } from "#domain/icons/Icons"
 import type { Html } from "effect/ui/html"
 
 /**

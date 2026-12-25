@@ -39,7 +39,9 @@ const config = (overrides: InlineConfig = {}): InlineConfig => ({
   ssr: { external: effectExternals },
   plugins: [plugin({ entry: "/src/entry.server.ts" })],
   ...overrides,
-  server: { preTransformRequests: false, ...overrides.server }
+  // These tests don't need file watching, and Deno can emit a watch error after
+  // Vite closes the watcher, which fails the run with an unhandled rejection.
+  server: { preTransformRequests: false, watch: null, ...overrides.server }
 })
 
 const deferred = () => {

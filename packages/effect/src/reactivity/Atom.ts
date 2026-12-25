@@ -24,6 +24,7 @@ import { constant, constTrue, constVoid, dual } from "../Function.ts"
 import type * as Inspectable from "../Inspectable.ts"
 import { PipeInspectableProto } from "../internal/core.ts"
 import { getStackTraceLimit } from "../internal/stackTraceLimit.ts"
+import { stackLine } from "../internal/tracer.ts"
 import * as Layer from "../Layer.ts"
 import * as MutableHashMap from "../MutableHashMap.ts"
 import * as Option from "../Option.ts"
@@ -1131,6 +1132,16 @@ export const fnSync: {
   return makeFnSync(...args as [any, any]) as any
 }
 
+// Stores the argument of a function atom and runs it at commit, even when
+// nothing observes it or a finalizer of the previous run throws
+const runWith = <Arg>(ctx: WriteContext<any>, argAtom: Writable<Arg>, arg: Arg): void => {
+  try {
+    ctx.set(argAtom, arg)
+  } finally {
+    ctx.refreshSelf()
+  }
+}
+
 const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
   readonly initialValue?: A
 }): Writable<Option.Option<A> | A, Arg> => {
@@ -1144,10 +1155,7 @@ const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
     }
     return hasInitialValue ? f(arg, get) : Option.some(f(arg, get))
   }, function(ctx, arg) {
-    batch(() => {
-      ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
-      ctx.refreshSelf()
-    })
+    batch(() => runWith(ctx, argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg]))
   })
 }
 
@@ -1303,16 +1311,7 @@ function makeResultFn<Arg, E, A>(
     ctx: WriteContext<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>>,
     arg: Arg | Reset | Interrupt
   ) {
-    batch(() => {
-      if (arg === Reset) {
-        ctx.set(argAtom, [0, undefined as any])
-      } else if (arg === Interrupt) {
-        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, Interrupt])
-      } else {
-        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
-      }
-      ctx.refreshSelf()
-    })
+    batch(() => runWith(ctx, argAtom, arg === Reset ? [0, undefined as any] : [ctx.get(argAtom)[0] + 1, arg]))
   }
   return [read, write, argAtom] as const
 }
@@ -1623,6 +1622,10 @@ export const setLazy: {
  * notifications. Providing an equality function lets the atom skip updates
  * when the new value is equal to the current one.
  *
+ * If the equality function throws, the new value is not stored. A rebuild
+ * fails like a throwing read, so the next read retries it, and a write is
+ * rejected.
+ *
  * **Example** (Comparing values structurally)
  *
  * ```ts import.meta.vitest
@@ -1687,7 +1690,7 @@ function makeLabel(name: string, error: Error | undefined): readonly [name: stri
     enumerable: true,
     get: () => {
       if (error !== undefined) {
-        location = error.stack?.split("\n")[5] ?? ""
+        location = stackLine(error.stack ?? "", 5) ?? ""
         error = undefined
       }
       return location
@@ -2220,8 +2223,11 @@ export const optimisticFn: {
  *
  * **Details**
  *
- * Stale nodes are rebuilt and listeners are notified after the callback completes,
- * so dependent updates observe the final batched state.
+ * Observed atoms made stale by the callback are rebuilt once it completes, and
+ * their listeners are notified once with the final batched state. Lazy atoms
+ * that nothing observes stay stale until they are next read, as they do outside
+ * a batch. A function atom such as `Atom.fn` written in the callback still runs
+ * when the batch completes, even when nothing observes it.
  *
  * @stability unstable
  * @category batching

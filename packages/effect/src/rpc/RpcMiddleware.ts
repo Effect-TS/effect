@@ -325,8 +325,11 @@ export const Service = <
   let creationError: globalThis.Error | undefined
   if (limit !== 0) {
     setStackTraceLimit(2)
-    creationError = new globalThis.Error()
-    setStackTraceLimit(limit)
+    try {
+      creationError = new globalThis.Error()
+    } finally {
+      setStackTraceLimit(limit)
+    }
   }
 
   function ServiceClass() {}

@@ -381,6 +381,42 @@ describe("NumberField in a document", { concurrent: false }, () => {
       ])
     }))
 
+  it.effect("ignores additional pointers during an active scrub drag", () =>
+    Effect.gen(function*() {
+      const { app, input, taken } = yield* mount({ locale: "en-US" }, 50)
+      const area = app.querySelector<HTMLElement>(".scrub")!
+      const root = app.firstElementChild!
+      const first = { pointerType: "touch", pointerId: 1 }
+      const second = { pointerType: "touch", pointerId: 2 }
+
+      pointer(area, "pointerdown", { ...first, clientX: 10, clientY: 10 })
+      pointer(window, "pointermove", { ...first, clientX: 30, clientY: 10 })
+      yield* tick
+      assert.isTrue(root.hasAttribute("data-scrubbing"))
+      assert.deepStrictEqual(taken(), ["updated 70 scrub"])
+
+      pointer(area, "pointerdown", { ...second, clientX: 50, clientY: 10 })
+      pointer(window, "pointermove", { ...second, clientX: 10, clientY: 10 })
+      yield* tick
+      assert.isTrue(root.hasAttribute("data-scrubbing"))
+      assert.deepStrictEqual(taken(), [])
+
+      pointer(window, "pointermove", { ...first, clientX: 40, clientY: 10 })
+      yield* tick
+      assert.deepStrictEqual(taken(), ["updated 80 scrub"])
+
+      pointer(window, "pointerup", { ...second, clientX: 10, clientY: 10 })
+      yield* tick
+      assert.isTrue(root.hasAttribute("data-scrubbing"))
+      assert.deepStrictEqual(taken(), [])
+
+      pointer(window, "pointerup", { ...first, clientX: 40, clientY: 10 })
+      yield* tick
+      assert.isFalse(root.hasAttribute("data-scrubbing"))
+      assert.deepStrictEqual(taken(), ["committed 80 scrub"])
+      assert.strictEqual(input.value, "80")
+    }))
+
   it.effect("locked pointer scrub shows popover cursor, steps by movement, and keeps scrubbing if lock is lost", () =>
     Effect.gen(function*() {
       const lock = yield* pointerLock

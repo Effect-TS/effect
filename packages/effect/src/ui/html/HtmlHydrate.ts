@@ -19,7 +19,18 @@ import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
-import { attributeOf, inSvg, isRadio, radioGroup, selection, stateOf, userProp, written } from "./internal/dom.ts"
+import {
+  attributeOf,
+  HTML,
+  isRadio,
+  namespaceIn,
+  radioGroup,
+  selection,
+  stateOf,
+  userProp,
+  written
+} from "./internal/dom.ts"
+import * as late from "./internal/late.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
@@ -44,10 +55,10 @@ const closeOf = (open: Node, path: string): Node | null => {
   return null
 }
 
-const matches = (node: Node, tag: string | null): boolean =>
+const matches = (node: Node, tag: string | null, namespace?: string): boolean =>
   tag === null
     ? node.nodeType === TEXT
-    : (node as Element).localName === tag
+    : (node as Element).localName === tag && (node as Element).namespaceURI === namespace
 
 const inDefined = (element: Element): boolean => {
   // A parsed document has no window, so nothing in it is defined.
@@ -175,7 +186,9 @@ class Edits {
     const entry = this.held.get(node)
     if (entry === undefined || entry[2] !== name) return false
     const [inst, env, , held] = entry
-    if (inst.closed || inst.env !== env || env.ctx !== undefined || env.cause !== undefined) {
+    // An env settles before its edits flush, and a patch held until then renders in between.
+    const settled = env.ctx !== undefined || env.cause !== undefined
+    if (inst.closed || inst.env !== env || (settled && !this.waiting.has(env))) {
       this.held.delete(node)
       return false
     }
@@ -446,7 +459,8 @@ const between = (
 
   const resync = (
     first: Node,
-    tag: string | null
+    tag: string | null,
+    namespace?: string
   ): Node | null => {
     const list = first.parentNode!
     let from = first
@@ -465,7 +479,7 @@ const between = (
         candidate = candidate.nextSibling
       }
       if (candidate === null || candidate === end) return null
-      if (matches(candidate, tag)) {
+      if (matches(candidate, tag, namespace)) {
         let resume: Node | null = null
         for (let node: Node = first; node !== candidate;) {
           const following = node.nextSibling!
@@ -505,26 +519,26 @@ const between = (
     return true
   }
 
-  const take = (tag: string | null): Node | null => {
+  const take = (tag: string | null, namespace?: string): Node | null => {
     if (freshDepth > 0) return null
     let node = next()
     if (node === null) return null
     if (
-      node !== bare && !matches(node, tag) &&
-      enter((first) => matches(first, tag))
+      node !== bare && !matches(node, tag, namespace) &&
+      enter((first) => matches(first, tag, namespace))
     ) node = next()!
     if (node === bare) {
       bare = undefined
-      if (!matches(node, tag)) {
+      if (!matches(node, tag, namespace)) {
         drop(node)
         return null
       }
       if (parent === container) taken.add(node)
       return node
     }
-    if ((missing && missed.has(scopeOf(node))) || !matches(node, tag)) {
+    if ((missing && missed.has(scopeOf(node))) || !matches(node, tag, namespace)) {
       const scope = scopeOf(node)
-      node = resync(node, tag)
+      node = resync(node, tag, namespace)
       if (node === null) {
         missed.add(scope)
         missing = true
@@ -578,9 +592,10 @@ const between = (
   const host: Kernel.Host<Node> = {
     ...base,
     createElement(tag, props, parentNode) {
-      const node = take(tag)
+      const namespace = namespaceIn(parentNode, tag)
+      const node = take(tag, namespace ?? HTML)
       if (node === null) {
-        const element = tag === "form" && !inSvg(parentNode)
+        const element = tag === "form" && namespace === undefined
           ? container.ownerDocument!.createElement(tag)
           : base.createElement(tag, props, parentNode)
         fresh.add(element)
@@ -699,7 +714,7 @@ const between = (
       }
       if (
         (node as Element).localName === "form" &&
-        (node as Element).namespaceURI === "http://www.w3.org/1999/xhtml"
+        (node as Element).namespaceURI === HTML
       ) {
         if (waiting) inst.env.waiting.push(() => base.form?.(node))
         else base.form?.(node)
@@ -932,7 +947,7 @@ export const hydrateEffect = <
       props,
       container,
       { ...options, key: state["~key"] },
-      hydrateRun.hydrating(state, adopt)
+      hydrateRun.hydrating(state, adopt, late.open)
     )
   ) as any
 
@@ -962,11 +977,12 @@ export const hydrateEffect = <
  * Each instance adopts its server Model and replays `init` only to recover
  * its Commands, so the events `init` emits are dropped; server Commands the
  * Model already has the result of are skipped, and those that missed the
- * budget run now. `onMount` fires on adoption. Where an instance's view
- * stops matching the server's nodes, the nodes before stay adopted and the
- * rest is built fresh, and an instance the server deferred is built fresh.
- * An instance whose state decodes only asynchronously keeps the server's
- * nodes until it has.
+ * budget run now. An instance with `onPropsChange` whose props differ from the
+ * server's gets its message before its first render. `onMount` fires on
+ * adoption. Where an instance's view stops matching the server's nodes, the
+ * nodes before stay adopted and the rest is built fresh, and an instance the
+ * server deferred is built fresh. An instance whose state decodes only
+ * asynchronously keeps the server's nodes until it has.
  *
  * Custom elements can be defined before hydrating. A defined custom element
  * and its descendants keep attributes the view doesn't write; attributes the
@@ -992,6 +1008,12 @@ export const hydrateEffect = <
  * The cache hydrates from the state's `~query` entries. Until `adopted`
  * completes or the Router first navigates, a watch, `get` or `prefetch`
  * over a hydrated entry doesn't fetch, even when it is stale.
+ *
+ * On a page from `HtmlServer.renderToStream`, a query the server is still
+ * fetching stays in its loading state while the response is open, and its
+ * result shows as it arrives, without a fetch. The client fetches what never
+ * came once the page has loaded or the server's deadline has passed, and at
+ * once what is invalidated before that.
  *
  * **Example** (Hydrating a server-rendered app)
  *

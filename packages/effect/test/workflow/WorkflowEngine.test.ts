@@ -549,8 +549,11 @@ describe("WorkflowEngine", () => {
       )
     }))
 
-  const pollUntil = Effect.fnUntraced(function*(
-    workflow: Workflow.Workflow<string, any, any, any>,
+  const pollUntil = Effect.fnUntraced(function*<
+    Success extends Schema.Top,
+    Error extends Schema.Top
+  >(
+    workflow: Workflow.Workflow<string, any, Success, Error>,
     executionId: string,
     tag: "Suspended" | "Complete"
   ) {
@@ -1576,6 +1579,88 @@ describe("WorkflowEngine", () => {
         assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
         assert.strictEqual(runs, 2)
         assert.deepStrictEqual(attempts, [1, 2, 3])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("layerMemory keeps a failed activity inside DurableDeferred.into parked on automatic wakes", () =>
+    Effect.gen(function*() {
+      const gate = DurableDeferred.make("gate")
+      const result = DurableDeferred.make("result", { error: Schema.String })
+      let broken = true
+      let runs = 0
+      const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureHeld", {
+        payload: { id: Schema.String },
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      }).annotate(Workflow.SuspendOnFailure, true)
+      const step = Activity.make({
+        name: "step",
+        error: Schema.String,
+        execute: Effect.suspend(() => {
+          runs++
+          return broken ? Effect.fail("boom") : Effect.void
+        })
+      })
+      const layer = workflow.toLayer(() =>
+        Effect.all([
+          DurableDeferred.into(step, result),
+          DurableDeferred.await(gate)
+        ], { concurrency: "unbounded", discard: true })
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        assert.strictEqual(runs, 1)
+
+        broken = false
+        yield* DurableDeferred.succeed(gate, {
+          token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
+          value: void 0
+        })
+        yield* TestClock.adjust(1)
+        const parked = yield* pollUntil(workflow, executionId, "Suspended")
+        assert.strictEqual(runs, 1)
+        assert(parked._tag === "Suspended" && parked.failed && parked.cause)
+        assert.strictEqual(Cause.squash(parked.cause), "boom")
+
+        yield* workflow.resume(executionId)
+        yield* pollUntil(workflow, executionId, "Complete")
+        assert.strictEqual(runs, 2)
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("layerMemory lets a durable timeout win DurableDeferred.raceAll after an activity fails", () =>
+    Effect.gen(function*() {
+      const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRaceTimeout", {
+        payload: { id: Schema.String },
+        success: Schema.String,
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      }).annotate(Workflow.SuspendOnFailure, true)
+      const layer = workflow.toLayer(() =>
+        DurableDeferred.raceAll({
+          name: "race",
+          success: Schema.String,
+          error: Schema.String,
+          effects: [
+            Activity.make({
+              name: "step",
+              success: Schema.String,
+              error: Schema.String,
+              execute: Effect.fail("boom")
+            }),
+            DurableClock.sleep({ name: "timeout", duration: "10 minutes" }).pipe(Effect.as("timeout"))
+          ]
+        })
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* TestClock.adjust("10 minutes")
+        const completed = yield* pollUntil(workflow, executionId, "Complete")
+        assert.deepStrictEqual(completed, new Workflow.Complete({ exit: Exit.succeed("timeout") }))
       }).pipe(Effect.provide(layer))
     }))
 

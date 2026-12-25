@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { ByteSize, Effect, FileSystem, Stream } from "effect"
+import { ByteSize, Effect, FileSystem, Schema, SchemaTransformation, Stream } from "effect"
 import { HttpBody } from "effect/http"
 
 const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
@@ -113,4 +113,36 @@ it("identifies HTTP body errors", () => {
   assert.isTrue(HttpBody.isHttpBodyError(new HttpBody.HttpBodyError({ reason: { _tag: "JsonError" } })))
   assert.isFalse(HttpBody.isHttpBodyError({ _tag: "HttpBodyError" }))
   assert.isFalse(HttpBody.isHttpBodyError(null))
+})
+
+it.effect("jsonSchema encodes sync/async schemas and maps errors without throwing", () => {
+  const invalid = HttpBody.jsonSchema(Schema.String)(1 as any)
+  const unserializable = HttpBody.jsonSchema(Schema.Any)({ value: 1n })
+  const asyncSchema = Schema.String.pipe(
+    Schema.decodeTo(
+      Schema.String,
+      SchemaTransformation.transformEffect({
+        decode: Effect.succeed,
+        encode: (s) => Effect.as(Effect.yieldNow, s)
+      })
+    )
+  )
+  return Effect.gen(function*() {
+    const sync = yield* HttpBody.jsonSchema(Schema.Struct({ a: Schema.Number }))({ a: 1 })
+    assert.strictEqual(sync.text, "{\"a\":1}")
+    assert.strictEqual(sync.contentType, "application/json")
+    assert.strictEqual((yield* HttpBody.jsonSchema(asyncSchema)("ok")).text, "\"ok\"")
+    assert.strictEqual((yield* Effect.flip(invalid)).reason._tag, "SchemaError")
+    assert.strictEqual((yield* Effect.flip(unserializable)).reason._tag, "JsonError")
+  })
+})
+
+it.effect("json serializes lazily on every run", () => {
+  let calls = 0
+  const body = HttpBody.json({ toJSON: () => ++calls })
+  assert.strictEqual(calls, 0)
+  return Effect.gen(function*() {
+    assert.strictEqual((yield* body).text, "1")
+    assert.strictEqual((yield* body).text, "2")
+  })
 })

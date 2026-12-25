@@ -128,6 +128,8 @@ describe("DevToolsVite", () => {
       })
 
     const dir = await Fs.mkdtemp(Path.join(Os.tmpdir(), "devtools-vite-"))
+    // Keep Vite from scanning the repository for HTML entries on startup and restart.
+    const viteOptions = { root: dir, optimizeDeps: { noDiscovery: true } }
     const configFile = Path.join(dir, "vite.config.mjs")
     const configKey = Symbol.for("effect/ui/devtools/test-vite-config")
     const configHost = globalThis as Record<PropertyKey, unknown>
@@ -151,7 +153,7 @@ describe("DevToolsVite", () => {
             plugins: [{ ...DevToolsVite.plugin({ port }), apply: "serve" }]
           }
         }
-        const serverA = await createServer({ configFile })
+        const serverA = await createServer({ ...viteOptions, configFile })
         const warningsB: Array<string> = []
         const loggerB = createLogger("silent")
         loggerB.warn = (message) => warningsB.push(message)
@@ -165,6 +167,7 @@ describe("DevToolsVite", () => {
           // A second independent Vite server on the same DevTools port must warn
           // and must not steal the port when serverA restarts.
           serverB = await createServer({
+            ...viteOptions,
             configFile: false,
             customLogger: loggerB,
             server: serverOptions,

@@ -52,6 +52,89 @@ interface Box {
 const inside = (rect: Box, x: number, y: number): boolean =>
   x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
 
+const verticalIndex = (rows: Array<Element>, row: Element, y: number): number => {
+  let index = 0
+  for (const other of rows) {
+    if (other === row) continue
+    const { bottom, top } = other.getBoundingClientRect()
+    if (y < (top + bottom) / 2) break
+    index++
+  }
+  return index
+}
+
+interface Line {
+  // Where along the line the row lands.
+  index: number
+  // Whether the point is on one of the line's rows, which ends the search
+  // once the rest of the line can't move `index`.
+  hit: boolean
+  top: number
+  bottom: number
+}
+
+// Horizontal rows can wrap, so this finds the line at the point, or else the
+// nearest one, and the index along it. `home` is the box `row` takes up in the
+// layout, which keeps its line in place when no other row is on it.
+const horizontalIndex = (
+  rows: Array<Element>,
+  row: Element,
+  home: () => Box,
+  x: number,
+  y: number,
+  rtl: boolean
+): number => {
+  // Mirrored in a right-to-left list, so later rows are always further along.
+  const along = rtl ? -x : x
+  const lines: Array<Line> = []
+  let count = 0
+  let last = { middle: 0, end: 0, bottom: 0 }
+  for (const other of rows) {
+    const rect = other === row ? home() : other.getBoundingClientRect()
+    // A hidden row counts, but isn't on any line.
+    if (rect.left === rect.right) {
+      if (other !== row) count++
+      continue
+    }
+    const { bottom, top } = rect
+    const start = rtl ? -rect.right : rect.left
+    const end = rtl ? -rect.left : rect.right
+    const middle = (start + end) / 2
+    let line = lines.at(-1)
+    // A row wraps when it goes back along the line, or sits below the last
+    // row without being past its end, as on centered lines.
+    if (
+      line === undefined || middle <= last.middle ||
+      (start < last.end && (top + bottom) / 2 > last.bottom)
+    ) {
+      if (line?.hit) return line.index
+      lines.push(line = { index: count, hit: false, top, bottom })
+    }
+    line.top = Math.min(line.top, top)
+    line.bottom = Math.max(line.bottom, bottom)
+    line.hit ||= inside(rect, x, y)
+    last = { middle, end, bottom }
+    // Middles only grow along a line, so its later rows are past the point too.
+    const past = along < middle
+    if (other !== row) {
+      count++
+      if (!past) line.index = count
+    }
+    if (line.hit && past) return line.index
+  }
+  let index = 0
+  let nearest = Infinity
+  for (const line of lines) {
+    const distance = Math.max(line.top - y, y - line.bottom, 0)
+    // The later of two lines as near wins: the closer one in a gap beside a
+    // row spanning several lines, and the last line when the point is on it.
+    if (distance > nearest) continue
+    nearest = distance
+    index = line.index
+  }
+  return index
+}
+
 // The topmost element at the point, other than the dragged row, so clipping
 // and anything covering a list count.
 const hitAt = (node: Element, row: Element, x: number, y: number): Element | undefined =>
@@ -85,6 +168,19 @@ const scrolled = (node: Element): { x: number; y: number } => {
   return { x, y }
 }
 
+// Where the layout and scrolling put `node` in the viewport, whatever its
+// transforms, short of a constant. SVG elements have no offsets.
+const laidOut = (node: Element): { x: number; y: number } => {
+  const scroll = scrolled(node)
+  let x = -scroll.x
+  let y = -scroll.y
+  for (let at: Partial<HTMLElement> | null | undefined = node as HTMLElement; at; at = at.offsetParent as HTMLElement) {
+    x += at.offsetLeft ?? 0
+    y += at.offsetTop ?? 0
+  }
+  return { x, y }
+}
+
 const scrolls = (overflow: string | undefined): boolean => overflow === "auto" || overflow === "scroll"
 
 const overflows = (element: Element): boolean => {
@@ -103,9 +199,31 @@ const toward = (start: number, end: number, at: number): number => {
     : 0
 }
 
+// Whether two of the node's lists or rows sit apart across the orientation, as
+// lists side by side and the lines of a wrapped list do. Otherwise scrolling
+// that way reaches no other place to drop.
+const spreadAcross = (node: Element, row: Element, home: () => Box, horizontal: boolean): boolean => {
+  let lastStart = -Infinity
+  let firstEnd = Infinity
+  for (const list of [node, ...node.querySelectorAll(listSelector)]) {
+    if (!list.matches(listSelector) || !owns(node, list)) continue
+    for (const place of [list, ...rowsOf(list)]) {
+      const rect = place === row ? home() : place.getBoundingClientRect()
+      // Without a box when hidden, or for a list with `display: contents`.
+      if (rect.left === rect.right || rect.top === rect.bottom) continue
+      lastStart = Math.max(lastStart, horizontal ? rect.top : rect.left)
+      firstEnd = Math.min(firstEnd, horizontal ? rect.bottom : rect.right)
+      // Boxes sharing a collapsed border or rounded into each other are apart.
+      if (lastStart + 1 >= firstEnd) return true
+    }
+  }
+  return false
+}
+
 // Scrolls the innermost scroller around `from` that holds the pointer near
-// one of its edges, the viewport last. Returns whether anything scrolled.
-const scrollNear = (from: Element, x: number, y: number): boolean => {
+// one of its edges, the viewport last. `across` tells whether to scroll across
+// the orientation too. Returns whether anything scrolled.
+const scrollNear = (from: Element, x: number, y: number, horizontal: boolean, across: () => boolean): boolean => {
   const document = from.ownerDocument
   const view = document.defaultView
   if (view === null) return false
@@ -117,8 +235,11 @@ const scrollNear = (from: Element, x: number, y: number): boolean => {
       ? { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }
       : at.getBoundingClientRect()
     if (!inside(rect, x, y)) continue
-    const dx = toward(rect.left, rect.right, x)
-    const dy = toward(rect.top, rect.bottom, y)
+    let dx = toward(rect.left, rect.right, x)
+    let dy = toward(rect.top, rect.bottom, y)
+    // Measured only near an edge that needs it.
+    if (horizontal) dy &&= across() ? dy : 0
+    else dx &&= across() ? dx : 0
     if (dx === 0 && dy === 0) continue
     const { scrollLeft, scrollTop } = at
     at.scrollBy?.(dx, dy)
@@ -229,6 +350,8 @@ export const followDrags = (
     let y = down.clientY
     let base = { x: 0, y: 0 }
     let from: Place = { list: "", index: 0 }
+    // How far the row's box is from where `laidOut` puts it.
+    let shift = base
     const placeNow = (): Place | undefined => {
       const at = listAround(row)
       return row.isConnected && at !== null && owns(node, at) && row.getAttribute(itemAttribute) === id
@@ -241,6 +364,16 @@ export const followDrags = (
     const point = { x, y }
     let frame = 0
 
+    // The box the row would have now if it hadn't been dragged, which moves
+    // with any scrolling and with layout changes such as a resize.
+    const homeNow = (): Box => {
+      const at = laidOut(element)
+      const { height, width } = element.getBoundingClientRect()
+      const left = at.x + shift.x
+      const top = at.y + shift.y
+      return { left, top, right: left + width, bottom: top + height }
+    }
+
     const land = () => {
       under = hitAt(node, row, x, y)
       const at = listAt(node, under)
@@ -249,16 +382,10 @@ export const followDrags = (
         landing = undefined
         return
       }
-      const horizontal = options().horizontal
-      const rtl = horizontal && isRtl(at)
-      let index = 0
-      for (const other of rowsOf(at)) {
-        if (other === row) continue
-        const rect = other.getBoundingClientRect()
-        const middle = horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2
-        if (horizontal ? (rtl ? x > middle : x < middle) : y < middle) break
-        index++
-      }
+      const rows = rowsOf(at)
+      const index = options().horizontal
+        ? horizontalIndex(rows, row, homeNow, x, y, isRtl(at))
+        : verticalIndex(rows, row, y)
       const to = { list: at.getAttribute(listAttribute)!, index }
       if (landing !== undefined && samePlace(landing, to)) return
       landing = to
@@ -274,7 +401,8 @@ export const followDrags = (
     }
     const scroll = () => {
       frame = 0
-      if (!scrollNear(under ?? row, x, y)) return
+      const { horizontal } = options()
+      if (!scrollNear(under ?? row, x, y, horizontal, () => spreadAcross(node, row, homeNow, horizontal))) return
       follow()
       frame = view?.requestAnimationFrame(scroll) ?? 0
     }
@@ -287,6 +415,8 @@ export const followDrags = (
       pointers.set(down.pointerId, point)
       landing = from
       const rect = element.getBoundingClientRect()
+      const laid = laidOut(element)
+      shift = { x: rect.left - laid.x, y: rect.top - laid.y }
       report({
         _tag: "Started",
         id,

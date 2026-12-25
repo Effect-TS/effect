@@ -111,9 +111,8 @@ const getInheritedFlagsForCommandPath = (
   for (const ancestor of commands.slice(0, -1)) {
     const ancestorImpl = toImpl(ancestor)
     for (const flag of ancestorImpl.contextConfig.flags) {
-      const singles = Param.extractSingleParams(flag)
-      const metadata = Param.getParamMetadata(flag)
-      for (const single of singles) {
+      for (const entry of Param.collectEntries(flag)) {
+        const { single } = entry
         if (seen.has(single.name)) {
           continue
         }
@@ -121,7 +120,7 @@ const getInheritedFlagsForCommandPath = (
           continue
         }
         seen.add(single.name)
-        inheritedFlags.push(toFlagDoc(single, metadata))
+        inheritedFlags.push(toFlagDoc(entry))
       }
     }
   }
@@ -163,15 +162,14 @@ export const getHelpForCommandPath = <Name extends string, Input, E, R, ContextI
     const flags = getGlobalFlagsForCommandPath(command, commandPath, builtIns)
     const globalFlagDocs: Array<FlagDoc> = []
     for (const flag of flags) {
-      const singles = Param.extractSingleParams(flag.flag)
-      const metadata = Param.getParamMetadata(flag.flag)
-      for (const single of singles) {
+      for (const entry of Param.collectEntries(flag.flag)) {
         // Same rule as command-local flags: hidden globals are still parsed
         // and still trigger their handlers, they just don't appear under
         // "GLOBAL FLAGS" in --help.
-        if (single.hidden) continue
+        if (entry.single.hidden) continue
         globalFlagDocs.push({
-          ...toFlagDoc(single, metadata),
+          // An Action runs only when present, so its default never applies.
+          ...toFlagDoc(flag._tag === "Action" ? { ...entry, defaultValue: undefined } : entry),
           required: false
         })
       }

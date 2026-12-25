@@ -1067,6 +1067,28 @@ Missing key
   })
 
   describe("retryTransient", () => {
+    it.effect.each([
+      { name: "times", retry: (client: HttpClient.HttpClient) => HttpClient.retryTransient(client, { times: 2 }) },
+      {
+        name: "a schedule",
+        retry: (client: HttpClient.HttpClient) => HttpClient.retryTransient(client, Schedule.recurs(2))
+      }
+    ])(
+      "shares the retry limit of $name across transient responses and errors by default",
+      ({ retry }) =>
+        Effect.gen(function*() {
+          let attempts = 0
+          const client = HttpClient.make(() => {
+            attempts++
+            return attempts % 3 === 0 ? Effect.fail(transportError) : Effect.succeed(classifiedResponse(502))
+          }).pipe(retry)
+
+          const error = yield* Effect.flip(client.execute(classifiedRequest))
+          strictEqual(attempts, 3)
+          strictEqual(error, transportError)
+        })
+    )
+
     it.effect("retries transient responses with retryOn errors-and-responses", () =>
       Effect.gen(function*() {
         const { attempts, client } = yield* makeStatusClient(503)
@@ -1324,6 +1346,50 @@ Missing key
 
         strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
+
+    it.effect("traces a rate limiter wait but not immediate admission", () => {
+      const spans: Array<Tracer.NativeSpan> = []
+      const observed: Array<ReadonlyArray<string>> = []
+      return Effect.gen(function*() {
+        const client = HttpClient.make((request) =>
+          Effect.sync(() => {
+            observed.push(
+              spans.filter((span) => span.name === "HttpClient.withRateLimiter.wait").map((span) => span.status._tag)
+            )
+            return HttpClientResponse.fromWeb(request, new Response(null))
+          })
+        ).pipe(HttpClient.withRateLimiter({
+          limiter: yield* RateLimiter.RateLimiter,
+          key: "test",
+          algorithm: "token-bucket",
+          limit: 1,
+          window: "1 minute"
+        }))
+
+        const fiber = yield* Effect.forkChild(
+          Effect.all([client.get("http://test/"), client.get("http://test/")], { concurrency: 2 }),
+          { startImmediately: true }
+        )
+        yield* TestClock.adjust("1 minute")
+        yield* Fiber.join(fiber)
+
+        assert.deepStrictEqual(observed, [[], ["Ended"]])
+        const wait = spans.find((span) => span.name === "HttpClient.withRateLimiter.wait")!
+        assert.deepStrictEqual(
+          Object.fromEntries(wait.attributes),
+          { "rate_limiter.delay_ms": 60_000, "rate_limiter.reason": "token" }
+        )
+      }).pipe(
+        Effect.provide(RateLimiterTestLayer),
+        Effect.withTracer(Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options)
+            spans.push(span)
+            return span
+          }
+        }))
+      )
+    })
 
     it.effect("updates limits from response headers by default", () =>
       Effect.gen(function*() {
@@ -2760,6 +2826,23 @@ Missing key
       const signal = yield* Deferred.await(started)
       yield* Fiber.interrupt(fiber)
       assert.isTrue(signal.aborted)
+    }))
+
+  it.effect("aborts withScope requests with separate stackless reasons", () =>
+    Effect.gen(function*() {
+      const signals: Array<AbortSignal> = []
+      const client = HttpClient.make((request, _url, signal) => {
+        signals.push(signal)
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
+      }).pipe(HttpClient.withScope)
+
+      yield* Effect.scoped(client.get("https://origin.test/a"))
+      yield* Effect.scoped(client.get("https://origin.test/b"))
+
+      assert.strictEqual(signals[0].reason?.name, "AbortError")
+      assert.strictEqual(signals[1].reason?.name, "AbortError")
+      assert.notInclude(signals[0].reason.stack ?? "", "HttpClient")
+      assert.notStrictEqual(signals[1].reason, signals[0].reason)
     }))
 
   it.effect("withCookiesRef stores same-name cookies set for different paths in one response", () =>

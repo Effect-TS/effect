@@ -2881,6 +2881,11 @@ export {
  * is converted to a defect, preserving reason order and interrupts. An
  * interruption alongside a typed error does not prevent recovery.
  *
+ * If the cause contains several typed errors, such as when a finalizer also
+ * fails, only the first one decides whether the handler runs. When it matches,
+ * the others are discarded. When it does not match and there is no `orElse`,
+ * later errors that match are discarded.
+ *
  * **Example** (Handling a tagged error)
  *
  * ```ts import.meta.vitest
@@ -3600,14 +3605,19 @@ export const catchDefect: {
  * **Details**
  *
  * Use a `Refinement` for type narrowing or a `Predicate` for simple boolean
- * matching. Non-matching errors re-fail with the original cause. Defects and
- * interrupts are not caught.
+ * matching. Without `orElse`, the effect re-fails with the non-matching errors.
+ * Defects and interrupts are not caught.
  *
  * **Gotchas**
  *
  * If the cause contains a defect, the handler is skipped and every typed error
  * is converted to a defect, preserving reason order and interrupts. An
  * interruption alongside a typed error does not prevent recovery.
+ *
+ * If the cause contains several typed errors, such as when a finalizer also
+ * fails, only the first one decides whether the handler runs. When it matches,
+ * the others are discarded. When it does not match and there is no `orElse`,
+ * later errors that match are discarded.
  *
  * **Example** (Recovering when a predicate matches)
  *
@@ -3683,14 +3693,19 @@ export const catchIf: {
  *
  * The filter runs on typed failures extracted from the `Cause`. Successful
  * filter results are passed to `f`; failed filter results are passed to
- * `orElse` when provided. Without `orElse`, the original failure cause is
- * preserved.
+ * `orElse` when provided. Without `orElse`, the effect fails with the failed
+ * filter results, and interrupts are preserved.
  *
  * **Gotchas**
  *
  * If the cause contains a defect, the handler is skipped and every typed error
  * is converted to a defect, preserving reason order and interrupts. An
  * interruption alongside a typed error does not prevent recovery.
+ *
+ * If the cause contains several typed errors, such as when a finalizer also
+ * fails, only the first one decides whether the handler runs. When it matches,
+ * the others are discarded. When it does not match and there is no `orElse`,
+ * later errors that match are discarded.
  *
  * @see {@link catchIf} for predicate-based recovery from typed errors
  * @see {@link catchTag} for recovering from a single tagged error
@@ -4858,7 +4873,7 @@ export const orElseSucceed: {
  *
  * This function executes the provided effects in sequence, stopping at the
  * first success. If an effect succeeds, its result is returned immediately and
- * no further effects in the sequence are executed.
+ * no further effects in the sequence are read from the iterable or executed.
  *
  * If all effects fail, the returned effect fails with the error from the last
  * effect. If the collection is empty, the returned effect defects with an
@@ -7234,6 +7249,14 @@ export const acquireDisposable: <A extends AsyncDisposable | Disposable, E, R>(
  * is not desired, errors produced by the `release` `Effect` value can be caught
  * and ignored.
  *
+ * **Gotchas**
+ *
+ * If both `use` and `release` fail, the cause contains both errors, with the
+ * `use` error first. Recovering from that error, for example with
+ * {@link catchTag}, discards the `release` error. Use {@link orDie} in `release`
+ * to turn its errors into defects, which skip typed recovery and stay in the
+ * cause.
+ *
  * **Example** (Acquiring resources with cleanup)
  *
  * ```ts import.meta.vitest
@@ -9204,11 +9227,11 @@ export const withParentSpan: {
 export const request: {
   <A extends Request.Any, EX = never, RX = never>(
     resolver: RequestResolver<A> | Effect<RequestResolver<A>, EX, RX>
-  ): (self: A) => Effect<Request.Success<A>, Request.Error<A> | EX, Request.Services<A> | RX>
+  ): (self: A) => Effect<Request.Success<A>, Request.Error<A> | NoInfer<EX>, Request.Services<A> | NoInfer<RX>>
   <A extends Request.Any, EX = never, RX = never>(
     self: A,
     resolver: RequestResolver<A> | Effect<RequestResolver<A>, EX, RX>
-  ): Effect<Request.Success<A>, Request.Error<A> | EX, Request.Services<A> | RX>
+  ): Effect<Request.Success<A>, Request.Error<A> | NoInfer<EX>, Request.Services<A> | NoInfer<RX>>
 } = internalRequest.request
 
 /**

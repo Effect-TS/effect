@@ -18,6 +18,20 @@ import { makeMcpStdioHarness } from "./TestUtils/McpStdioHarness.ts"
 
 const protocol = McpProtocol.v2025_03_26
 const testLayer = makeMcpConformanceLayer(protocol)
+const invalidBatchEntries =
+  `{"jsonrpc":"2.0","id":null,"method":"ping"},{"jsonrpc":"2.0","id":4503599627370496.5,"method":"ping"},{"jsonrpc":"1.0","id":4,"method":"ping"},1`
+// Valid ids must not collide with the ids that track invalid entries.
+const validBatchEntries =
+  `{"jsonrpc":"2.0","id":3,"method":"ping"},{"jsonrpc":"2.0","id":"invalid/json-rpc-request/0","method":"ping"}`
+const validBatchResponses = [
+  { jsonrpc: "2.0", id: 3, result: {} },
+  { jsonrpc: "2.0", id: "invalid/json-rpc-request/0", result: {} }
+]
+const invalidRequestResponse = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: McpSchema.INVALID_REQUEST_ERROR_CODE, message: "Invalid Request" }
+}
 
 LifecycleTest.suite(protocol, testLayer)
 BaseProtocolTest.suite(protocol, testLayer)
@@ -60,6 +74,32 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         assert.deepStrictEqual(yield* fixture.takeFrame, [
           { jsonrpc: "2.0", id: 2, result: {} },
           { jsonrpc: "2.0", id: 3, result: {} }
+        ])
+      }))
+
+    it.effect("MUST answer invalid batch entries in the batch response over stdio", () =>
+      Effect.gen(function*() {
+        const fixture = yield* makeMcpStdioHarness(protocol)
+        yield* fixture.initialize()
+        yield* fixture.takeFrame
+        yield* fixture.sendChunk(`[${invalidBatchEntries},${validBatchEntries}]\n`)
+
+        const frame = yield* fixture.takeFrame
+        assert(Array.isArray(frame))
+        assert.sameDeepMembers(frame, [
+          invalidRequestResponse,
+          invalidRequestResponse,
+          invalidRequestResponse,
+          invalidRequestResponse,
+          ...validBatchResponses
+        ])
+
+        yield* fixture.sendChunk(`[${invalidBatchEntries}]\n`)
+        assert.deepStrictEqual(yield* fixture.takeFrame, [
+          invalidRequestResponse,
+          invalidRequestResponse,
+          invalidRequestResponse,
+          invalidRequestResponse
         ])
       }))
 
@@ -106,6 +146,27 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
 
         assert.deepStrictEqual(success, { jsonrpc: "2.0", id: 41, result: {} })
         assert.strictEqual(failure?.error?.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+      }))
+
+    it.effect("MUST answer invalid batch entries in the batch response", () =>
+      Effect.gen(function*() {
+        const test = yield* McpConformance
+        const initialized = yield* test.initialize()
+        const response = yield* test.sendText(
+          initialized,
+          `[${validBatchEntries},${invalidBatchEntries}]`,
+          { includeProtocolVersion: false }
+        )
+
+        const messages: unknown = yield* Effect.promise(() => response.json())
+        assert(Array.isArray(messages))
+        assert.sameDeepMembers(messages, [
+          invalidRequestResponse,
+          invalidRequestResponse,
+          invalidRequestResponse,
+          invalidRequestResponse,
+          ...validBatchResponses
+        ])
       }))
 
     it.effect("MUST return 202 with no body for an accepted notification-only batch", () =>

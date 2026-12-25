@@ -122,6 +122,8 @@ const completer = (dataName: string): string =>
     $lookup = [hashtable]::new([System.StringComparer]::Ordinal)
     foreach ($flag in $context.flags) {
       foreach ($form in $flag.forms) { $lookup[$form] = $flag }
+      # As in the CLI parser, a one-character name also works as a short flag.
+      if ($flag.name.Length -eq 1) { $lookup['-' + $flag.name] = $flag }
     }
     $lookup
   }
@@ -167,11 +169,11 @@ const completer = (dataName: string): string =>
     }
   }
 
-  # As in the CLI lexer, nothing after '--' is an option, and negative numbers
-  # and a lone '-' are values.
+  # As in the CLI lexer, nothing after '--' is an option, and negative numbers,
+  # a lone '-' and text with whitespace before any '=' are values.
   $optionLike = {
     param([string]$word)
-    -not $endOfOptions -and $word -match '^-.' -and $word -notmatch '^-(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$'
+    -not $endOfOptions -and $word -match '^-.' -and $word -notmatch '^-[^=]*\s' -and $word -notmatch '^-(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$'
   }
 
   # A typed value that has no candidates completes to itself, so the engine
@@ -223,12 +225,14 @@ const completer = (dataName: string): string =>
 
     if ($isOption) {
       $hasValue = $word.Contains('=')
-      if ($hasValue) {
-        $forms = @($word.Substring(0, $word.IndexOf('=')))
-      } elseif ($word.StartsWith('--')) {
-        $forms = @($word)
+      $name = $word
+      if ($hasValue) { $name = $word.Substring(0, $word.IndexOf('=')) }
+      if ($name.StartsWith('--')) {
+        $forms = @($name)
       } else {
-        $forms = @(foreach ($char in $word.Substring(1).ToCharArray()) { '-' + $char })
+        # As in the CLI parser, a cluster is only split when all its flags are known.
+        $forms = @(foreach ($char in $name.Substring(1).ToCharArray()) { '-' + $char })
+        if (@($forms | Where-Object { -not $lookup.ContainsKey($_) }).Count -gt 0) { $forms = @() }
       }
       foreach ($form in $forms) {
         $pending = $null

@@ -5,16 +5,16 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   page.on("pageerror", (error) => failures.push("page error " + String(error)))
 
   // Wait for the dialog's initial focus so it cannot override the check's focus.
-  const opened = async (query = "") => {
-    await page.goto(url + "dialog.html" + query)
-    return page.waitForFunction(() => {
+  const opened = async (query = "", target = page) => {
+    await target.goto(url + "dialog.html" + query)
+    return target.waitForFunction(() => {
       const root = shadow ?? document
       const input = root.querySelector("[data-dialog-portal] input")
       return input !== null && root.activeElement === input && input
     })
   }
-  const reaches = (state, arg) =>
-    page.waitForFunction(state, arg, { timeout: 2000 }).then(
+  const reaches = (state, arg, target = page) =>
+    target.waitForFunction(state, arg, { timeout: 2000 }).then(
       () => true,
       () => false
     )
@@ -24,10 +24,8 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       (element) => element.getRootNode().activeElement === element,
       element
     )
-  const closes = () =>
-    reaches(() =>
-      (shadow ?? document).querySelector("[data-dialog-portal]") === null
-    )
+  const closes = (target = page) =>
+    reaches(() => (shadow ?? document).querySelector("[data-dialog-portal]") === null, undefined, target)
 
   // A press of any button on a decorative child of the backdrop or on the
   // viewport, with nothing focusable around the portal, keeps focus in the
@@ -161,7 +159,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
             field.parentElement.querySelector("button").click()
           )
           await page.waitForFunction(() =>
-            document.querySelector("body > iframe").inert
+            document.body.style.overflowY === "hidden"
           )
           // Both moves before the dialog's next frame.
           await input("next").evaluate(async (input) => {
@@ -214,9 +212,92 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     )
   }
 
+  // Slot reassignment moves the frame into the popup without reparenting it.
+  {
+    const field = await opened("?shadow=closed")
+    const frame = await field.evaluateHandle(async (field) => {
+      const slot = document.createElement("slot")
+      slot.name = "inside"
+      field.after(slot)
+      shadow.append(document.createElement("slot"))
+      const frame = document.createElement("iframe")
+      frame.name = "slotted"
+      frame.srcdoc = "<input>"
+      const loaded = new Promise((resolve) => (frame.onload = resolve))
+      shadow.host.append(frame)
+      await loaded
+      return frame
+    })
+    await frame.evaluate((frame) => (frame.slot = "inside"))
+    const box = await input("slotted").boundingBox()
+    await page.mouse.click(box.x + 5, box.y + 5)
+    await page.keyboard.type("abc")
+    const typed = await input("slotted").inputValue()
+    expect(typed === "abc", "A frame slotted into a modal accepts input", typed)
+    await frame.evaluate((frame) => frame.removeAttribute("slot"))
+    expect(await frame.evaluate((frame) => frame.inert), "A frame leaving the modal is blocked again", false)
+  }
+
+  // Embedded documents handle presses and keys without involving the parent.
+  // Raise one over the modal input, then type immediately after the press.
+  const touch = await browser.newPage({ hasTouch: true })
+  for (
+    const [target, tag, closedRoot] of [
+      [page, "iframe", true],
+      [touch, "iframe", true],
+      [touch, "iframe", false],
+      [page, "object", false],
+      [touch, "object", false],
+      [page, "embed", false],
+      [touch, "embed", false]
+    ]
+  ) {
+    const field = await opened("", target)
+    const [x, y] = await field.evaluate(async (field, { closedRoot, tag }) => {
+      const frame = document.createElement(tag)
+      const loaded = new Promise((resolve) => (frame.onload = resolve))
+      const html = "<input style='position:fixed;inset:0;width:100%;height:100%'>"
+      if (tag === "iframe") frame.srcdoc = html
+      else {
+        frame.type = "text/html"
+        frame[tag === "object" ? "data" : "src"] = URL.createObjectURL(new Blob([html], { type: frame.type }))
+      }
+      frame.popover = "manual"
+      const { left, top } = field.getBoundingClientRect()
+      frame.style.cssText = "margin:0;padding:0;border:0;width:100px;height:20px;left:" + left + "px;top:" + top + "px"
+      const host = document.body.appendChild(document.createElement("div"))
+      if (closedRoot) host.append(document.createElement("span"))
+      const parent = closedRoot ? host.attachShadow({ mode: "closed" }) : host
+      parent.append(frame)
+      frame.showPopover()
+      await loaded
+      return [left + 10, top + 10]
+    }, { closedRoot, tag })
+    const embedded = target.frames()[1]
+    await embedded.evaluate(() => {
+      globalThis.presses = []
+      for (const type of ["pointerdown", "click", "keydown"]) {
+        document.addEventListener(type, () => presses.push(type))
+      }
+    })
+    const press = () => target === touch ? target.touchscreen.tap(x, y) : target.mouse.click(x, y)
+    await press()
+    await target.keyboard.type("abc")
+    const value = await field.evaluate((field) => field.value)
+    const events = await embedded.evaluate(() => presses.splice(0))
+    await target.keyboard.press("Escape")
+    const closed = await closes(target)
+    const detail = { tag, closedRoot, touch: target === touch, value, events, closed }
+    expect(value === "abc" && closed, "The dialog keeps typing and Escape", detail)
+    expect(events.length === 0, "The background document receives no input", detail)
+    await press()
+    const restored = await embedded.evaluate(() => presses)
+    expect(restored.join() === "pointerdown,click", "The embedded document takes presses after close", { tag, restored })
+  }
+  await touch.close()
+
   // A closed root hides where an event came from, so these need its own tree.
-  // A modal's page is inert, so the layer above can only take focus with
-  // trap-focus.
+  // Only trap-focus lets the layer above keep focus.
   const aboveInClosedRoot = async () => {
     await opened("?shadow=closed&trapFocus")
     await page.evaluate(() => {
@@ -291,4 +372,37 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     "A press on a closed root's host closes a trap-focus dialog",
     { onHostBox, pressClosed }
   )
+
+  // Count passes over most of the 1,000 rows in dialog.ts, ignoring style work
+  // on the dialog itself.
+  await page.goto(url + "dialog.html?scrollArea")
+  const cdp = await page.context().newCDPSession(page)
+  const passes = []
+  cdp.on("Tracing.dataCollected", ({ value }) => {
+    for (const event of value) {
+      if (event.name === "UpdateLayoutTree" && event.args.elementCount >= 500) {
+        passes.push(event.args.elementCount)
+      }
+    }
+  })
+  for (const open of ["first open", "reopen"]) {
+    passes.length = 0
+    await cdp.send("Tracing.start", { categories: "devtools.timeline" })
+    await page.getByText("Open", { exact: true }).press("Enter")
+    // Dialog must see the overflowing viewport as tabbable when it picks initial focus.
+    const focused = await reaches(() =>
+      document.activeElement?.hasAttribute("data-scroll-area-viewport") && document.activeElement.tabIndex === 0
+    )
+    const complete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve))
+    await cdp.send("Tracing.end")
+    await complete
+    expect(passes.length === 1, "ScrollArea rows are styled once on " + open, passes)
+    expect(focused, "The overflowing viewport receives initial focus on " + open, focused)
+    await page.keyboard.press("PageDown")
+    const scrolled = await reaches(() => document.querySelector("[data-scroll-area-viewport]").scrollTop > 0)
+    expect(scrolled, "PageDown scrolls the viewport on " + open, scrolled)
+    await page.keyboard.press("Escape")
+    await closes()
+  }
+  await cdp.detach()
 }, { root: import.meta.dirname })

@@ -1,4 +1,4 @@
-import * as Snake from "#domain/snake"
+import * as Snake from "#domain/snake/snake"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Head } from "effect/ui"

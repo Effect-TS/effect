@@ -159,6 +159,29 @@ describe("Client", { concurrent: false }, () => {
       ])
     }))
 
+  it.effect("rejects leading unsupported object parameters instead of shifting values", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqliteClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+      yield* sql`CREATE TABLE sessions (expires_at TEXT, user TEXT)`
+
+      for (const expires_at of [new Date(0), []]) {
+        const insert = sql`INSERT INTO sessions ${sql.insert({ expires_at, user: "ada" })}`
+        const executions: ReadonlyArray<Effect.Effect<unknown, SqlError>> = [
+          insert,
+          insert.raw,
+          insert.unprepared,
+          insert.values,
+          insert.valuesUnprepared
+        ]
+        for (const execute of executions) {
+          const error = yield* Effect.flip(execute)
+          assert.strictEqual(error._tag, "SqlError")
+        }
+      }
+
+      assert.deepStrictEqual(yield* sql`SELECT * FROM sessions`, [])
+    }))
+
   for (const mode of ["unprepared", "valuesUnprepared"] as const) {
     it.effect(`captures ${mode} preparation errors`, () =>
       Effect.gen(function*() {

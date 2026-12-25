@@ -933,7 +933,7 @@ export interface InputProps extends ViewProps {
 }
 
 /**
- * Where a press ended, in points from the top left of the screen.
+ * Where a press ended, in points from the top left of the root view.
  *
  * @stability experimental
  * @category events

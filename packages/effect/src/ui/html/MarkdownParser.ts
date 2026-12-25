@@ -83,6 +83,21 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * frontmatter block is a problem. Strict parsing fails with the first problem;
  * lenient parsing returns diagnostics and recovers the document.
  *
+ * The flat format is not YAML: values are strings, lists, comments and
+ * multi-line values are not supported, and a trailing `# comment` is part of
+ * the value. To read another format, set `parseFrontmatter`, for example to
+ * `Yaml.parse` from `effect/encoding`. It receives the text between the fences
+ * after a blank line, so line numbers in its errors match the source. It must
+ * succeed with an object of fields, or with `null` or `undefined` for an empty
+ * block.
+ *
+ * **Gotchas**
+ *
+ * The schema decodes whatever `parseFrontmatter` returns. YAML reads
+ * `order: 3` as a number, so use `Schema.Number` instead of
+ * `Schema.NumberFromString`, and `title: 2026` fails `Schema.String` unless
+ * the value is quoted.
+ *
  * @stability experimental
  * @category models
  * @since 4.2.0
@@ -93,6 +108,7 @@ export interface Options<
   readonly islands?: Markdown.IslandDefinitions | undefined
   readonly inlineIslands?: Markdown.IslandDefinitions | undefined
   readonly frontmatter?: F | undefined
+  readonly parseFrontmatter?: ((block: string) => Result.Result<unknown, { readonly message: string }>) | undefined
 }
 
 /**
@@ -136,14 +152,20 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
  * text inside its table cell. Recovery depends on the construct:
  *
  * - Raw HTML, invalid inline islands and reference definitions become literal text.
- * - Reference links, reference images, footnote references and links or images
- *   with disallowed URLs retain their source delimiters as text. Markdown
- *   inside their labels still parses. Disallowed autolinks become literal text.
+ * - Reference links, reference images and footnote references retain their
+ *   source delimiters as text. Markdown inside their labels still parses.
+ * - A link whose URL fails `Markdown.isAllowedUrl` is replaced by its parsed
+ *   label, an image by its alt text, and an autolink by its URL as text. The
+ *   diagnostic names the URL.
  * - An invalid block island becomes a paragraph containing its opening line, followed
  *   by its parsed blocks and, if present, a paragraph containing its closing line.
  * - Nesting beyond the shared 100-level limit produces a line diagnostic.
  *   Excess block markers and inline delimiters remain text; an inline island
  *   that exceeds the limit becomes literal text.
+ * - Table body rows are padded with empty cells, or cut, to the header's width.
+ *   A document can gain up to 65,536 padding cells. The row that would exceed
+ *   the limit produces a line diagnostic and ends its table, and its text
+ *   continues as a paragraph.
  * - Without a `frontmatter` schema, a frontmatter block is parsed as Markdown
  *   and reported as a problem. With a schema, the block is removed from the
  *   document; valid fields decode through the schema into `frontmatter`, and
@@ -224,6 +246,23 @@ export const parseMarkdownLenient = <
  *
  * order("---\ntitle: Hello\norder: 3\n---\n\n# Hello") // => Option.some(3)
  * order("---\ntitle: Hello\nordr: 3\n---\n\n# Hello") // => "line 3"
+ * ```
+ *
+ * **Example** (Reading YAML frontmatter)
+ *
+ * ```ts import.meta.vitest
+ * import { Option, Result, Schema } from "effect"
+ * import { Yaml } from "effect/encoding"
+ * import { MarkdownParser } from "effect/ui/html"
+ *
+ * const { frontmatter } = Result.getOrThrow(
+ *   MarkdownParser.parseMarkdownWithFrontmatter("---\ntags: [a, b]\norder: 3 # third\n---\n\n# Hello", {
+ *     frontmatter: Schema.Struct({ tags: Schema.Array(Schema.String), order: Schema.Number }),
+ *     parseFrontmatter: Yaml.parse
+ *   })
+ * )
+ *
+ * frontmatter // => Option.some({ tags: ["a", "b"], order: 3 })
  * ```
  *
  * @see {@link parseMarkdownLenient} to recover unsupported syntax and collect diagnostics.

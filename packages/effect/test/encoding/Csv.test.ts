@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { type Array as Arr, type Channel, Effect, Schema, SchemaGetter, SchemaIssue, Stream } from "effect"
+import { type Array as Arr, type Channel, Effect, Result, Schema, SchemaGetter, SchemaIssue, Stream } from "effect"
 import { Csv } from "effect/encoding"
 
 const run = <I, A, E>(
@@ -41,6 +41,28 @@ describe("Csv", () => {
         ])
       }
       assert.deepStrictEqual(yield* run(["a;\"b;c\""], Csv.decodeString({ delimiter: ";" })), [["a", "b;c"]])
+    }))
+
+  it.effect("decodes only unquoted null markers as null", () =>
+    Effect.gen(function*() {
+      const text = ",\"\",,a\r\n\n\"\",\n,\"\""
+      for (let i = 0; i <= text.length; i++) {
+        assert.deepStrictEqual(
+          yield* run([text.slice(0, i), text.slice(i)], Csv.decodeString({ nullMarker: "" })),
+          [[null, "", null, "a"], [null], ["", null], [null, ""]]
+        )
+      }
+      const channel = Csv.decodeString({ headers: true, nullMarker: "\\N" })
+      assert.deepStrictEqual(yield* run(["\\N,b,\n\"\\N\",,\\N"], channel), [{ "\\N": "\\N", b: "", "": null }])
+      assert.strictEqual((yield* Effect.flip(run(["\\N,\"\\N\"\n1,2"], channel))).kind, "Header")
+    }))
+
+  it.effect("only escapes quotes with the configured character", () =>
+    Effect.gen(function*() {
+      const channel = Csv.decodeString({ escape: "\\" })
+      // Chunks end with a literal backslash, then with an escape split from its quote.
+      assert.deepStrictEqual(yield* run(["\"C:\\", "dir \\", "\"a\\\"\""], channel), [["C:\\dir \"a\""]])
+      assert.strictEqual((yield* Effect.flip(run(["\"a\"\"b\""], channel))).kind, "Syntax")
     }))
 
   it.effect("reports syntax errors with record, line and column", () =>
@@ -91,6 +113,12 @@ describe("Csv", () => {
     for (const delimiter of ["", ";;", "\"", "\n", "\r"]) {
       assert.throws(() => Csv.decodeString({ delimiter }))
       assert.throws(() => Csv.encodeString({ delimiter }))
+    }
+    for (const escape of ["xx", ",", "\n"]) {
+      assert.throws(() => Csv.decodeString({ escape }))
+    }
+    for (const nullMarker of ["a,b", "\"\"", "\n"]) {
+      assert.throws(() => Csv.decodeString({ nullMarker }))
     }
     assert.throws(() => Csv.decodeString({ maxRecordSize: 0 }))
     assert.throws(() => Csv.encodeString({ headers: true }))
@@ -154,6 +182,65 @@ describe("Csv", () => {
       ]])
     }))
 
+  it.effect("resumes from the position after any row", () =>
+    Effect.gen(function*() {
+      const encoder = new TextEncoder()
+      const bytes = Uint8Array.of(
+        ...encoder.encode("\uFEFFé,\"x\r\ny\rz\"\r\n\n"),
+        0xFF,
+        ...encoder.encode("\r東")
+      )
+      const rows: ReadonlyArray<Csv.PositionedRow> = [
+        { cells: ["é", "x\r\ny\rz"], record: 1, line: 1, next: { offset: 16, record: 2, line: 4 } },
+        { cells: [""], record: 2, line: 4, next: { offset: 17, record: 3, line: 5 } },
+        { cells: ["\uFFFD"], record: 3, line: 5, next: { offset: 19, record: 4, line: 6 } },
+        { cells: ["東"], record: 4, line: 6, next: { offset: 22, record: 5, line: 6 } }
+      ]
+      for (const ignoreEmptyLines of [false, true]) {
+        const expected = ignoreEmptyLines ? rows.filter((row) => row.record !== 2) : rows
+        for (let i = 0; i <= bytes.length; i++) {
+          const input = [bytes.subarray(0, i), bytes.subarray(i)]
+          assert.deepStrictEqual(yield* run(input, Csv.decodeWithPosition({ ignoreEmptyLines })), expected)
+        }
+        for (let i = 0; i < expected.length; i++) {
+          const from = expected[i].next
+          assert.deepStrictEqual(
+            yield* run([bytes.subarray(from.offset)], Csv.decodeWithPosition({ ignoreEmptyLines, from })),
+            expected.slice(i + 1)
+          )
+        }
+      }
+    }))
+
+  it.effect("distinguishes nulls from empty strings before and after resuming", () =>
+    Effect.gen(function*() {
+      const bytes = new TextEncoder().encode("Zoë,,\"\"\r\nAna,\"\",")
+      const rows = yield* run([bytes], Csv.decodeWithPosition({ nullMarker: "" }))
+      assert.deepStrictEqual(rows, [
+        { cells: ["Zoë", null, ""], record: 1, line: 1, next: { offset: 10, record: 2, line: 2 } },
+        { cells: ["Ana", "", null], record: 2, line: 2, next: { offset: 17, record: 3, line: 2 } }
+      ])
+      const from = rows[0].next
+      assert.deepStrictEqual(
+        yield* run([bytes.subarray(from.offset)], Csv.decodeWithPosition({ from, nullMarker: "" })),
+        [rows[1]]
+      )
+    }))
+
+  it.effect("keeps a BOM character and error locations when resuming", () =>
+    Effect.gen(function*() {
+      const rows: Array<Csv.PositionedRow> = []
+      const error = yield* Stream.make(new TextEncoder().encode("\uFEFFb\n\"c\"x")).pipe(
+        Stream.pipeThroughChannel(Csv.decodeWithPosition({ from: { offset: 2, record: 2, line: 2 } })),
+        Stream.runForEach((row) => Effect.sync(() => rows.push(row))),
+        Effect.flip
+      )
+      assert.deepStrictEqual(rows, [
+        { cells: ["\uFEFFb"], record: 2, line: 2, next: { offset: 7, record: 3, line: 3 } }
+      ])
+      assert.deepStrictEqual([error.kind, error.record, error.line], ["Syntax", 3, 3])
+    }))
+
   it.effect("decodes schemas and rebases issue paths onto record numbers", () =>
     Effect.gen(function*() {
       const text = "Full Name,Age (years)\nAlice,32\n\nBob,oops\nCarol,x\n"
@@ -167,6 +254,46 @@ describe("Csv", () => {
       assert.deepStrictEqual(issuePaths(first as Schema.SchemaError), [[4, "age"]])
       const all = yield* Effect.flip(run([text], channel(options, { errors: "all" })))
       assert.deepStrictEqual(issuePaths(all as Schema.SchemaError), [[4, "age"], [5, "age"]])
+    }))
+
+  it.effect("reports invalid records with their position without failing", () =>
+    Effect.gen(function*() {
+      const schema = Schema.Struct({ name: Schema.String, age: Schema.FiniteFromString })
+      const describeRecord = ({ line, record, result }: Csv.RecordResult<typeof schema.Type>) => [
+        record,
+        line,
+        Result.isSuccess(result)
+          ? result.success
+          : Schema.isSchemaError(result.failure)
+          ? issuePaths(result.failure)
+          : result.failure.message
+      ]
+      const encoder = new TextEncoder()
+      const records = yield* Stream.fromArrays(
+        [encoder.encode("name,age\nAlice,32\nBob\n\"Dan\n")],
+        [encoder.encode("Smith\",42\nCarol,unknown\n")]
+      ).pipe(
+        Stream.pipeThroughChannel(Csv.decodeSchemaResult(schema)({ headers: true })),
+        Stream.runCollect
+      )
+      assert.deepStrictEqual(records.map(describeRecord), [
+        [2, 2, { name: "Alice", age: 32 }],
+        [3, 3, "Expected 2 cells, got 1"],
+        [4, 4, { name: "Dan\nSmith", age: 42 }],
+        [5, 6, [["age"]]]
+      ])
+
+      const emitted: Array<unknown> = []
+      const error = yield* Stream.make("name,age\nBob\nAlice,32\n\"Eve\"x,1\n").pipe(
+        Stream.pipeThroughChannel(Csv.decodeSchemaStringResult(schema)({ headers: true })),
+        Stream.runForEach((record) => Effect.sync(() => emitted.push(describeRecord(record)))),
+        Effect.flip
+      )
+      assert.strictEqual(error.kind, "Syntax")
+      assert.deepStrictEqual(emitted, [
+        [2, 2, "Expected 2 cells, got 1"],
+        [3, 3, { name: "Alice", age: 32 }]
+      ])
     }))
 
   it.effect("encodes schemas with derived columns", () =>

@@ -4,12 +4,12 @@
  *
  * Each module's default export is the encoded document; decode it with
  * `Markdown.decodeDocument` and render it with `Markdown.view`. Each module
- * also exports `frontmatter`: the checked raw string fields when a
+ * also exports `frontmatter`: the checked fields before decoding when a
  * `frontmatter` schema applies to the file and it has a frontmatter block, or
- * `undefined` otherwise. Decode those strings with the same schema when fields
- * transform past strings. One schema can apply to every file, or rules can
- * choose one by path. Source outside the vocabulary fails the build with the
- * construct and its line.
+ * `undefined` otherwise. The fields are strings unless `parseFrontmatter` is
+ * set. Decode them with the same schema when it transforms them. One schema can
+ * apply to every file, or rules can choose one by path. Source outside the
+ * vocabulary fails the build with the construct and its line.
  *
  * Add `effect/ui/html/MarkdownContent` to `compilerOptions.types` for the
  * `*.md` module types.
@@ -44,6 +44,16 @@ import * as MarkdownParser from "./MarkdownParser.ts"
  * `markdown`. Pass one frontmatter schema for all files or an ordered list
  * of rules to choose a schema by path.
  *
+ * **Details**
+ *
+ * `parseFrontmatter` replaces the flat `key: value` format for every file, as
+ * in `MarkdownParser.Options`. It runs only at build time.
+ *
+ * **Gotchas**
+ *
+ * Parsed fields are emitted with `JSON.stringify`, so `parseFrontmatter`
+ * should return only JSON values. A `Date`, for example, becomes a string.
+ *
  * @stability experimental
  * @category models
  * @since 4.2.0
@@ -55,6 +65,7 @@ export interface Options {
     | MarkdownParser.FrontmatterDefinition
     | ReadonlyArray<FrontmatterRule>
     | undefined
+  readonly parseFrontmatter?: MarkdownParser.Options["parseFrontmatter"]
 }
 
 /**
@@ -144,11 +155,11 @@ export interface TransformResult {
  * @since 4.2.0
  */
 export const markdown = (options: Options = {}): Plugin => {
-  const { frontmatter, inlineIslands, islands } = options
+  const { frontmatter, inlineIslands, islands, parseFrontmatter } = options
   const rules = isRules(frontmatter)
   const staticOptions: MarkdownParser.Options = rules
-    ? { islands, inlineIslands }
-    : { islands, inlineIslands, frontmatter }
+    ? { islands, inlineIslands, parseFrontmatter }
+    : { islands, inlineIslands, parseFrontmatter, frontmatter }
   checkOptions(staticOptions)
   const optionsFor = rules ? selectByPath(frontmatter, staticOptions) : undefined
   let root = path.resolve()

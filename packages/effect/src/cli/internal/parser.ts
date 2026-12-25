@@ -7,11 +7,12 @@
  *
  * 1. **Lexer** (external): Converts argv strings into typed tokens
  *    - LongOption: --name or --name=value
- *    - ShortOption: -n or -n=value (also handles -abc as three flags)
+ *    - ShortOption: -n, -n=value or an unsplit cluster such as -abc
  *    - Value: positional arguments
  *
  * 2. **Built-in Extraction**: Peels off built-in flags (help/version/completions)
- *    before command-specific parsing begins.
+ *    before command-specific parsing begins. Also splits short option clusters
+ *    whose flags are all known; any other cluster is one unrecognized option.
  *
  * 3. **Command Parsing**: Recursively processes command levels:
  *    - Collects flags defined at this level
@@ -32,7 +33,7 @@ import * as Param from "../Param.ts"
 import * as Primitive from "../Primitive.ts"
 import { suggest } from "./auto-suggest.ts"
 import { toImpl } from "./command.ts"
-import type { LexResult, Token } from "./lexer.ts"
+import { type LexResult, splitCluster, type Token } from "./lexer.ts"
 
 /* ========================================================================== */
 /* Public API                                                                 */
@@ -207,7 +208,7 @@ type LevelResult = LeafResult | SubcommandResult
  * Provides peek/take semantics for single-pass parsing.
  */
 interface TokenCursor {
-  /** View next token without consuming */
+  /** View next token without consuming. A cluster is only split once taken. */
   readonly peek: () => Token | undefined
   /** Consume and return next token */
   readonly take: () => Token | undefined
@@ -215,12 +216,38 @@ interface TokenCursor {
   readonly rest: () => ReadonlyArray<Token>
 }
 
-const makeCursor = (tokens: ReadonlyArray<Token>): TokenCursor => {
+/**
+ * Creates a cursor that splits a short option cluster when it is reached,
+ * provided every flag in it resolves in `registries`. Consumed tokens are
+ * appended to `taken` when it is given.
+ */
+const makeCursor = (
+  tokens: ReadonlyArray<Token>,
+  registries: ReadonlyArray<FlagRegistry> = [],
+  taken?: Array<Token>
+): TokenCursor => {
   let i = 0
+  // The flags of the cluster being read, and the index of the next one
+  let cluster: ReadonlyArray<Token> = []
+  let clusterIndex = 0
+  const next = (): Token | undefined => {
+    if (clusterIndex < cluster.length) return cluster[clusterIndex++]
+    if (i >= tokens.length) return undefined
+    const token = tokens[i++]
+    const flags = splitCluster(token)
+    if (!flags?.every((flag) => resolveFromRegistries(flag, registries) !== undefined)) return token
+    cluster = flags
+    clusterIndex = 1
+    return flags[0]
+  }
   return {
-    peek: () => tokens[i],
-    take: () => tokens[i++],
-    rest: () => tokens.slice(i)
+    peek: () => cluster[clusterIndex] ?? tokens[i],
+    take: () => {
+      const token = next()
+      if (token !== undefined) taken?.push(token)
+      return token
+    },
+    rest: () => cluster.slice(clusterIndex).concat(tokens.slice(i))
   }
 }
 
@@ -377,6 +404,9 @@ export const resolveFlag = (
   token: FlagToken,
   registry: FlagRegistry
 ): ResolvedFlag | undefined => {
+  // An unsplit cluster must not match a long name, so `-help` is not `--help`.
+  if (splitCluster(token) !== undefined) return undefined
+
   const tokenName = getFlagName(token)
   const direct = registry.index.get(tokenName)
   if (direct && direct.name === tokenName) {
@@ -632,7 +662,7 @@ const localFlagWouldPrecedeSubcommand = (
   subIndex: Map<string, Command<string, unknown, unknown, unknown, unknown>>,
   registries: ReadonlyArray<FlagRegistry>
 ): boolean => {
-  const cursor = makeCursor(remainingTokens)
+  const cursor = makeCursor(remainingTokens, registries)
   consumeFlagValueWithTokens(cursor, token, resolved.param, resolved.negated)
   for (let token = cursor.take(); token; token = cursor.take()) {
     if (isFlagToken(token)) {
@@ -651,7 +681,8 @@ const localFlagWouldPrecedeSubcommand = (
 }
 
 /**
- * Consumes global flags while walking the command tree.
+ * Consumes global flags while walking the command tree. The returned `tokens`
+ * are the input tokens with short option clusters split.
  *
  * Command-local flags take precedence over global flags at the selected command
  * level. This lets commands reuse a global flag name, for example a subcommand
@@ -663,20 +694,27 @@ export const consumeGlobalFlags = (
   tokens: ReadonlyArray<Token>,
   command: Command.Any,
   registry: FlagRegistry
-): { flagMap: FlagMap; remainder: ReadonlyArray<Token>; errors: ReadonlyArray<CliError.InvalidValue> } => {
+): {
+  flagMap: FlagMap
+  tokens: ReadonlyArray<Token>
+  remainder: ReadonlyArray<Token>
+  errors: ReadonlyArray<CliError.InvalidValue>
+} => {
   const flagMap = createEmptyFlagMap(registry.params)
+  const splitTokens: Array<Token> = []
+  const remainder: Array<Token> = []
   const errors: Array<CliError.InvalidValue> = []
 
   const consumeLevel = (
     tokens: ReadonlyArray<Token>,
     command: Command.Any,
     ignoredRegistries: ReadonlyArray<FlagRegistry>
-  ): ReadonlyArray<Token> => {
+  ): void => {
     const localRegistry = createFlagRegistry(extractFlagParams(command))
     const inheritedRegistry = createFlagRegistry(extractContextFlagParams(command))
     const subIndex = buildSubcommandIndex(command.subcommands)
-    const cursor = makeCursor(tokens)
-    const remainder: Array<Token> = []
+    const registries = [...ignoredRegistries, inheritedRegistry, localRegistry, registry]
+    const cursor = makeCursor(tokens, registries, splitTokens)
     let awaitingFirstValue = true
 
     for (let token = cursor.take(); token; token = cursor.take()) {
@@ -698,11 +736,7 @@ export const consumeGlobalFlags = (
         if (local !== undefined) {
           if (
             global === undefined || !awaitingFirstValue ||
-            !localFlagWouldPrecedeSubcommand(token, cursor.rest(), local, subIndex, [
-              localRegistry,
-              inheritedRegistry,
-              registry
-            ])
+            !localFlagWouldPrecedeSubcommand(token, cursor.rest(), local, subIndex, registries)
           ) {
             preserveFlag(remainder, cursor, token, local)
             continue
@@ -729,19 +763,17 @@ export const consumeGlobalFlags = (
         const sub = subIndex.get(token.value)
         if (sub !== undefined) {
           remainder.push(token)
-          remainder.push(...consumeLevel(cursor.rest(), sub, [...ignoredRegistries, inheritedRegistry]))
-          return remainder
+          return consumeLevel(cursor.rest(), sub, [...ignoredRegistries, inheritedRegistry])
         }
         awaitingFirstValue = false
       }
 
       remainder.push(token)
     }
-
-    return remainder
   }
 
-  return { flagMap, remainder: consumeLevel(tokens, command, []), errors }
+  consumeLevel(tokens, command, [])
+  return { flagMap, tokens: splitTokens, remainder, errors }
 }
 
 /* ========================================================================== */

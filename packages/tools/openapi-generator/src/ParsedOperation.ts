@@ -245,6 +245,18 @@ interface Operation<S> {
   readonly payload?: S
   readonly payloadFormData: boolean
   readonly payloadFormUrlEncoded: boolean
+  /**
+   * Content type HttpClient renderers send with a JSON payload declared under a
+   * media type other than `application/json`. An absent value means a JSON
+   * payload uses the default content type.
+   */
+  readonly payloadContentType?: string | undefined
+  /**
+   * Binary request media types, in declaration order, that HttpClient renderers
+   * send as a `Uint8Array` payload when no structured payload is available.
+   * An absent value means the operation has no binary payload.
+   */
+  readonly payloadBinaryContentTypes?: ReadonlyArray<string> | undefined
   readonly pathSchema: S | undefined
   readonly querySchema: S | undefined
   readonly querySchemaOptional: boolean
@@ -295,6 +307,7 @@ export const makeDeepMutable = (options: {
   cookies: [],
   payloadFormData: false,
   payloadFormUrlEncoded: false,
+  payloadBinaryContentTypes: [],
   pathSchema: undefined,
   querySchema: undefined,
   querySchemaOptional: true,

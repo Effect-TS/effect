@@ -4,7 +4,7 @@
  * Mount on `TestHost` with real Commands over test Layers, and move time with
  * `TestClock`.
  */
-import type { Note } from "#domain/Note"
+import type { Note } from "#domain/notes/Note"
 import { NoteEditorEvents, NoteEditorNoDeps, SaveNote } from "#notes/components/NoteEditor"
 import { Notes } from "#notes/services/Notes"
 import { assert, layer } from "@effect/vitest"

@@ -221,9 +221,9 @@ export const make = (
             try: () => {
               statement.setReadBigInts(useSafeIntegers)
               if (!raw || statement.columns().length > 0) {
-                return statement.all(...(params as Array<any>)) as ReadonlyArray<any>
+                return statement.all(noNamedParams, ...(params as Array<any>)) as ReadonlyArray<any>
               }
-              const result = statement.run(...(params as Array<any>))
+              const result = statement.run(noNamedParams, ...(params as Array<any>))
               return { changes: result.changes, lastInsertRowid: result.lastInsertRowid } as any
             },
             catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
@@ -239,7 +239,9 @@ export const make = (
           return Effect.try({
             try: () => {
               statement.setReadBigInts(useSafeIntegers)
-              return statement.all(...(params as Array<any>)) as unknown as ReadonlyArray<ReadonlyArray<unknown>>
+              return statement.all(noNamedParams, ...(params as Array<any>)) as unknown as ReadonlyArray<
+                ReadonlyArray<unknown>
+              >
             },
             catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
           })
@@ -255,7 +257,9 @@ export const make = (
             try: () => {
               statement.setReadBigInts(useSafeIntegers)
               statement.setReturnArrays(true)
-              return statement.all(...(params as Array<any>)) as unknown as ReadonlyArray<ReadonlyArray<unknown>>
+              return statement.all(noNamedParams, ...(params as Array<any>)) as unknown as ReadonlyArray<
+                ReadonlyArray<unknown>
+              >
             },
             catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
           })
@@ -413,6 +417,10 @@ export const layer = (
   ).pipe(Layer.provide(Reactivity.layer))
 
 // internal
+
+// `node:sqlite` reads a leading object as named parameters. Always passing an
+// empty set first keeps every value positional.
+const noNamedParams = {}
 
 const classifyError = (cause: unknown, message: string, operation: string) =>
   classifySqliteError(sqliteCauseWithErrno(cause), { message, operation })

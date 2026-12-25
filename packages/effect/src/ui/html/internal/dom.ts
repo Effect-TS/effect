@@ -12,21 +12,47 @@ import * as submit from "./submit.ts"
 import * as url from "./url.ts"
 
 /** @internal */
+export const HTML = "http://www.w3.org/1999/xhtml"
+
+/** @internal */
 export const SVG = "http://www.w3.org/2000/svg"
 
 /** @internal */
-export const inSvg = (parent: globalThis.Node | undefined): boolean => {
-  if ((parent as globalThis.Element | undefined)?.namespaceURI !== SVG) return false
-  const name = (parent as globalThis.Element).localName
-  return name !== "foreignObject" && name !== "desc" && name !== "title"
+export const MathML = "http://www.w3.org/1998/Math/MathML"
+
+/**
+ * The namespace the HTML parser gives a `tag` element under `parent`, or
+ * `undefined` for HTML. Mirrors `namespaceOf` in `server.ts`, except that
+ * `annotation-xml` children stay MathML: browsers don't render them, so the
+ * encoding check isn't worth its bytes.
+ *
+ * @internal
+ */
+export const namespaceIn = (parent: globalThis.Node | undefined, tag: string): string | undefined => {
+  const element = parent as globalThis.Element | undefined
+  const name = element?.localName
+  switch (element?.namespaceURI) {
+    case SVG:
+      if (name !== "foreignObject" && name !== "desc" && name !== "title") return SVG
+      break
+    case MathML:
+      if (
+        !(name === "mi" || name === "mo" || name === "mn" || name === "ms" || name === "mtext") || tag === "mglyph" ||
+        tag === "malignmark"
+      ) {
+        // Text integration points hold HTML, except for these two MathML elements.
+        return MathML
+      }
+  }
+  return tag === "svg" ? SVG : tag === "math" ? MathML : undefined
 }
 
 // An element fits under `parent` if its namespace is the one `createElement` would give it there.
 /** @internal */
 export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
   node.nodeType !== 1 ||
-  ((node as globalThis.Element).localName === "svg" || inSvg(parent)) ===
-    ((node as globalThis.Element).namespaceURI === SVG)
+  (node as globalThis.Element).namespaceURI ===
+    (namespaceIn(parent, (node as globalThis.Element).localName) ?? HTML)
 
 /** @internal */
 export const attributeOf = (
@@ -53,8 +79,7 @@ const restoring: ReadonlySet<string> = new Set([
   "change",
   "compositionend",
   "toggle",
-  "close",
-  "reset"
+  "close"
 ])
 
 const dropTargetEvents: ReadonlySet<string> = new Set([
@@ -159,6 +184,9 @@ const canonicalAttrs = (
 
 const ignore = () => {}
 
+// A form control named "style" or "elements" shadows its form's native getter.
+const native = (node: object, name: string): any => Reflect.get(Object.getPrototypeOf(node), name, node)
+
 type Node = globalThis.Node & {
   moveBefore?: ParentNode["moveBefore"]
 }
@@ -189,7 +217,12 @@ export const makeHost = (
   // Each host keys its own records, so its listeners skip a nested root's nodes.
   const record = Symbol()
   const listening = new Set<string>()
-  const composing = new WeakSet<globalThis.Node>()
+  // The controls this host writes: `written` also has those of other roots.
+  const owned = new WeakSet<globalThis.Node>()
+  // Each composing field's latest composition event, counted so a reset can
+  // tell a composition that started after it.
+  const composing = new WeakMap<globalThis.Node, number>()
+  let compositionEvents = 0
   const forms = new WeakSet<EventTarget>()
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
   let pending: {
@@ -217,6 +250,10 @@ export const makeHost = (
   const activeIn = (node: globalThis.Node) =>
     (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
 
+  // Removing a field ends its composition without a `compositionend`, and some
+  // browsers send no event at all, but only a focused field can compose.
+  const isComposing = (node: globalThis.Node) => composing.has(node) && activeIn(node) === node
+
   const focusedState = (element: any) =>
     activeIn(element) === element
       ? fieldStateOf(element)
@@ -225,7 +262,7 @@ export const makeHost = (
   const writeControlled = (element: any, name: string, value: unknown) => {
     if (
       name === "value" &&
-      (composing.has(element) || (value !== "" && element.type === "file"))
+      (isComposing(element) || (value !== "" && element.type === "file"))
     ) return
     if (name === "open") {
       // The browser changed it and its `toggle` is still queued: a write now
@@ -465,10 +502,6 @@ export const makeHost = (
       for (const option of (node as HTMLSelectElement).options) {
         restoreNode(option)
       }
-    } else if (element.localName === "form") {
-      for (const control of (node as HTMLFormElement).elements) {
-        restoreAffected(control)
-      }
     }
   }
 
@@ -478,9 +511,9 @@ export const makeHost = (
       later(() => {
         restore = undefined
         for (const node of nodes) {
-          const typed = composing.has(node) ? undefined : focusedState(node)
+          const typed = isComposing(node) ? undefined : focusedState(node)
           restoreAffected(node)
-          if (composing.has(node)) continue
+          if (isComposing(node)) continue
           edits.delete(node)
           // The Model can take the edit after this, as when its update is
           // still waiting; writing the text back then puts the caret back.
@@ -491,6 +524,38 @@ export const makeHost = (
       })
     }
     restore.add(target)
+  }
+
+  // A form around the container resets its controls too, so resets are also
+  // heard from the container's root.
+  let resetRoot: globalThis.Node | undefined
+  const onReset = (event: Event) => {
+    const form = event.composedPath()[0] as globalThis.Node
+    if (event.currentTarget !== container && container.contains(form)) return
+    const controls: HTMLFormControlsCollection | undefined = native(form, "elements")
+    if (controls === undefined) return
+    const before = compositionEvents
+    // A handler can still cancel the reset. One that goes through clears the
+    // composed text without a `compositionend`.
+    later(() => {
+      if (event.defaultPrevented || resetRoot === undefined) return
+      for (const control of controls) {
+        if (composing.get(control)! <= before) composing.delete(control)
+        for (const node of [control, ...((control as HTMLSelectElement).options ?? [])]) {
+          if (owned.has(node)) restoreNode(node)
+        }
+      }
+    })
+  }
+  const listenControlled = () => {
+    if (resetRoot !== undefined) return
+    for (const event of restoring) listen(event)
+    listen("compositionstart")
+    listen("beforeinput")
+    listen("focusin")
+    resetRoot = container.isConnected ? container.getRootNode() : document
+    resetRoot.addEventListener("reset", onReset, true)
+    container.addEventListener("reset", onReset, true)
   }
 
   const elementOf = (node: globalThis.Node) =>
@@ -810,7 +875,7 @@ export const makeHost = (
       name === "keyup" || (name === "keydown" && listening.has("keyup"))
     ) noteKey(event)
     else if (name === "beforeinput") {
-      const state = composed || composing.has(target)
+      const state = composed || isComposing(target)
         ? undefined
         : fieldStateOf(target)
       const edit = pending = state === undefined
@@ -833,9 +898,9 @@ export const makeHost = (
             (event as InputEvent).inputType
         ) remember(target, edit.state)
       }
-      if (name === "compositionstart" || composed) composing.add(target)
+      if (name === "compositionstart" || composed) composing.set(target, ++compositionEvents)
       else composing.delete(target)
-    }
+    } else if (name === "focusin" && composing.delete(target)) restoreSoon(target)
     if (name === "dragstart") startDrag(event as DragEvent, path)
     const handled = deliver(
       event,
@@ -935,7 +1000,8 @@ export const makeHost = (
       }
     },
     createElement(tag, _props, parent) {
-      if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
+      const namespace = namespaceIn(parent, tag)
+      if (namespace !== undefined) return document.createElementNS(namespace, tag)
       const element = document.createElement(tag)
       if (tag.length === 4 && tag.toLowerCase() === "form") form(element)
       return element
@@ -972,33 +1038,43 @@ export const makeHost = (
       ) {
         value = undefined
       }
-      if (
-        normalized !== "style" || element.style === undefined ||
-        element.getAttribute("style") === (previous ?? null)
-      ) {
+      // The HTML parser puts `xlink:href` on SVG and MathML elements in the XLink namespace.
+      if (normalized === "xlink:href" && element.namespaceURI !== HTML) {
+        const XLink = "http://www.w3.org/1999/xlink"
+        if (value === undefined) element.removeAttributeNS(XLink, "href")
+        else element.setAttributeNS(XLink, normalized, value)
+        return
+      }
+      const style = normalized === "style" ? native(element, "style") : undefined
+      if (style === undefined) {
         if (value === undefined) element.removeAttribute(normalized)
         else element.setAttribute(normalized, value)
         return
       }
-      const style = element.style
-      const before = scratch ??= document.createElement("div").style
-      before.cssText = previous ?? ""
-      const kept: Array<string> = []
-      for (let index = 0; index < style.length; index++) {
-        const property = style[index]!
-        const own = style.getPropertyValue(property)
-        const priority = style.getPropertyPriority(property)
-        if (
-          own !== before.getPropertyValue(property) ||
-          priority !== before.getPropertyPriority(property)
-        ) {
-          kept.push(property, own, priority)
+      // CSSOM writes work under style-src-attr 'none'. The browser normalizes
+      // the text, so compare declarations to find changes made outside the view.
+      let kept: Array<string> | undefined
+      if (style.length > 0) {
+        const before = scratch ??= document.createElement("div").style
+        before.cssText = previous ?? ""
+        for (let index = 0; index < style.length; index++) {
+          const property = style[index]!
+          const own = style.getPropertyValue(property)
+          const priority = style.getPropertyPriority(property)
+          if (
+            own !== before.getPropertyValue(property) ||
+            priority !== before.getPropertyPriority(property)
+          ) {
+            ;(kept ??= []).push(property, own, priority)
+          }
         }
       }
       if (value === undefined) element.removeAttribute("style")
-      else element.setAttribute("style", value)
-      for (let index = 0; index < kept.length; index += 3) {
-        style.setProperty(kept[index]!, kept[index + 1]!, kept[index + 2])
+      else style.cssText = value
+      if (kept !== undefined) {
+        for (let index = 0; index < kept.length; index += 3) {
+          style.setProperty(kept[index]!, kept[index + 1]!, kept[index + 2])
+        }
       }
     },
     setProp(node, name, value) {
@@ -1040,9 +1116,8 @@ export const makeHost = (
           if (values === undefined) {
             written.set(node, values = new Map())
           }
-          for (const event of restoring) listen(event)
-          listen("compositionstart")
-          listen("beforeinput")
+          owned.add(node)
+          listenControlled()
           if (popover) {
             value = value === true
             const mode = element.getAttribute("popover")
@@ -1074,7 +1149,7 @@ export const makeHost = (
         }
         if (element[name] !== value) writeControlled(element, name, value)
         else if (name === "open") opens.set(node, value)
-        if (name === "value" && !composing.has(node)) edits.delete(node)
+        if (name === "value" && !isComposing(node)) edits.delete(node)
         return
       }
       // Writing `""` would still navigate, so the reflected attribute goes.
@@ -1215,6 +1290,9 @@ export const makeHost = (
         container.removeEventListener(name, listener, true)
       }
       listening.clear()
+      resetRoot?.removeEventListener("reset", onReset, true)
+      container.removeEventListener("reset", onReset, true)
+      resetRoot = undefined
       moves = undefined
       flushing?.clear()
       popoversToMove.clear()

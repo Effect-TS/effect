@@ -457,6 +457,23 @@ ${proxyProcessSource}`
       }).pipe(Effect.scoped, Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program] })))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
+  it.live("closes the stdio of a command whose exit status was lost with its scope", () =>
+    Effect.gen(function*() {
+      const pid = yield* proxyPid
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        // More than the streams and socket buffer, so EOF is not reached
+        const handle = yield* ChildProcess.make("head", ["-c", String(2 * 1024 * 1024), "/dev/zero"], {
+          stdin: "ignore",
+          stderr: "ignore"
+        })
+        process.kill(pid, "SIGKILL")
+        yield* Effect.flip(handle.exitCode)
+        return handle
+      }))
+      const error = yield* Stream.runDrain(handle.stdout).pipe(Effect.timeout("2 seconds"), Effect.flip)
+      assert.strictEqual(error._tag, "PlatformError")
+    }).pipe(Effect.provide(ProxyServices)))
+
   it("fails a spawn whose exit is lost while its stdio sockets are pending", () => {
     const released: Array<number> = []
     const child = new ProxiedProcess({ ref() {}, unref() {}, release: (id) => released.push(id) }, 7, [true, true])
@@ -606,10 +623,25 @@ describe.skipIf(process.platform === "win32")("non-detached exit cleanup", { con
 const zombieProbes = 3
 
 // macOS answers EPERM rather than ESRCH while the group's remaining members are zombies.
-const stubZombieProcessGroup = Effect.fnUntraced(function*() {
+// Signals to the leader's own ID are recorded rather than sent, as it may have been reused.
+const stubProcessGroup = Effect.fnUntraced(function*(state: "zombies" | "empty") {
   const nativeKill = process.kill.bind(process)
-  const group = { pid: 0, probes: 0, signals: [] as Array<string | number | undefined> }
+  const group = {
+    pid: 0,
+    reused: false,
+    probes: 0,
+    signals: [] as Array<string | number | undefined>,
+    leaderSignals: [] as Array<string | number | undefined>
+  }
   const kill = vi.spyOn(process, "kill").mockImplementation((target, signal) => {
+    if (group.pid !== 0 && target === group.pid) {
+      if (signal === 0) {
+        if (group.reused) return true
+        throw Object.assign(new Error("kill"), { code: "ESRCH" })
+      }
+      group.leaderSignals.push(signal)
+      return true
+    }
     if (group.pid === 0 || target !== -group.pid) {
       return nativeKill(target, signal)
     }
@@ -618,76 +650,87 @@ const stubZombieProcessGroup = Effect.fnUntraced(function*() {
     } else {
       group.signals.push(signal)
     }
-    throw Object.assign(new Error("kill"), { code: group.probes <= zombieProbes ? "EPERM" : "ESRCH" })
+    throw Object.assign(new Error("kill"), {
+      code: state === "zombies" && group.probes <= zombieProbes ? "EPERM" : "ESRCH"
+    })
   })
   yield* Effect.addFinalizer(() => Effect.sync(() => kill.mockRestore()))
   return group
 })
 
 describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurrent: false }, () => {
-  for (const [name, services] of [["direct", NodeServices], ["proxy", ProxyServices]] as const) {
-    it.live(`leaves a disappeared group alone after a failed ${name} child exits`, () =>
-      Effect.gen(function*() {
-        const kill = vi.spyOn(process, "kill")
-        yield* Effect.addFinalizer(() => Effect.sync(() => kill.mockRestore()))
-        const pid = yield* Effect.scoped(Effect.gen(function*() {
-          const handle = yield* ChildProcess.make(process.execPath, ["-e", "process.exit(1)"])
-          assert.strictEqual(yield* handle.exitCode, 1)
-          yield* Effect.ignore(handle.kill())
-          return handle.pid
-        }))
-        assert.deepStrictEqual(kill.mock.calls.filter(([target]) => target === -pid), [[-pid, 0]])
-      }).pipe(Effect.scoped, Effect.provide(services)))
+  for (const [spawner, services] of [["direct", NodeServices], ["proxied", ProxyServices]] as const) {
+    for (const code of [0, 1]) {
+      for (const cleanup of ["kill", "release"] as const) {
+        it.live(`${cleanup} leaves an empty process group alone after ${spawner} exit code ${code}`, () =>
+          Effect.gen(function*() {
+            const group = yield* stubProcessGroup("empty")
+            yield* Effect.scoped(Effect.gen(function*() {
+              const handle = yield* ChildProcess.make(process.execPath, ["-e", `process.exit(${code})`], {
+                detached: true
+              })
+              group.pid = handle.pid
+              yield* handle.exitStatus
+              // The exit itself finds the group empty
+              assert.strictEqual(group.probes + group.signals.length, 1)
+              if (cleanup === "kill") {
+                yield* Effect.ignore(handle.kill())
+              }
+            }))
+            // Cleanup can run while the exit is still being reported, so let it finish
+            yield* Effect.yieldNow
+            assert.strictEqual(group.probes + group.signals.length, 1)
+            assert.deepStrictEqual(group.leaderSignals, [])
+          }).pipe(Effect.provide(services)))
+      }
+    }
   }
 
-  it.live("leaves a missing group and its leader alone before the proxy reports exit", () =>
+  it.live("an empty process group found before a proxied exit is reported is left alone", () =>
     Effect.gen(function*() {
-      const exited = yield* Deferred.make<() => void>()
+      const group = yield* stubProcessGroup("empty")
+      const exited = yield* Deferred.make<void>()
+      const exits: Array<() => void> = []
       const onExit = ProxiedProcess.prototype.onExit
-      const delay = vi.spyOn(ProxiedProcess.prototype, "onExit").mockImplementationOnce(
+      const delayExit = vi.spyOn(ProxiedProcess.prototype, "onExit").mockImplementation(
         function(this: ProxiedProcess, code, signal) {
-          Deferred.doneUnsafe(exited, Exit.succeed(() => onExit.call(this, code, signal)))
+          exits.push(() => onExit.call(this, code, signal))
+          Deferred.doneUnsafe(exited, Exit.void)
         }
       )
-      yield* Effect.addFinalizer(() => Effect.sync(() => delay.mockRestore()))
+      yield* Effect.addFinalizer(() => Effect.sync(() => delayExit.mockRestore()))
 
-      const nativeKill = process.kill.bind(process)
-      const kill = vi.spyOn(process, "kill")
-      yield* Effect.addFinalizer(() => Effect.sync(() => kill.mockRestore()))
-      const pid = yield* Effect.scoped(Effect.gen(function*() {
-        const handle = yield* ChildProcess.make(process.execPath, ["-e", "process.exit(1)"])
-        const reportExit = yield* Deferred.await(exited)
-        kill.mockImplementation((target, signal) => {
-          if (Math.abs(target) === handle.pid) {
-            throw Object.assign(new Error("kill"), { code: "ESRCH" })
-          }
-          return nativeKill(target, signal)
-        })
-        yield* Effect.ignore(handle.kill())
-        reportExit()
-        assert.strictEqual(yield* handle.exitCode, 1)
-        return handle.pid
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, ["-e", "process.exit(1)"], { detached: true })
+        group.pid = handle.pid
+        yield* Deferred.await(exited)
+        yield* Effect.ignore(handle.kill({ forceKillAfter: "0 millis" }))
+        delayExit.mockRestore()
+        for (const exit of exits) exit()
       }))
-      assert.deepStrictEqual(kill.mock.calls.filter(([target]) => Math.abs(target) === pid), [[-pid, "SIGTERM"]])
-    }).pipe(Effect.scoped, Effect.provide(ProxyServices)))
+      assert.strictEqual(group.probes + group.signals.length, 1)
+      assert.deepStrictEqual(group.leaderSignals, [])
+    }).pipe(Effect.provide(ProxyServices)))
 
-  it.live("stops targeting a surviving group once the leader's PID is reused", () =>
+  it.live("stops targeting the group when the exited leader's PID is reused", () =>
     Effect.gen(function*() {
-      const group = yield* stubZombieProcessGroup()
-      const handle = yield* ChildProcess.make(process.execPath, ["-e", ""])
-      group.pid = handle.pid
-      assert.strictEqual(yield* handle.exitCode, 0)
-      const previous = vi.mocked(process.kill).getMockImplementation()!
-      vi.mocked(process.kill).mockImplementation((target, signal) =>
-        target === handle.pid && signal === 0 ? true : previous(target, signal)
-      )
-      yield* Effect.ignore(handle.kill())
+      const group = yield* stubProcessGroup("zombies")
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, ["-e", ""], { detached: true })
+        group.pid = handle.pid
+        assert.strictEqual(yield* handle.exitCode, 0)
+        group.reused = true
+        yield* Effect.ignore(handle.kill())
+        group.reused = false
+      }))
       assert.deepStrictEqual(group.signals, [])
+      assert.deepStrictEqual(group.leaderSignals, [])
+      assert.strictEqual(group.probes, 1)
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 
   it.live("kill waits for a process group that exists but cannot be signalled", () =>
     Effect.gen(function*() {
-      const group = yield* stubZombieProcessGroup()
+      const group = yield* stubProcessGroup("zombies")
       const handle = yield* ChildProcess.make(process.execPath, ["-e", "setInterval(() => {}, 1000)"])
       group.pid = handle.pid
 
@@ -698,7 +741,7 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
 
   it.live("kill escalates and waits for a process group whose exited leader left only zombies", () =>
     Effect.gen(function*() {
-      const group = yield* stubZombieProcessGroup()
+      const group = yield* stubProcessGroup("zombies")
       const handle = yield* ChildProcess.make(process.execPath, ["-e", ""])
       group.pid = handle.pid
       assert.strictEqual(yield* handle.exitCode, 0)
@@ -994,6 +1037,69 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
         assert.isBelow(releaseMillis, 3_000)
       }).pipe(Effect.ensuring(killDescendant(descendantPid)))
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
+})
+
+describe.skipIf(process.platform === "win32")("unread output", { concurrent: false }, () => {
+  it.live.each(
+    [
+      ["layer", NodeServices],
+      ["layerProxyProcess", Layer.orDie(ProxyServices)]
+    ] as const
+  )("stays readable after exit until the scope closes (%s)", ([_, services]) =>
+    Effect.gen(function*() {
+      const openPipes = () => process.getActiveResourcesInfo().filter((name) => name === "PipeWrap").length
+      // More than Node usually buffers for a paused stream, so a pipe is still
+      // open when the scope closes. How much is buffered depends on read sizes.
+      const size = 136 * 1024
+      const before = openPipes()
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, [
+          "-e",
+          `for (const fd of [1, 2, 3]) require("node:fs").writeSync(fd, Buffer.alloc(${size}))`
+        ], { stdin: "ignore", additionalFds: { fd3: { type: "output" } } })
+        assert.strictEqual(yield* handle.exitCode, 0)
+        const read = yield* Stream.runFold(handle.stdout, () => 0, (total, chunk) => total + chunk.length)
+        assert.strictEqual(read, size)
+        return handle
+      }))
+
+      for (const output of [handle.stderr, handle.getOutputFd(3)]) {
+        const error = yield* Stream.runDrain(output).pipe(Effect.timeout("2 seconds"), Effect.flip)
+        assert.strictEqual(error._tag, "PlatformError")
+      }
+      // Handles finish closing on a later turn of the event loop
+      while (openPipes() > before) yield* Effect.sleep("10 millis")
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(services)))
+
+  it.live.each(
+    [
+      ["layer", NodeServices],
+      ["layerProxyProcess", Layer.orDie(ProxyServices)]
+    ] as const
+  )("closes buffered unread output when the scope closes (%s)", ([_, services]) =>
+    Effect.gen(function*() {
+      const openPipes = () => process.getActiveResourcesInfo().filter((name) => name === "PipeWrap").length
+      const before = openPipes()
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, [
+          "-e",
+          `for (const fd of [1, 2, 3]) require("node:fs").writeSync(fd, "unread")`
+        ], { stdin: "ignore", additionalFds: { fd3: { type: "output" } } })
+        assert.strictEqual(yield* handle.exitCode, 0)
+        // Wait until all underlying pipes have reached EOF before closing the scope
+        while (openPipes() > before) yield* Effect.sleep("10 millis")
+        return handle
+      }))
+
+      for (const output of [handle.stdout, handle.stderr, handle.getOutputFd(3)]) {
+        const error = yield* Stream.runDrain(output).pipe(
+          Effect.timeout("2 seconds"),
+          Effect.as("output remained readable after scope close"),
+          Effect.flip
+        )
+        assert.strictEqual(error._tag, "PlatformError")
+      }
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(services)))
 })
 
 it.live("scope release returns when stdout is unread and backpressured", () =>

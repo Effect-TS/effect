@@ -77,6 +77,13 @@ export interface Formatter<in Value, out Format = string> {
  *   `"\t"`). Defaults to `0` (compact).
  * - `ignoreToString` — skip calling `toString()`. Defaults to `false`.
  *
+ * **Gotchas**
+ *
+ * When called synchronously from a `toString` method that
+ * {@link formatDiagnostic} is rendering, `format` continues that traversal
+ * instead of starting its own: the output follows the diagnostic rules and
+ * limits, `ignoreToString` is honored, and `space` is ignored.
+ *
  * **Example** (Formatting compact output)
  *
  * ```ts import.meta.vitest
@@ -104,6 +111,7 @@ export interface Formatter<in Value, out Format = string> {
  * Formatter.format(obj) // => "{\"name\":\"loop\",\"self\":[Circular]}"
  * ```
  *
+ * @see {@link formatDiagnostic}
  * @see {@link formatJson}
  * @see {@link Formatter}
  * @stability stable
@@ -114,6 +122,7 @@ export function format(input: unknown, options?: {
   readonly space?: number | string | undefined
   readonly ignoreToString?: boolean | undefined
 }): string {
+  if (activeDiagnostic) return activeDiagnostic(input, options?.ignoreToString === true)
   const space = options?.space ?? 0
   const ancestors = new WeakSet<object>()
   const gap = !space ? "" : (typeof space === "number" ? " ".repeat(space) : space)
@@ -149,7 +158,7 @@ export function format(input: unknown, options?: {
       v == null ||
       typeof v === "boolean" ||
       typeof v === "symbol"
-    ) return String(v)
+    ) return Object.is(v, -0) ? "-0" : String(v)
 
     if (typeof v === "bigint") return String(v) + "n"
 
@@ -197,6 +206,192 @@ export function format(input: unknown, options?: {
   }
 
   return recur(input, 0)
+}
+
+/**
+ * Formats a value for a diagnostic message with limits on depth, visited values, and output length.
+ *
+ * **When to use**
+ *
+ * Use to describe an arbitrary value in a failure message, where the value may
+ * be large, cyclic, or expensive to inspect.
+ *
+ * **Details**
+ *
+ * - Errors are rendered with their string representation, so `message`
+ *   getters are read, followed by their enumerable fields and `cause`. An
+ *   error with a custom `toString` is rendered by that method alone.
+ * - Other property accessors are shown as `<accessor>` without being read,
+ *   and arbitrary iterables are left unconsumed.
+ * - Calls to `format` made synchronously by a custom `toString` continue
+ *   the same traversal, sharing its limits and cycle detection.
+ * - `maxDepth` — how many objects deep to descend. Defaults to `10`.
+ * - `maxValues` — how many values to visit in total, and how many entries of
+ *   one collection to list. Defaults to `100`.
+ * - `maxLength` — the length of the output and of each string value before
+ *   it is cut. Defaults to `4096`.
+ *
+ * **Gotchas**
+ *
+ * - Custom `toString` methods, error `message` getters, and redaction
+ *   methods can still execute user code.
+ * - Two values that differ only beyond a limit produce the same output. Raise
+ *   the limits when the output is used to tell values apart.
+ *
+ * **Example** (Limiting diagnostic output)
+ *
+ * ```ts import.meta.vitest
+ * import { Formatter } from "effect"
+ *
+ * Formatter.formatDiagnostic([[[1]]], { maxDepth: 2 }) // => "[[…]]"
+ * ```
+ *
+ * @see {@link format}
+ * @stability unstable
+ * @category formatting
+ * @since 4.2.2
+ */
+export function formatDiagnostic(input: unknown, options?: {
+  readonly maxDepth?: number | undefined
+  readonly maxValues?: number | undefined
+  readonly maxLength?: number | undefined
+}): string {
+  const maxDepth = options?.maxDepth ?? 10
+  const maxValues = options?.maxValues ?? 100
+  const maxLength = options?.maxLength ?? 4096
+  const ancestors = new Set<object>()
+  let remaining = maxValues
+  let ignoreToString = false
+  let stringifying: object | undefined
+
+  const truncate = (s: string): string => s.length > maxLength ? s.slice(0, maxLength) + "…" : s
+
+  function list<A>(items: Iterable<A>, render: (item: A) => string): string {
+    const parts: Array<string> = []
+    for (const item of items) {
+      if (remaining <= 0 || parts.length >= maxValues) {
+        parts.push("…")
+        break
+      }
+      parts.push(render(item))
+    }
+    return parts.join(",")
+  }
+
+  function property(value: object, key: PropertyKey): string {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (!descriptor) return "<empty>"
+    return "value" in descriptor ? visit(descriptor.value) : "<accessor>"
+  }
+
+  function fields(value: object): string {
+    const keys = Reflect.ownKeys(value).filter((key) =>
+      Object.prototype.propertyIsEnumerable.call(value, key) &&
+      (!(value instanceof Error) || (key !== "name" && key !== "message" && key !== "cause"))
+    )
+    return list(keys, (key) => `${formatPropertyKey(key)}:${property(value, key)}`)
+  }
+
+  function structure(value: object): string {
+    if (Symbol.iterator in value) return "[Iterable]"
+    const ctor = dataProperty(value, "constructor")
+    const body = `{${fields(value)}}`
+    return ctor && ctor !== Object && ctor.name ? `${ctor.name}(${body})` : body
+  }
+
+  function customToString(value: object): Function | undefined {
+    if (ignoreToString) return undefined
+    const method = dataProperty(value, "toString")
+    return typeof method === "function" && method !== Object.prototype.toString &&
+        method !== Array.prototype.toString
+      ? method
+      : undefined
+  }
+
+  // Runs a string conversion with nested `format` calls routed back into this traversal.
+  function stringify(value: object, method: Function): string {
+    const previousDiagnostic = activeDiagnostic
+    const previousTarget = stringifying
+    activeDiagnostic = nested
+    stringifying = value
+    try {
+      const s = method.call(value)
+      return typeof s === "string" ? s : String(s)
+    } catch {
+      return "[toString threw]"
+    } finally {
+      activeDiagnostic = previousDiagnostic
+      stringifying = previousTarget
+    }
+  }
+
+  function nested(value: unknown, skipToString: boolean): string {
+    const previous = ignoreToString
+    ignoreToString = skipToString
+    try {
+      // A `toString` that formats its own receiver structurally is not a cycle.
+      return skipToString && value === stringifying ? structure(value as object) : visit(value)
+    } catch {
+      return "[inspection threw]"
+    } finally {
+      ignoreToString = previous
+    }
+  }
+
+  function visit(value: unknown): string {
+    if (--remaining < 0 || ancestors.size >= maxDepth) return "…"
+    if (typeof value === "string") return JSON.stringify(truncate(value))
+    if (typeof value === "bigint") return `${value}n`
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+      return Object.is(value, -0) ? "-0" : String(value)
+    }
+    if (ancestors.has(value)) return CIRCULAR
+    ancestors.add(value)
+    try {
+      if (symbolRedactable in value) return visit(getRedacted(value as any))
+      if (Array.isArray(value)) return `[${list(Array.prototype.keys.call(value), (i) => property(value, i))}]`
+      if (value instanceof Date) return formatDate(value)
+      if (value instanceof Promise) return "[Promise]"
+      if (value instanceof Error) {
+        const method = customToString(value)
+        const custom = method !== undefined && method !== Error.prototype.toString
+        const head = stringify(value, custom ? method : Error.prototype.toString)
+        let body = ""
+        if (!custom) {
+          // Listing an error's keys can throw, so keep the message when it does.
+          try {
+            body = fields(value)
+          } catch {
+            body = "[inspection threw]"
+          }
+        }
+        const cause = Object.hasOwn(value, "cause") ? ` (cause: ${property(value, "cause")})` : ""
+        return `${head}${body ? ` {${body}}` : ""}${cause}`
+      }
+      if (value instanceof Map) return `Map([${list(Map.prototype.entries.call(value), visit)}])`
+      if (value instanceof Set) return `Set([${list(Set.prototype.values.call(value), visit)}])`
+      if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
+        return `${dataProperty(value, "constructor").name}([${list(Array.prototype.values.call(value), visit)}])`
+      }
+      const method = customToString(value)
+      return method ? stringify(value, method) : structure(value)
+    } catch {
+      return "[inspection threw]"
+    } finally {
+      ancestors.delete(value)
+    }
+  }
+
+  return truncate(visit(input))
+}
+
+let activeDiagnostic: ((value: unknown, ignoreToString: boolean) => string) | undefined
+
+function dataProperty(value: object, key: PropertyKey): any {
+  for (let current: object | null = value; current !== null; current = Object.getPrototypeOf(current)) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key)
+    if (descriptor) return descriptor.value
+  }
 }
 
 const CIRCULAR = "[Circular]"

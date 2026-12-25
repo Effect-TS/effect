@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <style>
+      body, dialog { margin: 0; border: 0; padding: 0 }
+      ul { margin: 0; list-style: none }
+      .viewport { height: var(--viewport, 100px); width: 300px; overflow-y: auto; box-sizing: border-box }
+      .footer { height: var(--footer, 0) }
+      .item { height: 20px; overflow: hidden }
+      .item[data-index="5"] { height: var(--tall, 273px) }
+      .horizontal .viewport { height: 60px; width: var(--viewport, 100px); overflow: auto hidden; display: flex }
+      .horizontal .footer { flex: none; height: auto; width: var(--footer, 0) }
+      .horizontal .list { display: flex; flex: none; width: max-content }
+      .horizontal .item { flex: none; height: 20px; width: 20px }
+      .horizontal .item[data-index="5"] { width: var(--tall, 273px) }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./virtual-list.ts"></script>
+  </body>
+</html>

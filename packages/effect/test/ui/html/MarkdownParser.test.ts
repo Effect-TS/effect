@@ -1,6 +1,7 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { deepStrictEqual } from "@effect/vitest/utils"
 import { DateTime, Effect, Option, Result, Schema } from "effect"
+import { Yaml } from "effect/encoding"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
 const { parseMarkdownLenient } = MarkdownParser
@@ -288,6 +289,66 @@ describe("parseMarkdown", { concurrent: false }, () => {
         value: "code"
       }
     ])
+  })
+
+  it("pads short table body rows with empty cells and drops excess cells", () => {
+    const source = lines(
+      "| a | b | c |",
+      "| :--- | :---: | ---: |",
+      "| 1 |",
+      "| 1 | 2 | 3 | 4 |"
+    )
+    const text = (value: string): ReadonlyArray<Markdown.Inline> => [{ _tag: "Text", value }]
+    const expected: ReadonlyArray<Markdown.Block> = [
+      {
+        _tag: "Table",
+        alignments: ["Left", "Center", "Right"],
+        headerRow: {
+          _tag: "TableRow",
+          cells: [
+            { _tag: "TableCell", content: text("a") },
+            { _tag: "TableCell", content: text("b") },
+            { _tag: "TableCell", content: text("c") }
+          ]
+        },
+        bodyRows: [
+          {
+            _tag: "TableRow",
+            cells: [
+              { _tag: "TableCell", content: text("1") },
+              { _tag: "TableCell", content: [] },
+              { _tag: "TableCell", content: [] }
+            ]
+          },
+          {
+            _tag: "TableRow",
+            cells: [
+              { _tag: "TableCell", content: text("1") },
+              { _tag: "TableCell", content: text("2") },
+              { _tag: "TableCell", content: text("3") }
+            ]
+          }
+        ]
+      }
+    ]
+
+    assert.deepStrictEqual(parseMarkdown(source).blocks, expected)
+    assert.deepStrictEqual(parseMarkdownLenient(source).document.blocks, expected)
+  })
+
+  it("ends a table at the row that exceeds the document's padding limit", () => {
+    // Each body row is missing 999 cells, so 65 rows fit in the limit of 65,536.
+    const table = lines("|a".repeat(1000), "|-".repeat(1000), ...Array<string>(40).fill("| x |"))
+    const { document, problems } = parseMarkdownLenient(lines(table, "", table))
+
+    assert.deepStrictEqual(
+      document.blocks.map((block) => block._tag === "Table" ? block.bodyRows.length : block),
+      [40, 25, {
+        _tag: "Paragraph",
+        content: [{ _tag: "Text", value: Array<string>(15).fill("| x |").join("\n") }]
+      }]
+    )
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [71])
   })
 
   it("round-trips through the JSON wire form", () => {
@@ -778,6 +839,23 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
     }
   })
 
+  it("reads frontmatter with parseFrontmatter and reports its errors by source line", () => {
+    const options = {
+      frontmatter: Schema.Struct({ tags: Schema.Array(Schema.String), order: Schema.Number }),
+      parseFrontmatter: Yaml.parse
+    }
+    const parse = (...block: ReadonlyArray<string>) => parseMarkdownLenient(lines("---", ...block, "---"), options)
+
+    assert.deepStrictEqual(
+      parse("# Post", "tags:", "  - a", "  - b", "order: 3 # third").frontmatter,
+      Option.some({ tags: ["a", "b"], order: 3 })
+    )
+    assert.strictEqual(parse("tags: [a]", "order: x").problems[0].line, 3)
+    assert.match(parse("tags: [a]", "order").problems[0].message, /line 3/)
+    assert.match(parse("- a").problems[0].message, /Expected a mapping/)
+    assert.match(parse().problems[0].message, /Missing key/)
+  })
+
   it("rejects a non-Struct frontmatter schema", () => {
     const malformed = {
       frontmatter: Schema.String
@@ -851,7 +929,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       paragraph(text("[^a]: first\n[guide]: /guide")),
       { _tag: "Heading", level: 1, content: [emphasis("Title")] },
       paragraph(text("[^b]: second\n"), emphasis("See"), text(" [the guide][guide] and [^a].")),
-      paragraph(text("[click](javascript:alert(1)) <span title=\"a@example.com\">")),
+      paragraph(text("click <span title=\"a@example.com\">")),
       paragraph(
         text(":a{title=\"} **in**\"} :b[x [y] **in**] "),
         emphasis("out"),
@@ -871,6 +949,34 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
+  })
+
+  it("replaces disallowed URLs with their content without merging emails across edges", () => {
+    const text = (value: string) => ({ _tag: "Text" as const, value })
+
+    const { document, problems } = parseMarkdownLenient(
+      lines(
+        "Read [**the** guide](javascript:a), ![a *cat* a@b.com](data:b), <javascript:c>.",
+        "cc[sam@example.com](javascript:d).uk a![](data:e)@b.co a[](javascript:f)@b.co"
+      )
+    )
+
+    assert.deepStrictEqual(document.blocks, [{
+      _tag: "Paragraph",
+      content: [
+        text("Read "),
+        { _tag: "Strong", content: [text("the")] },
+        text(" guide, a cat a@b.com, javascript:c.\ncc"),
+        {
+          _tag: "Link",
+          url: "mailto:sam@example.com",
+          title: Option.none(),
+          content: [text("sam@example.com")]
+        },
+        text(".uk a@b.co a@b.co")
+      ]
+    }])
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [1, 1, 1, 2, 2, 2])
   })
 
   // A quadratic regression exceeds the default timeout. Each family gets its own

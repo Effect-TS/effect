@@ -429,7 +429,7 @@ export const Choice = <A>(
     }
     return Effect.fail(validChoices)
   })
-  return Object.assign(primitive, { choiceKeys: choices.map(([key]) => key) })
+  return Object.assign(primitive, { choiceMap, choiceKeys: choices.map(([key]) => key) })
 }
 
 /**
@@ -1029,6 +1029,22 @@ export const getTypeName = <A>(primitive: Primitive<A>): string => {
  */
 export const getChoiceKeys = (primitive: Primitive<unknown>): ReadonlyArray<string> | undefined =>
   primitive._tag === "Choice" ? (primitive as any).choiceKeys : undefined
+
+/**
+ * Returns a command-line key that parses to `value`, if any. Uses the
+ * parser's own lookup table, so a key repeated in the choices resolves to the
+ * same value here as when parsing.
+ *
+ * @internal
+ */
+export const getChoiceKey = (primitive: Primitive<unknown>, value: unknown): string | undefined => {
+  const choiceMap: Map<string, unknown> | undefined = (primitive as any).choiceMap
+  if (primitive._tag !== "Choice" || choiceMap === undefined) return undefined
+  for (const [key, choice] of choiceMap) {
+    if (choice === value) return key
+  }
+  return undefined
+}
 
 /**
  * @internal

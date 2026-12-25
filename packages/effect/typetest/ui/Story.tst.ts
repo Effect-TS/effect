@@ -294,6 +294,21 @@ describe("Story", () => {
     )
   })
 
+  it("accepts unmatched Commands as targets and keeps stream steps stream-only", () => {
+    const options = { args: { id: Schema.String }, success: Schema.Number, error: Schema.String }
+    class Save extends Command.Service<Save>()("Save", options) {}
+    class Watch extends Command.Service<Watch>()("Watch", { ...options, stream: true }) {}
+    const save = Save.make({ id: "a" })
+    const watch = Watch.make({ id: "a" })
+    expect(counter.expectExact).type.toBeCallableWith(save)
+    expect(counter.fail).type.toBeCallableWith(save, "disk full")
+    expect(counter.fail).type.not.toBeCallableWith(save, 1)
+    expect(counter.next).type.toBeCallableWith(watch, 1)
+    expect(counter.next).type.not.toBeCallableWith(watch, "wrong")
+    expect(counter.end).type.toBeCallableWith(watch)
+    expect(counter.end).type.not.toBeCallableWith(save)
+  })
+
   it("a mapped Command as the target takes the definition's own result", () => {
     const Uploaded = UiSchema.TaggedEnum({ Uploaded: { url: Schema.String } })
     const UploadFile = Command.make(

@@ -3,7 +3,7 @@ import { DateTime, Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
-import { RangeCalendar } from "effect/ui/kit"
+import { RangeCalendar, RangeCalendarProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
 
 const utc = (day: number): DateTime.Utc => DateTime.makeUnsafe(`2026-11-${String(day).padStart(2, "0")}T00:00:00Z`)
@@ -202,6 +202,7 @@ describe("RangeCalendar", () => {
     Effect.gen(function*() {
       const MultiMonthStay = Html.component({
         name: "MultiMonthStay",
+        props: Schema.Struct({ calendar: RangeCalendarProps.fields.calendar }),
         model: Schema.Struct({ value: Schema.NullOr(Range) }),
         message: StayMessage
       }).make({
@@ -225,6 +226,7 @@ describe("RangeCalendar", () => {
                 month: utc(1),
                 today: utc(26),
                 months: 2,
+                calendar: h.props.calendar,
                 firstDayOfWeek: 1,
                 locale: "en-US"
               },
@@ -287,6 +289,16 @@ describe("RangeCalendar", () => {
       yield* play.click(dayIn(1, "2026-12-03"))
       yield* play.expect(Locator.attr("class", "picked")).toHaveText(
         "2026-11-28/2026-12-03"
+      )
+
+      // Aban 1405 ends on November 21
+      const jalali = yield* HtmlPlay.make(MultiMonthStay, { calendar: "persian" })
+      yield* jalali.click(dayIn(0, "2026-11-20"))
+      yield* jalali.fire(dayIn(0, "2026-11-22"), "pointerenter")
+      yield* jalali.expectIgnored()
+      yield* jalali.click(dayIn(1, "2026-11-24"))
+      yield* jalali.expect(Locator.attr("class", "picked")).toHaveText(
+        "2026-11-20/2026-11-24"
       )
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })

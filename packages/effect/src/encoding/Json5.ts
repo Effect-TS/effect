@@ -45,7 +45,7 @@ import { EncodingError } from "./EncodingError.ts"
  */
 export const parse = (input: string): Result.Result<unknown, EncodingError> => {
   try {
-    return Result.succeed(internal.parse(input, "JSON5"))
+    return Result.succeed(internal.parse(input, "JSON5", true))
   } catch (e) {
     return Result.fail(
       new EncodingError({

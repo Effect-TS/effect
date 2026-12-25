@@ -1,6 +1,6 @@
 import { PgClient, PgConnection, PgPool } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Clock, Effect, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
+import { Cause, Clock, Effect, Exit, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
 import type * as Duration from "effect/Duration"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
@@ -885,22 +885,25 @@ describe("PgPool unconfirmed cancellation", () => {
 
   const withCancelSession = <A, E, R>(
     f: (ctx: {
-      readonly held: PgConnection.PgConnection
+      readonly config: PgPool.Config
+      readonly checkout: Effect.Effect<PgConnection.PgConnection, SqlError, Scope.Scope>
+      readonly opened: () => number
       readonly queryStarted: Latch.Latch
       readonly cancelStarted: Latch.Latch
       readonly postStartupWrites: () => number
-      readonly completeUnconfirmed: () => void
+      readonly completeUnconfirmed: (response?: Buffer) => void
     }) => Effect.Effect<A, E, R>
   ) => {
     const queryStarted = Latch.makeUnsafe()
     const cancelStarted = Latch.makeUnsafe()
     const sockets: Array<Duplex> = []
     let session!: Duplex
-    let cancel!: Duplex
+    let cancel: Duplex | undefined
     let postStartupWrites = 0
+    let opened = 0
 
     return Effect.scoped(Effect.gen(function*() {
-      const pool = yield* PgPool.make({
+      const config: PgPool.Config = {
         username: "test",
         maxConnections: 1,
         prepare: false,
@@ -915,6 +918,7 @@ describe("PgPool unconfirmed cancellation", () => {
                   cancel = socket
                   cancelStarted.openUnsafe()
                 } else {
+                  opened++
                   session = socket
                   queueMicrotask(() => socket.push(ready))
                 }
@@ -929,15 +933,17 @@ describe("PgPool unconfirmed cancellation", () => {
           sockets.push(socket)
           return socket
         }
-      })
+      }
       return yield* f({
-        held: yield* pool.get,
+        config,
+        checkout: Effect.flatMap(PgPool.make(config), (pool) => pool.get),
+        opened: () => opened,
         queryStarted,
         cancelStarted,
         postStartupWrites: () => postStartupWrites,
-        completeUnconfirmed: () => {
-          session.push(emptyQueryResult)
-          cancel.destroy()
+        completeUnconfirmed: (response = emptyQueryResult) => {
+          session.push(response)
+          cancel?.destroy()
         }
       })
     })).pipe(
@@ -948,14 +954,42 @@ describe("PgPool unconfirmed cancellation", () => {
     )
   }
 
+  it.live("retires a session when BEGIN succeeds despite cancellation", () =>
+    withCancelSession(
+      Effect.fnUntraced(
+        function*({ cancelStarted, completeUnconfirmed, config, opened, postStartupWrites, queryStarted }) {
+          const sql = yield* PgClient.make(config)
+          let executed = false
+          const transaction = yield* Effect.forkChild(sql.withTransaction(Effect.sync(() => {
+            executed = true
+          })))
+          yield* queryStarted.await
+          const interruption = yield* Effect.forkChild(Fiber.interrupt(transaction))
+          // Always unblock BEGIN, even if the driver never sends a cancel.
+          yield* cancelStarted.await.pipe(
+            Effect.timeout("1 second"),
+            Effect.ensuring(Effect.sync(() => completeUnconfirmed(completed("BEGIN", "T"))))
+          )
+          yield* Fiber.join(interruption)
+          const exit = yield* Fiber.await(transaction)
+          assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+          assert.isFalse(executed)
+          assert.strictEqual(postStartupWrites(), 1)
+          yield* sql`SELECT 1`
+          assert.strictEqual(opened(), 2)
+        }
+      )
+    ).pipe(Effect.provide(Reactivity.layer)))
+
   it.live("rejects queued and follow-up queries on a held checkout after an unconfirmed cancel", () =>
     withCancelSession(Effect.fnUntraced(function*({
       cancelStarted,
       completeUnconfirmed,
-      held,
+      checkout,
       postStartupWrites,
       queryStarted
     }) {
+      const held = yield* checkout
       const original = yield* Effect.forkChild(held.query("SELECT 1"))
       yield* queryStarted.await
       const queued = yield* Effect.forkChild(Effect.flip(held.query("SELECT 2")), { startImmediately: true })
@@ -977,10 +1011,11 @@ describe("PgPool unconfirmed cancellation", () => {
     withCancelSession(Effect.fnUntraced(function*({
       cancelStarted,
       completeUnconfirmed,
-      held,
+      checkout,
       postStartupWrites,
       queryStarted
     }) {
+      const held = yield* checkout
       const sequence = yield* Effect.forkChild(Effect.gen(function*() {
         const first = yield* held.query("SELECT 1")
         const second = yield* Effect.flip(held.query("SELECT 2"))

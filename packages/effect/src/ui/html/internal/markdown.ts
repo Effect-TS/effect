@@ -1,4 +1,5 @@
 import * as Option from "../../../Option.ts"
+import * as Predicate from "../../../Predicate.ts"
 import * as Result from "../../../Result.ts"
 import * as Schema from "../../../Schema.ts"
 import type * as SchemaIssue from "../../../SchemaIssue.ts"
@@ -38,6 +39,8 @@ const guidance = {
 }
 
 const maxNesting = 100
+// Padding is the only output not bounded by the source length, so cap it for the whole document.
+const maxPaddedCells = 0x10000
 
 const unsupported = (
   type: keyof typeof guidance,
@@ -242,6 +245,7 @@ interface BlockNode {
   label: string | undefined
   attributes: Record<string, string>
   header: Array<string>
+  rows: Array<Array<string>>
   alignments: Array<Markdown.Alignment>
   /** The leading reference and footnote definitions, kept as literal text. */
   definitions: string
@@ -259,6 +263,7 @@ interface ListMarker {
 }
 
 // `literal` marks recovered source and escaped `@`s, which email autolinking skips.
+// Empty literal text marks a removed delimiter, which no email address may span.
 type RawText = { readonly _tag: "Text"; value: string; readonly literal?: true }
 type RawInline =
   | RawText
@@ -337,7 +342,7 @@ const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawIn
       )
     } else if (last?._tag === "Text" && (!keepLiteral || last.literal === node.literal)) {
       last.value += node.value
-    } else if (node.value !== "") {
+    } else if (node.value !== "" || (keepLiteral && node.literal)) {
       out.push(keepLiteral ? { ...node } : { _tag: "Text", value: node.value })
     }
   }
@@ -414,6 +419,7 @@ const parse = (
       column,
       message: `Markdown nested more than ${maxNesting} levels deep is not supported (line ${line}).`
     })
+  let paddedCells = 0
   const definitions = new Set<string>()
   // Inline wrapper depths, so each wrap checks only its direct children.
   const depths = new Map<RawInline, number>()
@@ -452,6 +458,7 @@ const parse = (
     label: undefined,
     attributes: {},
     header: [],
+    rows: [],
     alignments: [],
     definitions: "",
     source: "",
@@ -543,7 +550,7 @@ const parse = (
     parent.type === "list"
       ? type === "item"
       : isContainer(parent.type) && !parent.leaf && type !== "item"
-  const acceptsLines = (type: BlockType) => type === "paragraph" || type === "code" || type === "table"
+  const acceptsLines = (type: BlockType) => type === "paragraph" || type === "code"
 
   const remove = (block: BlockNode) => {
     const siblings = block.parent?.children ?? []
@@ -713,8 +720,25 @@ const parse = (
           return NO_MATCH
         }
         return MATCHED
-      case "table":
-        return blank || indented || startsBlock() ? NO_MATCH : MATCHED
+      case "table": {
+        if (blank || indented || startsBlock()) {
+          return NO_MATCH
+        }
+        const cells = splitRow(rest())
+        const padding = Math.max(0, block.header.length - cells.length)
+        if (paddedCells + padding > maxPaddedCells) {
+          problems.push({
+            line: lineNumber,
+            column: offset,
+            message:
+              `Markdown table rows missing more than ${maxPaddedCells} cells in total are not supported (line ${lineNumber}).`
+          })
+          return NO_MATCH
+        }
+        paddedCells += padding
+        block.rows.push(cells)
+        return CONSUMED
+      }
       case "directive": {
         if (block.leaf) {
           return NO_MATCH
@@ -1444,8 +1468,7 @@ const parse = (
       }
       const afterBracket = pos
       const target = subject[pos] === "(" ? inlineLink() : null
-      // A reference or a disallowed URL keeps its brackets and destination as text.
-      let recovered = target !== null && disallowed(target.url, opener.index)
+      const rejected = target !== null && disallowed(target.url, opener.index)
       if (target === null) {
         const label = match(/^\[(?:[^\\[\]]|\\[\s\S]){0,999}\]/)
         const reference = label !== null && label[0].length > 2
@@ -1458,7 +1481,6 @@ const parse = (
           footnotes.has(normalizeLabel(reference.slice(1)))
         ) {
           report("footnoteReference", lineAt(opener.index), opener.index)
-          recovered = true
         } else if (
           reference !== null && definitions.has(normalizeLabel(reference))
         ) {
@@ -1467,29 +1489,29 @@ const parse = (
             lineAt(opener.index),
             opener.index
           )
-          recovered = true
         } else {
           pos = afterBracket
+          text("]")
+          return
         }
-      }
-      if (!recovered && target === null) {
-        text("]")
-        return
       }
       const from = nodes.lastIndexOf(opener.node)
       processEmphasis(opener.previousDelimiter, from + 1)
-      const depth = recovered || target === null || opener.image ? 0 : nest(nodes, opener.index, from + 1)
-      if (recovered || target === null || depth === undefined) {
+      const depth = target === null || rejected || opener.image ? 0 : nest(nodes, opener.index, from + 1)
+      if (target === null || depth === undefined) {
+        // A reference, or a link nested too deep, keeps its source as text.
         text(subject.slice(afterBracket - 1, pos), true)
       } else if (opener.image) {
-        const content = nodes.splice(from + 1)
+        const alt = plainText(nodes.splice(from + 1))
         nodes.pop()
-        nodes.push({
-          _tag: "Image",
-          url: target.url,
-          alt: plainText(content),
-          title: Option.fromNullOr(target.title)
-        })
+        if (!rejected) {
+          nodes.push({ _tag: "Image", url: target.url, alt, title: Option.fromNullOr(target.title) })
+        } else {
+          text(alt, true)
+        }
+      } else if (rejected) {
+        // Only the label stays, between empty literals in place of its delimiters.
+        nodes[from] = text("", true)
       } else {
         const content = nodes.splice(from + 1)
         nodes.pop()
@@ -1600,7 +1622,7 @@ const parse = (
       const start = pos
       const uri = match(reUriAutolink)
       if (uri !== null && disallowed(uri[1], start)) {
-        text(uri[0], true)
+        text(uri[1], true)
         return
       }
       if (uri !== null) {
@@ -1866,14 +1888,15 @@ const parse = (
     )
   }
   const row = (
+    table: BlockNode,
     cells: ReadonlyArray<string>,
-    line: number,
-    depth: number
+    line: number
   ): Markdown.TableRow => ({
     _tag: "TableRow",
-    cells: cells.map((cell) => ({
+    // As in GFM, the header's width pads short rows and drops excess cells.
+    cells: table.header.map((_, column) => ({
       _tag: "TableCell",
-      content: parseInlines(cell, line, depth)
+      content: parseInlines(cells[column] ?? "", line, table.depth)
     }))
   })
   const toListItem = (item: BlockNode): Markdown.ListItem => {
@@ -1929,10 +1952,8 @@ const parse = (
         return {
           _tag: "Table",
           alignments: block.alignments,
-          headerRow: row(block.header, block.line, block.depth),
-          bodyRows: block.text.split("\n").slice(0, -1).map((text, index) =>
-            row(splitRow(text), block.line + 2 + index, block.depth)
-          )
+          headerRow: row(block, block.header, block.line),
+          bodyRows: block.rows.map((cells, index) => row(block, cells, block.line + 2 + index))
         }
       case "directive": {
         const problem = block.problem ??
@@ -2022,15 +2043,8 @@ const unquote = (value: string): string =>
 
 const parseFrontmatterLines = (
   lines: ReadonlyArray<string>
-): Result.Result<
-  {
-    readonly values: Readonly<Record<string, string>>
-    readonly fieldLines: ReadonlyMap<string, number>
-  },
-  MarkdownParser.Problem
-> => {
+): Result.Result<Readonly<Record<string, string>>, MarkdownParser.Problem> => {
   const values: Record<string, string> = {}
-  const fieldLines = new Map<string, number>()
   for (let index = 0; index < lines.length; index++) {
     const text = lines[index]
     if (text.trim() === "") {
@@ -2052,9 +2066,8 @@ const parseFrontmatterLines = (
       })
     }
     values[entry[1]] = unquote(entry[2].trim())
-    fieldLines.set(entry[1], line)
   }
-  return Result.succeed({ values, fieldLines })
+  return Result.succeed(values)
 }
 
 const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
@@ -2109,7 +2122,7 @@ const fieldDecoders = new WeakMap<
 
 const decodeFields = (
   schema: Markdown.IslandDefinition,
-  values: Readonly<Record<string, string>>
+  values: Readonly<Record<string, unknown>>
 ): Result.Result<unknown, FieldProblem> => {
   for (const name in values) {
     if (Object.hasOwn(values, name) && !Object.prototype.propertyIsEnumerable.call(schema.fields, name)) {
@@ -2172,20 +2185,36 @@ const islandCheck = (
 
 interface ParsedFrontmatter<A = unknown> {
   readonly decoded: A
-  readonly raw: Readonly<Record<string, string>>
+  readonly raw: Readonly<Record<string, unknown>>
+}
+
+const parseFrontmatterBlock = (
+  lines: ReadonlyArray<string>,
+  parse: NonNullable<MarkdownParser.Options["parseFrontmatter"]>
+): Result.Result<Readonly<Record<string, unknown>>, MarkdownParser.Problem> => {
+  const fail = (message: string) => Result.fail({ line: 1, message: `Invalid frontmatter block: ${message}` })
+  // The blank first line stands in for the opening fence, so reported line numbers match the source.
+  const parsed = parse("\n" + lines.join("\n"))
+  if (Result.isFailure(parsed)) return fail(parsed.failure.message)
+  const values = parsed.success ?? {}
+  return Predicate.isObject(values)
+    ? Result.succeed(values as Readonly<Record<string, unknown>>)
+    : fail("Expected a mapping of fields.")
 }
 
 const parseFrontmatter = (
   lines: ReadonlyArray<string>,
-  schema: Markdown.IslandDefinition
+  schema: Markdown.IslandDefinition,
+  parse: MarkdownParser.Options["parseFrontmatter"]
 ): Result.Result<ParsedFrontmatter, MarkdownParser.Problem> =>
   Result.flatMap(
-    parseFrontmatterLines(lines),
-    ({ fieldLines, values }) =>
+    parse === undefined ? parseFrontmatterLines(lines) : parseFrontmatterBlock(lines, parse),
+    (values) =>
       Result.mapBoth(decodeFields(schema, values), {
         onSuccess: (decoded) => ({ decoded, raw: values }),
         onFailure: (problem) => {
-          const line = (problem.name === undefined ? undefined : fieldLines.get(problem.name)) ?? 1
+          // The first field is on line 2; without a match this is the opening fence, line 1.
+          const line = lines.findIndex((text) => text.startsWith(`${problem.name}:`)) + 2
           return {
             line,
             message: problem._tag === "Unknown"
@@ -2219,7 +2248,7 @@ export const parseDocument = <
       problems.push({ line: 1, message: unsupported("yaml", 1) })
     } else {
       body = split.body
-      const result = parseFrontmatter(split.lines, schema)
+      const result = parseFrontmatter(split.lines, schema, options.parseFrontmatter)
       if (Result.isSuccess(result)) {
         frontmatter = result.success as ParsedFrontmatter<Schema.Schema.Type<F>>
       } else {

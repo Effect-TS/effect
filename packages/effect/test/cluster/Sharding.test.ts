@@ -47,9 +47,9 @@ import {
   ShardingConfig,
   Snowflake
 } from "effect/cluster"
+import { ActiveTeardowns, CurrentActiveTeardowns } from "effect/cluster/internal/activeTeardowns"
 import * as EntityManager from "effect/cluster/internal/entityManager"
 import { EntityReaper } from "effect/cluster/internal/entityReaper"
-import * as ActiveTeardown from "effect/cluster/internal/interruptors"
 import { Headers } from "effect/http"
 import { Rpc, RpcGroup, type RpcSerialization } from "effect/rpc"
 import { SqlError } from "effect/sql"
@@ -878,6 +878,71 @@ describe.concurrent("Sharding", () => {
       yield* TestClock.adjust(1000)
       assert.deepStrictEqual(healthy.pollUnsafe(), Exit.succeed("ok"))
     }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("sending another request to a repeatedly defecting entity does not stall other entities", () => {
+    const Box = Entity.make("DefectingRequestBox", [
+      Rpc.make("Send", { payload: { die: Schema.Boolean }, success: Schema.String })
+    ]).annotateRpcs(ClusterSchema.Persisted, true)
+    const layer = Box.toLayer({
+      Send: ({ payload }) => payload.die ? Effect.die("boom") : Effect.succeed("ok")
+    }).pipe(Layer.provideMerge(TestSharding))
+    return Effect.gen(function*() {
+      yield* TestClock.adjust(1)
+      const client = yield* Box.client
+      const dying = yield* client("a").Send({ die: true }).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(1000)
+      const queued = yield* client("a").Send({ die: false }).pipe(Effect.forkChild({ startImmediately: true }))
+
+      const healthy = yield* client("b").Send({ die: false }).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(1000)
+      assert.deepStrictEqual(healthy.pollUnsafe(), Exit.succeed("ok"))
+
+      yield* Fiber.interrupt(dying)
+      yield* TestClock.adjust("10 seconds")
+      assert.deepStrictEqual(queued.pollUnsafe(), Exit.succeed("ok"))
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("acknowledging a stream chunk on a repeatedly defecting entity does not stall other entities", () => {
+    const Box = Entity.make("DefectingStreamBox", [
+      Rpc.make("Stream", { success: Schema.Number, stream: true }),
+      Rpc.make("Send", { payload: { die: Schema.Boolean }, success: Schema.String })
+    ]).annotateRpcs(ClusterSchema.Persisted, true)
+    return Effect.gen(function*() {
+      const chunks = yield* Queue.make<number, Cause.Done>()
+      const layer = Box.toLayer({
+        Stream: () => Stream.fromQueue(chunks),
+        Send: ({ payload }) => payload.die ? Effect.die("boom") : Effect.succeed("ok")
+      }, { concurrency: "unbounded" }).pipe(Layer.provideMerge(TestSharding))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const client = yield* Box.client
+        const queue = yield* client("a").Stream(undefined, { asQueue: true, streamBufferSize: 1 })
+        yield* Queue.offer(chunks, 0)
+        yield* TestClock.adjust(1)
+        // Fill the client buffer so the next chunk's AckChunk waits until we take 0.
+        yield* Queue.offer(chunks, 1)
+        yield* TestClock.adjust(1)
+
+        const dying = yield* client("a").Send({ die: true }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1000)
+
+        assert.strictEqual(yield* Queue.take(queue), 0)
+        yield* TestClock.adjust(1000)
+
+        const healthy = yield* client("b").Send({ die: false }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1000)
+        assert.deepStrictEqual(healthy.pollUnsafe(), Exit.succeed("ok"))
+
+        assert.strictEqual(yield* Queue.take(queue), 1)
+        yield* Fiber.interrupt(dying)
+        yield* TestClock.adjust("10 seconds")
+        yield* Queue.offer(chunks, 2)
+        assert.strictEqual(yield* Queue.take(queue), 2)
+      }).pipe(Effect.provide(layer))
+    })
   })
 
   it.effect("interrupts aren't sent for durable messages on shutdown", () =>
@@ -2843,6 +2908,7 @@ const startBlockedRebuild = Effect.fnUntraced(function*(entityId: string) {
       residency: { admitUnsafe: () => true, releaseUnsafe: () => {} },
       abandonUndelivered: () => Effect.void,
       isShardOwned: () => Effect.succeed(true),
+      activeTeardowns: new ActiveTeardowns(),
       maxIdleTime: Infinity,
       defectRetryPolicy: Schedule.spaced(1)
     }
@@ -3074,6 +3140,7 @@ describe.concurrent("Sharding defect recovery", () => {
         residency: { admitUnsafe: () => true, releaseUnsafe: () => {} },
         abandonUndelivered: () => Effect.void,
         isShardOwned: () => Effect.succeed(true),
+        activeTeardowns: new ActiveTeardowns(),
         maxIdleTime: Infinity,
         concurrency: "unbounded",
         defectRetryPolicy: Schedule.spaced(1)
@@ -3264,6 +3331,7 @@ describe.concurrent("Sharding defect recovery", () => {
           residency: { admitUnsafe: () => true, releaseUnsafe: () => {} },
           abandonUndelivered: () => Effect.void,
           isShardOwned: () => Effect.succeed(true),
+          activeTeardowns: new ActiveTeardowns(),
           maxIdleTime: Infinity
         }
       )
@@ -3303,13 +3371,14 @@ describe.concurrent("Sharding defect recovery", () => {
 })
 
 const ActiveTeardownCaller = Entity.make("ActiveTeardownCaller", [
-  Rpc.make("Arm").annotate(ClusterSchema.Persisted, false)
+  Rpc.make("Arm").annotate(ClusterSchema.Persisted, false),
+  Rpc.make("Cancel").annotate(ClusterSchema.Persisted, false)
 ])
 
 const ActiveTeardownCallerLayer = ActiveTeardownCaller.toLayer(Effect.gen(function*() {
   const receiver = yield* TestEntity.client
-  yield* receiver("nested-target").Never().pipe(Effect.forkScoped)
-  return { Arm: () => Effect.void }
+  const request = yield* receiver("nested-target").Never().pipe(Effect.forkScoped)
+  return { Arm: () => Effect.void, Cancel: () => Fiber.interrupt(request) }
 }))
 
 const journalInterrupts = (driver: MessageStorage.MemoryDriver["Service"]) =>
@@ -3446,6 +3515,36 @@ describe.concurrent("Sharding active teardowns", () => {
       assert.strictEqual(journalInterrupts(driver), 1)
     }).pipe(Effect.provide(TestSharding)))
 
+  it.effect("forwards explicit child cancellation while another Sharding instance shuts down", () =>
+    Effect.gen(function*() {
+      const state = yield* TestEntityState
+      yield* TestClock.adjust(1)
+      const caller = (yield* ActiveTeardownCaller.client)("1")
+      yield* caller.Arm()
+      yield* Queue.take(state.envelopes)
+
+      // Hold the other instance in teardown for the same caller type.
+      const unregistering = Latch.makeUnsafe()
+      const release = Latch.makeUnsafe()
+      const scope = yield* Scope.make()
+      const other = yield* Layer.buildWithScope(
+        Layer.fresh(TransactionSharding(ActiveTeardownCallerLayer, undefined, undefined, (storage) => ({
+          unregister: (address) =>
+            Effect.andThen(unregistering.open, Effect.andThen(release.await, storage.unregister(address)))
+        }))),
+        scope
+      )
+      yield* ActiveTeardownCaller.client.pipe(Effect.provide(other))
+      const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+      yield* unregistering.await
+      yield* caller.Cancel().pipe(Effect.ensuring(release.open))
+      yield* Fiber.join(shutdown)
+
+      yield* TestClock.adjust(1)
+      assert.strictEqual(journalInterrupts(yield* MessageStorage.MemoryDriver), 1)
+      assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 1)
+    }).pipe(Effect.provide(ActiveTeardownSharding())))
+
   it.effect("forwards interrupts from an external same-node caller", () =>
     Effect.gen(function*() {
       const driver = yield* MessageStorage.MemoryDriver
@@ -3480,20 +3579,22 @@ describe.concurrent("Sharding active teardowns", () => {
 
       const fiber = yield* client.Never().pipe(Effect.forkChild({ startImmediately: true }))
       yield* TestClock.adjust(1)
-      ActiveTeardown.acquireEntity(address)
+      const teardowns = yield* CurrentActiveTeardowns
+      teardowns.acquireEntity(address)
       yield* Fiber.interrupt(fiber).pipe(
-        Effect.ensuring(Effect.sync(() => ActiveTeardown.releaseEntity(address)))
+        Effect.ensuring(Effect.sync(() => teardowns.releaseEntity(address)))
       )
       yield* TestClock.adjust(1)
 
       assert.strictEqual(journalInterrupts(driver), 1)
       assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 1)
-    }).pipe(Effect.provide(TestSharding)))
+    }).pipe(Effect.provide(withActiveTeardowns(TestSharding))))
 
   it.effect("returns registry size to baseline after entity reap storms", () =>
     Effect.gen(function*() {
       yield* TestClock.adjust(1)
       const sharding = yield* Sharding.Sharding
+      const teardowns = yield* CurrentActiveTeardowns
       const makeClient = yield* ReapStormEntity.client
 
       const storm = Effect.fnUntraced(function*(offset: number) {
@@ -3505,7 +3606,7 @@ describe.concurrent("Sharding active teardowns", () => {
         assert.strictEqual(yield* sharding.activeEntityCount, 0)
         for (let i = 0; i < 20; i++) {
           const entityId = EntityId.make(String(offset + i))
-          assert.isFalse(ActiveTeardown.isActive(EntityAddress.make({
+          assert.isFalse(teardowns.isActive(EntityAddress.make({
             shardId: sharding.getShardId(entityId, "default"),
             entityType: EntityType.make("ReapStormEntity"),
             entityId
@@ -3515,7 +3616,7 @@ describe.concurrent("Sharding active teardowns", () => {
 
       yield* storm(0)
       yield* storm(100)
-    }).pipe(Effect.provide(ReapStormSharding)))
+    }).pipe(Effect.provide(withActiveTeardowns(ReapStormSharding))))
 
   it.effect("completes a request sent as the idle reaper wakes at every interleaving", () =>
     Effect.gen(function*() {
@@ -6219,6 +6320,7 @@ const makeMailboxMaxManager = Effect.fnUntraced(function*(type: string, handler:
     residency: { admitUnsafe: () => true, releaseUnsafe: () => {} },
     abandonUndelivered: () => Effect.void,
     isShardOwned: () => Effect.succeed(true),
+    activeTeardowns: new ActiveTeardowns(),
     maxIdleTime: Infinity
   })
   return Effect.fnUntraced(function*(shardId: ShardId.ShardId) {
@@ -6240,6 +6342,10 @@ const makeMailboxMaxManager = Effect.fnUntraced(function*(type: string, handler:
 })
 
 const ContextBleedSharding = ContextBleedLayer.pipe(Layer.provideMerge(TestSharding))
+
+// Exposes the teardowns tracked by the Sharding instance under test.
+const withActiveTeardowns = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
+  layer.pipe(Layer.provideMerge(Layer.sync(CurrentActiveTeardowns)(() => new ActiveTeardowns())))
 
 const ActiveTeardownSharding = (
   config?: Partial<ShardingConfig.ShardingConfig["Service"]>
@@ -6423,6 +6529,7 @@ describe("Sharding singleton cancellation", { concurrent: false }, () => {
       const storageState = makeSingletonStorageState()
       yield* Effect.gen(function*() {
         const sharding = yield* Sharding.Sharding
+        const teardowns = yield* CurrentActiveTeardowns
         const driver = yield* MessageStorage.MemoryDriver
         const state = yield* TestEntityState
         const client = (yield* TestEntity.client)("finalizer-target")
@@ -6474,11 +6581,11 @@ describe("Sharding singleton cancellation", { concurrent: false }, () => {
           entityType: EntityType.make("singleton-teardown-probe"),
           entityId: EntityId.make("probe")
         })
-        assert.isTrue(ActiveTeardown.isActive(probe), "tracking must remain active through finalization")
+        assert.isTrue(teardowns.isActive(probe), "tracking must remain active through finalization")
         yield* Deferred.succeed(finish, void 0)
         yield* Deferred.await(stopped)
         yield* TestClock.adjust(10)
-        assert.isFalse(ActiveTeardown.isActive(probe), "teardown must release its shard tracking")
+        assert.isFalse(teardowns.isActive(probe), "teardown must release its shard tracking")
 
         // Do not let inherited identity suppress a later explicit cancellation.
         yield* Deferred.succeed(runLater, void 0)
@@ -6488,7 +6595,7 @@ describe("Sharding singleton cancellation", { concurrent: false }, () => {
         assert.strictEqual(journalInterrupts(driver) - duringFinalization, 1)
         assert.isTrue(sharding.hasShardId(destinationShard))
         assert.strictEqual(duringFinalization, 0, "teardown must include singleton finalizers")
-      }).pipe(Effect.provide(SingletonReassignmentSharding(storageState)), Effect.scoped)
+      }).pipe(Effect.provide(withActiveTeardowns(SingletonReassignmentSharding(storageState))), Effect.scoped)
     }))
 })
 

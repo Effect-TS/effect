@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect"
 import { EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
-import { isActive } from "effect/cluster/internal/interruptors"
+import { ActiveTeardowns } from "effect/cluster/internal/activeTeardowns"
 import { ResourceRef } from "effect/cluster/internal/resourceRef"
 
 // A gate signals `reached` and then waits for `open`.
@@ -165,11 +165,12 @@ it.effect("does not leak teardown membership when a rebuild is discarded", () =>
       entityId: EntityId.make("1")
     })
     const { acquire } = yield* makeAcquire()
-    const ref = yield* ResourceRef.from(parentScope, acquire, address)
+    const teardowns = new ActiveTeardowns()
+    const ref = yield* ResourceRef.from(parentScope, acquire, (release) => teardowns.aroundEntity(address, release))
     assert.isDefined(ref.rebuildUnsafe({ from: 1 }))
-    assert.isFalse(isActive(address))
+    assert.isFalse(teardowns.isActive(address))
     yield* Scope.close(parentScope, Exit.void)
-    assert.isFalse(isActive(address))
+    assert.isFalse(teardowns.isActive(address))
   }))
 
 it.effect("does not leak teardown membership when a rebuild is interrupted", () =>
@@ -181,11 +182,12 @@ it.effect("does not leak teardown membership when a rebuild is interrupted", () 
       entityId: EntityId.make("1")
     })
     const { acquire, releaseGate } = yield* makeAcquire({ gatedRelease: [1] })
-    const ref = yield* ResourceRef.from(parentScope, acquire, address)
+    const teardowns = new ActiveTeardowns()
+    const ref = yield* ResourceRef.from(parentScope, acquire, (release) => teardowns.aroundEntity(address, release))
     const fiber = yield* Effect.forkChild(ref.rebuildUnsafe({ from: 1 })!)
     yield* Fiber.interrupt(fiber)
     yield* Deferred.succeed(releaseGate(1).open, void 0)
-    assert.isFalse(isActive(address))
+    assert.isFalse(teardowns.isActive(address))
   })))
 
 it.effect("stays rebuildable when a failed replacement cannot be released", () =>

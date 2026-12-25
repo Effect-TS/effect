@@ -1,5 +1,5 @@
-import * as Position from "#domain/position"
-import * as Snake from "#domain/snake"
+import * as Position from "#domain/snake/position"
+import * as Snake from "#domain/snake/snake"
 import { Array } from "effect"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import {

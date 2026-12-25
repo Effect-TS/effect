@@ -1,4 +1,4 @@
-import { Prompt } from "#domain/Prompt"
+import { Prompt } from "#domain/article/Prompt"
 import { Effect, Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

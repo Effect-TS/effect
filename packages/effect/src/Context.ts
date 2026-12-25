@@ -527,7 +527,7 @@ const makeFlat = <Services>(
 const makeOverlay = <Services>(
   cacheRoot: CacheRoot | undefined,
   base: ReadonlyMap<string, any>,
-  overlay: Overlay,
+  overlay: Overlay | undefined,
   depth: number,
   maxDepth: number
 ): ContextImpl<Services> => {
@@ -1313,6 +1313,12 @@ export const getOption: {
  * {@link makeUnsafe}) and none of `that`'s keys is in that map. Otherwise
  * `self` is copied, so a replaced service is not kept alive.
  *
+ * As an exception, when `that` is `self`, or still extends the map and overlays
+ * of `self`, the result shares `that`'s storage. A service in the shared map is
+ * then kept alive even if `that` replaces it. A context derived from `self`
+ * with {@link add} stops extending it when an overlay of `self` is replaced,
+ * `maxDepth` is exceeded, or repeated reads flatten either context.
+ *
  * **Example** (Merging two contexts)
  *
  * ```ts import.meta.vitest
@@ -1342,6 +1348,20 @@ export const merge: {
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
   const impl = self as ContextImpl<Services>
   if (impl.overlay === undefined && impl.base.size === 0) return that as any
+  const other = that as any as ContextImpl<R1>
+  // When `that` is `self`, or was derived from it by adding services, share its
+  // storage. Checked before reading `mapUnsafe`, which can copy `that`. The
+  // context is still new, as `Effect.updateContext` skips restoring the same
+  // reference. Overlays from older copies of Effect can hold replaced services,
+  // so those contexts are copied. Older copies may also not know every
+  // fiber-cached key and leave a stale root on either side, so use a new one.
+  if (impl.base === other.base && other.depth <= impl.maxDepth && !isContext(other.cacheRoot)) {
+    let overlay = other.overlay
+    while (overlay !== undefined && overlay !== impl.overlay) overlay = overlay.parent
+    if (overlay === impl.overlay) {
+      return makeOverlay(undefined, other.base, other.overlay, other.depth, impl.maxDepth)
+    }
+  }
   const right = that.mapUnsafe
   if (right.size === 0) return self as any
   // Older copies of Effect use the context itself as the root, which would

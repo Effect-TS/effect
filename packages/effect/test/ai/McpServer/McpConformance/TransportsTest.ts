@@ -155,6 +155,39 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
         )
 
+        it.effect("rejects invalid and unsafe request IDs without closing the session", () =>
+          Effect.gen(function*() {
+            const fixture = yield* makeMcpStdioHarness(protocol)
+            yield* fixture.initialize()
+
+            for (
+              const id of ["9007199254740993", "null", "true", "{}", "[]", "1.5", "4503599627370496.5", "1e-400"]
+            ) {
+              yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":${id},"method":"ping"}\n`)
+              const message = yield* fixture.takeMessage
+              assert.isNull(message.id, id)
+              assert.deepInclude(message.error, { code: McpSchema.INVALID_REQUEST_ERROR_CODE }, id)
+            }
+
+            // Only the request's own id is checked.
+            yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":7,"method":"ping","params":{"_meta":{"id":1.5}}}\n`)
+            assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: 7, result: {} })
+
+            // Integral spellings denote the same integer id.
+            yield* fixture.sendChunk(
+              `{"jsonrpc":"2.0","id":1.0,"method":"ping"}\n{"jsonrpc":"2.0","id":1E2,"method":"ping"}\n`
+            )
+            assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: 1, result: {} })
+            assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: 100, result: {} })
+
+            // Notifications naming internal methods stay silent.
+            yield* fixture.sendRaw({ jsonrpc: "2.0", method: "invalid/json-rpc-request" })
+            yield* fixture.sendRaw({ jsonrpc: "2.0", method: "invalid/json-rpc-batch" })
+
+            yield* fixture.sendRaw({ jsonrpc: "2.0", id: "s", method: "ping" })
+            assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: "s", result: {} })
+          }))
+
         it.effect("MUST shut down when the client closes stdin", () =>
           Effect.gen(function*() {
             const fixture = yield* makeMcpStdioHarness(protocol)

@@ -10,7 +10,7 @@ import {
   type Domain,
   type DomainName,
   domainTlds
-} from "./domain/Domain.ts"
+} from "./domain/domains/Domain.ts"
 import {
   AvailabilityFilter,
   catalogRange,
@@ -27,12 +27,12 @@ import {
   TldFilter,
   TOP_RESULT_COUNT,
   topRange
-} from "./domain/Listing.ts"
+} from "./domain/domains/Listing.ts"
 import {
   failedSearchMessage,
   invalidQueryMessage,
   searchState
-} from "./domain/search.ts"
+} from "./domain/domains/search.ts"
 import { SearchDomains } from "./domains/queries/SearchDomains.ts"
 import { NotFoundPage } from "./pages/NotFoundPage.ts"
 import { AppRoute, labelOfRoute, queryOf } from "./routes.ts"

@@ -1,4 +1,4 @@
-import { Context, type Effect, type Layer, Schema } from "effect"
+import { Context, type Effect, type Layer, Option, Schema } from "effect"
 import {
   HttpApi,
   type HttpApiClient,
@@ -28,6 +28,11 @@ const Api = HttpApi.make("Api").add(
       success: Todo,
       error: TodoNotFound
     }),
+    HttpApiEndpoint.get("list", "/lists/:list", {
+      params: { list: Schema.String },
+      query: { after: Schema.optional(Schema.NumberFromString) },
+      success: Schema.Struct({ todos: Schema.Array(Todo), next: Schema.optional(Schema.Int) })
+    }),
     HttpApiEndpoint.post("create", "/todos", { payload: Schema.Struct({ title: Schema.String }), success: Todo }),
     HttpApiEndpoint.post("upload", "/upload", { payload: Schema.Struct({}).pipe(HttpApiSchema.asMultipart()) }),
     HttpApiEndpoint.get("events", "/events", { success: HttpApiSchema.StreamNdjson({ schema: Todo }) }),
@@ -44,7 +49,12 @@ describe("QueryService", () => {
     class GetTodo extends UiHttpApi.QueryService<GetTodo>()("GetTodo", {
       ...target,
       endpoint: "get",
-      staleTime: 0
+      refetchOnVisibility: false,
+      staleTime: (success, args) => {
+        expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
+        expect(args.params).type.toBe<{ readonly id: number }>()
+        return 0
+      }
     }) {}
     expect(GetTodo.get).type.toBe<
       (args: {
@@ -126,6 +136,52 @@ describe("QueryService", () => {
         Secret | Query.Cache
       >
     >()
+  })
+})
+
+describe("InfiniteService", () => {
+  it("infers page, item, cursor and layer, requires request, and rejects a streaming endpoint", () => {
+    class ListTodos extends UiHttpApi.InfiniteService<ListTodos>()("ListTodos", {
+      ...target,
+      endpoint: "list",
+      args: { list: Schema.String },
+      cursor: Schema.Int,
+      request: ({ list }, cursor) => {
+        expect(cursor).type.toBe<Option.Option<number>>()
+        return { params: { list }, query: { after: Option.getOrUndefined(cursor) } }
+      },
+      items: (page) => page.todos,
+      key: (todo) => String(todo.id),
+      next: (lastPage) => Option.fromUndefinedOr(lastPage.next),
+      staleTime: 0,
+      server: false
+    }) {}
+    expect(ListTodos.loadMore).type.toBe<
+      (args: { readonly list: string }) => Effect.Effect<
+        Query.LoadedMore<{ readonly todos: ReadonlyArray<typeof Todo.Type>; readonly next?: number | undefined }>,
+        HttpApiClientError.HttpApiClientError,
+        ListTodos | Query.Cache
+      >
+    >()
+    expect(ListTodos.items([])).type.toBe<ReadonlyArray<typeof Todo.Type>>()
+    expect(ListTodos.layer).type.toBe<Layer.Layer<ListTodos, never, TodosClient>>()
+
+    const options = {
+      ...target,
+      cursor: Schema.Int,
+      items: () => [],
+      key: () => "",
+      next: () => Option.none(),
+      staleTime: 0
+    } as const
+    const request = () => ({ params: { list: "inbox" }, query: {} })
+    expect(UiHttpApi.InfiniteService<never>()).type.toBeCallableWith("X", { ...options, endpoint: "list", request })
+    expect(UiHttpApi.InfiniteService<never>()).type.not.toBeCallableWith("X", { ...options, endpoint: "list" })
+    expect(UiHttpApi.InfiniteService<never>()).type.not.toBeCallableWith("X", {
+      ...options,
+      endpoint: "events",
+      request: () => ({})
+    })
   })
 })
 

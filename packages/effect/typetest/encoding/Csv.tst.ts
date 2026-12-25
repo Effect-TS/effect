@@ -43,6 +43,65 @@ describe("Csv", () => {
     >()
   })
 
+  it("includes null only when a null marker may be set", () => {
+    const options = {} as Csv.DecodeRecordOptions
+    expect(Csv.decode(options)).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null> | { readonly [x: string]: string | null }>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeString({ nullMarker: "" })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null>>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<string>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeString({ headers: true, nullMarker: "" })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<{ readonly [x: string]: string | null }>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<string>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeSchemaString(person)).type.not.toBeCallableWith(options)
+    expect(Csv.decodeWithPosition()).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.PositionedRow>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
+    >()
+    expect(
+      Csv.decodeWithPosition({} as (Csv.DecodeRecordOptions & { readonly headers?: false }) | undefined)
+    ).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.PositionedRow<string | null>>,
+        Csv.CsvError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<Uint8Array>,
+        never,
+        unknown
+      >
+    >()
+    expect(Csv.decodeWithPosition).type.toBeCallableWith({ nullMarker: "" })
+    expect(Csv.decodeWithPosition).type.not.toBeCallableWith({ headers: true, nullMarker: "" })
+  })
+
   it("selects encoded input from literal columns", () => {
     expect(Csv.encodeString()).type.toBe<
       Channel.Channel<
@@ -110,6 +169,17 @@ describe("Csv", () => {
       Channel.Channel<
         Arr.NonEmptyReadonlyArray<{ readonly name: string }>,
         Csv.CsvError | Schema.SchemaError,
+        unknown,
+        Arr.NonEmptyReadonlyArray<string>,
+        never,
+        unknown,
+        DecodeService
+      >
+    >()
+    expect(Csv.decodeSchemaStringResult(schema)({ headers: true })).type.toBe<
+      Channel.Channel<
+        Arr.NonEmptyReadonlyArray<Csv.RecordResult<{ readonly name: string }>>,
+        Csv.CsvError,
         unknown,
         Arr.NonEmptyReadonlyArray<string>,
         never,

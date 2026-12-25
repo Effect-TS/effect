@@ -208,10 +208,7 @@ describe("Collapsible in a document", { concurrent: false }, () => {
       yield* tick
       yield* tick
       assert.deepStrictEqual(seen, ["starting auto", "starting 120px", "120px"])
-      assert.include(
-        byId("panel").getAttribute("style") ?? "",
-        "--collapsible-panel-width:200px"
-      )
+      assert.strictEqual(byId("panel").style.getPropertyValue("--collapsible-panel-width"), "200px")
       finish()
       yield* tick
       assert.strictEqual(seen.at(-1), "auto")
@@ -257,10 +254,7 @@ describe("Collapsible in a document", { concurrent: false }, () => {
         const panel = byId("panel")
         assert.isFalse(panel.hasAttribute("data-starting-style"))
         assert.strictEqual(panel.style.animationName, "none")
-        assert.include(
-          panel.getAttribute("style") ?? "",
-          "--collapsible-panel-height:auto"
-        )
+        assert.strictEqual(panel.style.getPropertyValue("--collapsible-panel-height"), "auto")
         assert.deepStrictEqual(opened.log(), [])
       }))
     }))

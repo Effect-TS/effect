@@ -37,22 +37,24 @@ const line = (child, pattern) =>
     child.stdout.on("data", read)
   })
 
-const server = spawn(bin, ["--port", "47790"], {
-  stdio: ["ignore", "pipe", "inherit"]
-})
-const terminal = spawn(process.execPath, [
-  "--experimental-ffi",
-  "--no-warnings",
-  app,
-  "http://127.0.0.1:47790"
-], {
-  stdio: ["pipe", "pipe", "inherit"]
-})
 const browser = await chromium.launch(
   executablePath === undefined ? undefined : { executablePath }
 )
+// The OS picks the port, because any fixed one may be in use.
+const server = spawn(bin, ["--port", "0"], {
+  stdio: ["ignore", "pipe", "inherit"]
+})
+let terminal
 try {
-  const [, url] = await line(server, /Effect UI DevTools: (\S+)/)
+  const [, url] = await line(server, /Effect UI DevTools: (\S+)\n/)
+  terminal = spawn(process.execPath, [
+    "--experimental-ffi",
+    "--no-warnings",
+    app,
+    url
+  ], {
+    stdio: ["pipe", "pipe", "inherit"]
+  })
   terminal.stdin.write("ab\n")
   await line(terminal, /Hello ab/)
 
@@ -101,7 +103,7 @@ try {
   failures.push(String(error).split("\n")[0])
 } finally {
   await browser.close()
-  terminal.kill()
+  terminal?.kill()
   server.kill()
 }
 for (const failure of failures) console.log(failure)

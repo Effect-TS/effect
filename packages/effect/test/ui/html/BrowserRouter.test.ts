@@ -118,6 +118,12 @@ const Draft = Html.component({
   view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
 })
 
+// What the browser does for `location.hash = ...`.
+const nativeHashPush = (hash: string) => {
+  window.history.pushState(null, "", hash)
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+}
+
 /** Lets popstate, the render flush, Commands and the announcement frame run. */
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
 
@@ -563,6 +569,100 @@ describe("BrowserRouter", { concurrent: false }, () => {
         .toEqual([Message.ChangedRoute({ route: homeRoute })])
     }).pipe(Effect.scoped))
 
+  for (
+    const [first, next, options, expected] of [
+      ["/search?q=a", "/search?q=b#bottom", { replace: true }, 0],
+      ["/search?q=a#bottom", "/search?q=b", { replace: true }, 777],
+      ["/search?q=a", "/search?q=b#bottom", { scroll: false }, 0]
+    ] as const
+  ) {
+    const action = "replace" in options ? "replace" : "push"
+    it.effect(`a ${action} to ${next} that requests no scroll during a push to ${first} scrolls to ${expected}`, () =>
+      Effect.gen(function*() {
+        const { router } = yield* start("/")
+        const bottom = yield* container
+        bottom.id = "bottom"
+        bottom.scrollIntoView = () => window.scrollTo(0, 777)
+        window.scrollTo(0, 420)
+        yield* router.navigate(first)
+        yield* router.navigate(next, options)
+        yield* tick
+        assert.strictEqual(window.location.pathname + window.location.search + window.location.hash, next)
+        assert.strictEqual(window.scrollY, expected)
+      }))
+  }
+
+  for (
+    const [from, options] of [
+      ["/", { replace: true }],
+      ["/", { replace: true, scroll: false }],
+      ["/", { scroll: false }],
+      ["/search?q=c", { replace: true }]
+    ] as const
+  ) {
+    it.effect(`a search update with ${JSON.stringify(options)} preserves Back from ${from}`, () =>
+      Effect.gen(function*() {
+        const { router } = yield* start("/search?q=a")
+        const state = window.history.state
+        window.scrollTo(0, 420)
+        yield* router.navigate(from)
+        yield* tick
+        // Deliver the pop and the search change in the same turn, before the root flushes.
+        window.history.replaceState(state, "", "/search?q=a")
+        window.dispatchEvent(new PopStateEvent("popstate", { state }))
+        assert.strictEqual(window.scrollY, 0)
+        yield* router.navigate("/search?q=b", options)
+        yield* tick
+        assert.strictEqual(window.location.search, "?q=b")
+        assert.strictEqual(window.scrollY, 420)
+      }))
+  }
+
+  it.effect("a hash push with scroll disabled leaves the pending page scroll intact", () =>
+    Effect.gen(function*() {
+      const { router } = yield* start("/")
+      yield* router.navigate("/slow")
+      yield* tick
+      window.scrollTo(0, 420)
+      yield* router.navigate("/slow#top", { scroll: false })
+      assert.strictEqual(window.scrollY, 420)
+      yield* TestClock.adjust("1 second")
+      yield* tick
+      assert.strictEqual(region()?.textContent, "Slow · App")
+      assert.strictEqual(window.scrollY, 0)
+    }))
+
+  for (
+    const [hash, scroll, expected] of [
+      ["#top", undefined, 0],
+      ["#top", true, 0],
+      ["#top", false, 420],
+      ["#bottom", undefined, 777]
+    ] as const
+  ) {
+    it.effect(`a push to ${hash} with scroll ${scroll ?? "default"} during Back settles at ${expected}`, () =>
+      Effect.gen(function*() {
+        const { router } = yield* start("/slow")
+        const bottom = yield* container
+        bottom.id = "bottom"
+        bottom.scrollIntoView = () => window.scrollTo(0, 777)
+        yield* TestClock.adjust("1 second")
+        yield* tick
+        window.scrollTo(0, 420)
+        yield* router.navigate("/")
+        yield* tick
+        window.history.back()
+        yield* tick
+        assert.strictEqual(window.location.pathname, "/slow")
+        assert.strictEqual(window.scrollY, 0)
+        yield* router.navigate("/slow" + hash, { scroll })
+        yield* TestClock.adjust("1 second")
+        yield* tick
+        assert.strictEqual(region()?.textContent, "Slow · App")
+        assert.strictEqual(window.scrollY, expected)
+      }))
+  }
+
   it.effect("repeating Slow after Back preserves the entry's pending scroll restoration", () =>
     Effect.gen(function*() {
       const { app } = yield* start("/slow")
@@ -787,6 +887,43 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(intents).toEqual(["/people/1", "/slow", "/", "/people/1"])
     }).pipe(Effect.scoped))
 
+  it.effect.each([
+    { enter: "mouseover", leave: "mouseout", EventType: MouseEvent },
+    { enter: "focusin", leave: "focusout", EventType: FocusEvent }
+  ])(
+    "layerHash waits for intentDelay on $enter and cancels on $leave",
+    ({ enter, leave, EventType }) =>
+      Effect.gen(function*() {
+        window.history.replaceState(null, "", "/#/")
+        const context = yield* Layer.build(BrowserRouter.layerHash({ routes: AppRoute, intentDelay: "200 millis" }))
+        const intents = intentsOf(Context.get(context, Router.Router))
+        const person = (yield* container).appendChild(document.createElement("a"))
+        person.href = "#/people/1"
+
+        const fire = (type: string) => person.dispatchEvent(new EventType(type, { bubbles: true }))
+
+        fire(enter)
+        yield* TestClock.adjust(100)
+        fire(leave)
+        yield* TestClock.adjust(100)
+        fire(enter)
+        yield* TestClock.adjust(199)
+        assert.deepStrictEqual(intents, [])
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(intents, ["#/people/1"])
+      })
+  )
+
+  it.effect("an infinite intentDelay still reports touch immediately", () =>
+    Effect.gen(function*() {
+      const { app, router } = yield* start("/", { intentDelay: "Infinity" })
+      const intents = intentsOf(router)
+      link(app, "Slow").dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+      yield* TestClock.adjust("1 day")
+      link(app, "Home").dispatchEvent(new Event("touchstart", { bubbles: true }))
+      assert.deepStrictEqual(intents, ["/"])
+    }))
+
   it.effect("follows a GET form the app has no submit handler for, and leaves handled and POST forms alone", () =>
     Effect.gen(function*() {
       const { app, root } = yield* start("/")
@@ -840,6 +977,47 @@ describe("BrowserRouter", { concurrent: false }, () => {
       )
     }).pipe(Effect.scoped))
 
+  it.effect("uses the nearest valid data-scroll for links and GET forms without silencing navigation", () =>
+    Effect.gen(function*() {
+      const { app } = yield* start("/")
+      const nav = app.querySelector("nav")!
+      nav.setAttribute("data-scroll", "false")
+      link(app, "Person 1").setAttribute("data-scroll", "invalid")
+      window.scrollTo(0, 300)
+      clickReporting(link(app, "Person 1"))
+      yield* tick
+      assert.strictEqual(window.scrollY, 300)
+      assert.strictEqual(region()?.textContent, "Person 1 · App")
+
+      nav.setAttribute("data-scroll", "true")
+      HtmlLocator.getByRole(app, "form", { name: "Search" }).setAttribute("data-scroll", "false")
+      assert.isTrue(submitForm(app, "Search"))
+      yield* tick
+      assert.strictEqual(window.location.search, "?q=ada")
+      assert.strictEqual(window.scrollY, 300)
+
+      nav.setAttribute("data-scroll", "false")
+      link(app, "Home").setAttribute("data-scroll", "true")
+      clickReporting(link(app, "Home"))
+      yield* tick
+      assert.strictEqual(window.scrollY, 0)
+    }))
+
+  it.effect("inherits data-scroll across a shadow root for links and GET forms", () =>
+    Effect.gen(function*() {
+      const { app } = yield* start("/", {}, "closed")
+      const host = (app.getRootNode() as ShadowRoot).host
+      host.setAttribute("data-scroll", "false")
+      window.scrollTo(0, 300)
+      clickReporting(link(app, "Person 1"), { composed: true })
+      yield* tick
+      assert.strictEqual(window.location.pathname, "/people/1")
+      assert.strictEqual(window.scrollY, 300)
+      assert.isTrue(submitForm(app, "Search"))
+      yield* tick
+      assert.strictEqual(window.scrollY, 300)
+    }))
+
   it.effect("restores the scroll position on back and forward between #hash entries", () =>
     Effect.gen(function*() {
       const { app, router } = yield* start("/")
@@ -853,8 +1031,9 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* tick
       expect(window.scrollY).toBe(300)
       window.scrollTo(0, 100)
-      yield* router.navigate("/people/2#top")
+      yield* router.navigate("/people/2#top", { scroll: false })
       yield* tick
+      assert.strictEqual(window.scrollY, 100)
       window.scrollTo(0, 40)
       const announced = region()?.textContent
 
@@ -871,8 +1050,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
       // A fragment the browser pushes itself, as for `location.hash = ...`, keeps the left entry's position.
       window.scrollTo(0, 600)
-      window.history.pushState(null, "", "#missing")
-      window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+      nativeHashPush("#missing")
       yield* tick
       window.history.back()
       yield* tick
@@ -977,6 +1155,114 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(disconnect).toHaveBeenCalled()
     }).pipe(Effect.scoped))
 
+  it.effect("restores each entry's scroll position when replacing the search makes the URLs identical", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/search?q=a")
+      const { router } = yield* reload
+      const search = AppRoute.Search({ search: { q: "a" } })
+      window.scrollTo(0, 300)
+      yield* router.patchSearch(search, { q: "b" }, { history: "push" })
+      yield* tick
+      window.scrollTo(0, 900)
+      yield* router.patchSearch(search, { q: "a" })
+      yield* tick
+      assert.strictEqual(window.location.search, "?q=a")
+
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.scrollY, 300)
+      window.scrollTo(0, 400)
+      window.history.forward()
+      yield* tick
+      assert.strictEqual(window.scrollY, 900)
+
+      yield* reload
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.scrollY, 400)
+    }))
+
+  it.effect("keeps search mounted across masked history traversal but loads the profile on reload", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/search?q=ada")
+      const { app, router } = yield* reload
+      const heading = app.querySelector("h1")
+      yield* router.patchSearch(router.location().route, { q: "open" }, {
+        history: "push",
+        mask: AppRoute.Person({ params: { id: 1 } })
+      })
+      yield* tick
+      assert.strictEqual(window.location.pathname, "/people/1")
+      assert.strictEqual(heading?.textContent, "Search open")
+      window.history.back()
+      yield* tick
+      assert.isUndefined(router.location().mask)
+      assert.strictEqual(heading?.textContent, "Search ada")
+      window.history.forward()
+      yield* tick
+      assert.strictEqual(router.location().mask, "/people/1")
+      assert.strictEqual(app.querySelector("h1"), heading)
+      assert.strictEqual(heading?.textContent, "Search open")
+
+      window.scrollTo(0, 600)
+      const next = yield* reload
+      assert.strictEqual(next.app.querySelector("h1")?.textContent, "Person 1")
+      assert.strictEqual(window.scrollY, 0)
+    }))
+
+  it.effect("keeps the latest mask when a native fragment immediately follows a replacement", () =>
+    Effect.gen(function*() {
+      const routes = Route.union({
+        Search: Route.make("/search", { search: { q: Schema.String } }),
+        Person: Route.make("/café/:id", { params: { id: Schema.Number } })
+      })
+      const { router } = yield* start("/search?q=ada", { routes })
+      const search = router.location().route
+      for (const id of [1, 2]) {
+        yield* router.patchSearch(search, { q: String(id) }, { mask: routes.Person({ params: { id } }) })
+      }
+      nativeHashPush("#bio")
+      assert.strictEqual(router.location().url, "/search?q=2")
+      assert.strictEqual(router.location().mask, routes.Person.href({ params: { id: 2 } }))
+      assert.strictEqual(router.location().hash, "#bio")
+    }))
+
+  it.effect("uses the displayed URL for relative links and GET forms, keeping fragment links on the drawer", () =>
+    Effect.gen(function*() {
+      const { app, router } = yield* start("/")
+      yield* router.push(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 1 } }) })
+      const anchor = link(app, "Person 1")
+      anchor.setAttribute("href", "#bio")
+      HtmlLocator.click(anchor)
+      assert.strictEqual(window.location.pathname + window.location.hash, "/people/1#bio")
+      assert.strictEqual(router.location().route._tag, "Home")
+      anchor.setAttribute("href", "2")
+      HtmlLocator.click(anchor)
+      assert.strictEqual(router.location().url, "/people/2")
+      window.history.back()
+      yield* tick
+      assert.strictEqual(router.location().mask, "/people/1")
+      const base = document.head.appendChild(document.createElement("base"))
+      base.href = "/"
+      yield* Effect.addFinalizer(() => Effect.sync(() => base.remove()))
+      const form = HtmlLocator.getByRole(app, "form", { name: "Search" })
+      form.removeAttribute("action")
+      form.querySelector("input")!.remove()
+      // Without fields, the submission differs from a fragment link only by its bare `?`, which Retry must keep.
+      const attempts: Array<Router.Attempt> = []
+      yield* Effect.scoped(Effect.gen(function*() {
+        yield* router.block("draft", (attempt) => attempts.push(attempt))
+        assert.isTrue(submitForm(app, "Search"))
+        assert.strictEqual(router.location().mask, "/people/1")
+      }))
+      yield* router.retry(attempts[0]!)
+      assert.strictEqual(router.location().url, "/people/1")
+      assert.strictEqual(router.location().hash, "#bio")
+      assert.isUndefined(router.location().mask)
+    }))
+
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
     Effect.gen(function*() {
       const reload = yield* reloader
@@ -999,6 +1285,29 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* reload
       expect(window.scrollY).toBe(0)
     }))
+
+  for (
+    const [url, replace, expected] of [
+      ["/slow?tab=details", true, 90],
+      ["/slow?tab=details", false, 90],
+      ["/slow#top", false, 90],
+      ["/", false, 0]
+    ] as const
+  ) {
+    it.effect(`a ${replace ? "replace" : "push"} to ${url} with scroll disabled during reload settles at ${expected}`, () =>
+      Effect.gen(function*() {
+        const reload = yield* reloader
+        window.history.replaceState(null, "", "/slow")
+        yield* reload
+        window.scrollTo(0, 90)
+        const { router } = yield* reload
+        yield* router.navigate(url, { replace, scroll: false })
+        yield* TestClock.adjust("1 second")
+        yield* tick
+        assert.strictEqual(window.location.pathname + window.location.search + window.location.hash, url)
+        assert.strictEqual(window.scrollY, expected)
+      }))
+  }
 
   it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>
     Effect.gen(function*() {
@@ -1479,12 +1788,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
             Home: () => h.h1("Home")
           })
       })
-      // What the browser does for `location.hash = ...`.
-      const nativeHashPush = (hash: string) => {
-        window.history.pushState(null, "", hash)
-        window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
-      }
-
       window.history.replaceState(null, "", "/#/")
       const app = yield* container
       const context = yield* Layer.build(BrowserRouter.layerHash({ routes: HashRoute }))

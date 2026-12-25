@@ -1,6 +1,15 @@
-import { Context, Effect, Layer } from "effect"
-import { HttpRouter, type HttpServerError, HttpServerResponse } from "effect/http"
+import { Context, Effect, Layer, type Scope } from "effect"
+import {
+  HttpRouter,
+  type HttpServer,
+  type HttpServerError,
+  type HttpServerRequest,
+  HttpServerResponse
+} from "effect/http"
 import { describe, expect, it } from "tstyche"
+
+// Routes whose handlers read every service the router provides to a route.
+declare const routeProvided: Layer.Layer<never, never, HttpRouter.Request.From<"Requires", HttpRouter.Provided>>
 
 describe("HttpRouter", () => {
   describe("middleware", () => {
@@ -32,6 +41,34 @@ describe("HttpRouter", () => {
 
       expect<Effect.Error<Effect.Success<typeof result>>>().type
         .toBe<MyError | HttpServerError.HttpServerError>()
+    })
+
+    it("satisfies route requirements on services the router provides", () => {
+      const result = HttpRouter.toHttpEffect(routeProvided)
+
+      expect<Effect.Services<Effect.Success<typeof result>>>().type
+        .toBe<Scope.Scope | HttpServerRequest.HttpServerRequest>()
+    })
+  })
+
+  describe("serve", () => {
+    it("satisfies route requirements on services the router provides", () => {
+      const server = HttpRouter.serve(routeProvided)
+      const withMiddleware = HttpRouter.serve(routeProvided, { middleware: (effect) => effect })
+
+      expect<Layer.Services<typeof server>>().type.toBe<HttpServer.HttpServer>()
+      expect<Layer.Services<typeof withMiddleware>>().type.toBe<HttpServer.HttpServer>()
+    })
+
+    it("keeps route services required by global middleware", () => {
+      const globalMiddleware = HttpRouter.middleware(
+        (effect) => Effect.andThen(HttpRouter.RouteContext, effect),
+        { global: true }
+      )
+      const server = HttpRouter.serve(globalMiddleware)
+
+      expect<Layer.Services<typeof server>>().type
+        .toBe<HttpServer.HttpServer | HttpRouter.RouteContext>()
     })
   })
 
@@ -81,6 +118,17 @@ describe("HttpRouter", () => {
         (request: Request, context?: Context.Context<never> | undefined) => Promise<Response>
       >()
       expect(handler).type.toBeCallableWith(new Request("http://localhost/"))
+    })
+
+    it("satisfies route requirements on services the router provides", () => {
+      const app = Layer.merge(routeProvided, HttpRouter.layer)
+      const { handler } = HttpRouter.toWebHandler(app)
+      const withMiddleware = HttpRouter.toWebHandler(app, { middleware: (effect) => effect })
+
+      expect(handler).type.toBe<
+        (request: Request, context?: Context.Context<never> | undefined) => Promise<Response>
+      >()
+      expect(withMiddleware.handler).type.toBe<typeof handler>()
     })
   })
 })

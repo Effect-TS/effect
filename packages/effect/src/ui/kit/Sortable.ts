@@ -21,7 +21,9 @@
  * - After 4px of movement, `Started` reports the row's source `from`.
  *   `Over` reports a new insertion position `to`; `Out` reports leaving
  *   all visible lists.
- * - Dragging near a scrolling container's edge or the viewport edge scrolls it.
+ * - Dragging near a scrolling container's edge or the viewport edge scrolls it
+ *   along the orientation, and across it only when lists or wrapped lines sit
+ *   apart that way.
  * - Releasing over a list at a position other than `from` reports `Dropped`,
  *   provided the original row element still has the same id and is at `from`.
  *   Otherwise, the release reports `Cancelled`.
@@ -205,7 +207,8 @@ export type Event = typeof Event.Type
  *
  * - `disabled`: no drag starts, and one in progress is cancelled.
  * - `orientation`: how rows are laid out in a list, `"vertical"` by
- *   default. A horizontal list follows its CSS `direction`.
+ *   default. A horizontal list follows its CSS `direction` and can wrap
+ *   onto several lines, as in a grid.
  *
  * @stability experimental
  * @category schemas

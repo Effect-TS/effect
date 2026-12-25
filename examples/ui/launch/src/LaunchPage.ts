@@ -5,24 +5,28 @@ import { Html, Markdown } from "effect/ui/html"
 import source, { frontmatter } from "./article.md"
 import { AgentPrompts } from "./components/AgentPrompts.ts"
 import { caption } from "./components/Classes.ts"
-import { Code } from "./components/Code.ts"
+import { Code } from "./components/code-listings/Code.ts"
+import { Listing, previewOf } from "./components/code-listings/Listing.ts"
+import { CounterPage } from "./components/counter-page/CounterPage.ts"
 import { Counter } from "./components/Counter.ts"
+import { Architecture } from "./components/diagram/Architecture.ts"
+import { Diagram } from "./components/diagram/Diagram.ts"
 import { Icon } from "./components/Icon.ts"
 import { LauncherPointer } from "./components/LauncherPointer.ts"
-import { Listing, previewOf } from "./components/Listing.ts"
+import { Nav } from "./components/Nav.ts"
 import { AllResults, PerformanceChart } from "./components/PerformanceChart.ts"
 import { Permalink } from "./components/Permalink.ts"
-import { Page } from "./counter/effect/Page.ts"
-import { Architecture } from "./diagram/Architecture.ts"
-import { Diagram } from "./diagram/Diagram.ts"
-import { type Feature, fromItem, type Layout } from "./domain/Feature.ts"
-import { byline, Frontmatter, Islands } from "./domain/Island.ts"
-import * as Prompt from "./domain/Prompt.ts"
-import { fromDocument, fromHeading } from "./domain/Section.ts"
-import { Snippets } from "./domain/Snippet.ts"
-import { Nav } from "./nav/Nav.ts"
-import { Playtest } from "./playtest/Playtest.ts"
-import { Showcase } from "./showcase/Showcase.ts"
+import { Playtest } from "./components/playtest/Playtest.ts"
+import { Showcase } from "./components/showcase/Showcase.ts"
+import {
+  type Feature,
+  fromItem,
+  type Layout
+} from "./domain/article/Feature.ts"
+import { byline, Frontmatter, Islands } from "./domain/article/Island.ts"
+import * as Prompt from "./domain/article/Prompt.ts"
+import { fromDocument, fromHeading } from "./domain/article/Section.ts"
+import { Snippets } from "./domain/snippets/Snippet.ts"
 
 const article = Markdown.decodeDocument(source)
 
@@ -497,7 +501,7 @@ export const LaunchPage = Html.component({
                   Listing(h, {
                     files: snippets[code],
                     example: example === "counter" &&
-                      Page(h, { key: "example" }),
+                      CounterPage(h, { key: "example" }),
                     whole: whole === "true",
                     caption
                   }),

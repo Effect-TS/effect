@@ -472,7 +472,7 @@ export const make = Effect.fnUntraced(function*({ config: providerConfig, model 
     streamText: Effect.fnUntraced(function*(options) {
       const request = yield* makeRequest(options)
       annotateRequest(options.span, request)
-      return makeStreamResponse(request, client.converseStream(request), options.tools, options.span)
+      return makeStreamResponse(request, client.converseStream(request), options)
     }, (effect, _options) => effect.pipe(Stream.unwrap))
   })
 })
@@ -607,15 +607,22 @@ const fileBytes: (
  * parentheses and square brackets in a document name, so anything else is
  * folded into a space. The file extension is dropped because the format is
  * carried separately.
+ *
+ * Names are limited to 200 characters and must be distinct within a request, so
+ * long names are shortened and repeated ones get a numbered suffix. A name only
+ * depends on the documents before it, which keeps it stable as turns are added.
  */
-const documentName = (fileName: string | undefined, position: number): string => {
-  if (Predicate.isNotUndefined(fileName)) {
-    const name = fileName.replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9\s\-()[\]]/g, " ").replace(/\s+/g, " ").trim()
-    if (name.length > 0) {
-      return name
-    }
+const documentName = (fileName: string | undefined, usedNames: Set<string>): string => {
+  const baseName =
+    fileName?.replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9\s\-()[\]]/g, " ").replace(/\s+/g, " ").trim() ||
+    `document ${usedNames.size + 1}`
+  let name = baseName.slice(0, 200).trimEnd()
+  for (let copy = 2; usedNames.has(name); copy++) {
+    const suffix = ` (${copy})`
+    name = baseName.slice(0, 200 - suffix.length).trimEnd() + suffix
   }
-  return `document ${position}`
+  usedNames.add(name)
+  return name
 }
 
 const toolResultContent = (result: unknown): Array<typeof ToolResultContentBlock.Encoded> => {
@@ -640,9 +647,7 @@ const prepareMessages: (options: LanguageModel.ProviderOptions) => Effect.Effect
 
     const system: Array<typeof SystemContentBlock.Encoded> = []
     const messages: Array<typeof Message.Encoded> = []
-    // Document names must be present and distinct within a request, so
-    // unnamed documents are numbered across the whole conversation.
-    let documentCount = 0
+    const documentNames = new Set<string>()
 
     for (let i = 0; i < groups.length; i++) {
       const group = groups[i]!
@@ -684,11 +689,10 @@ const prepareMessages: (options: LanguageModel.ProviderOptions) => Effect.Effect
                           image: { format: imageFormat, source: { bytes: yield* fileBytes(part.data) } }
                         })
                       } else if (Predicate.isNotUndefined(documentFormat)) {
-                        documentCount += 1
                         content.push({
                           document: {
                             format: documentFormat,
-                            name: documentName(part.fileName, documentCount),
+                            name: documentName(part.fileName, documentNames),
                             source: { bytes: yield* fileBytes(part.data) }
                           }
                         })
@@ -790,7 +794,7 @@ const prepareMessages: (options: LanguageModel.ProviderOptions) => Effect.Effect
                     toolUse: {
                       toolUseId: part.id,
                       name: part.name,
-                      input: part.params
+                      input: InternalUtilities.toToolCallInput(part.params)
                     }
                   })
                   pushCachePoint(content, part)
@@ -870,11 +874,12 @@ const prepareTools: (
   const tools: Array<typeof BedrockTool.Encoded> = []
   for (const tool of options.tools) {
     // Provider-defined tools are rejected, and only they go by another name
-    // on the wire, so no `Tool.NameMapper` is needed.
-    if (!Tool.isUserDefined(tool)) {
+    // on the wire, so no `Tool.NameMapper` is needed. Dynamic tools are sent
+    // like user-defined ones, with their supplied JSON Schema when they have one.
+    if (Tool.isProviderDefined(tool)) {
       return yield* invalidUserInput(
         "prepareTools",
-        `Unsupported tool '${(tool as { name: string }).name}' - this provider supports user-defined tools only`
+        `Unsupported tool '${tool.name}' - this provider does not support provider-defined tools`
       )
     }
     const description = Tool.getDescription(tool)
@@ -1051,8 +1056,7 @@ const reasoningBlockInfo = (block: ReasoningBlock): ReasoningInfo => ({
 const makeStreamResponse = (
   request: typeof ConverseRequest.Encoded,
   stream: Stream.Stream<ConverseStreamEvent, AiError.AiError>,
-  tools: ReadonlyArray<Tool.Any>,
-  span: Span
+  { span, toolCallValidation, tools }: LanguageModel.ProviderOptions
 ): Stream.Stream<Response.StreamPartEncoded, AiError.AiError> => {
   // Text and reasoning blocks have no `contentBlockStart` event, so they are
   // started on their first delta.
@@ -1143,18 +1147,25 @@ const makeStreamResponse = (
         const block = toolBlocks.get(index)
         if (Predicate.isNotUndefined(block)) {
           toolBlocks.delete(index)
-          const params = yield* Effect.try({
+          let params: unknown
+          // @effect-diagnostics-next-line tryCatchInEffectGen:off
+          try {
             // A tool taking no arguments streams no deltas at all.
-            try: () => Tool.unsafeSecureJsonParse(block.params.length === 0 ? "{}" : block.params),
-            catch: () =>
-              fail(
+            params = Tool.unsafeSecureJsonParse(block.params.length === 0 ? "{}" : block.params)
+          } catch {
+            // With deferred validation, return arguments that cannot be parsed
+            // as raw text for the caller to handle.
+            if (toolCallValidation !== "deferred") {
+              return yield* fail(
                 "makeStreamResponse",
                 new AiError.InvalidOutputError({
                   description: `Bedrock streamed input for the \`${block.name}\` tool that is not valid JSON: ` +
                     truncate(block.params, 500)
                 })
               )
-          })
+            }
+            params = block.params
+          }
           parts.push({ type: "tool-params-end", id: block.id })
           parts.push({
             type: "tool-call",

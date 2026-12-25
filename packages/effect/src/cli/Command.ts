@@ -765,9 +765,9 @@ export const withHandler: {
  * `withHandler` keeps them.
  *
  * A `CliError` failure is shown with the command help, like a parse error.
- * Fail with `CliError.ValidationError` to supply the message and exit with
- * code `2`. Any other failure is reported like a handler failure: `runWith`
- * fails with the original error and does not show help, an error with
+ * Fail with `CliError.ValidationError` to supply the message. Any other
+ * failure is reported like a handler failure: `runWith` fails with the
+ * original error and does not show help, an error with
  * `CliError.userMessage` is rendered unless `renderErrors` is `false`, and
  * the error type is added to the command's error type. Use your own tagged
  * errors when callers need to tell the failures apart, for example to map
@@ -2121,7 +2121,7 @@ export const runWith = <const Name extends string, Input, E, R, ContextInput>(
   return Effect.fnUntraced(
     function*(args: ReadonlyArray<string>) {
       const { builtIns } = yield* CliConfig.CliConfig
-      const { tokens, trailingOperands } = Lexer.lex(args)
+      const { tokens: lexedTokens, trailingOperands } = Lexer.lex(args)
 
       // 1. Collect known global flags from the command tree
       const allFlags = getGlobalFlagsForCommandTree(command, builtIns)
@@ -2129,8 +2129,8 @@ export const runWith = <const Name extends string, Input, E, R, ContextInput>(
       // 2. Extract global flag tokens
       const allFlagParams = allFlags.flatMap((f) => Param.extractSingleParams(f.flag))
       const globalRegistry = Parser.createFlagRegistry(allFlagParams.filter(Param.isFlagParam))
-      const { flagMap, remainder, errors: globalFlagErrors } = Parser.consumeGlobalFlags(
-        tokens,
+      const { flagMap, tokens, remainder, errors: globalFlagErrors } = Parser.consumeGlobalFlags(
+        lexedTokens,
         command,
         globalRegistry
       )

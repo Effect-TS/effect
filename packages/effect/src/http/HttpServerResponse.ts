@@ -345,7 +345,7 @@ export const schemaJson = <A, RE>(
     options?: Options.WithContentType | undefined
   ): Effect.Effect<HttpServerResponse, Body.HttpBodyError, RE> => {
     const headers = options?.headers ? Headers.fromInput(options.headers) : Headers.empty
-    return Effect.map(encode(body, getContentType(options, headers)), (body) =>
+    return Effect.mapEager(encode(body, getContentType(options, headers)), (body) =>
       makeResponse({
         status: options?.status ?? 200,
         statusText: options?.statusText,
@@ -1051,15 +1051,44 @@ export const omitsBody = (response: HttpServerResponse, withoutBody = false): bo
 // HEAD and 304 retain the representation length; 204 and 205 omit it.
 const omitsContentLength = (status: number): boolean => status === 204 || status === 205
 
-const mergeHeaders = (target: globalThis.Headers, headers: globalThis.Headers): globalThis.Headers => {
-  for (const [key, value] of headers as any) {
+const mergeHeaders = (target: globalThis.Headers, headers: Headers.Headers): void => {
+  for (const [key, value] of new globalThis.Headers(headers) as any) {
     if (key === "set-cookie") {
       target.append(key, value)
     } else {
       target.set(key, value)
     }
   }
+}
+
+const appendCookies = (target: Response, cookies: Array<string>): Response => {
+  for (const cookie of cookies) {
+    target.headers.append("set-cookie", cookie)
+  }
   return target
+}
+
+const toBodyInit = (
+  body: Exclude<Body.HttpBody, Body.Empty>,
+  options: {
+    readonly context?: Context.Context<never> | undefined
+    readonly signal?: AbortSignal | undefined
+  } | undefined
+): BodyInit => {
+  switch (body._tag) {
+    case "Uint8Array":
+      return body.text ?? body.body as any
+    case "Raw":
+      return body.body as any
+    case "FormData":
+      return body.formData as any
+    case "Stream":
+      return Stream.toReadableStreamWith(
+        body.stream,
+        options?.context ?? Context.empty(),
+        { signal: options?.signal }
+      )
+  }
 }
 
 /**
@@ -1093,13 +1122,10 @@ export const toWeb = (
     readonly signal?: AbortSignal | undefined
   }
 ): Response => {
-  const headers = new globalThis.Headers(response.headers)
-  if (!Cookies.isEmpty(response.cookies)) {
-    const toAdd = Cookies.toSetCookieHeaders(response.cookies)
-    for (const header of toAdd) {
-      headers.append("set-cookie", header)
-    }
-  }
+  // `Response` copies its headers, so cookies are appended to the result instead
+  // of building an intermediate `Headers`.
+  const headers = Object.keys(response.headers).length === 0 ? undefined : response.headers
+  const cookies = Cookies.toSetCookieHeaders(response.cookies)
   const body = response.body
   const outerOmitsBody = omitsBody(response)
   const withoutBody = outerOmitsBody || options?.withoutBody === true
@@ -1108,7 +1134,10 @@ export const toWeb = (
     // HEAD preserves the raw status; an explicit bodyless status overrides it.
     const source = outerOmitsBody ? response : raw
     const omitContentLength = omitsContentLength(source.status)
-    if (!withoutBody && headers.keys().next().done && !(omitContentLength && raw.headers.has("content-length"))) {
+    if (
+      !withoutBody && headers === undefined && cookies.length === 0 &&
+      !(omitContentLength && raw.headers.has("content-length"))
+    ) {
       return raw
     }
     const copy = withoutBody
@@ -1118,65 +1147,20 @@ export const toWeb = (
         headers: raw.headers
       })
       : new Response(raw.body, raw)
-    mergeHeaders(copy.headers, headers)
+    if (headers !== undefined) mergeHeaders(copy.headers, headers)
     if (omitContentLength) copy.headers.delete("content-length")
-    return copy
+    return appendCookies(copy, cookies)
   }
-  if (withoutBody) {
-    if (body._tag === "Raw" && isReadableStream(body.body)) {
-      body.body.cancel().catch(constVoid)
-    }
-    if (omitsContentLength(response.status)) headers.delete("content-length")
-    return new Response(undefined, {
-      status: response.status,
-      statusText: response.statusText as string,
-      headers
-    })
+  if (withoutBody && body._tag === "Raw" && isReadableStream(body.body)) {
+    body.body.cancel().catch(constVoid)
   }
-  switch (body._tag) {
-    case "Empty": {
-      return new Response(undefined, {
-        status: response.status,
-        statusText: response.statusText as string,
-        headers
-      })
-    }
-    case "Uint8Array": {
-      return new Response(body.text ?? body.body as any, {
-        status: response.status,
-        statusText: response.statusText!,
-        headers
-      })
-    }
-    case "Raw": {
-      return new Response(body.body as any, {
-        status: response.status,
-        statusText: response.statusText!,
-        headers
-      })
-    }
-    case "FormData": {
-      return new Response(body.formData as any, {
-        status: response.status,
-        statusText: response.statusText!,
-        headers
-      })
-    }
-    case "Stream": {
-      return new Response(
-        Stream.toReadableStreamWith(
-          body.stream,
-          options?.context ?? Context.empty(),
-          { signal: options?.signal }
-        ),
-        {
-          status: response.status,
-          statusText: response.statusText!,
-          headers
-        }
-      )
-    }
-  }
+  const web = new Response(withoutBody || body._tag === "Empty" ? undefined : toBodyInit(body, options), {
+    status: response.status,
+    statusText: response.statusText as string,
+    headers: headers as HeadersInit
+  })
+  if (headers !== undefined && omitsContentLength(response.status)) web.headers.delete("content-length")
+  return appendCookies(web, cookies)
 }
 
 /**

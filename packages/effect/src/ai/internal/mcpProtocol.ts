@@ -92,6 +92,8 @@ export const invocationFromClient = (
     protocolVersion: request.protocolVersion,
     clientCapabilities: request.clientCapabilities,
     clientInfo: request.clientInfo,
+    requestId: request.requestId,
+    sessionId: request.sessionId,
     requestMetadata: request.requestMetadata
   }),
   serverClient: request
@@ -233,7 +235,7 @@ export interface LifecycleRuntime {
     level: PublicMcpSchema.LoggingLevel,
     clientId: number,
     headers: Headers.Headers
-  ) => Effect.Effect<void, ProtocolError>
+  ) => Effect.Effect<void>
   readonly subscribe: (uri: string, clientId: number, headers: Headers.Headers) => Effect.Effect<void, ProtocolError>
   readonly unsubscribe: (uri: string, clientId: number, headers: Headers.Headers) => Effect.Effect<void, ProtocolError>
   readonly clientNotification: (

@@ -767,20 +767,57 @@ function makePropertiesRepresentation(
   references: SchemaRepresentation.References,
   select: ((property: SchemaRepresentation.PropertySignature) => boolean) | undefined
 ): SchemaRepresentation.Objects {
-  const resolved = resolveRepresentation(representation, references)
   return {
     _tag: "Objects",
-    propertySignatures: resolved._tag === "Objects"
-      ? resolved.propertySignatures
-        .filter((property) => select?.(property) ?? true)
-        .map((property) => ({
-          ...property,
-          name: String(property.name)
-        }))
-      : [],
+    propertySignatures: getPropertySignatures(resolveRepresentation(representation, references), references)
+      .filter((property) => select?.(property) ?? true)
+      .map((property) => ({
+        ...property,
+        name: String(property.name)
+      })),
     indexSignatures: [],
     checks: []
   }
+}
+
+// A union of objects documents every property some member accepts. The property
+// is required only when every member requires it, and its type joins the member types.
+function getPropertySignatures(
+  representation: SchemaRepresentation.Representation,
+  references: SchemaRepresentation.References
+): ReadonlyArray<SchemaRepresentation.PropertySignature> {
+  if (representation._tag === "Objects") return representation.propertySignatures
+  if (representation._tag !== "Union") return []
+  const merged = new Map<PropertyKey, {
+    readonly property: SchemaRepresentation.PropertySignature
+    readonly types: Array<SchemaRepresentation.Representation>
+    required: number
+  }>()
+  for (const type of representation.types) {
+    const member = resolveRepresentation(type, references)
+    if (member._tag !== "Objects") return []
+    for (const property of member.propertySignatures) {
+      // Register before the Never check so properties keep their first declaration order
+      let entry = merged.get(property.name)
+      if (entry === undefined) {
+        entry = { property, types: [], required: 0 }
+        merged.set(property.name, entry)
+      }
+      // A member that forbids the property neither contributes its type nor requires it
+      if (resolveRepresentation(property.type, references)._tag === "Never") continue
+      entry.types.push(property.type)
+      if (!property.isOptional) entry.required++
+    }
+  }
+  return Array.from(merged.values()).flatMap(({ property, types, required }) => {
+    if (types.length === 0) return []
+    const unique = Arr.dedupe(types)
+    return [{
+      ...property,
+      type: unique.length === 1 ? unique[0] : { _tag: "Union", types: unique, checks: [] },
+      isOptional: required < representation.types.length
+    }]
+  })
 }
 
 function resolveRepresentation(

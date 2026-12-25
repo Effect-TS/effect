@@ -50,10 +50,14 @@ export const encode: (input: Uint8Array | string) => string = (input) =>
  * to a multiple of 8 and other values follow JavaScript's unsigned 32-bit
  * coercion rules.
  *
+ * **Gotchas**
+ *
  * This function uses `Math.random()` and is not cryptographically secure. For
- * security-sensitive values, draw bytes with the `randomBytes` method of the
- * `SecureRandom` service from `effect/crypto/SecureRandom`, and encode them with
- * {@link encode}.
+ * tokens, passwords, and other security-sensitive values, use
+ * `SecureRandom.randomHexUnsafe` from `effect/crypto`, or draw bytes with the
+ * `randomBytes` method of the `SecureRandom` service and encode them with
+ * {@link encode}. Both take a byte count and produce two characters per byte, so
+ * `SecureRandom.randomHexUnsafe(16)` is as long as `Hex.random(32)`.
  *
  * @stability stable
  * @category encoding

@@ -25,7 +25,8 @@ type Page = typeof Page.Type
 // A list of `db.length` pages whose fetcher takes `db.delay` ms a page. A message's text carries `db.version` at
 // the request, so a walk is told apart from the pages it replaces.
 const makeList = (options: {
-  readonly staleTime?: Duration.Input
+  readonly staleTime?: Query.StaleTime<{ readonly room: string }, ReadonlyArray<Page>, string>
+  readonly refetchOnVisibility?: boolean
   readonly refetchInterval?: Duration.Input
   readonly reactivityKeys?: (
     args: { readonly room: string }
@@ -36,6 +37,8 @@ const makeList = (options: {
   ) => Option.Option<number>
 } = {}) => {
   const db = {
+    /** Pages whose fetcher runs `clearSuccess` before it fails. */
+    refuse: new Set<number>(),
     length: 3,
     delay: 10,
     version: "a",
@@ -55,6 +58,7 @@ const makeList = (options: {
       cursor: Schema.Number,
       next: options.next ?? ((lastPage) => Option.fromNullishOr(lastPage.next)),
       staleTime: options.staleTime ?? "30 seconds",
+      refetchOnVisibility: options.refetchOnVisibility,
       refetchInterval: options.refetchInterval,
       reactivityKeys: options.reactivityKeys
     }
@@ -67,7 +71,8 @@ const makeList = (options: {
           next: index + 1 < db.length ? index + 1 : null
         }
         if (db.delay > 0) yield* Effect.sleep(db.delay)
-        if (db.fail.has(index)) return yield* Effect.fail("nope" + index)
+        if (db.refuse.has(index)) yield* Query.clearSuccess
+        if (db.fail.has(index) || db.refuse.has(index)) return yield* Effect.fail("nope" + index)
         return page
       })
     )
@@ -253,6 +258,44 @@ describe("Query lists", () => {
         "invalidation@1"
       ])
       assert.strictEqual(w.seen.at(-1), "b0,b1")
+    }).pipe(provide)
+  })
+
+  it.effect("an opted-out edge during append owes a walk only when a poll is due", () => {
+    const sizes: Array<number> = []
+    const { ListMessages, provide } = makeList({
+      staleTime: ({ value }) => {
+        sizes.push(value.length)
+        return 0
+      },
+      refetchOnVisibility: false,
+      refetchInterval: "1 second"
+    })
+    return Effect.gen(function*() {
+      yield* watch(ListMessages.changes(room))
+      yield* advance(10)
+      yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* flush
+      yield* TestQuery.setVisible(false)
+      yield* TestQuery.setVisible(true)
+      yield* advance(10)
+      assert.deepStrictEqual(yield* pagesLog, ["watch@0", "loadMore@1"])
+
+      yield* TestQuery.setVisible(false)
+      yield* advance("1 second")
+      yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* flush
+      yield* TestQuery.setVisible(true)
+      yield* advance(40)
+      assert.deepStrictEqual(yield* pagesLog, [
+        "watch@0",
+        "loadMore@1",
+        "loadMore@2",
+        "visibility@0",
+        "visibility@1",
+        "visibility@2"
+      ])
+      assert.deepStrictEqual(sizes, [1, 3])
     }).pipe(provide)
   })
 
@@ -682,6 +725,38 @@ describe("Query lists", () => {
         "invalidation@1"
       ])
     }).pipe(provide, Effect.provide(Reactivity.layer))
+  })
+
+  it.effect("a page whose fetcher runs clearSuccess drops every page, on a load more and partway through a refetch", () => {
+    const { db, ListMessages, provide } = makeList()
+    return Effect.gen(function*() {
+      const { seen } = yield* watch(ListMessages.changes(room))
+      yield* advance(10)
+      yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* advance(10)
+
+      db.refuse.add(2)
+      const more = yield* Effect.forkScoped(Effect.exit(ListMessages.loadMore(room)))
+      yield* advance(10)
+      assert.deepStrictEqual(yield* Fiber.join(more), Exit.fail("nope2"))
+      assert.deepStrictEqual(seen, ["a0", "a0,a1", "Failure(nope2)"])
+
+      // The list starts again from its first page.
+      yield* ListMessages.invalidate(room)
+      yield* advance(10)
+      yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* advance(10)
+      db.refuse.add(1)
+      yield* ListMessages.invalidate(room)
+      yield* advance(20)
+      assert.deepStrictEqual(seen.slice(3), [
+        "Failure(nope2) waiting",
+        "a0",
+        "a0,a1",
+        "a0,a1 waiting",
+        "Failure(nope1)"
+      ])
+    }).pipe(provide)
   })
 })
 

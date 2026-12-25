@@ -4,15 +4,15 @@ import { TestClock } from "effect/testing"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
+import { ApiClient } from "./api/services/ApiClient.ts"
 import { App } from "./App.ts"
-import { Domains } from "./domains/services/Domains.ts"
 import { AppRoute } from "./routes.ts"
 
 const AppTest = (url: string) =>
   Layer.mergeAll(
     Router.memory({ routes: AppRoute, url }),
     TestHost.layer(),
-    Domains.layerSample
+    ApiClient.layerSample
   )
 
 const playApp = HtmlPlay.make(App, Router.props(AppRoute))

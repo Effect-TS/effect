@@ -6,8 +6,8 @@
  * Follows RFC 4180 with a configurable delimiter. Cells are strings, and
  * whitespace and empty cells are kept as they are. Quoted fields can contain
  * delimiters, line breaks and doubled quotes. Decoders accept LF, CRLF and CR
- * line endings and strip a leading BOM. Schema adapters convert cells to and
- * from typed values.
+ * line endings and strip a leading BOM. The raw decoders can read a null marker
+ * as `null`. Schema adapters convert cells to and from typed values.
  *
  * @stability unstable
  * @since 4.1.0
@@ -22,6 +22,7 @@ import * as InternalAnnotations from "../internal/schema/annotations.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import type * as Record from "../Record.ts"
+import * as Result from "../Result.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaAST from "../SchemaAST.ts"
 import * as SchemaIssue from "../SchemaIssue.ts"
@@ -77,12 +78,57 @@ export const isCsvError = (u: unknown): u is CsvError => Predicate.hasProperty(u
 export type Row = ReadonlyArray<string>
 
 /**
+ * A place in a CSV byte stream where a record starts.
+ *
+ * **Details**
+ *
+ * `offset` is the zero-based byte offset, including a leading BOM. `record` and
+ * `line` are the one-based record and physical line numbers, counted as in
+ * `CsvError`. A position is plain data, so it can be stored as JSON.
+ *
+ * @see decodeWithPosition
+ * @stability unstable
+ * @category models
+ * @since 4.2.3
+ */
+export interface Position {
+  readonly offset: number
+  readonly record: number
+  readonly line: number
+}
+
+/**
+ * A row with its record number, starting line and the position after it.
+ *
+ * **Details**
+ *
+ * `record` and `line` are counted as in `CsvError`. `next` is where decoding
+ * resumes after this row.
+ *
+ * @see decodeWithPosition
+ * @stability unstable
+ * @category models
+ * @since 4.2.3
+ */
+export interface PositionedRow<Cell extends string | null = string> {
+  readonly cells: ReadonlyArray<Cell>
+  readonly record: number
+  readonly line: number
+  readonly next: Position
+}
+
+/**
  * CSV decoding options.
  *
  * **Details**
  *
  * - `delimiter`: a single character other than a quote or line break. Defaults
  *   to `","`.
+ * - `escape`: defaults to a quote, so doubled quotes decode as one quote.
+ *   A custom escape must be one character other than the delimiter or a line
+ *   break. It is literal unless immediately followed by a quote inside a
+ *   quoted field. With a custom escape, doubled quotes are invalid and a
+ *   quoted field cannot end with the escape character.
  * - `maxRecordSize`: the maximum record length in UTF-16 code units, including
  *   quotes and delimiters but not the record separator. Defaults to 1 MiB;
  *   `Infinity` disables the limit.
@@ -99,9 +145,33 @@ export type Row = ReadonlyArray<string>
  */
 export interface DecodeOptions {
   readonly delimiter?: string | undefined
+  readonly escape?: string | undefined
   readonly maxRecordSize?: number | undefined
   readonly ignoreEmptyLines?: boolean | undefined
   readonly headers?: boolean | undefined
+}
+
+/**
+ * Options for decoding CSV records without a schema.
+ *
+ * **Details**
+ *
+ * - `nullMarker`: decodes unquoted cells equal to this text as `null`. Quoted
+ *   cells and header names are always strings. Use `""` for the default
+ *   PostgreSQL CSV format, or the text given to its `NULL` option. Cannot
+ *   contain the delimiter, a quote or a line break. Disabled by default.
+ *
+ * **Gotchas**
+ *
+ * With `nullMarker: ""`, an empty line is a record with one `null` cell unless
+ * `ignoreEmptyLines` is set.
+ *
+ * @stability unstable
+ * @category configuration
+ * @since 4.2.3
+ */
+export interface DecodeRecordOptions extends DecodeOptions {
+  readonly nullMarker?: string | undefined
 }
 
 /**
@@ -140,13 +210,14 @@ export interface EncodeOptions {
  * can use schemas such as `Schema.Number`, `Schema.Boolean` or `Schema.Date`.
  * With header records, an empty cell for a property that is optional in the
  * encoded schema is decoded as a missing key. Set `disableCodecs` to decode
- * with the schema exactly as given.
+ * with the schema exactly as given. `nullMarker` is not supported.
  *
  * @stability unstable
  * @category configuration
  * @since 4.1.0
  */
 export interface DecodeSchemaOptions extends DecodeOptions {
+  readonly nullMarker?: undefined
   readonly disableCodecs?: boolean | undefined
 }
 
@@ -190,27 +261,31 @@ const CR = 13
 const LF = 10
 
 // Parser states. QUOTE_IN_QUOTED follows a quote inside a quoted field, which
-// either closes the field or starts an escaped quote.
+// either closes the field or, by default, starts an escaped quote.
+// ESCAPE_IN_QUOTED follows a custom escape that may precede a quote.
 const FIELD_START = 0
 const UNQUOTED = 1
 const QUOTED = 2
 const QUOTE_IN_QUOTED = 3
+const ESCAPE_IN_QUOTED = 4
 
 interface Parsed {
-  readonly cells: Row
+  readonly cells: ReadonlyArray<string | null>
   readonly record: number
   readonly line: number
 }
 
 class Parser {
   readonly delimiter: number
+  readonly escape: string
   readonly maxRecordSize: number
   readonly ignoreEmptyLines: boolean
+  readonly nullMarker: string | undefined
 
   state = FIELD_START
   // The partial field, carried across chunks.
   field = ""
-  cells: Array<string> = []
+  cells: Array<string | null> = []
   // The size of the current record before the current chunk.
   size = 0
   record = 1
@@ -222,10 +297,18 @@ class Parser {
   // Quoted content ended with a CR, so a leading LF does not start a new line.
   quotedCR = false
 
-  constructor(delimiter: string, maxRecordSize: number, ignoreEmptyLines: boolean) {
+  constructor(
+    delimiter: string,
+    escape: string,
+    maxRecordSize: number,
+    ignoreEmptyLines: boolean,
+    nullMarker: string | undefined
+  ) {
+    this.escape = escape
     this.delimiter = delimiter.charCodeAt(0)
     this.maxRecordSize = maxRecordSize
     this.ignoreEmptyLines = ignoreEmptyLines
+    this.nullMarker = nullMarker
   }
 
   fail(kind: "Syntax" | "RecordSize", message: string): CsvError {
@@ -315,7 +398,7 @@ class Parser {
         if (c === QUOTE) {
           throw this.failSyntax(this.size + j - start, "Unexpected quote in an unquoted field")
         }
-        this.cells.push(field)
+        this.cells.push(field === this.nullMarker ? null : field)
         field = ""
         state = FIELD_START
         i = j + 1
@@ -332,8 +415,15 @@ class Parser {
         const end = text.indexOf("\"", i)
         const j = end === -1 ? length : end
         if (j > i) {
-          field += text.slice(i, j)
           this.countLines(text, i, j)
+          // Defer a possible escape until the next character, even across chunks.
+          if (this.escape !== "\"" && text[j - 1] === this.escape) {
+            field += text.slice(i, j - 1)
+            state = ESCAPE_IN_QUOTED
+            i = j
+            continue
+          }
+          field += text.slice(i, j)
         }
         if (end === -1) {
           i = j
@@ -343,9 +433,19 @@ class Parser {
         i = j + 1
         continue
       }
+      if (state === ESCAPE_IN_QUOTED) {
+        state = QUOTED
+        if (text.charCodeAt(i) === QUOTE) {
+          field += "\""
+          i++
+        } else {
+          field += this.escape
+        }
+        continue
+      }
       // QUOTE_IN_QUOTED
       const c = text.charCodeAt(i)
-      if (c === QUOTE) {
+      if (c === QUOTE && this.escape === "\"") {
         field += "\""
         state = QUOTED
         this.quotedCR = false
@@ -373,9 +473,11 @@ class Parser {
   }
 
   end(out: Array<Parsed>): void {
-    if (this.state === QUOTED) throw this.fail("Syntax", "Unterminated quoted field")
+    if (this.state === QUOTED || this.state === ESCAPE_IN_QUOTED) {
+      throw this.fail("Syntax", "Unterminated quoted field")
+    }
     if (this.size > 0 || this.cells.length > 0) {
-      this.cells.push(this.field)
+      this.cells.push(this.state !== QUOTE_IN_QUOTED && this.field === this.nullMarker ? null : this.field)
       this.field = ""
       this.state = FIELD_START
       this.endRecord(this.size, out)
@@ -383,12 +485,42 @@ class Parser {
   }
 }
 
-interface Decoded {
-  readonly value: Row | Record.ReadonlyRecord<string, string>
-  readonly record: number
+// Validates the options once, when the channel is created.
+const parserFactory = (options: DecodeRecordOptions | undefined) => {
+  const delimiter = checkDelimiter(options?.delimiter ?? ",")
+  const escape = options?.escape ?? "\""
+  if (escape.length !== 1 || escape === delimiter || escape === "\r" || escape === "\n") {
+    throw new Error(`Csv: escape must be one character other than the delimiter or a line break, got ${escape}`)
+  }
+  const maxRecordSize = options?.maxRecordSize ?? defaultMaxRecordSize
+  if (!(maxRecordSize > 0)) {
+    throw new Error(`Csv: maxRecordSize must be positive, got ${maxRecordSize}`)
+  }
+  const nullMarker = options?.nullMarker
+  if (nullMarker !== undefined && (nullMarker.includes(delimiter) || /["\r\n]/.test(nullMarker))) {
+    throw new Error(`Csv: nullMarker cannot contain the delimiter, a quote or a line break, got ${nullMarker}`)
+  }
+  const ignoreEmptyLines = options?.ignoreEmptyLines === true
+  return <P extends Parser>(
+    Class: new(
+      delimiter: string,
+      escape: string,
+      maxRecordSize: number,
+      ignoreEmptyLines: boolean,
+      nullMarker: string | undefined
+    ) => P
+  ): P => new Class(delimiter, escape, maxRecordSize, ignoreEmptyLines, nullMarker)
 }
 
-const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Channel<
+interface Decoded {
+  readonly value: ReadonlyArray<string | null> | Record.ReadonlyRecord<string, string | null>
+  readonly record: number
+  readonly line: number
+  // Only set when width errors are kept.
+  readonly error?: CsvError
+}
+
+const decodeRecords = <IE, Done>(options: DecodeRecordOptions | undefined, keepWidthErrors = false): Channel.Channel<
   Arr.NonEmptyReadonlyArray<Decoded>,
   IE | CsvError,
   Done,
@@ -396,16 +528,12 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   IE,
   Done
 > => {
-  const delimiter = checkDelimiter(options?.delimiter ?? ",")
-  const maxRecordSize = options?.maxRecordSize ?? defaultMaxRecordSize
-  if (!(maxRecordSize > 0)) {
-    throw new Error(`Csv: maxRecordSize must be positive, got ${maxRecordSize}`)
-  }
-  const ignoreEmptyLines = options?.ignoreEmptyLines === true
+  const makeParser = parserFactory(options)
+  const nullMarker = options?.nullMarker
   const useHeaders = options?.headers === true
   return Channel.fromTransform((upstream, _scope) =>
     Effect.sync(() => {
-      const parser = new Parser(delimiter, maxRecordSize, ignoreEmptyLines)
+      const parser = makeParser(Parser)
       let headers: Row | undefined
       // Plain assignment is faster than `Object.fromEntries`, but a `__proto__`
       // header would set the prototype instead of a property.
@@ -413,22 +541,28 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
       let next: Pull.Pull<never, CsvError, Done> | undefined
 
       const toRecord = (row: Parsed): Decoded => {
-        if (!useHeaders) return { value: row.cells, record: row.record }
+        if (!useHeaders) return { value: row.cells, record: row.record, line: row.line }
         if (row.cells.length !== headers!.length) {
-          throw new CsvError({
+          const error = new CsvError({
             kind: "Header",
             message: `Expected ${headers!.length} cells, got ${row.cells.length}`,
             record: row.record,
             line: row.line,
             column: undefined
           })
+          if (keepWidthErrors) return { value: row.cells, record: row.record, line: row.line, error }
+          throw error
         }
         if (!assignable) {
-          return { value: Object.fromEntries(headers!.map((name, i) => [name, row.cells[i]])), record: row.record }
+          return {
+            value: Object.fromEntries(headers!.map((name, i) => [name, row.cells[i]])),
+            record: row.record,
+            line: row.line
+          }
         }
-        const value: globalThis.Record<string, string> = {}
+        const value: globalThis.Record<string, string | null> = {}
         for (let i = 0; i < headers!.length; i++) value[headers![i]] = row.cells[i]
-        return { value, record: row.record }
+        return { value, record: row.record, line: row.line }
       }
 
       const emit = (
@@ -445,7 +579,9 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
         try {
           for (const row of rows) {
             if (useHeaders && headers === undefined) {
-              if (new Set(row.cells).size !== row.cells.length) {
+              // Only a cell equal to the marker is null, so this restores its name.
+              headers = row.cells.map((cell) => cell ?? nullMarker!)
+              if (new Set(headers).size !== headers.length) {
                 throw new CsvError({
                   kind: "Header",
                   message: "Duplicate header name",
@@ -454,7 +590,6 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
                   column: undefined
                 })
               }
-              headers = row.cells
               assignable = !headers.includes("__proto__")
             } else {
               out.push(toRecord(row))
@@ -487,6 +622,63 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   )
 }
 
+interface Decoder<Input> {
+  <IE = never, Done = unknown>(
+    options: DecodeOptions & { readonly headers: true; readonly nullMarker?: undefined }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<Record.ReadonlyRecord<string, string>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Input>,
+    IE,
+    Done
+  >
+  <IE = never, Done = unknown>(
+    options?: DecodeOptions & { readonly headers?: false | undefined; readonly nullMarker?: undefined }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<Row>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Input>,
+    IE,
+    Done
+  >
+  <IE = never, Done = unknown>(options?: DecodeOptions & { readonly nullMarker?: undefined }): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<Row | Record.ReadonlyRecord<string, string>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Input>,
+    IE,
+    Done
+  >
+  <IE = never, Done = unknown>(options: DecodeRecordOptions & { readonly headers: true }): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<Record.ReadonlyRecord<string, string | null>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Input>,
+    IE,
+    Done
+  >
+  <IE = never, Done = unknown>(
+    options: DecodeRecordOptions & { readonly headers?: false | undefined }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Input>,
+    IE,
+    Done
+  >
+  <IE = never, Done = unknown>(options?: DecodeRecordOptions): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<ReadonlyArray<string | null> | Record.ReadonlyRecord<string, string | null>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Input>,
+    IE,
+    Done
+  >
+}
+
 /**
  * Creates a channel that parses text chunks into CSV records.
  *
@@ -508,39 +700,27 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
  * await Effect.runPromise(records) // => [{ name: "Alice", city: "San\nFrancisco" }]
  * ```
  *
+ * **Example** (Distinguishing nulls from empty strings)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Stream } from "effect"
+ * import { Csv } from "effect/encoding"
+ *
+ * const records = Stream.make("Alice,,\"\"\n").pipe(
+ *   Stream.pipeThroughChannel(Csv.decodeString({ nullMarker: "" })),
+ *   Stream.runCollect
+ * )
+ * await Effect.runPromise(records) // => [["Alice", null, ""]]
+ * ```
+ *
  * @see decode
  * @see decodeSchemaString
  * @stability unstable
  * @category decoding
  * @since 4.1.0
  */
-export const decodeString: {
-  <IE = never, Done = unknown>(options: DecodeOptions & { readonly headers: true }): Channel.Channel<
-    Arr.NonEmptyReadonlyArray<Record.ReadonlyRecord<string, string>>,
-    IE | CsvError,
-    Done,
-    Arr.NonEmptyReadonlyArray<string>,
-    IE,
-    Done
-  >
-  <IE = never, Done = unknown>(options?: DecodeOptions & { readonly headers?: false | undefined }): Channel.Channel<
-    Arr.NonEmptyReadonlyArray<Row>,
-    IE | CsvError,
-    Done,
-    Arr.NonEmptyReadonlyArray<string>,
-    IE,
-    Done
-  >
-  <IE = never, Done = unknown>(options?: DecodeOptions): Channel.Channel<
-    Arr.NonEmptyReadonlyArray<Row | Record.ReadonlyRecord<string, string>>,
-    IE | CsvError,
-    Done,
-    Arr.NonEmptyReadonlyArray<string>,
-    IE,
-    Done
-  >
-} =
-  (<IE, Done>(options?: DecodeOptions) =>
+export const decodeString: Decoder<string> =
+  (<IE, Done>(options?: DecodeRecordOptions) =>
     Channel.map(decodeRecords<IE, Done>(options), Arr.map((record) => record.value))) as any
 
 /**
@@ -551,34 +731,219 @@ export const decodeString: {
  * @category decoding
  * @since 4.1.0
  */
-export const decode: {
-  <IE = never, Done = unknown>(options: DecodeOptions & { readonly headers: true }): Channel.Channel<
-    Arr.NonEmptyReadonlyArray<Record.ReadonlyRecord<string, string>>,
-    IE | CsvError,
-    Done,
-    Arr.NonEmptyReadonlyArray<Uint8Array>,
-    IE,
-    Done
-  >
-  <IE = never, Done = unknown>(options?: DecodeOptions & { readonly headers?: false | undefined }): Channel.Channel<
-    Arr.NonEmptyReadonlyArray<Row>,
-    IE | CsvError,
-    Done,
-    Arr.NonEmptyReadonlyArray<Uint8Array>,
-    IE,
-    Done
-  >
-  <IE = never, Done = unknown>(options?: DecodeOptions): Channel.Channel<
-    Arr.NonEmptyReadonlyArray<Row | Record.ReadonlyRecord<string, string>>,
-    IE | CsvError,
-    Done,
-    Arr.NonEmptyReadonlyArray<Uint8Array>,
-    IE,
-    Done
-  >
-} =
-  (<IE, Done>(options?: DecodeOptions) =>
+export const decode: Decoder<Uint8Array> =
+  (<IE, Done>(options?: DecodeRecordOptions) =>
     Channel.pipeTo(Channel.decodeText<IE, Done>("utf-8", { ignoreBOM: true }), decodeString<IE, Done>(options))) as any
+
+interface PositionParsed extends Parsed {
+  readonly nextLine: number
+}
+
+class PositionParser extends Parser {
+  override endRecord(size: number, out: Array<PositionParsed>): void {
+    const { cells, line, record, recordLine } = this
+    const length = out.length
+    super.endRecord(size, out)
+    if (out.length > length) out[length] = { cells, record, line: recordLine, nextLine: line + 1 }
+  }
+}
+
+/**
+ * Creates a channel that parses UTF-8 byte chunks into CSV rows with positions
+ * to resume from.
+ *
+ * **When to use**
+ *
+ * Use to import a large file in batches. Store `next` of the last processed
+ * row, then read the file from `next.offset` and pass `next` as `from`.
+ *
+ * **Details**
+ *
+ * `from` is the position of the first input byte. Positions and `CsvError`
+ * locations continue from it, and a BOM is only stripped at offset `0`. The
+ * header is emitted as an ordinary row, because a resumed input does not
+ * contain it. With `nullMarker`, unquoted header cells equal to it are also
+ * `null`.
+ *
+ * **Gotchas**
+ *
+ * A position does not store the options, so pass the same ones when resuming.
+ *
+ * When the last record has no line break, its `next` is the end of the input.
+ * If the file grows later, resuming there reads the added line break as an
+ * empty record.
+ *
+ * **Example** (Resuming from a stored position)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Stream } from "effect"
+ * import { Csv } from "effect/encoding"
+ *
+ * const file = new TextEncoder().encode("id,name\n1,Zoë\n2,Bob\n")
+ *
+ * const batch = await Effect.runPromise(Stream.make(file).pipe(
+ *   Stream.pipeThroughChannel(Csv.decodeWithPosition()),
+ *   Stream.take(2),
+ *   Stream.runCollect
+ * ))
+ * const from = batch[1].next
+ * from // => { offset: 15, record: 3, line: 3 }
+ *
+ * const rest = await Effect.runPromise(Stream.make(file.subarray(from.offset)).pipe(
+ *   Stream.pipeThroughChannel(Csv.decodeWithPosition({ from })),
+ *   Stream.runCollect
+ * ))
+ * rest.map((row) => row.cells) // => [["2", "Bob"]]
+ * ```
+ *
+ * @see decode
+ * @stability unstable
+ * @category decoding
+ * @since 4.2.3
+ */
+export const decodeWithPosition: {
+  <IE = never, Done = unknown>(
+    options?: DecodeOptions & {
+      readonly headers?: false | undefined
+      readonly nullMarker?: undefined
+      readonly from?: Position | undefined
+    }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<PositionedRow>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Uint8Array>,
+    IE,
+    Done
+  >
+  <IE = never, Done = unknown>(
+    options?: DecodeRecordOptions & {
+      readonly headers?: false | undefined
+      readonly from?: Position | undefined
+    }
+  ): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<PositionedRow<string | null>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Uint8Array>,
+    IE,
+    Done
+  >
+} = <IE, Done>(
+  options?: DecodeRecordOptions & { readonly from?: Position | undefined }
+): Channel.Channel<
+  Arr.NonEmptyReadonlyArray<PositionedRow<any>>,
+  IE | CsvError,
+  Done,
+  Arr.NonEmptyReadonlyArray<Uint8Array>,
+  IE,
+  Done
+> => {
+  type Output = PositionedRow<string | null>
+  const makeParser = parserFactory(options)
+  const from = options?.from
+  return Channel.fromTransform((upstream, _scope) =>
+    Effect.sync(() => {
+      const parser = makeParser(PositionParser)
+      const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
+      // The offset of the current chunk.
+      let position = 0
+      if (from !== undefined) {
+        position = from.offset
+        parser.started = position > 0
+        parser.record = from.record
+        parser.line = parser.recordLine = from.line
+      }
+      // The last line found in the bytes, and its offset.
+      let line = parser.line
+      let lineStart = position
+      // The input so far ends with a CR, which is held as an LF may complete it.
+      let heldCR = false
+      let next: Pull.Pull<never, CsvError, Done> | undefined
+
+      const push = (out: Array<Output>, row: Parsed, offset: number, nextLine: number) => {
+        out.push({
+          cells: row.cells,
+          record: row.record,
+          line: row.line,
+          next: { offset, record: row.record + 1, line: nextLine }
+        })
+      }
+
+      const feed = (bytes: Uint8Array, out: Array<Output>) => {
+        const length = bytes.length
+        if (length === 0) return
+        const rows: Array<PositionParsed> = []
+        const text = (heldCR ? "\r" : "") + decoder.decode(bytes, { stream: true })
+        let i = 0
+        // Line breaks are never part of a multi-byte UTF-8 sequence, so the
+        // parser's line numbers can be located in the bytes.
+        const seek = (target: number) => {
+          while (line < target) {
+            if (!heldCR) {
+              while (i < length && bytes[i] !== LF && bytes[i] !== CR) i++
+              if (i === length) return
+              heldCR = bytes[i++] === CR
+              if (heldCR && i === length) return
+            }
+            if (heldCR && bytes[i] === LF) i++
+            heldCR = false
+            line++
+            lineStart = position + i
+          }
+        }
+        try {
+          parser.feed(bytes[length - 1] === CR ? text.slice(0, -1) : text, rows)
+        } finally {
+          for (const row of rows) {
+            seek(row.nextLine)
+            push(out, row, lineStart, row.nextLine)
+          }
+        }
+        seek(Infinity)
+        position += length
+      }
+
+      const end = (out: Array<Output>) => {
+        const rows: Array<PositionParsed> = []
+        parser.feed((heldCR ? "\r" : "") + decoder.decode(), rows)
+        parser.end(rows)
+        // At most one record is left. Without a line break, the line number
+        // does not advance.
+        for (const row of rows) push(out, row, position, parser.line)
+      }
+
+      const emit = (
+        run: (out: Array<Output>) => void
+      ): Pull.Pull<Arr.NonEmptyReadonlyArray<Output>, IE | CsvError, Done> => {
+        const out: Array<Output> = []
+        try {
+          run(out)
+        } catch (error) {
+          if (!isCsvError(error)) throw error
+          next = Effect.fail(error)
+        }
+        return Arr.isArrayNonEmpty(out) ? Effect.succeed(out) : pull
+      }
+
+      const pull: Pull.Pull<Arr.NonEmptyReadonlyArray<Output>, IE | CsvError, Done> = Effect.suspend(() => {
+        if (next !== undefined) return next
+        return Pull.matchEffect(upstream, {
+          onSuccess: (chunks) =>
+            emit((out) => {
+              for (const bytes of chunks) feed(bytes, out)
+            }),
+          onFailure: Effect.failCause,
+          onDone: (value) => {
+            next = Cause.done(value)
+            return emit(end)
+          }
+        })
+      })
+      return pull
+    })
+  )
+}
 
 // Rewrites the chunk index at the head of each top-level issue path to the
 // record number, keeping the rest of the issue unchanged.
@@ -663,6 +1028,13 @@ const headerCodec = memoize(<S extends Schema.Constraint>(codec: S): S => {
   const ast = prepareHeader(codec.ast)
   return ast === codec.ast ? codec : Schema.make<S>(ast)
 })
+
+// The codec for one record. Throws when a column does not encode to a string.
+const recordCodec = <S extends Schema.Constraint>(schema: S, options: DecodeSchemaOptions | undefined): S => {
+  const codec = toCodec(schema, options?.disableCodecs)
+  checkCells(SchemaAST.toEncoded(codec.ast), undefined)
+  return options?.headers === true && options.disableCodecs !== true ? headerCodec(codec) : codec
+}
 
 const isStringLeaf = (ast: SchemaAST.AST): boolean => {
   switch (ast._tag) {
@@ -764,6 +1136,7 @@ const checkCells = (ast: SchemaAST.AST, columns: ReadonlyArray<string> | undefin
  * ```
  *
  * @see decodeSchema
+ * @see decodeSchemaStringResult
  * @see encodeSchemaString
  * @stability unstable
  * @category decoding
@@ -780,10 +1153,7 @@ export const decodeSchemaString =
     Done,
     S["DecodingServices"]
   > => {
-    const codec = toCodec(schema, options?.disableCodecs)
-    checkCells(SchemaAST.toEncoded(codec.ast), undefined)
-    const item = options?.headers === true && options.disableCodecs !== true ? headerCodec(codec) : codec
-    const decode = Schema.decodeUnknownEffect(toArrayCodec(item), parseOptions)
+    const decode = Schema.decodeUnknownEffect(toArrayCodec(recordCodec(schema, options)), parseOptions)
     return Channel.mapEffect(decodeRecords<IE, Done>(options), (records) =>
       Effect.mapError(
         decode(Arr.map(records, (record) => record.value)),
@@ -794,6 +1164,7 @@ export const decodeSchemaString =
 /**
  * Creates a channel that parses UTF-8 CSV and decodes each record with a schema.
  *
+ * @see decodeSchemaResult
  * @see decodeSchemaString
  * @stability unstable
  * @category decoding
@@ -813,6 +1184,120 @@ export const decodeSchema =
     Channel.pipeTo(
       Channel.decodeText<IE, Done>("utf-8", { ignoreBOM: true }),
       decodeSchemaString(schema)<IE, Done>(options, parseOptions)
+    )
+
+/**
+ * The result of decoding one CSV record, with its position in the input.
+ *
+ * **Details**
+ *
+ * `record` is the 1-based record number, counting the header record. `line` is
+ * the 1-based line the record starts on. The failure is a `CsvError` when the
+ * record does not have one cell per header, or a `SchemaError` when the schema
+ * rejects it.
+ *
+ * @see decodeSchemaResult
+ * @see decodeSchemaStringResult
+ * @stability unstable
+ * @category models
+ * @since 4.2.3
+ */
+export interface RecordResult<A> {
+  readonly record: number
+  readonly line: number
+  readonly result: Result.Result<A, CsvError | Schema.SchemaError>
+}
+
+/**
+ * Creates a channel that decodes each CSV text record to a `RecordResult`, so
+ * that invalid records do not fail the channel.
+ *
+ * **When to use**
+ *
+ * Use to import valid records while counting or reporting the rejected ones.
+ *
+ * **Details**
+ *
+ * Records with the wrong number of cells for the header, and records the schema
+ * rejects, become failed results. Schema issue paths are relative to the
+ * record.
+ *
+ * **Gotchas**
+ *
+ * Syntax errors, duplicate headers and records over `maxRecordSize` still fail
+ * the channel.
+ *
+ * **Example** (Reporting rejected records)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Result, Schema, Stream } from "effect"
+ * import { Csv } from "effect/encoding"
+ *
+ * const Person = Schema.Struct({ name: Schema.String, age: Schema.Number })
+ *
+ * const people = Stream.make("name,age\nAlice,32\nBob\nCarol,unknown").pipe(
+ *   Stream.pipeThroughChannel(Csv.decodeSchemaStringResult(Person)({ headers: true })),
+ *   Stream.map(({ line, result }) =>
+ *     Result.isSuccess(result) ? result.success.name : `line ${line}: ${result.failure._tag}`
+ *   ),
+ *   Stream.runCollect
+ * )
+ * await Effect.runPromise(people) // => ["Alice", "line 3: CsvError", "line 4: SchemaError"]
+ * ```
+ *
+ * @see decodeSchemaResult
+ * @see decodeSchemaString
+ * @stability unstable
+ * @category decoding
+ * @since 4.2.3
+ */
+export const decodeSchemaStringResult =
+  <S extends Schema.Constraint>(schema: S) =>
+  <IE = never, Done = unknown>(options?: DecodeSchemaOptions, parseOptions?: SchemaAST.ParseOptions): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<RecordResult<S["Type"]>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<string>,
+    IE,
+    Done,
+    S["DecodingServices"]
+  > => {
+    const decode = Schema.decodeUnknownEffect(recordCodec(schema, options), parseOptions)
+    return Channel.mapEffect(decodeRecords<IE, Done>(options, true), (records) =>
+      Effect.forEach(
+        records,
+        ({ error, line, record, value }): Effect.Effect<RecordResult<S["Type"]>, never, S["DecodingServices"]> =>
+          error === undefined
+            ? Effect.map(Effect.result(decode(value)), (result) => ({ record, line, result }))
+            : Effect.succeed({ record, line, result: Result.fail(error) }),
+        { concurrency: parseOptions?.concurrency }
+      ))
+  }
+
+/**
+ * Creates a channel that decodes each UTF-8 CSV record to a `RecordResult`, so
+ * that invalid records do not fail the channel.
+ *
+ * @see decodeSchema
+ * @see decodeSchemaStringResult
+ * @stability unstable
+ * @category decoding
+ * @since 4.2.3
+ */
+export const decodeSchemaResult =
+  <S extends Schema.Constraint>(schema: S) =>
+  <IE = never, Done = unknown>(options?: DecodeSchemaOptions, parseOptions?: SchemaAST.ParseOptions): Channel.Channel<
+    Arr.NonEmptyReadonlyArray<RecordResult<S["Type"]>>,
+    IE | CsvError,
+    Done,
+    Arr.NonEmptyReadonlyArray<Uint8Array>,
+    IE,
+    Done,
+    S["DecodingServices"]
+  > =>
+    Channel.pipeTo(
+      Channel.decodeText<IE, Done>("utf-8", { ignoreBOM: true }),
+      decodeSchemaStringResult(schema)<IE, Done>(options, parseOptions)
     )
 
 const textEncoder = new TextEncoder()

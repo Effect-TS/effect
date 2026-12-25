@@ -165,6 +165,22 @@ describe("HttpApiSchema", () => {
     })
   })
 
+  it("rejects array-encoded response headers", () => {
+    const headers = { "x-a": Schema.Array(Schema.String) }
+
+    expect(HttpApiSchema.WithHeaders).type.not.toBeCallableWith(Schema.String, headers)
+    expect(HttpApiSchema.WithHeaders).type.not.toBeCallableWith(Schema.String, Schema.Struct(headers))
+    expect(HttpApiSchema.Upgrade).type.not.toBeCallableWith({ protocol: "tcp", headers })
+    expect(HttpApiSchema.Upgrade).type.not.toBeCallableWith({ protocol: "tcp", headers: Schema.Struct(headers) })
+    // Variables skip excess property checks, so no overload may ignore `headers`
+    const options = { protocol: "tcp", headers }
+    expect(HttpApiSchema.Upgrade).type.not.toBeCallableWith(options)
+    expect(HttpApiSchema.encodeToWithHeaders).type.not.toBeCallableWith(
+      { body: Schema.String, headers },
+      { decode: () => "", encode: () => ({ body: "", headers: { "x-a": [] } }) }
+    )
+  })
+
   describe("encodeToWithHeaders", () => {
     it("keeps the source Type and encodes to a body and headers pair", () => {
       class UserNotFound extends Schema.TaggedError<UserNotFound>()("UserNotFound", {

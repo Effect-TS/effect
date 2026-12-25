@@ -1,6 +1,6 @@
 import { OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai-compat"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Redacted, Ref, Schema, Stream } from "effect"
+import { Effect, Layer, Redacted, Ref, Schema, Stream, Tracer } from "effect"
 import { type AiError, LanguageModel, Prompt, Tool, Toolkit } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 
@@ -1249,6 +1249,76 @@ describe("OpenAiLanguageModel", () => {
         })
       }))
 
+    it.effect("counts output tokens when reasoning tokens are reported separately", () =>
+      Effect.gen(function*() {
+        const cases = [
+          {
+            label: "xAI reference (reasoning > completion, included in total)",
+            usage: { prompt_tokens: 32, completion_tokens: 9, total_tokens: 135, reasoning_tokens: 94 },
+            expected: { total: 103, text: 9, reasoning: 94 }
+          },
+          {
+            label: "separate reasoning below completion (included in total)",
+            usage: { prompt_tokens: 32, completion_tokens: 200, total_tokens: 326, reasoning_tokens: 94 },
+            expected: { total: 294, text: 200, reasoning: 94 }
+          },
+          {
+            label: "separate reasoning omitted from total",
+            usage: { prompt_tokens: 32, completion_tokens: 9, total_tokens: 41, reasoning_tokens: 94 },
+            expected: { total: 103, text: 9, reasoning: 94 }
+          },
+          {
+            label: "undercounted completion with reasoning already in total",
+            usage: { prompt_tokens: 951, completion_tokens: 6000, total_tokens: 6952, reasoning_tokens: 6001 },
+            expected: { total: 6001, text: 0, reasoning: 6001 }
+          },
+          {
+            label: "reasoning included in completion at equality",
+            usage: { prompt_tokens: 32, completion_tokens: 94, total_tokens: 126, reasoning_tokens: 94 },
+            expected: { total: 94, text: 0, reasoning: 94 }
+          }
+        ]
+
+        for (const { expected, label, usage } of cases) {
+          const client = makeHttpClient((request) =>
+            Effect.succeed(jsonResponse(
+              request,
+              makeChatCompletion({
+                usage: {
+                  prompt_tokens: usage.prompt_tokens,
+                  completion_tokens: usage.completion_tokens,
+                  total_tokens: usage.total_tokens,
+                  completion_tokens_details: { reasoning_tokens: usage.reasoning_tokens }
+                }
+              })
+            ))
+          )
+
+          const spans: Array<Tracer.Span> = []
+          const tracer = Tracer.make({
+            span(options) {
+              const span = new Tracer.NativeSpan(options)
+              spans.push(span)
+              return span
+            }
+          })
+
+          const result = yield* LanguageModel.generateText({ prompt: "hello" }).pipe(
+            Effect.provide(OpenAiLanguageModel.model("grok-4")),
+            Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+            Effect.provideService(HttpClient.HttpClient, client),
+            Effect.withTracer(tracer)
+          )
+
+          assert.deepStrictEqual(result.usage.outputTokens, expected, label)
+          assert.deepStrictEqual(
+            spans.flatMap((span) => span.attributes.get("gen_ai.usage.output_tokens") ?? []),
+            [expected.total],
+            `${label}: gen_ai.usage.output_tokens`
+          )
+        }
+      }))
+
     it.effect("maps cache-write token usage", () =>
       Effect.gen(function*() {
         for (const field of ["cache_write_tokens", "cache_creation_tokens", "cached_creation_tokens"]) {
@@ -1933,6 +2003,101 @@ describe("OpenAiLanguageModel", () => {
         )
       }))
 
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{collections: [\"docs\"]}"
+        const requests: Array<HttpClientRequest.HttpClientRequest> = []
+        const client = makeHttpClient((request) => {
+          requests.push(request)
+          return Effect.succeed(sseResponse(request, [
+            {
+              id: "chatcmpl_malformed",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: 0,
+                    id: "call_1",
+                    type: "function",
+                    function: { name: "TestTool", arguments: malformedArgs }
+                  }]
+                },
+                finish_reason: null
+              }]
+            },
+            {
+              id: "chatcmpl_malformed",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: 1,
+                    id: "call_2",
+                    type: "function",
+                    function: { name: "TestTool", arguments: JSON.stringify({ input: "ok" }) }
+                  }]
+                },
+                finish_reason: "tool_calls"
+              }]
+            },
+            {
+              id: "chatcmpl_malformed",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [],
+              usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+            },
+            "[DONE]"
+          ]))
+        })
+
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit: TestToolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+            Effect.provide(TestToolkitLayer),
+            Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+            Effect.provideService(HttpClient.HttpClient, client)
+          )
+        const parts = yield* run("use the tools")
+
+        assert.deepStrictEqual(
+          parts.filter((part) => part.type === "tool-call").map(({ id, name, params }) => ({ id, name, params })),
+          [
+            { id: "call_1", name: "TestTool", params: malformedArgs },
+            { id: "call_2", name: "TestTool", params: { input: "ok" } }
+          ]
+        )
+
+        const finish = parts.find((part) => part.type === "finish")
+        assert.isDefined(finish)
+        if (finish?.type === "finish") {
+          assert.strictEqual(finish.reason, "tool-calls")
+          assert.strictEqual(finish.usage.inputTokens.total, 10)
+          assert.strictEqual(finish.usage.outputTokens.total, 5)
+        }
+
+        // The malformed call can be sent back to the model
+        yield* run(Prompt.fromResponseParts(parts))
+        const body = yield* getRequestBody(requests[1])
+        assert.deepStrictEqual(
+          body.messages[0].tool_calls.map((toolCall: any) => JSON.parse(toolCall.function.arguments)),
+          [{ INVALID_JSON: malformedArgs }, { input: "ok" }]
+        )
+      }))
+
     it.effect("emits text when streamed tool_calls is null", () =>
       Effect.gen(function*() {
         const layer = OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
@@ -2561,6 +2726,128 @@ describe("OpenAiLanguageModel", () => {
         assert.strictEqual(requestBody.stream, true)
         assert.isTrue(capturedRequest.url.endsWith("/chat/completions"))
       }))
+
+    it.effect("counts streamed output tokens when reasoning tokens are reported separately", () =>
+      Effect.gen(function*() {
+        const client = makeHttpClient((request) =>
+          Effect.succeed(sseResponse(request, [
+            {
+              id: "chatcmpl_stream_reasoning",
+              object: "chat.completion.chunk",
+              model: "grok-4",
+              created: 1,
+              choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: "stop" }],
+              usage: {
+                prompt_tokens: 32,
+                completion_tokens: 9,
+                total_tokens: 135,
+                completion_tokens_details: { reasoning_tokens: 94 }
+              }
+            },
+            "[DONE]"
+          ]))
+        )
+
+        const spans: Array<Tracer.Span> = []
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options)
+            spans.push(span)
+            return span
+          }
+        })
+
+        const parts = yield* LanguageModel.streamText({ prompt: "hello" }).pipe(
+          Stream.runCollect,
+          Effect.provide(OpenAiLanguageModel.model("grok-4")),
+          Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+          Effect.provideService(HttpClient.HttpClient, client),
+          Effect.withTracer(tracer)
+        )
+
+        const finish = parts.find((part) => part.type === "finish")
+        assert.isDefined(finish)
+        if (finish?.type !== "finish") {
+          return
+        }
+
+        assert.deepStrictEqual(finish.usage.outputTokens, { total: 103, text: 9, reasoning: 94 })
+        assert.deepStrictEqual(
+          spans.flatMap((span) => span.attributes.get("gen_ai.usage.output_tokens") ?? []),
+          [103]
+        )
+      }))
+
+    for (const withChoices of [false, true]) {
+      it.effect(
+        `reports a mid-stream error ${withChoices ? "with" : "without"} choices without running pending tool calls`,
+        () =>
+          Effect.gen(function*() {
+            const chunk = (delta: Record<string, unknown>) => ({
+              id: "chatcmpl_error_1",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [{ index: 0, delta }]
+            })
+            const error = { message: "The model crashed", type: "InternalServerError", code: 500 }
+            let toolHandlerCalled = false
+            const toolkitLayer = TestToolkit.toLayer({
+              TestTool: ({ input }) =>
+                Effect.sync(() => {
+                  toolHandlerCalled = true
+                  return { output: input }
+                })
+            })
+            const client = makeHttpClient((request) =>
+              Effect.succeed(sseResponse(request, [
+                { ...chunk({ content: "Half an" }), error: null },
+                chunk({
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_complete",
+                      type: "function",
+                      function: { name: "TestTool", arguments: "{\"input\":\"hello\"}" }
+                    },
+                    {
+                      index: 1,
+                      id: "call_incomplete",
+                      type: "function",
+                      function: { name: "TestTool", arguments: "{\"input\":\"hel" }
+                    }
+                  ]
+                }),
+                withChoices ? { ...chunk({}), error } : { error },
+                "[DONE]"
+              ]))
+            )
+
+            const parts = yield* LanguageModel.streamText({ prompt: "use the tool", toolkit: TestToolkit }).pipe(
+              Stream.runCollect,
+              Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+              Effect.provide(toolkitLayer),
+              Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+              Effect.provideService(HttpClient.HttpClient, client)
+            )
+
+            assert.isFalse(toolHandlerCalled)
+            assert.deepStrictEqual(parts.filter((part) => part.type === "text-delta").map((part) => part.delta), [
+              "Half an"
+            ])
+            assert.deepStrictEqual(parts.filter((part) => part.type === "error").map((part) => part.error), [error])
+            assert.deepStrictEqual(
+              parts.filter((part) => part.type === "tool-call" || part.type === "tool-result"),
+              []
+            )
+            assert.deepStrictEqual(parts.filter((part) => part.type === "tool-params-end").map((part) => part.id), [
+              "call_complete",
+              "call_incomplete"
+            ])
+            assert.strictEqual(parts.find((part) => part.type === "finish")?.reason, "error")
+          })
+      )
+    }
 
     it.effect("assembles streamed tool args when continuation fragments have function.name: null", () =>
       Effect.gen(function*() {

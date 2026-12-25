@@ -357,6 +357,13 @@ export const withDescription: {
 /**
  * Provides a default value for a positional argument.
  *
+ * **Details**
+ *
+ * Help shows a static default as `(default: …)`. Apply `withDefault` before
+ * `map`, `mapEffect` or `withSchema` so that help can report the value a user
+ * would type; a default applied after them is not shown, and neither is an
+ * effectful default.
+ *
  * **Example** (Providing a default value)
  *
  * ```ts import.meta.vitest

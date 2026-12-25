@@ -585,6 +585,7 @@ const makeSession = (
       const inst = instances.get(instance)
       return inst === undefined ? undefined : summarize(inst)
     },
+    state: (instance) => instances.get(instance)?.latest,
     active: () => Array.from(active, summarize).sort((a, b) => (b.latest ?? -1) - (a.latest ?? -1)),
     children: (instance) =>
       Array.from(

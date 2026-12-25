@@ -257,10 +257,7 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
       assert.isTrue(shown("outer-positioner"))
       assert.isTrue(shown("outer-backdrop"))
       assert.strictEqual(byId("before").getAttribute("aria-hidden"), "true")
-      assert.notInclude(
-        byId("outer-backdrop").getAttribute("style"),
-        "pointer-events:none"
-      )
+      assert.notStrictEqual(byId("outer-backdrop").style.pointerEvents, "none")
       assert.isTrue(contextmenu(byId("outer-backdrop")).defaultPrevented)
       assert.isTrue(
         contextmenu(document.querySelector("[data-testid=outer-copy]")!)

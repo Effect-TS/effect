@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Filter from "effect/Filter"
 import * as Latch from "effect/Latch"
+import type * as Pull from "effect/Pull"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
 import * as Schedule from "effect/Schedule"
@@ -16,6 +17,30 @@ import * as Scheduler from "effect/Scheduler"
 import * as Stream from "effect/Stream"
 
 describe("Channel", () => {
+  it.effect("pipeToOrFail restores upstream failures when interrupted during downstream cleanup", () =>
+    Effect.gen(function*() {
+      const cleanupStarted = yield* Deferred.make<void>()
+      const finishCleanup = yield* Deferred.make<void>()
+      const downstream = Channel.fromTransform((upstream: Pull.Pull<never, never, never>) =>
+        Effect.succeed(
+          Effect.onError(upstream, () =>
+            Deferred.succeed(cleanupStarted, void 0).pipe(Effect.andThen(Deferred.await(finishCleanup))))
+        )
+      )
+      const fiber = yield* Channel.failCause(Cause.combine(Cause.fail("boom"), Cause.die("defect"))).pipe(
+        Channel.pipeToOrFail(downstream),
+        Channel.runDrain,
+        Effect.forkChild
+      )
+      yield* Deferred.await(cleanupStarted)
+      fiber.interruptUnsafe()
+      yield* Deferred.succeed(finishCleanup, void 0)
+
+      // As with `pipeTo`, the interruption skips handlers, dropping the typed
+      // failure but keeping the defect.
+      assertExitFailure(yield* Fiber.await(fiber), Cause.combine(Cause.die("defect"), Cause.interrupt()))
+    }))
+
   describe("repetition", () => {
     const source = Channel.succeed(Arr.make(1))
     for (
@@ -179,6 +204,67 @@ describe("Channel", () => {
         )
         assert.deepStrictEqual(result, [[0, 1, 1], [2, 3]])
       }))
+
+    for (
+      const [name, make] of [
+        ["fromIterator", (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIterator(iter)],
+        [
+          "fromIteratorArray",
+          (iter: () => Iterator<number>): Channel.Channel<unknown> => Channel.fromIteratorArray(iter, 1)
+        ]
+      ] as const
+    ) {
+      it.effect(`${name} closes the source iterator only on early close`, () =>
+        Effect.gen(function*() {
+          let returns = 0
+          let index = 0
+          const iterator: Iterator<number> = {
+            next: () => index < 2 ? { done: false, value: ++index } : { done: true, value: undefined },
+            return: () => {
+              returns++
+              return { done: true, value: undefined }
+            }
+          }
+          yield* Channel.runDrain(make(() => iterator))
+          assert.strictEqual(returns, 0)
+
+          iterator.next = () => {
+            throw new Error("boom")
+          }
+          yield* Channel.runDrain(make(() => iterator)).pipe(Effect.exit)
+          assert.strictEqual(returns, 0)
+
+          const interrupted = yield* Channel.runDrain(make(() => {
+            Fiber.getCurrent()!.interruptUnsafe()
+            return iterator
+          })).pipe(Effect.forkChild)
+          yield* Fiber.await(interrupted)
+          assert.strictEqual(returns, 1)
+        }))
+
+      it.effect(`${name} accesses the source iterator as for...of does`, () =>
+        Effect.gen(function*() {
+          const log: Array<string> = []
+          const iterator: Iterator<number> = {
+            next: () => ({
+              get done() {
+                log.push("done")
+                return false
+              },
+              get value() {
+                log.push("value")
+                return 1
+              }
+            }),
+            get return() {
+              log.push("return")
+              return () => ({ done: true as const, value: undefined })
+            }
+          }
+          yield* Effect.scoped(Effect.flatten(Channel.toPull(make(() => iterator))))
+          assert.deepStrictEqual(log, ["done", "value", "return"])
+        }))
+    }
 
     it.effect("fromIteratorArray - normalizes the chunk size", () =>
       Effect.gen(function*() {
@@ -972,6 +1058,20 @@ describe("Channel", () => {
           Effect.exit
         )
         assertExitFailure(exit, Cause.fail(error))
+      }))
+
+    it.effect("keeps the other errors in the cause", () =>
+      Effect.gen(function*() {
+        const reason = new RateLimitError({ retryAfter: 60 })
+        const other = Cause.makeFailReason(new OtherError({ message: "test" }))
+        const exit = yield* Channel.failCause(
+          Cause.fromReasons<AiError | OtherError>([Cause.makeFailReason(new AiError({ reason })), other])
+        ).pipe(
+          Channel.unwrapReason("AiError"),
+          Channel.runDrain,
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.fromReasons<RateLimitError | OtherError>([Cause.makeFailReason(reason), other]))
       }))
   })
 })

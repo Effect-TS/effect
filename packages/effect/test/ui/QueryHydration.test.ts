@@ -15,9 +15,10 @@ import {
   Schema,
   Stream
 } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Query } from "effect/ui"
+import { Query, QueryPersistence } from "effect/ui"
 import { redactAST } from "effect/ui/internal/schemaRedact"
 import { TestQuery } from "effect/ui/testing"
 
@@ -175,6 +176,32 @@ describe("Query snapshots", () => {
       failing
     )
     assert.isTrue(Query.snapshotData(decoded)?.result?.waiting)
+  })
+
+  it("encodes and decodes transformed fields in patched snapshots for page state and the message log", () => {
+    class GetRow extends Query.Service<GetRow>()("rows/GetRow", {
+      args: { id: Schema.String },
+      success: Schema.Struct({ id: Schema.String, createdAt: Schema.DateFromString }),
+      error: Schema.Never,
+      staleTime: 0
+    }) {}
+    const createdAt = "2026-01-01T00:00:00.000Z"
+    const patched = Query.makeSnapshot(
+      Query.defOf(GetRow),
+      "row",
+      at,
+      AsyncResult.success({ id: "1", createdAt: new Date(createdAt) }),
+      true
+    )
+    for (const log of [false, true]) {
+      const schema = Query.snapshotSchema(GetRow, "row", log) as Schema.Codec<unknown, unknown>
+      const json = Schema.toCodecJson(schema)
+      const encoded = Schema.encodeUnknownSync(json)(patched) as ReadonlyArray<unknown>
+      assert.deepStrictEqual(encoded[2], { id: "1", createdAt })
+      const decoded = Query.snapshotData(Schema.decodeUnknownSync(json)(encoded))
+      assert.isTrue(decoded?.patched)
+      assert.deepStrictEqual(AsyncResult.getOrThrow(decoded!.result!), { id: "1", createdAt: new Date(createdAt) })
+    }
   })
 
   it("accepts a patched value as it is, so make doesn't throw on a value PatchInvalid reported", () => {
@@ -416,6 +443,44 @@ describe("Query hydration", () => {
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
   })
 
+  it.effect("a server fetcher's clearSuccess removes what the client saved, before the query registers", () => {
+    let refused = false
+    class ListNotes extends Query.Service<ListNotes>()("notes/ListNotes", {
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: 0,
+      persist: true
+    }) {
+      static readonly layer = this.toLayer(() =>
+        refused ? Effect.andThen(Query.clearSuccess, Effect.fail("NoAccess")) : Effect.succeed("rows")
+      )
+    }
+    const client = Layer.merge(ListNotes.layer, TestQuery.layer()).pipe(
+      Layer.provide(QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" }))
+    )
+    return Effect.gen(function*() {
+      const memory = yield* KeyValueStore.KeyValueStore
+      yield* ListNotes.get({}).pipe(Effect.provide(client))
+      assert.strictEqual((yield* memory.keys).length, 1)
+
+      refused = true
+      const wire = yield* Effect.gen(function*() {
+        yield* Effect.exit(ListNotes.get({}))
+        return (yield* cache).dehydrate()
+      }).pipe(Effect.provide(Layer.merge(ListNotes.layer, settleOnce([]))))
+      assert.deepStrictEqual(wire["notes/ListNotes"].map((tuple) => tuple.slice(0, 3)), [["{}", 2, ["NoAccess"]]])
+
+      yield* Effect.gen(function*() {
+        const query = yield* cache
+        query.hydrate(JSON.parse(JSON.stringify(wire)))
+        query.closeWindow()
+        yield* flush
+        assert.deepStrictEqual(yield* memory.keys, [])
+        assert.strictEqual((yield* ListNotes.peek({}))._tag, "Initial")
+      }).pipe(Effect.provide(client))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
   it.effect("an invalidation still fetches inside the window, and a tag drops every raw entry", () => {
     const { GetUser } = makeUsers("1 minute")
     return Effect.gen(function*() {
@@ -450,7 +515,7 @@ describe("Query hydration", () => {
       args: {},
       success: Schema.Number,
       error: Schema.Never,
-      staleTime: "Infinity"
+      staleTime: ({ value }) => value === 1 ? "Infinity" : 0
     }) {
       static readonly layer = this.toLayer(() => Effect.succeed(2))
     }

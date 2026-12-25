@@ -11,7 +11,7 @@ import {
 import { assert, describe, it } from "@effect/vitest"
 import { Atom, AtomRef, AtomRegistry } from "effect/reactivity"
 import { type Accessor, createRoot, createSignal, flush } from "solid-js"
-import { provideRegistry, watch } from "./utils/solid.ts"
+import { makeRegistry, provideRegistry, watch } from "./utils/solid.ts"
 
 describe("atom-solid", () => {
   describe("useAtomValue", () => {
@@ -303,25 +303,4 @@ const renderAtomValue = function<A, B = A>(
 
     return dispose
   })
-}
-
-// The registry defers atom removal to its task queue, which defaults to
-// `setImmediate`. Waiting on a timer does not guarantee that queue has run, so
-// these tests queue the tasks themselves and run them on demand.
-const makeRegistry = () => {
-  const tasks: Array<() => void> = []
-  const registry = AtomRegistry.make({
-    scheduleTask(task) {
-      tasks.push(task)
-      return () => {
-        const index = tasks.indexOf(task)
-        if (index !== -1) tasks.splice(index, 1)
-      }
-    }
-  })
-  const runRemovals = () => {
-    let task: (() => void) | undefined
-    while ((task = tasks.shift()) !== undefined) task()
-  }
-  return { registry, runRemovals }
 }

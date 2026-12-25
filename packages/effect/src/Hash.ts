@@ -92,7 +92,9 @@ export interface Hash {
  * This function can hash primitives (numbers, strings, booleans, etc.) as well as
  * objects, arrays, and other complex data structures. It automatically handles
  * different types and provides a consistent hash value for equivalent inputs.
- * Functions, DOM nodes, DOM ranges, `Headers`, and `FormData` without a `Hash`
+ * Functions, DOM nodes, DOM ranges, `Headers`, `FormData`, and iterators
+ * (generators, built-in iterators, and anything else inheriting from
+ * `Iterator.prototype` or `AsyncIterator.prototype`) without a `Hash`
  * implementation hash by reference; `URLSearchParams` hash by their string
  * serialization.
  *
@@ -103,6 +105,10 @@ export interface Hash {
  * lead to stale cached values and broken hash-based operations. For mutable
  * objects, implement a custom `Hash` interface that hashes the object reference
  * rather than its content.
+ *
+ * Values from another realm (an iframe or a `node:vm` context) are not
+ * supported: built-in types are recognised through this realm's constructors
+ * and prototypes.
  *
  * **Example** (Hashing different values)
  *

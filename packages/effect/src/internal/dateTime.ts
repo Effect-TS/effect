@@ -368,7 +368,35 @@ export const makeZonedFromString = (input: string): Option.Option<DateTime.Zoned
     return offset !== null ? makeZoned(input, { timeZone: offset }) : Option.none()
   }
   const [, isoString, timeZone] = match
-  return makeZoned(isoString, { timeZone })
+  return Option.map(makeZoned(isoString, { timeZone }), (self) => matchNamedZoneOffset(self, isoString))
+}
+
+// 1973-01-01T00:00:00Z. No IANA zone has an offset with seconds after
+// Africa/Monrovia left -00:44:30 on 1972-01-07, so later instants skip the
+// `Intl` lookups in `matchNamedZoneOffset`.
+const secondsOffsetCutoff = 94_694_400_000
+
+// `formatIsoZoned` rounds offsets to the minute, so a named zone offset with
+// seconds (such as local mean time at +05:21:10) is written as `+05:21`. When
+// the zone's offset at the literal instant differs from the written one, look
+// for an instant whose exact zone offset rounds to it, as Temporal does.
+// Rounding moves the offset by at most 30s, so probing ±30s covers both sides
+// of a transition.
+const matchNamedZoneOffset = (self: DateTime.Zoned, isoString: string): DateTime.Zoned => {
+  const literal = self.epochMilliseconds
+  if (self.zone._tag !== "Named" || literal >= secondsOffsetCutoff) return self
+  const written = parseOffset(isoString)
+  if (written === null) return self
+  const literalOffset = zonedOffset(self)
+  if (literalOffset === written) return self
+  const writtenIso = offsetToString(written)
+  for (const delta of [0, -30_000, 30_000]) {
+    const offset = delta === 0 ? literalOffset : zonedOffset(makeZonedProto(literal + delta, self.zone))
+    if (offsetToString(offset) !== writtenIso) continue
+    const candidate = makeZonedProto(literal + written - offset, self.zone)
+    if (zonedOffset(candidate) === offset) return candidate
+  }
+  return self
 }
 
 /** @internal */
@@ -1091,30 +1119,23 @@ export const add: {
       return shifted
     }
     return mutate(shifted, (date) => {
-      if (parts.days) {
-        date.setUTCDate(date.getUTCDate() + parts.days)
-      }
-      if (parts.weeks) {
-        date.setUTCDate(date.getUTCDate() + parts.weeks * 7)
-      }
-      if (parts.months) {
+      // years and months share one clamp, so days and weeks are added to a valid date
+      if (parts.years || parts.months) {
         const day = date.getUTCDate()
-        date.setUTCMonth(date.getUTCMonth() + parts.months + 1, 0)
-        if (day < date.getUTCDate()) {
-          date.setUTCDate(day)
-        }
-      }
-      if (parts.years) {
-        const day = date.getUTCDate()
-        const month = date.getUTCMonth()
         date.setUTCFullYear(
-          date.getUTCFullYear() + parts.years,
-          month + 1,
+          date.getUTCFullYear() + (parts.years || 0),
+          date.getUTCMonth() + (parts.months || 0) + 1,
           0
         )
         if (day < date.getUTCDate()) {
           date.setUTCDate(day)
         }
+      }
+      if (parts.weeks) {
+        date.setUTCDate(date.getUTCDate() + parts.weeks * 7)
+      }
+      if (parts.days) {
+        date.setUTCDate(date.getUTCDate() + parts.days)
       }
     })
   }

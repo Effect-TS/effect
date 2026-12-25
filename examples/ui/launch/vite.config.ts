@@ -6,7 +6,8 @@ import { readFile } from "node:fs/promises"
 import * as path from "node:path"
 import { codeToTokens } from "shiki"
 import { defineConfig, type Plugin } from "vite"
-import { toMarkdown } from "./src/domain/ArticleText.ts"
+import { toMarkdown } from "./src/domain/article/ArticleText.ts"
+import { Frontmatter, Islands } from "./src/domain/article/Island.ts"
 import {
   all,
   declaration,
@@ -14,10 +15,9 @@ import {
   test,
   whole,
   withImports
-} from "./src/domain/Excerpt.ts"
-import { before, type Folds, none } from "./src/domain/Fold.ts"
-import { Frontmatter, Islands } from "./src/domain/Island.ts"
-import { type Snippet, Snippets } from "./src/domain/Snippet.ts"
+} from "./src/domain/snippets/Excerpt.ts"
+import { before, type Folds, none } from "./src/domain/snippets/Fold.ts"
+import { type Snippet, Snippets } from "./src/domain/snippets/Snippet.ts"
 
 const id = "virtual:snippets"
 const resolved = `\0${id}`
@@ -29,10 +29,13 @@ const sources: {
 } = {
   intro: [["src/components/Counter.ts", whole]],
   counter: [
-    ["src/counter/effect/Page.ts", whole],
-    ["src/counter/effect/Counter.ts", whole]
+    ["src/components/counter-page/CounterPage.ts", whole],
+    ["src/components/counter-page/LabeledCounter.ts", whole]
   ],
-  query: [["src/posts/effect/Posts.ts", whole]],
+  query: [
+    ["src/posts/queries/SearchPosts.ts", whole],
+    ["src/posts/components/PostSearch.ts", whole]
+  ],
   tests: [
     [
       "src/components/Counter.story.test.ts",
@@ -80,8 +83,8 @@ const sources: {
     ),
     before("it.effect(", "Imports and setup")
   ]],
-  provider: [["src/shop/CartProvider.ts", whole], [
-    "src/shop/Shop.ts",
+  provider: [["src/components/shop/CartProvider.ts", whole], [
+    "src/components/shop/Shop.ts",
     whole
   ]]
 }

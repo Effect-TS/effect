@@ -51,7 +51,8 @@
  * A release dismisses the drawer past half its size or faster than 0.5 px
  * per ms, and settles it back otherwise. With `snapPoints`, a release rests
  * on the nearest snap point, pushed further by a fast release, and emits
- * `Snapped` for a new one. Past the lowest, it dismisses.
+ * `Snapped` for a new one. Past the lowest, it dismisses. With
+ * `disableSwipeDismissal` it never dismisses, and the popup resists instead.
  *
  * A swipe on a swipe area emits `RequestedOpen` with the reason `"swipe"` once
  * it moves, so the drawer opens as the swipe starts. Once `open` is true the
@@ -196,6 +197,7 @@ import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Struct from "../../Struct.ts"
 import * as Html from "../html/Html.ts"
+import { afterHostCommit } from "../internal/refs.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
@@ -296,6 +298,11 @@ export type DrawerSnapPoint = typeof DrawerSnapPoint.Type
  * - `snapToSequentialPoints`: disables velocity-based snap skipping so drag
  *   distance determines the next snap point (a long drag can still cross
  *   multiple points).
+ * - `disableSwipeDismissal`: a swipe on the popup never asks to close it. The
+ *   popup resists past its lowest snap point, or in `swipeDirection` without
+ *   snap points, and a release rests on the nearest one. Escape, an outside
+ *   press and `close` still ask, and so does a swipe area released too short
+ *   to open the drawer.
  * - `virtualKeyboard`: the viewport follows the software keyboard, as the
  *   module describes. It needs the `viewport` part.
  *
@@ -309,6 +316,7 @@ export const DrawerProps = Schema.Struct({
   snapPoints: Schema.optional(Schema.Array(DrawerSnapPoint)),
   snapPoint: Schema.optional(Schema.NullOr(DrawerSnapPoint)),
   snapToSequentialPoints: Schema.optional(Schema.Boolean),
+  disableSwipeDismissal: Schema.optional(Schema.Boolean),
   virtualKeyboard: Schema.optional(Schema.Boolean)
 })
 
@@ -506,6 +514,7 @@ interface Snapping {
   readonly active: Snap | undefined
   readonly offset: number
   readonly min: number
+  readonly max: number
   readonly range: number
 }
 
@@ -529,6 +538,7 @@ const snappingOf = (props: DrawerProps, sizes: Sizes): Snapping | null => {
     active,
     offset: active?.offset ?? 0,
     min: offsets[0]!,
+    max: offsets[offsets.length - 1]!,
     range: offsets.length > 1 ? offsets[1]! - offsets[0]! : 0
   }
 }
@@ -604,7 +614,7 @@ const decide = (
   const direction = props.swipeDirection ?? "down"
   if (snapping === null) {
     const intended = release.direction
-    if (intended === null || release.reversed) return settle
+    if (intended === null || release.reversed || props.disableSwipeDismissal === true) return settle
     const along = displacement(intended, release.deltaX, release.deltaY)
     if (along <= 0) return settle
     const size = isHorizontal(intended) ? release.width : release.height
@@ -639,7 +649,7 @@ const decide = (
       ? settle
       : { _tag: "Snap", snapPoint: snap.value }
   const close = (fallback: Snap): Decision =>
-    release.direction === null
+    release.direction === null || props.disableSwipeDismissal === true
       ? settleOn(fallback)
       : { _tag: "Dismiss", strength: strengthOf(direction, current, release) }
   if (sequential) {
@@ -744,9 +754,12 @@ type DrawerModel = typeof DrawerModel.Type
 
 const frontmostOf = (model: DrawerModel): number => model.nestedHeight > 0 ? model.nestedHeight : model.height
 
-const snapMovement = (base: number, movement: number): number => {
-  const next = base + movement
-  return next >= 0 ? movement : -Math.sqrt(-next) - base
+// Movement past the tallest snap point, at `min`, or past `limit` resists. An
+// unresolved snap point rests above `min`, so the base bounds it too.
+const snapMovement = (base: number, along: number, min: number, limit: number | null): number => {
+  const next = base + along
+  const end = clamp(next, Math.min(base, min), limit ?? Infinity)
+  return end + damp(next - end, false) - base
 }
 
 const scrollMetrics = (element: HTMLElement, horizontal: boolean) =>
@@ -907,6 +920,8 @@ const TrackSwipeArgs = {
   snapOffset: Schema.Number,
   snapMin: Schema.Number,
   snapRange: Schema.Number,
+  // The furthest a swipe moves the popup before it resists.
+  limit: Schema.NullOr(Schema.Number),
   height: Schema.Number,
   dismissed: Schema.Boolean,
   releases: Schema.Number,
@@ -945,16 +960,16 @@ interface TouchState {
 
 const TrackSwipe = Mount.makeStream(
   "TrackSwipe",
-  { args: TrackSwipeArgs },
+  // Takes a release's outcome before the host commit, so a Command that reads
+  // layout after it finds the swipe's movement already reset.
+  { args: TrackSwipeArgs, beforeCommit: true },
   (node: HTMLElement, initial, changes) =>
     Stream.callback<DrawerMessage>((queue) =>
       Effect.gen(function*() {
         const document = node.ownerDocument
         const view = document.defaultView
-        registerSwipeVars(view)
         let args: TrackSwipeArgs = initial
         let gesture: Gesture | null = null
-        let held: Gesture | null = null
         let pending: number | null = null
         let touch: TouchState | null = null
         let lastPointer = ""
@@ -964,8 +979,9 @@ const TrackSwipe = Mount.makeStream(
         const directions = (): ReadonlyArray<DrawerSwipeDirection> =>
           args.snapping
             ? [args.direction, opposite[args.direction]]
-            : [args.direction]
-        const snapDown = () => args.snapping && args.direction === "down"
+            : args.limit === null
+            ? [args.direction]
+            : []
         const inOwn = (target: EventTarget | null): boolean => {
           const element = elementOf(target)
           return element !== null && node.contains(element) &&
@@ -993,20 +1009,21 @@ const TrackSwipe = Mount.makeStream(
           measured = key
           send(DrawerMessage.Measured(sizes))
         }
-        const progress = (value: number | null) => {
-          writeProgress(document, args, value, node.offsetHeight)
-        }
         const rest = () => {
           node.style.setProperty(movementX, "0px")
           node.style.setProperty(movementY, "0px")
         }
-        const progressOf = (g: Gesture): number => {
+        // Where the popup shows. A release decides from `g.movement`, which snap
+        // points don't resist, so resistance never reads as a swipe back.
+        const shownOf = ({ movement }: Gesture): Point => {
+          if (!args.snapping) return movement
+          const along = displacement(args.direction, movement.x, movement.y)
+          const shown = snapMovement(args.snapOffset, along, args.snapMin, args.limit)
+          return { x: 0, y: args.direction === "up" ? -shown : shown }
+        }
+        const progressOf = (g: Gesture, shown: Point): number => {
           if (args.snapping && args.snapRange > 0 && args.height > 0) {
-            const along = displacement(
-              args.direction,
-              g.movement.x,
-              g.movement.y
-            )
+            const along = displacement(args.direction, shown.x, shown.y)
             return clamp(
               (clamp(args.snapOffset + along, 0, args.height) - args.snapMin) /
                 args.snapRange,
@@ -1018,17 +1035,12 @@ const TrackSwipe = Mount.makeStream(
           if (direction === null) return 0
           const size = (isHorizontal(direction) ? node.offsetWidth : node.offsetHeight) *
             (g.scale || 1)
-          const along = displacement(direction, g.movement.x, g.movement.y)
+          const along = displacement(direction, shown.x, shown.y)
           return size > 0 && along > 0 ? clamp(along / size, 0, 1) : 0
         }
-        const write = (g: Gesture) => {
-          node.style.setProperty(movementX, g.movement.x + "px")
-          node.style.setProperty(
-            movementY,
-            (snapDown()
-              ? snapMovement(args.snapOffset, g.movement.y)
-              : g.movement.y) + "px"
-          )
+        const write = (shown: Point) => {
+          node.style.setProperty(movementX, shown.x + "px")
+          node.style.setProperty(movementY, shown.y + "px")
         }
         const activate = (g: Gesture, touched: boolean) => {
           measure()
@@ -1099,9 +1111,10 @@ const TrackSwipe = Mount.makeStream(
             return
           }
           if (!g.active) activate(g, touched)
-          if (changed) write(g)
+          const shown = shownOf(g)
+          if (changed) write(shown)
           record(g.velocity, movement, time)
-          progress(progressOf(g))
+          writeProgress(document, args, progressOf(g, shown), node.offsetHeight)
         }
         const end = (g: Gesture) => {
           gesture = null
@@ -1118,7 +1131,10 @@ const TrackSwipe = Mount.makeStream(
             ? Math.max(duration, minVelocityDuration)
             : 0
           const last = releaseVelocity(g.velocity, g.movement, time)
-          held = g
+          // Thaw before the outcome renders, so any layout read after it starts
+          // the transition. Reading layout first keeps the last move out of it.
+          const { offsetHeight: height, offsetWidth: width } = node
+          g.thaw?.()
           pending = args.releases + 1
           send(DrawerMessage.ReleasedSwipe({
             direction: g.intended,
@@ -1129,8 +1145,8 @@ const TrackSwipe = Mount.makeStream(
             velocityY: span > 0 ? g.movement.y / span : 0,
             releaseVelocityX: last.x,
             releaseVelocityY: last.y,
-            width: node.offsetWidth,
-            height: node.offsetHeight
+            width,
+            height
           }))
         }
         const cancel = () => {
@@ -1140,7 +1156,7 @@ const TrackSwipe = Mount.makeStream(
           if (!g.active) return
           g.thaw?.()
           rest()
-          progress(null)
+          writeProgress(document, args, null)
           send(DrawerMessage.CancelledSwipe())
         }
         const takeBack = () =>
@@ -1151,9 +1167,7 @@ const TrackSwipe = Mount.makeStream(
           })
         const decided = () => {
           pending = null
-          held?.thaw?.()
-          held = null
-          progress(null)
+          writeProgress(document, args, null)
           if (!args.dismissed) return rest()
           if (args.open) takeBack()
         }
@@ -1380,9 +1394,8 @@ const TrackSwipe = Mount.makeStream(
             Effect.sync(() => {
               listening.abort()
               observer?.disconnect()
-              const g = gesture ?? held
-              g?.stop?.()
-              g?.thaw?.()
+              gesture?.stop?.()
+              gesture?.thaw?.()
               writeProgress(document, { ...args, open: false }, null)
             })
         )
@@ -1409,6 +1422,12 @@ const TrackSwipe = Mount.makeStream(
             }
           })).pipe(Effect.forkScoped)
       })
+    ).pipe(
+      // Measure once the commit has shown the popup.
+      Stream.onStart(Effect.andThen(
+        Effect.sync(() => registerSwipeVars(node.ownerDocument.defaultView)),
+        afterHostCommit
+      ))
     )
 )
 
@@ -1709,6 +1728,7 @@ const nestedIn = (
 ): boolean => (parent?.stacked ?? parent?.open) === true && props.nested !== false
 
 const dialogPropsOf = Struct.omit([
+  "disableSwipeDismissal",
   "snapPoint",
   "snapPoints",
   "snapToSequentialPoints",
@@ -1991,6 +2011,7 @@ export const Drawer = Html.component({
               snapOffset: snapping?.offset ?? 0,
               snapMin: snapping?.min ?? 0,
               snapRange: snapping?.range ?? 0,
+              limit: props.disableSwipeDismissal === true ? snapping?.max ?? 0 : null,
               height: model.height,
               dismissed: model.dismissed,
               releases: model.releases,

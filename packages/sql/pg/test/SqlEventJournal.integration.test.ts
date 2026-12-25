@@ -54,7 +54,9 @@ const waitUntilBlockedBy = Effect.fnUntraced(function*<A, E>(holder: number, cou
 // Exposes the container so tests can open a read-only client.
 const TestLayer = Layer.merge(PgContainer.layerClient, PgContainer.layer)
 
-it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
+// Sequential: the lock tests hold two pooled connections while polling on a third,
+// so running them together can exhaust the pool and deadlock.
+it.layer(TestLayer, { timeout: "30 seconds", concurrent: false })("SqlEventJournal", (it) => {
   it.effect("round-trips a local entry", () =>
     Effect.gen(function*() {
       const journal = yield* SqlEventJournal.make({

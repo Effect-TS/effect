@@ -39,7 +39,14 @@ import type * as Filter from "./Filter.ts"
 import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity as identity_ } from "./Function.ts"
 import * as Count from "./internal/count.ts"
-import { ClockRef, endSpan, findRecoverableError, ignoreCauseLogger } from "./internal/effect.ts"
+import {
+  ClockRef,
+  endSpan,
+  findRecoverableError,
+  ignoreCauseLogger,
+  scopeAddFinalizerUnsafe,
+  scopeRemoveFinalizerUnsafe
+} from "./internal/effect.ts"
 import { addSpanStackTrace } from "./internal/tracer.ts"
 import * as Iterable from "./Iterable.ts"
 import * as Latch from "./Latch.ts"
@@ -706,6 +713,11 @@ export const acquireRelease: {
 /**
  * Creates a `Channel` from an iterator.
  *
+ * **Details**
+ *
+ * If the channel scope closes before the iterator is exhausted, the iterator's
+ * `return` method is called when it has one.
+ *
  * **Example** (Creating channels from iterators)
  *
  * ```ts import.meta.vitest
@@ -721,12 +733,43 @@ export const acquireRelease: {
  * @since 4.0.0
  */
 export const fromIterator = <A, L>(iterator: LazyArg<Iterator<A, L>>): Channel<A, never, L> =>
-  fromPull(
+  fromIteratorWith(iterator, (iter, end) => {
+    const state = iter.next()
+    return state.done ? end(state.value) : Effect.succeed(state.value)
+  })
+
+// Closes the iterator with the channel scope as `for...of` does: not once it
+// is exhausted, and not after `read` throws. The finalizer is removed on
+// exhaustion, so `flatMap` can reuse the scope for the next channel.
+const fromIteratorWith = <A, L, B>(
+  iterator: LazyArg<Iterator<A, L>>,
+  read: (iterator: Iterator<A, L>, end: (value: L) => Pull.Pull<never, never, L>) => Pull.Pull<B, never, L>
+): Channel<B, never, L> =>
+  fromTransform((_, scope) =>
+    // Acquires and registers in one step, so an interrupt cannot come in between
     Effect.sync(() => {
       const iter = iterator()
+      let open = true
+      let done: Pull.Pull<never, never, L> | undefined
+      const close = () => {
+        if (open) iter.return?.()
+        return Exit.void
+      }
+      if (scope.state._tag === "Closed") {
+        close()
+      } else {
+        scopeAddFinalizerUnsafe(scope, close, close)
+      }
+      const end = (value: L) => {
+        scopeRemoveFinalizerUnsafe(scope, close)
+        return done = Cause.done(value)
+      }
       return Effect.suspend(() => {
-        const state = iter.next()
-        return state.done ? Cause.done(state.value) : Effect.succeed(state.value)
+        if (done) return done
+        open = false
+        const pull = read(iter, end)
+        open = !done
+        return pull
       })
     })
   )
@@ -780,6 +823,9 @@ export const fromChunk = <A>(chunk: Chunk.Chunk<A>): Channel<A> => fromArray(Chu
  * Finite fractional `chunkSize` values are rounded down. `NaN` and non-positive
  * values are treated as `1` so every successful pull emits a non-empty array.
  *
+ * If the channel scope closes before the iterator is exhausted, the iterator's
+ * `return` method is called when it has one.
+ *
  * **Example** (Batching iterator output)
  *
  * ```ts import.meta.vitest
@@ -829,28 +875,19 @@ export const fromIteratorArray = <A, L>(
   chunkSize = DefaultChunkSize
 ): Channel<Arr.NonEmptyReadonlyArray<A>, never, L> => {
   const size = Count.normalizeNonEmpty(chunkSize)
-  return fromPull(
-    Effect.sync(() => {
-      const iter = iterator()
-      let done = Option.none<L>()
-      return Effect.suspend(() => {
-        if (done._tag === "Some") return Cause.done(done.value)
-        const buffer: Array<A> = []
-        while (buffer.length < size) {
-          const state = iter.next()
-          if (state.done) {
-            if (buffer.length === 0) {
-              return Cause.done(state.value)
-            }
-            done = Option.some(state.value)
-            break
-          }
-          buffer.push(state.value)
-        }
-        return Effect.succeed(buffer as any as Arr.NonEmptyReadonlyArray<A>)
-      })
-    })
-  )
+  return fromIteratorWith(iterator, (iter, end) => {
+    const buffer: Array<A> = []
+    while (buffer.length < size) {
+      const state = iter.next()
+      if (state.done) {
+        const done = end(state.value)
+        if (buffer.length === 0) return done
+        break
+      }
+      buffer.push(state.value)
+    }
+    return Effect.succeed(buffer as any as Arr.NonEmptyReadonlyArray<A>)
+  })
 }
 
 /**
@@ -6043,11 +6080,9 @@ export const unwrapReason: {
   InDone,
   Env
 > =>
-  catchFilter(
+  mapError(
     self,
-    (error) =>
-      isTagged(error, errorTag) && hasProperty(error, "reason") ? Result.succeed(error.reason) : Result.fail(error),
-    fail
+    (error: any) => isTagged(error, errorTag) && hasProperty(error, "reason") ? error.reason : error
   ) as any)
 
 /**
@@ -7171,16 +7206,21 @@ export const unwrapUpstreamFailure = <E>(cause: Cause.Cause<E>): Cause.Cause<unk
     )
     : cause
 
+const failUnwrapped = (cause: Cause.Cause<unknown>) => Effect.failCause(unwrapUpstreamFailure(cause))
+
 /**
  * The type parameters are explicit because the restored error type includes
  * the upstream error, which is not part of the input effect's type.
+ *
+ * The handler runs uninterruptibly, because an interrupted fiber skips
+ * interruptible handlers and would otherwise expose the encoded failure.
  *
  * @internal
  */
 export const restoreUpstreamFailure = <A, E, R>(
   effect: Effect.Effect<A, NoInfer<E>, R>
 ): Effect.Effect<A, E, R> =>
-  Effect.catchCause(effect, (cause) => Effect.failCause(unwrapUpstreamFailure(cause) as Cause.Cause<E>))
+  Effect.uninterruptibleMask((restore) => Effect.catchCause(restore(effect), failUnwrapped)) as Effect.Effect<A, E, R>
 
 /**
  * Constructs a `Channel` from a scoped effect that will result in a

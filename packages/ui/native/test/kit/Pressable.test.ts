@@ -170,4 +170,65 @@ describe("Pressable", { concurrent: false }, () => {
     assert.isUndefined(card().props.experimental_backgroundSize)
     await close()
   })
+
+  it("presses when getBoundingClientRect is offset from touch page coordinates", async () => {
+    const Button = Native.component({
+      name: "Button",
+      model: Schema.Number,
+      message: Message
+    }).make({
+      init: () => 0,
+      update: { Got: ($) => $.set($.model + 1) },
+      view: (h) =>
+        Pressable(h, { onPress: got("press") })
+          .style({ height: 100 })
+          .children(h.text("Tap"))
+    })
+    const { close, fabric, find, root, settle } = await FakeFabric.mount(
+      (container) => Renderer.mount(Button, {}, container)
+    )
+    const button = find(FakeFabric.byName("RCTView"))
+    const label = button.children[0]!
+    fabric.place(button, [0, 100, 300, 100])
+    fabric.place(label, [16, 170, 120, 20])
+    // Android Fabric includes viewportOffset in getBoundingClientRect while
+    // touch pageX/pageY stay relative to the root view.
+    const rawRect = fabric.ui.getBoundingClientRect
+    fabric.ui.getBoundingClientRect = (node, includeTransform) => {
+      const rect = rawRect(node, includeTransform)
+      return rect == null ? rect : [rect[0]!, rect[1]! - 58, rect[2]!, rect[3]!]
+    }
+    const payload = (
+      pageX: number,
+      pageY: number,
+      locationX: number,
+      locationY: number,
+      down: boolean
+    ) => {
+      const touch = { pageX, pageY, locationX, locationY }
+      return { touches: down ? [touch] : [], changedTouches: [touch] }
+    }
+
+    // Tap in the lower 40% directly on the Pressable view.
+    fabric.emit(button, "topTouchStart", payload(50, 185, 50, 85, true))
+    fabric.emit(button, "topTouchMove", payload(50, 186, 50, 86, true))
+    fabric.emit(button, "topTouchEnd", payload(50, 186, 50, 86, false))
+    await settle()
+    assert.strictEqual(root.model(), 1)
+
+    // Tap on a child view near the bottom of the Pressable.
+    fabric.emit(label, "topTouchStart", payload(50, 185, 34, 15, true))
+    fabric.emit(label, "topTouchMove", payload(50, 186, 34, 16, true))
+    fabric.emit(label, "topTouchEnd", payload(50, 186, 34, 16, false))
+    await settle()
+    assert.strictEqual(root.model(), 2)
+
+    // Dragging beyond pressRetentionOffset (20 dp) outside the bottom drops the press.
+    fabric.emit(label, "topTouchStart", payload(50, 185, 34, 15, true))
+    fabric.emit(label, "topTouchMove", payload(50, 225, 34, 55, true))
+    fabric.emit(label, "topTouchEnd", payload(50, 225, 34, 55, false))
+    await settle()
+    assert.strictEqual(root.model(), 2)
+    await close()
+  })
 })

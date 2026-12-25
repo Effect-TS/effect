@@ -4,7 +4,7 @@
  * Keyed children, mapping their events and failures, and restarting a child by
  * changing its key.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { NoteEditor } from "#notes/components/NoteEditor"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"

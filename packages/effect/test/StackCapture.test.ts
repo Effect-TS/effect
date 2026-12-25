@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, References, Schema } from "effect"
+import { frames, makeStackCleaner, stackLine } from "effect/internal/tracer"
 import { Atom } from "effect/reactivity"
 import { vi } from "vitest"
 
@@ -55,6 +56,17 @@ const countStackReads = <A>(run: () => A): [A, () => number] => {
 }
 
 describe("stack capture", { concurrent: false }, () => {
+  it("selects the same tracing and label frames with or without an error header", () => {
+    for (const header of ["Error\n", "Error: \n", "Error\r\n", ""]) {
+      const trace = "wrapper@bundle.js:1:1\n  caller@bundle.js:2:1\nparent@bundle.js:3:1"
+      const stack = header + trace
+      assert.strictEqual(frames({ stack }), "\n" + trace)
+      assert.strictEqual(makeStackCleaner(2)(() => stack)(), "caller@bundle.js:2:1")
+      assert.strictEqual(stackLine(stack, 2), "  caller@bundle.js:2:1")
+      assert.isUndefined(stackLine(stack, 4))
+    }
+  })
+
   it("module loading bounds probes and restores the stack trace limit", async () => {
     const original = globalThis.Error
     const previous = original.stackTraceLimit

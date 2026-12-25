@@ -1,21 +1,32 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { Component, UiSchema } from "effect/ui"
+import { BrowserHost, Html, HtmlCommand } from "effect/ui/html"
 import { Drawer, DrawerProvider } from "effect/ui/kit"
-import { container, holdExits, inIframe, popovers, retarget, tick, visualViewport } from "./utils/document.ts"
+import {
+  container,
+  holdExits,
+  inIframe,
+  popovers,
+  resizeObservers,
+  retarget,
+  tick,
+  visualViewport
+} from "./utils/document.ts"
 
 const Config = Schema.Struct({
   open: Schema.Boolean,
   modal: Schema.Boolean,
   direction: Schema.Literals(["up", "down", "left", "right"]),
   snapPoints: Schema.optional(Schema.Array(Schema.Number)),
+  disableSwipeDismissal: Schema.optional(Schema.Boolean),
   refuse: Schema.Boolean,
   area: Schema.Boolean,
   provider: Schema.Boolean,
   scroll: Schema.Boolean,
-  keyboard: Schema.Boolean
+  keyboard: Schema.Boolean,
+  measure: Schema.Boolean
 })
 type Config = typeof Config.Type
 
@@ -28,8 +39,11 @@ const config = (overrides: Partial<Config>): Config => ({
   provider: false,
   scroll: false,
   keyboard: false,
+  measure: false,
   ...overrides
 })
+
+const Handle = Html.ref("Handle", "p")
 
 const Message = UiSchema.TaggedEnum({
   RequestedOpen: { reason: Schema.String },
@@ -61,16 +75,24 @@ const Page = Html.component({
       open: !$.model.config.refuse,
       events: [...$.model.events, "RequestedOpen:" + reason]
     }),
-    RequestedClose: ($, { reason }) => ({
-      ...$.model,
-      open: $.model.config.refuse,
-      events: [...$.model.events, "RequestedClose:" + reason]
-    }),
-    Snapped: ($, { snapPoint }) => ({
-      ...$.model,
-      snapPoint,
-      events: [...$.model.events, "Snapped:" + snapPoint]
-    }),
+    RequestedClose: ($, { reason }) => {
+      const next = $.evolve({
+        open: $.model.config.refuse,
+        events: [...$.model.events, "RequestedClose:" + reason]
+      })
+      return $.model.config.measure
+        ? next.run(HtmlCommand.measure(Handle, () => Component.noop))
+        : next
+    },
+    Snapped: ($, { snapPoint }) => {
+      const next = $.evolve({
+        snapPoint,
+        events: [...$.model.events, "Snapped:" + snapPoint]
+      })
+      return $.model.config.measure
+        ? next.run(HtmlCommand.measure(Handle, () => Component.noop))
+        : next
+    },
     Settled: ($, { open }) => ({
       ...$.model,
       events: [...$.model.events, "Settled:" + open]
@@ -85,6 +107,7 @@ const Page = Html.component({
         swipeDirection: props.direction,
         snapPoints: props.snapPoints,
         snapPoint: model.snapPoint,
+        disableSwipeDismissal: props.disableSwipeDismissal,
         virtualKeyboard: props.keyboard
       },
       onEmit: {
@@ -102,7 +125,7 @@ const Page = Html.component({
             drawer.backdrop(h.div.attr("id", "backdrop")),
             drawer.viewport(h.div.attr("id", "viewport")).children(
               drawer.popup(h.div.attr("id", "popup")).children(
-                h.p.attr("id", "handle").children("Handle"),
+                h.p.attr("id", "handle").ref(Handle).children("Handle"),
                 drawer.content(h.div.attr("id", "content")).children("Text"),
                 h.button.attr("id", "button").children("Go"),
                 h.div.attr("role", "menuitem").children(
@@ -286,6 +309,53 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.isFalse(root.model()!.open)
     }))
 
+  it.effect("disableSwipeDismissal resists a swipe toward the edge and past the lowest snap point", () =>
+    Effect.gen(function*() {
+      for (const overrides of [{}, { snapPoints: [100] }]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { resize } = yield* resizeObservers
+          const root = yield* mount({ ...overrides, disableSwipeDismissal: true })
+          sized(popup(), 300, 400)
+          sized(document.getElementById("viewport")!, 300, 800)
+          resize()
+          yield* tick
+          drag(document.getElementById("handle")!, [10, 300], [10, 400])
+          assert.strictEqual(movement(), "10px")
+          assert.strictEqual(
+            document.getElementById("backdrop")!.style.getPropertyValue("--drawer-swipe-progress"),
+            "0.025"
+          )
+          pointer(document, "pointerup", 10, 400, 0)
+          yield* tick
+          assert.notInclude(root.model()!.events, "RequestedClose:swipe")
+          assert.strictEqual(movement(), "0px")
+        }))
+      }
+    }))
+
+  it.effect("resists past the tallest snap point without turning a drag back into a dismiss", () =>
+    Effect.gen(function*() {
+      const { resize } = yield* resizeObservers
+      const root = yield* mount({ snapPoints: [100, 200], direction: "up" })
+      sized(popup(), 300, 400)
+      sized(document.getElementById("viewport")!, 300, 800)
+      resize()
+      yield* tick
+      const handle = document.getElementById("handle")!
+      drag(handle, [10, 300], [10, 500])
+      assert.strictEqual(movement(), "110px")
+      pointer(document, "pointerup", 10, 500, 0)
+      yield* tick
+      assert.strictEqual(root.model()!.snapPoint, 200)
+      drag(handle, [10, 100], [10, 500])
+      pointer(document, "pointermove", 10, 112)
+      pointer(document, "pointerup", 10, 112, 0)
+      yield* tick
+      assert.isTrue(root.model()!.open)
+      assert.strictEqual(root.model()!.snapPoint, 200)
+      assert.strictEqual(movement(), "0px")
+    }))
+
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>
     Effect.gen(function*() {
       const root = yield* mount({})
@@ -463,7 +533,7 @@ describe("Drawer in a document", { concurrent: false }, () => {
       const root = yield* mount({ open: false, area: true, modal: false })
       const area = document.getElementById("area")!
       assert.strictEqual(area.getAttribute("data-swipe-direction"), "up")
-      assert.include(area.getAttribute("style") ?? "", "touch-action:pan-x")
+      assert.strictEqual(area.style.touchAction, "pan-x")
       pointer(area, "pointerdown", 10, 500)
       pointer(document, "pointermove", 10, 495)
       yield* tick
@@ -606,5 +676,71 @@ describe("Drawer in a document", { concurrent: false }, () => {
       document.getElementById("button")!.focus()
       yield* tick
       assert.strictEqual(inset(), "")
+    }))
+
+  it.effect("restores transitions and resets movement before a layout read after snapping", () =>
+    Effect.gen(function*() {
+      const { resize } = yield* resizeObservers
+      const root = yield* mount({ snapPoints: [300, 600], measure: true })
+      sized(popup(), 300, 600)
+      document.querySelectorAll("[role=presentation]").forEach((element) => sized(element, 300, 800))
+      resize()
+      yield* tick
+      const handle = document.getElementById("handle")!
+      const observed: Array<{
+        readonly transition: string
+        readonly movement: string
+        readonly offset: string
+      }> = []
+      const rect = handle.getBoundingClientRect.bind(handle)
+      handle.getBoundingClientRect = () => {
+        const element = popup()
+        observed.push({
+          transition: element.style.getPropertyValue("transition"),
+          movement: element.style.getPropertyValue("--drawer-swipe-movement-y"),
+          offset: element.style.getPropertyValue("--drawer-snap-point-offset")
+        })
+        return rect()
+      }
+      drag(handle, [10, 300], [10, 100])
+      yield* tick
+      time += 200
+      pointer(document, "pointerup", 10, 100, 0)
+      yield* tick
+      assert.include(root.model()!.events, "Snapped:600")
+      assert.deepStrictEqual(observed, [
+        { transition: "", movement: "0px", offset: "0px" }
+      ])
+    }))
+
+  it.effect("restores transitions before a layout read after a swipe closes the drawer", () =>
+    Effect.gen(function*() {
+      yield* holdExits
+      const root = yield* mount({ measure: true })
+      sized(popup(), 300, 200)
+      const handle = document.getElementById("handle")!
+      const observed: Array<{
+        readonly transition: string
+        readonly ending: boolean
+      }> = []
+      const rect = handle.getBoundingClientRect.bind(handle)
+      handle.getBoundingClientRect = () => {
+        const element = popup()
+        observed.push({
+          transition: element.style.getPropertyValue("transition"),
+          ending: element.hasAttribute("data-ending-style")
+        })
+        return rect()
+      }
+      drag(handle, [10, 10], [10, 150])
+      yield* tick
+      time += 200
+      pointer(document, "pointerup", 10, 150, 0)
+      yield* tick
+      assert.include(root.model()!.events, "RequestedClose:swipe")
+      assert.isFalse(root.model()!.open)
+      assert.deepStrictEqual(observed, [
+        { transition: "", ending: true }
+      ])
     }))
 })

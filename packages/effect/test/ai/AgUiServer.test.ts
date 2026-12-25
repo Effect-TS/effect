@@ -134,9 +134,13 @@ const Confirm = Tool.make("Confirm", {
   execution: "client"
 })
 
-// Generated message ids differ per run
-const stableIds = (events: ReadonlyArray<any>) =>
-  events.map((event) => event.type === "TOOL_CALL_RESULT" ? { ...event, messageId: "<id>" } : event)
+// Generated message ids differ per run, so number them by first appearance
+const stableIds = (events: ReadonlyArray<any>) => {
+  const ids = Array.from(new Set(events.flatMap((event) => "messageId" in event ? [event.messageId] : [])))
+  return events.map((event) =>
+    "messageId" in event ? { ...event, messageId: `<id-${ids.indexOf(event.messageId) + 1}>` } : event
+  )
+}
 
 describe("AgUiServer", () => {
   it.effect("streams a run hook's events as AG-UI server-sent events", () =>
@@ -298,12 +302,12 @@ describe("AgUiServer", () => {
             { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "Lookup" },
             { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: `{"key":"a"}` },
             { type: "TOOL_CALL_END", toolCallId: "call-1" },
-            { type: "TOOL_CALL_RESULT", messageId: "<id>", toolCallId: "call-1", content: "thread-1" },
+            { type: "TOOL_CALL_RESULT", messageId: "<id-1>", toolCallId: "call-1", content: "thread-1" },
             { type: "STEP_FINISHED", stepName: "step-1" },
             { type: "STEP_STARTED", stepName: "step-2" },
-            { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
-            { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Done" },
-            { type: "TEXT_MESSAGE_END", messageId: "m1" },
+            { type: "TEXT_MESSAGE_START", messageId: "<id-2>", role: "assistant" },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: "<id-2>", delta: "Done" },
+            { type: "TEXT_MESSAGE_END", messageId: "<id-2>" },
             { type: "STEP_FINISHED", stepName: "step-2" },
             {
               type: "RUN_FINISHED",

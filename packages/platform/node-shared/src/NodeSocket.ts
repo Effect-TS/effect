@@ -141,6 +141,8 @@ export const makeNet = (
  *
  * Writes use `write()` return-value backpressure, awaiting one `drain` when
  * the internal buffer is full. `writeAll` corks the stream around the batch.
+ * Once the stream is no longer writable, for example after the peer closes the
+ * connection, writes fail with a `SocketWriteError`.
  * Releasing the writer scope half-closes the stream (`end()`).
  *
  * @stability unstable
@@ -299,6 +301,9 @@ export const fromDuplex = <RO>(
             })
           )
           detachReadListeners(conn)
+          // A failed stream may still have its `error` event queued. The failure
+          // was already reported, so it must not become an uncaught exception.
+          if (conn.errored) conn.on("error", Function.constVoid)
           currentSocket = undefined
           upgradeAvailable = false
           terminate(error!)
@@ -441,10 +446,29 @@ export const fromDuplex = <RO>(
       )
       : connect
 
+    const writeError = (cause: unknown) =>
+      new Socket.SocketError({
+        reason: new Socket.SocketWriteError({ cause })
+      })
+    const notWritable = (conn: Duplex) => Effect.fail(writeError(conn.errored ?? new Error("socket is not writable")))
+
     const awaitDrain = (conn: Duplex) =>
       Effect.callback<void, Socket.SocketError>((resume) => {
+        // A destroyed or failed stream may have emitted its final events
+        // already (a stream without autoDestroy stays undestroyed after its
+        // `error` event), so waiting for one could hang. A stream that
+        // finished before it was destroyed flushed every write, though.
+        if (conn.errored || (conn.destroyed && !conn.writableFinished)) {
+          return resume(notWritable(conn))
+        }
+        // Ending clears `writableNeedDrain` while writes may still be pending, so
+        // an ending stream has only drained once it has finished.
+        if ((!conn.writableEnded && !conn.writableNeedDrain) || conn.writableFinished) {
+          return resume(Effect.void)
+        }
         function cleanup() {
           conn.off("drain", onDrain)
+          conn.off("finish", onDrain)
           conn.off("error", onError)
           conn.off("close", onClose)
         }
@@ -454,21 +478,15 @@ export const fromDuplex = <RO>(
         }
         function onError(cause: Error) {
           cleanup()
-          resume(Effect.fail(
-            new Socket.SocketError({
-              reason: new Socket.SocketWriteError({ cause })
-            })
-          ))
+          resume(Effect.fail(writeError(cause)))
         }
         function onClose() {
           cleanup()
-          resume(Effect.fail(
-            new Socket.SocketError({
-              reason: new Socket.SocketWriteError({ cause: new Error("socket closed") })
-            })
-          ))
+          resume(Effect.fail(writeError(new Error("socket closed"))))
         }
         conn.on("drain", onDrain)
+        // An ending stream flushes its buffer without emitting `drain`.
+        conn.on("finish", onDrain)
         conn.on("error", onError)
         conn.on("close", onClose)
         return Effect.sync(cleanup)
@@ -485,14 +503,11 @@ export const fromDuplex = <RO>(
           conn.destroy(chunk.code > 1000 ? new Error(`closed with code ${chunk.code}`) : undefined)
           return Effect.void
         }
+        if (!conn.writable) return notWritable(conn)
         try {
           return conn.write(chunk) ? Effect.void : awaitDrain(conn)
         } catch (cause) {
-          return Effect.fail(
-            new Socket.SocketError({
-              reason: new Socket.SocketWriteError({ cause })
-            })
-          )
+          return Effect.fail(writeError(cause))
         }
       })
 
@@ -503,6 +518,7 @@ export const fromDuplex = <RO>(
         if (terminalError !== undefined) return Effect.fail(terminalError)
         const conn = currentSocket
         if (conn === undefined) return latch.whenOpen(writeAll(chunks))
+        if (!conn.writable) return notWritable(conn)
         let needsDrain = false
         try {
           if (chunks.length === 1) {
@@ -518,13 +534,10 @@ export const fromDuplex = <RO>(
             }
           }
         } catch (cause) {
-          return Effect.fail(
-            new Socket.SocketError({
-              reason: new Socket.SocketWriteError({ cause })
-            })
-          )
+          return Effect.fail(writeError(cause))
         }
-        return needsDrain ? awaitDrain(conn) : Effect.void
+        // uncork() flushes the batch, so a failure can surface after every write() returned true.
+        return needsDrain || conn.destroyed || conn.errored ? awaitDrain(conn) : Effect.void
       })
 
     const writer: Socket.Socket["writer"] = Effect.acquireRelease(

@@ -1,5 +1,5 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
+import { Config, Effect, FileSystem, Layer, Option, Path, Redacted, Stdio } from "effect"
 import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -113,6 +113,125 @@ describe("Command help output", () => {
       ],
       [true, false, false]
     )
+  })
+
+  it.effect("renders static defaults", () =>
+    Effect.gen(function*() {
+      const verbose = GlobalFlag.Setting("verbose")({
+        flag: Flag.Boolean("verbose").pipe(Flag.withDescription("Log more"), Flag.withDefault(false))
+      })
+      const serve = Command.make("serve", {
+        dir: Argument.String("dir").pipe(
+          Argument.withDescription("Directory to serve"),
+          Argument.withDefault(".")
+        ),
+        port: Flag.Int("port").pipe(
+          Flag.withDescription("Port to listen on"),
+          Flag.withDefault(8080)
+        ),
+        open: Flag.Boolean("open").pipe(
+          Flag.withDescription("Open a browser"),
+          Flag.withDefault(true)
+        )
+      })
+      const root = Command.make("app").pipe(
+        Command.withSharedFlags({ retries: Flag.Int("retries").pipe(Flag.withDefault(0)) }),
+        Command.withGlobalFlags([verbose]),
+        Command.withSubcommands([serve])
+      )
+
+      yield* Command.runWith(root, { version: "1.0.0" })(["serve", "--help"])
+      const helpText = (yield* TestConsole.logLines).join("\n")
+
+      expect(helpText).toMatchInlineSnapshot(`
+        "USAGE
+          app serve [flags] [<dir>]
+
+        ARGUMENTS
+          dir string    Directory to serve (default: ".")
+
+        FLAGS
+          --port integer    Port to listen on (default: 8080)
+          --open            Open a browser (default: true)
+
+        INHERITED FLAGS
+          --retries integer    (default: 0)
+
+        GLOBAL FLAGS
+          --help, -h                                                          Show help information
+          --version, -v                                                       Show version information
+          --wizard                                                            Start wizard mode for a command
+          --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+          --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)
+          --verbose                                                           Log more"
+      `)
+    }).pipe(Effect.provide(TestLayer)))
+
+  it("records only static defaults a user could type", () => {
+    const command = Command.make("app", {
+      fromConfig: Flag.Int("from-config").pipe(Flag.withFallbackConfig(Config.Int("PORT")), Flag.withDefault(8080)),
+      effectful: Flag.String("effectful").pipe(Flag.withDefault(Effect.succeed("computed"))),
+      composed: Flag.String("primary").pipe(
+        Flag.orElse(() => Flag.String("secondary")),
+        Flag.withDefault("both")
+      ),
+      branch: Flag.String("remote").pipe(Flag.orElse(() => Flag.String("local").pipe(Flag.withDefault("here")))),
+      level: Flag.ChoiceWithValue("level", [["low", 1], ["high", 2]] as const).pipe(Flag.withDefault(2)),
+      timeout: Flag.Int("timeout").pipe(Flag.withDefault(5), Flag.map((seconds) => seconds * 1000)),
+      delay: Flag.Int("delay").pipe(Flag.map((seconds) => seconds * 1000), Flag.withDefault(5000)),
+      retries: Flag.Int("retries").pipe(
+        Flag.filter((n) => n >= 0, () => "negative"),
+        Flag.withDefault(3),
+        Flag.withDescription("Retry count")
+      ),
+      quiet: Flag.Boolean("quiet").pipe(Flag.withDefault(false)),
+      token: Flag.Redacted("token").pipe(Flag.withDefault(Redacted.make("secret")))
+    })
+
+    assert.deepStrictEqual(
+      toImpl(command).buildHelpDoc(["app"]).flags.map((flag) => [flag.name, flag.defaultValue]),
+      [
+        ["from-config", 8080],
+        ["effectful", undefined],
+        ["primary", undefined],
+        ["secondary", undefined],
+        ["remote", undefined],
+        ["local", "here"],
+        ["level", "high"],
+        ["timeout", 5],
+        ["delay", undefined],
+        ["retries", 3],
+        ["quiet", false],
+        ["token", undefined]
+      ]
+    )
+  })
+
+  it.effect("omits a default that an explicit optional makes unreachable", () =>
+    Effect.gen(function*() {
+      const parsed: Array<unknown> = []
+      const command = Command.make("app", {
+        dir: Argument.String("dir").pipe(Argument.optional, Argument.withDefault(".")),
+        port: Flag.Int("port").pipe(Flag.optional, Flag.withDefault(8080)),
+        retries: Flag.Int("retries").pipe(Flag.withDefault(3), Flag.optional)
+      }, (config) => Effect.sync(() => parsed.push(config)))
+
+      yield* Command.runWith(command, { version: "1.0.0" })([])
+
+      assert.deepStrictEqual(parsed, [{ dir: Option.none(), port: Option.none(), retries: Option.some(3) }])
+      const doc = toImpl(command).buildHelpDoc(["app"])
+      assert.deepStrictEqual(
+        [...doc.args ?? [], ...doc.flags].map((param) => [param.name, param.required, param.defaultValue]),
+        [["dir", false, undefined], ["port", false, undefined], ["retries", false, 3]]
+      )
+    }).pipe(Effect.provide(TestLayer)))
+
+  it("groups positional orElse alternatives in usage", () => {
+    const command = Command.make("fetch", {
+      source: Argument.File("path").pipe(Argument.orElse(() => Argument.String("url")))
+    })
+
+    assert.strictEqual(toImpl(command).buildHelpDoc(["fetch"]).usage, "fetch [flags] (<path> | <url>)")
   })
 
   it.effect("renders root command help", () =>
@@ -474,7 +593,7 @@ describe("Command help output", () => {
         FLAGS
           --recursive, -r          Copy directories recursively
           --force, -f              Overwrite existing files
-          --buffer-size integer    Buffer size in KB
+          --buffer-size integer    Buffer size in KB (default: 64)
 
         INHERITED FLAGS
           --debug, -d          Enable debug logging
@@ -535,7 +654,7 @@ describe("Command help output", () => {
           mycli admin users list [flags]
 
         FLAGS
-          --format string    Output format (json, table, csv)
+          --format string    Output format (json, table, csv) (default: "table")
           --active           Show only active users
           --verbose, -v      Show detailed information
 

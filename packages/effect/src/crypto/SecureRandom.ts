@@ -1,6 +1,6 @@
 /**
- * Cryptographically secure randomness: random bytes, uniform integers,
- * shuffles, UUIDv4, UUIDv7, and ULIDs.
+ * Cryptographically secure randomness: random bytes, hexadecimal strings,
+ * uniform integers, shuffles, UUIDv4, UUIDv7, and ULIDs.
  *
  * The {@link SecureRandom} service is built from one `randomBytes` primitive
  * with {@link make}. {@link layerWebCrypto} draws from `getRandomValues` on
@@ -21,6 +21,7 @@
  */
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
+import * as Hex from "../encoding/Hex.ts"
 import * as Ulid from "../internal/ulid.ts"
 import * as Uuid from "../internal/uuid.ts"
 import * as Layer from "../Layer.ts"
@@ -307,6 +308,42 @@ export const randomBytesUnsafe = (size: number): Uint8Array => {
   checkSize(size)
   return fillRandom(globalThis.crypto, size)
 }
+
+/**
+ * Synchronously generates `byteLength` cryptographically secure random bytes
+ * from `globalThis.crypto`, encoded as lowercase hexadecimal.
+ *
+ * **When to use**
+ *
+ * Use to generate tokens, passwords, and unguessable identifiers when a service
+ * cannot be read, as in constructors and model defaults. Elsewhere, encode the
+ * `SecureRandom` service's `randomBytes` with `Hex.encode`.
+ *
+ * **Gotchas**
+ *
+ * The argument counts bytes, so the string has `byteLength * 2` characters. The
+ * argument of `Hex.random`, which is not cryptographically secure, counts
+ * characters instead.
+ *
+ * Reads `globalThis.crypto` directly, so neither the `WebCrypto` reference nor
+ * a mocked `SecureRandom` service affects it. A negative or non-integer length
+ * throws a `RangeError`.
+ *
+ * **Example** (Generating a secure hex token)
+ *
+ * ```ts import.meta.vitest
+ * import { SecureRandom } from "effect/crypto"
+ *
+ * const token = SecureRandom.randomHexUnsafe(32)
+ * token.length // => 64
+ * ```
+ *
+ * @see {@link randomBytesUnsafe} for the bytes without encoding
+ * @stability unstable
+ * @category unsafe
+ * @since 4.2.2
+ */
+export const randomHexUnsafe = (byteLength: number): string => Hex.encode(randomBytesUnsafe(byteLength))
 
 /**
  * Synchronously generates a UUIDv4 from `globalThis.crypto`, as a lowercase

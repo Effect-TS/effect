@@ -118,6 +118,7 @@ export interface LinkAttributes {
   readonly crossorigin?: string | undefined
   readonly imagesrcset?: string | undefined
   readonly imagesizes?: string | undefined
+  readonly fetchpriority?: "high" | "low" | "auto" | undefined
 }
 
 /**

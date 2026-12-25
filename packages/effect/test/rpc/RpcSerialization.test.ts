@@ -364,6 +364,48 @@ describe("RpcSerialization", () => {
     assert.deepStrictEqual(parser.decode(new TextEncoder().encode("{\"ok\":true}\n")), [{ ok: true }])
   })
 
+  it("ndjson rejects invalid UTF-8 across chunk boundaries and recovers at the next newline", () => {
+    const errors: Array<unknown> = []
+    const parser = RpcSerialization.makeNdjson().makeUnsafe({
+      onDecodeError: (error) => errors.push(error)
+    })
+    const encoder = new TextEncoder()
+
+    // Invalid 2-byte UTF-8 sequence split across chunk boundaries (0xc3 followed by 0x28).
+    const first = parser.decode(new Uint8Array([...encoder.encode("{\"text\":\""), 0xc3]))
+    const second = parser.decode(new Uint8Array([0x28, ...encoder.encode("\"}\n{\"ok\":2}\n")]))
+    assert.deepStrictEqual([...first, ...second], [{ ok: 2 }])
+    assert.strictEqual(errors.length, 1)
+    assert.instanceOf(errors[0], RpcSerialization.NdjsonDecodeError)
+
+    // Text cannot complete a character that was split across byte chunks.
+    parser.decode(new Uint8Array([0xc3]))
+    assert.deepStrictEqual(parser.decode("\n{\"ok\":3}\n"), [{ ok: 3 }])
+    assert.strictEqual(errors.length, 2)
+  })
+
+  it("ndjson reports a line over maxBufferSize once and decodes the next line", () => {
+    const errors: Array<unknown> = []
+    const parser = RpcSerialization.makeNdjson({ maxBufferSize: 32 }).makeUnsafe({
+      onDecodeError: (error) => errors.push(error)
+    })
+    const encoder = new TextEncoder()
+
+    assert.deepStrictEqual(parser.decode(encoder.encode(`{"a":"${"x".repeat(40)}`)), [])
+    assert.deepStrictEqual(parser.decode(encoder.encode("y".repeat(40))), [])
+    assert.deepStrictEqual(parser.decode(encoder.encode(`z"}\n{"ok":1}\n`)), [{ ok: 1 }])
+    assert.strictEqual(errors.length, 1)
+
+    assert.deepStrictEqual(
+      parser.decode(encoder.encode(`{"ok":2}\n{"a":"${"z".repeat(40)}"}\n{"ok":3}\n`)),
+      [{ ok: 2 }, { ok: 3 }]
+    )
+    assert.strictEqual(errors.length, 2)
+    for (const error of errors) {
+      assert.instanceOf(error, RpcSerialization.MaxBufferSizeExceeded)
+    }
+  })
+
   it.effect("layerNdjsonWith forwards maxBufferSize to its decoder", () =>
     Effect.gen(function*() {
       const serialization = yield* RpcSerialization.RpcSerialization
@@ -796,7 +838,76 @@ describe("RpcSerialization", () => {
           }]
         )
       })
+
+      it(`${name} rejects messages without jsonrpc 2.0 or with an invalid id`, () => {
+        const errors: Array<unknown> = []
+        const parser = serialization.makeUnsafe({
+          onDecodeError: (error) => errors.push(error)
+        })
+
+        for (
+          const invalid of [
+            `{"jsonrpc":"1.0","id":1,"method":"ping"}`,
+            `{"id":1,"method":"ping"}`,
+            `{"jsonrpc":"2.0","id":true,"method":"ping"}`
+          ]
+        ) {
+          assert.deepStrictEqual(parser.decode(invalid + delimiter), [])
+        }
+        assert.strictEqual(errors.length, 3)
+        for (const error of errors) {
+          assert.instanceOf(error, RpcSerialization.JsonRpcDecodeError)
+        }
+
+        assert.deepStrictEqual(
+          parser.decode(`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}${delimiter}`),
+          [{
+            _tag: "Exit",
+            requestId: "",
+            exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { code: -32700, message: "Parse error" } }] }
+          }]
+        )
+
+        // Invalid batch entries are answered in the batch response instead of being reported.
+        assert.deepStrictEqual(
+          parser.decode(
+            `[{"jsonrpc":"1.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":"a","method":"ping"},{"jsonrpc":"2.0","method":"notify"}]${delimiter}`
+          ),
+          [
+            { _tag: "Request", id: "a", tag: "ping", payload: null, headers: [] },
+            { _tag: "Request", id: "", tag: "notify", payload: null, headers: [], isNotification: true }
+          ]
+        )
+        assert.strictEqual(errors.length, 3)
+        const encoded = parser.encode({ _tag: "Exit", requestId: "a", exit: { _tag: "Success", value: "pong" } })
+        assert.deepStrictEqual(JSON.parse(encoded as string), [
+          { jsonrpc: "2.0", id: "a", result: "pong" },
+          { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
+        ])
+      })
+
+      it(`${name} throws for invalid messages without onDecodeError`, () => {
+        const parser = serialization.makeUnsafe()
+        for (const invalid of [`{"jsonrpc":"1.0","id":1,"method":"ping"}`, "42", "[]", "[1]"]) {
+          assert.throws(() => parser.decode(invalid + delimiter), RpcSerialization.JsonRpcDecodeError)
+        }
+      })
     }
+
+    it("non-strict jsonRpc keeps accepting messages without a jsonrpc version", () => {
+      const errors: Array<unknown> = []
+      const parser = RpcSerialization.jsonRpc().makeUnsafe({
+        onDecodeError: (error) => errors.push(error)
+      })
+      assert.deepStrictEqual(parser.decode(`{"id":1,"method":"ping"}`), [{
+        _tag: "Request",
+        id: 1,
+        tag: "ping",
+        payload: null,
+        headers: []
+      }])
+      assert.strictEqual(errors.length, 0)
+    })
   })
 
   describe("SchemaBinary", () => {

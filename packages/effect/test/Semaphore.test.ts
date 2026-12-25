@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Duration, Effect, Exit, Fiber, Option, PartitionedSemaphore, Scope, Semaphore, Tracer } from "effect"
+import { Deferred, Duration, Effect, Exit, Fiber, Option, PartitionedSemaphore, Scope, Semaphore, Tracer } from "effect"
 import * as Scheduler from "effect/Scheduler"
 import { TestClock } from "effect/testing"
 
@@ -56,6 +56,18 @@ describe("Semaphore", () => {
       yield* Fiber.joinAll(waiters)
     }))
 
+  it.effect("an uncontended release with infinite permits schedules no wake", () =>
+    Effect.gen(function*() {
+      let turns = 0
+      const scheduler = new Scheduler.MixedScheduler("async", () => {
+        turns++
+        return () => {}
+      })
+      const sem = yield* Semaphore.make(Infinity)
+      yield* sem.withPermit(Effect.void).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
+      assert.strictEqual(turns, 0)
+    }))
+
   it.effect("admits a queued zero-permit waiter after exhausting the release budget", () =>
     Effect.gen(function*() {
       const turns: Array<() => void> = []
@@ -93,6 +105,110 @@ describe("Semaphore", () => {
       assert.isTrue(yield* sem.takeIfAvailable(1))
       assert.isFalse(yield* sem.takeIfAvailable(1))
     }))
+
+  const assertSmallerWaiterAdmittedWhenLargerYields = Effect.fnUntraced(
+    function*(acquireNonBlocking: (sem: Semaphore.Semaphore) => Effect.Effect<Effect.Effect<void>>) {
+      let yieldPoints = 0
+      for (let yieldAt = 1;; yieldAt++) {
+        const sem = yield* Semaphore.make(2)
+        yield* sem.take(2)
+
+        const largeTasks: Array<() => void> = []
+        let active = true
+        let seen = 0
+        let yielded = false
+        const largeScheduler: Scheduler.Scheduler = {
+          executionMode: "async",
+          makeDispatcher: () => ({
+            scheduleTask(task) {
+              largeTasks.push(task)
+            },
+            flush() {}
+          }),
+          shouldYield: () => {
+            if (active && ++seen === yieldAt) {
+              yielded = true
+              return true
+            }
+            return false
+          }
+        }
+
+        const large = yield* Effect.forkChild(
+          sem.take(2).pipe(Effect.provideService(Scheduler.Scheduler, largeScheduler)),
+          { startImmediately: true }
+        )
+        active = false
+        if (!yielded) {
+          yield* Fiber.interrupt(large)
+          break
+        }
+        yieldPoints++
+
+        const small = yield* Effect.forkChild(sem.take(1), { startImmediately: true })
+        yield* sem.release(2)
+        yield* Effect.yieldNow
+
+        const releaseNonBlocking = yield* acquireNonBlocking(sem)
+
+        const flush = Effect.gen(function*() {
+          for (let i = 0; i < 4; i++) {
+            while (largeTasks.length > 0) {
+              largeTasks.shift()!()
+            }
+            yield* Effect.yieldNow
+            if (largeTasks.length === 0) break
+          }
+        })
+
+        yield* flush
+
+        assert.deepStrictEqual(small.pollUnsafe(), Exit.succeed(1))
+        assert.isUndefined(large.pollUnsafe())
+
+        yield* sem.release(1)
+        yield* releaseNonBlocking
+        yield* flush
+
+        assert.deepStrictEqual(large.pollUnsafe(), Exit.succeed(2))
+        assert.strictEqual(yield* sem.release(2), 2)
+      }
+      assert.isAbove(yieldPoints, 0)
+    }
+  )
+
+  it.effect("admits a smaller queued waiter after takeIfAvailable takes permits while a larger waiter yields", () =>
+    assertSmallerWaiterAdmittedWhenLargerYields((sem) =>
+      Effect.gen(function*() {
+        assert.isTrue(yield* sem.takeIfAvailable(1))
+        return Effect.asVoid(sem.release(1))
+      })
+    ))
+
+  it.effect(
+    "admits a smaller queued waiter after withPermitsIfAvailable takes permits while a larger waiter yields",
+    () =>
+      assertSmallerWaiterAdmittedWhenLargerYields((sem) =>
+        Effect.gen(function*() {
+          const gate = yield* Deferred.make<void>()
+          let acquired = false
+          const holder = yield* Effect.forkChild(
+            sem.withPermitsIfAvailable(1)(
+              Effect.sync(() => {
+                acquired = true
+              }).pipe(Effect.andThen(Deferred.await(gate)), Effect.as("acquired"))
+            ),
+            { startImmediately: true }
+          )
+          assert.isTrue(acquired)
+          assert.isUndefined(holder.pollUnsafe())
+          return Effect.gen(function*() {
+            yield* Deferred.succeed(gate, undefined)
+            assert.deepStrictEqual(yield* Fiber.join(holder), Option.some("acquired"))
+          })
+        })
+      )
+  )
 
   it.effect("basic single partition operation", () =>
     Effect.gen(function*() {

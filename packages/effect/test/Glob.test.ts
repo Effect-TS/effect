@@ -25,6 +25,9 @@ const cases: ReadonlyArray<{
   { pattern: "[{a,b}]", matches: ["{", ",", "}", "a", "b"], rejects: ["[a]", "c"] },
   { pattern: "[]{a,b}]", matches: ["]", "{", "b"], rejects: ["[]a]", "c"] },
   { pattern: "{[,]x,b}", matches: [",x", "b"], rejects: ["[", "]x"] },
+  { pattern: "dist/api{1..3}.js", matches: ["dist/api2.js"], rejects: ["dist/api4.js"] },
+  { pattern: "{3..1}", matches: ["1", "3"], rejects: ["4"] },
+  { pattern: "{01..03}", matches: ["{01..03}"], rejects: ["2"] },
   { pattern: "[ab", matches: ["[ab"], rejects: ["a"] },
   { pattern: "\\*.ts", matches: ["*.ts"], rejects: ["a.ts"] },
   { pattern: "!(a)", matches: ["!(a)"], rejects: ["b"] },
@@ -59,6 +62,7 @@ describe("Glob", () => {
       const glob = Glob.make(pattern)
       assertFalse(Glob.match(glob, "a".repeat(20)))
       assertTrue(Glob.match(glob, pattern))
+      assertTrue(Glob.match(Glob.make("{1..101}{1..100}"), "{1..101}{1..100}"))
     })
 
     it("matches repeated wildcards without exponential backtracking", () => {
@@ -73,6 +77,11 @@ describe("Glob", () => {
       assertTrue(Glob.match(Glob.make(brackets), brackets))
       const nested = "{a,".repeat(100) + "b" + "}".repeat(100)
       assertTrue(Glob.match(Glob.make(nested), nested))
+    })
+
+    it("matches ranges literally when they nest more than 64 groups deep", () => {
+      const pattern = "{a,".repeat(64) + "{1..3}" + "}".repeat(64)
+      assertTrue(Glob.match(Glob.make(pattern), pattern))
     })
   })
 

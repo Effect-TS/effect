@@ -133,10 +133,16 @@ export interface AnyWithProps {
  *
  * **Gotchas**
  *
- * Only completed activity results are memoized. If the activity suspends while
- * awaiting child workflows or a durable clock, its body runs again when the
- * parent workflow replays. Side effects before the suspension can repeat;
- * make those side effects idempotent.
+ * - Only completed activity results are memoized. If the activity suspends while
+ *   awaiting child workflows or a durable clock, its body runs again when the
+ *   parent workflow replays. Side effects before the suspension can repeat;
+ *   make those side effects idempotent.
+ * - `name` identifies the stored result within an execution. Changing it makes
+ *   in-flight executions run a completed activity again. Treat it like a
+ *   database column name: refactor the code around it, but keep the string.
+ * - Changed schemas must still decode results that are already stored. For
+ *   incompatible changes, use a new workflow tag and keep the old workflow
+ *   registered until its executions finish.
  *
  * @stability unstable
  * @category constructors
@@ -180,6 +186,66 @@ export const make: <
  *   in the same schedule step.
  * - Changing a running workflow's policy can stop replay early or repeat
  *   completed waits.
+ * - Failed attempts are stored results. Once the policy is exhausted, replays
+ *   and `resume` read the same failures back and do not run the effect again.
+ *   To allow another round later, handle the failure, wait on a
+ *   `DurableDeferred`, then run an activity with a different name.
+ *
+ * **Example** (Waiting for an operator after retries run out)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Exit, Layer, Option, Schema } from "effect"
+ * import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow"
+ *
+ * let available = false
+ * const attempts: Array<string> = []
+ *
+ * const Publish = Workflow.make("Publish", {
+ *   payload: { id: Schema.String },
+ *   idempotencyKey: ({ id }) => id
+ * })
+ *
+ * const PublishLayer = Publish.toLayer(Effect.fnUntraced(function*() {
+ *   // Each round has its own activity name, so it gets a fresh retry policy.
+ *   for (let round = 0;; round++) {
+ *     const exit = yield* Activity.make({
+ *       name: `publish/${round}`,
+ *       error: Schema.String,
+ *       execute: Effect.gen(function*() {
+ *         attempts.push(`${round}:${yield* Activity.CurrentAttempt}`)
+ *         if (!available) return yield* Effect.fail("unavailable")
+ *       })
+ *     }).pipe(Activity.retry({ times: 1 }), Effect.exit)
+ *     if (Exit.isSuccess(exit)) return
+ *     // Out of attempts: suspend until an operator asks for another round.
+ *     yield* DurableDeferred.await(DurableDeferred.make(`publish/retry/${round}`))
+ *   }
+ * }))
+ *
+ * const waitFor = (executionId: string, tag: "Suspended" | "Complete") =>
+ *   Publish.poll(executionId).pipe(
+ *     Effect.repeat({ until: (result) => Option.isSome(result) && result.value._tag === tag })
+ *   )
+ *
+ * const program = Effect.gen(function*() {
+ *   const executionId = yield* Publish.execute({ id: "1" }, { discard: true })
+ *   yield* waitFor(executionId, "Suspended")
+ *
+ *   // The operator fixes the cause, then asks for another round.
+ *   available = true
+ *   const retry = DurableDeferred.make("publish/retry/0")
+ *   yield* DurableDeferred.succeed(retry, {
+ *     token: DurableDeferred.tokenFromExecutionId(retry, { workflow: Publish, executionId }),
+ *     value: undefined
+ *   })
+ *   yield* waitFor(executionId, "Complete")
+ *   return attempts
+ * }).pipe(
+ *   Effect.provide(PublishLayer.pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
+ * )
+ *
+ * await Effect.runPromise(program) // => ["0:1", "0:2", "1:1"]
+ * ```
  *
  * @stability unstable
  * @category error handling

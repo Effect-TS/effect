@@ -13,6 +13,11 @@ import { Html } from "effect/ui/html"
 // props and returns a message, or `undefined` to send none. The message
 // reaches `update` before the next render, so the view sees the new props
 // and updated Model together. On mount, `init` reads the initial props.
+// The props are saved with the Model, so a draft hydrated from the server or
+// restored by Back under another filter gets `ChangedFilter` before it
+// renders. Props must encode to JSON and decode synchronously. Otherwise
+// the instance adopts the Model without comparing props. Props that hold
+// a `Schema.Redacted` are never saved.
 //
 // Other ways to follow a prop:
 //

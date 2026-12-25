@@ -2237,6 +2237,41 @@ export const OpenWorld = Context.Reference<boolean>("effect/ai/Tool/OpenWorld", 
 })
 
 /**
+ * Annotation indicating whether a tool's definition may be loaded on demand
+ * instead of being included in the model's initial context.
+ *
+ * **When to use**
+ *
+ * Use to keep rarely needed tools out of the initial context of a large
+ * toolkit, without tying the toolkit to one provider.
+ *
+ * **Details**
+ *
+ * This is a hint, and unannotated tools default to `false`. A provider defers
+ * the tool only when it supports deferred loading and the request includes a
+ * way to discover deferred tools, such as Anthropic's tool search tools.
+ * Otherwise the tool is loaded normally.
+ *
+ * **Example** (Deferring a rarely used tool)
+ *
+ * ```ts import.meta.vitest
+ * import { Context } from "effect"
+ * import { Tool } from "effect/ai"
+ *
+ * const deferredTool = Tool.make("issue_refund")
+ *   .annotate(Tool.DeferLoading, true)
+ * Context.get(deferredTool.annotations, Tool.DeferLoading) // => true
+ * ```
+ *
+ * @stability unstable
+ * @category services
+ * @since 4.2.2
+ */
+export const DeferLoading = Context.Reference<boolean>("effect/ai/Tool/DeferLoading", {
+  defaultValue: constFalse
+})
+
+/**
  * Annotation controlling whether strict JSON schema mode is enabled for a tool.
  *
  * **Details**

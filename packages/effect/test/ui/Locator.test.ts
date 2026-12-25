@@ -10,6 +10,27 @@ const el = (
 const ids = (root: Locator.Node, locator: Locator.Locator) => Locator.all(root, locator).map((node) => node.attrs?.id)
 
 describe("Locator", () => {
+  it("text matches the whole text unless exact is false", () => {
+    const tree = el(
+      "div",
+      {},
+      el("button", { id: "delete" }, { text: "Delete" }),
+      el("button", { id: "document" }, { text: "Delete document" })
+    )
+    expect(ids(tree, Locator.text("Delete"))).toEqual(["delete"])
+    expect(ids(tree, Locator.text("Delete", { exact: false }))).toEqual(["delete", "document"])
+  })
+
+  it("text with a RegExp skips ancestors of a match", () => {
+    const tree = el(
+      "div",
+      {},
+      el("span", {}, el("button", { id: "delete" }, { text: "Delete" }), { text: " " }),
+      { text: "document" }
+    )
+    expect(ids(tree, Locator.text(/^Delete( document)?$/))).toEqual(["delete"])
+  })
+
   it("className matches one token of class, attr matches the whole value", () => {
     const tree = el(
       "ul",

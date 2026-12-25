@@ -1,7 +1,7 @@
 import type { DurableObjectStorage, SqlStorage } from "@cloudflare/workers-types"
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-do"
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Scheduler, Schema, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
@@ -218,6 +218,36 @@ describe("Client", () => {
       assert.strictEqual(error.reason.cause, driverError)
     }))
 
+  it.effect("classifies workerd sqlite errors from the message suffix", () =>
+    Effect.gen(function*() {
+      let driverError!: Error
+      const client = yield* makeClient({
+        db: {
+          exec: () => {
+            throw driverError
+          }
+        } as unknown as SqlStorage
+      })
+
+      driverError = new Error(
+        "UNIQUE constraint failed: books.title: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)"
+      )
+      const unique = yield* Effect.flip(client`SELECT 1`)
+      assert.strictEqual(unique.reason._tag, "UniqueViolation")
+      if (unique.reason._tag === "UniqueViolation") {
+        assert.strictEqual(unique.reason.constraint, "books.title")
+      }
+      assert.strictEqual(unique.reason.cause, driverError)
+
+      driverError = new Error(
+        "NOT NULL constraint failed: books.title: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_NOTNULL)"
+      )
+      assert.strictEqual((yield* Effect.flip(client`SELECT 1`)).reason._tag, "ConstraintError")
+
+      driverError = new Error("database is locked: SQLITE_BUSY")
+      assert.strictEqual((yield* Effect.flip(client`SELECT 1`)).reason._tag, "LockTimeoutError")
+    }))
+
   it.effect("db-only clients support normal queries", () =>
     Effect.gen(function*() {
       const db = new FakeSqlStorage()
@@ -230,10 +260,11 @@ describe("Client", () => {
       assert.deepStrictEqual(rows, [{ id: 1, name: "hello" }])
     }))
 
-  it.effect("statements wait for reservations and interrupted waiters do not leak the permit", () =>
+  it.effect("statements on every client wait for reservations and interrupted waiters do not leak the permit", () =>
     Effect.gen(function*() {
       const db = new FakeSqlStorage()
       const sql = yield* makeClient({ db: db as unknown as SqlStorage })
+      const other = yield* makeClient({ db: db as unknown as SqlStorage })
       const reserved = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
 
@@ -251,7 +282,7 @@ describe("Client", () => {
       yield* Fiber.interrupt(interrupted)
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(interrupted)))
 
-      const query = yield* sql`SELECT * FROM test`.pipe(Effect.forkChild({ startImmediately: true }))
+      const query = yield* other`SELECT * FROM test`.pipe(Effect.forkChild({ startImmediately: true }))
       assert.isUndefined(query.pollUnsafe())
       yield* Deferred.succeed(release, void 0)
       yield* Fiber.join(reservation)
@@ -418,6 +449,136 @@ describe("Client", () => {
       const error = yield* Effect.flip(exit)
       assert.strictEqual(error.reason._tag, "UnknownError")
       assert.match(error.message, /Transactions cannot use a connection from a different SQLite client/)
+    }))
+
+  it.effect("keeps statements on another client out of an open transaction", () =>
+    Effect.gen(function*() {
+      const storageA = new FakeDurableObjectStorage()
+      const storageB = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storageA as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storageB as unknown as DurableObjectStorage })
+
+      yield* sqlB`CREATE TABLE marker (owner TEXT)`
+      yield* sqlB`INSERT INTO marker (owner) VALUES ('B')`
+
+      assert.deepStrictEqual(yield* sqlA.withTransaction(sqlB`SELECT owner FROM marker`), [{ owner: "B" }])
+    }))
+
+  it.effect("clients over the same storage share its transaction", () =>
+    Effect.gen(function*() {
+      const storage = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const events: Array<string> = []
+
+      yield* sqlA.withTransaction(Effect.andThen(
+        sqlB.afterCommit(Effect.orDie(sqlB.withTransaction(Effect.sync(() => events.push("afterCommit"))))),
+        Effect.sync(() => events.push("body"))
+      ))
+      assert.deepStrictEqual(events, ["body", "afterCommit"])
+    }))
+
+  it.effect("isolates writes on other clients over the same storage from a rolled-back transaction", () =>
+    Effect.gen(function*() {
+      const storage = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlC = yield* makeClient({ db: storage.sql as unknown as SqlStorage })
+      const opened = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+
+      yield* sqlA`CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)`
+      const tx = yield* sqlA.withTransaction(
+        Effect.gen(function*() {
+          yield* sqlA`INSERT INTO test (name) VALUES ('rolled-back')`
+          yield* Deferred.succeed(opened, void 0)
+          yield* Deferred.await(release)
+          return yield* Effect.fail("rollback")
+        })
+      ).pipe(Effect.exit, Effect.forkChild)
+
+      yield* Deferred.await(opened)
+      const write = yield* sqlB`INSERT INTO test (name) VALUES ('committed')`.pipe(
+        Effect.forkChild({ startImmediately: true })
+      )
+      const streamed = yield* sqlC`INSERT INTO test (name) VALUES ('streamed')`.stream.pipe(
+        Stream.runDrain,
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Deferred.succeed(release, void 0)
+      yield* Fiber.join(tx)
+      yield* Fiber.join(write)
+      yield* Fiber.join(streamed)
+
+      assert.deepStrictEqual(yield* sqlB`SELECT * FROM test`, [
+        { id: 1, name: "committed" },
+        { id: 2, name: "streamed" }
+      ])
+    }))
+
+  it.effect("allows queries and transactions on every client over the same storage while a stream is open", () =>
+    Effect.gen(function*() {
+      const storage = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+
+      yield* sqlA`CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)`
+      yield* sqlA`INSERT INTO test (name) VALUES ('hello')`
+
+      const rows = yield* sqlA`SELECT * FROM test`.stream.pipe(
+        Stream.mapEffect((row: any) =>
+          Effect.andThen(
+            sqlB.withTransaction(sqlB`INSERT INTO test (name) VALUES ('world')`),
+            sqlA`SELECT * FROM test WHERE id = ${row.id + 1}`
+          )
+        ),
+        Stream.runCollect
+      )
+
+      assert.deepStrictEqual(rows, [[{ id: 2, name: "world" }]])
+    }))
+
+  it.effect("reserves another client inside a transaction while an outside query on it waits", () =>
+    Effect.gen(function*() {
+      const storage = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const opened = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+
+      yield* sqlA`CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)`
+      const tx = yield* sqlA.withTransaction(
+        Effect.gen(function*() {
+          yield* Deferred.succeed(opened, void 0)
+          yield* Deferred.await(proceed)
+          const connection = yield* sqlB.reserve
+          yield* connection.executeRaw(`INSERT INTO test (name) VALUES ('reserved')`, [])
+        }).pipe(Effect.scoped)
+      ).pipe(Effect.forkChild)
+
+      yield* Deferred.await(opened)
+      const outside = yield* sqlB`SELECT * FROM test`.pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.succeed(proceed, void 0)
+      yield* Fiber.join(tx)
+
+      assert.deepStrictEqual(yield* Fiber.join(outside), [{ id: 1, name: "reserved" }])
+    }))
+
+  it.effect("releases the connection when a reservation is interrupted at any point", () =>
+    Effect.gen(function*() {
+      const blocked: Array<number> = []
+      // The operation budget decides where the reservation yields and is interrupted.
+      for (let budget = 2; budget <= 64; budget++) {
+        const sql = yield* makeClient({ db: new FakeSqlStorage() as unknown as SqlStorage })
+        const holder = yield* Effect.scoped(Effect.andThen(sql.reserve, Effect.never)).pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* Fiber.interrupt(holder)
+        const query = yield* sql`SELECT 1`.pipe(Effect.forkChild({ startImmediately: true }))
+        if (query.pollUnsafe() === undefined) blocked.push(budget)
+      }
+      assert.deepStrictEqual(blocked, [])
     }))
 
   it.effect("caught nested failure rolls back only inner writes and lets the outer transaction commit", () =>

@@ -7,15 +7,29 @@
  * The `--` delimiter is handled before tokenization: everything after it is
  * returned as trailing operands so values that look like options are preserved
  * exactly. A lone `-` is also preserved as a value instead of being interpreted
- * as an option, as are negative numbers such as `-3` or `-3.70`.
+ * as an option, as are negative numbers such as `-3` or `-3.70` and text with
+ * whitespace before any `=`, such as `- item`.
+ *
+ * A cluster stays a single token because only the parser knows which flags are
+ * defined, and therefore whether `-abc` is a cluster or a mistyped option.
  */
 /**
+ * A lexed argument. For options, `raw` is the option as typed, without any
+ * inline value.
+ *
  * @internal
  */
 export type Token =
   | { _tag: "LongOption"; name: string; raw: string; value?: string }
-  | { _tag: "ShortOption"; flag: string; raw: string; value?: string }
+  | ShortOption
   | { _tag: "Value"; value: string }
+
+/**
+ * A short option, or a cluster when `flag` has more than one character.
+ *
+ * @internal
+ */
+export type ShortOption = { _tag: "ShortOption"; flag: string; raw: string; value?: string }
 
 /**
  * @internal
@@ -47,59 +61,55 @@ export function lex(argv: ReadonlyArray<string>): LexResult {
 }
 
 /**
- * Formats a token as an argument. Short option clusters become one argument
- * per flag.
+ * Formats a token as an argument.
  *
  * @internal
  */
 export const formatToken = (token: Token): string => {
   if (token._tag === "Value") return token.value
-  if (token._tag === "LongOption") return token.raw
   // Numeric aliases need long-option syntax to avoid becoming negative numbers.
-  const flag = negativeNumberRegex.test(token.raw) ? `--${token.flag}` : token.raw
+  const flag = token._tag === "ShortOption" && negativeNumberRegex.test(token.raw)
+    ? `--${token.flag}`
+    : token.raw
   return token.value === undefined ? flag : `${flag}=${token.value}`
 }
 
 const negativeNumberRegex = /^-(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
 
-const lexTokens = (args: ReadonlyArray<string>): ReadonlyArray<Token> => {
-  const tokens: Array<Token> = []
+const lexTokens = (args: ReadonlyArray<string>): ReadonlyArray<Token> => args.map(lexToken)
 
-  for (const arg of args) {
-    if (!arg.startsWith("-") || negativeNumberRegex.test(arg)) {
-      tokens.push({ _tag: "Value", value: arg })
-    } else if (arg.startsWith("--")) {
-      const equalIndex = arg.indexOf("=")
-      if (equalIndex !== -1) {
-        const name = arg.slice(2, equalIndex)
-        if (name === "") {
-          tokens.push({ _tag: "Value", value: arg })
-        } else {
-          const value = arg.slice(equalIndex + 1)
-          tokens.push({ _tag: "LongOption", name, raw: arg, value })
-        }
-      } else {
-        tokens.push({ _tag: "LongOption", name: arg.slice(2), raw: arg })
-      }
-    } else if (arg.length > 1) {
-      const flags = arg.slice(1)
-      const equalIndex = flags.indexOf("=")
-      if (equalIndex !== -1) {
-        const chars = Array.from(flags.slice(0, equalIndex))
-        const flag = chars.pop() ?? ""
-        for (const ch of chars) {
-          tokens.push({ _tag: "ShortOption", flag: ch, raw: `-${ch}` })
-        }
-        tokens.push({ _tag: "ShortOption", flag, raw: `-${flag}`, value: flags.slice(equalIndex + 1) })
-      } else {
-        for (const ch of flags) {
-          tokens.push({ _tag: "ShortOption", flag: ch, raw: `-${ch}` })
-        }
-      }
-    } else {
-      tokens.push({ _tag: "Value", value: arg })
-    }
+const lexToken = (arg: string): Token => {
+  const isLong = arg.startsWith("--")
+  const equalIndex = arg.indexOf("=")
+  const raw = equalIndex === -1 ? arg : arg.slice(0, equalIndex)
+  const name = raw.slice(isLong ? 2 : 1)
+
+  // Option names never contain whitespace, so text such as "- item" is a value.
+  if (!arg.startsWith("-") || name === "" || /\s/.test(name) || negativeNumberRegex.test(arg)) {
+    return { _tag: "Value", value: arg }
   }
 
-  return tokens
+  const inline = equalIndex === -1 ? undefined : { value: arg.slice(equalIndex + 1) }
+  return isLong
+    ? { _tag: "LongOption", name, raw, ...inline }
+    : { _tag: "ShortOption", flag: name, raw, ...inline }
+}
+
+/**
+ * Splits a short option cluster into one token per flag, giving any inline
+ * value to the last flag. Returns `undefined` when the token is not a cluster.
+ *
+ * @internal
+ */
+export const splitCluster = (token: Token): Array<ShortOption> | undefined => {
+  if (token._tag !== "ShortOption" || token.flag.length === 1) return undefined
+  // Split by code point, so a single astral character is not a cluster.
+  const flags = Array.from(token.flag)
+  if (flags.length === 1) return undefined
+  return flags.map((flag, i) => ({
+    _tag: "ShortOption",
+    flag,
+    raw: `-${flag}`,
+    ...(i === flags.length - 1 && token.value !== undefined && { value: token.value })
+  }))
 }

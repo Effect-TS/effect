@@ -1763,6 +1763,58 @@
     },
     {
       "name": "schema",
+      "presets": {
+        "interpreter-smoke": [
+          "order-decode-valid",
+          "order-encode-invalid",
+          "record-8-concurrency-4",
+          "record-32-suspended",
+          "tagged-with-fallback-valid"
+        ],
+        "interpreter": [
+          "order-is-valid",
+          "order-decode-valid",
+          "order-decode-invalid",
+          "order-encode-valid",
+          "order-encode-invalid",
+          "single-field-struct-valid",
+          "single-field-struct-array-valid",
+          "object-32-valid-effect",
+          "object-32-invalid-last-effect",
+          "object-32-suspended-middle-valid",
+          "record-32-valid-effect",
+          "record-32-invalid-last-effect",
+          "record-32-valid-all",
+          "record-32-ignore",
+          "record-32-strict",
+          "record-8-concurrency-4",
+          "record-32-transformed-keys-valid",
+          "nested-record-valid",
+          "record-32-suspended",
+          "record-32-suspended-concurrency-4",
+          "array-32-suspended-concurrency-4",
+          "optional-present-valid",
+          "checks-invalid-first",
+          "encoding-check-valid",
+          "transformation-optional-present",
+          "transformation-decode-valid",
+          "transformation-decode-invalid",
+          "transformation-encode-valid",
+          "encoding-chain-8-decode-valid",
+          "encoding-chain-8-encode-valid",
+          "literal-with-fallback-valid",
+          "literal-with-fallback-only",
+          "literal-with-fallback-invalid",
+          "literal-100-valid-first",
+          "tagged-with-fallback-valid",
+          "multi-sentinel-100-valid-first-effect",
+          "recursive-tree-depth-16-valid",
+          "adapter-make-valid",
+          "adapter-decode-exit-valid",
+          "adapter-decode-exit-invalid",
+          "adapter-decode-result-invalid"
+        ]
+      },
       "fixtures": [
         {
           "file": "suites/schema/fixtures/comparison.ts",
@@ -1938,6 +1990,58 @@
               ],
               "path": "invalid",
               "size": 100
+            }
+          ]
+        },
+        {
+          "file": "suites/schema/fixtures/order.ts",
+          "defaults": {
+            "tier": 2,
+            "implementation": "effect",
+            "family": "order",
+            "astTags": [
+              "Objects",
+              "Arrays",
+              "String",
+              "Number"
+            ],
+            "size": 6
+          },
+          "cases": [
+            {
+              "name": "order-is-valid",
+              "export": "isValid",
+              "scenario": "order-is-valid",
+              "operation": "is",
+              "path": "valid"
+            },
+            {
+              "name": "order-decode-valid",
+              "export": "decodeValid",
+              "scenario": "order-decode-valid",
+              "operation": "decode",
+              "path": "valid"
+            },
+            {
+              "name": "order-decode-invalid",
+              "export": "decodeInvalid",
+              "scenario": "order-decode-invalid",
+              "operation": "decode",
+              "path": "invalid"
+            },
+            {
+              "name": "order-encode-valid",
+              "export": "encodeValid",
+              "scenario": "order-encode-valid",
+              "operation": "encode",
+              "path": "valid"
+            },
+            {
+              "name": "order-encode-invalid",
+              "export": "encodeInvalid",
+              "scenario": "order-encode-invalid",
+              "operation": "encode",
+              "path": "invalid"
             }
           ]
         },
@@ -2141,6 +2245,18 @@
               "size": 1
             },
             {
+              "name": "transformation-optional-present",
+              "export": "transformationOptionalPresent",
+              "scenario": "transformation-optional-present",
+              "family": "transformation",
+              "astTags": [
+                "String",
+                "Transformation"
+              ],
+              "path": "valid",
+              "size": 1
+            },
+            {
               "name": "transformation-decode-invalid",
               "export": "transformationDecodeInvalid",
               "scenario": "transformation-decode-invalid",
@@ -2213,6 +2329,43 @@
               ],
               "path": "valid",
               "size": 32
+            },
+            {
+              "name": "single-field-struct-valid",
+              "export": "singleFieldStruct",
+              "scenario": "single-field-struct-valid",
+              "family": "objects",
+              "astTags": [
+                "Objects",
+                "String"
+              ],
+              "path": "valid",
+              "size": 1
+            },
+            {
+              "name": "single-field-struct-array-valid",
+              "export": "singleFieldStructArray",
+              "scenario": "single-field-struct-array-valid",
+              "family": "arrays",
+              "astTags": [
+                "Arrays",
+                "Objects",
+                "String"
+              ],
+              "path": "valid",
+              "size": 6
+            },
+            {
+              "name": "nested-record-valid",
+              "export": "nestedRecord",
+              "scenario": "nested-record-valid",
+              "family": "records",
+              "astTags": [
+                "Objects",
+                "String"
+              ],
+              "path": "valid",
+              "size": 1
             },
             {
               "name": "optional-valid",
@@ -2293,6 +2446,67 @@
               "size": 32
             },
             {
+              "name": "record-8-concurrency-4",
+              "export": "record8Concurrent4",
+              "scenario": "record-8-concurrency-4",
+              "family": "records",
+              "astTags": [
+                "Objects",
+                "String"
+              ],
+              "path": "valid",
+              "size": 8
+            },
+            {
+              "name": "record-32-valid-all",
+              "export": "record32ValidAll",
+              "scenario": "record-32-valid-all",
+              "family": "records",
+              "astTags": [
+                "Objects",
+                "String"
+              ],
+              "path": "valid",
+              "size": 32
+            },
+            {
+              "name": "record-32-ignore",
+              "export": "record32Ignore",
+              "scenario": "record-32-ignore",
+              "family": "records",
+              "astTags": [
+                "Objects",
+                "String"
+              ],
+              "path": "valid",
+              "size": 32
+            },
+            {
+              "name": "record-32-strict",
+              "export": "record32Strict",
+              "scenario": "record-32-strict",
+              "family": "records",
+              "astTags": [
+                "Objects",
+                "String"
+              ],
+              "path": "valid",
+              "size": 32
+            },
+            {
+              "name": "record-32-suspended",
+              "export": "record32Suspended",
+              "scenario": "record-32-suspended",
+              "family": "records",
+              "astTags": [
+                "Objects",
+                "String",
+                "Transformation"
+              ],
+              "path": "valid",
+              "size": 32
+            },
+            {
               "name": "record-32-suspended-concurrency-4",
               "export": "record32SuspendedConcurrent4",
               "scenario": "record-32-suspended-concurrency-4",
@@ -2328,6 +2542,45 @@
               ],
               "path": "valid",
               "size": 100
+            },
+            {
+              "name": "literal-with-fallback-valid",
+              "export": "literalWithFallbackValid",
+              "scenario": "literal-with-fallback-valid",
+              "family": "union",
+              "astTags": [
+                "Union",
+                "Literal",
+                "String"
+              ],
+              "path": "valid",
+              "size": 4
+            },
+            {
+              "name": "literal-with-fallback-only",
+              "export": "literalWithFallbackOnly",
+              "scenario": "literal-with-fallback-only",
+              "family": "union",
+              "astTags": [
+                "Union",
+                "Literal",
+                "String"
+              ],
+              "path": "valid",
+              "size": 4
+            },
+            {
+              "name": "literal-with-fallback-invalid",
+              "export": "literalWithFallbackInvalid",
+              "scenario": "literal-with-fallback-invalid",
+              "family": "union",
+              "astTags": [
+                "Union",
+                "Literal",
+                "String"
+              ],
+              "path": "invalid",
+              "size": 4
             },
             {
               "name": "homogeneous-union-100-invalid",
