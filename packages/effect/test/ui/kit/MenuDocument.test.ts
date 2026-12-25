@@ -597,6 +597,25 @@ describe("Menu in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("a filter's input is a stop of its arrow keys, unless filtering highlights on its own", () =>
+    Effect.gen(function*() {
+      for (const autoHighlight of [false, true]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* mountCommands({ items: ["one", "two"], filter: true, autoHighlight })
+          const seen: Array<unknown> = []
+          keydown(byId("commands"), "ArrowDown")
+          yield* tick
+          for (const key of ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown"]) {
+            keydown(item("filter"), key)
+            yield* tick
+            seen.push(...lit(), "")
+          }
+          assert.strictEqual(seen.join(), autoHighlight ? "two,,one,,two,,one," : ",two,,,one,")
+          assert.strictEqual(document.activeElement, item("filter"))
+        }))
+      }
+    }))
+
   it.effect("the pointer coming back to a trigger reopens the menu at once while it still fades out", () =>
     Effect.gen(function*() {
       const { finish } = yield* holdExits

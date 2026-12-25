@@ -128,8 +128,9 @@
  * or Meta, Escape included, are left to the browser.
  *
  * With a filter, focus stays in the input and the highlighted item is its
- * `aria-activedescendant`. The arrow keys move the highlight, Enter picks
- * the item, and Space picks it while the input is empty. Home and End
+ * `aria-activedescendant`. The arrow keys move the highlight and pass
+ * through the input on their way round, except with `autoHighlight`. Enter
+ * picks the item, and Space picks it while the input is empty. Home and End
  * move the caret once there's text.
  *
  * **Pointer**
@@ -1164,11 +1165,13 @@ const navigate = (model: MenuModel, $: MenuUpdate, key: string) => {
     last: items.length - 1,
     orientation: props.orientation ?? "vertical",
     rtl: rtlOf($, model.rtl),
-    loop: props.loopFocus !== false ? "wrap" : "none"
+    loop: props.loopFocus === false ? "none" : filteringOf(props) && !props.autoHighlight ? "escape" : "wrap"
   })
   const item = items[index ?? -1]
   return item === undefined
-    ? $.set(model)
+    ? index === -1
+      ? commit($, model, UiStruct.evolve(model, { active: null, activeSource: "keyboard", pointer: null }), "keyboard")
+      : $.set(model)
     : commit(
       $,
       model,
