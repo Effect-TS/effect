@@ -409,9 +409,35 @@ const nonEmpty = Option.liftPredicate((text: string) => text !== "")
 const normalizeLabel = (label: string): string =>
   trim(label, " \t\n").replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
 
+// The end of a bare link destination, or -1 when its parentheses are unbalanced.
+const destinationEnd = (source: string, start: number): number => {
+  let open = 0
+  let end = start
+  for (; end < source.length; end++) {
+    const char = source[end]
+    if (char === "\\" && reEscapable.test(source[end + 1] ?? "")) {
+      end++
+    } else if (char === "(") {
+      // Bound repeated scans of nested destinations with a 32-level limit.
+      if (++open > 32) {
+        break
+      }
+    } else if (char === ")") {
+      if (open === 0) {
+        break
+      }
+      open--
+    } else if (char <= " ") {
+      break
+    }
+  }
+  return open === 0 ? end : -1
+}
+
 const parse = (
   input: string,
-  options: Options = {}
+  sourceLength: number,
+  options: Options
 ): { readonly document: Markdown.Document; readonly problems: ReadonlyArray<Problem> } => {
   const problems: Array<Problem> = []
   const report = (type: keyof typeof guidance, line: number, column = 0) =>
@@ -424,7 +450,7 @@ const parse = (
     })
   let paddedCells = 0
   const definitions = new Map<string, LinkTarget>()
-  let referenceBudget = Math.max(input.length, minReferenceBudget)
+  let referenceBudget = Math.max(sourceLength, minReferenceBudget)
   // Inline wrapper depths, so each wrap checks only its direct children.
   const depths = new Map<RawInline, number>()
   const footnotes = new Set<string>()
@@ -579,7 +605,10 @@ const parse = (
         continue
       }
       const definition = reDefinition.exec(block.text)
-      if (definition === null || isBlank(definition[1])) {
+      if (
+        definition === null || isBlank(definition[1]) ||
+        (definition[3] !== undefined && destinationEnd(definition[3], 0) !== definition[3].length)
+      ) {
         return
       }
       const label = normalizeLabel(definition[1])
@@ -1399,28 +1428,12 @@ const parse = (
         return result === null ? null : unescape(result[1])
       }
       const start = pos
-      let open = 0
-      for (; pos < subject.length; pos++) {
-        const char = subject[pos]
-        if (char === "\\" && reEscapable.test(subject[pos + 1] ?? "")) {
-          pos++
-        } else if (char === "(") {
-          // Bound repeated scans of nested destinations with a 32-level limit.
-          if (++open > 32) {
-            break
-          }
-        } else if (char === ")") {
-          if (open === 0) {
-            break
-          }
-          open--
-        } else if (char <= " ") {
-          break
-        }
+      const end = destinationEnd(subject, start)
+      if (end === -1 || (end === start && subject[end] !== ")")) {
+        return null
       }
-      return open !== 0 || (pos === start && subject[pos] !== ")")
-        ? null
-        : unescape(subject.slice(start, pos))
+      pos = end
+      return unescape(subject.slice(start, end))
     }
     const linkTitle = (): string | null => {
       const result = match(
@@ -2267,7 +2280,7 @@ export const parseDocument = <
       }
     }
   }
-  const parsed = parse(body, {
+  const parsed = parse(body, input.length, {
     island: islands === undefined && inlineIslands === undefined
       ? undefined
       : islandCheck(islands ?? {}, inlineIslands ?? {})

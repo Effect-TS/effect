@@ -1010,6 +1010,30 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     assert.deepStrictEqual(problems.map((problem) => problem.line), [7])
   })
 
+  it("counts frontmatter toward the source length that limits references", () => {
+    const { problems } = parseMarkdownLenient(
+      lines("---", `title: ${"a".repeat(80_000)}`, "---", "[a] [a] [a] [a]", "", `[a]: ${"/".padEnd(20_000, "a")}`),
+      { frontmatter: Schema.Struct({ title: Schema.String }) }
+    )
+
+    assert.deepStrictEqual(problems, [])
+  })
+
+  it("ignores a definition whose URL has unbalanced parentheses", () => {
+    const { document, problems } = parseMarkdownLenient(
+      lines("[map][id]", "", "[id]: /wrong)", "", "[id]: /right(1)\\)")
+    )
+
+    assert.deepStrictEqual(document.blocks.map((block) => block._tag === "Paragraph" ? block.content : block), [
+      [{ _tag: "Link", url: "/right(1))", title: Option.none(), content: [{ _tag: "Text", value: "map" }] }],
+      [
+        { _tag: "Link", url: "/right(1))", title: Option.none(), content: [{ _tag: "Text", value: "id" }] },
+        { _tag: "Text", value: ": /wrong)" }
+      ]
+    ])
+    assert.deepStrictEqual(problems, [])
+  })
+
   // A quadratic regression exceeds the default timeout. Each family gets its own
   // budget, which keeps headroom on loaded CI runners and names the regressing family.
   describe("parses long runs of one construct in linear time", () => {
