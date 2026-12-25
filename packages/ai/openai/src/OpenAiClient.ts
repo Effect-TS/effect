@@ -293,7 +293,7 @@ export const make = Effect.fnUntraced(
     ] => {
       const stream = response.stream.pipe(
         Stream.decodeText(),
-        Stream.pipeThroughChannel(Sse.decode()),
+        Stream.pipeThroughChannel(Sse.decode({ ignoreRetry: true })),
         // Some OpenAI-compatible servers end the stream with `data: [DONE]`
         Stream.takeWhile((event) => event.data !== "[DONE]"),
         Stream.mapEffect((event) => decodeResponseStreamEvent(event.data)),
@@ -303,7 +303,7 @@ export const make = Effect.fnUntraced(
           event.type === "response.failed"
         ),
         Stream.catchTags({
-          // TODO: handle SSE retries
+          // Unreachable: `ignoreRetry` skips retry directives
           Retry: (error) => Stream.die(error),
           SseError: (error) => Stream.fail(Errors.mapSseError(error, "createResponseStream")),
           HttpClientError: (error) => Stream.fromEffect(Errors.mapHttpClientError(error, "createResponseStream")),
