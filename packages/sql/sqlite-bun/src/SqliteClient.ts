@@ -11,7 +11,9 @@
  * synchronous. Database export, extension loading, and streaming queries are
  * supported; `updateValues` is not. Streams read rows synchronously in chunks
  * and hold the connection and SQLite's read lock until they end, so queries
- * that run per row need the same transaction as the stream.
+ * that run per row need the same transaction as the stream. Run a streamed write
+ * with `RETURNING` in a transaction if it may stop early. Otherwise a failed
+ * commit is a defect or, depending on the Bun version, not reported at all.
  *
  * @stability unstable
  * @since 4.0.0

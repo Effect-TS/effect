@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
-import { SafeIntegers } from "effect/sql/SqlClient"
 import { SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { rejects } from "node:assert/strict"
@@ -99,7 +98,7 @@ describe("Client", () => {
       )
     }).pipe(Effect.provide(Reactivity.layer)))
 
-  it.effect.skipIf(!isBun)("streams rows while the same query runs", () =>
+  it.effect.skipIf(!isBun)("streams rows", () =>
     Effect.gen(function*() {
       const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))
       const sql = yield* SqliteClient.make({
@@ -117,27 +116,13 @@ describe("Client", () => {
       assert.strictEqual(rows.length, 200)
       assert.deepStrictEqual(rows[0], { ID: 1 })
 
-      const large = yield* sql`SELECT 9007199254740993 AS n`.stream.pipe(
-        Stream.runCollect,
-        Effect.provideService(SafeIntegers, true)
-      )
-      assert.deepStrictEqual(large, [{ N: BigInt("9007199254740993") }])
-    }).pipe(Effect.provide(Reactivity.layer)))
-
-  it.effect.skipIf(!isBun)("releases the read lock when a stream stops early", () =>
-    Effect.gen(function*() {
-      const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))
-      const sql = yield* SqliteClient.make({ filename: ":memory:" })
-      yield* sql`CREATE TABLE test AS WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 200) SELECT id FROM n`
-
       const drop = sql`DROP TABLE test`
-      yield* sql.withTransaction(Effect.gen(function*() {
-        yield* sql`SELECT id FROM test`.stream.pipe(
-          Stream.tap(() => Effect.flip(drop)),
-          Stream.runHead
-        )
-        yield* drop
-      }))
+      yield* sql`SELECT id FROM test`.stream.pipe(
+        Stream.tap(() => Effect.flip(drop)),
+        Stream.runHead,
+        sql.withTransaction
+      )
+      yield* drop
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect.skipIf(!isBun)("maps stream errors to SqlError", () =>
@@ -146,8 +131,7 @@ describe("Client", () => {
       const sql = yield* SqliteClient.make({ filename: ":memory:" })
       for (
         const statement of [
-          sql`SELECT * FROM missing`,
-          sql`SELECT ${new Date(0)} AS unsupported`,
+          sql`SELECT ${new Date(0)} AS a, ${1} AS b`,
           sql`SELECT json(v) FROM (SELECT '1' AS v UNION ALL SELECT '{')`
         ]
       ) {

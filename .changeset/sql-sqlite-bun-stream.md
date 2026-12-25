@@ -2,4 +2,4 @@
 "@effect/sql-sqlite-bun": patch
 ---
 
-Support streaming queries in `SqliteClient`, reading rows incrementally instead of dying with "executeStream not implemented".
+Support `.stream` queries in `SqliteClient`, which previously died with "executeStream not implemented".
