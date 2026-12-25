@@ -220,6 +220,30 @@ export const findRecoverableError = <E>(self: Cause.Cause<E>): Result.Result<E, 
   hasDies(self) ? Result.fail(causeElectDefects(self) as Cause.Cause<never>) : findError(self)
 
 /** @internal */
+export const causeRejectErrors = <E, EB, X>(
+  self: Cause.Cause<E>,
+  error: E,
+  filter: Filter.Filter<E, EB, X>,
+  result: Result.Failure<EB, X>
+): Cause.Cause<X> => {
+  if (self.reasons.length === 1 && Object.is(result.failure, error)) {
+    return self as any as Cause.Cause<X>
+  }
+  const reasons: Array<Cause.Reason<X>> = []
+  let first = true
+  for (const reason of self.reasons) {
+    if (!isFailReason(reason)) {
+      reasons.push(reason)
+      continue
+    }
+    const rejected = first ? result : filter(reason.error)
+    first = false
+    if (Result.isFailure(rejected)) reasons.push(new Fail(rejected.failure, reason.annotations))
+  }
+  return causeFromReasons(reasons)
+}
+
+/** @internal */
 export const findDie = <E>(self: Cause.Cause<E>): Result.Result<Cause.Die, Cause.Cause<E>> => {
   const reason = self.reasons.find(isDieReason)
   return reason ? Result.succeed(reason) : Result.fail(self)
@@ -3172,21 +3196,7 @@ export const catchFilter: {
       const result = filter(error.success)
       if (Result.isSuccess(result)) return f(result.success)
       if (orElse) return orElse(result.failure)
-      if (cause.reasons.length === 1 && Object.is(result.failure, error.success)) {
-        return failCause(cause as any as Cause.Cause<E3>)
-      }
-      const reasons: Array<Cause.Reason<any>> = []
-      let first = true
-      for (const reason of cause.reasons) {
-        if (!isFailReason(reason)) {
-          reasons.push(reason)
-          continue
-        }
-        const rejected = first ? result : filter(reason.error)
-        first = false
-        if (Result.isFailure(rejected)) reasons.push(new Fail(rejected.failure, reason.annotations))
-      }
-      return failCause(causeFromReasons(reasons))
+      return failCause(causeRejectErrors(cause, error.success, filter, result) as any as Cause.Cause<E3>)
     })
 )
 

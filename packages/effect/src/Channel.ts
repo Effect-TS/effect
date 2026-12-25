@@ -35,11 +35,12 @@ import * as Context from "./Context.ts"
 import * as Effect from "./Effect.ts"
 import * as Exit from "./Exit.ts"
 import * as Fiber from "./Fiber.ts"
-import type * as Filter from "./Filter.ts"
+import * as Filter from "./Filter.ts"
 import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity as identity_ } from "./Function.ts"
 import * as Count from "./internal/count.ts"
 import {
+  causeRejectErrors,
   ClockRef,
   endSpan,
   findRecoverableError,
@@ -5240,25 +5241,7 @@ export const catchIf: {
   InErr & InErr1 & InErr2,
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
-> =>
-  catch_(
-    self,
-    (err): Channel<
-      OutElem1 | OutElem2,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      return predicate(err)
-        ? f(err)
-        : orElse
-        ? orElse(err)
-        : fail(err as any) as any
-    }
-  ))
+> => catchFilter(self, Filter.fromPredicate(predicate), f, orElse) as any)
 
 /**
  * Recovers from typed channel errors selected by a `Filter`.
@@ -5415,9 +5398,9 @@ export const catchFilter: {
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
 > =>
-  catch_(
+  catchCause(
     self,
-    (err): Channel<
+    (cause): Channel<
       OutElem1 | OutElem2,
       OutErr1 | OutErr2,
       OutDone1 | OutDone2,
@@ -5426,12 +5409,14 @@ export const catchFilter: {
       InDone1 & InDone2,
       Env1 | Env2
     > => {
-      const result = filter(err)
-      return Result.isFailure(result)
-        ? orElse
-          ? orElse(result.failure)
-          : fail(result.failure as any) as any
-        : f(result.success)
+      const error = findRecoverableError(cause)
+      if (Result.isFailure(error)) return failCause(error.failure) as any
+      const result = filter(error.success)
+      return Result.isSuccess(result)
+        ? f(result.success)
+        : orElse
+        ? orElse(result.failure)
+        : failCause(causeRejectErrors(cause, error.success, filter, result)) as any
     }
   ))
 
@@ -5792,27 +5777,15 @@ export const catchReason: {
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
 > =>
-  catch_(
+  catchIf(
     self,
-    (error): Channel<
-      OutElem1 | Exclude<OutElem2, Types.unassigned>,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      if (isTagged(error, errorTag) && hasProperty(error, "reason")) {
-        const reason = error.reason as Types.ExcludeReason<Types.ExtractTag<Types.NoInfer<OutErr>, K>, RK>
-        if (isTagged(reason, reasonTag)) {
-          return f(reason as any, error as any)
-        }
-        return orElse ? orElse(reason, error as any) as any : fail(error) as any
-      }
-      return fail(error) as any
-    }
-  ))
+    ((error: any) =>
+      isTagged(error, errorTag) &&
+      hasProperty(error, "reason") &&
+      (orElse !== undefined || isTagged(error.reason, reasonTag))) as any,
+    (error: any): Channel<any, any, any, any, any, any, any> =>
+      isTagged(error.reason, reasonTag) ? f(error.reason as any, error) : orElse!(error.reason, error)
+  ) as any)
 
 /**
  * Catches multiple reasons within a tagged error using an object of handlers.
@@ -5979,22 +5952,20 @@ export const catchReasons: {
   >
 } = dual((args) => isChannel(args[0]), (self, errorTag, cases, orElse) => {
   let keys: Set<string>
-  return catch_(self, (error) => {
-    if (
+  const hasCase = (tag: string) => (keys ??= new Set(Object.keys(cases))).has(tag)
+  return catchIf(
+    self,
+    ((error: any) =>
       isTagged(error, errorTag) &&
       hasProperty(error, "reason") &&
       hasProperty(error.reason, "_tag") &&
-      String.isString(error.reason._tag)
-    ) {
-      const reason = error.reason as { readonly _tag: string }
-      keys ??= new Set(Object.keys(cases))
-      if (keys.has(reason._tag)) {
-        return (cases as any)[reason._tag](reason as any, error)
-      }
-      return orElse ? orElse(reason, error) as any : fail(error) as any
+      String.isString(error.reason._tag) &&
+      (orElse !== undefined || hasCase(error.reason._tag))) as any,
+    (error: any) => {
+      const reason = error.reason
+      return hasCase(reason._tag) ? (cases as any)[reason._tag](reason, error) : orElse!(reason, error)
     }
-    return fail(error) as any
-  })
+  ) as any
 })
 
 /**

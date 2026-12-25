@@ -1674,6 +1674,34 @@ describe("Stream", () => {
           }
         }))
 
+      it.effect("handlers that do not match keep the trace and the other errors", () =>
+        Effect.gen(function*() {
+          class CloseError extends Data.TaggedError("CloseError") {}
+          class QueryError extends Data.TaggedError("QueryError")<{ readonly reason: MixedError | CloseError }> {}
+          const queryError = new QueryError({ reason: error })
+          const closeError = new CloseError()
+          const self: Stream.Stream<never, QueryError | CloseError | MixedError> = Stream.fromEffect(
+            Effect.acquireUseRelease(
+              Effect.void,
+              () => Effect.fail(queryError).pipe(Effect.withSpan("query")),
+              () => Effect.fail(closeError)
+            )
+          )
+          const skipped: Record<string, Stream.Stream<unknown, unknown>> = {
+            catchTag: Stream.catchTag(self, "MixedError", () => recovered),
+            catchTags: Stream.catchTags(self, { MixedError: () => recovered }),
+            catchIf: Stream.catchIf(self, () => false, () => recovered),
+            catchFilter: Stream.catchFilter(self, Result.fail, () => recovered),
+            catchReason: Stream.catchReason(self, "QueryError", "CloseError", () => recovered),
+            catchReasons: Stream.catchReasons(self, "QueryError", { CloseError: () => recovered })
+          }
+          for (const [name, stream] of Object.entries(skipped)) {
+            const exit = yield* Effect.exit(Stream.runDrain(stream))
+            assert.deepStrictEqual(reasonsOf(exit), [["Fail", queryError], ["Fail", closeError]], name)
+            assert.include(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "", "at query", name)
+          }
+        }))
+
       it.effect("error mapping keeps defects and interrupts", () =>
         Effect.gen(function*() {
           const self = failWith(Cause.makeFailReason(error), Cause.makeInterruptReason(1), Cause.makeDieReason(defect))
