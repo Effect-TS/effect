@@ -44,6 +44,33 @@ const config = (overrides: InlineConfig = {}): InlineConfig => ({
   server: { preTransformRequests: false, watch: null, ...overrides.server }
 })
 
+// Vite picks a port for `port: 0` by closing a probe socket and binding the port
+// later, so another socket can take it first. This server binds port 0 itself.
+const serve = async (overrides: Omit<InlineConfig, "server"> = {}) => {
+  const server = await createServer(
+    config({ ...overrides, server: { middlewareMode: true, ws: false } })
+  )
+  const http = createHttpServer((request, response) =>
+    server.middlewares(request, response, () => {
+      response.statusCode = 418
+      response.end("fallback")
+    })
+  )
+  http.listen(0, "127.0.0.1")
+  await once(http, "listening")
+  return {
+    server,
+    http,
+    origin: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
+    // Like Vite's own server, drops open connections while the plugins close.
+    close: async () => {
+      const closed = new Promise<void>((resolve) => http.close(() => resolve()))
+      http.closeAllConnections()
+      await Promise.all([closed, server.close()])
+    }
+  }
+}
+
 const deferred = () => {
   let resolve!: () => void
   const promise = new Promise<void>((done) => {
@@ -56,16 +83,9 @@ describe("HtmlServerVite.plugin", () => {
   it(
     "renders pages through the server entry in dev and leaves modules to Vite",
     async () => {
-      const server = await createServer(
-        config({ server: { port: 0, strictPort: false } })
-      )
-      await server.listen()
+      const { close, origin, server } = await serve()
       try {
-        // Close each connection so fetch does not reuse a socket closed by `server.restart()`.
-        const get = (url: string) =>
-          fetch(new URL(url, server.resolvedUrls!.local[0]!), {
-            headers: { connection: "close" }
-          })
+        const get = (url: string) => fetch(new URL(url, origin))
 
         const home = await get("/")
         expect(home.status).toBe(200)
@@ -88,7 +108,7 @@ describe("HtmlServerVite.plugin", () => {
         expect(restarted.status).toBe(200)
         expect(await restarted.text()).toContain("<h1>Home</h1>")
       } finally {
-        await server.close()
+        await close()
       }
     },
     60_000
@@ -116,17 +136,15 @@ describe("HtmlServerVite.plugin", () => {
           })
         }
       }
-      const server = await createServer(config({
-        server: { port: 0, strictPort: false, ws: false },
+      const { close, origin } = await serve({
         plugins: [plugin({ entry: "/src/entry.server.ts" }), worker]
-      }))
-      await server.listen()
+      })
       try {
-        const home = await fetch(server.resolvedUrls!.local[0]!)
+        const home = await fetch(origin)
         expect(home.status).toBe(200)
         expect(await home.text()).toContain("/@vite/client")
       } finally {
-        await server.close()
+        await close()
       }
     },
     60_000
@@ -378,20 +396,9 @@ describe("HtmlServerVite.plugin", () => {
     "serves dev SSR under a non-root Vite base with single-prefixed links and assets",
     async () => {
       // In middleware mode, Vite passes requests outside the base on.
-      const server = await createServer(
-        config({ base: "/docs/", server: { middlewareMode: true, ws: false } })
-      )
-      const http = createHttpServer((request, response) =>
-        server.middlewares(request, response, () => {
-          response.statusCode = 418
-          response.end("fallback")
-        })
-      )
-      http.listen(0)
-      await once(http, "listening")
+      const { close, origin } = await serve({ base: "/docs/" })
       try {
-        const { port } = http.address() as AddressInfo
-        const get = (url: string) => fetch(new URL(url, `http://localhost:${port}`))
+        const get = (url: string) => fetch(new URL(url, origin))
 
         const person = await get("/docs/people/1")
         expect(person.status).toBe(200)
@@ -402,8 +409,7 @@ describe("HtmlServerVite.plugin", () => {
 
         expect((await get("/docs-other/people/1")).status).toBe(418)
       } finally {
-        http.close()
-        await server.close()
+        await close()
       }
     },
     60_000
@@ -536,17 +542,10 @@ describe("HtmlServerVite.plugin", () => {
     const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-nonce-"))
     const sharedConfig = { html: { cspNonce: placeholder }, cacheDir: path.join(dir, "cache") }
     try {
-      const server = await createServer(config({
-        ...sharedConfig,
-        server: { port: 0, strictPort: false, ws: false },
-        plugins: [plugin({ entry })]
-      }))
+      const { close, origin } = await serve({ ...sharedConfig, plugins: [plugin({ entry })] })
       try {
-        await server.listen()
         const get = async (nonce: string) => {
-          const response = await fetch(server.resolvedUrls!.local[0]!, {
-            headers: { connection: "close", "x-nonce": nonce }
-          })
+          const response = await fetch(origin, { headers: { "x-nonce": nonce } })
           expect(response.status).toBe(200)
           return response.text()
         }
@@ -555,7 +554,7 @@ describe("HtmlServerVite.plugin", () => {
         expectNonce(second, "dev-2")
         expect(second).not.toContain("nonce=\"dev-1\"")
       } finally {
-        await server.close()
+        await close()
       }
 
       const clientOutDir = path.join(dir, "client")
@@ -634,47 +633,51 @@ describe("HtmlServerVite.plugin", () => {
           })
         }
       }
-      const server = await createServer(config({
-        server: { port: 0, strictPort: false },
+      const { close, http, origin, server } = await serve({
         plugins: [closes, plugin({ entry: "/src/entry.lifecycle.ts" })]
-      }))
-      await server.listen()
-      const origin = server.resolvedUrls!.local[0]!
-      const get = async () => (await fetch(origin)).text()
+      })
+      try {
+        const get = async () => (await fetch(origin)).text()
 
-      // A client that leaves while the entry is still evaluating.
-      const leaving = new AbortController()
-      const left = fetch(origin, { signal: leaving.signal }).catch(() => {})
-      await evaluating.promise
-      leaving.abort()
-      await left
-      await firstClosed.promise
-      resume.resolve()
-      expect(await get()).toBe("v1")
+        // A client that leaves while the entry is still evaluating.
+        const leaving = new AbortController()
+        const left = fetch(origin, { signal: leaving.signal }).catch(() => {})
+        await evaluating.promise
+        leaving.abort()
+        await left
+        await firstClosed.promise
+        resume.resolve()
+        expect(await get()).toBe("v1")
 
-      const ssr = server.environments.ssr
-      const entry = await ssr.moduleGraph.getModuleByUrl(
-        "/src/entry.lifecycle.ts"
-      )
-      await ssr.reloadModule(entry!)
+        const ssr = server.environments.ssr
+        const entry = await ssr.moduleGraph.getModuleByUrl(
+          "/src/entry.lifecycle.ts"
+        )
+        await ssr.reloadModule(entry!)
 
-      // A v2 request still running when the server closes. Its handler goes
-      // on once the HTTP server has closed.
-      const held = fetch(origin).catch(() => {})
-      await responding.promise
-      await finalizedV1.promise
-      once(server.httpServer!, "close").then(() => release.resolve())
-      await server.close()
-      events.push("closed")
-      await held
-      expect(events).toEqual([
-        "finalizing v1",
-        "finalized v1",
-        "handled v2",
-        "finalizing v2",
-        "finalized v2",
-        "closed"
-      ])
+        // A v2 request still running when the server closes. Its handler goes
+        // on once the HTTP server has closed.
+        const held = fetch(origin).catch(() => {})
+        await responding.promise
+        await finalizedV1.promise
+        once(http, "close").then(() => release.resolve())
+        await close()
+        events.push("closed")
+        await held
+        expect(events).toEqual([
+          "finalizing v1",
+          "finalized v1",
+          "handled v2",
+          "finalizing v2",
+          "finalized v2",
+          "closed"
+        ])
+      } finally {
+        // Closing waits for the handlers, which a failure can leave gated.
+        resume.resolve()
+        release.resolve()
+        await close()
+      }
     },
     60_000
   )
