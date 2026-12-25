@@ -22,6 +22,16 @@ import { collectGarbage } from "./utils/gc.ts"
 const waitUntil = (predicate: () => boolean) =>
   Effect.repeat(Effect.andThen(Effect.yieldNow, Effect.sync(predicate)), { until: (done) => done })
 
+const provideFailingLogger = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provideService(References.UnhandledLogLevel, "Error"),
+    Effect.provide(Logger.layer([
+      Logger.make(() => {
+        throw new Error("logger failed")
+      })
+    ]))
+  )
+
 describe("Pool", () => {
   it.effect("admits requests in FIFO order when a borrower immediately reacquires", () =>
     Effect.gen(function*() {
@@ -205,14 +215,34 @@ describe("Pool", () => {
       yield* Effect.exit(Scope.close(borrower, Exit.void))
       for (let i = 0; i < 10; i++) yield* Effect.yieldNow
       assert.isDefined(closing.pollUnsafe())
-    }).pipe(
-      Effect.provideService(References.UnhandledLogLevel, "Error"),
-      Effect.provide(Logger.layer([
-        Logger.make(() => {
-          throw new Error("logger failed")
-        })
-      ]))
-    ))
+    }).pipe(provideFailingLogger))
+
+  it.effect("shutdown releases every item when releasing an idle item and logging the failure both fail", () =>
+    Effect.gen(function*() {
+      let acquired = 0
+      const events: Array<string> = []
+      const allowRelease = yield* Deferred.make<void>()
+      const owner = yield* Scope.make()
+      yield* Scope.addFinalizer(owner, Effect.sync(() => events.push("owner-dependency-released")))
+      const releases = [
+        Effect.andThen(Deferred.await(allowRelease), Effect.sync(() => events.push("invalidated-released"))),
+        Effect.die("release failed"),
+        Effect.sync(() => events.push("idle-released"))
+      ]
+      const pool = yield* Pool.make({
+        acquire: Effect.acquireRelease(Effect.sync(() => acquired++), (id) => releases[id]),
+        size: 3
+      }).pipe(Scope.provide(owner))
+      yield* Effect.forkChild(Pool.invalidate(pool, 0), { startImmediately: true })
+      const closing = yield* Effect.forkChild(Scope.close(owner, Exit.void), { startImmediately: true })
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow
+      const eventsWhileReleasing = [...events]
+      yield* Deferred.succeed(allowRelease, undefined)
+      const exit = yield* Fiber.await(closing)
+      deepStrictEqual(eventsWhileReleasing, ["idle-released"])
+      deepStrictEqual(events, ["idle-released", "invalidated-released", "owner-dependency-released"])
+      assert.isTrue(Exit.isFailure(exit))
+    }).pipe(provideFailingLogger))
 
   it.effect("a later finalizer of the pool's scope can get an item after idle items expire", () =>
     Effect.gen(function*() {
