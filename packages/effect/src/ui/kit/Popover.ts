@@ -288,6 +288,7 @@ import { type Attributed, attrSelector, flag, idOf, idSelector, type Keyed, with
 import { detachedChannel } from "./internal/detached.ts"
 import { drifted, onRest, watchHoverArea } from "./internal/hoverArea.ts"
 import { isHover, methodOf, Point, pointOf } from "./internal/interaction.ts"
+import { steadyStart } from "./internal/presence.ts"
 import { sleep } from "./internal/sleep.ts"
 import { atDocumentOrigin } from "./internal/topLayer.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
@@ -1263,7 +1264,7 @@ export const Popover = Html.component({
             : viewport
         })
         const popupPart = p.part(dialog.popup, (b) => {
-          const popup = placed(b).attr("data-instant", instant)
+          const popup = placed(b).attr("data-instant", instant).forward(steadyStart(transitionStatus))
           return dialog.mounted
             ? popup.onMount(
               TrackSwitch({ open, trigger: active, positionerId })

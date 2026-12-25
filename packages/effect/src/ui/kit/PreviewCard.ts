@@ -221,7 +221,7 @@ import { lineUnder } from "./internal/inlineRect.ts"
 import { isHover, onHover, Point, pointOf } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
 import { listenOutside, watchRemoval } from "./internal/outside.ts"
-import { makeTrackPresence, returningFocus } from "./internal/presence.ts"
+import { makeTrackPresence, returningFocus, steadyStart } from "./internal/presence.ts"
 import { sleep } from "./internal/sleep.ts"
 import { layered, portalBox, portalStyle } from "./internal/topLayer.ts"
 import { statusOf, transitionAttrs, type TransitionStatus } from "./internal/transition.ts"
@@ -1277,7 +1277,7 @@ export const PreviewCard = Html.component({
           id: popupId,
           tabindex: "-1",
           "data-instant": instant
-        })
+        }).forward(steadyStart(transitionStatus))
     )
 
     const arrowStyle = Positioning.arrowStyle(side)

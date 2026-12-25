@@ -3,9 +3,10 @@ import * as Queue from "../../../Queue.ts"
 import * as Schema from "../../../Schema.ts"
 import * as Stream from "../../../Stream.ts"
 import * as Mount from "../../Mount.ts"
+import { type Attributed, ownStyle } from "./attributes.ts"
 import { isHTMLElement } from "./dom.ts"
 import { raiseAbove } from "./topLayer.ts"
-import { frameOf, settling } from "./transition.ts"
+import { frameOf, settling, type TransitionStatus } from "./transition.ts"
 
 // What a portal's presence reports: that it showed, that its first open
 // frame rendered, and that an open's or a close's transitions finished.
@@ -14,6 +15,18 @@ export interface PresenceMessages<M> {
   readonly started: () => M
   readonly finished: (open: boolean) => M
 }
+
+/**
+ * For a placed popup: its side is measured once it's drawn, so the start can
+ * change after a flip. Without this it would transition there from the start
+ * of the requested side, and come in from the wrong one.
+ */
+export const steadyStart = (status: TransitionStatus) =>
+<
+  N extends Attributed<N> & {
+    readonly elementAttrs: { readonly style?: string | undefined }
+  }
+>(node: N): N => status === "starting" ? ownStyle("transition:none")(node) : node
 
 let returning = 0
 

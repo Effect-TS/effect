@@ -264,7 +264,7 @@ import { onRest, watchHoverArea } from "./internal/hoverArea.ts"
 import { Point, pointOf } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
 import { watchRemoval } from "./internal/outside.ts"
-import { makeTrackPresence } from "./internal/presence.ts"
+import { makeTrackPresence, steadyStart } from "./internal/presence.ts"
 import { sleep } from "./internal/sleep.ts"
 import { layered } from "./internal/topLayer.ts"
 import { statusOf, transitionAttrs, type TransitionStatus } from "./internal/transition.ts"
@@ -1152,6 +1152,7 @@ export const Tooltip = Html.component({
     const popup = p.part("div", (b) => {
       const drawn = transitionAttrs(instant(b), shown, transitionStatus)
         .attrs(popupId === null ? {} : { id: popupId, role: "tooltip" })
+        .forward(steadyStart(transitionStatus))
       return held
         ? drawn.onMount(
           TrackTooltipPresence({

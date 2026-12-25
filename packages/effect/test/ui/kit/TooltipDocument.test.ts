@@ -844,6 +844,21 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(yield* after("action", "mouseleave"), { row: true, action: false })
     }).pipe(Effect.scoped))
 
+  it.effect("a popup that flips starts on the side it flipped to, with no transition there from the requested one", () =>
+    Effect.gen(function*() {
+      const seen: Array<ReadonlyArray<unknown>> = []
+      const observer = new MutationObserver(() => {
+        const popup = byId("popup")
+        seen.push([popup.dataset.side, "startingStyle" in popup.dataset, popup.style.getPropertyValue("transition")])
+      })
+      observer.observe(document.body, { attributes: true, childList: true, subtree: true })
+      yield* mountPage()
+      observer.disconnect()
+      assert.deepInclude(seen, ["top", true, "none"])
+      assert.deepStrictEqual(seen.filter(([, starting, transition]) => starting !== (transition === "none")), [])
+      assert.deepStrictEqual(seen.at(-1), ["top", false, ""])
+    }).pipe(Effect.scoped))
+
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
     Effect.gen(function*() {
       const root = yield* mountPage()

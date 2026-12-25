@@ -321,8 +321,10 @@ describe("PreviewCard", () => {
       const scene = yield* hovered({ keepMounted: true })
       assert.strictEqual(partsOf(scene).transitionStatus, "starting")
       assert.strictEqual(scene.get(popup).attrs?.["data-starting-style"], "")
+      assert.include(scene.get(popup).attrs?.style, "transition:none")
       scene.mounted(mountOn(scene, portal), sent("RenderedFirstFrame"))
       assert.isUndefined(scene.get(popup).attrs?.["data-starting-style"])
+      assert.notInclude(scene.get(popup).attrs?.style ?? "", "transition")
       scene.mounted(
         mountOn(scene, portal),
         sent("FinishedTransition", { open: true })

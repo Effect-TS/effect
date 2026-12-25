@@ -118,6 +118,7 @@ describe("Popover", () => {
       })
       assert.strictEqual(scene.get(popup).attrs?.role, "dialog")
       assert.isUndefined(scene.get(popup).attrs?.["aria-modal"])
+      assert.include(scene.get(popup).attrs?.style, "transition:none")
       assert.deepInclude(scene.get(positioner).attrs, {
         role: "presentation",
         "data-side": "bottom",
