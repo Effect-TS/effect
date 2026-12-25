@@ -1369,6 +1369,15 @@ export const make = <P, E, V extends string = string>(
     )
   }
 
+  const pressTrigger = ($: Update<P, E>, { pointerType }: { readonly pointerType: string }) => {
+    const props = s($)
+    return toggle(
+      props.inputInPopup === true || pointerType === "touch" ? $ : focus($, Input),
+      props,
+      methodOf(pointerType)
+    )
+  }
+
   const update: Handlers<P, E> = {
     PressedInput: ($, { pointerType }) => open($, s($), "input-press", methodOf(pointerType)),
     PressedGroup: ($, { pointerType }) => {
@@ -1401,16 +1410,9 @@ export const make = <P, E, V extends string = string>(
           saved: highlighted
         })
     },
-    PressedTrigger: ($, { pointerType }) => {
-      const props = s($)
-      return toggle(
-        props.inputInPopup === true ? $ : focus($, Input),
-        props,
-        methodOf(pointerType)
-      )
-    },
+    PressedTrigger: pressTrigger,
     ReleasedTrigger: ($) => $.evolve({ pressing: false }),
-    ClickedTrigger: ($, { pointerType }) => toggle($, s($), methodOf(pointerType)),
+    ClickedTrigger: pressTrigger,
     PressedTriggerKey: ($, { key }) => {
       const props = s($)
       if (props.disabled === true) return $.model
@@ -1837,7 +1839,7 @@ export const make = <P, E, V extends string = string>(
         .on(
           "mousedown",
           ({ button, pointerType }) =>
-            button === 0 && pointerType !== "touch"
+            button === 0 && pointerType !== "touch" && pointerType !== ""
               ? Message.PressedTrigger({ pointerType })
               : undefined,
           { preventDefault: !inPopup }

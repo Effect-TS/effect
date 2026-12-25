@@ -1782,7 +1782,7 @@ export const makeSelect = <V extends string>(
           })
           .disabled(disabled)
           .on("mousedown", ({ button, pointerType }) =>
-            button === 0 && pointerType !== "touch"
+            button === 0 && pointerType !== "touch" && pointerType !== ""
               ? SelectMessage.PressedTrigger({ pointerType })
               : undefined)
           .on("mouseup", SelectMessage.ReleasedTrigger())

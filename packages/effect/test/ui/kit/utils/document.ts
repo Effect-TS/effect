@@ -214,6 +214,20 @@ export const press = (target: Element, pointerType = "mouse") =>
     })
   )
 
+/**
+ * What Chrome sends for a screen reader's press: a mouse contact of 1 by 1 px
+ * with no pressure and no button, and a click with `detail` 0.
+ */
+export const screenReaderPress = (target: Element) => {
+  const init = { bubbles: true, cancelable: true, composed: true, button: 0, detail: 0 }
+  const contact = { ...init, isPrimary: true, pointerType: "mouse", width: 1, height: 1, pressure: 0 }
+  target.dispatchEvent(new PointerEvent("pointerdown", contact))
+  target.dispatchEvent(new MouseEvent("mousedown", init))
+  target.dispatchEvent(new PointerEvent("pointerup", contact))
+  target.dispatchEvent(new MouseEvent("mouseup", init))
+  target.dispatchEvent(new PointerEvent("click", contact))
+}
+
 /** A mouse press on `from`, released on the page at a point outside it. */
 export const pressAndRelease = (from: Element, clientX: number, clientY: number) => {
   const init = { bubbles: true, cancelable: true, composed: true, button: 0 }

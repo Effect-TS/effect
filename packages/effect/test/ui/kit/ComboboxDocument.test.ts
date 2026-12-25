@@ -15,6 +15,7 @@ import {
   popovers,
   press,
   pressAndRelease,
+  screenReaderPress,
   tick
 } from "./utils/document.ts"
 
@@ -827,6 +828,19 @@ describe("Combobox in a document", { concurrent: false }, () => {
       yield* tick
       assert.deepStrictEqual(log().filter((line) => line.startsWith("Picked")), ["Picked grape", "Picked "])
     }).pipe(Effect.scoped))
+
+  it.effect("a screen reader's press on the trigger opens it once, with focus in the input", () =>
+    Effect.gen(function*() {
+      for (const inputInPopup of [true, false]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { log } = yield* mountPage({ inputInPopup })
+          screenReaderPress(byId("trigger"))
+          yield* tick
+          assert.strictEqual(document.activeElement, input())
+          assert.deepStrictEqual(log(), ["RequestedOpen trigger-press"])
+        }))
+      }
+    }))
 
   it.effect("with the input in the popup, a touch opens with focus on the popup, and Escape there closes it", () =>
     Effect.gen(function*() {

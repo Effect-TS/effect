@@ -14,6 +14,7 @@ import {
   popovers,
   press,
   pressAndRelease,
+  screenReaderPress,
   tick
 } from "./utils/document.ts"
 
@@ -325,7 +326,8 @@ const pressAt = (target: Element, offsetX: number) => {
     bubbles: true,
     isPrimary: true,
     pointerType: "mouse",
-    button: 0
+    button: 0,
+    buttons: 1
   })
   Object.defineProperty(event, "offsetX", { value: offsetX })
   target.dispatchEvent(event)
@@ -658,6 +660,27 @@ describe("Select in a document", { concurrent: false }, () => {
       document.querySelector<HTMLInputElement>("[name=theme]")!.focus()
       yield* tick
       assert.deepStrictEqual(calls.filter(([id]) => id === "trigger"), [["trigger", true], ["trigger", true]])
+    }).pipe(Effect.scoped))
+
+  it.effect("a screen reader's press opens it once, and one on an item picks it", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      screenReaderPress(byId("trigger"))
+      yield* tick
+      assert.strictEqual(document.activeElement, item("light"))
+      screenReaderPress(item("dark"))
+      yield* tick
+      screenReaderPress(byId("trigger"))
+      yield* tick
+      screenReaderPress(byId("trigger"))
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen trigger-press",
+        "Picked dark",
+        "RequestedClose item-press",
+        "RequestedOpen trigger-press",
+        "RequestedClose trigger-press"
+      ])
     }).pipe(Effect.scoped))
 
   it.effect("a close the consumer makes returns focus, whatever the last dismissal did, unless focus is still outside", () =>
