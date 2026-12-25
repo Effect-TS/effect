@@ -46,7 +46,7 @@
  * clipped inside the positioner's containing block, as `Positioning`
  * describes.
  *
- * The positioner's inline style carries `left` and `top`, and the variables
+ * The positioner's inline style carries its position, and the variables
  * `--anchor-width`, `--anchor-height`, `--available-width`,
  * `--available-height` and `--transform-origin`. `sideOffset` is padding on
  * the positioner's side facing the trigger, so the pointer can cross the gap

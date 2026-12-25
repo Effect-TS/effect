@@ -295,6 +295,32 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(yield* resize(300, 1), "top")
     }).pipe(Effect.scoped))
 
+  it.effect("a popup above or left of its anchor is placed by the edge that faces it while it can transition", () =>
+    Effect.gen(function*() {
+      // A size or a place that transitions then moves the far edge, and the near one stays at the anchor.
+      const cases = [
+        { side: "top", y: 400, near: ["bottom", "calc(100% - 395px)"], other: "top" },
+        { side: "left", y: 400, near: ["right", "calc(100% - 295px)"], other: "left" },
+        { side: "bottom", y: 400, near: ["top", "425px"], other: "bottom" },
+        { side: "right", y: 400, near: ["left", "385px"], other: "right" }
+      ] as const
+      for (const { near: [edge, value], other, side, y } of cases) {
+        yield* Effect.gen(function*() {
+          const { node } = yield* track(false, { side, sideOffset: 5 })
+          sized(node, 120, 60)
+          rects.set("anchor", { x: 300, y, width: 80, height: 20 })
+          node.style.transitionDuration = "0s, 200ms"
+          window.dispatchEvent(new Event("resize"))
+          assert.strictEqual(node.style.getPropertyValue(edge), value, side)
+          assert.strictEqual(node.style.getPropertyValue(other), "", side)
+          node.style.transitionDuration = "0s"
+          window.dispatchEvent(new Event("resize"))
+          assert.match(node.style.left + node.style.top, /^[\d.]+px[\d.]+px$/, side)
+          assert.strictEqual(node.style.right + node.style.bottom, "", side)
+        }).pipe(Effect.scoped)
+      }
+    }))
+
   it.effect("a rectangle given as the anchor takes the element's place", () =>
     Effect.gen(function*() {
       const { node, placements } = yield* track(false, {

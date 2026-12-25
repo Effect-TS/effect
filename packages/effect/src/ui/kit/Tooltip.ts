@@ -39,7 +39,7 @@
  *
  * The positioner is a manual popover, so it renders in the top layer and
  * needs no portal. While it shows, the tooltip measures the trigger and
- * writes the positioner's `left` and `top`, again when the page scrolls,
+ * writes the positioner's position, again when the page scrolls,
  * the window resizes, or the trigger or the positioner changes size or
  * moves. It needs no CSS anchor positioning. `sideOffset` is padding on the
  * positioner's side facing the trigger, so the gap is part of the positioner
@@ -82,7 +82,8 @@
  *
  * `data-moved` is present while the tooltip is open and has moved from one
  * trigger to another since it was shown, and absent when it opened fresh, so
- * a transition on the positioner's `left` and `top` can slide only on a move.
+ * a transition on the positioner's `left`, `right`, `top` and `bottom` can
+ * slide only on a move.
  *
  * `data-side` and `data-align` report where the popup is, which can differ
  * from the props after a flip. `data-anchor-hidden` is present while the
@@ -217,7 +218,7 @@
  *           ...["intro", "details", "review"].map((step) =>
  *             tooltip.trigger(h.button.attr("id", step).attr("aria-label", step)).class("segment")
  *           ),
- *           // `.tip-positioner[data-moved] { transition: left 150ms, top 150ms }`
+ *           // `.tip-positioner[data-moved] { transition: 150ms; transition-property: left, right, top, bottom }`
  *           tooltip.positioner(h.div.class("tip-positioner")).children(
  *             tooltip.popup(h.div.class("tip")).children(model.step ?? "")
  *           )

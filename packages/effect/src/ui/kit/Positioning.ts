@@ -34,7 +34,11 @@
  *
  * On the positioner, as inline style:
  *
- * - `left` and `top`: the position
+ * - `left` and `top`: the position. A popup above its anchor has `bottom` in
+ *   place of `top`, and one left of it `right` in place of `left`, while the
+ *   positioner has a transition: the edge at the anchor then stays there as
+ *   the popup's size or place changes. List all four insets in a
+ *   `transition-property`
  * - `--anchor-width`, `--anchor-height`: the anchor's size
  * - `--available-width`, `--available-height`: the space between the
  *   anchor and the edge of the boundary, for a `max-height`
@@ -43,7 +47,7 @@
  * - with `offsetAsPadding`, the side offset as padding on the side that
  *   faces the anchor
  *
- * With `leaveCoordinates`, it writes everything but `left` and `top`, for
+ * With `leaveCoordinates`, it writes everything but the position, for
  * a component that places the positioner itself and still wants the
  * variables and the `Placement`.
  *
@@ -1145,8 +1149,8 @@ export type Placement = typeof Placement.Type
  *   side facing the anchor, and move the positioner up against the anchor.
  *   The gap is then part of the positioner, so a pointer can cross it
  *   without leaving the popup.
- * - `leaveCoordinates`: don't write `left` and `top`, and leave whatever
- *   is there. False when left out.
+ * - `leaveCoordinates`: don't write the position, and leave whatever is
+ *   there. False when left out.
  * - `keepSide`: once placed, prefer the side the popup is on to the side in
  *   `options`, so a popup that changes size only moves to the other side when
  *   it no longer fits. False when left out.
@@ -1652,7 +1656,8 @@ export const trackPosition = (
         ? null
         : root.getElementById(current.arrowId)
       const viewport = viewportOf()
-      const rtl = view.getComputedStyle(node).direction === "rtl"
+      const style = view.getComputedStyle(node)
+      const rtl = style.direction === "rtl"
       const lines = anchor === null ? null : inlineLines(anchor)
       const origin = current.topLayer === false
         ? originOf(node, current.positionMethod, webkit)
@@ -1698,9 +1703,15 @@ export const trackPosition = (
         const scale = origin.scale[axis]
         return (Math.round((at + value * scale) * dpr) / dpr - at) / scale
       }
+      const moves = style.transitionDuration.split(",").some((duration) => parseFloat(duration) > 0)
+      // Percentages count from the containing block, which pinch zoom leaves as it is.
+      const edge = (start: "left" | "top", at: number, length: number): [string, string] =>
+        moves && side === start
+          ? [opposite[start], `calc(100% - ${at + length + bridge}px)`]
+          : [start, at + "px"]
       const next = new Map<string, string>([
-        ["left", pixel(placed.x - (side === "right" ? bridge : 0), "x") + "px"],
-        ["top", pixel(placed.y - (side === "bottom" ? bridge : 0), "y") + "px"],
+        edge("left", pixel(placed.x - (side === "right" ? bridge : 0), "x"), popup.width),
+        edge("top", pixel(placed.y - (side === "bottom" ? bridge : 0), "y"), popup.height),
         ["--anchor-width", snap(anchorRect.x, anchorRect.width) + "px"],
         ["--anchor-height", snap(anchorRect.y, anchorRect.height) + "px"],
         ["--available-width", placed.availableWidth + "px"],
@@ -1717,7 +1728,7 @@ export const trackPosition = (
       written.set(node, owned)
       const leave = current.leaveCoordinates === true
       for (const [name, value] of owned) {
-        if (leave && (name === "left" || name === "top")) continue
+        if (leave && name in opposite) continue
         if (node.style.getPropertyValue(name) !== value) {
           node.style.setProperty(name, value)
         }
