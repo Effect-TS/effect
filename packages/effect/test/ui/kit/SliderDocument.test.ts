@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { assert, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
@@ -13,10 +13,11 @@ const Message = UiSchema.TaggedEnum({
 
 const Page = Html.component({
   name: "Page",
+  props: Schema.Struct({ value: Schema.optional(Schema.Number) }),
   model: Schema.Struct({ value: Schema.Number, commits: Schema.Number }),
   message: Message
 }).make({
-  init: () => ({ value: 40, commits: 0 }),
+  init: ({ props }) => ({ value: props.value ?? 40, commits: 0 }),
   update: {
     Moved: ($, { value }) => $.evolve({ value }),
     Committed: ($) => $.evolve({ commits: $.model.commits + 1 })
@@ -131,3 +132,29 @@ it.effect("a lost pointer capture or window blur ends a drag with one commit, an
       assert.strictEqual(root.model()!.commits, index + 1)
     }
   }).pipe(Effect.scoped))
+
+describe("Slider drags", { concurrent: false }, () => {
+  it.effect("a drag the browser cancels to scroll, or Escape takes back, ends on the value it began with, uncommitted", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      // Off the step grid, so going back is not the nearest step.
+      const root = yield* BrowserHost.mountEffect(Page, { value: 40.4 }, app)
+      yield* tick
+      const control = app.querySelector<HTMLElement>(".control")!
+      control.getBoundingClientRect = () => controlRect
+      const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+      for (const takeBack of [() => pointer(document, "pointercancel", 70), () => control.dispatchEvent(escape)]) {
+        pointer(control, "pointerdown", 30)
+        pointer(document, "pointermove", 70)
+        yield* tick
+        assert.strictEqual(root.model()!.value, 70)
+        takeBack()
+        pointer(document, "pointermove", 80)
+        pointer(document, "pointerup", 80)
+        yield* tick
+        assert.deepStrictEqual(root.model(), { value: 40.4, commits: 0 })
+        assert.isFalse(app.firstElementChild!.hasAttribute("data-dragging"))
+      }
+      assert.isTrue(escape.defaultPrevented)
+    }).pipe(Effect.scoped))
+})

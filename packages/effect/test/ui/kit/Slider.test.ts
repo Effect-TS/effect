@@ -40,7 +40,7 @@ const h = View.makeHelper<never, {}, Html.Elements>({}, Html)
 const released = {
   active: -1,
   pressed: -1,
-  pressedValues: [],
+  before: null,
   moved: null,
   rtl: false
 }

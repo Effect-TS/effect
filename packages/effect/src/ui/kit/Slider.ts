@@ -97,11 +97,16 @@
  * is released. The thumb being dragged gets focus without a focus ring,
  * and the first key pressed on it shows the ring.
  *
+ * Escape takes a drag back, and so does the browser when it takes the
+ * finger to scroll the page: the value goes back to the one the press began
+ * with.
+ *
  * **Events**
  *
  * `Moved` reports each value the user moves to, during a drag and for each
  * key. `Committed` reports the value once the user is done: when the
- * pointer is released and after each key. Both carry a number when
+ * pointer is released and after each key. A drag taken back ends on a
+ * `Moved` with the value it began with. Both carry a number when
  * `value` is a number, and an array otherwise.
  *
  * **Forms**
@@ -267,6 +272,7 @@ const SliderMessage = UiSchema.TaggedEnum({
   },
   MovedPointer: { fraction: Schema.Number },
   ReleasedPointer: {},
+  CancelledPointer: {},
   PressedKey: {
     index: Schema.Number,
     key: Schema.String,
@@ -281,14 +287,14 @@ const SliderMessage = UiSchema.TaggedEnum({
 type SliderMessage = typeof SliderMessage.Type
 
 // `active`: the thumb whose input has focus, or -1. `pressed`: the thumb
-// the pointer is dragging, or -1. `pressedValues`: the values when the press
-// began, which a swap restores. `moved`: the last value the press reported,
+// the pointer is dragging, or -1. `before`: the value when the press began,
+// which a swap and a cancelled drag restore. `moved`: the last value the press reported,
 // which its release commits. `rtl`: the control's CSS `direction` is
 // right-to-left.
 const SliderModel = Schema.Struct({
   active: Schema.Number,
   pressed: Schema.Number,
-  pressedValues: Schema.Array(Schema.Number),
+  before: Schema.NullOr(Value),
   moved: Schema.NullOr(Value),
   rtl: Schema.Boolean
 })
@@ -609,12 +615,11 @@ const drag = (
   fraction: number
 ) => {
   const target = valueAt(s, fraction)
+  const initial = settingsOf({ ...$.props, value: model.before ?? $.props.value }, false).values
   const moved = s.values.length > 1
     ? collide(
       s,
-      model.pressedValues.length === s.values.length
-        ? model.pressedValues
-        : s.values,
+      initial.length === s.values.length ? initial : s.values,
       model.pressed,
       target
     )
@@ -629,7 +634,7 @@ const drag = (
 const released: SliderModel = {
   active: -1,
   pressed: -1,
-  pressedValues: [],
+  before: null,
   moved: null,
   rtl: false
 }
@@ -637,6 +642,16 @@ const released: SliderModel = {
 const settingsIn = (
   $: { readonly props: SliderProps; readonly model: SliderModel } & Directed
 ): Settings => settingsOf($.props, rightToLeft($.reads.direction, $.model.rtl))
+
+// The press is over, and one that moved a thumb reports its last event.
+const letGo = ($: SliderUpdate, event: (moved: Value, before: Value) => SliderEvents) => {
+  const { before, moved, pressed } = $.model
+  if (pressed < 0) return $.model
+  const next = UiStruct.evolve($.model, { pressed: -1, before: null, moved: null })
+  return moved === null || before === null || $.props.disabled === true
+    ? next
+    : $.set(next).emit(event(moved, before))
+}
 
 // -- the pointer -------------------------------------------------------------
 
@@ -716,11 +731,11 @@ const TrackPointer = Mount.makeStream(
           changes,
           (rtl) => Queue.offerUnsafe(queue, SliderMessage.FoundDirection({ rtl }))
         )
-        const release = () => {
+        const end = (message: SliderMessage) => {
           if (stopDrag === null) return
           stopDrag()
           stopDrag = null
-          Queue.offerUnsafe(queue, SliderMessage.ReleasedPointer())
+          Queue.offerUnsafe(queue, message)
         }
         const onMove = (event: PointerEvent) => {
           // Another element took the pointer's release, which ends the drag.
@@ -764,7 +779,25 @@ const TrackPointer = Mount.makeStream(
           event.preventDefault()
           // The press may come before focus, so the direction is read first.
           readDirection()
-          stopDrag = followPointer(node, event.pointerId, onMove, release)
+          const unfollow = followPointer(node, event.pointerId, onMove, ({ type }) =>
+            end(
+              // The browser took the finger, to scroll the page or to zoom.
+              type === "pointercancel"
+                ? SliderMessage.CancelledPointer()
+                : SliderMessage.ReleasedPointer()
+            ))
+          const keys = new AbortController()
+          document.addEventListener("keydown", (pressed) => {
+            if (pressed.key !== "Escape") return
+            // The drag's own, so a dialog around the slider stays open.
+            pressed.preventDefault()
+            pressed.stopPropagation()
+            end(SliderMessage.CancelledPointer())
+          }, { capture: true, signal: keys.signal })
+          stopDrag = () => {
+            unfollow()
+            keys.abort()
+          }
           Queue.offerUnsafe(
             queue,
             SliderMessage.PressedPointer({
@@ -820,9 +853,7 @@ const TrackPointer = Mount.makeStream(
             disabled = next.disabled
             vertical = next.vertical
             // A slider disabled mid-drag lets go.
-            if (disabled) {
-              release()
-            }
+            if (disabled) end(SliderMessage.ReleasedPointer())
             if (next.pressed < 0) return
             const input = thumbsIn(node).find((thumb) => thumb.index === next.pressed)?.input
             if (input !== undefined && document.activeElement !== input) {
@@ -906,7 +937,7 @@ export const Slider = Html.component({
       }
       const next = UiStruct.evolve($.model, {
         pressed: thumb,
-        pressedValues: s.values,
+        before: $.props.value,
         moved: null
       })
       // A thumb grabbed where it is doesn't move until the pointer does.
@@ -916,17 +947,8 @@ export const Slider = Html.component({
       $.model.pressed < 0 || $.props.disabled === true
         ? $.model
         : drag($.model, $, settingsIn($), fraction),
-    ReleasedPointer: ($) => {
-      if ($.model.pressed < 0) return $.model
-      const next = UiStruct.evolve($.model, {
-        pressed: -1,
-        pressedValues: [],
-        moved: null
-      })
-      return $.model.moved === null || $.props.disabled === true
-        ? next
-        : $.set(next).emit(SliderEvents.Committed({ value: $.model.moved }))
-    },
+    ReleasedPointer: ($) => letGo($, (value) => SliderEvents.Committed({ value })),
+    CancelledPointer: ($) => letGo($, (_, value) => SliderEvents.Moved({ value })),
     PressedKey: ($, { index, key, shift }) => {
       const s = settingsIn($)
       const next = keyed(s, index, key, shift)
