@@ -2,7 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { UiSchema } from "effect/ui"
+import { UiSchema, type View } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Tooltip } from "effect/ui/kit"
 import { byId, click, container, holdExits, mouse, popovers, press, retarget, tick } from "./utils/document.ts"
@@ -283,6 +283,32 @@ const Shared = Html.component({
 })
 
 const style = (name: string) => byId("positioner").style.getPropertyValue(name)
+
+const NestedMessage = UiSchema.TaggedEnum({ Changed: { tip: Schema.String, open: Schema.Boolean } })
+
+// A row with a tooltip that holds a button with its own.
+const Nested = Html.component({
+  name: "Nested",
+  model: Schema.Struct({ row: Schema.Boolean, action: Schema.Boolean }),
+  message: NestedMessage
+}).make({
+  init: () => ({ row: false, action: false }),
+  update: { Changed: ($, { open, tip }) => ({ ...$.model, [tip]: open }) },
+  view: (h, model) => {
+    const tip = (name: "row" | "action", inner: () => View.Content<typeof NestedMessage.Type>) =>
+      Tooltip(h, {
+        key: name,
+        props: { open: model[name], delay: 100 },
+        onEmit: (event) => NestedMessage.Changed({ tip: name, open: event._tag === "RequestedOpen" }),
+        view: (tooltip) =>
+          h.span(
+            tooltip.trigger(h.a.attrs({ id: name, href: "#" })).children(name, inner()),
+            tooltip.positioner(h.div).children(tooltip.popup(h.div).children(`About ${name}`))
+          )
+      })
+    return h.div(tip("row", () => tip("action", () => h.span())))
+  }
+})
 
 describe("Tooltip in a document", { concurrent: false }, () => {
   it.effect("a diagonal move from a narrow trigger to a wider popup keeps it open, while leaving away closes it", () =>
@@ -800,6 +826,22 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       yield* TestClock.adjust(600)
       yield* tick
       assert.isTrue(open())
+    }).pipe(Effect.scoped))
+
+  it.effect("the trigger of a tooltip inside another's has the pointer to itself, and gives it back", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const root = yield* BrowserHost.mountEffect(Nested, {}, yield* container)
+      const after = Effect.fnUntraced(function*(target: string, type: "mouseenter" | "mouseleave") {
+        mouse(byId(target), type, 10, 10)
+        yield* tick
+        yield* TestClock.adjust(100)
+        yield* tick
+        return root.model()
+      })
+      assert.deepStrictEqual(yield* after("row", "mouseenter"), { row: true, action: false })
+      assert.deepStrictEqual(yield* after("action", "mouseenter"), { row: false, action: true })
+      assert.deepStrictEqual(yield* after("action", "mouseleave"), { row: true, action: false })
     }).pipe(Effect.scoped))
 
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>

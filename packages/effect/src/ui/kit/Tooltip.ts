@@ -122,7 +122,9 @@
  * pointer that only crosses the trigger opens nothing. One that comes back
  * while the tooltip still closes after it left opens it at once. A layer that
  * covers the trigger and gives the pointer back where it rested is no new
- * hover. A tooltip whose trigger leaves the page asks to close.
+ * hover. A trigger drawn inside another tooltip's trigger has the pointer to
+ * itself: the outer tooltip closes, and waits again once the pointer is back.
+ * A tooltip whose trigger leaves the page asks to close.
  *
  * On its own, a tooltip waits its own `delay` on every hover. Below a
  * `TooltipProvider`, once one tooltip of the group
@@ -439,6 +441,7 @@ const TriggerId = Schema.NullOr(Schema.String)
 const TooltipMessage = UiSchema.TaggedEnum({
   EnteredTrigger: { triggerId: TriggerId, at: Schema.NullOr(Point) },
   LeftTrigger: { at: Schema.NullOr(Point) },
+  ChangedNested: { hovered: Schema.Boolean },
   RemovedTrigger: {},
   FocusedTrigger: { triggerId: TriggerId, visible: Schema.Boolean },
   BlurredTrigger: {},
@@ -473,12 +476,15 @@ const TooltipMessage = UiSchema.TaggedEnum({
 // the pointer is on so a delayed opening can follow it. `trigger` is the one
 // the tooltip last asked to open for; `moved` is whether it moved from one
 // trigger to another since it was shown. `at` is where the wait for a pointer
-// at rest began, `rest` where the pointer left. `mounted` and `started` follow the popup's transitions.
+// at rest began, `rest` where the pointer left, and `nested` whether it is on
+// the trigger of a tooltip drawn inside this one. `mounted` and `started`
+// follow the popup's transitions.
 const TooltipModel = Schema.Struct({
   onTrigger: Schema.Boolean,
   hoverTrigger: TriggerId,
   at: Schema.NullOr(Point),
   rest: Schema.NullOr(Point),
+  nested: Schema.Boolean,
   mounted: Schema.Boolean,
   started: Schema.Boolean,
   inArea: Schema.Boolean,
@@ -617,11 +623,12 @@ const delayOf = (props: TooltipProps): number => props.delay ?? 600
 const hoverableBy = (props: TooltipProps): boolean => shownBy(props) && props.disableHoverablePopup !== true
 
 // Only the trigger counts while popup hover is disabled, even if the prop
-// changed while the pointer was on the popup.
+// changed while the pointer was on the popup. A nested trigger inside this
+// one has the pointer to itself, and one inside the popup shares it.
 const hoveredBy = (
   model: typeof TooltipModel.Type,
   props: TooltipProps
-): boolean => model.onTrigger || (props.disableHoverablePopup !== true && model.inArea)
+): boolean => model.onTrigger ? !model.nested : props.disableHoverablePopup !== true && model.inArea
 
 const heldByFocus = (
   model: typeof TooltipModel.Type,
@@ -630,12 +637,14 @@ const heldByFocus = (
 
 // `$` in any handler of the Tooltip's `update`: a tag's `$` fits the one
 // over the whole message type.
-type TooltipUpdate = Component.Update<
-  typeof TooltipModel.Type,
-  typeof TooltipMessage.Type,
-  TooltipEvents,
-  TooltipProps
->
+type TooltipUpdate =
+  & Component.Update<
+    typeof TooltipModel.Type,
+    typeof TooltipMessage.Type,
+    TooltipEvents,
+    TooltipProps
+  >
+  & { readonly reads: { readonly group?: { readonly instant: boolean } | undefined } }
 
 // A controlled move takes effect only when the consumer changes triggerId.
 const moveTo = (
@@ -661,6 +670,29 @@ const dismiss = ($: TooltipUpdate, instant = $.model.instant) =>
       requestedClose
     )
     : $.model
+
+// The pointer rests on the trigger from now on, unless it drifts from `at`.
+const enter = (
+  $: TooltipUpdate,
+  triggerId: string | null,
+  at: Point | null
+) => {
+  const entered = $.evolve({ onTrigger: true, hoverTrigger: triggerId, nested: false, at: null, rest: null })
+  if ($.props.disabled === true) return entered
+  if ($.props.open) return moveTo(entered, $.props, triggerId, null)
+  // A layer drawn over the trigger takes the pointer off it, and gives it back
+  // where it was once it is gone. The pointer didn't move, so that is no hover.
+  if (at !== null && at.x === $.model.rest?.x && at.y === $.model.rest.y) return entered.evolve({ at })
+  // A provider's group is open, or closed less than `timeout` ago.
+  if ($.reads.group?.instant === true) {
+    return entered.evolve({ instant: "delay", trigger: triggerId }).run(
+      Command.interrupt(WaitBeforeOpening)
+    ).emit(requestedOpenFor(triggerId))
+  }
+  // Back while the pointer's leaving still closes it, the tooltip never went away.
+  const returns = $.model.mounted && $.model.instant !== "dismiss"
+  return entered.evolve({ at }).run(WaitBeforeOpening.make({ delay: returns ? 0 : delayOf($.props) }))
+}
 
 // The pointer left the trigger or the hover area: a pending open stops, and
 // an open tooltip closes after `closeDelay` unless keyboard focus holds it.
@@ -881,9 +913,22 @@ export const Tooltip = Html.component({
   model: TooltipModel,
   message: TooltipMessage,
   events: TooltipEvents,
+  // Tooltips drawn inside this one tell it whether the pointer is on them.
+  shares: {
+    value: () => null,
+    collects: {
+      schema: Schema.Boolean,
+      onChange: (hovered) => TooltipMessage.ChangedNested({ hovered: hovered.includes(true) })
+    }
+  },
   // A TooltipProvider above, if there is one. Each tooltip tells it its turn
   // while it shows, and hears when the shown tooltips change.
   reads: {
+    outer: {
+      provider: "self",
+      optional: true,
+      report: (model, props) => model.onTrigger && props.disabled !== true
+    },
     group: {
       provider: TooltipProvider,
       optional: true,
@@ -902,6 +947,7 @@ export const Tooltip = Html.component({
     hoverTrigger: null,
     at: null,
     rest: null,
+    nested: false,
     mounted: false,
     started: false,
     inArea: false,
@@ -914,22 +960,12 @@ export const Tooltip = Html.component({
     placement: null
   }),
   update: {
-    EnteredTrigger: ($, { at, triggerId }) => {
-      const entered = $.evolve({ onTrigger: true, hoverTrigger: triggerId, at: null, rest: null })
-      if ($.props.disabled === true) return entered
-      if ($.props.open) return moveTo(entered, $.props, triggerId, null)
-      // A layer drawn over the trigger takes the pointer off it, and gives it back
-      // where it was once it is gone. The pointer didn't move, so that is no hover.
-      if (at !== null && at.x === $.model.rest?.x && at.y === $.model.rest.y) return entered.evolve({ at })
-      // A provider's group is open, or closed less than `timeout` ago.
-      if ($.reads.group?.instant === true) {
-        return entered.evolve({ instant: "delay", trigger: triggerId }).run(
-          Command.interrupt(WaitBeforeOpening)
-        ).emit(requestedOpenFor(triggerId))
-      }
-      // Back while the pointer's leaving still closes it, the tooltip never went away.
-      const returns = $.model.mounted && $.model.instant !== "dismiss"
-      return entered.evolve({ at }).run(WaitBeforeOpening.make({ delay: returns ? 0 : delayOf($.props) }))
+    EnteredTrigger: ($, { at, triggerId }) => enter($, triggerId, at),
+    // The nested tooltip's trigger lies inside this one's, so the pointer
+    // never left this trigger and doesn't enter it when it comes back.
+    ChangedNested: ($, { hovered }) => {
+      if (!$.model.onTrigger) return $.evolve({ nested: hovered })
+      return hovered ? left($, { nested: true, at: null }) : enter($, $.model.hoverTrigger, null)
     },
     RemovedTrigger: ($) =>
       $.evolve({ onTrigger: false, hoverTrigger: null, focused: false, inArea: false }).emit(requestedClose),
@@ -980,7 +1016,7 @@ export const Tooltip = Html.component({
     PressedEscape: ($) => dismiss($, "dismiss"),
     PressedOutside: ($) => dismiss($),
     CompletedWaitBeforeOpening: ($) =>
-      $.props.disabled !== true && !$.props.open && $.model.onTrigger
+      $.props.disabled !== true && !$.props.open && $.model.onTrigger && !$.model.nested
         ? $.evolve({ instant: null, trigger: $.model.hoverTrigger, at: null }).emit(
           requestedOpenFor($.model.hoverTrigger)
         )
@@ -1069,7 +1105,7 @@ export const Tooltip = Html.component({
           }),
           (payload) => TooltipMessage.EnteredTrigger({ triggerId: id, at: pointOf(payload) }),
           (payload) => TooltipMessage.LeftTrigger({ at: pointOf(payload) }),
-          model.hoverTrigger === id ? model.at : null
+          model.hoverTrigger === id && !model.nested ? model.at : null
         )
           .on(
             "focus",

@@ -556,6 +556,7 @@ describe("Tooltip", () => {
         hoverTrigger: null,
         at: null,
         rest: null,
+        nested: false,
         mounted: false,
         started: false,
         inArea: false,
