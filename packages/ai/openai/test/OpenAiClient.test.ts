@@ -619,6 +619,38 @@ describe("OpenAiClient", () => {
         trailer: "data: [DONE]\n\n"
       }))))
 
+    it.effect("continues streaming past SSE retry lines in separate chunks", () =>
+      Effect.gen(function*() {
+        const client = yield* OpenAiClient.OpenAiClient
+        const [, stream] = yield* client.createResponseStream({ model: "gpt-4o", input: "test" })
+        const events = yield* Stream.runCollect(stream)
+
+        assert.deepStrictEqual(events.map((event) => event.type), [
+          "response.created",
+          "response.completed"
+        ])
+      }).pipe(Effect.provide(makeTestLayer(undefined, {
+        _tag: "RawSse",
+        chunks: [
+          "retry: 3000\n\n",
+          `data: ${
+            JSON.stringify({
+              type: "response.created",
+              sequence_number: 1,
+              response: makeResponseBody({ status: "in_progress" })
+            })
+          }\n\n`,
+          "retry: 1000\n\n",
+          `data: ${
+            JSON.stringify({
+              type: "response.completed",
+              sequence_number: 2,
+              response: makeResponseBody({ status: "completed" })
+            })
+          }\n\n`
+        ]
+      }))))
+
     it.live("terminates an SSE stream at response.failed", () =>
       Effect.gen(function*() {
         const client = yield* OpenAiClient.OpenAiClient
@@ -1290,6 +1322,12 @@ type MockResponse =
     readonly status?: number | undefined
     readonly headers?: Record<string, string> | undefined
   }
+  | {
+    readonly _tag: "RawSse"
+    readonly chunks: ReadonlyArray<string>
+    readonly status?: number | undefined
+    readonly headers?: Record<string, string> | undefined
+  }
 
 class MockOpenAiResponse extends Context.Service<MockOpenAiResponse, {
   readonly response: MockResponse
@@ -1406,6 +1444,8 @@ const makeResponse = (
     : "text/event-stream"
   const body = response._tag === "Json"
     ? JSON.stringify(response.body)
+    : response._tag === "RawSse"
+    ? toReadableStream(response.chunks)
     : response.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + (response.trailer ?? "")
 
   const httpResponse = HttpClientResponse.fromWeb(
@@ -1421,7 +1461,7 @@ const makeResponse = (
   if (response._tag !== "Sse" || response.keepOpen !== true) return httpResponse
 
   const stream = Stream.concat(
-    Stream.succeed(new TextEncoder().encode(body)),
+    Stream.succeed(new TextEncoder().encode(body as string)),
     Stream.never
   )
   // `fromWeb` stores the ReadableStream internally, so a proxy is needed to replace it with a non-terminating test stream.
@@ -1430,6 +1470,18 @@ const makeResponse = (
       if (property === "stream") return stream
       const value = Reflect.get(target, property, target)
       return typeof value === "function" ? value.bind(target) : value
+    }
+  })
+}
+
+const toReadableStream = (chunks: ReadonlyArray<string>): ReadableStream<Uint8Array> => {
+  const encoder = new TextEncoder()
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk))
+      }
+      controller.close()
     }
   })
 }

@@ -301,6 +301,38 @@ describe("AnthropicClient", () => {
       ]
     })))
   })
+
+  it.effect("continues streaming past SSE retry lines in separate chunks", () =>
+    Effect.gen(function*() {
+      const client = yield* AnthropicClient.AnthropicClient
+      const [, stream] = yield* client.createMessageStream({
+        payload: {
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 1,
+          messages: [{ role: "user", content: "hello" }]
+        }
+      })
+      const events = yield* Stream.runCollect(stream)
+
+      assert.deepStrictEqual(events.map((event) => event.type), [
+        "message_delta",
+        "message_stop"
+      ])
+    }).pipe(Effect.provide(makeTestLayer({
+      _tag: "RawSse",
+      chunks: [
+        "retry: 3000\n\n",
+        `data: ${
+          JSON.stringify({
+            type: "message_delta",
+            delta: { stop_reason: "end_turn", stop_sequence: null },
+            usage: { output_tokens: 1 }
+          })
+        }\n\n`,
+        "retry: 1000\n\n",
+        `data: ${JSON.stringify({ type: "message_stop" })}\n\n`
+      ]
+    }))))
 })
 
 type MockResponse =
@@ -313,6 +345,12 @@ type MockResponse =
   | {
     readonly _tag: "Sse"
     readonly events: ReadonlyArray<Schema.Json>
+    readonly status?: number | undefined
+    readonly headers?: Record<string, string> | undefined
+  }
+  | {
+    readonly _tag: "RawSse"
+    readonly chunks: ReadonlyArray<string>
     readonly status?: number | undefined
     readonly headers?: Record<string, string> | undefined
   }
@@ -369,6 +407,8 @@ const makeResponse = (
     : "text/event-stream"
   const body = response._tag === "Json"
     ? JSON.stringify(response.body)
+    : response._tag === "RawSse"
+    ? toReadableStream(response.chunks)
     : response.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")
 
   return HttpClientResponse.fromWeb(
@@ -381,4 +421,16 @@ const makeResponse = (
       }
     })
   )
+}
+
+const toReadableStream = (chunks: ReadonlyArray<string>): ReadableStream<Uint8Array> => {
+  const encoder = new TextEncoder()
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk))
+      }
+      controller.close()
+    }
+  })
 }

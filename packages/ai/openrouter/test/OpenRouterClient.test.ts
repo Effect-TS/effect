@@ -1,7 +1,7 @@
 import { OpenRouterClient } from "@effect/ai-openrouter"
 import * as Errors from "@effect/ai-openrouter/internal/errors"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Context, Effect, Exit, Layer, Option, Redacted, type Schema } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Option, Redacted, type Schema, Stream } from "effect"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 
 describe("OpenRouterClient", () => {
@@ -140,6 +140,52 @@ describe("OpenRouterClient", () => {
         }
       }
     }))))
+
+  it.effect("continues streaming past SSE retry lines in separate chunks", () =>
+    Effect.gen(function*() {
+      const client = yield* OpenRouterClient.OpenRouterClient
+      const [, stream] = yield* client.createChatCompletionStream({
+        model: "openai/gpt-4o-mini",
+        messages: [{ role: "user", content: "hello" }]
+      })
+      const events = yield* Stream.runCollect(stream)
+
+      assert.strictEqual(events.length, 2)
+      assert.strictEqual(events[0]?.id, "chatcmpl_retry_1")
+      assert.strictEqual(events[1]?.id, "chatcmpl_retry_1")
+    }).pipe(Effect.provide(makeTestLayer({
+      _tag: "RawSse",
+      chunks: [
+        "retry: 3000\n\n",
+        `data: ${
+          JSON.stringify({
+            id: "chatcmpl_retry_1",
+            object: "chat.completion.chunk",
+            model: "openai/gpt-4o-mini",
+            created: 1,
+            choices: [{
+              index: 0,
+              delta: { role: "assistant", content: "Hello" },
+              finish_reason: null
+            }]
+          })
+        }\n\n`,
+        "retry: 1000\n\n",
+        `data: ${
+          JSON.stringify({
+            id: "chatcmpl_retry_1",
+            object: "chat.completion.chunk",
+            model: "openai/gpt-4o-mini",
+            created: 1,
+            choices: [{
+              index: 0,
+              delta: {},
+              finish_reason: "stop"
+            }]
+          })
+        }\n\ndata: [DONE]\n\n`
+      ]
+    }))))
 })
 
 type MockResponse =
@@ -152,6 +198,12 @@ type MockResponse =
   | {
     readonly _tag: "Sse"
     readonly events: ReadonlyArray<Schema.Json>
+    readonly status?: number | undefined
+    readonly headers?: Record<string, string> | undefined
+  }
+  | {
+    readonly _tag: "RawSse"
+    readonly chunks: ReadonlyArray<string>
     readonly status?: number | undefined
     readonly headers?: Record<string, string> | undefined
   }
@@ -208,6 +260,8 @@ const makeResponse = (
     : "text/event-stream"
   const body = response._tag === "Json"
     ? JSON.stringify(response.body)
+    : response._tag === "RawSse"
+    ? toReadableStream(response.chunks)
     : response.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")
 
   return HttpClientResponse.fromWeb(
@@ -220,4 +274,16 @@ const makeResponse = (
       }
     })
   )
+}
+
+const toReadableStream = (chunks: ReadonlyArray<string>): ReadableStream<Uint8Array> => {
+  const encoder = new TextEncoder()
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk))
+      }
+      controller.close()
+    }
+  })
 }
