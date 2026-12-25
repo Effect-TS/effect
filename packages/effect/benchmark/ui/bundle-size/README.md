@@ -10,14 +10,15 @@ Each bundle must pass its happy-dom checks before its size is reported. The fixt
 
 - `effect-only.ts`: the Effect-only client baseline.
 - `counter.ts`: a counter with increment and decrement buttons.
-- `features.ts`: a Layer-provided component, a slot, a failure fallback, and a failure count. Without `--package`, it must not bundle `stateCodec` or `schemaRedact`.
+- `element.ts`: a custom element with a shadow root, whose count survives a change to its `label` attribute.
+- `features.ts`: a Layer-provided component, a slot, a failure fallback, and a failure count. Without `--package` or `--development`, it must not bundle `stateCodec` or `schemaRedact`.
 - `menu.ts`: an `effect/ui/kit` menu with a trigger, positioner, popup, and item.
 
-All three UI apps are measured by default. `Added gzip B` is each app's gzip size minus the separately bundled Effect-only client. The `Δ` columns compare the app with an earlier measurement supplied by `--base`.
+All four UI apps are measured by default. `Added gzip B` is each app's gzip size minus the separately bundled Effect-only client. The `Δ` columns compare the app with an earlier measurement supplied by `--base`.
 
 | Option          | Effect                                                                                    |
 | --------------- | ----------------------------------------------------------------------------------------- |
-| `--app`         | select `counter`, `features`, or `menu`; repeat to select multiple apps                   |
+| `--app`         | select `counter`, `element`, `features`, or `menu`; repeat to select multiple apps        |
 | `--development` | bundle without the `production` export condition, keeping development-only checks         |
 | `--package`     | path to the built `effect` package directory to pack (defaults to `packages/effect`)      |
 | `--json`        | write measurements as JSON for a later comparison                                         |

@@ -79,9 +79,27 @@ async function checkCounter(chunks) {
   })
 }
 
+async function checkElement(chunks) {
+  await inWindow(async (window, document) => {
+    document.body.innerHTML = "<ui-counter></ui-counter>"
+    await evaluate(window, chunks)
+    const element = document.querySelector("ui-counter")
+    element.shadowRoot?.querySelector("button")?.click()
+    await window.happyDOM.waitUntilComplete()
+    element.setAttribute("label", "b")
+    await window.happyDOM.waitUntilComplete()
+    assert.equal(
+      element.shadowRoot?.querySelector("button")?.textContent,
+      "b1",
+      "the element did not keep its count when its label changed"
+    )
+  })
+}
+
 async function checkFeatures(chunks) {
-  // Skipped with `--package`, which may measure a base that still bundles them.
-  if (packageDir === undefined) {
+  // Skipped with `--package`, which may measure a base that still bundles them,
+  // and with `--development`, whose hot reload uses them.
+  if (packageDir === undefined && !development) {
     for (const chunk of chunks) {
       for (const [id, { renderedLength }] of Object.entries(chunk.modules)) {
         const name = path.basename(id, ".js")
@@ -200,6 +218,12 @@ const apps = [
     variant: "",
     check: checkCounter,
     prepare: single("counter.ts")
+  },
+  {
+    name: "element",
+    variant: "",
+    check: checkElement,
+    prepare: single("element.ts")
   },
   {
     name: "features",
