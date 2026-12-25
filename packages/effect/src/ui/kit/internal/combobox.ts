@@ -1582,7 +1582,8 @@ export const make = <P, E, V extends string = string>(
         ? attrSelector("data-combobox-trigger", owner)
         : attrSelector("data-combobox-group", owner) + "," +
           attrSelector("data-combobox-input", owner),
-      arrowId
+      arrowId,
+      keepSide: true
     })
     const side = model.placement?.side ?? tracked.options.side
     const align = model.placement?.align ?? tracked.options.align

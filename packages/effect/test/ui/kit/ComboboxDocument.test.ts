@@ -842,6 +842,33 @@ describe("Combobox in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("the popup stays on its side while typing shortens the list, until it opens again", () =>
+    Effect.gen(function*() {
+      const place = (y: number) => rects.set("group", { x: 100, y, width: 160, height: 30 })
+      yield* Effect.addFinalizer(() => Effect.sync(() => place(300)))
+      // Four rows don't fit under the input, and one does.
+      place(650)
+      yield* mountPage()
+      Object.defineProperty(byId("positioner"), "offsetHeight", { get: () => drawn().length * 50 })
+      const side = () => {
+        window.dispatchEvent(new Event("resize"))
+        return Effect.map(tick, () => byId("positioner").getAttribute("data-side"))
+      }
+      input().focus()
+      keydown(input(), "ArrowDown")
+      yield* tick
+      assert.strictEqual(yield* side(), "top")
+      type("ban")
+      yield* tick
+      assert.strictEqual(yield* side(), "top")
+      keydown(input(), "Escape")
+      yield* tick
+      place(300)
+      keydown(input(), "ArrowDown")
+      yield* tick
+      assert.strictEqual(yield* side(), "bottom")
+    }).pipe(Effect.scoped))
+
   it.effect("with the input in the popup, a touch opens with focus on the popup, and Escape there closes it", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ inputInPopup: true })
