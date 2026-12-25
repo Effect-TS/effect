@@ -975,6 +975,22 @@ describe("Channel", () => {
         assertExitFailure(exit, Cause.die("finalizer"))
       }))
 
+    it.effect("pipeToOrFail does not let fromTransformStream expose the defect to the other channel", () =>
+      Effect.gen(function*() {
+        const exit = yield* channel.pipe(
+          Channel.pipeToOrFail(
+            Channel.fromTransformStream<never, number, number, string>({
+              evaluate: () => new TransformStream(),
+              onError: String,
+              closeOnDone: false
+            }).pipe(Channel.catchDefect(() => Channel.succeed("recovered")))
+          ),
+          Channel.runDrain,
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.die("finalizer"))
+      }))
+
     it.effect("fromWritableStream aborts the writable when closeOnDone is false", () =>
       Effect.gen(function*() {
         let abortReason: unknown = undefined

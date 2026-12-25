@@ -1861,8 +1861,10 @@ export const pullIntoWritableStream = <A, IE, E>(options: {
         (cause) => {
           const done = Pull.filterDone(cause)
           if (Result.isSuccess(done)) return Effect.void
-          const reason = unwrapUpstreamFailure(done.failure) as Cause.Cause<IE | E>
-          options.onAbort?.(reason)
+          // Keep upstream failures from `pipeToOrFail` encoded, as the cause can
+          // still reach the error handlers of the other channel.
+          options.onAbort?.(done.failure)
+          const reason = unwrapUpstreamFailure(done.failure)
           return Effect.promise(() => writer.abort(reason).catch(constVoid))
         }
       )
