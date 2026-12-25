@@ -695,6 +695,43 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.include(log(), "Settled a false")
     }))
 
+  it.effect("an exit in keyframes holds its last one until the popup goes, and an entrance is left alone", () =>
+    Effect.gen(function*() {
+      const held: Array<string> = []
+      const { getAnimations } = Element.prototype
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          Element.prototype.getAnimations = function(this: Element) {
+            const label = this.hasAttribute("data-ending-style") ? "exit" : "entrance"
+            const animation = (kind: object, fill: FillMode) => ({
+              ...kind,
+              effect: {
+                target: this,
+                getComputedTiming: () => ({ endTime: 200 }),
+                getTiming: () => ({ fill }),
+                updateTiming: (timing: EffectTiming) => held.push(`${label} ${fill} ${timing.fill}`)
+              },
+              finished: Promise.resolve()
+            } as unknown as Animation)
+            return [
+              animation({ animationName: "slide" }, "none"),
+              animation({ animationName: "fade" }, "backwards"),
+              animation({ transitionProperty: "opacity" }, "none")
+            ]
+          }
+        }),
+        () => Effect.sync(() => (Element.prototype.getAnimations = getAnimations))
+      )
+      const { log } = yield* mountPage({})
+      yield* tick
+      assert.include(log(), "Settled a true")
+      escape()
+      yield* tick
+      yield* tick
+      assert.include(log(), "Settled a false")
+      assert.deepStrictEqual(held, ["exit none forwards", "exit backwards both"])
+    }))
+
   it.effect("a detached trigger reports how it was pressed, points at the dialog, and gets focus back", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({

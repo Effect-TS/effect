@@ -10,6 +10,17 @@ export const frameOf = (view: Window | null) => (f: () => void): void => {
   else view.requestAnimationFrame(f)
 }
 
+// Keyframes of an exit end a render before their element goes, and WebKit
+// paints it in between as it was before the exit. Hold the last one until then.
+// Opening again takes the ending style, and with it the animation.
+const holdEnd = (animation: Animation): void => {
+  const { effect } = animation
+  if (effect === null || !("animationName" in animation)) return
+  if ((effect as KeyframeEffect).target?.hasAttribute("data-ending-style") !== true) return
+  const { fill } = effect.getTiming()
+  effect.updateTiming({ fill: fill === "backwards" || fill === "both" ? "both" : "forwards" })
+}
+
 export const whenFinished = (
   elements: () => ReadonlyArray<Element | null>,
   frame: (f: () => void) => void,
@@ -19,6 +30,7 @@ export const whenFinished = (
   if (!live()) return
   const running = elements().flatMap((element) => element?.getAnimations?.() ?? []).filter(finite)
   if (running.length === 0) return done()
+  running.forEach(holdEnd)
   Promise.all(running.map((animation) => animation.finished)).then(
     () => {
       if (live()) done()
