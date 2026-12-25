@@ -866,10 +866,19 @@ const assert: Assert = (condition, message) => {
 
 // Offsets into the lower-cased path are used to slice the original path, so the
 // length must not change. "İ" (U+0130) is the only character that lower-cases to
-// more code units, and is left as is, like in Unicode simple case folding.
+// more code units, and is put back, like in Unicode simple case folding. The path
+// is lower-cased as a whole because "Σ" depends on the characters around it.
 function toLowerCase(path: string): string {
   const lower = path.toLowerCase()
-  return lower.length === path.length ? lower : path.replace(/[^İ]+/g, (part) => part.toLowerCase())
+  if (lower.length === path.length) {
+    return lower
+  }
+  let offset = 0
+  return path.split("İ").map((part) => {
+    const start = offset
+    offset += part.length + 2
+    return lower.slice(start, start + part.length)
+  }).join("İ")
 }
 
 function removeDuplicateSlashes(path: string): Router.PathInput {

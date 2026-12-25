@@ -157,6 +157,7 @@ it("case insensitive routes containing İ keep parameter and wildcard offsets al
   router.on("GET", "/users/:name/posts", true)
   router.on("GET", "/İ/:id", true)
   router.on("GET", "/İ/Items", true)
+  router.on("GET", "/οσİτ", true)
 
   assert.deepStrictEqual(router.find("GET", "/users/%C4%B0stanbul/posts")?.params, {
     name: "İstanbul"
@@ -165,6 +166,8 @@ it("case insensitive routes containing İ keep parameter and wildcard offsets al
     id: "AbC"
   })
   assert.strictEqual(router.find("GET", "/%C4%B0/items")?.handler, true)
+  // "Σ" lower-cases to "ς" at the end of a word, and "İ" continues the word
+  assert.strictEqual(router.find("GET", encodeURI("/ΟΣİΤ"))?.handler, true)
 
   const wildcardRouter = make()
   wildcardRouter.on("GET", "/İ/Files/*", true)
