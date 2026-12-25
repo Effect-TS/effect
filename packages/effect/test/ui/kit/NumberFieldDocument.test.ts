@@ -272,17 +272,15 @@ describe("NumberField in a document", { concurrent: false }, () => {
   it.effect("a pasted number keeps its value, whatever locale wrote it", () =>
     Effect.gen(function*() {
       // With a group and a fraction, so the separators tell which is which.
-      const values = [1234.5, -1234567.89]
+      const pastes = locales.flatMap((from) => [1234.5, -1234567.89].map((value) => ({ from, value })))
       for (const into of locales) {
         const { input, taken } = yield* mount({ locale: into }, null)
-        for (const from of locales) {
-          for (const value of values) {
-            input.setSelectionRange(0, input.value.length)
-            paste(input, new Intl.NumberFormat(from, { minimumFractionDigits: 2 }).format(value))
-            yield* tick
-            assert.deepStrictEqual(taken(), [`updated ${value} input-paste`], `${from} into ${into}`)
-          }
+        for (const { from, value } of pastes) {
+          input.setSelectionRange(0, input.value.length)
+          paste(input, new Intl.NumberFormat(from, { minimumFractionDigits: 2 }).format(value))
         }
+        yield* tick
+        assert.deepStrictEqual(taken(), pastes.map(({ value }) => `updated ${value} input-paste`), into)
       }
     }))
 
