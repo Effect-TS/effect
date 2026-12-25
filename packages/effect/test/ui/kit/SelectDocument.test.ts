@@ -217,6 +217,7 @@ const Page = Html.component({
               Message.Picked({
                 value: typeof value === "string" ? value : null
               }),
+            Highlighted: () => undefined,
             Settled: () => undefined
           },
           view: (select) =>
@@ -573,38 +574,6 @@ describe("Select in a document", { concurrent: false }, () => {
       ])
     }).pipe(Effect.scoped))
 
-  it.effect("an opening press that slips off the trigger's edge keeps it open, and one dragged away cancels it", () =>
-    Effect.gen(function*() {
-      const { log } = yield* mountPage()
-      for (const [x, stays] of [[97, true], [40, false]] as const) {
-        const release = pressAndRelease(byId("trigger"), x, 310)
-        yield* tick
-        release()
-        yield* tick
-        assert.strictEqual(shown(), stays)
-        if (stays) keydown(item("light"), "Escape")
-        yield* tick
-      }
-      assert.deepStrictEqual(log(), [
-        "RequestedOpen trigger-press",
-        "RequestedClose escape-key",
-        "RequestedOpen trigger-press",
-        "RequestedClose cancel-open"
-      ])
-    }).pipe(Effect.scoped))
-
-  it.effect("the label and a blocked form focus the trigger with a visible ring", () =>
-    Effect.gen(function*() {
-      yield* mountPage({ required: true })
-      const { calls } = yield* focusVisibility
-      byId(byId("trigger").getAttribute("aria-labelledby")!).click()
-      yield* tick
-      byId("after").focus()
-      document.querySelector<HTMLInputElement>("[name=theme]")!.focus()
-      yield* tick
-      assert.deepStrictEqual(calls.filter(([id]) => id === "trigger"), [["trigger", true], ["trigger", true]])
-    }).pipe(Effect.scoped))
-
   it.effect("a held Enter opens it once and picks nothing, and one held from a pick doesn't open it again", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
@@ -659,6 +628,38 @@ describe("Select in a document", { concurrent: false }, () => {
       assert.isUndefined(focused())
     }).pipe(Effect.scoped))
 
+  it.effect("an opening press that slips off the trigger's edge keeps it open, and one dragged away cancels it", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      for (const [x, stays] of [[97, true], [40, false]] as const) {
+        const release = pressAndRelease(byId("trigger"), x, 310)
+        yield* tick
+        release()
+        yield* tick
+        assert.strictEqual(shown(), stays)
+        if (stays) keydown(item("light"), "Escape")
+        yield* tick
+      }
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen trigger-press",
+        "RequestedClose escape-key",
+        "RequestedOpen trigger-press",
+        "RequestedClose cancel-open"
+      ])
+    }).pipe(Effect.scoped))
+
+  it.effect("the label and a blocked form focus the trigger with a visible ring", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ required: true })
+      const { calls } = yield* focusVisibility
+      byId(byId("trigger").getAttribute("aria-labelledby")!).click()
+      yield* tick
+      byId("after").focus()
+      document.querySelector<HTMLInputElement>("[name=theme]")!.focus()
+      yield* tick
+      assert.deepStrictEqual(calls.filter(([id]) => id === "trigger"), [["trigger", true], ["trigger", true]])
+    }).pipe(Effect.scoped))
+
   it.effect("a close the consumer makes returns focus, whatever the last dismissal did, unless focus is still outside", () =>
     Effect.gen(function*() {
       for (const kept of [false, true]) {
@@ -680,7 +681,8 @@ describe("Select in a document", { concurrent: false }, () => {
           const reopenAndClose = Effect.gen(function*() {
             root.send(Message.RequestedOpen({ reason: "test" }))
             yield* tick
-            assert.strictEqual(document.activeElement, item("light"))
+            // The highlight lasts until the exit ends, which `holdExit` puts off.
+            assert.strictEqual(document.activeElement, kept ? item("light") : item("light").parentElement)
             root.send(Message.RequestedClose({ reason: "test" }))
             yield* tick
             assert.strictEqual(document.activeElement, back, String(kept))

@@ -186,6 +186,7 @@
  *             RequestedOpen: () => SettingsMessage.RequestedOpenTheme(),
  *             RequestedClose: () => SettingsMessage.RequestedCloseTheme(),
  *             Picked: ({ value }) => SettingsMessage.PickedTheme({ theme: String(value) }),
+ *             Highlighted: () => undefined,
  *             Settled: () => undefined
  *           },
  *           view: (select) =>
@@ -388,6 +389,29 @@ export const SelectChangeReason = Schema.Literals([
  */
 export type SelectChangeReason = typeof SelectChangeReason.Type
 
+/**
+ * What moved the highlight: `"keyboard"`, `"pointer"`, or `"none"` for the
+ * select itself, as when it opens or closes.
+ *
+ * @stability experimental
+ * @category schemas
+ * @since 4.2.3
+ */
+export const SelectHighlightReason = Schema.Literals([
+  "keyboard",
+  "pointer",
+  "none"
+])
+
+/**
+ * What moved the highlight.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export type SelectHighlightReason = typeof SelectHighlightReason.Type
+
 const propsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
   Schema.Struct({
     open: Schema.Boolean,
@@ -471,6 +495,11 @@ const eventsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
     RequestedOpen: { reason: SelectChangeReason },
     RequestedClose: { reason: SelectChangeReason },
     Picked: { value: valueSchema(value), reason: SelectChangeReason },
+    Highlighted: {
+      value: Schema.NullOr(value),
+      index: Schema.Number,
+      reason: SelectHighlightReason
+    },
     Settled: { open: Schema.Boolean }
   })
 
@@ -486,6 +515,9 @@ type SelectEventsSchema<V extends string> = ReturnType<
  * - `RequestedOpen`: asks for `open` to be true.
  * - `RequestedClose`: asks for `open` to be false.
  * - `Picked`: asks for `value` to be `value`, the whole new selection.
+ * - `Highlighted`: reports the item the user moved to, its place in `items`
+ *   and what moved there, so a page can preview a choice before it's picked.
+ *   `null` and -1 when none is highlighted, as once the popup closed.
  * - `Settled`: reports that the popup's transitions ended, after it
  *   opened or closed.
  *
@@ -586,6 +618,12 @@ type SelectUpdate<V extends string> = Component.Update<
   SelectProps<V>
 >
 
+type SelectStep<V extends string> = Component.Step<
+  SelectModel,
+  SelectMessage,
+  SelectEvents<V>
+>
+
 const Trigger = Html.ref("SelectTrigger", "button")
 
 const selectedIndexOf = (props: SelectProps): number => {
@@ -605,8 +643,28 @@ const startOf = (model: SelectModel, props: SelectProps): number => {
   return selected !== -1 ? selected : indexOf(props, model.active)
 }
 
+const highlight = <V extends string>(
+  step: SelectStep<V>,
+  props: SelectProps<V>,
+  events: SelectEventsSchema<V>,
+  value: string | null,
+  reason: SelectHighlightReason
+): SelectStep<V> => {
+  const index = indexOf(props, value)
+  const item = props.items[index]
+  const active = item?.value ?? null
+  return active === step.model.active
+    ? step
+    : step.evolve({
+      active,
+      activeByKey: reason === "keyboard",
+      pointer: reason === "pointer" && step.model.pointer
+    }).emit(events.Highlighted({ value: active, index, reason }))
+}
+
 const open = <V extends string>(
   $: SelectUpdate<V>,
+  events: SelectEventsSchema<V>,
   reason: SelectChangeReason,
   method: SelectInteraction,
   key?: string
@@ -623,12 +681,10 @@ const open = <V extends string>(
       active = 0
     }
   }
-  return $.evolve({
+  const opened = $.evolve({
     openMethod: method,
     closeMethod: null,
     focusLeft: false,
-    active: items[active]?.value ?? null,
-    activeByKey: method === "keyboard",
     typeahead: Typeahead.reset,
     spaceDown: false,
     fellBack: false,
@@ -638,6 +694,13 @@ const open = <V extends string>(
     releaseSelected: false,
     releaseUnselected: false
   }).emit(SelectEvents.RequestedOpen({ reason }))
+  return highlight<V>(
+    opened,
+    props,
+    events,
+    items[active]?.value ?? null,
+    method === "keyboard" ? "keyboard" : "none"
+  )
 }
 
 const dismiss = <V extends string>(
@@ -660,6 +723,7 @@ const dismiss = <V extends string>(
 
 const toggle = <V extends string>(
   $: SelectUpdate<V>,
+  events: SelectEventsSchema<V>,
   method: SelectInteraction,
   reason: SelectChangeReason = "trigger-press",
   key?: string
@@ -667,8 +731,8 @@ const toggle = <V extends string>(
   $.props.disabled === true
     ? $.model
     : $.props.open
-    ? dismiss($.model, $, reason, method)
-    : open($, reason, method, key)
+    ? dismiss<V>($.model, $, reason, method)
+    : open<V>($, events, reason, method, key)
 
 const pick = <V extends string>(
   model: SelectModel,
@@ -685,16 +749,22 @@ const pick = <V extends string>(
   ) {
     return model
   }
-  const next = UiStruct.evolve(model, { active: value, pressedItem: false })
+  const next = highlight<V>(
+    $.set(model).evolve({ pressedItem: false }),
+    props,
+    events,
+    value,
+    method === "keyboard" ? "keyboard" : "pointer"
+  )
   if (props.multiple === true) {
-    return $.set(next).emit(
+    return next.emit(
       events.Picked({
         value: toggled(valuesOf(props), item.value),
         reason: "item-press"
       })
     )
   }
-  return $.set(next).evolve({
+  return next.evolve({
     closeMethod: method,
     focusLeft: false,
     pressing: false
@@ -702,22 +772,6 @@ const pick = <V extends string>(
     .emit(events.Picked({ value: item.value, reason: "item-press" }))
     .emit(events.RequestedClose({ reason: "item-press" }))
 }
-
-const highlight = (
-  model: SelectModel,
-  props: SelectProps,
-  index: number
-): SelectModel => {
-  const item = props.items[index]
-  return item === undefined
-    ? model
-    : UiStruct.evolve(model, { active: item.value, activeByKey: true, pointer: false })
-}
-
-const hover = (model: SelectModel, active: string | null): SelectModel =>
-  model.active === active
-    ? model
-    : UiStruct.evolve(model, { active, activeByKey: false })
 
 const typeKey = <V extends string>(
   $: SelectUpdate<V>,
@@ -732,14 +786,14 @@ const typeKey = <V extends string>(
     startOf($.model, props)
   )
   const item = props.items[index]
-  const moved = props.open && item !== undefined
-    ? { active: item.value, activeByKey: true, pointer: false }
-    : undefined
-  const typed = $.evolve({ typeahead: state, ...moved }).run(
+  const typed = $.evolve({ typeahead: state }).run(
     Typeahead.waitReset(SelectMessage.CompletedWaitBeforeResetTyping)
   )
-  return item === undefined || props.open ||
-      valuesOf(props).includes(item.value)
+  return item === undefined
+    ? typed
+    : props.open
+    ? highlight<V>(typed, props, events, item.value, "keyboard")
+    : valuesOf(props).includes(item.value)
     ? typed
     : typed.emit(events.Picked({ value: item.value, reason: "none" }))
 }
@@ -1415,6 +1469,7 @@ const withKey = <B>(builder: B, key: string): B =>
  *         Picked: ({ value }) => typeof value === "string" ? Message.PickedTheme({ theme: value }) : undefined,
  *         RequestedOpen: () => Message.Toggled({ open: true }),
  *         RequestedClose: () => Message.Toggled({ open: false }),
+ *         Highlighted: () => undefined,
  *         Settled: () => undefined
  *       },
  *       view: (select) => select.trigger(h.button).children(select.value(h.span))
@@ -1465,20 +1520,15 @@ export const makeSelect = <V extends string>(
       releaseUnselected: false
     }),
     update: {
-      PressedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
+      PressedTrigger: ($, { pointerType }) => toggle<V>($, events, methodOf(pointerType)),
       ReleasedTrigger: ($) => $.evolve({ pressing: false }),
       BlurredTrigger: ($) =>
         // An exiting popup still shows its highlight, and its exit end reports it.
         $.props.open || $.model.mounted
           ? $.model
-          : $.evolve({
-            openMethod: null,
-            active: null,
-            activeByKey: false,
-            pressing: false
-          }),
-      ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
-      PressedAltArrow: ($, { key }) => toggle($, "keyboard", "list-navigation", key),
+          : highlight<V>($.evolve({ openMethod: null, pressing: false }), $.props, events, null, "none"),
+      ClickedTrigger: ($, { pointerType }) => toggle<V>($, events, methodOf(pointerType)),
+      PressedAltArrow: ($, { key }) => toggle<V>($, events, "keyboard", "list-navigation", key),
       HeldKey: ($) => $.model,
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
@@ -1486,17 +1536,17 @@ export const makeSelect = <V extends string>(
         if (key === "ArrowDown" || key === "ArrowUp") {
           return props.open
             ? $.model
-            : open($, "list-navigation", "keyboard", key)
+            : open<V>($, events, "list-navigation", "keyboard", key)
         }
         if (
           !props.open && (props.readOnly === true || props.multiple === true)
         ) {
           return $.model
         }
-        return typeKey($, events, key)
+        return typeKey<V>($, events, key)
       },
-      ClickedLabel: focusTrigger,
-      FocusedInput: focusTrigger,
+      ClickedLabel: ($) => focusTrigger<V>($),
+      FocusedInput: ($) => focusTrigger<V>($),
       Autofilled: ($, { value }) => {
         const props = $.props
         if (
@@ -1518,36 +1568,36 @@ export const makeSelect = <V extends string>(
           orientation: "vertical",
           loop: "none"
         })
-        if (to !== undefined) return highlight($.model, props, to)
+        if (to !== undefined) return highlight<V>($, props, events, props.items[to]?.value ?? null, "keyboard")
         switch (key) {
           case "Enter":
             return $.model.active === null
               ? $.model
-              : pick($.model, $, events, $.model.active, "keyboard")
+              : pick<V>($.model, $, events, $.model.active, "keyboard")
           case "Escape":
-            return dismiss($.model, $, "escape-key", "keyboard")
+            return dismiss<V>($.model, $, "escape-key", "keyboard")
           case "Tab":
-            return dismiss($.model, $, "focus-out", "keyboard")
+            return dismiss<V>($.model, $, "focus-out", "keyboard")
           case " ":
             return Typeahead.isTyping($.model.typeahead)
-              ? typeKey($, events, key)
+              ? typeKey<V>($, events, key)
               : $.evolve({ spaceDown: true })
           default:
-            return typeKey($, events, key)
+            return typeKey<V>($, events, key)
         }
       },
       ReleasedSpace: ($) => {
         if (!$.model.spaceDown) return $.model
         const next = UiStruct.evolve($.model, { spaceDown: false })
         return $.props.open && $.model.active !== null
-          ? pick(next, $, events, $.model.active, "keyboard")
+          ? pick<V>(next, $, events, $.model.active, "keyboard")
           : next
       },
-      EnteredItem: ($, { value }) => $.model.pointer ? hover($.model, value) : $.model,
-      LeftItem: ($) => $.model.pointer ? hover($.model, null) : $.model,
+      EnteredItem: ($, { value }) => $.model.pointer ? highlight<V>($, $.props, events, value, "pointer") : $.model,
+      LeftItem: ($) => $.model.pointer ? highlight<V>($, $.props, events, null, "pointer") : $.model,
       MovedPointer: ($, { value }) => {
-        const next = UiStruct.evolve($.model, { pointer: true })
-        return value === null ? next : hover(next, value)
+        const next = $.evolve({ pointer: true })
+        return value === null ? next : highlight<V>(next, $.props, events, value, "pointer")
       },
       PressedItem: ($) => $.evolve({ pressedItem: true }),
       ReleasedItem: ($, { pointerType, value }) => {
@@ -1556,14 +1606,14 @@ export const makeSelect = <V extends string>(
         if (selected ? !$.model.releaseSelected : !$.model.releaseUnselected) {
           return $.model
         }
-        return pick($.model, $, events, value, methodOf(pointerType))
+        return pick<V>($.model, $, events, value, methodOf(pointerType))
       },
       ClickedItem: ($, { pointerType, value }) => {
         const next = UiStruct.evolve($.model, { pressedItem: false })
         if (!$.props.open) return next
         return pointerType === "touch" || pointerType === "" ||
             $.model.pressedItem
-          ? pick(next, $, events, value, methodOf(pointerType))
+          ? pick<V>(next, $, events, value, methodOf(pointerType))
           : next
       },
       CompletedWaitBeforeResetTyping: ($) => $.evolve({ typeahead: Typeahead.reset }),
@@ -1578,37 +1628,43 @@ export const makeSelect = <V extends string>(
         if (open !== $.props.open) return $.model
         if (open) return $.emit(events.Settled({ open }))
         return $.model.mounted && $.props.holdExit !== true
-          ? $.evolve({
-            mounted: false,
-            started: false,
-            openMethod: null,
-            fellBack: false,
-            scrollUp: false,
-            scrollDown: false,
-            pressedItem: false
-          }).emit(events.Settled({ open }))
+          ? highlight<V>(
+            $.evolve({
+              mounted: false,
+              started: false,
+              openMethod: null,
+              fellBack: false,
+              scrollUp: false,
+              scrollDown: false,
+              pressedItem: false
+            }),
+            $.props,
+            events,
+            null,
+            "none"
+          ).emit(events.Settled({ open }))
           : $.model
       },
       ChangedPlacement: ($, { placement }) => $.evolve({ placement }),
-      PressedOutside: ($, { pointerType }) => dismiss($.model, $, "outside-press", methodOf(pointerType)),
-      PressedDismiss: ($) => dismiss($.model, $, "close-press", null),
-      FocusedOutside: ($) => dismiss($.model, $, "focus-out", null, true),
+      PressedOutside: ($, { pointerType }) => dismiss<V>($.model, $, "outside-press", methodOf(pointerType)),
+      PressedDismiss: ($) => dismiss<V>($.model, $, "close-press", null),
+      FocusedOutside: ($) => dismiss<V>($.model, $, "focus-out", null, true),
       FocusedTrigger: ($) =>
         alignedOf($.model, $.props)
-          ? dismiss($.model, $, "none", null)
+          ? dismiss<V>($.model, $, "none", null)
           : $.model,
       ReleasedPointer: ($, { outside }) => {
         if (!$.model.pressing) return $.model
         const next = UiStruct.evolve($.model, { pressing: false })
-        return outside ? dismiss(next, $, "cancel-open", "mouse") : next
+        return outside ? dismiss<V>(next, $, "cancel-open", "mouse") : next
       },
       ResizedWindow: ($) =>
         alignedOf($.model, $.props)
-          ? dismiss($.model, $, "window-resize", null)
+          ? dismiss<V>($.model, $, "window-resize", null)
           : $.model,
       FellBack: ($) => $.evolve({ fellBack: true }),
       ChangedScrollArrows: ($, { down, up }) => $.evolve({ scrollUp: up, scrollDown: down }),
-      ScrolledByArrow: ($) => hover($.model, null),
+      ScrolledByArrow: ($) => highlight<V>($, $.props, events, null, "pointer"),
       AllowedRelease: ($) => $.evolve({ releaseSelected: true, releaseUnselected: true }),
       DraggedPointer: ($) => $.evolve({ releaseUnselected: true })
     },
@@ -2099,7 +2155,7 @@ export const makeSelect = <V extends string>(
  *   `role="presentation"` when a `list` is drawn inside it
  * - `list`: `id`, `role="listbox"`, `aria-multiselectable`,
  *   `aria-readonly`, and `aria-labelledby` as on the popup
- * - `item`: `id`, `role="option"`, `aria-selected`, `aria-disabled`,
+ * - `item`: `id`, `role="option"`, `aria-selected`, `aria-disabled`
  *   and `tabindex`, `"0"` while it's highlighted in an open popup and
  *   `"-1"` otherwise
  * - `group`: `role="group"` and `aria-labelledby` pointing at its
@@ -2127,7 +2183,8 @@ export const makeSelect = <V extends string>(
  * presses and focus outside it. If it opens during `mousedown`, it cancels
  * the default action to keep focus in the popup.
  *
- * It emits `RequestedOpen`, `RequestedClose`, `Picked` and `Settled`.
+ * It emits `RequestedOpen`, `RequestedClose`, `Picked`, `Highlighted` and
+ * `Settled`.
  *
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.

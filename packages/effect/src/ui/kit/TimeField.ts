@@ -169,6 +169,7 @@
  *         Picked: ({ value }) => typeof value === "string" ? Message.Picked({ time: value }) : undefined,
  *         RequestedOpen: () => Message.Toggled({ open: true }),
  *         RequestedClose: () => Message.Toggled({ open: false }),
+ *         Highlighted: () => undefined,
  *         Settled: () => undefined
  *       },
  *       view: (select) =>

@@ -536,6 +536,7 @@ const FilterSelect = AppDef.fragment(
         RequestedClose: () =>
           AppMessage.RequestedClosePopup({ popup: options.popup }),
         Picked: ({ value }) => options.picked(String(value)),
+        Highlighted: () => undefined,
         Settled: () => undefined
       },
       view: (select) =>

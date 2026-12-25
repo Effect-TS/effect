@@ -178,6 +178,7 @@ describe("Select", () => {
         Picked: ({ value }) => ThemeMsg.PickedTheme({ theme: value }),
         RequestedOpen: () => undefined,
         RequestedClose: () => undefined,
+        Highlighted: () => undefined,
         Settled: () => undefined
       },
       view: (select) => {

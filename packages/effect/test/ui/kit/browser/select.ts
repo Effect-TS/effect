@@ -41,6 +41,7 @@ const Page = Html.component({
         Picked: () => {
           document.getElementById("pick")?.click()
         },
+        Highlighted: () => undefined,
         Settled: () => undefined
       },
       view: (select) =>
@@ -83,6 +84,7 @@ const ScrollPage = Html.component({
         RequestedOpen: () => Message.RequestedOpen(),
         RequestedClose: () => Message.RequestedClose(),
         Picked: () => undefined,
+        Highlighted: () => undefined,
         Settled: () => undefined
       },
       view: (select) =>

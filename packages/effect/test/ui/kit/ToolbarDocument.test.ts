@@ -176,6 +176,7 @@ const Page = Html.component({
                   typeof value === "string"
                     ? Message.Picked({ value })
                     : undefined,
+                Highlighted: () => undefined,
                 Settled: () => undefined
               },
               view: (select) =>

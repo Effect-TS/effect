@@ -123,6 +123,13 @@ const opened = (reason: string) => ({ _tag: "RequestedOpen", reason }) as Select
 const dismissed = (reason: string) => ({ _tag: "RequestedClose", reason }) as SelectEvents
 const picked = (value: string | ReadonlyArray<string>, reason = "item-press") =>
   ({ _tag: "Picked", value, reason }) as SelectEvents
+const highlighted = (value: string | null, reason = "keyboard") =>
+  ({
+    _tag: "Highlighted",
+    value,
+    index: items.findIndex((item) => item.value === value),
+    reason
+  }) as SelectEvents
 
 const open = Effect.fnUntraced(function*(props: Partial<SelectProps> = {}) {
   const scene = yield* HtmlScene.make(
@@ -130,8 +137,10 @@ const open = Effect.fnUntraced(function*(props: Partial<SelectProps> = {}) {
     { open: false, items, ...props },
     standIn
   )
+  const chosen = items.find(({ value }) => [props.value].flat().includes(value)) ?? items[0]!
   scene.fire(trigger, "mousedown", pointer("mouse")).emitted(
-    opened("trigger-press")
+    opened("trigger-press"),
+    highlighted(chosen.value, "none")
   )
   scene.props({ open: true, items, ...props }).mounted(
     tracked(scene),
@@ -285,10 +294,11 @@ describe("Select", () => {
         .expectDefaultPrevented()
       scene.props({ open: false, items })
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
-        .emitted({ _tag: "Settled", open: false })
+        .emitted(highlighted(null, "none"), { _tag: "Settled", open: false })
       assert.isFalse(scene.get(positioner).props?.popoverOpen)
       scene.fire(trigger, "mousedown", pointer("mouse")).emitted(
-        opened("trigger-press")
+        opened("trigger-press"),
+        highlighted("light", "none")
       )
       scene.props({ open: true, items }).expectMount(tracked(scene))
       assert.isUndefined(scene.query(arrow))
@@ -307,7 +317,7 @@ describe("Select", () => {
       scene.fire(trigger, "keydown", key(" ")).expectIgnored()
       scene.fire(trigger, "keydown", key("Escape")).expectIgnored()
       scene.fire(trigger, "click", pointer("mouse")).expectIgnored()
-      scene.fire(trigger, "click", pointer("")).emitted(opened("trigger-press"))
+      scene.fire(trigger, "click", pointer("")).emitted(opened("trigger-press"), highlighted("light"))
       scene.fire(trigger, "keydown", key("ArrowDown")).emitted(
         opened("list-navigation")
       ).expectDefaultPrevented()
@@ -319,7 +329,8 @@ describe("Select", () => {
       )
       scene.props({ open: false, items })
       scene.fire(trigger, "keydown", key("ArrowUp")).emitted(
-        opened("list-navigation")
+        opened("list-navigation"),
+        highlighted("solar")
       )
       scene.props({ open: true, items }).expectMount(tracked(scene))
       assert.strictEqual(partsOf(scene).highlighted, "solar")
@@ -335,7 +346,7 @@ describe("Select", () => {
       const scene = yield* HtmlScene.make(Select, { open: false, items }, standIn)
       const alt = (target: Locator.Locator, name: string, repeat = false) =>
         scene.fire(target, "keydown", key(name, { alt: true, repeat })).expectDefaultPrevented()
-      alt(trigger, "ArrowDown").emitted(opened("list-navigation"))
+      alt(trigger, "ArrowDown").emitted(opened("list-navigation"), highlighted("light"))
       scene.props({ open: true, items }).expectMount(tracked(scene))
       alt(trigger, "ArrowDown", true)
       alt(popup, "ArrowUp").emitted(dismissed("list-navigation"))
@@ -349,7 +360,9 @@ describe("Select", () => {
     Effect.gen(function*() {
       const scene = yield* open({ value: "light" })
       const step = (k: string, expected: string) => {
-        scene.fire(popup, "keydown", key(k)).expectDefaultPrevented()
+        const before = partsOf(scene).highlighted
+        const fired = scene.fire(popup, "keydown", key(k)).expectDefaultPrevented()
+        if (before !== expected) fired.emitted(highlighted(expected))
         assert.strictEqual(partsOf(scene).highlighted, expected)
       }
       step("ArrowUp", "light")
@@ -369,15 +382,15 @@ describe("Select", () => {
   it.effect("Enter picks the highlighted item on keydown, and Space on keyup", () =>
     Effect.gen(function*() {
       const scene = yield* open({ value: "light" })
-      scene.fire(popup, "keydown", key("ArrowDown"))
+      scene.fire(popup, "keydown", key("ArrowDown")).emitted(highlighted("dark"))
       scene.fire(popup, "keydown", key("Enter")).emitted(
         picked("dark"),
         dismissed("item-press")
       )
       scene.props({ open: true, items, value: "dark" })
-      scene.fire(popup, "keydown", key("ArrowDown"))
+      scene.fire(popup, "keydown", key("ArrowDown")).emitted(highlighted("dim"))
       scene.fire(popup, "keydown", key("Enter"))
-      scene.fire(popup, "keydown", key("ArrowDown"))
+      scene.fire(popup, "keydown", key("ArrowDown")).emitted(highlighted("system"))
       scene.fire(popup, "keydown", key(" ")).expectDefaultPrevented()
       scene.fire(popup, "keyup", key(" ")).emitted(
         picked("system"),
@@ -390,7 +403,9 @@ describe("Select", () => {
     Effect.gen(function*() {
       const scene = yield* open({ value: "light" })
       const type = (k: string, expected: string | null) => {
-        scene.fire(popup, "keydown", key(k))
+        const before = partsOf(scene).highlighted
+        const fired = scene.fire(popup, "keydown", key(k))
+        if (before !== expected) fired.emitted(highlighted(expected))
         assert.strictEqual(partsOf(scene).highlighted, expected)
       }
       type("d", "dark")
@@ -437,12 +452,14 @@ describe("Select", () => {
       scene.mounted(tracked(scene), sent("DraggedPointer"))
       scene.fire(item("light"), "mouseup", pointer("mouse"))
       scene.fire(item("dark"), "mouseup", pointer("mouse")).emitted(
+        highlighted("dark", "pointer"),
         picked("dark"),
         dismissed("item-press")
       )
       scene.props({ open: true, items, value: "dark" })
       scene.mounted(tracked(scene), sent("AllowedRelease"))
       scene.fire(item("light"), "mouseup", pointer("mouse")).emitted(
+        highlighted("light", "pointer"),
         picked("light"),
         dismissed("item-press")
       )
@@ -454,6 +471,7 @@ describe("Select", () => {
       scene.fire(item("dark"), "mousedown", pointer("mouse"))
       scene.fire(item("dark"), "mouseup", pointer("mouse"))
       scene.fire(item("dark"), "click", pointer("mouse")).emitted(
+        highlighted("dark", "pointer"),
         picked("dark"),
         dismissed("item-press")
       )
@@ -466,14 +484,14 @@ describe("Select", () => {
       const scene = yield* open({ value: "light" })
       scene.fire(item("dark"), "pointerenter")
       assert.strictEqual(partsOf(scene).highlighted, "light")
-      scene.mounted(tracked(scene), sent("MovedPointer", { value: "dark" }))
-      scene.fire(item("dark"), "pointerleave")
-      scene.fire(item("system"), "pointerenter")
-      scene.fire(popup, "keydown", key("ArrowDown"))
+      scene.mounted(tracked(scene), sent("MovedPointer", { value: "dark" })).emitted(highlighted("dark", "pointer"))
+      scene.fire(item("dark"), "pointerleave").emitted(highlighted(null, "pointer"))
+      scene.fire(item("system"), "pointerenter").emitted(highlighted("system", "pointer"))
+      scene.fire(popup, "keydown", key("ArrowDown")).emitted(highlighted("solar"))
       scene.fire(item("system"), "pointerleave")
       scene.fire(item("light"), "pointerenter")
       assert.strictEqual(partsOf(scene).highlighted, "solar")
-      scene.mounted(tracked(scene), sent("ScrolledByArrow"))
+      scene.mounted(tracked(scene), sent("ScrolledByArrow")).emitted(highlighted(null, "pointer"))
       scene.props({
         open: true,
         items,
@@ -495,6 +513,7 @@ describe("Select", () => {
         "aria-multiselectable": "true"
       })
       scene.fire(item("dark"), "click", pointer("")).emitted(
+        highlighted("dark"),
         picked(["light", "dark"])
       )
       scene.props({
@@ -504,7 +523,7 @@ describe("Select", () => {
         value: ["light", "dark"],
         name: "themes"
       })
-      scene.fire(item("light"), "click", pointer("")).emitted(picked(["dark"]))
+      scene.fire(item("light"), "click", pointer("")).emitted(highlighted("light"), picked(["dark"]))
       assert.strictEqual(Locator.textOf(scene.get(value)), "Light, Dark")
       const hidden = scene.all(Locator.attr("type", "hidden"))
       assert.deepStrictEqual(
@@ -545,8 +564,7 @@ describe("Select", () => {
         "aria-readonly": "true",
         "data-readonly": ""
       })
-      scene.fire(popup, "keydown", key("ArrowDown"))
-      assert.strictEqual(partsOf(scene).highlighted, "dark")
+      scene.fire(popup, "keydown", key("ArrowDown")).emitted(highlighted("dark"))
       scene.fire(popup, "keydown", key("Enter"))
     }))
 
@@ -610,7 +628,7 @@ describe("Select", () => {
       })
       assert.isTrue(scene.get(positioner).props?.popoverOpen)
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
-        .emitted({ _tag: "Settled", open: false })
+        .emitted(highlighted(null, "none"), { _tag: "Settled", open: false })
       assert.isFalse(scene.get(positioner).props?.popoverOpen)
     }))
 
@@ -680,6 +698,7 @@ describe("Select", () => {
               RequestedOpen: () => Msg.Opened(),
               RequestedClose: () => Msg.Closed(),
               Picked: ({ value }) => Msg.Picked({ value: String(value) }),
+              Highlighted: () => undefined,
               Settled: () => undefined
             },
             view: (select) =>
@@ -715,7 +734,8 @@ describe("Select", () => {
         standIn
       )
       scene.fire(trigger, "mousedown", pointer("mouse")).emitted(
-        opened("trigger-press")
+        opened("trigger-press"),
+        highlighted("dark", "none")
       )
       scene.fire(trigger, "mouseup", pointer("mouse"))
       scene.props({ open: true, value: "dark", items }).mounted(
