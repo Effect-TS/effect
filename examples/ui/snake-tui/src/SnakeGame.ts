@@ -1,3 +1,11 @@
+import * as Position from "#domain/snake/position"
+import * as Snake from "#domain/snake/snake"
+import {
+  GAME_STATE_TEXT,
+  keyTable,
+  SnakeGameLogic,
+  type SnakeGameModel
+} from "#SnakeGameLogic"
 import {
   OpenTui,
   OpenTuiCommand,
@@ -6,14 +14,6 @@ import {
 import { RGBA } from "@opentui/core"
 import { Array } from "effect"
 import { UiSchema } from "effect/ui"
-import * as Position from "snake/domain/snake/position"
-import * as Snake from "snake/domain/snake/snake"
-import {
-  GAME_STATE_TEXT,
-  keyTable,
-  SnakeGameLogic,
-  type SnakeGameModel
-} from "snake/SnakeGameLogic"
 
 // Quitting is the terminal's: the browser game has no such message.
 export const TuiMessage = UiSchema.TaggedEnum({ PressedQuit: {} })

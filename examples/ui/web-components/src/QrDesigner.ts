@@ -17,7 +17,7 @@ export const QrDesignerModel = Schema.Struct({
   text: Schema.String,
   fill: Schema.String,
   background: Schema.String,
-  radius: Schema.Number,
+  radius: Schema.Finite,
   editing: Target
 })
 
@@ -25,7 +25,7 @@ export const QrDesignerMessage = UiSchema.TaggedEnum({
   ChangedText: { text: Schema.String },
   ChoseTarget: { target: Target },
   PickedColor: { color: Schema.String },
-  ChangedRadius: { radius: Schema.Number }
+  ChangedRadius: { radius: Schema.Finite }
 })
 
 const LABEL_CLASS = "flex flex-col gap-1 text-sm font-medium text-gray-700"

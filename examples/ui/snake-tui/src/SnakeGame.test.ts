@@ -1,7 +1,7 @@
+import { SnakeGameMessage } from "#SnakeGameLogic"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { SnakeGameMessage } from "snake/SnakeGameLogic"
 import { SnakeGame } from "./SnakeGame.ts"
 
 describe("SnakeGame TUI", () => {

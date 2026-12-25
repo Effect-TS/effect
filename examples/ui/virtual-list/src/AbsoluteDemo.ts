@@ -5,7 +5,7 @@ import { VirtualList } from "effect/ui/kit"
 
 const AbsoluteMessage = UiSchema.TaggedEnum({
   ToggledLayout: {},
-  ToggledRow: { index: Schema.Number }
+  ToggledRow: { index: Schema.Finite }
 })
 
 const heightOf = (index: number, grown: ReadonlyArray<number>) =>
@@ -16,7 +16,7 @@ export const AbsoluteDemo = Html.component({
 
   model: Schema.Struct({
     absolute: Schema.Boolean,
-    grown: Schema.Array(Schema.Number)
+    grown: Schema.Array(Schema.Finite)
   }),
 
   message: AbsoluteMessage

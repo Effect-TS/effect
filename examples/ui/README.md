@@ -35,6 +35,7 @@ The native examples need a device toolchain and have their own READMEs.
 | [`launch`](launch)                               | Browser  | The Effect UI launch article, prerendered with `HtmlServerVite`. `build` and `preview` scripts too                 |
 | [`routing`](routing)                             | Browser  | Typed routes, lazy pages, `Query` and `NavigationLinks`                                                            |
 | [`snake`](snake)                                 | Browser  | Keyboard Subscriptions, timers and `@effect/ui-devtools`. Its `SnakeGameLogic` is shared with `snake-tui`          |
+| [`starter`](starter)                             | Browser  | A minimal web app with plain CSS, a Story test and the DevTools workbench                                          |
 | [`virtual-list`](virtual-list)                   | Browser  | `VirtualList` and `VirtualGrid`, one page per feature. See [its README](virtual-list/README.md)                    |
 | [`weather`](weather)                             | Browser  | Zip-code weather lookup via Open-Meteo: a `FetchWeather` command over `HttpClient`, loading and error states       |
 | [`web-components`](web-components)               | Browser  | Third-party Web Components with `Html.customElement`                                                               |

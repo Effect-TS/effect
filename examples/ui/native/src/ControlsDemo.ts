@@ -20,8 +20,8 @@ const Badge = Native.hostedView<
 >("AppBadge")
 
 const Message = UiSchema.TaggedEnum({
-  Picked: { index: Schema.Number },
-  Stepped: { by: Schema.Number },
+  Picked: { index: Schema.Finite },
+  Stepped: { by: Schema.Finite },
   Added: {},
   Cleared: {},
   Toggled: { checked: Schema.Boolean }
@@ -33,8 +33,8 @@ export const ControlsDemo = Native.component({
   name: "ControlsDemo",
   props: Schema.Struct({ apple: Schema.Boolean }),
   model: Schema.Struct({
-    tab: Schema.Number,
-    count: Schema.Number,
+    tab: Schema.Finite,
+    count: Schema.Finite,
     done: Schema.Boolean
   }),
   message: Message
