@@ -87,10 +87,10 @@
  * directions uses square-root damping or `swipeResistance`. Released in an
  * allowed direction, it dismisses past `swipeDistance` px (40 by default)
  * or `swipeVelocity` px/ms (0.5 by default, measured by
- * `swipeVelocityType`). Any other release, or a cancelled drag, puts it
- * back. Buttons, links, form controls and anything with `data-swipe-ignore`,
- * the root included, never start a drag. A drag pauses the timers, as
- * hovering does.
+ * `swipeVelocityType`). Any other release, one on the way back by more than
+ * `swipeLock` px, or a cancelled drag puts it back. Buttons, links, form
+ * controls and anything with `data-swipe-ignore`, the root included, never
+ * start a drag. A drag pauses the timers, as hovering does.
  *
  * While dragging, the root has `data-swiping`, inline `transition: none`,
  * and `--toast-swipe-movement-x` and `--toast-swipe-movement-y` in px, for

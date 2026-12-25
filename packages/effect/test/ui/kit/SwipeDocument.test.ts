@@ -150,6 +150,35 @@ describe("Swipe in a document", { concurrent: false }, () => {
       assert.strictEqual(row.getAttribute("data-swipe-direction"), "up")
     }))
 
+  it.effect("the way a drag last turned decides its release", () =>
+    Effect.gen(function*() {
+      for (
+        const [turns, ended] of [
+          [[-180, -174], "Dismissed:left"],
+          [[-180, -170], "Cancelled"],
+          [[-180, -20], "Cancelled"],
+          [[-180, -120, -160], "Dismissed:left"],
+          // Back past the start and out the other way.
+          [[-180, 120], "Dismissed:right"]
+        ] as const
+      ) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const root = yield* BrowserHost.mountEffect(Page, {}, yield* container)
+          yield* tick
+          pointer("pointerdown", 0, 0)
+          let at = 0
+          for (const to of turns) {
+            for (let step = 1; step <= 20; step++) pointer("pointermove", at + (to - at) * step / 20, 0)
+            at = to
+          }
+          time += 200
+          release(at, 0)
+          yield* tick
+          assert.deepStrictEqual(root.model()!.log, ["Started", ended], turns.join())
+        }))
+      }
+    }))
+
   it.effect("a drag that grabs the node during a transition goes on from where it was", () =>
     Effect.gen(function*() {
       yield* BrowserHost.mountEffect(Page, {}, yield* container)

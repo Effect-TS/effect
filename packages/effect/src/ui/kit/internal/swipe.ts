@@ -202,6 +202,10 @@ export const swipe = (
     let horizontal: boolean | undefined
     let point = { x: 0, y: 0 }
     let along = 0
+    // The way toward a dismissal: where it last turned by more than `lock` px,
+    // the same as it takes to start, and whether it went back from there.
+    let turn = 0
+    let back = false
     let frozen: Frozen | undefined
     const directionOf = (delta: number): SwipeDirection =>
       horizontal
@@ -230,6 +234,11 @@ export const swipe = (
         : delta === 0
         ? 0
         : delta / (resistance.stiffness + Math.abs(delta) / resistance.limit)
+      const gone = allowed ? Math.abs(along) : 0
+      if ((back ? gone - turn : turn - gone) > Math.max(lock, minSampleDistance)) {
+        back = !back
+        turn = gone
+      } else turn = back ? Math.min(turn, gone) : Math.max(turn, gone)
       const { x, y } = frozen!.held
       node.style.setProperty(movementX, x + (horizontal ? along : 0) + "px")
       node.style.setProperty(movementY, y + (horizontal ? 0 : along) + "px")
@@ -252,7 +261,7 @@ export const swipe = (
         const last = releaseVelocity(samples, point, ended.timeStamp)
         fastEnough = displacement(direction, last.x, last.y) >= fast
       }
-      const dismissed = released && directions.includes(direction) &&
+      const dismissed = released && !back && directions.includes(direction) &&
         (moved >= distance || fastEnough)
       if (dismissed) node.setAttribute("data-swipe-direction", direction)
       else {

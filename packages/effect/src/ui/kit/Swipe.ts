@@ -39,7 +39,9 @@
  *   square-root damping or `resistance`. A drag that grabs the element during
  *   a transition starts from where the element was.
  * - On `Cancelled`, the movement is removed and the transition restored, so
- *   the element goes back with its own transition.
+ *   the element goes back with its own transition. A drag that is on its way
+ *   back when it is released, by more than `lock` px, cancels, however far
+ *   out it still is.
  * - On `Dismissed`, the transition is restored, the movement stays and
  *   `data-swipe-direction` holds the direction, so the exit can continue
  *   from where the finger left the element.
