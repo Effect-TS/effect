@@ -1729,7 +1729,8 @@ export const makeStorageSql: (
   const visibleAfter = (delay: Duration.Duration) => {
     const seconds = Math.max(Math.ceil(Duration.toSeconds(delay)), 0)
     return sql.onDialectOrElse({
-      pg: () => sql`clock_timestamp() + INTERVAL '${sql.literal(seconds.toString())} seconds'`,
+      // PostgreSQL 14 rejects interval literals of 2^31 seconds or more
+      pg: () => sql`clock_timestamp() + ${sql.literal(seconds.toString())} * INTERVAL '1 second'`,
       mysql: () => secondsOffset(seconds + 1),
       mssql: () => secondsOffset(seconds),
       orElse: () => sqliteOffset(seconds)
@@ -2143,16 +2144,29 @@ export const makeStorageSql: (
         ))
     )
 
+  // An out of range visible_at fails the insert before the database looks for a
+  // duplicate id. Duplicates ignore their delay, so when the delay could be out
+  // of range, look for one first.
+  const maxSafeDelay = Duration.days(365_000)
+  const insertUnlessExists = <A, E, R>(id: string, name: string, insert: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(
+      sql`SELECT sequence FROM ${tableNameSql} WHERE id = ${id} AND queue_name = ${name}`,
+      (rows) => rows.length === 0 ? insert : Effect.void
+    )
+
   return PersistedQueueStore.of({
     offer: ({ deduplicate, delay, element, id, isCustomId, name }) =>
       Effect.catchCause(
         Effect.suspend(() => {
-          const insert = offer(
+          let insert: Effect.Effect<unknown, SqlError> = offer(
             id,
             name,
             JSON.stringify(element),
             delay === undefined ? sqlNow : visibleAfter(delay)
           )
+          if (isCustomId && delay !== undefined && Duration.isGreaterThan(delay, maxSafeDelay)) {
+            insert = insertUnlessExists(id, name, insert)
+          }
           // generated ids are never offered twice
           return deduplicate === "untilExecuted" && isCustomId
             ? replaceExecuted(id, name, insert)

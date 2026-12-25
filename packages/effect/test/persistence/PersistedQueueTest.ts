@@ -288,6 +288,8 @@ export const suiteWith = <R>(
 
         yield* queue.offer({ n: 1n }, { id: "delayed-duplicate-id", delay: "3 seconds" })
         yield* queue.offer({ n: 2n }, { id: "delayed-duplicate-id" })
+        // even when no SQL store can represent it
+        yield* queue.offer({ n: 3n }, { id: "delayed-duplicate-id", delay: "200000000 days" })
 
         // the undelayed duplicate does not make the element available early
         const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
