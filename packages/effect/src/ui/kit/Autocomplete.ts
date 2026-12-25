@@ -123,11 +123,13 @@
  * ends. Enter picks the highlighted item, and with nothing highlighted it
  * closes the popup on its keyup, leaving the keydown to submit a form.
  * Space picks the highlighted item while the input is empty. Escape closes
- * the popup, and on a closed autocomplete clears the text. Typing opens the
- * popup. Holding Enter down picks once. Keys pressed while an IME composes
- * text are left alone, except on Android, where the keyboard composes every
- * word and the list follows it. With `grid`, ArrowLeft and ArrowRight move between the items of a row once
- * one is highlighted. They follow `dir` or, without it, the nearest
+ * the popup, and on a closed autocomplete clears the text. Alt with
+ * ArrowDown or ArrowUp opens and closes the popup, as on a native select.
+ * Typing opens the popup. Holding Enter down picks once. Keys pressed while
+ * an IME composes text are left alone, except on Android, where the keyboard
+ * composes every word and the list follows it. With `grid`, ArrowLeft and
+ * ArrowRight move between the items of a row once one is highlighted. They
+ * follow `dir` or, without it, the nearest
  * `DirectionProvider` above the autocomplete or, without one, the CSS
  * `direction` of the popup or an inline list.
  *
@@ -276,7 +278,8 @@ export type AutocompleteItem = typeof AutocompleteItem.Type
  * - `"close-press"`: the visually hidden dismiss button in the popup, for
  *   screen readers
  * - `"escape-key"`: Escape in the input
- * - `"list-navigation"`: ArrowDown or ArrowUp opened the popup
+ * - `"list-navigation"`: ArrowDown or ArrowUp opened the popup, or either
+ *   with Alt opened or closed it
  * - `"focus-out"`: focus left the autocomplete and the popup
  * - `"input-change"`: the user edited the input's text
  * - `"input-clear"`: the user emptied the input

@@ -183,6 +183,7 @@ export const Message = UiSchema.TaggedEnum({
   ReleasedTrigger: {},
   ClickedTrigger: { pointerType: Schema.String },
   PressedTriggerKey: { key: Schema.String },
+  PressedAltArrow: { key: Schema.String },
   HeldKey: {},
   ClickedLabel: {},
   FocusedFormInput: {},
@@ -589,13 +590,15 @@ const dismiss = <E, V extends string>(
 const toggle = <E, V extends string>(
   step: Step<E>,
   props: Settings<E, V>,
-  method: Interaction
+  method: Interaction,
+  reason: TextReason = "trigger-press",
+  key?: string
 ): Step<E> =>
   props.disabled === true
     ? step
     : props.open
-    ? dismiss(step, props, "trigger-press", method)
-    : open(step, props, "trigger-press", method)
+    ? dismiss(step, props, reason, method)
+    : open(step, props, reason, method, key)
 
 const pick = <E, V extends string>(
   step: Step<E>,
@@ -1431,6 +1434,11 @@ export const make = <P, E, V extends string = string>(
         ? typed
         : picked(typed, props, item.value, "none")
     },
+    PressedAltArrow: ($, { key }) => {
+      const props = s($)
+      const toggled = toggle($, props, "keyboard", "list-navigation", key)
+      return props.inputInPopup === true ? toggled : focus(toggled, Input)
+    },
     HeldKey: ($) => $.model,
     ClickedLabel: focusInput,
     FocusedFormInput: focusInput,
@@ -1665,6 +1673,9 @@ export const make = <P, E, V extends string = string>(
         })
         .on("mousedown", pressGroup, { preventDefault: true }))
 
+    const onceMessage = (event: Html.KeyPayload) =>
+      onceKey(event, (key) => Message.PressedAltArrow({ key }), Message.HeldKey())
+
     const keyHandled = (
       key: string,
       selectionStart: number | null
@@ -1753,10 +1764,12 @@ export const make = <P, E, V extends string = string>(
         .on(
           "keydown",
           (event) =>
-            event.composing || event.alt || event.ctrl || event.meta || event.shift || disabled
+            event.composing || event.ctrl || event.meta || event.shift || disabled || (event.alt && inline)
               ? undefined
-              : onceKey(event, Message.HeldKey()) ??
-                (!keyHandled(event.key, event.selectionStart)
+              : inPopup && event.key === "Enter" && highlighted === null
+              ? undefined
+              : onceMessage(event) ??
+                (event.alt || !keyHandled(event.key, event.selectionStart)
                   ? undefined
                   : event.repeat && event.key === " "
                   ? Message.HeldKey()
@@ -1840,13 +1853,13 @@ export const make = <P, E, V extends string = string>(
         .on(
           "keydown",
           (event) =>
-            event.composing || event.alt || event.ctrl || event.meta
+            event.composing || event.ctrl || event.meta
               ? undefined
-              : onceKey(event, Message.HeldKey()) ??
-                (event.key === "ArrowDown" || event.key === "ArrowUp" ||
+              : onceMessage(event) ??
+                (!event.alt && (event.key === "ArrowDown" || event.key === "ArrowUp" ||
                     (inPopup && selectable && !multiple && !open && !readOnly &&
                       Typeahead.isPrintable(event) &&
-                      (event.key !== " " || Typeahead.isTyping(model.typeahead)))
+                      (event.key !== " " || Typeahead.isTyping(model.typeahead))))
                   ? Message.PressedTriggerKey({ key: event.key })
                   : undefined),
           { preventDefault: true }

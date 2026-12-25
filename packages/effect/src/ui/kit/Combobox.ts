@@ -127,10 +127,11 @@
  * picks the highlighted item, and with nothing highlighted it closes the
  * popup on its keyup, leaving the keydown to submit a form. Space picks the
  * highlighted item while the input is empty. Escape closes the popup, and
- * on a closed combobox clears the text and the value. Typing opens the
- * popup. Holding Enter down picks once. Keys pressed while an IME composes
- * text are left alone, except on Android, where the keyboard composes every
- * word and the list follows it.
+ * on a closed combobox clears the text and the value. Alt with ArrowDown or
+ * ArrowUp opens and closes the popup, as on a native select. Typing opens
+ * the popup. Holding Enter down picks once. Keys pressed while an IME
+ * composes text are left alone, except on Android, where the keyboard
+ * composes every word and the list follows it.
  *
  * With `grid`, ArrowLeft and ArrowRight move between the items of a row
  * once one is highlighted. With chips, ArrowLeft with the caret at the
@@ -145,9 +146,8 @@
  *
  * With `inputInPopup`, ArrowDown and ArrowUp on the trigger open the
  * popup, and typing a letter on the closed trigger selects the next
- * matching item without opening. Enter in the input with nothing
- * highlighted does nothing. On the trigger and on a chip, keys held with Alt,
- * Ctrl or Meta are left to the browser.
+ * matching item without opening. On the trigger and on a chip, other keys
+ * held with Alt, Ctrl or Meta are left to the browser.
  *
  * An emptied search, by the user or, with `inputInPopup`, by a pick in a
  * `multiple` combobox, keeps the place in the list: it highlights and
@@ -353,7 +353,8 @@ export type ComboboxInteraction = typeof ComboboxInteraction.Type
  * - `"close-press"`: the visually hidden dismiss button in the popup, for
  *   screen readers
  * - `"escape-key"`: Escape in the input
- * - `"list-navigation"`: ArrowDown or ArrowUp opened the popup
+ * - `"list-navigation"`: ArrowDown or ArrowUp opened the popup, or either
+ *   with Alt opened or closed it
  * - `"focus-out"`: focus left the combobox and the popup
  * - `"input-change"`: the user edited the input's text
  * - `"input-clear"`: the combobox cleared the text, or the user emptied

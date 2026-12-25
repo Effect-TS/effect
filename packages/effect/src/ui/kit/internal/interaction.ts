@@ -84,9 +84,23 @@ export const methodOf = (
     ? "keyboard"
     : "mouse"
 
-/** The message for a repeat of a held Enter, which acts once however long the key is held. */
-export const onceKey = <Held>({ alt, key, repeat }: Html.KeyPayload, held: Held): Held | undefined =>
-  repeat && key === "Enter" && !alt ? held : undefined
+/**
+ * The message for a keydown that acts once however long the key is held:
+ * `toggled` for Alt with ArrowDown or ArrowUp, which opens or closes a list
+ * as on a native select, and `held` for a repeat of those or of Enter.
+ */
+export const onceKey = <Toggled, Held>(
+  { alt, key, repeat }: Html.KeyPayload,
+  toggled: (key: string) => Toggled,
+  held: Held
+): Toggled | Held | undefined => {
+  const toggles = alt && (key === "ArrowDown" || key === "ArrowUp")
+  return repeat && (toggles || (key === "Enter" && !alt))
+    ? held
+    : toggles
+    ? toggled(key)
+    : undefined
+}
 
 /**
  * Tracks input-method composition until `signal` aborts. Treats keyCode 229

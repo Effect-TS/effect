@@ -752,6 +752,32 @@ describe("Combobox", () => {
       )
     }))
 
+  for (const inputInPopup of [false, true]) {
+    it.effect(
+      "Alt with ArrowDown or ArrowUp opens and closes it, once however long it's held" +
+        (inputInPopup ? ", with the input in the popup" : ""),
+      () =>
+        Effect.gen(function*() {
+          const props = { ...base, inputInPopup }
+          const scene = yield* HtmlScene.make(Combobox, props, inputInPopup ? inPopupStandIn : standIn)
+          const alt = (target: Locator.Locator, name: string, repeat = false) =>
+            scene.fire(target, "keydown", key(name, { alt: true, repeat })).expectDefaultPrevented()
+          const focused = () => {
+            if (!inputInPopup) scene.resolve(HtmlCommand.Focus, { found: true })
+          }
+          alt(trigger, "ArrowDown").emitted(opened("list-navigation"), highlighted("apple", 0))
+          focused()
+          show(scene.props({ ...props, open: true }))
+          alt(input, "ArrowDown", true)
+          alt(input, "ArrowUp").emitted(dismissed("list-navigation"))
+          focused()
+          scene.fire(input, "keydown", key("Home", { alt: true })).expectIgnored()
+          scene.props({ ...props, inline: true, open: false })
+          scene.fire(input, "keydown", key("ArrowUp", { alt: true })).expectIgnored()
+        })
+    )
+  }
+
   it.effect("inputInPopup makes the trigger the combobox, supports typeahead, and cancels an outside release", () =>
     Effect.gen(function*() {
       const props = {
@@ -785,8 +811,7 @@ describe("Combobox", () => {
         [{ focusVisible: true }]
       )
       scene.resolve(HtmlCommand.Focus, { found: true })
-      scene.fire(trigger, "keydown", key("ArrowDown", { alt: true }))
-        .expectIgnored()
+      scene.fire(trigger, "keydown", key("g", { alt: true })).expectIgnored()
       scene.fire(trigger, "keydown", key("g")).emitted(picked("grape", "none"))
       scene.resolve(Typeahead.WaitReset, undefined)
       scene.props({ ...props, value: "grape" })

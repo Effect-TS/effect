@@ -330,6 +330,21 @@ describe("Select", () => {
       ).expectDefaultPrevented()
     }))
 
+  it.effect("Alt with ArrowDown or ArrowUp opens and closes it, once however long it's held", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(Select, { open: false, items }, standIn)
+      const alt = (target: Locator.Locator, name: string, repeat = false) =>
+        scene.fire(target, "keydown", key(name, { alt: true, repeat })).expectDefaultPrevented()
+      alt(trigger, "ArrowDown").emitted(opened("list-navigation"))
+      scene.props({ open: true, items }).expectMount(tracked(scene))
+      alt(trigger, "ArrowDown", true)
+      alt(popup, "ArrowUp").emitted(dismissed("list-navigation"))
+      alt(trigger, "ArrowDown").emitted(dismissed("list-navigation"))
+      scene.fire(popup, "keydown", key("Home", { alt: true })).expectIgnored()
+      scene.props({ open: false, items, disabled: true })
+      alt(trigger, "ArrowUp")
+    }))
+
   it.effect("arrows, Home and End move between items without wrapping, and Shift+Tab closes", () =>
     Effect.gen(function*() {
       const scene = yield* open({ value: "light" })

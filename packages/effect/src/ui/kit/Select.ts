@@ -102,8 +102,10 @@
  * items, disabled ones included, and typing moves to the next item whose
  * label starts with what's typed, skipping disabled ones. Enter and Space
  * pick the focused item. Escape closes the popup, and Shift+Tab closes it
- * and returns focus to the trigger. Keys held with Alt, Ctrl or Meta,
- * Escape included, are left to the browser. Holding Enter down picks once.
+ * and returns focus to the trigger. Alt with ArrowDown or ArrowUp opens and
+ * closes the popup, as on a native select. Other keys held with Alt, Ctrl
+ * or Meta, Escape included, are left to the browser. Holding Enter down
+ * picks once.
  *
  * Placement:
  *
@@ -336,7 +338,8 @@ export type SelectInteraction = typeof SelectInteraction.Type
  * **Details**
  *
  * - `"trigger-press"`: a press, or Enter or Space, on the trigger
- * - `"list-navigation"`: ArrowDown or ArrowUp on the closed trigger
+ * - `"list-navigation"`: ArrowDown or ArrowUp on the closed trigger, or
+ *   either with Alt, which also closes the popup
  * - `"item-press"`: an item was picked
  * - `"outside-press"`: a press outside the trigger and the popup, other
  *   than on a scrollbar
@@ -511,6 +514,7 @@ const SelectMessage = UiSchema.TaggedEnum({
   ReleasedTrigger: {},
   ClickedTrigger: { pointerType: Schema.String },
   PressedTriggerKey: { key: Schema.String },
+  PressedAltArrow: { key: Schema.String },
   HeldKey: {},
   ClickedLabel: {},
   FocusedInput: {},
@@ -646,13 +650,15 @@ const dismiss = <V extends string>(
 
 const toggle = <V extends string>(
   $: SelectUpdate<V>,
-  method: SelectInteraction
+  method: SelectInteraction,
+  reason: SelectChangeReason = "trigger-press",
+  key?: string
 ) =>
   $.props.disabled === true
     ? $.model
     : $.props.open
-    ? dismiss($.model, $, "trigger-press", method)
-    : open($, "trigger-press", method)
+    ? dismiss($.model, $, reason, method)
+    : open($, reason, method, key)
 
 const pick = <V extends string>(
   model: SelectModel,
@@ -1455,6 +1461,7 @@ export const makeSelect = <V extends string>(
             pressing: false
           }),
       ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
+      PressedAltArrow: ($, { key }) => toggle($, "keyboard", "list-navigation", key),
       HeldKey: ($) => $.model,
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
@@ -1647,6 +1654,8 @@ export const makeSelect = <V extends string>(
       let labelled = false
       let listed = false
 
+      const onceMessage = (event: Html.KeyPayload) =>
+        onceKey(event, (key) => SelectMessage.PressedAltArrow({ key }), SelectMessage.HeldKey())
       const states = <B extends Attributed<B>>(builder: B): B => transitionAttrs(builder, open, transitionStatus)
       const placed = <B extends Attributed<B>>(builder: B): B =>
         states(builder).attrs({ "data-side": shownSide, "data-align": align })
@@ -1708,10 +1717,12 @@ export const makeSelect = <V extends string>(
           .on(
             "keydown",
             (event) =>
-              event.composing || event.alt || event.ctrl || event.meta
+              event.composing || event.ctrl || event.meta
                 ? undefined
-                : onceKey(event, SelectMessage.HeldKey()) ??
-                  (open && event.key === "Escape"
+                : onceMessage(event) ??
+                  (event.alt
+                    ? undefined
+                    : open && event.key === "Escape"
                     ? SelectMessage.PressedPopupKey({ key: event.key })
                     : (arrowsOpen &&
                         (event.key === "ArrowDown" || event.key === "ArrowUp")) ||
@@ -1835,14 +1846,15 @@ export const makeSelect = <V extends string>(
           .on(
             "keydown",
             (event) =>
-              event.composing || event.alt || event.ctrl || event.meta
+              event.composing || event.ctrl || event.meta
                 ? undefined
-                : onceKey(event, SelectMessage.HeldKey()) ??
-                  (event.key === "ArrowDown" || event.key === "ArrowUp" ||
-                      event.key === "Home" || event.key === "End" ||
-                      event.key === "Enter" || event.key === "Escape" ||
-                      (event.key === "Tab" && event.shift) ||
-                      Typeahead.isPrintable(event)
+                : onceMessage(event) ??
+                  (!event.alt &&
+                      (event.key === "ArrowDown" || event.key === "ArrowUp" ||
+                        event.key === "Home" || event.key === "End" ||
+                        event.key === "Enter" || event.key === "Escape" ||
+                        (event.key === "Tab" && event.shift) ||
+                        Typeahead.isPrintable(event))
                     ? SelectMessage.PressedPopupKey({ key: event.key })
                     : undefined),
             { preventDefault: true }
