@@ -83,7 +83,8 @@ const Config = Schema.Struct({
   grid: Schema.Boolean,
   inline: Schema.Boolean,
   modal: Schema.Boolean,
-  keepOpen: Schema.Boolean
+  keepOpen: Schema.Boolean,
+  deferOpen: Schema.Boolean
 })
 type Config = typeof Config.Type
 
@@ -92,7 +93,8 @@ const Message = UiSchema.TaggedEnum({
   RequestedClose: { reason: Schema.String },
   Picked: { value: Schema.Array(Schema.String) },
   RequestedInputValue: { inputValue: Schema.String, reason: Schema.String },
-  RequestedCloseDialog: { reason: Schema.String }
+  RequestedCloseDialog: { reason: Schema.String },
+  Opened: { reason: Schema.String }
 })
 
 const Page = Html.component({
@@ -110,8 +112,13 @@ const Page = Html.component({
   update: {
     RequestedOpen: ($, { reason }) => ({
       ...$.model,
-      open: true,
+      open: !$.props.deferOpen,
       log: [...$.model.log, "RequestedOpen " + reason]
+    }),
+    Opened: ($, { reason }) => ({
+      ...$.model,
+      open: true,
+      log: [...$.model.log, "Opened " + reason]
     }),
     RequestedClose: ($, { reason }) => ({
       ...$.model,
@@ -283,6 +290,7 @@ const mountPage = Effect.fnUntraced(function*(
     inline: false,
     modal: false,
     keepOpen: false,
+    deferOpen: false,
     ...config
   }
   const root = yield* BrowserHost.mountEffect(Page, props, app)
@@ -693,7 +701,14 @@ describe("Combobox in a document", { concurrent: false }, () => {
       yield* tick
       assert.isTrue(shown())
       assert.strictEqual(highlighted(), "banana")
-      type("ap")
+      // Pointer unhighlight without editing: a stale trigger flag would swallow the next Enter.
+      mouse(item("apple"), "mouseover", 0, 20)
+      mouse(item("apple"), "mouseenter", 0, 20)
+      mouse(item("apple"), "mousemove", 0, 20)
+      mouse(item("apple"), "mousemove", 0, 24)
+      yield* tick
+      assert.strictEqual(highlighted(), "apple")
+      mouse(item("apple"), "mouseleave", 0, 20)
       yield* tick
       assert.isUndefined(highlighted())
       assert.isFalse(keydown(input(), "Enter").defaultPrevented)
@@ -703,9 +718,71 @@ describe("Combobox in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(log(), [
         "Picked banana",
         "RequestedOpen trigger-press",
-        "RequestedInputValue \"ap\" input-change",
+        "RequestedClose none"
+      ])
+    }).pipe(Effect.scoped))
+
+  it.effect("with the input in the popup, holding Enter on an open trigger closes it once and does not reopen or pick", () =>
+    Effect.gen(function*() {
+      const { log, root } = yield* mountPage({ inputInPopup: true })
+      root.send(Message.Picked({ value: ["banana"] }))
+      yield* tick
+      byId("trigger").focus()
+      enterTrigger()
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(highlighted(), "banana")
+      keyup(input(), "Enter")
+      yield* tick
+      byId("trigger").focus()
+      enterTrigger()
+      yield* tick
+      assert.isFalse(shown())
+      const firstRepeat = keydown(byId("trigger"), "Enter", { repeat: true })
+      yield* tick
+      assert.isFalse(firstRepeat.defaultPrevented)
+      assert.isFalse(shown())
+      assert.strictEqual(document.activeElement, byId("trigger"))
+      const secondRepeat = keydown(document.activeElement as Element, "Enter", { repeat: true })
+      yield* tick
+      assert.isFalse(secondRepeat.defaultPrevented)
+      assert.isFalse(shown())
+      keyup(byId("trigger"), "Enter")
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "Picked banana",
+        "RequestedOpen trigger-press",
+        "RequestedClose trigger-press"
+      ])
+    }).pipe(Effect.scoped))
+
+  it.effect("with the input in the popup, a trigger Enter whose open is deferred or ignored does not swallow a later input Enter", () =>
+    Effect.gen(function*() {
+      const { log, root } = yield* mountPage({ inputInPopup: true, deferOpen: true })
+      for (const reason of ["deferred", "external"]) {
+        byId("trigger").focus()
+        enterTrigger()
+        yield* tick
+        assert.isFalse(shown())
+        // The release stays on the trigger: the popup has not opened.
+        keyup(byId("trigger"), "Enter")
+        yield* tick
+        root.send(Message.Opened({ reason }))
+        yield* tick
+        assert.isTrue(shown())
+        assert.strictEqual(document.activeElement, input())
+        assert.isFalse(keydown(input(), "Enter").defaultPrevented)
+        keyup(input(), "Enter")
+        yield* tick
+        assert.isFalse(shown())
+      }
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen trigger-press",
+        "Opened deferred",
         "RequestedClose none",
-        "RequestedInputValue \"\" input-clear"
+        "RequestedOpen trigger-press",
+        "Opened external",
+        "RequestedClose none"
       ])
     }).pipe(Effect.scoped))
 

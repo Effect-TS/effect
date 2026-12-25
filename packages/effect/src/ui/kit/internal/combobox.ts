@@ -182,6 +182,7 @@ export const Message = UiSchema.TaggedEnum({
   ReleasedTrigger: {},
   ClickedTrigger: { pointerType: Schema.String },
   PressedTriggerKey: { key: Schema.String },
+  ReleasedTriggerKey: { key: Schema.String },
   ClickedLabel: {},
   FocusedFormInput: {},
   Autofilled: { value: Schema.String },
@@ -1379,6 +1380,10 @@ export const make = <P, E, V extends string = string>(
       )
     },
     ReleasedTrigger: ($) => $.evolve({ pressing: false }),
+    ReleasedTriggerKey: ($, { key }) =>
+      key === "Enter" && $.model.enterFromTrigger
+        ? $.evolve({ enterFromTrigger: false })
+        : $.model,
     ClickedTrigger: ($, { pointerType }) => toggle($, s($), methodOf(pointerType)),
     PressedTriggerKey: ($, { key }) => {
       const props = s($)
@@ -1808,13 +1813,21 @@ export const make = <P, E, V extends string = string>(
             event.composing || event.alt || event.ctrl || event.meta
               ? undefined
               : event.key === "ArrowDown" || event.key === "ArrowUp" ||
-                  (inPopup && !inline && event.key === "Enter") ||
+                  (inPopup && !inline && event.key === "Enter" &&
+                    !event.repeat) ||
                   (inPopup && selectable && !multiple && !open && !readOnly &&
                     Typeahead.isPrintable(event) &&
                     (event.key !== " " || Typeahead.isTyping(model.typeahead)))
               ? Message.PressedTriggerKey({ key: event.key })
               : undefined,
           { preventDefault: true }
+        )
+        .on(
+          "keyup",
+          ({ key }) =>
+            inPopup && !inline && key === "Enter"
+              ? Message.ReleasedTriggerKey({ key })
+              : undefined
         )
       if (!inPopup) {
         return decorated.attr("tabindex", "-1").forward(

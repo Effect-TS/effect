@@ -130,6 +130,10 @@
  * `DirectionProvider` above the autocomplete or, without one, the CSS
  * `direction` of the popup or an inline list.
  *
+ * With `inputInPopup`, Enter and Space on the trigger open or close the
+ * popup, ArrowDown and ArrowUp open it, and keys held with Alt, Ctrl or
+ * Meta are left to the browser.
+ *
  * **Form**
  *
  * The input is the form control: `name`, `form` and `required` go on it,
