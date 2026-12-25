@@ -233,18 +233,22 @@ describe("Calendar", () => {
       // min is Nov 5 and max is Nov 28, so both previous and next are disabled
       owns(scene, loc("prev"), {
         type: "button",
-        disabled: "",
-        "aria-disabled": undefined,
+        disabled: undefined,
+        "aria-disabled": "true",
         "aria-label": "Previous month",
         "data-disabled": ""
       })
       owns(scene, loc("next"), {
         type: "button",
-        disabled: "",
-        "aria-disabled": undefined,
+        disabled: undefined,
+        "aria-disabled": "true",
         "aria-label": "Next month",
         "data-disabled": ""
       })
+      scene.click(loc("prev"))
+      assert.deepStrictEqual(scene.current.emitted, [])
+      scene.click(loc("next"))
+      assert.deepStrictEqual(scene.current.emitted, [])
       owns(scene, loc("grid"), {
         role: "grid",
         "aria-labelledby": "elsewhere " + headingId,
@@ -761,8 +765,8 @@ describe("Calendar", () => {
 
       // Bounds inside Esfand 1404 (Feb 20 to Mar 20)
       scene.props(persian({ month: utc("2026-03-01"), min: utc("2026-02-25"), max: utc("2026-03-15") }))
-      owns(scene, loc("prev"), { disabled: "" })
-      owns(scene, loc("next"), { disabled: "" })
+      owns(scene, loc("prev"), { disabled: undefined, "aria-disabled": "true" })
+      owns(scene, loc("next"), { disabled: undefined, "aria-disabled": "true" })
     }))
 
   it.effect("shows multiple consecutive months with one tab stop, disabled duplicate outside days, and cross-grid keyboard navigation", () =>
@@ -886,7 +890,7 @@ describe("Calendar", () => {
         CalendarEvents.RequestedMonth({ month: utc("2027-01-01") })
       )
       scene.props(december({ max: utc("2027-01-31") }))
-      owns(scene, loc("next"), { disabled: "", "data-disabled": "" })
+      owns(scene, loc("next"), { disabled: undefined, "aria-disabled": "true", "data-disabled": "" })
 
       // Changing `months` keeps focus on a day still in its grid...
       scene.focus(dayIn(0, "2026-12-20"))

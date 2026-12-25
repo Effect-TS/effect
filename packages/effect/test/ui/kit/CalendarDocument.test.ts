@@ -253,6 +253,55 @@ const rapidly = (...events: Array<() => void>) =>
   })
 
 describe("Calendar in a document", { concurrent: false }, () => {
+  it.effect("keeps focus on the month button when reaching either bound", () =>
+    Effect.gen(function*() {
+      const Step = UiSchema.TaggedEnum({ RequestedMonth: { month: Schema.DateTimeUtc } })
+      const Navigation = Html.component({
+        name: "Navigation",
+        model: Schema.Struct({ month: Schema.DateTimeUtc }),
+        message: Step
+      }).make({
+        init: () => ({ month: utc("2026-11-01") }),
+        update: { RequestedMonth: ($, { month }) => $.evolve({ month }) },
+        view: (h, model) =>
+          Calendar(h, {
+            props: {
+              value: null,
+              month: model.month,
+              today: utc("2026-11-15"),
+              min: utc("2026-10-10"),
+              max: utc("2026-12-20")
+            },
+            onEmit: {
+              Picked: () => undefined,
+              RequestedMonth: ({ month }) => Step.RequestedMonth({ month })
+            },
+            view: (calendar) =>
+              calendar.root(h.div).children(
+                calendar.previous(h.button.attr("id", "prev")).children("Previous"),
+                calendar.next(h.button.attr("id", "next")).children("Next")
+              )
+          })
+      })
+      yield* BrowserHost.mountEffect(Navigation, {}, yield* container)
+      yield* tick
+      for (const id of ["next", "prev"]) {
+        const button = byId(id)
+        button.focus()
+        enter()
+        yield* tick
+        assert.strictEqual(document.activeElement, button)
+        assert.isFalse(button.hasAttribute("disabled"))
+        assert.strictEqual(button.getAttribute("aria-disabled"), "true")
+        enter()
+        yield* tick
+        assert.strictEqual(document.activeElement, button)
+        byId(id === "next" ? "prev" : "next").click()
+        yield* tick
+        assert.isFalse(button.hasAttribute("aria-disabled"))
+      }
+    }))
+
   it.effect("a month change moves focus to the new tab stop, even outside the shown month", () =>
     Effect.gen(function*() {
       yield* BrowserHost.mountEffect(Page, {}, yield* container)

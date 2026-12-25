@@ -273,6 +273,8 @@ export type CalendarWeekday = CalendarWeekdayName
  *   another zoned `DateTime`.
  * - `min` and `max`: optional inclusive date bounds. Days outside the range
  *   are natively `disabled` and keyboard focus clamps to the bounds.
+ *   At a bound, `previous` and `next` stay focusable with `aria-disabled="true"`
+ *   when they cannot step further, and emit no `RequestedMonth`.
  * - `unavailable`: optional list of unavailable dates. Unavailable days
  *   carry `aria-disabled="true"` and `data-unavailable` and emit nothing when
  *   pressed.
@@ -604,15 +606,15 @@ export const Calendar = Html.component({
     }
 
     const step = (months: -1 | 1, label: string) => {
-      const stepDisabled = disabled || !canStepMonth(context, months)
+      const atBound = !disabled && !canStepMonth(context, months)
       return p.part("button", (b) =>
         b
           .attrs({
             type: "button",
-            "aria-disabled": undefined,
-            "data-disabled": flag(stepDisabled)
+            "aria-disabled": atBound ? "true" : undefined,
+            "data-disabled": flag(disabled || atBound)
           })
-          .disabled(stepDisabled)
+          .disabled(disabled)
           .on("click", CalendarMessage.ClickedStep({ months }))
           .forward(fallbackLabel(label)))
     }
