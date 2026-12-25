@@ -1,5 +1,5 @@
 import { focusedOf, listenTrees } from "./dom.ts"
-import { onScrollbar } from "./interaction.ts"
+import { dragDistance, onScrollbar } from "./interaction.ts"
 import { inKept } from "./topLayer.ts"
 
 export interface Outside {
@@ -75,6 +75,6 @@ export const releasedOutside = (
   if (target === null || inside(target)) return false
   if (anchor === null) return true
   const r = anchor.getBoundingClientRect()
-  return event.clientX < r.left || event.clientX > r.right ||
-    event.clientY < r.top || event.clientY > r.bottom
+  return event.clientX < r.left - dragDistance || event.clientX > r.right + dragDistance ||
+    event.clientY < r.top - dragDistance || event.clientY > r.bottom + dragDistance
 }

@@ -405,6 +405,83 @@ const hover = (target: Element) => {
 const shown = (id: string) => byId(id).matches(":popover-open")
 const popupOf = (positioner: string) => byId(positioner).querySelector<HTMLElement>("[data-menu-popup]")!
 
+const Commands = Html.component({
+  name: "Commands",
+  props: Schema.Struct({
+    items: Schema.Array(Schema.String),
+    filter: Schema.optional(Schema.Boolean),
+    autoHighlight: Schema.optional(Schema.Boolean),
+    openOnHover: Schema.optional(Schema.Boolean),
+    label: Schema.optional(Schema.String)
+  }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    query: Schema.String,
+    items: Schema.Array(Schema.String),
+    log: Schema.Array(Schema.String)
+  }),
+  message: UiSchema.TaggedEnum({
+    Toggled: { open: Schema.Boolean, reason: Schema.String },
+    Picked: { value: Schema.String },
+    Asked: { query: Schema.String },
+    Changed: { items: Schema.Array(Schema.String) }
+  })
+}).make({
+  init: ({ props }) => ({ open: false, query: "", items: props.items, log: [] }),
+  update: {
+    Toggled: ($, { open, reason }) => ({ ...$.model, open, log: [...$.model.log, reason] }),
+    Picked: ($, { value }) => ({ ...$.model, log: [...$.model.log, `picked ${value}`] }),
+    Asked: ($, { query }) => ({ ...$.model, query }),
+    Changed: ($, { items }) => ({ ...$.model, items })
+  },
+  view: (h, { items, open, query }) =>
+    Menu(h, {
+      props: {
+        open,
+        items: items.map((value) => ({ value, label: value })),
+        openOnHover: h.props.openOnHover,
+        ...(h.props.filter ? { query, autoHighlight: h.props.autoHighlight } : {})
+      },
+      onEmit: {
+        RequestedOpen: ({ reason }) => ({ _tag: "Toggled", open: true, reason }),
+        RequestedClose: ({ reason }) => ({ _tag: "Toggled", open: false, reason }),
+        Picked: ({ value }) => ({ _tag: "Picked", value }),
+        RequestedQuery: ({ query }) => ({ _tag: "Asked", query }),
+        Highlighted: () => undefined,
+        Settled: () => undefined
+      },
+      view: (menu) =>
+        h.div(
+          h.input.attr("id", "field"),
+          menu.trigger({ element: h.button.attr("id", "commands") }).children("Commands"),
+          menu.positioner(h.div.attr("id", "commands-positioner")).children(
+            menu.popup(h.div.attr("aria-label", h.props.label)).children(
+              h.props.filter ? menu.input(h.input.attr("data-testid", "filter")) : null,
+              items.map((value) =>
+                value.startsWith("#")
+                  ? menu.linkItem({ element: h.a.attrs({ href: value, "data-testid": value.slice(1) }), value })
+                    .children(value)
+                  : menu.item({ element: h.div.attr("data-testid", value), value }).children(value)
+              )
+            )
+          )
+        )
+    })
+})
+
+const mountCommands = Effect.fnUntraced(function*(props: typeof Commands.props.Type) {
+  yield* popovers
+  yield* geometry
+  rects.set("commands", { x: 100, y: 100, width: 80, height: 30 })
+  const root = yield* BrowserHost.mountEffect(Commands, props, yield* container)
+  yield* tick
+  return {
+    log: () => root.model()!.log,
+    query: () => root.model()!.query,
+    change: (items: ReadonlyArray<string>) => root.send({ _tag: "Changed", items })
+  }
+})
+
 const mousePress = { pointerType: "mouse", width: 1, height: 1, pressure: 0.5, buttons: 1 }
 
 /** A whole press, let go `dx` px from the right edge of the trigger. */
@@ -429,6 +506,14 @@ const lit = () =>
 const pause = (millis: number) => Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, millis)))
 
 describe("Menu in a document", { concurrent: false }, () => {
+  it.effect("a press that slips off the trigger's edge still opens the menu, and one dragged away from it cancels it", () =>
+    Effect.forEach([[0, true], [3, true], [40, false]] as const, ([slip, open]) =>
+      Effect.gen(function*() {
+        const { log } = yield* mountCommands({ items: ["one"] })
+        yield* pressed(byId("commands"), mousePress, 1, slip)
+        assert.deepStrictEqual(log(), open ? ["trigger-press"] : ["trigger-press", "cancel-open"], `${slip} px`)
+      }).pipe(Effect.scoped)))
+
   it.effect("opens from the keyboard onto the first enabled item, moves focus across disabled items right away, and returns focus on Enter", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
