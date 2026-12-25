@@ -27,6 +27,7 @@ import { nextPow2 } from "./Number.ts"
 import * as Option from "./Option.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
+import * as Scheduler from "./Scheduler.ts"
 import * as Scope from "./Scope.ts"
 import type { Covariant, Invariant } from "./Types.ts"
 
@@ -847,7 +848,7 @@ export const isEmpty = <A>(self: PubSub<A>): Effect.Effect<boolean> => Effect.ma
  * @since 2.0.0
  */
 export const shutdown = <A>(self: PubSub<A>): Effect.Effect<void> =>
-  Effect.uninterruptible(Effect.withFiber((fiber) => {
+  Effect.withFiber<void>((fiber) => {
     MutableRef.set(self.shutdownFlag, true)
     // Closing a subscription frees space, which would admit waiting publishers
     // instead of interrupting them.
@@ -856,7 +857,12 @@ export const shutdown = <A>(self: PubSub<A>): Effect.Effect<void> =>
       Effect.when(self.shutdownHook.open),
       Effect.asVoid
     )
-  }))
+  }).pipe(
+    Effect.uninterruptible,
+    // Yielding before the publishers are interrupted would let another fiber
+    // free space and admit them.
+    Effect.provideService(Scheduler.PreventSchedulerYield, true)
+  )
 
 /**
  * Ends the `PubSub` with a final message.
