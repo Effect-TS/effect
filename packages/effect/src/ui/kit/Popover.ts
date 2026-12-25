@@ -293,7 +293,7 @@ import { drifted, onRest, watchHoverArea } from "./internal/hoverArea.ts"
 import { isHover, methodOf, Point, pointOf } from "./internal/interaction.ts"
 import { steadyStart } from "./internal/presence.ts"
 import { sleep } from "./internal/sleep.ts"
-import { atDocumentOrigin, dialogPortal } from "./internal/topLayer.ts"
+import { atDocumentOrigin, dialogPortal, leavesTrigger } from "./internal/topLayer.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
 import {
   stepViewport,
@@ -1165,7 +1165,7 @@ export const Popover = Html.component({
     const portalPart = p.part(
       "div",
       (b) =>
-        b.forward((node) =>
+        b.attr(leavesTrigger, "").forward((node) =>
           tracked.positionMethod === "absolute" && tracked.topLayer !== false
             ? node.attr(
               "style",

@@ -59,6 +59,9 @@ export const dialogBox = "position:fixed;inset:0;width:auto;height:0;" +
 // Distinguish kit portals from the consumer's own <dialog> elements.
 export const dialogPortal = "[data-dialog-portal]"
 
+// On the portal of a popover, which leaves a hole for its trigger while it is modal.
+export const leavesTrigger = "data-dialog-leaves-trigger"
+
 export const atDocumentOrigin = "position:absolute;inset:0 auto auto 0"
 
 // A popup in the top layer is a manual popover, shown from `source`, an id.

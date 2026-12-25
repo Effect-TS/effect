@@ -304,7 +304,7 @@ import {
 import { lateClick, methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
 import { type Claim, handOff, join, type Layer, rewatch, type Stack, stackOf, topFor } from "./internal/layers.ts"
 import { blocked, holdLayer, isolate, modalOf, nextLayerOrder } from "./internal/modal.ts"
-import { dialogBox, dialogPortal, inKept, layered, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
+import { dialogBox, dialogPortal, inKept, layered, leavesTrigger, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
 import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transition.ts"
 
 /**
@@ -728,7 +728,7 @@ const TrackDialog = Mount.makeStream(
         const held = holdLayer(node, order, {
           scroll: modal,
           touch: false,
-          hide: [],
+          hide: modal && node.hasAttribute(leavesTrigger) ? [activeTrigger()].filter(isHTMLElement) : [],
           mode: modal ? "modal" : current.modal === false ? "keep" : "hide"
         })
         if (modal) {
@@ -1187,7 +1187,9 @@ const TrackDialog = Mount.makeStream(
           page.takeRecords()
           added = new WeakSet()
         }
-        if (next.open !== previous.open || next.modal !== previous.modal) hold()
+        if (
+          next.open !== previous.open || next.modal !== previous.modal || next.triggerId !== previous.triggerId
+        ) hold()
         // A mode change with focus already in an iframe sends no new `blur`.
         if (next.modal !== previous.modal && node.contains(focusedNow())) {
           follow()

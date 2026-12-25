@@ -313,6 +313,18 @@ describe("Popover in a document", { concurrent: false }, () => {
       assert.include(hole(), "390px 200px,390px 230px,470px 230px,470px 200px")
     }))
 
+  it.effect("a modal popover hides the page but not the trigger it is open for", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ modal: true })
+      const reachable = () => ["a", "b"].filter((id) => byId(id).closest("[aria-hidden=true],[inert]") === null)
+      click(byId("a"))
+      yield* tick
+      assert.deepStrictEqual(reachable(), ["a"])
+      click(byId("b"))
+      yield* tick
+      assert.deepStrictEqual(reachable(), ["b"])
+    }))
+
   it.effect("a popover opened by hover stays while the pointer is on its way to it, also over another trigger, and closes once it turns away", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
