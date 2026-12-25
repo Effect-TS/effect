@@ -34,6 +34,7 @@ import { methodOf, onHover, watchPointerMoves } from "./interaction.ts"
 import { grouped, valued } from "./list.ts"
 import { holdLayer, nextLayerOrder } from "./modal.ts"
 import { listenOutside, releasedOutside } from "./outside.ts"
+import { isAndroid } from "./platform.ts"
 import { fillValue } from "./range.ts"
 import { layered, raiseAbove } from "./topLayer.ts"
 import { frameOf, settling, statusOf, transitionAttrs, type TransitionStatus } from "./transition.ts"
@@ -695,6 +696,8 @@ const edit = <E, V extends string>(
       ? unhighlight(next, props, "none", step.model)
       : next
   }
+  // A composition's end repeats the text its last input event brought.
+  if (inputType === "insertCompositionText" && value === props.inputValue) return next
   const typed = inputType !== "" && inputType !== "insertReplacementText"
   next = next.emit(props.emits.edited(value, "input-change"))
   if (typed) {
@@ -1696,7 +1699,13 @@ export const make = <P, E, V extends string = string>(
         )
         .on(
           "input",
-          ({ composing, inputType, value }) => Message.ChangedInput({ value, inputType, composing })
+          // Android composes every word as it's typed, and ends the composition only at a space.
+          ({ composing, inputType, value }) =>
+            Message.ChangedInput({
+              value,
+              inputType,
+              composing: composing && !isAndroid(globalThis.window ?? null)
+            })
         )
         .on(
           "compositionend",

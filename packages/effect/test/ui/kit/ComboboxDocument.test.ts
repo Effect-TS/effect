@@ -450,6 +450,32 @@ describe("Combobox in a document", { concurrent: false }, () => {
       ])
     }).pipe(Effect.scoped))
 
+  const keyboards = [["Android", "Linux; Android 16", true], ["Linux", "X11; Linux", false]] as const
+  for (const [platform, userAgent, filters] of keyboards) {
+    it.effect(`on ${platform}, text being composed ${filters ? "filters the list, as its keyboards compose every word" : "waits for its end"}`, () =>
+      Effect.gen(function*() {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => Object.defineProperty(navigator, "userAgent", { configurable: true, value: userAgent })),
+          () => Effect.sync(() => Reflect.deleteProperty(navigator, "userAgent"))
+        )
+        const { log } = yield* mountPage()
+        const target = input()
+        target.focus()
+        target.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+        const composing = { bubbles: true, isComposing: true, inputType: "insertCompositionText" }
+        for (const text of ["g", "gr"]) {
+          target.value = text
+          target.dispatchEvent(new InputEvent("input", { ...composing, data: text }))
+          yield* tick
+        }
+        assert.deepStrictEqual(drawn(), filters ? ["Grape"] : ["Apple", "Apricot", "Banana", "Grape"])
+        target.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "gr" }))
+        yield* tick
+        assert.deepStrictEqual(drawn(), ["Grape"])
+        assert.strictEqual(log().filter((line) => line === "RequestedInputValue \"gr\" input-change").length, 1)
+      }).pipe(Effect.scoped))
+  }
+
   it.effect("a non-modal popup leaves the page exposed, a press outside closes it and puts the selected label back, and focus leaving closes it", () =>
     Effect.gen(function*() {
       const { log, props, root } = yield* mountPage()
