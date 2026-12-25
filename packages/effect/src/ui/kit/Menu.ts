@@ -1351,9 +1351,7 @@ const pointAt = (
 }
 
 const unhighlight = ($: MenuUpdate, reason: MenuHighlightReason): Base =>
-  $.model.active === null ||
-    $.model.submenus.some((submenu) => submenu.open && submenu.item === $.model.active) ||
-    filteringOf($.props)
+  $.model.active === null || filteringOf($.props)
     ? $
     : commit($, $.model, UiStruct.evolve($.model, { active: null, activeSource: "none" }), reason)
 
@@ -1576,9 +1574,10 @@ const watch = (
       return anchor !== null && isElement(target) &&
         (anchor.contains(target) || target.getAttribute("aria-activedescendant") === anchor.id)
     }
-    const focusInSubmenu = (): boolean => {
-      const focused = document.activeElement
-      return node.contains(focused) && focused!.closest("[data-menu-popup]") !== popup()
+    // Focus in a submenu or a parent menu, either of which can leave this menu's active item unchanged.
+    const focusInOtherMenu = (): boolean => {
+      const focused = document.activeElement?.closest("[data-menu-popup]")
+      return focused != null && focused !== popup()
     }
 
     const areaOf = (anchor: HTMLElement | null): Element | null =>
@@ -2181,7 +2180,7 @@ const watch = (
           signal
         })
         watchPointerMoves(node, signal, (event) => {
-          if (!current.watchPointer && !focusInSubmenu()) return
+          if (!current.watchPointer && !focusInOtherMenu()) return
           const item = elementOf(event.target)?.closest("[data-menu-item]")
           // A submenu's popup is inside this one, and its own mount watches it.
           if (item == null || item.closest("[data-menu-popup]") !== popup()) return
@@ -2901,7 +2900,11 @@ export const Menu = Html.component({
         : next
     },
     EnteredItem: ($, { value }) => $.model.pointer === null ? $.model : pointAt($, value, false),
-    LeftItem: ($) => $.model.pointer === null ? $.model : unhighlight($, "pointer"),
+    LeftItem: ($) =>
+      $.model.pointer === null ||
+        $.model.submenus.some((submenu) => submenu.open && submenu.item === $.model.active)
+        ? $.model
+        : unhighlight($, "pointer"),
     // A key or the pointer can bring focus back here before this arrives.
     ReturnedFocusToTrigger: ($, { focus }) =>
       $.props.open && $.model.focus === focus ? unhighlight($, "none") : $.model,
