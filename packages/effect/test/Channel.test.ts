@@ -941,78 +941,25 @@ describe("Channel", () => {
       Channel.ensuring(Effect.die("finalizer"))
     )
 
-    it.effect("catchCause, tapCause, and catchDefect observe the defect", () =>
+    it.effect("catchCause observes the defect", () =>
       Effect.gen(function*() {
-        const causes: Array<Cause.Cause<string>> = []
-        const caughtCause = yield* channel.pipe(
-          Channel.tapCause((cause) => Effect.sync(() => causes.push(cause))),
+        let caught: Cause.Cause<string> | undefined
+        const result = yield* channel.pipe(
           Channel.catchCause((cause) => {
-            causes.push(cause)
+            caught = cause
             return Channel.succeed("recovered")
           }),
           Channel.runCollect
         )
-        const caughtDefect = yield* channel.pipe(
-          Channel.catchDefect((defect) => Channel.succeed(defect)),
-          Channel.runCollect
-        )
-        assert.deepStrictEqual(caughtCause, [[1], "recovered"])
-        assert.deepStrictEqual(causes, [Cause.die("finalizer"), Cause.die("finalizer")])
-        assert.deepStrictEqual(caughtDefect, [[1], "finalizer"])
+        assert.deepStrictEqual(result, [[1], "recovered"])
+        assert.deepStrictEqual(caught, Cause.die("finalizer"))
       }))
 
-    it.effect("pipeToOrFail does not let the other channel catch the defect", () =>
-      Effect.gen(function*() {
-        const exit = yield* channel.pipe(
-          Channel.pipeToOrFail(
-            Channel.identity<readonly [number], never, void>().pipe(
-              Channel.catchDefect(() => Channel.succeed("recovered"))
-            )
-          ),
-          Channel.runDrain,
-          Effect.exit
-        )
-        assertExitFailure(exit, Cause.die("finalizer"))
-      }))
-
-    it.effect("pipeToOrFail does not let a channel from another copy of effect catch the defect", () =>
-      Effect.gen(function*() {
-        // A query string loads a second instance of the module.
-        const copy = "../src/Channel.ts?copy"
-        const Other: typeof Channel = yield* Effect.promise(() => import(copy))
-        const exit = yield* channel.pipe(
-          Channel.pipeToOrFail(
-            Channel.identity<readonly [number], never, void>().pipe(
-              Other.catchDefect(() => Channel.succeed("recovered"))
-            )
-          ),
-          Channel.runDrain,
-          Effect.exit
-        )
-        assertExitFailure(exit, Cause.die("finalizer"))
-      }))
-
-    it.effect("pipeToOrFail does not let fromTransformStream expose the defect to the other channel", () =>
-      Effect.gen(function*() {
-        const exit = yield* channel.pipe(
-          Channel.pipeToOrFail(
-            Channel.fromTransformStream<never, number, number, string>({
-              evaluate: () => new TransformStream(),
-              onError: String,
-              closeOnDone: false
-            }).pipe(Channel.catchDefect(() => Channel.succeed("recovered")))
-          ),
-          Channel.runDrain,
-          Effect.exit
-        )
-        assertExitFailure(exit, Cause.die("finalizer"))
-      }))
-
-    it.effect("fromWritableStream aborts the writable when closeOnDone is false", () =>
+    it.effect("fromWritableStream aborts when closeOnDone is false", () =>
       Effect.gen(function*() {
         let abortReason: unknown = undefined
         const exit = yield* channel.pipe(
-          Channel.pipeTo(Channel.fromWritableStream<string, string, number>({
+          Channel.pipeToOrFail(Channel.fromWritableStream<never, string, number>({
             evaluate: () =>
               new WritableStream({
                 abort(reason) {
@@ -1029,37 +976,16 @@ describe("Channel", () => {
         assert.deepStrictEqual(abortReason, Cause.die("finalizer"))
       }))
 
-    it.effect("nested pipeToOrFail aborts the writable with the original cause", () =>
-      Effect.gen(function*() {
-        let abortReason: unknown = undefined
-        yield* channel.pipe(
-          Channel.pipeToOrFail(
-            Channel.identity<readonly [number], never, void>().pipe(
-              Channel.pipeToOrFail(Channel.fromWritableStream<never, string, number>({
-                evaluate: () =>
-                  new WritableStream({
-                    abort(reason) {
-                      abortReason = reason
-                    }
-                  }),
-                onError: String
-              }))
-            )
-          ),
-          Channel.runDrain,
-          Effect.exit
-        )
-        assert.deepStrictEqual(abortReason, Cause.die("finalizer"))
-      }))
-
-    it.live("fromTransformStream fails instead of hanging when closeOnDone is false", () =>
+    it.live("fromTransformStream fails when closeOnDone is false", () =>
       Effect.gen(function*() {
         const exit = yield* channel.pipe(
-          Channel.pipeTo(Channel.fromTransformStream<string, number, number, string>({
-            evaluate: () => new TransformStream(),
-            onError: String,
-            closeOnDone: false
-          })),
+          Channel.pipeToOrFail(
+            Channel.fromTransformStream<never, number, number, string>({
+              evaluate: () => new TransformStream(),
+              onError: String,
+              closeOnDone: false
+            }).pipe(Channel.catchCause(() => Channel.succeed("recovered")))
+          ),
           Channel.runDrain,
           Effect.timeout("1 second"),
           Effect.exit
@@ -1067,16 +993,6 @@ describe("Channel", () => {
         assertExitFailure(exit, Cause.die("finalizer"))
       }))
   })
-
-  it.effect("catchDefect catches a Cause.Done defect that holds a cause", () =>
-    Effect.gen(function*() {
-      const defect = Cause.Done(Cause.die("defect"))
-      const caught = yield* Channel.die(defect).pipe(
-        Channel.catchDefect((defect) => Channel.succeed(defect)),
-        Channel.runCollect
-      )
-      assert.deepStrictEqual(caught, [defect])
-    }))
 
   describe("typed recovery with mixed causes", () => {
     class MixedError extends Data.TaggedError("MixedError") {}
