@@ -320,7 +320,7 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
               element !== null && x >= left && x < left + width && y >= top && y < top + height
             )?.element ?? document.body
           )
-          placed().slice(1).forEach(({ box, element }) => place(element, ...box))
+          placed().slice(1).forEach(({ box: [x, y, width, height], element }) => place(element, x, y, width, height))
           move(60, 8)
           yield* TestClock.adjust("50 millis")
           yield* tick

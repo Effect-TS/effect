@@ -269,7 +269,7 @@ export const traveller = (at: (x: number, y: number) => Element) => {
       })
     )
   }
-  const outside = (element: Element | null, other: Element | null): ReadonlyArray<Element> => {
+  const outside = (element: Element | null, other: Element | null): Array<Element> => {
     const path: Array<Element> = []
     for (let node = element; node !== null && !node.contains(other); node = node.parentElement) path.push(node)
     return path
