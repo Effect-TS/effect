@@ -6,6 +6,7 @@ import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
 import { DirectionProvider, Slider, type SliderEvents, type SliderProps } from "effect/ui/kit"
 import { Locator, Story } from "effect/ui/testing"
+import { declared } from "./utils/style.ts"
 
 type Parts = Component.Headless.Parts<typeof Slider>
 type H = View.Helper<never, SliderProps> & View.Tags<Html.Elements, never>
@@ -184,6 +185,15 @@ describe("Slider", () => {
       // A provider decides over the CSS direction.
       scene.shared(DirectionProvider, { direction: "ltr" })
       scene.keydown(input(), "ArrowLeft").emitted(...both(39))
+    }))
+
+  it.effect("a finger drags along the slider, and across it is left to the page", () =>
+    Effect.gen(function*() {
+      const scene = yield* makeScene({ value: 40 })
+      const across = () => declared(scene.get(control).attrs?.style)["touch-action"]
+      assert.strictEqual(across(), "pan-y pinch-zoom")
+      scene.props({ value: 40, orientation: "vertical" })
+      assert.strictEqual(across(), "pan-x pinch-zoom")
     }))
 
   it.effect("the input's own change is reported and committed, kept within the range", () =>
@@ -470,7 +480,8 @@ describe("Slider", () => {
       }
     )
     expectAttrs(slider.control(h.div.class("control").attrs(stale)), {
-      class: "control"
+      class: "control",
+      style: "touch-action:pan-y pinch-zoom"
     })
     expectAttrs(slider.track(h.div.class("track").attrs(stale)), {
       class: "track"

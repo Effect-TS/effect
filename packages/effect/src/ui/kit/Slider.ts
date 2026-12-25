@@ -34,8 +34,9 @@
  * 3 decimal places and count from the left or, when vertical, from the bottom.
  * A horizontal right-to-left slider has `min` on the right; its percentages
  * still count from the left. The hidden input fills the
- * thumb with `position: absolute`, so give the thumb a position. For
- * dragging by touch, give the control `touch-action: none`.
+ * thumb with `position: absolute`, so give the thumb a position. The
+ * control gets the `touch-action` that lets a finger drag along the slider
+ * and still scroll the page across it, or zoom.
  *
  * **Naming**
  *
@@ -1041,14 +1042,18 @@ export const Slider = Html.component({
       root: p.part((b) => state(b).attr("role", "group")),
       value: p.part("output", (b) => state(b).attr("aria-live", "off")),
       control: p.part("div", (b) =>
-        state(b).onMount(
-          TrackPointer({
-            pressed: dragging ? model.pressed : -1,
-            disabled: s.disabled,
-            vertical: s.vertical,
-            css: p.reads.direction === undefined
-          })
-        )),
+        state(b)
+          .onMount(
+            TrackPointer({
+              pressed: dragging ? model.pressed : -1,
+              disabled: s.disabled,
+              vertical: s.vertical,
+              css: p.reads.direction === undefined
+            })
+          )
+          // Without it the browser takes a finger that drags as one that
+          // scrolls.
+          .forward(ownStyle(`touch-action:${s.vertical ? "pan-x" : "pan-y"} pinch-zoom`))),
       track: p.part(state),
       indicator: p.part((b) =>
         state(b).forward((node) =>
