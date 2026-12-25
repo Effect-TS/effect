@@ -38,6 +38,7 @@
 import * as Schema from "../../Schema.ts"
 import * as Command from "../Command.ts"
 import type * as Html from "../html/Html.ts"
+import { textFilter } from "./internal/filter.ts"
 import { sleep } from "./internal/sleep.ts"
 import { available } from "./ListNavigation.ts"
 
@@ -121,12 +122,13 @@ const matchOf = (
   start: number
 ): number => {
   if (items.length === 0) return -1
-  const lower = text.toLowerCase()
+  // Punctuation counts, so "new " matches "New York" and not "Newark".
+  const { startsWith } = textFilter(undefined, { ignorePunctuation: false })
   const from = ((start % items.length) + items.length) % items.length
   for (let offset = 0; offset < items.length; offset++) {
     const index = (from + offset) % items.length
     const item = items[index]!
-    if (available(item) && item.label.toLowerCase().startsWith(lower)) {
+    if (available(item) && startsWith(item.label, text)) {
       return index
     }
   }
@@ -140,7 +142,8 @@ const matchOf = (
  *
  * **Details**
  *
- * Matching is case-insensitive and skips disabled items. Pressing the same
+ * Matching ignores case and accents, as the browser's locale compares them,
+ * and skips disabled items. Pressing the same
  * single letter repeatedly cycles through items starting with that letter,
  * unless an enabled item's label begins with that letter doubled (such as
  * `"Aaron"`). A space that fails to extend a match is kept in the buffer so
