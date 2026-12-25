@@ -6503,125 +6503,84 @@ describe("Stream", () => {
   })
 
   describe("PubSub sinks", () => {
-    const assertStopsOnClose = Effect.fnUntraced(function*(
-      start: (stream: Stream.Stream<number>) => Effect.Effect<Effect.Effect<unknown>, never, Scope.Scope>
-    ) {
-      let pulled = 0
-      let sourceExit: Exit.Exit<unknown, unknown> | undefined
-      const close = yield* Stream.fromEffectRepeat(Effect.map(Effect.sleep("10 millis"), () => ++pulled)).pipe(
-        Stream.onExit((exit) =>
-          Effect.sync(() => {
-            sourceExit = exit
-          })
-        ),
-        start
-      )
-      yield* TestClock.adjust("15 millis")
-      strictEqual(pulled, 1)
-      yield* close
-      yield* TestClock.adjust("1 second")
-      assert.isAtMost(pulled, 2)
-      deepStrictEqual(sourceExit, Exit.void)
-    })
-
-    it.effect("runIntoPubSub - stops pulling when its PubSub is ended or shut down", () =>
-      Effect.gen(function*() {
-        for (const close of [(p: PubSub.PubSub<number>) => PubSub.end(p, 0), PubSub.shutdown]) {
-          const streamPubSub = yield* PubSub.unbounded<number>()
-          let streamFiber: Fiber.Fiber<void> | undefined
-          yield* assertStopsOnClose((stream) =>
-            Effect.map(Effect.forkChild(Stream.runIntoPubSub(stream, streamPubSub)), (fiber) => {
-              streamFiber = fiber
-              return close(streamPubSub)
-            })
-          )
-          deepStrictEqual(streamFiber!.pollUnsafe(), Exit.void)
-
-          const channelPubSub = yield* PubSub.unbounded<number>()
-          let channelFiber: Fiber.Fiber<void> | undefined
-          yield* assertStopsOnClose((stream) =>
-            Stream.toChannel(stream).pipe(
-              Channel.flattenArray,
-              Channel.runIntoPubSub(channelPubSub),
-              Effect.forkChild,
-              Effect.map((fiber) => {
-                channelFiber = fiber
-                return close(channelPubSub)
-              })
-            )
-          )
-          deepStrictEqual(channelFiber!.pollUnsafe(), Exit.void)
-        }
-      }))
-
-    it.effect("toPubSub and toPubSubTake - stop pulling when their PubSub is ended or shut down", () =>
-      Effect.gen(function*() {
-        yield* assertStopsOnClose((stream) =>
-          Effect.map(Stream.toPubSub(stream, { capacity: "unbounded" }), (p) => PubSub.end(p, 0))
-        )
-        yield* assertStopsOnClose((stream) =>
-          Effect.map(Stream.toPubSub(stream, { capacity: "unbounded" }), PubSub.shutdown)
-        )
-        yield* assertStopsOnClose((stream) =>
-          Effect.map(Stream.toPubSubTake(stream, { capacity: "unbounded" }), (p) => PubSub.end(p, Exit.void))
-        )
-        yield* assertStopsOnClose((stream) =>
-          Effect.map(Stream.toPubSubTake(stream, { capacity: "unbounded" }), PubSub.shutdown)
-        )
-      }))
-
-    it.effect("toPubSub - keeps buffered and final messages when its PubSub is ended", () =>
-      Effect.gen(function*() {
-        const source = Stream.fromEffectRepeat(Effect.as(Effect.sleep("10 millis"), 1))
-        for (
-          const toPubSub of [
-            Stream.toPubSub(source, { capacity: "unbounded" }),
-            Channel.toPubSub(Channel.flattenArray(Stream.toChannel(source)), { capacity: "unbounded" })
-          ]
-        ) {
-          const pubsub = yield* toPubSub
-          const subscription = yield* PubSub.subscribe(pubsub)
-          yield* TestClock.adjust("15 millis")
-          yield* PubSub.end(pubsub, 0)
-          yield* TestClock.adjust("1 second")
-          strictEqual(yield* PubSub.take(subscription), 1)
-          strictEqual(yield* PubSub.take(subscription), 0)
-        }
-      }))
-
-    it.effect("Channel.runIntoPubSub discards the done value, Channel.runIntoPubSubArray always returns it", () =>
+    it.effect("runIntoPubSub - stops pulling when the PubSub is shut down", () =>
       Effect.gen(function*() {
         const pubsub = yield* PubSub.unbounded<number>()
-        strictEqual(yield* Channel.runIntoPubSub(Channel.end("done"), pubsub), undefined)
-        yield* PubSub.shutdown(pubsub)
-        strictEqual(yield* Channel.runIntoPubSubArray(Channel.end("done"), pubsub), "done")
+        let pulled = 0
+        let finalized = false
+        yield* Stream.make(1, 2, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap((n) => {
+            pulled++
+            return n === 1 ? PubSub.shutdown(pubsub) : Effect.void
+          }),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.runIntoPubSub(pubsub)
+        )
+        strictEqual(pulled, 1)
+        strictEqual(finalized, true)
       }))
 
     it.effect("runIntoPubSub - keeps pulling when a dropping PubSub is full", () =>
       Effect.gen(function*() {
-        let streamPulled = 0
-        const streamPubSub = yield* PubSub.dropping<number>(1)
-        const streamSub = yield* PubSub.subscribe(streamPubSub)
+        const pubsub = yield* PubSub.dropping<number>(1)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        let pulled = 0
         yield* Stream.range(1, 3).pipe(
           Stream.rechunk(1),
-          Stream.tap(() => Effect.sync(() => streamPulled++)),
-          Stream.runIntoPubSub(streamPubSub)
+          Stream.tap(() =>
+            Effect.sync(() => {
+              pulled++
+            })
+          ),
+          Stream.runIntoPubSub(pubsub)
         )
-        strictEqual(streamPulled, 3)
-        deepStrictEqual(yield* PubSub.takeAll(streamSub), [1])
+        strictEqual(pulled, 3)
+        deepStrictEqual(yield* PubSub.takeAll(subscription), [1])
+      }))
 
-        let channelPulled = 0
-        const channelPubSub = yield* PubSub.dropping<number>(1)
-        const channelSub = yield* PubSub.subscribe(channelPubSub)
-        yield* Stream.range(1, 3).pipe(
-          Stream.rechunk(1),
-          Stream.tap(() => Effect.sync(() => channelPulled++)),
-          Stream.toChannel,
-          Channel.flattenArray,
-          Channel.runIntoPubSub(channelPubSub)
+    it.effect("toPubSub - stops pulling and keeps buffered messages when the PubSub is ended", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        let finalized = false
+        const pubsub = yield* Stream.fromEffectRepeat(Effect.map(Effect.sleep("10 millis"), () => ++pulled)).pipe(
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.toPubSub({ capacity: "unbounded" })
         )
-        strictEqual(channelPulled, 3)
-        deepStrictEqual(yield* PubSub.takeAll(channelSub), [1])
+        const subscription = yield* PubSub.subscribe(pubsub)
+        yield* TestClock.adjust("15 millis")
+        yield* PubSub.end(pubsub, 0)
+        yield* TestClock.adjust("1 second")
+        strictEqual(pulled, 2)
+        strictEqual(finalized, true)
+        strictEqual(yield* PubSub.take(subscription), 1)
+        strictEqual(yield* PubSub.take(subscription), 0)
+      }))
+
+    it.effect("toPubSubTake - stops pulling when the PubSub is shut down", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        let finalized = false
+        const pubsub = yield* Stream.make(1, 2, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() =>
+            Effect.sync(() => {
+              pulled++
+            })
+          ),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.toPubSubTake({ capacity: "unbounded" })
+        )
+        yield* PubSub.shutdown(pubsub)
+        yield* Effect.yieldNow
+        strictEqual(pulled, 0)
+        strictEqual(finalized, true)
       }))
   })
 

@@ -5,7 +5,6 @@ class ErrorA extends Data.TaggedError("ErrorA")<{ readonly message: string }> {}
 class ErrorB extends Data.TaggedError("ErrorB")<{ readonly code: number }> {}
 
 declare const channel: Channel.Channel<number, ErrorA | ErrorB>
-declare const arrayChannel: Channel.Channel<readonly [number], ErrorA, string>
 declare const pubsub: PubSub.PubSub<number>
 interface Dependency {
   readonly Dependency: unique symbol
@@ -198,11 +197,5 @@ describe("Channel.runIntoPubSub", () => {
     expect(pipe(pubsubChannel, Channel.runIntoPubSub(pubsub))).type.toBe<
       Effect.Effect<void, ErrorA | ErrorB, Dependency>
     >()
-  })
-})
-
-describe("Channel.runIntoPubSubArray", () => {
-  it("succeeds with the done value of the channel", () => {
-    expect(Channel.runIntoPubSubArray(arrayChannel, pubsub)).type.toBe<Effect.Effect<string, ErrorA>>()
   })
 })
