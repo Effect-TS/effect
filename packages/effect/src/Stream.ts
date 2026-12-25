@@ -12146,7 +12146,8 @@ export const toAsyncIterable = <A, E>(self: Stream<A, E>): AsyncIterable<A> =>
  * It only shuts down when set to `true`.
  *
  * If the PubSub is ended or shut down first, the stream is no longer pulled and
- * the effect completes with `void`.
+ * the effect completes with `void`. A PubSub that was ended is not shut down, so
+ * its subscribers still receive their buffered messages and the final message.
  *
  * **Example** (Running a stream into a PubSub)
  *
@@ -12193,7 +12194,13 @@ export const runIntoPubSub: {
   options?: {
     readonly shutdownOnEnd?: boolean | undefined
   } | undefined
-): Effect.Effect<void, E, R> => Channel.runIntoPubSubArray(self.channel, pubsub, options))
+): Effect.Effect<void, E, R> =>
+  Channel.runWhilePubSubOpen(
+    self.channel,
+    pubsub,
+    (arr) => PubSub.publishAll(pubsub, arr),
+    options?.shutdownOnEnd
+  ))
 
 /**
  * Converts a stream to a PubSub of emitted values for concurrent consumption.

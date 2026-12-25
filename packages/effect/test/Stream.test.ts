@@ -6570,10 +6570,31 @@ describe("Stream", () => {
         )
       }))
 
-    it.effect("Channel.runIntoPubSub - discards the done value of the channel", () =>
+    it.effect("toPubSub - keeps buffered and final messages when its PubSub is ended", () =>
+      Effect.gen(function*() {
+        const source = Stream.fromEffectRepeat(Effect.as(Effect.sleep("10 millis"), 1))
+        for (
+          const toPubSub of [
+            Stream.toPubSub(source, { capacity: "unbounded" }),
+            Channel.toPubSub(Channel.flattenArray(Stream.toChannel(source)), { capacity: "unbounded" })
+          ]
+        ) {
+          const pubsub = yield* toPubSub
+          const subscription = yield* PubSub.subscribe(pubsub)
+          yield* TestClock.adjust("15 millis")
+          yield* PubSub.end(pubsub, 0)
+          yield* TestClock.adjust("1 second")
+          strictEqual(yield* PubSub.take(subscription), 1)
+          strictEqual(yield* PubSub.take(subscription), 0)
+        }
+      }))
+
+    it.effect("Channel.runIntoPubSub discards the done value, Channel.runIntoPubSubArray always returns it", () =>
       Effect.gen(function*() {
         const pubsub = yield* PubSub.unbounded<number>()
         strictEqual(yield* Channel.runIntoPubSub(Channel.end("done"), pubsub), undefined)
+        yield* PubSub.shutdown(pubsub)
+        strictEqual(yield* Channel.runIntoPubSubArray(Channel.end("done"), pubsub), "done")
       }))
 
     it.effect("runIntoPubSub - keeps pulling when a dropping PubSub is full", () =>

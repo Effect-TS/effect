@@ -9133,7 +9133,9 @@ export const toPubSub: {
  * `options.shutdownOnEnd` to shut down the PubSub when channel execution ends.
  *
  * The effect completes with `void` and discards the done value of the channel. If
- * the `PubSub` is ended or shut down first, the channel is no longer pulled.
+ * the `PubSub` is ended or shut down first, the channel is no longer pulled. A
+ * `PubSub` that was ended is not shut down, so its subscribers still receive
+ * their buffered messages and the final message.
  *
  * @stability stable
  * @category destructors
@@ -9163,25 +9165,34 @@ export const runIntoPubSub: {
     options?: {
       readonly shutdownOnEnd?: boolean | undefined
     } | undefined
-  ) =>
-    runWhilePubSubOpen(self, pubsub, (value) => PubSub.publish(pubsub, value)).pipe(
-      Effect.asVoid,
-      options?.shutdownOnEnd === true ? Effect.ensuring(PubSub.shutdown(pubsub)) : identity_
-    )
+  ) => Effect.asVoid(runWhilePubSubOpen(self, pubsub, (value) => PubSub.publish(pubsub, value), options?.shutdownOnEnd))
 )
 
-// Succeeds without a done value if the `PubSub` is closed before the channel ends
-const runWhilePubSubOpen = <OutElem, OutErr, OutDone, Env, A>(
+/**
+ * Succeeds without a done value if the `PubSub` is closed before the channel
+ * ends.
+ *
+ * @internal
+ */
+export const runWhilePubSubOpen = <OutElem, OutErr, OutDone, Env, A>(
   self: Channel<OutElem, OutErr, OutDone, unknown, unknown, unknown, Env>,
   pubsub: PubSub.PubSub<A>,
-  publish: (value: OutElem) => Effect.Effect<boolean>
+  publish: (value: OutElem) => Effect.Effect<boolean>,
+  shutdownOnEnd: boolean | undefined
 ): Effect.Effect<OutDone | void, OutErr, Env> =>
   runWith(self, (pull) =>
     Effect.whileLoop({
       while: () => PubSub.isOpenUnsafe(pubsub),
       body: constant(Effect.flatMap(pull, publish)),
       step: constVoid
-    }))
+    })).pipe(
+      shutdownOnEnd === true ? Effect.ensuring(shutdownIfOpen(pubsub)) : identity_
+    )
+
+// Shutting down an ended `PubSub` would interrupt subscribers that still have
+// messages to take.
+const shutdownIfOpen = <A>(pubsub: PubSub.PubSub<A>): Effect.Effect<void> =>
+  Effect.suspend(() => PubSub.isOpenUnsafe(pubsub) ? PubSub.shutdown(pubsub) : Effect.void)
 
 const makePubSub = <A>(
   options: {
@@ -9262,9 +9273,12 @@ export const toPubSubArray: {
     }
   ) {
     const pubsub = yield* makePubSub<OutElem>(options)
-    yield* Effect.forkScoped(runIntoPubSubArray(self, pubsub, {
-      shutdownOnEnd: options.shutdownOnEnd !== false
-    }))
+    yield* Effect.forkScoped(runWhilePubSubOpen(
+      self,
+      pubsub,
+      (value) => PubSub.publishAll(pubsub, value),
+      options.shutdownOnEnd !== false
+    ))
     return pubsub
   })
 )
@@ -9279,9 +9293,11 @@ export const toPubSubArray: {
  * PubSub message. Use `options.shutdownOnEnd` to shut down the PubSub when
  * channel execution ends.
  *
- * The effect completes with the done value of the channel. If the `PubSub` is
- * ended or shut down first, the channel is no longer pulled and the effect
- * completes with `void`.
+ * The effect completes with the done value of the channel, so it always runs the
+ * channel to its end. If the `PubSub` is ended or shut down first, the remaining
+ * elements are discarded. A `PubSub` that was ended is not shut down.
+ *
+ * @see {@link runIntoPubSub} for stopping when the `PubSub` is closed
  *
  * @stability stable
  * @category destructors
@@ -9295,14 +9311,14 @@ export const runIntoPubSubArray: {
     } | undefined
   ): <OutErr, OutDone, Env>(
     self: Channel<Arr.NonEmptyReadonlyArray<OutElem>, OutErr, OutDone, unknown, unknown, unknown, Env>
-  ) => Effect.Effect<OutDone | void, OutErr, Env>
+  ) => Effect.Effect<OutDone, OutErr, Env>
   <OutElem, OutErr, OutDone, Env>(
     self: Channel<Arr.NonEmptyReadonlyArray<OutElem>, OutErr, OutDone, unknown, unknown, unknown, Env>,
     pubsub: PubSub.PubSub<OutElem>,
     options?: {
       readonly shutdownOnEnd?: boolean | undefined
     } | undefined
-  ): Effect.Effect<OutDone | void, OutErr, Env>
+  ): Effect.Effect<OutDone, OutErr, Env>
 } = dual(
   (args) => isChannel(args[0]),
   <OutElem, OutErr, OutDone, Env>(
@@ -9312,8 +9328,8 @@ export const runIntoPubSubArray: {
       readonly shutdownOnEnd?: boolean | undefined
     } | undefined
   ) =>
-    runWhilePubSubOpen(self, pubsub, (value) => PubSub.publishAll(pubsub, value)).pipe(
-      options?.shutdownOnEnd === true ? Effect.ensuring(PubSub.shutdown(pubsub)) : identity_
+    runForEach(self, (value) => PubSub.publishAll(pubsub, value)).pipe(
+      options?.shutdownOnEnd === true ? Effect.ensuring(shutdownIfOpen(pubsub)) : identity_
     )
 )
 
@@ -9377,7 +9393,7 @@ export const toPubSubTake: {
     }
   ) {
     const pubsub = yield* makePubSub<Take.Take<OutElem, OutErr, OutDone>>(options)
-    yield* runWhilePubSubOpen(self, pubsub, (value) => PubSub.publish(pubsub, value)).pipe(
+    yield* runWhilePubSubOpen(self, pubsub, (value) => PubSub.publish(pubsub, value), false).pipe(
       // Without a done value the `PubSub` is already closed and ignores the exit
       Effect.onExit((exit) => PubSub.end(pubsub, exit as Exit.Exit<OutDone, OutErr>)),
       Effect.forkScoped

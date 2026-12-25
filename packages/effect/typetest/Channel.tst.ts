@@ -202,7 +202,7 @@ describe("Channel.runIntoPubSub", () => {
 })
 
 describe("Channel.runIntoPubSubArray", () => {
-  it("has no done value when the PubSub is closed first", () => {
-    expect(Channel.runIntoPubSubArray(arrayChannel, pubsub)).type.toBe<Effect.Effect<string | void, ErrorA>>()
+  it("succeeds with the done value of the channel", () => {
+    expect(Channel.runIntoPubSubArray(arrayChannel, pubsub)).type.toBe<Effect.Effect<string, ErrorA>>()
   })
 })
