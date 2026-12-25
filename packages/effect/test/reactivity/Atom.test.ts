@@ -1865,19 +1865,70 @@ describe("Atom", { concurrent: false }, () => {
     }
   })
 
-  it("keeps a value written in a batch after an indirect dependency changed", () => {
+  it.each([false, true])(
+    "keeps a value written in a batch after an indirect dependency changed (unmounted: %s)",
+    (unmounted) => {
+      const registry = AtomRegistry.make()
+      const count = Atom.make(1)
+      const doubled = Atom.map(count, (n) => n * 2)
+      const total = Atom.writable((get) => get(doubled), (ctx, value: number) => ctx.setSelf(value))
+      try {
+        const unmount = registry.mount(total)
+
+        Atom.batch(() => {
+          registry.set(count, 2)
+          if (unmounted) unmount()
+          registry.set(total, 10)
+        })
+        assert.strictEqual(registry.get(total), 10)
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
+
+  it("keeps a value written in a batch and reports the error of a dependency that changed before it", () => {
     const registry = AtomRegistry.make()
     const count = Atom.make(1)
-    const doubled = Atom.map(count, (n) => n * 2)
-    const total = Atom.writable((get) => get(doubled), (ctx, value: number) => ctx.setSelf(value))
+    let failures = 0
+    const checked = Atom.make((get) => {
+      const n = get(count)
+      if (n === 2 && failures++ === 0) throw new Error("boom")
+      return n
+    })
+    const total = Atom.writable((get) => get(checked), (ctx, value: number) => ctx.setSelf(value))
     try {
       registry.mount(total)
 
-      Atom.batch(() => {
-        registry.set(count, 2)
-        registry.set(total, 10)
-      })
+      assert.throws(() =>
+        Atom.batch(() => {
+          registry.set(count, 2)
+          registry.set(total, 10)
+        }), "boom")
       assert.strictEqual(registry.get(total), 10)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("runs a function atom once when its dependent is written between two calls in a batch", () => {
+    const registry = AtomRegistry.make()
+    const calls: Array<number> = []
+    const save = Atom.fn((n: number) => Effect.sync(() => calls.push(n)))
+    const status = Atom.writable(
+      (get) => get(save)._tag as string,
+      (ctx, value: string) => ctx.setSelf(value)
+    )
+    try {
+      registry.mount(status)
+
+      Atom.batch(() => {
+        registry.set(save, 1)
+        registry.set(status, "edited")
+        registry.set(save, 2)
+      })
+      assert.deepStrictEqual(calls, [2])
+      assert.strictEqual(registry.get(status), "Success")
     } finally {
       registry.dispose()
     }
