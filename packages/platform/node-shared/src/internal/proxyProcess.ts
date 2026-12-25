@@ -214,6 +214,7 @@ class Proxy implements ProxiedProcessOwner {
   // Starting holds a reference, so the application waits for the proxy process to be ready
   private refs = 1
   private directory: string | undefined
+  private socketPath: string | undefined
   private server: Net.Server | undefined
   private child: NodeChildProcess.ChildProcess | undefined
   // Bounds the wait for `Ready`, and for the reply to each sent request
@@ -229,6 +230,8 @@ class Proxy implements ProxiedProcessOwner {
           `The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`
         )
       }
+      // Absolute, since the application can change its working directory
+      this.socketPath = Path.resolve(socketPath)
       this.server = Net.createServer((socket) => this.accept(socket))
       this.server.on("error", (error) => this.end(error))
       this.server.listen(socketPath)
@@ -260,6 +263,10 @@ class Proxy implements ProxiedProcessOwner {
     } catch (error) {
       globalThis.process.nextTick(() => this.end(error as Error))
     }
+  }
+
+  isSocketDeleted(): boolean {
+    return this.ready && this.socketPath !== undefined && !Fs.existsSync(this.socketPath)
   }
 
   /**
@@ -502,8 +509,8 @@ const toStartError = (options: Options) => (error: NodeJS.ErrnoException): Platf
 }
 
 /**
- * Starts a proxy process. Another one is started on demand after it exits, or
- * after the application changes its credentials.
+ * Starts a proxy process. Another one is started on demand after it exits, its
+ * socket is deleted, or the application changes its credentials.
  *
  * @internal
  */
@@ -515,9 +522,9 @@ export const make = (options: Options) => {
   const get = () => {
     if (current.exited) {
       current = new Proxy(options)
-    } else if (current.credentials !== credentials()) {
-      // The application changed its credentials, so its commands must not
-      // run with the old ones
+    } else if (current.credentials !== credentials() || current.isSocketDeleted()) {
+      // Its commands must not run with outdated credentials, and their piped
+      // stdio cannot connect to a deleted socket
       const previous = current
       current = new Proxy(options)
       retired.add(previous)
