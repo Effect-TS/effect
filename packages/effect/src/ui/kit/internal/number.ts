@@ -1,3 +1,4 @@
+import * as BigDecimal from "../../../BigDecimal.ts"
 import { clamp } from "./range.ts"
 
 export type Locale = string | ReadonlyArray<string> | undefined
@@ -409,53 +410,44 @@ const roundedTo = (value: number, format: Format): number => {
 export const rounded = (value: number, format?: Format): number =>
   hasRounding(format) ? roundedTo(value, format) : value
 
-const snapped = (
-  value: number,
-  base: number,
-  step: number,
-  nearest: boolean
+const decimal = (value: number): BigDecimal.BigDecimal =>
+  // The consumer's own arithmetic can leave noise, as `0.1 + 0.2` does.
+  BigDecimal.fromNumberUnsafe(withoutFloatNoise(value))
+
+// `amount` steps of `size` from `from`, added as decimals. On a grid the
+// result is the last tick on the way, or the nearest one.
+export const stepped = (
+  from: number,
+  amount: number,
+  size: number,
+  grid?: { readonly base: number; readonly nearest: boolean } | undefined
 ): number => {
-  const size = Math.abs(step)
-  const direction = Math.sign(step)
-  const steps = value - base + size * 1e-10 * direction
-  if (nearest) return base + Math.round(steps / step) * step
-  return base +
-    (direction > 0 ? Math.floor(steps / size) : Math.ceil(steps / size)) * size
+  if (!Number.isFinite(from)) return from
+  const step = decimal(Math.sign(amount) * size)
+  const asked = BigDecimal.sum(decimal(from), BigDecimal.multiply(decimal(amount), decimal(size)))
+  if (grid === undefined || BigDecimal.sign(step) === 0) return BigDecimal.toNumberUnsafe(asked)
+  const target = grid.nearest ? BigDecimal.sum(asked, BigDecimal.multiply(step, decimal(0.5))) : asked
+  const past = BigDecimal.remainderUnsafe(BigDecimal.subtract(target, decimal(grid.base)), step)
+  const tick = BigDecimal.subtract(target, past)
+  // The remainder has the sign of the distance from the base, so on the far
+  // side of the base the tick found is one step too far.
+  return BigDecimal.toNumberUnsafe(
+    BigDecimal.sign(past) * BigDecimal.sign(step) < 0 ? BigDecimal.subtract(tick, step) : tick
+  )
 }
 
 export interface Range {
   readonly min: number | undefined
   readonly max: number | undefined
   readonly format: Format | undefined
-  readonly snapOnStep: boolean
 }
 
 export const lowest = (range: Range): number => range.min ?? Number.MIN_SAFE_INTEGER
 export const highest = (range: Range): number => range.max ?? Number.MAX_SAFE_INTEGER
 
-export const validated = (
-  value: number,
-  range: Range,
-  options: {
-    readonly step?: number | undefined
-    readonly small?: boolean
-    readonly clamp: boolean
-  }
-): number => {
-  const { step } = options
-  const min = lowest(range)
-  const max = highest(range)
-  let next = value
-  if (step !== undefined && step !== 0 && range.snapOnStep) {
-    next = snapped(next, range.min ?? 0, step, options.small === true)
-  }
+export const validated = (value: number, range: Range, clamps: boolean): number => {
+  const within = (value: number): number => clamps ? clamp(value, lowest(range), highest(range)) : value
   // Clamped before rounding and again after it, as rounding can push a value
   // back out of a fractional bound.
-  if (options.clamp) next = clamp(next, min, max)
-  const rounds = hasRounding(range.format)
-  if (step === undefined && !rounds) return next
-  const clean = rounds
-    ? roundedTo(next, range.format as Format)
-    : withoutFloatNoise(next)
-  return options.clamp ? clamp(clean, min, max) : clean
+  return within(rounded(within(value), range.format))
 }

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import type { Component, Mount } from "effect/ui"
 import { View } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -371,6 +371,23 @@ describe("NumberField", () => {
       scene.props({ value: 5, step: 5, max: 8, snapOnStep: true })
       scene.keydown(input, "ArrowUp").emitted(...keyed(8, 1))
     }))
+
+  it.effect.prop(
+    "a step adds decimals exactly, on the grid or off it",
+    {
+      from: Schema.Int.check(Schema.isBetween({ minimum: -1e12, maximum: 1e12 })),
+      by: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })),
+      places: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })),
+      snapOnStep: Schema.Boolean
+    },
+    Effect.fnUntraced(function*({ by, from, places, snapOnStep }) {
+      // Whole numbers add exactly, and dividing by a power of ten gives the double nearest the decimal.
+      const unit = 10 ** places
+      const next = snapOnStep ? Math.floor(from / by + 1) * by : from + by
+      const scene = yield* makeScene({ value: from / unit, step: by / unit, snapOnStep, allowOutOfRange: true })
+      scene.keydown(input, "ArrowUp").emitted(...keyed(next / unit, 1))
+    })
+  )
 
   it.effect("handles typing, clearing, invalid input, range clamping, rounding, and blur commit", () =>
     Effect.gen(function*() {

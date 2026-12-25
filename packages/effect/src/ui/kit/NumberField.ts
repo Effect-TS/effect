@@ -231,6 +231,7 @@ import {
   parseNumber,
   type Range,
   rounded,
+  stepped,
   typingOf,
   validated
 } from "./internal/number.ts"
@@ -531,6 +532,7 @@ type NumberFieldUpdate = Component.Update<
 
 interface Settings extends Range {
   readonly value: number | null
+  readonly snapOnStep: boolean
   readonly step: number
   readonly smallStep: number
   readonly largeStep: number
@@ -575,19 +577,8 @@ const enteredBy = (reason: NumberFieldChangeReason): boolean => reason.startsWit
 const settled = (
   s: Settings,
   asked: number | null,
-  entered: boolean,
-  options: {
-    readonly step?: number | undefined
-    readonly small?: boolean | undefined
-  } = {}
-): number | null =>
-  asked === null
-    ? null
-    : validated(asked, s, {
-      step: options.step,
-      small: options.small === true,
-      clamp: !s.allowOutOfRange || !entered
-    })
+  entered: boolean
+): number | null => asked === null ? null : validated(asked, s, !s.allowOutOfRange || !entered)
 
 const setValue = (
   model: NumberFieldModel,
@@ -595,20 +586,15 @@ const setValue = (
   asked: number | null,
   reason: NumberFieldChangeReason,
   options: {
-    readonly step?: number
-    readonly small?: boolean
+    readonly direction?: Direction
     readonly typed?: boolean
   } = {}
 ): Change => {
   const entered = enteredBy(reason)
-  const value = settled(s, asked, entered, options)
+  const value = settled(s, asked, entered)
   const fired = value !== s.value ||
     (entered && (asked !== s.value || options.typed === true))
-  const direction = options.step === undefined
-    ? undefined
-    : options.step < 0
-    ? -1
-    : 1
+  const { direction } = options
   return {
     model: UiStruct.evolve(model, { pending: (pending) => pending || fired }),
     events: fired
@@ -636,10 +622,9 @@ const stepBy = (
   from: number | null = s.value
 ): Change => {
   if (from === null) return setValue(model, s, 0, reason)
-  const size = amountOf(s, modifiers)
-  return setValue(model, s, from + amount * size, reason, {
-    step: size * Math.sign(amount),
-    small: modifiers.alt
+  const grid = s.snapOnStep ? { base: s.min ?? 0, nearest: modifiers.alt } : undefined
+  return setValue(model, s, stepped(from, amount, amountOf(s, modifiers), grid), reason, {
+    direction: amount < 0 ? -1 : 1
   })
 }
 
