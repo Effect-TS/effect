@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
-import { DateTime, Effect } from "effect"
+import { DateTime, Effect, Layer, Schema } from "effect"
 import type { Component, Mount, View } from "effect/ui"
-import { View as V } from "effect/ui"
+import { UiSchema, View as V } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { HtmlScene } from "effect/ui/html/testing"
+import { HtmlPlay, HtmlScene, TestHtmlHost } from "effect/ui/html/testing"
 import { Calendar, CalendarEvents, type CalendarProps, DirectionProvider } from "effect/ui/kit"
-import { Locator, Story } from "effect/ui/testing"
+import { Locator, Story, TestHost } from "effect/ui/testing"
 
 type Parts = Component.Headless.Parts<typeof Calendar>
 type H = View.Helper<never, CalendarProps> & View.Tags<Html.Elements, never>
@@ -933,4 +933,113 @@ describe("Calendar", () => {
         "2026-12-02"
       ])
     }))
+
+  it.effect("keeps focus inside the calendar when previous or next reaches min or max", () =>
+    Effect.gen(function*() {
+      const Message = UiSchema.TaggedEnum({
+        Picked: { date: Schema.DateTimeUtc },
+        RequestedMonth: { month: Schema.DateTimeUtc }
+      })
+
+      const BoundedCalendar = Html.component({
+        name: "BoundedCalendar",
+        model: Schema.Struct({
+          month: Schema.DateTimeUtc,
+          picked: Schema.NullOr(Schema.DateTimeUtc)
+        }),
+        message: Message
+      }).make({
+        init: () => ({ month: utc("2026-11-01"), picked: null }),
+        update: {
+          Picked: ($, { date }) => $.evolve({ picked: date }),
+          RequestedMonth: ($, { month }) => $.evolve({ month })
+        },
+        view: (h, model) =>
+          h.div(
+            h.output.class("picked").children(
+              model.picked === null ? "" : iso(model.picked)
+            ),
+            Calendar(h, {
+              props: {
+                value: model.picked,
+                month: model.month,
+                today: utc("2026-11-26"),
+                min: utc("2026-10-10"),
+                max: utc("2026-12-20"),
+                locale: "en-US"
+              },
+              onEmit: {
+                Picked: ({ date }) => Message.Picked({ date }),
+                RequestedMonth: ({ month }) => Message.RequestedMonth({ month })
+              },
+              view: (calendar) => {
+                const [month] = calendar.months
+                return calendar.root(h.div.class("root")).children(
+                  month.heading(h.h2.class("heading")).children(month.title),
+                  calendar.previous(h.button.class("prev")).children("Prev"),
+                  calendar.next(h.button.class("next")).children("Next"),
+                  month.grid(h.table).children(
+                    h.tbody(
+                      ...month.weeks.map((week) =>
+                        h.tr(
+                          ...week.map((date) => {
+                            const key = iso(date)
+                            return month.cell({ element: h.td, date }).children(
+                              month.day({
+                                element: h.button.class("day-" + key),
+                                date
+                              }).children(calendar.dayNumber(date))
+                            )
+                          })
+                        )
+                      )
+                    )
+                  )
+                )
+              }
+            })
+          )
+      })
+
+      const play = yield* HtmlPlay.make(BoundedCalendar, {})
+      const host = yield* TestHtmlHost.TestHtmlHost
+
+      const activeInCalendar = () => {
+        const root = play.root.get(loc("root"))
+        const active = host.activeElement()
+        for (let current = active; current !== undefined; current = current.parent) {
+          if (current === root) return active
+        }
+        return undefined
+      }
+
+      yield* play.focus(loc("next"))
+      yield* play.click(loc("next"))
+      yield* play.expect(loc("heading")).toHaveText("December 2026")
+      const atMax = activeInCalendar()
+      assert.isDefined(atMax)
+      if (atMax.tag === "button") {
+        yield* play.click(loc(atMax.attrs.class!))
+        yield* play.expect(loc("heading")).toHaveText("December 2026")
+        yield* play.expect(loc("picked")).toHaveText("")
+        assert.isDefined(activeInCalendar())
+      }
+
+      yield* play.focus(loc("prev"))
+      yield* play.click(loc("prev"))
+      yield* play.expect(loc("heading")).toHaveText("November 2026")
+      yield* play.click(loc("prev"))
+      yield* play.expect(loc("heading")).toHaveText("October 2026")
+      const atMin = activeInCalendar()
+      assert.isDefined(atMin)
+      if (atMin.tag === "button") {
+        yield* play.click(loc(atMin.attrs.class!))
+        yield* play.expect(loc("heading")).toHaveText("October 2026")
+        yield* play.expect(loc("picked")).toHaveText("")
+        assert.isDefined(activeInCalendar())
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost.layer()))
+    ))
 })
