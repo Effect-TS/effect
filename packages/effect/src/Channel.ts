@@ -498,29 +498,44 @@ export const DefaultChunkSize: number = 4096
 
 // The background fibers that pull elements for an operator's output queue.
 //
-// A closed queue discards offers, so closing it also interrupts pulls in
+// A closed queue discards offers, so failing it also interrupts pulls in
 // progress. Fibers waiting on an offer are left alone, as interrupting them
 // would withdraw an element the consumer can still take.
 const makeProducers = <A, E>(queue: Queue.Enqueue<A, E>) => {
   const pulling = new Set<Fiber.Fiber<unknown, unknown>>()
-  const closeWith = (close: () => void): Effect.Effect<void> =>
-    Effect.withFiber((fiber) => {
-      close()
-      pulling.forEach((producer) => producer.interruptUnsafe(fiber.id))
-      return Effect.void
-    })
+  let failed = false
   return {
-    pull: <B, E2, R>(pull: Effect.Effect<B, E2, R>): Effect.Effect<B, E2, R> =>
-      Effect.withFiber((fiber) => {
-        if (queue.state._tag !== "Open") return Effect.interrupt
+    // `sourceScope` is closed when the pull is stopped by a failed queue, instead
+    // of when the consumer pulls again. A source that ends by itself keeps it
+    // open, as elements in progress can still use its resources.
+    pull: <B, E2, R>(
+      pull: Effect.Effect<B, E2, R>,
+      sourceScope?: Scope.Closeable
+    ): Effect.Effect<B, E2, R> => {
+      const closeSource = Effect.suspend(() =>
+        failed && sourceScope ? Scope.close(sourceScope, Exit.interrupt()) : Effect.void
+      )
+      const stop = Effect.andThen(closeSource, Effect.interrupt)
+      return Effect.withFiber((fiber) => {
+        if (queue.state._tag !== "Open") return stop
         pulling.add(fiber)
         return Effect.onExitPrimitive(pull, (exit) => {
           pulling.delete(fiber)
-          return exit._tag === "Success" && queue.state._tag !== "Open" ? Effect.interrupt : undefined
+          if (queue.state._tag === "Open") return undefined
+          return exit._tag === "Success" ? stop : closeSource
         })
-      }),
-    failCause: (cause: Cause.Cause<E>) => closeWith(() => Queue.failCauseUnsafe(queue, cause)),
-    shutdown: closeWith(() => Queue.shutdownUnsafe(queue))
+      })
+    },
+    failCause: (cause: Cause.Cause<E>): Effect.Effect<void> =>
+      Effect.withFiber((fiber) => {
+        // An interrupted producer can fail the queue again before this returns, so
+        // only the call that closes the queue interrupts the others.
+        if (Queue.failCauseUnsafe(queue, cause)) {
+          failed = true
+          pulling.forEach((producer) => producer.interruptUnsafe(fiber.id))
+        }
+        return Effect.void
+      })
   }
 }
 
@@ -2358,7 +2373,8 @@ const mapEffectConcurrent = <
   fromTransformBracket(
     Effect.fnUntraced(function*(upstream, scope, forkedScope) {
       let i = 0
-      const pull = yield* toTransform(self)(upstream, scope)
+      const sourceScope = options.unordered ? Scope.forkUnsafe(scope) : undefined
+      const pull = yield* toTransform(self)(upstream, sourceScope ?? scope)
       const concurrencyN = options.concurrency === "unbounded"
         ? Number.MAX_SAFE_INTEGER
         : Math.min(options.concurrency, Number.MAX_SAFE_INTEGER)
@@ -2376,8 +2392,7 @@ const mapEffectConcurrent = <
           onFailure: (cause: Cause.Cause<EX>) => Effect.flatMap(producers.failCause(cause), release),
           onSuccess: (value: OutElem2) => Effect.flatMap(Queue.offer(queue, value), release)
         })
-        yield* semaphore.take(1).pipe(
-          Effect.flatMap(() => producers.pull(pull)),
+        yield* producers.pull(Effect.flatMap(semaphore.take(1), () => pull), sourceScope).pipe(
           Effect.flatMap((value) => {
             const index = i++
             trackFiber(runFork(handle(Effect.suspend(() => f(value, index)))))
@@ -6623,27 +6638,28 @@ export const mergeAll: {
         // be taken after it is interrupted. The queue is shut down before they
         // are interrupted, so that a released permit can't start another one.
         const workerScope = Scope.forkUnsafe(forkedScope)
-        yield* Scope.addFinalizer(forkedScope, producers.shutdown)
+        yield* Scope.addFinalizer(forkedScope, Queue.shutdown(queue))
 
-        const pull = producers.pull(yield* toTransform(channels)(upstream, scope))
+        const sourceScope = Scope.forkUnsafe(scope)
+        const sourcePull = yield* toTransform(channels)(upstream, sourceScope)
+        const pull = producers.pull(
+          semaphore
+            ? Effect.suspend(() =>
+              fibers.size < concurrencyN
+                ? Effect.flatMap(semaphore.take(1), () => sourcePull)
+                // Pull the next channel while waiting for a permit
+                : Effect.map(
+                  Effect.all([sourcePull, semaphore.take(1)], { concurrency: 2 }),
+                  ([channel]) => channel
+                )
+            )
+            : sourcePull,
+          sourceScope
+        )
 
         yield* Effect.gen(function*() {
           while (true) {
-            let pullFiber: Fiber.Fiber<Pull.Success<typeof pull>, any> | undefined
-            if (semaphore) {
-              if (fibers.size < concurrencyN) {
-                yield* semaphore.take(1)
-              } else {
-                pullFiber = yield* Effect.forkChild(pull)
-                yield* Effect.raceFirst(
-                  semaphore.take(1),
-                  Effect.andThen(Fiber.join(pullFiber), Effect.never)
-                )
-              }
-            }
-            const channel = pullFiber === undefined
-              ? yield* pull
-              : yield* producers.pull(Fiber.join(pullFiber))
+            const channel = yield* pull
             const childScope = Scope.forkUnsafe(workerScope)
             const childPull = yield* toTransform(channel)(upstream, childScope)
 
@@ -8885,12 +8901,16 @@ const runIntoQueueWith = <OutElem, OutErr, OutDone, Env, A>(
 ): Effect.Effect<void, never, Env> =>
   Effect.uninterruptibleMask((restore) =>
     runWith(self, (pull) =>
-      Effect.whileLoop({
-        // The queue can also be closed by its other users.
-        while: () => queue.state._tag === "Open",
-        body: constant(Effect.flatMap(pull, offer)),
-        step: constVoid
-      })).pipe(
+      Effect.flatMap(
+        Effect.whileLoop({
+          // The queue can also be closed by its other users.
+          while: () => queue.state._tag === "Open",
+          body: constant(Effect.flatMap(pull, offer)),
+          step: constVoid
+        }),
+        // The channel has not completed, so there is no done value to succeed with.
+        () => Effect.interrupt
+      )).pipe(
         restore,
         Effect.exit,
         Effect.flatMap((exit) => {

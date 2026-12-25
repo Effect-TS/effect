@@ -5419,6 +5419,7 @@ describe("Stream", () => {
     it.effect("stops pulling the source when both sides stopped early", () =>
       Effect.gen(function*() {
         let pulled = 0
+        let finalized = false
         const [evens, odds] = yield* Stream.range(1, 100).pipe(
           Stream.rechunk(1),
           Stream.tap(() => Effect.sleep("10 millis")),
@@ -5427,6 +5428,9 @@ describe("Stream", () => {
               pulled++
             })
           ),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
           Stream.partition((n) => n % 2 === 0 ? Result.succeed(n) : Result.fail(n))
         )
         const fiber = yield* Effect.all([
@@ -5435,7 +5439,9 @@ describe("Stream", () => {
         ], { concurrency: 2 }).pipe(Effect.forkChild)
         yield* TestClock.adjust("1 second")
         deepStrictEqual(yield* Fiber.join(fiber), [[2], [1]])
-        assert.isAtMost(pulled, 3)
+        // The pull in progress is interrupted.
+        assert.strictEqual(pulled, 2)
+        assert.isTrue(finalized)
       }))
 
     it.effect("errors", () =>
