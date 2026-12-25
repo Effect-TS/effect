@@ -2101,6 +2101,7 @@ const watch = (
           open,
           anyButton: () => current.context,
           inside,
+          nested: current.nested,
           pressed: (pointerType) => send(MenuMessage.PressedOutside({ pointerType })),
           focused: () => {
             if (tabbing === undefined) {

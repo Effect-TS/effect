@@ -1,5 +1,5 @@
 import * as HtmlSubscription from "../../html/HtmlSubscription.ts"
-import { composedParent, focusedOf, isElement, isHTMLElement, listenTrees, perDocument, saved } from "./dom.ts"
+import { composedParent, focusedOf, isElement, isHTMLElement, listenTrees, perDocument, saved, within } from "./dom.ts"
 
 // A dialog drawn in place, with `topLayer: false`, is never modal.
 export const modalOf = (props: {
@@ -40,13 +40,6 @@ const stackOf = perDocument((): Stack => ({
   locks: 0,
   unlock: undefined
 }))
-
-const within = (outer: Node, node: Node | null): boolean => {
-  for (; node !== null; node = composedParent(node)) {
-    if (node === outer) return true
-  }
-  return false
-}
 
 // Live regions, and the DevTools inspector, which raises itself above modals.
 // `timer` and `marquee` are left out, as their implicit `aria-live` is off.

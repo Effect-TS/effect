@@ -1,4 +1,4 @@
-import { focusVisible, focusWith, perDocument, safeRing } from "./dom.ts"
+import { focusVisible, focusWith, perDocument, safeRing, within } from "./dom.ts"
 import { onPressClick, trackComposing } from "./interaction.ts"
 import { isAndroid } from "./platform.ts"
 import { frameOf } from "./transition.ts"
@@ -25,9 +25,16 @@ export interface Layer {
   readonly plain?: boolean | undefined
 }
 
+// A popup that isn't a layer but closes on a press outside it, such as a select's.
+export interface Popup {
+  readonly node: Element
+  readonly takes: (press: Event) => boolean
+}
+
 export interface Stack {
   readonly document: Document
   readonly layers: Array<Layer>
+  readonly popups: Array<Popup>
   watched: { readonly layer: Layer; readonly watcher: CloseWatcher } | undefined
   pressed: PointerEvent | undefined
 }
@@ -35,9 +42,24 @@ export interface Stack {
 export const stackOf = perDocument((document): Stack => ({
   document,
   layers: [],
+  popups: [],
   watched: undefined,
   pressed: undefined
 }))
+
+// Calls `ended` once the press's click and its handlers have run, or none came.
+export const throughClick = (
+  document: Document,
+  press: PointerEvent,
+  ended: () => void,
+  clicked?: (click: MouseEvent) => void
+): void =>
+  onPressClick(document, press, (click, end) => {
+    // A label forwards its click to its field, so a tap can click twice.
+    clicked?.(click)
+    clicked = undefined
+    setTimeout(end, 0)
+  }, ended)
 
 // Suppress focus-out requests through the outside press's click, even if
 // the dismissed layer has unmounted. Click handlers can also move focus.
@@ -47,14 +69,9 @@ export const claimPress = (
   clicked?: (click: MouseEvent) => void
 ): void => {
   stack.pressed = press
-  onPressClick(stack.document, press, (click, end) => {
-    // A label forwards its click to its field, so a tap can click twice.
-    clicked?.(click)
-    clicked = undefined
-    setTimeout(end, 0)
-  }, () => {
+  throughClick(stack.document, press, () => {
     if (stack.pressed === press) stack.pressed = undefined
-  })
+  }, clicked)
 }
 
 let handing = 0
@@ -92,17 +109,44 @@ const topOf = (stack: Stack, claim: Claim): Layer | undefined =>
       undefined
     )
 
+const taking = new WeakMap<Event, ReadonlyArray<Popup>>()
+
+// Whether an open popup inside `node` takes the press, decided once per event.
+// This goes by nesting, not by mount order: a select mounts before it opens,
+// and an unrelated drawer that ignores presses must not keep it open.
+export const popupTakes = (
+  stack: Stack,
+  node: Element,
+  press: Event
+): boolean => {
+  let popups = taking.get(press)
+  if (popups === undefined) {
+    taking.set(press, popups = stack.popups.filter((popup) => popup.takes(press)))
+  }
+  return popups.some((popup) => popup.node !== node && within(node, popup.node))
+}
+
 const decided = new WeakMap<Event, Layer | undefined>()
 
 // Decided once per event, which asks for one claim, so a layer that closes
-// while the event runs doesn't hand it on to the one below.
+// while the event runs doesn't hand it on to the one below. A press that a
+// popup inside the top layer takes reaches no layer.
 export const topFor = (
   stack: Stack,
   claim: Claim,
   event?: Event
 ): Layer | undefined => {
   if (event === undefined) return topOf(stack, claim)
-  if (!decided.has(event)) decided.set(event, topOf(stack, claim))
+  if (!decided.has(event)) {
+    const top = topOf(stack, claim)
+    decided.set(
+      event,
+      top !== undefined && claim === "outside-press" &&
+        popupTakes(stack, top.node, event)
+        ? undefined
+        : top
+    )
+  }
   return decided.get(event)
 }
 
