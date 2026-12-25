@@ -1808,6 +1808,95 @@ describe("Atom", { concurrent: false }, () => {
     }
   })
 
+  it("does not rebuild a dependency behind a check that was turned off and on again", () => {
+    const registry = AtomRegistry.make()
+    const user = Atom.make<string | null>("admin")
+    const checked = Atom.make(true)
+    const isAdmin = Atom.map(user, (name) => name === "admin")
+    const secret = Atom.map(user, (name) => {
+      if (name !== "admin") throw new Error("forbidden")
+      return "secret"
+    })
+    const page = Atom.make((get) => !get(checked) || get(isAdmin) ? get(secret) : "sign in")
+    const title = Atom.make((get) => `${get(user)}: ${get(page)}`)
+    const seen: Array<string> = []
+
+    try {
+      registry.subscribe(title, (value) => seen.push(value))
+      registry.set(checked, false)
+      registry.set(checked, true)
+      registry.set(user, null)
+      assert.deepStrictEqual(seen, ["null: sign in"])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("does not rebuild a failed dependency that its failed reader stops reading", () => {
+    const registry = AtomRegistry.make()
+    const user = Atom.make<string | null>("guest")
+    const signedIn = Atom.map(user, (name) => name !== null)
+    const secret = Atom.map(user, (name) => {
+      if (name !== "admin") throw new Error("forbidden")
+      return "secret"
+    })
+    const page = Atom.make((get) => get(signedIn) ? get(secret) : "sign in")
+    const seen: Array<string> = []
+
+    try {
+      registry.subscribe(page, (value) => seen.push(value))
+      registry.set(user, null)
+      assert.deepStrictEqual(seen, ["sign in"])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("reads consistent values through a dependency added after the build", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const copy = Atom.map(source, (n) => n)
+    let track!: () => void
+    const late = Atom.make((get) => {
+      track = () => get(copy)
+      return get.once(copy)
+    })
+    const pair = Atom.make((get) => [get(source), get(late)])
+    const seen: Array<ReadonlyArray<number>> = []
+
+    try {
+      registry.subscribe(pair, (value) => seen.push(value))
+      track()
+      registry.set(source, 1)
+      assert.deepStrictEqual(seen, [[1, 1]])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("reads consistent values when an atom reads one of its dependents while it builds", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const current: Atom.Atom<number> = Atom.make((get) => {
+      const n = get(source)
+      if (n > 0) get.once(end)
+      return n
+    })
+    const end = Atom.map(Atom.map(current, (n) => n), (n) => n)
+    const pair = Atom.make((get) => [get(current), get(end)])
+    const seen: Array<ReadonlyArray<number>> = []
+
+    try {
+      registry.subscribe(pair, (value) => seen.push(value))
+      // leaves another dependent waiting while `current` builds
+      registry.mount(Atom.map(Atom.map(source, (n) => n), (n) => n))
+      registry.set(source, 1)
+      assert.deepStrictEqual(seen, [[1, 1]])
+    } finally {
+      registry.dispose()
+    }
+  })
+
   it("throws the repeated failure of an observed atom when its reader catches it", () => {
     const registry = AtomRegistry.make()
     const source = Atom.make(0)

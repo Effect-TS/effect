@@ -708,10 +708,8 @@ interface Update {
 const propagation = {
   update: undefined as Update | undefined,
   reading: false,
-  // the number of dirty nodes that others depend on, and a height none of them
-  // is below: only what is as high or higher can depend on one
+  // the number of dirty nodes that others depend on
   blocking: 0,
-  lowest: Infinity,
   // Raised when the outermost update ends, so that a flag it leaves behind
   // counts for nothing.
   round: 0,
@@ -745,7 +743,6 @@ function propagateUpdate(f: () => void): void {
   if (outer === undefined) {
     propagation.round++
     propagation.blocking = 0
-    propagation.lowest = Infinity
   }
   if (update.failure !== noFailure) throw update.failure
 }
@@ -761,6 +758,7 @@ function settle(root: NodeImpl<any>): void {
   const path: Array<readonly [node: NodeImpl<any>, parents: Iterator<NodeImpl<any>>]> = []
   let node = root
   let parents: Iterator<NodeImpl<any>> = root.parents.values()
+  let unfinished = false
   root.settledIn = propagation.epoch
   while (true) {
     const next = node.dirty ? undefined : parents.next()
@@ -781,7 +779,11 @@ function settle(root: NodeImpl<any>): void {
     const parent = next.value
     // a parent that is building is what reads this node, which can only offer
     // the value it has
-    if (parent.building || parent.settled) continue
+    if (parent.building) {
+      unfinished = true
+      continue
+    }
+    if (parent.settled) continue
     path.push([node, parents])
     node = parent
     parents = parent.parents.values()
@@ -789,6 +791,8 @@ function settle(root: NodeImpl<any>): void {
     parent.settledIn = propagation.epoch
   }
   propagation.reading = reading
+  // that build may still change its dependents, so check them again
+  if (unfinished) propagation.epoch++
 }
 
 class NodeImpl<A> {
@@ -812,8 +816,6 @@ class NodeImpl<A> {
   // reaching the effect, such as one waiting for a runtime
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
-  // above the height of every parent
-  height = 0
   // the round in which a parent it has read changed
   dirtyIn = -1
   // whether anything depended on it when it became dirty
@@ -828,9 +830,10 @@ class NodeImpl<A> {
   // the dependents have heard of the current failure
   failureHeard = false
 
-  // Every parent that holds this node as a child. A stale node keeps the
-  // parents of its last build, so they are not released and their next change
-  // still reaches it. A build drops the parents it did not read.
+  // Every parent that holds this node as a child, in the order they were read.
+  // A stale node keeps the parents of its last build, so they are not released
+  // and their next change still reaches it. A build drops the parents it did
+  // not read.
   parents = new Set<NodeImpl<any>>()
   children = new Set<NodeImpl<any>>()
   listeners = new Set<() => void>()
@@ -884,7 +887,9 @@ class NodeImpl<A> {
 
   // whether the update being propagated has nothing left to change here
   get settled(): boolean {
-    return !this.dirty && (this.height < propagation.lowest || this.settledIn === propagation.epoch)
+    return propagation.blocking === 0
+      ? !this.dirty
+      : !this.dirty && (this.parents.size === 0 || this.settledIn === propagation.epoch)
   }
 
   markDirty(): void {
@@ -894,23 +899,27 @@ class NodeImpl<A> {
     this.blocking = this.children.size > 0
     if (!this.blocking) return
     propagation.blocking++
-    propagation.lowest = Math.min(propagation.lowest, this.height)
   }
 
   clearDirty(): void {
     if (!this.dirty) return
     this.dirtyIn = -1
-    if (this.blocking && --propagation.blocking === 0) propagation.lowest = Infinity
+    if (this.blocking) propagation.blocking--
   }
 
   _value: A = undefined as any
   value(): A {
     // a batch reads the values from before it until it commits
     if (!this.settled && batchState.phase !== BatchPhase.collect) this.catchUp()
+    // `rebuild`, without its stack frame in a long chain of first reads
+    while (this.outdated) this.build()
+    return this._value
+  }
+
+  rebuild(): void {
     // a build can be superseded by a nested one, and that one staled again
     // before the outer read returns
     while (this.outdated) this.build()
-    return this._value
   }
 
   get outdated(): boolean {
@@ -923,7 +932,7 @@ class NodeImpl<A> {
     if (this.state === NodeState.valid || this.failed) settle(this)
     if (!this.dirty) return
     try {
-      while (this.outdated) this.build()
+      this.rebuild()
     } catch (error) {
       // the update fails even if the reader recovers, as it does when an
       // observed node is rebuilt before anything reads it
@@ -1027,39 +1036,20 @@ class NodeImpl<A> {
       // pulled is the value this build is about to receive
       if (lifetime.reads !== undefined && !lifetime.disposed) {
         lifetime.reads.add(parent)
-        if (parent.height >= this.height) this.raise(parent.height + 1)
-      }
-    }
-  }
-
-  // Keeps the dependents above this node. In a graph without cycles no path is
-  // longer than the number of nodes.
-  raise(height: number): void {
-    this.height = height
-    if (this.children.size === 0) return
-    const limit = height + this.registry.nodes.size
-    const raised: Array<NodeImpl<any>> = [this]
-    for (const node of raised) {
-      if (node.height > limit) return
-      for (const child of node.children) {
-        // a build that has yet to read the node is raised when it does
-        if (child.height > node.height || child.lifetime?.reads?.has(node) === false) continue
-        child.height = node.height + 1
-        raised.push(child)
       }
     }
   }
 
   dropUnread(reads: Set<NodeImpl<any>>): void {
-    if (reads.size === this.parents.size) return
+    const parents = this.parents
+    // the reads are in the order of this build, which the parents may not be
+    this.parents = reads
+    if (reads.size === parents.size) return
     const observed = this.isObserved
-    this.height = 0
-    for (const parent of this.parents) {
-      if (reads.has(parent)) {
-        this.height = Math.max(this.height, parent.height + 1)
-        continue
-      }
-      this.parents.delete(parent)
+    for (const parent of parents) {
+      if (reads.has(parent)) continue
+      // a walk up may still be going through the old set
+      parents.delete(parent)
       parent.children.delete(this)
       if (observed) {
         parent.childObserved(-1)
@@ -1194,7 +1184,8 @@ class NodeImpl<A> {
       }
       batchState.stale.push(this)
     } else if (this.isObserved) {
-      this.value()
+      // without looking up first, as the build may stop reading a parent
+      this.rebuild()
     } else {
       this.invalidateChildren()
     }
