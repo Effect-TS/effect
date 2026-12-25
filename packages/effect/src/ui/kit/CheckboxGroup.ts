@@ -200,7 +200,9 @@ const parentOf = (
 const cycle = (
   model: CheckboxGroupModel,
   props: CheckboxGroupProps,
-  collected: Reports
+  collected: Reports,
+  // The parent's own prop shows a mix, that of a group nested in a member.
+  mixed: boolean
 ) => {
   const all = props.allValues ?? []
   const locked = new Set(
@@ -226,7 +228,7 @@ const cycle = (
     case "none":
       return {
         value: keep(
-          status(model.remembered) === "some" ? model.remembered : all
+          status(model.remembered) === "some" && !mixed ? model.remembered : all
         ),
         remembered: model.remembered
       }
@@ -282,9 +284,9 @@ export const CheckboxGroup = Html.component({
         CheckboxGroupEvents.Updated({ value: next })
       )
     },
-    ToggledParent: ($) => {
+    ToggledParent: ($, { mixed }) => {
       if ($.props.disabled === true) return $.model
-      const next = cycle($.model, $.props, $.collected)
+      const next = cycle($.model, $.props, $.collected, mixed)
       return next === undefined
         ? $.model
         : $.evolve({ remembered: next.remembered }).emit(

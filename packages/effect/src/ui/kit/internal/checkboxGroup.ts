@@ -4,7 +4,7 @@ import * as UiSchema from "../../UiSchema.ts"
 
 export const CheckboxGroupMessage = UiSchema.TaggedEnum({
   ToggledItem: { value: Schema.String },
-  ToggledParent: {}
+  ToggledParent: { mixed: Schema.Boolean }
 })
 
 export const CheckboxGroupShared = Schema.Struct({

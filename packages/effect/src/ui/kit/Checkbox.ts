@@ -387,7 +387,7 @@ export const Checkbox = Html.component({
         case "parent":
           return toggled.send(
             CheckboxGroupKey,
-            CheckboxGroupMessage.ToggledParent()
+            CheckboxGroupMessage.ToggledParent({ mixed: $.props.indeterminate === true })
           )
         default:
           return toggled

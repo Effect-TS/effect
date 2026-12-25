@@ -165,6 +165,45 @@ const mount = Effect.gen(function*() {
   }
 })
 
+const rights = ["read", "write"]
+
+const RightsMessage = UiSchema.TaggedEnum({
+  Updated: { value: Schema.Array(Schema.String) },
+  ToggledNested: {}
+})
+
+// `nested` stands for a member that is the parent of a group of its own, with
+// some of that group's members ticked.
+const Rights = Html.component({
+  name: "Rights",
+  model: Schema.Struct({ value: Schema.Array(Schema.String), nested: Schema.Boolean }),
+  message: RightsMessage
+}).make({
+  init: () => ({ value: [], nested: false }),
+  update: {
+    Updated: ($, { value }) => $.evolve({ value }),
+    ToggledNested: ($) => $.evolve({ nested: !$.model.nested })
+  },
+  view: (h, model) =>
+    CheckboxGroup(h, {
+      props: { value: model.value, allValues: rights },
+      onEmit: { Updated: ({ value }) => RightsMessage.Updated({ value }) },
+      view: (checkboxGroup) =>
+        checkboxGroup.root(h.div).children(
+          Checkbox(h, {
+            key: "parent",
+            props: { parent: true, indeterminate: model.nested },
+            view: (checkbox) => checkbox.root(h.button.class("parent"))
+          }),
+          ...rights.map((value) =>
+            Checkbox(h, { key: value, props: { value }, view: (checkbox) => checkbox.root(h.button.class(value)) })
+          ),
+          h.button.class("nested").on("click", RightsMessage.ToggledNested()),
+          h.output.class("value").children(model.value.join(" "))
+        )
+    })
+})
+
 describe("CheckboxGroup", { concurrent: false }, () => {
   it.effect("a member drawn on field.control keeps the id its label points at, and one id given to both is the parent's too", () =>
     Effect.gen(function*() {
@@ -273,6 +312,27 @@ describe("CheckboxGroup", { concurrent: false }, () => {
       yield* click("pear")
       yield* click("parent")
       assert.deepStrictEqual(ticked(), ["apple", "pear", "fig"])
+    }).pipe(Effect.scoped))
+
+  it.effect("a parent mixed by a nested group ticks every member, and brings back the last mix once it isn't", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      yield* BrowserHost.mountEffect(Rights, {}, app)
+      yield* tick
+      const press = Effect.fnUntraced(function*(name: string) {
+        app.querySelector<HTMLButtonElement>("." + name)!.click()
+        yield* tick
+        return app.querySelector(".value")!.textContent
+      })
+      yield* press("read")
+      yield* press("parent")
+      assert.strictEqual(yield* press("parent"), "")
+      yield* press("nested")
+      assert.strictEqual(app.querySelector(".parent")!.getAttribute("aria-checked"), "mixed")
+      assert.strictEqual(yield* press("parent"), "read write")
+      assert.strictEqual(yield* press("parent"), "")
+      yield* press("nested")
+      assert.strictEqual(yield* press("parent"), "read")
     }).pipe(Effect.scoped))
 
   it.effect("a disabled group disables every checkbox, submits nothing and ignores clicks", () =>
