@@ -304,7 +304,15 @@ import {
 import { lateClick, methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
 import { type Claim, handOff, join, type Layer, rewatch, type Stack, stackOf, topFor } from "./internal/layers.ts"
 import { blocked, holdLayer, isolate, modalOf, nextLayerOrder } from "./internal/modal.ts"
-import { dialogBox, dialogPortal, inKept, layered, leavesTrigger, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
+import {
+  dialogBox,
+  dialogPortal,
+  inKept,
+  layered,
+  leavesTrigger,
+  portalStyle,
+  raiseAboveShown
+} from "./internal/topLayer.ts"
 import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transition.ts"
 
 /**
