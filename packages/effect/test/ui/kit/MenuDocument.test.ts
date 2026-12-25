@@ -384,7 +384,8 @@ const mousedown = (target: Element) => {
       bubbles: true,
       isPrimary: true,
       pointerType: "mouse",
-      button: 0
+      button: 0,
+      buttons: 1
     })
   )
   return target.dispatchEvent(
@@ -483,6 +484,7 @@ const mountCommands = Effect.fnUntraced(function*(props: typeof Commands.props.T
 })
 
 const mousePress = { pointerType: "mouse", width: 1, height: 1, pressure: 0.5, buttons: 1 }
+const touchPress = { pointerType: "touch", width: 20, height: 20, pressure: 0.5, buttons: 1 }
 
 /** A whole press, let go `dx` px from the right edge of the trigger. */
 const pressed = Effect.fnUntraced(function*(target: Element, contact: PointerEventInit, detail: number, dx = 0) {
@@ -498,6 +500,7 @@ const pressed = Effect.fnUntraced(function*(target: Element, contact: PointerEve
   yield* tick
 })
 
+const focusedItem = () => document.activeElement?.getAttribute("data-testid") ?? document.activeElement?.id
 const lit = () =>
   Array.from(
     document.querySelectorAll("[data-menu-item][data-highlighted]"),
@@ -506,6 +509,40 @@ const lit = () =>
 const pause = (millis: number) => Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, millis)))
 
 describe("Menu in a document", { concurrent: false }, () => {
+  it.effect("each way to press the trigger opens the menu once, onto the first item when no pointer made it", () =>
+    Effect.gen(function*() {
+      const reader = { ...mousePress, pressure: 0, buttons: 0 }
+      const ways = [
+        { contact: mousePress, detail: 1, plain: "popup", filter: "filter" },
+        { contact: { ...mousePress, pressure: 0 }, detail: 1, plain: "popup", filter: "filter" },
+        { contact: touchPress, detail: 1, plain: "popup" },
+        { contact: reader, detail: 0, plain: "one", filter: "filter" },
+        { contact: reader, detail: 1, plain: "one", filter: "filter" },
+        {
+          contact: { ...touchPress, width: 0.333, height: 0.333, pressure: 0 },
+          detail: 1,
+          plain: "one",
+          filter: "filter"
+        }
+      ] as const
+      for (const filter of [false, true]) {
+        for (const way of ways) {
+          if (filter && !("filter" in way)) continue
+          yield* Effect.scoped(Effect.gen(function*() {
+            const { log } = yield* mountCommands({ items: ["one", "two"], filter })
+            byId("field").focus()
+            yield* pressed(byId("commands"), way.contact, way.detail)
+            const popup = popupOf("commands-positioner")
+            assert.deepStrictEqual(
+              [log(), document.activeElement === popup ? "popup" : focusedItem()],
+              [["trigger-press"], filter && "filter" in way ? way.filter : way.plain],
+              JSON.stringify({ filter, way })
+            )
+          }))
+        }
+      }
+    }))
+
   it.effect("a press that slips off the trigger's edge still opens the menu, and one dragged away from it cancels it", () =>
     Effect.forEach([[0, true], [3, true], [40, false]] as const, ([slip, open]) =>
       Effect.gen(function*() {

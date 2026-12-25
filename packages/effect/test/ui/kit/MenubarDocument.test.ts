@@ -249,7 +249,8 @@ const mousedown = (target: Element) => {
       bubbles: true,
       isPrimary: true,
       pointerType: "mouse",
-      button: 0
+      button: 0,
+      buttons: 1
     })
   )
   target.dispatchEvent(

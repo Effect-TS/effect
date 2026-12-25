@@ -7,7 +7,7 @@ import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
-import { pointerTypeOf } from "./pointer.ts"
+import { isVirtualPress, pointerTypeOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
 
@@ -870,7 +870,7 @@ export const makeHost = (
         if (!target.open) unmodal(target)
       }
     }
-    if (name === "pointerdown") lastPointer = pointerTypeOf(event) || undefined
+    if (name === "pointerdown") lastPointer = isVirtualPress(event) ? "" : pointerTypeOf(event) || undefined
     else if (name === "keydown" || name === "keyup") noteKey(event)
     else if (name === "beforeinput") {
       const state = composed || isComposing(target)
