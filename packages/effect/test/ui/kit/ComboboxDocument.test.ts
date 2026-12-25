@@ -479,6 +479,21 @@ describe("Combobox in a document", { concurrent: false }, () => {
       }).pipe(Effect.scoped))
   }
 
+  it.effect("a held Enter picks once, and doesn't submit the form as it closes", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ autoHighlight: true })
+      type("ban")
+      yield* tick
+      assert.isTrue(keydown(input(), "Enter").defaultPrevented)
+      yield* tick
+      assert.isFalse(shown())
+      assert.isTrue(keydown(input(), "Enter", { repeat: true }).defaultPrevented)
+      keyup(input(), "Enter")
+      yield* tick
+      assert.isFalse(keydown(input(), "Enter").defaultPrevented)
+      assert.strictEqual(log().filter((line) => line.startsWith("Picked")).length, 1)
+    }).pipe(Effect.scoped))
+
   it.effect("a non-modal popup leaves the page exposed, a press outside closes it and puts the selected label back, and focus leaving closes it", () =>
     Effect.gen(function*() {
       const { log, props, root } = yield* mountPage()

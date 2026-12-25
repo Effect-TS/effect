@@ -103,7 +103,7 @@
  * label starts with what's typed, skipping disabled ones. Enter and Space
  * pick the focused item. Escape closes the popup, and Shift+Tab closes it
  * and returns focus to the trigger. Keys held with Alt, Ctrl or Meta,
- * Escape included, are left to the browser.
+ * Escape included, are left to the browser. Holding Enter down picks once.
  *
  * Placement:
  *
@@ -245,7 +245,7 @@ import {
   rootOf
 } from "./internal/dom.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valueSchema, valuesOf } from "./internal/formInputs.ts"
-import { dragDistance, methodOf, onHover } from "./internal/interaction.ts"
+import { dragDistance, methodOf, onceKey, onHover } from "./internal/interaction.ts"
 import { grouped, valued } from "./internal/list.ts"
 import { holdLayer, nextLayerOrder } from "./internal/modal.ts"
 import { listenOutside, releasedOutside } from "./internal/outside.ts"
@@ -511,6 +511,7 @@ const SelectMessage = UiSchema.TaggedEnum({
   ReleasedTrigger: {},
   ClickedTrigger: { pointerType: Schema.String },
   PressedTriggerKey: { key: Schema.String },
+  HeldKey: {},
   ClickedLabel: {},
   FocusedInput: {},
   Autofilled: { value: Schema.String },
@@ -1454,6 +1455,7 @@ export const makeSelect = <V extends string>(
             pressing: false
           }),
       ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
+      HeldKey: ($) => $.model,
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
         if (props.disabled === true) return $.model
@@ -1708,15 +1710,16 @@ export const makeSelect = <V extends string>(
             (event) =>
               event.composing || event.alt || event.ctrl || event.meta
                 ? undefined
-                : open && event.key === "Escape"
-                ? SelectMessage.PressedPopupKey({ key: event.key })
-                : (arrowsOpen &&
-                    (event.key === "ArrowDown" || event.key === "ArrowUp")) ||
-                    (Typeahead.isPrintable(event) &&
-                      (event.key !== " " ||
-                        Typeahead.isTyping(model.typeahead)))
-                ? SelectMessage.PressedTriggerKey({ key: event.key })
-                : undefined,
+                : onceKey(event, SelectMessage.HeldKey()) ??
+                  (open && event.key === "Escape"
+                    ? SelectMessage.PressedPopupKey({ key: event.key })
+                    : (arrowsOpen &&
+                        (event.key === "ArrowDown" || event.key === "ArrowUp")) ||
+                        (Typeahead.isPrintable(event) &&
+                          (event.key !== " " ||
+                            Typeahead.isTyping(model.typeahead)))
+                    ? SelectMessage.PressedTriggerKey({ key: event.key })
+                    : undefined),
             { preventDefault: true }
           )
           .forward((node) => {
@@ -1834,13 +1837,14 @@ export const makeSelect = <V extends string>(
             (event) =>
               event.composing || event.alt || event.ctrl || event.meta
                 ? undefined
-                : event.key === "ArrowDown" || event.key === "ArrowUp" ||
-                    event.key === "Home" || event.key === "End" ||
-                    event.key === "Enter" || event.key === "Escape" ||
-                    (event.key === "Tab" && event.shift) ||
-                    Typeahead.isPrintable(event)
-                ? SelectMessage.PressedPopupKey({ key: event.key })
-                : undefined,
+                : onceKey(event, SelectMessage.HeldKey()) ??
+                  (event.key === "ArrowDown" || event.key === "ArrowUp" ||
+                      event.key === "Home" || event.key === "End" ||
+                      event.key === "Enter" || event.key === "Escape" ||
+                      (event.key === "Tab" && event.shift) ||
+                      Typeahead.isPrintable(event)
+                    ? SelectMessage.PressedPopupKey({ key: event.key })
+                    : undefined),
             { preventDefault: true }
           )
           .on("keyup", ({ key }) => key === " " ? SelectMessage.ReleasedSpace() : undefined)

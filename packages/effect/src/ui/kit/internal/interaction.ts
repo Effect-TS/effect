@@ -84,6 +84,10 @@ export const methodOf = (
     ? "keyboard"
     : "mouse"
 
+/** The message for a repeat of a held Enter, which acts once however long the key is held. */
+export const onceKey = <Held>({ alt, key, repeat }: Html.KeyPayload, held: Held): Held | undefined =>
+  repeat && key === "Enter" && !alt ? held : undefined
+
 /**
  * Tracks input-method composition until `signal` aborts. Treats keyCode 229
  * and keydowns within 20 ms of compositionend as composing too, covering

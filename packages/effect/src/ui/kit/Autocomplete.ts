@@ -124,9 +124,9 @@
  * closes the popup on its keyup, leaving the keydown to submit a form.
  * Space picks the highlighted item while the input is empty. Escape closes
  * the popup, and on a closed autocomplete clears the text. Typing opens the
- * popup. Keys pressed while an IME composes text are left alone, except on
- * Android, where the keyboard composes every word and the list follows it.
- * With `grid`, ArrowLeft and ArrowRight move between the items of a row once
+ * popup. Holding Enter down picks once. Keys pressed while an IME composes
+ * text are left alone, except on Android, where the keyboard composes every
+ * word and the list follows it. With `grid`, ArrowLeft and ArrowRight move between the items of a row once
  * one is highlighted. They follow `dir` or, without it, the nearest
  * `DirectionProvider` above the autocomplete or, without one, the CSS
  * `direction` of the popup or an inline list.

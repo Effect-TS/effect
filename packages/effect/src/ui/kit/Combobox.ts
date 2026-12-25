@@ -128,8 +128,9 @@
  * popup on its keyup, leaving the keydown to submit a form. Space picks the
  * highlighted item while the input is empty. Escape closes the popup, and
  * on a closed combobox clears the text and the value. Typing opens the
- * popup. Keys pressed while an IME composes text are left alone, except on
- * Android, where the keyboard composes every word and the list follows it.
+ * popup. Holding Enter down picks once. Keys pressed while an IME composes
+ * text are left alone, except on Android, where the keyboard composes every
+ * word and the list follows it.
  *
  * With `grid`, ArrowLeft and ArrowRight move between the items of a row
  * once one is highlighted. With chips, ArrowLeft with the caret at the

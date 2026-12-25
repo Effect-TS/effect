@@ -604,6 +604,33 @@ describe("Select in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(calls.filter(([id]) => id === "trigger"), [["trigger", true], ["trigger", true]])
     }).pipe(Effect.scoped))
 
+  it.effect("a held Enter opens it once and picks nothing, and one held from a pick doesn't open it again", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      // The browser clicks a focused button for each keydown of Enter that isn't prevented.
+      const enter = (repeat: boolean) => {
+        const target = document.activeElement!
+        if (!keydown(target, "Enter", { repeat }).defaultPrevented && target.localName === "button") {
+          target.dispatchEvent(new PointerEvent("click", { bubbles: true, detail: 0, pointerType: "" }))
+        }
+        return tick
+      }
+      byId("trigger").focus()
+      yield* enter(false)
+      yield* enter(true)
+      yield* enter(true)
+      assert.strictEqual(document.activeElement, item("light"))
+      yield* enter(false)
+      assert.strictEqual(document.activeElement, byId("trigger"))
+      yield* enter(true)
+      yield* enter(true)
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen trigger-press",
+        "Picked light",
+        "RequestedClose item-press"
+      ])
+    }).pipe(Effect.scoped))
+
   it.effect("a close the consumer makes returns focus, whatever the last dismissal did, unless focus is still outside", () =>
     Effect.gen(function*() {
       for (const kept of [false, true]) {

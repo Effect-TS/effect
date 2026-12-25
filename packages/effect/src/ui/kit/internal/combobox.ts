@@ -30,7 +30,7 @@ import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direct
 import { byAttribute, elementOf, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
 import { textFilter } from "./filter.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
-import { methodOf, onHover, watchPointerMoves } from "./interaction.ts"
+import { methodOf, onceKey, onHover, watchPointerMoves } from "./interaction.ts"
 import { grouped, valued } from "./list.ts"
 import { holdLayer, nextLayerOrder } from "./modal.ts"
 import { listenOutside, releasedOutside } from "./outside.ts"
@@ -183,6 +183,7 @@ export const Message = UiSchema.TaggedEnum({
   ReleasedTrigger: {},
   ClickedTrigger: { pointerType: Schema.String },
   PressedTriggerKey: { key: Schema.String },
+  HeldKey: {},
   ClickedLabel: {},
   FocusedFormInput: {},
   Autofilled: { value: Schema.String },
@@ -1430,6 +1431,7 @@ export const make = <P, E, V extends string = string>(
         ? typed
         : picked(typed, props, item.value, "none")
     },
+    HeldKey: ($) => $.model,
     ClickedLabel: focusInput,
     FocusedFormInput: focusInput,
     Autofilled: ($, { value }) => {
@@ -1750,11 +1752,15 @@ export const make = <P, E, V extends string = string>(
         )
         .on(
           "keydown",
-          ({ alt, composing, ctrl, key, meta, selectionStart, shift }) =>
-            composing || alt || ctrl || meta || shift || disabled ||
-              !keyHandled(key, selectionStart)
+          (event) =>
+            event.composing || event.alt || event.ctrl || event.meta || event.shift || disabled
               ? undefined
-              : Message.PressedInputKey({ key, chips: chipsDrawn }),
+              : onceKey(event, Message.HeldKey()) ??
+                (!keyHandled(event.key, event.selectionStart)
+                  ? undefined
+                  : event.repeat && event.key === " "
+                  ? Message.HeldKey()
+                  : Message.PressedInputKey({ key: event.key, chips: chipsDrawn })),
           { preventDefault: true }
         )
         // Enter with nothing highlighted closes on keyup, so its keydown can still submit the form, and an
@@ -1836,12 +1842,13 @@ export const make = <P, E, V extends string = string>(
           (event) =>
             event.composing || event.alt || event.ctrl || event.meta
               ? undefined
-              : event.key === "ArrowDown" || event.key === "ArrowUp" ||
-                  (inPopup && selectable && !multiple && !open && !readOnly &&
-                    Typeahead.isPrintable(event) &&
-                    (event.key !== " " || Typeahead.isTyping(model.typeahead)))
-              ? Message.PressedTriggerKey({ key: event.key })
-              : undefined,
+              : onceKey(event, Message.HeldKey()) ??
+                (event.key === "ArrowDown" || event.key === "ArrowUp" ||
+                    (inPopup && selectable && !multiple && !open && !readOnly &&
+                      Typeahead.isPrintable(event) &&
+                      (event.key !== " " || Typeahead.isTyping(model.typeahead)))
+                  ? Message.PressedTriggerKey({ key: event.key })
+                  : undefined),
           { preventDefault: true }
         )
       if (!inPopup) {
