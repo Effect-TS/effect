@@ -1,14 +1,12 @@
-import { focusedOf, listenTrees, within } from "./dom.ts"
+import { focusedOf, listenTrees } from "./dom.ts"
 import { onScrollbar } from "./interaction.ts"
-import { claimPress, popupTakes, stackOf, throughClick, topFor } from "./layers.ts"
+import { claimPress, joinLight, stackOf } from "./layers.ts"
 import { inKept } from "./topLayer.ts"
 
 export interface Outside {
   readonly open: () => boolean
   readonly anyButton?: (() => boolean) | undefined
   readonly inside: (target: Node) => boolean
-  // A submenu, which leaves the press to the menu around it.
-  readonly nested?: boolean | undefined
   readonly pressed: (pointerType: string) => void
   readonly focused?: (() => void) | undefined
   // Focus left the inside region, even without a focusin event.
@@ -17,51 +15,36 @@ export interface Outside {
 }
 
 export const listenOutside = (
-  node: Element,
+  node: HTMLElement,
   signal: AbortSignal,
   outside: Outside
 ): void => {
-  const document = node.ownerDocument
-  const stack = stackOf(document)
+  const stack = stackOf(node.ownerDocument)
   const isInside = (target: Node | null) => target !== null && outside.inside(target)
-  const isOutside = (press: Event) => outside.open() && press.target !== null && !isInside(press.target as Node)
-  if (outside.nested !== true) {
-    const popup = { node, takes: isOutside }
-    stack.popups.push(popup)
-    signal.addEventListener("abort", () => {
-      stack.popups.splice(stack.popups.indexOf(popup), 1)
-    })
-  }
-  // A press that a popup or layer inside this one takes. The focus it moves
-  // doesn't close this one either.
-  let yielded: PointerEvent | undefined
-  const yields = (press: PointerEvent): boolean => {
-    if (popupTakes(stack, node, press)) return true
-    const top = topFor(stack, "outside-press", press)
-    return top !== undefined && within(node, top.node)
-  }
+  const isOutside = (event: Event) => outside.open() && event.target !== null && !isInside(event.target as Node)
+  // Keeps the press from the dialog around the popup. The popup itself closes
+  // whether or not it is the top layer.
+  joinLight(stack, {
+    node,
+    open: outside.open,
+    takes: (claim, event) => claim === "outside-press" && event?.type === "pointerdown" && isOutside(event),
+    cancelled: () => {},
+    light: true
+  }, signal)
   let touchPress = false
   const onPointerDown = (event: PointerEvent) => {
     touchPress = false
     if (!isOutside(event)) return
-    if (yields(event)) {
-      yielded = event
-      return throughClick(document, event, () => {
-        if (yielded === event) yielded = undefined
-      })
-    }
-    // Also a press that doesn't close this popup, such as one on a toast: the
-    // focus it moves can, and mustn't close the dialog around it as well.
+    // Also a press that doesn't close the popup, such as one on a toast: the
+    // focus it moves can, and mustn't close the dialog as well.
     claimPress(stack, event)
     const target = event.target as Node
-    const touch = event.pointerType === "touch"
     if (
       (event.button !== 0 && outside.anyButton?.() !== true) ||
-      !event.isPrimary || inKept(target) ||
-      (!touch && onScrollbar(target, event))
+      !event.isPrimary || inKept(target)
     ) return
-    if (touch) touchPress = true
-    else outside.pressed(event.pointerType)
+    if (event.pointerType === "touch") touchPress = true
+    else if (!onScrollbar(target, event)) outside.pressed(event.pointerType)
   }
   const onClick = (event: MouseEvent) => {
     if (!touchPress) return
@@ -71,11 +54,7 @@ export const listenOutside = (
   let settle: ReturnType<typeof setTimeout> | undefined
   const focused = outside.focused
   const onFocusIn = (event: FocusEvent) => {
-    const target = event.target as Node | null
-    if (
-      yielded === undefined && outside.open() && target !== null &&
-      !outside.inside(target)
-    ) {
+    if (isOutside(event)) {
       clearTimeout(settle)
       focused?.()
     }
@@ -87,10 +66,7 @@ export const listenOutside = (
   const left = outside.left
   if (left === undefined) return
   const onFocusOut = (event: FocusEvent) => {
-    if (
-      yielded !== undefined || !outside.open() ||
-      !isInside(event.target as Node | null)
-    ) return
+    if (!outside.open() || !isInside(event.target as Node | null)) return
     clearTimeout(settle)
     settle = setTimeout(() => {
       if (outside.open() && !isInside(focusedOf(node))) left()

@@ -2,25 +2,21 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { Mount, UiSchema } from "effect/ui"
+import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Dismissal, NavigationMenu } from "effect/ui/kit"
+import { NavigationMenu } from "effect/ui/kit"
 import { byId, click, container, mouse as moveMouse, popovers, press, tick } from "./utils/document.ts"
 
 const Message = UiSchema.TaggedEnum({
   RequestedOpen: { value: Schema.String, reason: Schema.String },
   RequestedClose: { reason: Schema.String },
   Settled: { open: Schema.Boolean },
-  DisabledProducts: {},
-  RequestedDismissLayer: { reason: Dismissal.Reason }
+  DisabledProducts: {}
 })
 
 const Page = Html.component({
   name: "Page",
-  props: Schema.Struct({
-    switches: Schema.Boolean,
-    layer: Schema.optional(Schema.Boolean)
-  }),
+  props: Schema.Struct({ switches: Schema.Boolean }),
   model: Schema.Struct({
     value: Schema.NullOr(Schema.String),
     productsDisabled: Schema.Boolean,
@@ -41,11 +37,7 @@ const Page = Html.component({
       log: [...$.model.log, `RequestedClose ${reason}`]
     }),
     Settled: ($) => $.model,
-    DisabledProducts: ($) => $.evolve({ productsDisabled: true }),
-    RequestedDismissLayer: ($, { reason }) => ({
-      ...$.model,
-      log: [...$.model.log, `RequestedDismissLayer ${reason}`]
-    })
+    DisabledProducts: ($) => $.evolve({ productsDisabled: true })
   },
   view: (h, model) =>
     h.div(
@@ -96,14 +88,7 @@ const Page = Html.component({
                         element: h.a.attr("id", `${navigationMenu.value}-last`)
                           .attr("href", "#last"),
                         closeOnClick: true
-                      }).children("Last"),
-                      h.props.layer === true
-                        ? h.div.onMount(
-                          Dismissal.TrackDismissal().pipe(
-                            Mount.map(({ reason }) => Message.RequestedDismissLayer({ reason }))
-                          )
-                        )
-                        : null
+                      }).children("Last")
                     )
                   )
                 )
@@ -115,15 +100,13 @@ const Page = Html.component({
     )
 })
 
-const mountPage = Effect.fnUntraced(
-  function*(props: { readonly switches: boolean; readonly layer?: boolean } = { switches: true }) {
-    yield* popovers
-    const app = yield* container
-    const root = yield* BrowserHost.mountEffect(Page, props, app)
-    yield* tick
-    return { log: () => root.model()!.log, send: root.send }
-  }
-)
+const mountPage = Effect.fnUntraced(function*(props = { switches: true }) {
+  yield* popovers
+  const app = yield* container
+  const root = yield* BrowserHost.mountEffect(Page, props, app)
+  yield* tick
+  return { log: () => root.model()!.log, send: root.send }
+})
 
 const key = (key: string, init: KeyboardEventInit = {}) => {
   const event = new KeyboardEvent("keydown", {
@@ -255,22 +238,6 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
         "RequestedClose outside-press"
       ])
       assert.notStrictEqual(focused(), "products")
-    }))
-
-  it.effect("a press outside that a layer in the panel takes leaves the panel open, also when it moves focus", () =>
-    Effect.gen(function*() {
-      const { log } = yield* mountPage({ switches: true, layer: true })
-      click(byId("products"))
-      yield* tick
-      yield* tick
-      byId("products-first").focus()
-      // Let the trigger's press end.
-      yield* tick
-      const start = log().length
-      press(byId("outside"))
-      byId("outside").focus()
-      yield* tick
-      assert.deepStrictEqual(log().slice(start), ["RequestedDismissLayer outside-press"])
     }))
 
   it.effect("resting the mouse on a trigger opens its panel, another trigger switches at once, and leaving closes only a panel opened by hover", () =>

@@ -1,4 +1,4 @@
-import { focusVisible, focusWith, perDocument, safeRing, within } from "./dom.ts"
+import { focusVisible, focusWith, perDocument, safeRing } from "./dom.ts"
 import { onPressClick, trackComposing } from "./interaction.ts"
 import { isAndroid } from "./platform.ts"
 import { frameOf } from "./transition.ts"
@@ -17,25 +17,18 @@ type CloseWatcher = EventTarget & { readonly destroy: () => void }
 export interface Layer {
   readonly node: HTMLElement
   readonly open: () => boolean
-  readonly takes: (claim: Claim) => boolean
+  readonly takes: (claim: Claim, event?: Event) => boolean
   readonly cancelled: () => void
-  // Takes Escape only, so a dialog doesn't count focus in it as in a layer.
-  readonly escapeOnly?: true
+  // Takes only Escape or a press outside, so a dialog doesn't count focus in
+  // it as in a layer.
+  readonly light?: true
   // Leaves Escape held with Alt, Ctrl or Meta to the page.
   readonly plain?: boolean | undefined
-}
-
-// A popup that isn't a layer but closes on a press outside it, such as a select's.
-export interface Popup {
-  readonly node: Element
-  // Whether it is open and the `pointerdown` lands outside it.
-  readonly takes: (press: Event) => boolean
 }
 
 export interface Stack {
   readonly document: Document
   readonly layers: Array<Layer>
-  readonly popups: Array<Popup>
   watched: { readonly layer: Layer; readonly watcher: CloseWatcher } | undefined
   pressed: PointerEvent | undefined
 }
@@ -43,24 +36,9 @@ export interface Stack {
 export const stackOf = perDocument((document): Stack => ({
   document,
   layers: [],
-  popups: [],
   watched: undefined,
   pressed: undefined
 }))
-
-// Calls `ended` once the press's click and its handlers have run, or none came.
-export const throughClick = (
-  document: Document,
-  press: PointerEvent,
-  ended: () => void,
-  clicked?: (click: MouseEvent) => void
-): void =>
-  onPressClick(document, press, (click, end) => {
-    // A label forwards its click to its field, so a tap can click twice.
-    clicked?.(click)
-    clicked = undefined
-    setTimeout(end, 0)
-  }, ended)
 
 // Suppress focus-out requests through the outside press's click, even if
 // the dismissed layer has unmounted. Click handlers can also move focus.
@@ -70,9 +48,14 @@ export const claimPress = (
   clicked?: (click: MouseEvent) => void
 ): void => {
   stack.pressed = press
-  throughClick(stack.document, press, () => {
+  onPressClick(stack.document, press, (click, end) => {
+    // A label forwards its click to its field, so a tap can click twice.
+    clicked?.(click)
+    clicked = undefined
+    setTimeout(end, 0)
+  }, () => {
     if (stack.pressed === press) stack.pressed = undefined
-  }, clicked)
+  })
 }
 
 let handing = 0
@@ -96,12 +79,12 @@ export const handOff = (
   }
 }
 
-const topOf = (stack: Stack, claim: Claim): Layer | undefined =>
+const topOf = (stack: Stack, claim: Claim, event?: Event): Layer | undefined =>
   claim === "focus-out" && (handing > 0 || stack.pressed !== undefined)
     ? undefined
     : stack.layers.reduce<Layer | undefined>(
       (top, layer) =>
-        !layer.open() || !layer.takes(claim)
+        !layer.open() || !layer.takes(claim, event)
           ? top
           : top === undefined || top.node.contains(layer.node) ||
               !layer.node.contains(top.node)
@@ -110,50 +93,17 @@ const topOf = (stack: Stack, claim: Claim): Layer | undefined =>
       undefined
     )
 
-const taking = new WeakMap<Event, ReadonlyArray<Popup>>()
-
-// Whether an open popup inside `node` takes the `pointerdown`, decided once per event.
-// This goes by nesting, not by mount order: a select mounts before it opens,
-// and an unrelated drawer that ignores presses must not keep it open.
-export const popupTakes = (
-  stack: Stack,
-  node: Element,
-  press: Event
-): boolean => {
-  let popups = taking.get(press)
-  if (popups === undefined) {
-    taking.set(press, popups = stack.popups.filter((popup) => popup.takes(press)))
-  }
-  return popups.some((popup) => popup.node !== node && within(node, popup.node))
-}
-
 const decided = new WeakMap<Event, Layer | undefined>()
 
 // Decided once per event, which asks for one claim, so a layer that closes
-// while the event runs doesn't hand it on to the one below. A press that a
-// popup inside the top layer takes reaches no layer. A click goes where its
-// claimed press went, also one that a click handler sends to another element,
-// but a click without a press, such as the keyboard's, never goes to a popup.
+// while the event runs doesn't hand it on to the one below.
 export const topFor = (
   stack: Stack,
   claim: Claim,
   event?: Event
 ): Layer | undefined => {
   if (event === undefined) return topOf(stack, claim)
-  const pressed = event.type === "pointerdown"
-  if (claim === "outside-press" && !pressed && stack.pressed !== undefined) {
-    return decided.get(stack.pressed)
-  }
-  if (!decided.has(event)) {
-    const top = topOf(stack, claim)
-    decided.set(
-      event,
-      top !== undefined && claim === "outside-press" && pressed &&
-        popupTakes(stack, top.node, event)
-        ? undefined
-        : top
-    )
-  }
+  if (!decided.has(event)) decided.set(event, topOf(stack, claim, event))
   return decided.get(event)
 }
 
@@ -215,8 +165,16 @@ export const listenEscape = (
   }, { signal })
 }
 
-// An Escape-only layer, such as a tooltip's. It never takes a close watcher,
-// so it skips `join` to keep that code out of the bundle.
+// A light layer never takes a close watcher, so it skips `join` to keep that
+// code out of the bundle.
+export const joinLight = (stack: Stack, layer: Layer, signal: AbortSignal): void => {
+  stack.layers.push(layer)
+  signal.addEventListener("abort", () => {
+    stack.layers.splice(stack.layers.indexOf(layer), 1)
+  })
+}
+
+// A layer that takes Escape only, such as a tooltip's.
 export const joinEscape = (
   node: HTMLElement,
   signal: AbortSignal,
@@ -230,12 +188,9 @@ export const joinEscape = (
     open,
     takes: (claim) => claim === "escape-key",
     cancelled: () => {},
-    escapeOnly: true,
+    light: true,
     plain
   }
-  stack.layers.push(layer)
-  signal.addEventListener("abort", () => {
-    stack.layers.splice(stack.layers.indexOf(layer), 1)
-  })
+  joinLight(stack, layer, signal)
   listenEscape(stack, layer, signal, pressed)
 }

@@ -2,14 +2,6 @@ export const isElement = (node: unknown): node is Element => (node as Node | nul
 
 export const composedParent = (node: Node): Node | null => node.parentNode ?? (node as Partial<ShadowRoot>).host ?? null
 
-// Like `contains`, but also across shadow roots.
-export const within = (outer: Node, node: Node | null): boolean => {
-  for (; node !== null; node = composedParent(node)) {
-    if (node === outer) return true
-  }
-  return false
-}
-
 export const rootOf = (node: Element): Document | ShadowRoot =>
   node.isConnected
     ? node.getRootNode() as Document | ShadowRoot
