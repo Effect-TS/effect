@@ -1016,6 +1016,16 @@ export const isShutdown = <A>(self: PubSub<A>): Effect.Effect<boolean> => Effect
 export const isShutdownUnsafe = <A>(self: PubSub<A>): boolean => self.shutdownFlag.current
 
 /**
+ * Whether the `PubSub` still accepts messages, so was neither ended nor shut
+ * down. The result of `publish` does not tell: it is also `false` when an open
+ * dropping `PubSub` is full.
+ *
+ * @internal
+ */
+export const isOpenUnsafe = <A>(self: PubSub<A>): boolean =>
+  !self.shutdownFlag.current && Option.isNone(self.ended.current)
+
+/**
  * Waits until the queue is shutdown. The `Effect` returned by this method will
  * not resume until the queue has been shutdown. If the queue is already
  * shutdown, the `Effect` will resume right away.

@@ -18,6 +18,7 @@ import {
   Logger,
   type LogLevel,
   Option,
+  PubSub,
   Pull,
   Queue,
   Ref,
@@ -6499,6 +6500,88 @@ describe("Stream", () => {
         )
         deepStrictEqual(result1, result2)
       })))
+  })
+
+  describe("PubSub sinks", () => {
+    it.effect("runIntoPubSub - stops pulling when the PubSub is shut down", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        let pulled = 0
+        let finalized = false
+        yield* Stream.make(1, 2, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap((n) => {
+            pulled++
+            return n === 1 ? PubSub.shutdown(pubsub) : Effect.void
+          }),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.runIntoPubSub(pubsub)
+        )
+        strictEqual(pulled, 1)
+        strictEqual(finalized, true)
+      }))
+
+    it.effect("runIntoPubSub - keeps pulling when a dropping PubSub is full", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.dropping<number>(1)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        let pulled = 0
+        yield* Stream.range(1, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() =>
+            Effect.sync(() => {
+              pulled++
+            })
+          ),
+          Stream.runIntoPubSub(pubsub)
+        )
+        strictEqual(pulled, 3)
+        deepStrictEqual(yield* PubSub.takeAll(subscription), [1])
+      }))
+
+    it.effect("toPubSub - stops pulling and keeps buffered messages when the PubSub is ended", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        let finalized = false
+        const pubsub = yield* Stream.fromEffectRepeat(Effect.map(Effect.sleep("10 millis"), () => ++pulled)).pipe(
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.toPubSub({ capacity: "unbounded" })
+        )
+        const subscription = yield* PubSub.subscribe(pubsub)
+        yield* TestClock.adjust("15 millis")
+        yield* PubSub.end(pubsub, 0)
+        yield* TestClock.adjust("1 second")
+        strictEqual(pulled, 2)
+        strictEqual(finalized, true)
+        strictEqual(yield* PubSub.take(subscription), 1)
+        strictEqual(yield* PubSub.take(subscription), 0)
+      }))
+
+    it.effect("toPubSubTake - stops pulling when the PubSub is shut down", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        let finalized = false
+        const pubsub = yield* Stream.make(1, 2, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() =>
+            Effect.sync(() => {
+              pulled++
+            })
+          ),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.toPubSubTake({ capacity: "unbounded" })
+        )
+        yield* PubSub.shutdown(pubsub)
+        yield* Effect.yieldNow
+        strictEqual(pulled, 0)
+        strictEqual(finalized, true)
+      }))
   })
 
   describe("broadcast", () => {
