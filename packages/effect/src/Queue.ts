@@ -2023,7 +2023,7 @@ const exitTrue = core.exitSucceed(true)
 const exitFailDone = core.exitFail(core.Done()) as Failure<never, Done>
 const exitInterrupt = internalEffect.exitInterrupt() as Failure<never, never>
 
-const releaseTakers = <A, E>(self: Enqueue<A, E>) => {
+const releaseTakers = <A, E>(self: Enqueue<A, E> | Dequeue<A, E>) => {
   if (self.state._tag === "Done" || self.state.takers.size === 0) {
     return
   }
@@ -2038,7 +2038,7 @@ const releaseTakers = <A, E>(self: Enqueue<A, E>) => {
   }
 }
 
-const scheduleReleaseTaker = <A, E>(self: Enqueue<A, E>) => {
+const scheduleReleaseTaker = <A, E>(self: Enqueue<A, E> | Dequeue<A, E>) => {
   if (self.scheduleRunning || self.state._tag === "Done" || self.state.takers.size === 0) {
     return
   }
@@ -2080,7 +2080,7 @@ const suspendTake: <A, E>(f: () => Effect<A, E>) => Effect<A, E> = core.makePrim
 // Whether a take of at least `min` messages can complete without waiting.
 // A closing queue receives no more messages, so any remainder satisfies `min`.
 const canTake = <A, E>(self: Dequeue<A, E>, min: number): boolean =>
-  self.messages.length >= (self.state._tag === "Closing" ? 1 : Math.min(min, self.capacity || 1)) ||
+  self.messages.length >= (self.state._tag === "Closing" ? 1 : Math.min(min, Math.max(self.capacity, 1))) ||
   canTakeOffer(self)
 
 // At zero capacity nothing moves pending offers into the buffer, so takes read
@@ -2165,11 +2165,10 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
       self.state.offers.delete(entry)
       entry.resume(exitTrue)
     } else {
-      for (; entry.offset < entry.remaining.length; entry.offset++) {
-        if (n === 0) return false
-        MutableList.append(self.messages, entry.remaining[entry.offset])
-        n--
+      for (; n > 0 && entry.offset < entry.remaining.length; n--) {
+        MutableList.append(self.messages, entry.remaining[entry.offset++])
       }
+      if (entry.offset < entry.remaining.length) break
       self.state.offers.delete(entry)
       entry.resume(core.exitSucceed([]))
     }
@@ -2179,6 +2178,8 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
       return Pull.isDoneCause(state.exit.cause)
     }
   }
+  // A resumed producer may be waiting to take the messages that were just moved.
+  scheduleReleaseTaker(self)
   return false
 }
 

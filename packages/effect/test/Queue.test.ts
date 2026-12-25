@@ -1061,6 +1061,35 @@ describe("Queue", () => {
       assert.strictEqual(yield* Queue.take(queue), 1)
     }))
 
+  it.effect("refilling from pending offers wakes a batch taker registered by a resumed producer", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(3)
+      yield* Queue.offerAll(queue, [1, 2, 3])
+      const batch = yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 4), Queue.takeN(queue, 3)), {
+        startImmediately: true
+      })
+      const late = yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 5), Queue.offer(queue, 7)), {
+        startImmediately: true
+      })
+      yield* Effect.forkChild(Queue.offer(queue, 6), { startImmediately: true })
+
+      assert.deepStrictEqual(yield* Queue.takeAll(queue), [1, 2, 3])
+      yield* Effect.yieldNow
+
+      assert.deepStrictEqual(batch.pollUnsafe(), Exit.succeed([4, 5, 6]))
+      assert.deepStrictEqual(late.pollUnsafe(), Exit.succeed(true))
+      assert.deepStrictEqual(yield* Queue.poll(queue), Option.some(7))
+    }))
+
+  it.effect("peek on an empty negative-capacity queue waits for a handoff", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.dropping<number>(-1)
+      const peeked = yield* Effect.forkChild(Queue.peek(queue), { startImmediately: true })
+
+      assert.isTrue(yield* Queue.offer(queue, 1))
+      assert.deepStrictEqual(peeked.pollUnsafe(), Exit.succeed(1))
+    }))
+
   it.effect("clear preserves a defect merged with Done", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.unbounded<number, Cause.Done>()
