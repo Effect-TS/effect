@@ -84,7 +84,7 @@
  * digits, separators, signs, and the currency or unit. A second sign or
  * decimal separator is refused unless the selection replaces the first.
  * The digits of every script are read too, and so are a typed percent or
- * permille sign. The buttons have `tabindex="-1"`, as the arrows do their job
+ * permille sign, and a slash for the decimal separator of Persian. The buttons have `tabindex="-1"`, as the arrows do their job
  * from the input.
  *
  * A paste puts the number in the pasted text at the caret, without the text
@@ -693,6 +693,7 @@ const TrackInput = Mount.makeStream(
       wheel: Schema.Boolean,
       allowed: Schema.String,
       single: Schema.Array(Schema.String),
+      slash: Schema.Boolean,
       locale: Schema.optional(Locale),
       format: Schema.optional(NumberFieldFormat),
       focus: Schema.Number
@@ -1658,6 +1659,7 @@ export const NumberField = Html.component({
             wheel: props.allowWheelScrub === true,
             allowed: typing.allowed,
             single: typing.single,
+            slash: typing.slash,
             locale: props.locale,
             format: props.format,
             focus: model.focus

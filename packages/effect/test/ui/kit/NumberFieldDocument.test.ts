@@ -227,6 +227,16 @@ describe("NumberField in a document", { concurrent: false }, () => {
       assert.isFalse(blocks(eur.input, "."))
       select(eur.input, "2.345,75 €", 10)
       assert.isTrue(blocks(eur.input, "€"))
+
+      // Persian's decimal separator is typed as a slash too.
+      const persian = yield* mount({ locale: "fa-IR" })
+      select(persian.input, "۱۲", 2)
+      assert.isFalse(blocks(persian.input, "/"))
+      select(persian.input, "۱۲٫۵", 4)
+      assert.isTrue(blocks(persian.input, "/"))
+      select(persian.input, "۱۲/۵", 4)
+      assert.isTrue(blocks(persian.input, "٫"))
+      assert.isTrue(blocks(input, "/"))
     }))
 
   it.effect("inserts sanitized pasted text at the caret and drops non-numeric paste", () =>
@@ -284,6 +294,8 @@ describe("NumberField in a document", { concurrent: false }, () => {
         ["(1,250.75)", -1250.75],
         ["12,5", 12.5],
         ["1.234", 1234, { locale: "de-DE" }],
+        ["۱۲/۵", 12.5, { locale: "fa-IR" }],
+        ["1404/10/04", null, { locale: "fa-IR" }],
         ["1/2", null],
         ["10:30", null],
         ["2026-12-24", null],

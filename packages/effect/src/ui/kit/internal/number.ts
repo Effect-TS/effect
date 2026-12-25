@@ -129,6 +129,11 @@ interface LocaleDetails {
   readonly exponentSeparator?: string | undefined
 }
 
+// Persian writes its decimal separator, `٫`, as a slash where a keyboard
+// has none, and Microsoft's culture data has a slash for it.
+const takesSlash = (locale: Locale): boolean =>
+  new Intl.Locale(formatterOf(locale).resolvedOptions().locale).language === "fa"
+
 const localeDetails = (locale: Locale, format?: Format): LocaleDetails => {
   const details: Record<string, string> = {}
   for (const part of partsOf(false, locale, format)) {
@@ -208,6 +213,7 @@ export const parseNumber = (
   input = input.replace(/^\s*([+-])/, takeSign)
   for (const label of labels) input = input.replaceAll(label, "")
   input = toAsciiDigits(input)
+  if (takesSlash(from)) input = input.replaceAll("/", decimal)
   if (exponent !== undefined) input = input.replaceAll(exponent, "e")
   input = input.replace(/(?<![\p{L}\p{M}])([+-])\s*$/u, takeSign)
   if (format?.currencySign === "accounting") {
@@ -282,7 +288,9 @@ const readWritten = (written: string, ownGroup: string | undefined): Option.Opti
 
 export interface Typing {
   readonly allowed: string
+  // The decimal separator first.
   readonly single: ReadonlyArray<string>
+  readonly slash: boolean
 }
 
 const typingCache = new Map<string, Typing>()
@@ -302,6 +310,8 @@ export const typingOf = (
     allowed.add(
       parts.find((part) => part.type === "decimal")?.value ?? details.decimal
     )
+    const slash = takesSlash(locale)
+    if (slash) allowed.add("/")
     for (const part of parts) {
       if (
         ["integer", "fraction", "exponentInteger", "compact"].includes(
@@ -331,7 +341,8 @@ export const typingOf = (
       allowed: Array.from(allowed).join(""),
       single: [details.decimal, details.currency, details.percentSign].filter((
         symbol
-      ) => symbol !== undefined)
+      ) => symbol !== undefined),
+      slash
     }
   })
 
@@ -369,6 +380,7 @@ export const numberIn = (
   let input = text.replace(formatControls, "").trim()
   for (const label of readerOf(locale, format).labels) input = input.replaceAll(label, "")
   input = input.replace(minuses, "-").replace(pluses, "+")
+  if (takesSlash(locale)) input = input.replaceAll("/", own.decimal)
   if (own.exponentSeparator !== undefined && own.exponentSeparator !== "") {
     input = input.replaceAll(own.exponentSeparator, "e")
   }
@@ -414,10 +426,13 @@ export interface Keystroke {
 }
 
 export const allowsKey = (
-  { end, key, modified, start, text }: Keystroke,
+  { end, key: pressed, modified, start, text: shown }: Keystroke,
   typing: Typing
 ): boolean => {
-  if (modified || navigationKeys.has(key) || isNumeral(key)) return true
+  if (modified || navigationKeys.has(pressed) || isNumeral(pressed)) return true
+  const [text, key] = typing.slash
+    ? [shown, pressed].map((written) => written.replaceAll("/", typing.single[0]!)) as [string, string]
+    : [shown, pressed]
   const all = start === 0 && end === text.length
   const selects = (index: number): boolean => start !== null && end !== null && index >= start && index < end
   let allowed = typing.allowed.includes(key)

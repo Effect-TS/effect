@@ -477,6 +477,10 @@ describe("NumberField", () => {
       ar.type(input, "一二三").emitted(updated(123, "input-change"))
       ar.type(input, "−4").emitted(updated(-4, "input-change"))
 
+      const fa = yield* makeScene({ value: 1234.5, locale: "fa-IR" })
+      fa.type(input, "۱۲/۵").emitted(updated(12.5, "input-change"))
+      fa.type(input, "1234/25").emitted(updated(1234.25, "input-change"))
+
       const pct = yield* makeScene({
         value: 0.5,
         locale: "en-US",
