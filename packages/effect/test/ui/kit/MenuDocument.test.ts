@@ -1255,6 +1255,34 @@ describe("Menu in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("a submenu with a close delay outlasts the pointer's move to another item by it, but not a key's", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ shareCloseDelay: 50 })
+      mousedown(byId("trigger"))
+      yield* tick
+      for (const by of ["pointer", "key"]) {
+        hover(item("share"))
+        yield* TestClock.adjust("100 millis")
+        yield* tick
+        mouse(item("share"), "mouseleave", 900, 700)
+        if (by === "pointer") hover(item("paste"))
+        else keydown(item("share"), "ArrowUp")
+        yield* TestClock.adjust("40 millis")
+        yield* tick
+        assert.deepStrictEqual([focusedItem(), shown("share-positioner")], ["paste", by === "pointer"])
+        yield* TestClock.adjust("10 millis")
+        yield* tick
+        assert.isFalse(shown("share-positioner"))
+      }
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen trigger-press",
+        "share RequestedOpen trigger-hover",
+        "share RequestedClose trigger-hover",
+        "share RequestedOpen trigger-hover",
+        "share RequestedClose sibling-open"
+      ])
+    }))
+
   it.effect("a key on a hover-opened submenu's trigger focuses its first enabled item and keeps it open when the pointer leaves", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ shareCloseDelay: 50 })

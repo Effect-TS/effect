@@ -936,6 +936,11 @@ const pointerRests = (input: Reads): boolean => parentOf(input)?.pointer === nul
 const hoverOpened = (reason: MenuChangeReason | null, input: Reads): boolean =>
   reason === "trigger-hover" && barOf(input) === undefined
 
+// The pointer went from a hover-opened submenu to another item, so the wait of the hover area closes it after
+// `closeDelay`.
+const lingers = ($: MenuUpdate): boolean =>
+  typeof parentOf($)?.pointer === "string" && $.model.closeDelay > 0 && hoverOpened($.model.reason, $)
+
 const filteringOf = (props: MenuProps): boolean => props.query !== undefined
 
 const matcherOf = (props: MenuProps): ((label: string) => boolean) | null => {
@@ -2856,7 +2861,7 @@ export const Menu = Html.component({
       $.model.context && $.model.justOpened && $.model.openMethod === "touch"
         ? $.model
         : dismiss($.model, $, "outside-press", methodOf(pointerType)),
-    FocusedOutside: ($) => dismiss($.model, $, "focus-out", null, true),
+    FocusedOutside: ($) => lingers($) ? $.model : dismiss($.model, $, "focus-out", null, true),
     TabbedOut: ($) => dismiss($.model, $, "focus-out", "keyboard", true),
     ReleasedPointer: ($, { outside }) => {
       if (!$.model.pressing) return $.model
@@ -2881,7 +2886,7 @@ export const Menu = Html.component({
       }
       if (!parent.open) return dismiss(next, $, parent.reason ?? "none", null)
       if (parent.active !== null && parent.active !== $.props.parentItem) {
-        return dismiss(next, $, "sibling-open", null)
+        return lingers($) ? next : dismiss(next, $, "sibling-open", null)
       }
       return next
     },
