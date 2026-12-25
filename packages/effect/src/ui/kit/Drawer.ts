@@ -46,8 +46,9 @@
  * `[role="menuitemradio"]` or `[role="option"]`. It also doesn't start from an
  * element with `data-swipe-ignore`. `data-swipe-ignore="x"`
  * or `"y"` ignores only touches along that axis. A touch on content that
- * scrolls scrolls it. One that starts with the content scrolled to its edge
- * nearest the drawer's, and moves toward the drawer's edge, swipes. A pinch, a selection of text and a swipe
+ * scrolls, or in a viewport that scrolls the popup, scrolls it. One that
+ * starts with the content scrolled to its edge nearest the drawer's, and moves
+ * toward the drawer's edge, swipes. A pinch, a selection of text and a swipe
  * while a nested drawer is open start nothing.
  *
  * A release dismisses the drawer past half its size or faster than 0.5 px
@@ -994,7 +995,7 @@ const TrackSwipe = Mount.makeStream(
         let lastPointer = ""
         let measured = ""
         const send = (message: DrawerMessage) => Queue.offerUnsafe(queue, message)
-        const portal = () => node.closest(dialogPortal)
+        const portal = () => node.closest<HTMLElement>(dialogPortal)
         const directions = (): ReadonlyArray<DrawerSwipeDirection> =>
           args.snapping
             ? [args.direction, opposite[args.direction]]
@@ -1264,14 +1265,16 @@ const TrackSwipe = Mount.makeStream(
             onPath(event, node, "[" + ignoreAttribute + "]:not(" + cross + ")") ||
             selectedIn(document, node)
           ) return
-          const scrollTarget = scrollTargetOf(event, node, horizontal)
+          // The viewport around the popup can be what scrolls.
+          const surface = portal() ?? node
+          const scrollTarget = scrollTargetOf(event, surface, horizontal)
           touch = {
             startX: first.clientX,
             startY: first.clientY,
             lastX: first.clientX,
             lastY: first.clientY,
             scrollTarget,
-            cross: scrollTargetOf(event, node, !horizontal) !== null ||
+            cross: scrollTargetOf(event, surface, !horizontal) !== null ||
               onPath(event, node, cross),
             allowSwipe: scrollTarget !== null &&
                 !atSwipeEdge(scrollTarget, args.direction)

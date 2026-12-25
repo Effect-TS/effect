@@ -550,6 +550,24 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.include(root.model()!.events, "RequestedClose:swipe")
     }))
 
+  it.effect("a touch on the popup scrolls a viewport taller than the screen, and swipes once that is at its top", () =>
+    Effect.gen(function*() {
+      yield* mount({})
+      sized(popup(), 300, 1000)
+      const viewport = document.getElementById("viewport")!
+      viewport.style.overflowY = "auto"
+      Object.defineProperties(viewport, { clientHeight: { value: 400 }, scrollHeight: { value: 1000 } })
+      const handle = document.getElementById("handle")!
+      for (const [scrolled, moved] of [[100, "0px"], [0, "40px"]] as const) {
+        viewport.scrollTop = scrolled
+        const moves = swipeTouch(handle, [10, 10], [10, 50])
+        assert.strictEqual(moves.some((event) => event.defaultPrevented), scrolled === 0)
+        assert.strictEqual(movement(), moved)
+        touch(handle, "touchend", 10, 50)
+        yield* tick
+      }
+    }))
+
   it.effect("hands a touch off at the edge a box is scrolled to, whichever end it scrolls from", () =>
     Effect.gen(function*() {
       const horizontal = ["scrollLeft", "scrollWidth", "clientWidth"] as const
