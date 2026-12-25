@@ -1,7 +1,28 @@
+import type * as Html from "../../html/Html.ts"
 import { elementOf, listenTrees, rootOf } from "./dom.ts"
-import { isHover } from "./interaction.ts"
+import { dragDistance, isHover, onHover, type Point } from "./interaction.ts"
 import { type Box, pixelAt, remaining } from "./safeArea.ts"
 import { frameOf } from "./transition.ts"
+
+/**
+ * `onHover` for a trigger that opens once the pointer rests on it. `from` is
+ * where the wait for that began, or `null` while none runs: `enter` is sent
+ * again, to start the wait again, once the pointer has drifted from there.
+ */
+export const onRest = <Msg, B extends Html.Element<Msg, any, Html.Events, any, any>>(
+  builder: B & Html.Element<Msg, any, Html.Events, any, any>,
+  enter: (payload: Partial<Html.PointerPayload>) => Msg | undefined,
+  leave: (payload: Partial<Html.PointerPayload>) => Msg | undefined,
+  from: Point | null
+): B => {
+  const hovered = onHover<Msg, B>(builder, enter, leave)
+  return from === null
+    ? hovered
+    : hovered.on("pointermove", (payload) => isHover(payload) && drifted(from, payload) ? enter(payload) : undefined)
+}
+
+export const drifted = (from: Point, { x, y }: Partial<Point>): boolean =>
+  x !== undefined && y !== undefined && Math.hypot(x - from.x, y - from.y) > dragDistance
 
 export interface HoverArea {
   /** Selects the elements that open the popup. */

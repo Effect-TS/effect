@@ -318,6 +318,36 @@ describe("Popover in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover", "RequestedClose trigger-hover"])
     }))
 
+  it.effect("a pointer that crosses a trigger opens nothing, and one that rests on it opens after the delay", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      const send = (id: string, type: "mouseenter" | "mousemove" | "mouseleave", x: number) => {
+        mouse(byId(id), type, x, 10)
+        return tick
+      }
+      const ids = ["c", "detached-c"]
+      for (const id of ids) {
+        yield* send(id, "mouseenter", 10)
+        for (const x of [30, 50, 70]) {
+          yield* TestClock.adjust("20 millis")
+          yield* send(id, "mousemove", x)
+        }
+        assert.deepStrictEqual(log(), [], id)
+        yield* send(id, "mouseleave", 90)
+      }
+      for (const id of ids) {
+        yield* send(id, "mouseenter", 10)
+        yield* TestClock.adjust("20 millis")
+        yield* send(id, "mousemove", 13)
+        yield* TestClock.adjust("10 millis")
+        yield* tick
+        assert.strictEqual(log().at(-1), `RequestedOpen ${id} trigger-hover`)
+        yield* send(id, "mouseleave", 90)
+        mouse(document.body, "mousemove", 500, 500)
+        yield* tick
+      }
+    }))
+
   it.effect("hover opens without focus and closes once the pointer leaves, and a press or the consumer's open takes focus", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ modal: true, holdHoverExit: true })

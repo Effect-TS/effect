@@ -285,8 +285,8 @@ import {
 } from "./Dialog.ts"
 import { type Attributed, attrSelector, flag, idOf, idSelector, type Keyed, withStyle } from "./internal/attributes.ts"
 import { detachedChannel } from "./internal/detached.ts"
-import { watchHoverArea } from "./internal/hoverArea.ts"
-import { isHover, methodOf, onHover, Point, pointOf } from "./internal/interaction.ts"
+import { drifted, onRest, watchHoverArea } from "./internal/hoverArea.ts"
+import { isHover, methodOf, Point, pointOf } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
 import { atDocumentOrigin } from "./internal/topLayer.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
@@ -528,6 +528,7 @@ const PopoverModel = Schema.Struct({
   onTrigger: Schema.Boolean,
   onPositioner: Schema.Boolean,
   hoverTrigger: Schema.NullOr(Schema.String),
+  at: Schema.NullOr(Point),
   rest: Schema.NullOr(
     Schema.Struct({ triggerId: Schema.NullOr(Schema.String), ...Point.fields })
   ),
@@ -630,6 +631,7 @@ const openFor = (
     closeReason: null,
     // The hover area reports a pointer that is on neither the trigger, the positioner nor its way there.
     onPositioner: reason === "trigger-hover" || ($.props.open && model.onPositioner),
+    at: null,
     switched: $.props.open && model.switched &&
       triggerId === activeOf(model, $.props),
     transition: $.props.open ? model.transition : null
@@ -673,16 +675,24 @@ const detached = detachedChannel<PopoverMessage>("detachedTriggers")
 
 const TrackDetachedTrigger = Mount.makeStream(
   "TrackDetachedTrigger",
-  { args: { popupId: Schema.String, hover: Schema.NullOr(Hover) } },
+  { args: { popupId: Schema.String, open: Schema.Boolean, hover: Schema.NullOr(Hover) } },
   (node: HTMLButtonElement, args, changes) =>
     Stream.callback<never>(() => {
       let current = args
       const send = (message: PopoverMessage) => detached.send(node.ownerDocument, current.popupId, message)
       const triggerId = () => node.id === "" ? null : node.id
       let entered: { readonly triggerId: string | null } | null = null
+      let at: Point | null = null
       const lost = () => {
         if (entered !== null) send(PopoverMessage.LostTrigger(entered))
         entered = null
+        at = null
+      }
+      const enter = (event: PointerEvent) => {
+        if (current.hover === null || node.disabled || !isHover(event)) return
+        entered = { triggerId: triggerId() }
+        at = { x: event.clientX, y: event.clientY }
+        send(PopoverMessage.EnteredTrigger({ ...entered, ...current.hover, at, drawn: false }))
       }
       const controller = new AbortController()
       const { signal } = controller
@@ -696,21 +706,14 @@ const TrackDetachedTrigger = Mount.makeStream(
                 (event.detail === 0 ? "" : "mouse")
             }))
           }, { signal })
-          node.addEventListener("pointerenter", (event) => {
-            if (
-              current.hover === null || node.disabled || !isHover(event)
-            ) return
-            entered = { triggerId: triggerId() }
-            send(PopoverMessage.EnteredTrigger({
-              ...entered,
-              ...current.hover,
-              at: { x: event.clientX, y: event.clientY },
-              drawn: false
-            }))
-          }, { signal })
+          node.addEventListener("pointerenter", enter, { signal })
+          node.addEventListener("pointermove", (event) => {
+            if (at !== null && drifted(at, { x: event.clientX, y: event.clientY })) enter(event)
+          }, { passive: true, signal })
           node.addEventListener("pointerleave", (event) => {
             if (current.hover === null || !isHover(event)) return
             entered = null
+            at = null
             send(
               PopoverMessage.LeftTrigger({
                 triggerId: triggerId(),
@@ -723,6 +726,7 @@ const TrackDetachedTrigger = Mount.makeStream(
             Effect.forkScoped(Stream.runForEach(changes, (next) =>
               Effect.sync(() => {
                 if (current.hover !== null && next.hover === null) lost()
+                if (next.open) at = null
                 current = next
               })))
           )
@@ -914,7 +918,7 @@ export const PopoverTrigger = <Msg, R = never>(
         })
         .disabled(disabled === true)
     )
-    .onMount(TrackDetachedTrigger({ popupId, hover: hoverOf(options.props) }))
+    .onMount(TrackDetachedTrigger({ popupId, open, hover: hoverOf(options.props) }))
 }
 
 /**
@@ -977,6 +981,7 @@ export const Popover = Html.component({
     onTrigger: false,
     onPositioner: false,
     hoverTrigger: null,
+    at: null,
     rest: null,
     delay: 0,
     closeDelay: 0,
@@ -1012,6 +1017,7 @@ export const Popover = Html.component({
       const next = UiStruct.evolve($.model, {
         onTrigger: true,
         hoverTrigger: triggerId,
+        at: $.props.open ? null : at,
         delay,
         closeDelay,
         rest: null
@@ -1033,6 +1039,7 @@ export const Popover = Html.component({
         UiStruct.evolve($.model, {
           onTrigger: false,
           hoverTrigger: null,
+          at: null,
           rest: at === null ? null : { triggerId, ...at }
         }),
         $
@@ -1043,6 +1050,7 @@ export const Popover = Html.component({
           UiStruct.evolve($.model, {
             onTrigger: false,
             hoverTrigger: null,
+            at: null,
             rest: null
           }),
           $
@@ -1119,7 +1127,7 @@ export const Popover = Html.component({
             "aria-disabled": undefined
           })
           .disabled(disabled)
-        return hover === null ? button : onHover(
+        return hover === null ? button : onRest(
           button.ref(Trigger.at(key)),
           (payload) =>
             PopoverMessage.EnteredTrigger({
@@ -1128,7 +1136,8 @@ export const Popover = Html.component({
               at: pointOf(payload),
               drawn: true
             }),
-          (payload) => PopoverMessage.LeftTrigger({ triggerId: key, at: pointOf(payload) })
+          (payload) => PopoverMessage.LeftTrigger({ triggerId: key, at: pointOf(payload) }),
+          model.hoverTrigger === key ? model.at : null
         )
       }
     )

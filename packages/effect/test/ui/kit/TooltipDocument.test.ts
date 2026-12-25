@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Tooltip } from "effect/ui/kit"
@@ -698,6 +699,30 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       trigger.focus()
       yield* tick
       assert.isTrue(root.model()!.open)
+    }).pipe(Effect.scoped))
+
+  it.effect("a pointer that crosses the trigger opens nothing, and one that rests on it opens after the delay", () =>
+    Effect.gen(function*() {
+      const root = yield* mountPage()
+      const open = () => root.model()!.open
+      root.send(Message.Closed())
+      yield* tick
+      const trigger = byId("trigger")
+      mouse(trigger, "mouseenter", 400, 710)
+      yield* tick
+      for (const x of [420, 440, 460, 480]) {
+        yield* TestClock.adjust(300)
+        mouse(trigger, "mousemove", x, 710)
+        yield* tick
+      }
+      assert.isFalse(open())
+      // A hand at rest still trembles.
+      yield* TestClock.adjust(300)
+      mouse(trigger, "mousemove", 483, 712)
+      yield* tick
+      yield* TestClock.adjust(300)
+      yield* tick
+      assert.isTrue(open())
     }).pipe(Effect.scoped))
 
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>

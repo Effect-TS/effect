@@ -549,6 +549,7 @@ describe("Tooltip", () => {
       model: {
         onTrigger: false,
         hoverTrigger: null,
+        at: null,
         inArea: false,
         focused: false,
         trigger: null,

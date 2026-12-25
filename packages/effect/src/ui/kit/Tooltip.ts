@@ -113,6 +113,9 @@
  * `@starting-style` and `transition-behavior: allow-discrete`. The
  * `Positioning` module does the placing, and a popup of your own can use it.
  *
+ * A tooltip opens once the pointer has rested on its trigger for `delay`. A
+ * pointer that only crosses the trigger opens nothing.
+ *
  * On its own, a tooltip waits its own `delay` on every hover. Below a
  * `TooltipProvider`, once one tooltip of the group
  * has been open, hovering another opens it at once, until `timeout` after
@@ -247,8 +250,8 @@ import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
 import { type Attributed, attrSelector, flag, idOf, idSelector, withStyle } from "./internal/attributes.ts"
 import { elementOf, listenTrees } from "./internal/dom.ts"
-import { watchHoverArea } from "./internal/hoverArea.ts"
-import { onHover } from "./internal/interaction.ts"
+import { onRest, watchHoverArea } from "./internal/hoverArea.ts"
+import { Point, pointOf } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
 import { sleep } from "./internal/sleep.ts"
 import { layered } from "./internal/topLayer.ts"
@@ -410,7 +413,7 @@ const TriggerId = Schema.NullOr(Schema.String)
 // Pointer, focus and key facts from the trigger, the positioner and the
 // document, and the ends of the two timers.
 const TooltipMessage = UiSchema.TaggedEnum({
-  EnteredTrigger: { triggerId: TriggerId },
+  EnteredTrigger: { triggerId: TriggerId, at: Schema.NullOr(Point) },
   LeftTrigger: {},
   FocusedTrigger: { triggerId: TriggerId, visible: Schema.Boolean },
   BlurredTrigger: {},
@@ -441,10 +444,12 @@ const TooltipMessage = UiSchema.TaggedEnum({
 // request isn't repeated. With several triggers, `hoverTrigger` is the one
 // the pointer is on so a delayed opening can follow it. `trigger` is the one
 // the tooltip last asked to open for; `moved` is whether it moved from one
-// trigger to another since it was shown.
+// trigger to another since it was shown. `at` is where the wait for a pointer
+// at rest began.
 const TooltipModel = Schema.Struct({
   onTrigger: Schema.Boolean,
   hoverTrigger: TriggerId,
+  at: Schema.NullOr(Point),
   inArea: Schema.Boolean,
   focused: Schema.Boolean,
   trigger: TriggerId,
@@ -850,6 +855,7 @@ export const Tooltip = Html.component({
   init: () => ({
     onTrigger: false,
     hoverTrigger: null,
+    at: null,
     inArea: false,
     focused: false,
     trigger: null,
@@ -860,8 +866,8 @@ export const Tooltip = Html.component({
     placement: null
   }),
   update: {
-    EnteredTrigger: ($, { triggerId }) => {
-      const entered = $.evolve({ onTrigger: true, hoverTrigger: triggerId })
+    EnteredTrigger: ($, { at, triggerId }) => {
+      const entered = $.evolve({ onTrigger: true, hoverTrigger: triggerId, at: null })
       if ($.props.disabled === true) return entered
       if ($.props.open) return moveTo(entered, $.props, triggerId, null)
       // A provider's group is open, or closed less than `timeout` ago.
@@ -870,17 +876,15 @@ export const Tooltip = Html.component({
           Command.interrupt(WaitBeforeOpening)
         ).emit(requestedOpenFor(triggerId))
       }
-      return entered.run(
-        WaitBeforeOpening.make({ delay: delayOf($.props) })
-      )
+      return entered.evolve({ at }).run(WaitBeforeOpening.make({ delay: delayOf($.props) }))
     },
     // While a hoverable tooltip shows, the pointer that leaves the trigger
     // is in the hover area, on its way to the popup, until the positioner's
     // mount says it has left.
     LeftTrigger: ($) =>
       hoverableBy($.props)
-        ? $.evolve({ onTrigger: false, hoverTrigger: null, inArea: true })
-        : left($, { onTrigger: false, hoverTrigger: null }),
+        ? $.evolve({ onTrigger: false, hoverTrigger: null, at: null, inArea: true })
+        : left($, { onTrigger: false, hoverTrigger: null, at: null }),
     // Only a pointer that was in the area leaves it: the mount's first
     // report that the pointer is elsewhere doesn't close a tooltip the
     // consumer opened.
@@ -911,14 +915,14 @@ export const Tooltip = Html.component({
     // native click a key fires, closes an open tooltip.
     PressedTrigger: ($) =>
       $.props.closeOnClick !== false
-        ? $.run(Command.interrupt(WaitBeforeOpening))
+        ? $.evolve({ at: null }).run(Command.interrupt(WaitBeforeOpening))
         : $.model,
     ClickedTrigger: ($) => $.props.closeOnClick !== false ? dismiss($, "dismiss") : $.model,
     PressedEscape: ($) => dismiss($, "dismiss"),
     PressedOutside: ($) => dismiss($),
     CompletedWaitBeforeOpening: ($) =>
       $.props.disabled !== true && !$.props.open && $.model.onTrigger
-        ? $.evolve({ instant: null, trigger: $.model.hoverTrigger }).emit(
+        ? $.evolve({ instant: null, trigger: $.model.hoverTrigger, at: null }).emit(
           requestedOpenFor($.model.hoverTrigger)
         )
         : $.model,
@@ -996,14 +1000,15 @@ export const Tooltip = Html.component({
         // An omitted triggerId preserves the single-trigger behavior. An
         // explicit null means that no trigger is active.
         const isActive = controlled ? active !== null && active === id : active === null || active === id
-        const part = onHover(
+        const part = onRest(
           b.attrs({
             "data-popup-open": flag(shown && isActive),
             "data-trigger-disabled": flag(p.props.disabled),
             "aria-describedby": isActive ? popupId ?? undefined : undefined
           }),
-          TooltipMessage.EnteredTrigger({ triggerId: id }),
-          TooltipMessage.LeftTrigger()
+          (payload) => TooltipMessage.EnteredTrigger({ triggerId: id, at: pointOf(payload) }),
+          () => TooltipMessage.LeftTrigger(),
+          model.hoverTrigger === id ? model.at : null
         )
           .on(
             "focus",
