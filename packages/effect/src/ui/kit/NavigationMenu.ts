@@ -92,10 +92,12 @@
  *
  * The mouse resting on a trigger for `delay` milliseconds, 50 by default,
  * asks to open its panel. While a panel is open, hovering another trigger
- * switches to it at once. A panel opened by hover asks to close
- * `closeDelay` milliseconds, 50 by default, after the pointer leaves the
- * triggers and the popup, and a press on its trigger within 500 milliseconds
- * of the hover keeps it open. A touch never opens a panel by hover.
+ * switches to it at once, unless the pointer only crosses it on its way to
+ * the panel, which it is until it comes no nearer for `delay`. A panel
+ * opened by hover asks to close `closeDelay` milliseconds, 50 by default,
+ * after the pointer leaves the triggers and the popup, and a press on its
+ * trigger within 500 milliseconds of the hover keeps it open. A touch never
+ * opens a panel by hover.
  *
  * **Limits**
  *
@@ -387,6 +389,8 @@ const wait = <M>(name: string, message: M) =>
     ({ delay }) => Effect.as(sleep(delay), message)
   )
 
+const hoverDelay = 50
+
 const Trigger = Html.ref("NavigationMenuTrigger", "button")
 
 // A trigger disabled or removed during the wait sent no `pointerleave`, so it
@@ -506,7 +510,8 @@ const TrackNavigationList = makeTrackArrowKeys(
 const TrackPanelArgs = Schema.Struct({
   position: Positioning.TrackPositionArgs,
   scope: Schema.String,
-  value: Schema.String
+  value: Schema.String,
+  delay: Schema.Number
 })
 
 type TrackPanelArgs = typeof TrackPanelArgs.Type
@@ -595,12 +600,16 @@ const watchPanel = (
         })
         document.addEventListener("keydown", onKeyDown, { signal })
         joinEscape(node, signal, escaped)
-        watchHoverArea(node, signal, () => triggers, (away) =>
-          send(
-            away
-              ? NavigationMenuMessage.LeftHoverArea()
-              : NavigationMenuMessage.ReturnedToHoverArea()
-          ))
+        watchHoverArea(node, signal, {
+          triggers: () => triggers,
+          rest: () => current.delay,
+          report: (away) =>
+            send(
+              away
+                ? NavigationMenuMessage.LeftHoverArea()
+                : NavigationMenuMessage.ReturnedToHoverArea()
+            )
+        })
       }).pipe(
         Effect.tap(() =>
           Effect.forkScoped(Stream.runForEach(changes, (next) =>
@@ -709,7 +718,7 @@ export const NavigationMenu = Html.component({
       const next = UiStruct.evolve($.model, { away: false })
       if ($.props.value === null) {
         return $.set(next).run(
-          WaitBeforeOpening.make({ delay: $.props.delay ?? 50, value })
+          WaitBeforeOpening.make({ delay: $.props.delay ?? hoverDelay, value })
         )
       }
       return $.props.value === value
@@ -902,7 +911,12 @@ export const NavigationMenu = Html.component({
         })
         .forward(ownStyle(positionerStyle))
       return props.value === null ? decorated : decorated.onMount(
-        TrackNavigationPanel({ position: tracked, scope, value: props.value })
+        TrackNavigationPanel({
+          position: tracked,
+          scope,
+          value: props.value,
+          delay: props.delay ?? hoverDelay
+        })
       )
     })
     const positioner = View.wrapPart(
