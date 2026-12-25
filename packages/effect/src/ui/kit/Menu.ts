@@ -136,6 +136,10 @@
  * is empty. Home and End move the caret once there's text. The query waits
  * for the text an input method composes.
  *
+ * When the highlighted item leaves `items`, the next one that stays takes the
+ * highlight and focus, or else the one before it. The first of the items
+ * that arrive in an empty menu does when a key opened it.
+ *
  * **Pointer**
  *
  * A mouse press opens the popup, and a release over an item more than
@@ -783,6 +787,7 @@ const MenuMessage = UiSchema.TaggedEnum({
   SettledViewport: {},
   SettledTriggerChange: {},
   ChangedFilter: {},
+  ChangedItems: { before: Schema.Array(Schema.String) },
   ChangedInput: { value: Schema.String },
   PressedInputKey: { key: Schema.String, modified: Schema.Boolean },
   FocusedInput: {},
@@ -2008,6 +2013,9 @@ const watch = (
         focusWith(popup(), previous.scroll)
       } else if (
         next.open &&
+        // Whatever took the focus of a removed item, such as a dialog opening over the menu, keeps it.
+        (previous.active === null || document.getElementById(previous.active) !== null || focusLost() ||
+          node.contains(document.activeElement)) &&
         (entered || next.active !== previous.active ||
           (next.scroll && next.trigger !== previous.trigger))
       ) {
@@ -2692,7 +2700,15 @@ export const Menu = Html.component({
     barCurrent: null,
     provided: null
   }),
-  onPropsChange: (props) => props.open && filteringOf(props) ? MenuMessage.ChangedFilter() : undefined,
+  onPropsChange: (props, previous) =>
+    !props.open
+      ? undefined
+      : filteringOf(props)
+      ? MenuMessage.ChangedFilter()
+      : props.items.length === previous.items.length &&
+          props.items.every(({ value }, at) => value === previous.items[at]!.value)
+      ? undefined
+      : MenuMessage.ChangedItems({ before: previous.items.map(({ value }) => value) }),
   update: {
     PressedTrigger: ($, { key, pointerType, triggerId }) => pressTrigger($, methodOf(pointerType), key, triggerId),
     ReleasedTrigger: ($) => $.evolve({ pressing: false }),
@@ -2927,6 +2943,26 @@ export const Menu = Html.component({
           UiStruct.evolve(model, { active: autoHighlighted(props, visible), activeSource: "none" }),
           "none"
         )
+    },
+    // The highlight of a removed item goes to the next one that stays, or else to the one before it. Items that
+    // arrive in a menu a key opened empty get the highlight the opening had no item for.
+    ChangedItems: ($, { before }) => {
+      const { model, props } = $
+      const stays = (value: string) => props.items.some((item) => item.value === value)
+      if (model.active === null) {
+        return before.length === 0 && model.openMethod === "keyboard"
+          ? commit(
+            $,
+            model,
+            UiStruct.evolve(model, { active: initialActive(props, true), activeSource: "keyboard" }),
+            "none"
+          )
+          : model
+      }
+      if (stays(model.active)) return model
+      const at = before.indexOf(model.active)
+      const active = before.slice(at).concat(before.slice(0, at).reverse()).find(stays) ?? null
+      return commit($, model, UiStruct.evolve(model, { active }), "none")
     },
     ChangedInput: ($, { value }) =>
       !$.props.open || disabledOf($)
