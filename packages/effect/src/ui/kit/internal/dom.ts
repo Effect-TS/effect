@@ -261,6 +261,46 @@ export const tabbablesIn = (root: ParentNode): Array<HTMLElement> =>
   Array.from(root.querySelectorAll<HTMLElement>(tabbableSelector))
     .filter(tabbable)
 
+const axes = [
+  { start: "Left", size: "Width", overflow: "overflowX" },
+  { start: "Top", size: "Height", overflow: "overflowY" }
+] as const
+
+// Where layout puts `element`, which leaves out transforms, such as the one a
+// popup enters with, and scrolling.
+const laidOut = (element: HTMLElement, start: "Left" | "Top"): number => {
+  let at = element[`offset${start}`]
+  for (let box = element.offsetParent; isHTMLElement(box); box = box.offsetParent) {
+    at += box[`offset${start}`] + box[`client${start}`]
+  }
+  return at
+}
+
+/**
+ * Whether `element` shows without scrolling anything from `root` down. A box
+ * with no size yet, such as a popup's that grows as it enters, hides nothing.
+ */
+export const inView = (element: HTMLElement, root: Element): boolean => {
+  const view = element.ownerDocument.defaultView
+  if (view === null) return true
+  let inner = element
+  for (let box = element.parentElement; isHTMLElement(box) && root.contains(box); box = box.parentElement) {
+    const style = view.getComputedStyle(box)
+    const scrolled = axes.filter(({ overflow, size }) =>
+      (style[overflow] === "auto" || style[overflow] === "scroll") &&
+      box[`client${size}`] > 0 && box[`scroll${size}`] > box[`client${size}`]
+    )
+    if (
+      scrolled.some(({ size, start }) => {
+        const at = laidOut(inner, start) - laidOut(box, start) - box[`client${start}`] - box[`scroll${start}`]
+        return at >= box[`client${size}`] || at + inner[`offset${size}`] < 0
+      })
+    ) return false
+    if (scrolled.length > 0) inner = box
+  }
+  return true
+}
+
 // The Tab stops in `root`, in Tab order: positive `tabindex` first.
 export const tabStopsIn = (root: Element): Array<HTMLElement> => {
   const found = tabbablesIn(root)

@@ -79,7 +79,8 @@
  * is pressed.
  *
  * When the dialog opens, focus moves to the `initialFocus` element, or else
- * to the first element in the popup that Tab reaches, or else to the popup.
+ * to the first element in the popup that Tab reaches and that shows without
+ * scrolling, or else to the popup, where the arrow keys scroll a long text.
  * Focus already inside the popup stays. Opened by touch, it focuses the popup
  * instead of the first field, so the on-screen keyboard doesn't open, but
  * still focuses an `initialFocus` element. `initialFocus: false` leaves focus
@@ -296,6 +297,7 @@ import {
   deferReturn,
   focusable,
   focusedOf,
+  inView,
   isElement,
   isHTMLElement,
   listenTrees,
@@ -742,7 +744,7 @@ const TrackDialog = Mount.makeStream(
         ).find((element) => !inNested(node, element))
         if (
           marked === undefined && current.openMethod !== "touch" &&
-          tabbables(node, root).some((element) => takes(element, visible))
+          tabbables(node, root).some((element) => inView(element, node) && takes(element, visible))
         ) return
         handOff(marked ?? root, visible)
       }

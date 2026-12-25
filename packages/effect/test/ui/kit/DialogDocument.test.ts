@@ -14,6 +14,7 @@ import {
   focusVisibility,
   holdExits,
   inIframe,
+  layout,
   popovers,
   press,
   tick
@@ -1161,6 +1162,43 @@ describe("Dialog in a document", { concurrent: false }, () => {
         yield* tick
         assert.strictEqual(document.activeElement, popup, change)
         if (change !== "remove") second.removeAttribute(change)
+      }
+    }))
+
+  it.effect("a dialog opens with focus on its first control in sight, or on the popup when all are scrolled out of it", () =>
+    Effect.gen(function*() {
+      const place = yield* layout
+      for (
+        const [scroller, height, first, second, focused] of [
+          ["popup", 300, 100, 200, "first"],
+          ["popup", 300, 800, 200, "second"],
+          ["popup", 300, 800, 850, "popup"],
+          ["viewport", 300, 800, 850, "popup"],
+          // A popup that grows as it enters has no height yet.
+          ["popup", 0, 100, 200, "first"]
+        ] as const
+      ) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* mountPage({ a: false, keepMounted: true, viewport: true })
+          const viewport = byId("viewport")
+          const popup = document.querySelector<HTMLElement>(".popup-a")!
+          const tops = [[viewport, 0], [popup, 0], [byId("first"), first], [byId("second"), second]] as const
+          for (const [element, top] of tops) {
+            // Laid out in the window, and drawn below it, where it slides in from.
+            place(element, 0, top, 10, 10)
+            element.getBoundingClientRect = () => new DOMRect(0, top + 2000, 10, 10)
+          }
+          const box = scroller === "popup" ? popup : viewport
+          box.style.overflowY = "auto"
+          Object.defineProperties(box, { clientHeight: { value: height }, scrollHeight: { value: 900 } })
+          byId("trigger").click()
+          yield* tick
+          assert.strictEqual(
+            document.activeElement,
+            focused === "popup" ? popup : byId(focused),
+            `${scroller} ${height} ${first} ${second}`
+          )
+        }))
       }
     }))
 
