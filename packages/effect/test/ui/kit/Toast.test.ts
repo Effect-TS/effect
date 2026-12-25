@@ -459,9 +459,9 @@ describe("ToastProvider", { concurrent: false }, () => {
         Effect.sync(() => {
           const { matches } = Element.prototype
           // happy-dom shows a ring on whatever has focus.
-          Element.prototype.matches = function(selector: string) {
+          Element.prototype.matches = function(this: Element, selector: string) {
             return matches.call(this, selector) && (selector !== ":focus-visible" || ring.visible)
-          }
+          } as typeof matches
           return matches
         }),
         (matches) => Effect.sync(() => (Element.prototype.matches = matches))

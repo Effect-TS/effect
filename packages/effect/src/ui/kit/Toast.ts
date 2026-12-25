@@ -763,8 +763,8 @@ const TrackViewport = Mount.makeStream(
             : null
           // A press on the close part ends on the page, as the next toast would
           // take keyboard focus, which holds the stack open.
-          if (closing !== null) focusVisible(focus!) ? passOn(closing) : leave()
-          else if (node.querySelector(focusable) === null) leave()
+          if (closing !== null && focusVisible(focus!)) passOn(closing)
+          else if (closing !== null || node.querySelector(focusable) === null) leave()
         }
         // Hiding from an iframe sends no blur, and returning to one sends no
         // focus (with Chromium updating `hasFocus()` on the next frame).

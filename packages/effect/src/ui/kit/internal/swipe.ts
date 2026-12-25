@@ -43,7 +43,7 @@ export const ignoreAttribute = "data-swipe-ignore"
 
 // What a swipe can't start from.
 export const noSwipe = "[" + ignoreAttribute +
-  "],button,a,input,select,textarea,label,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option]"
+  "],button,a,input,select,textarea,label,summary,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option]"
 
 export const isHorizontal = (direction: SwipeDirection): boolean => direction === "left" || direction === "right"
 

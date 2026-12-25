@@ -175,7 +175,7 @@ const Stack = Html.component({
   init: () => null,
   update: {},
   view: (h) => {
-    const nest = (level: number): ReturnType<typeof h.div.children> =>
+    const nest = (level: number): Html.Element<never, never, Html.EventsOf<"div">, HTMLDivElement, "div"> =>
       h.div(Drawer(h, {
         key: "drawer",
         props: { open: true },
