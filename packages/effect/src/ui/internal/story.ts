@@ -708,16 +708,21 @@ const expandRoot = <Msg>(
           owner: { path: childPath, depth: depth + 1 },
           shared: sharedLookup(shared, providers)
         })
-        const tree = View.toNode(childOf.expand(parts, node.view))
+        // A provider expanded here is the nearest one for the readers in its closure, and for the helper it uses.
+        const below = providersBelow(shared, providers, component, model, node.props, running)
+        const view = node.view
+        const tree = sharedReads.drawIn(
+          (key) => below.has(key) && !shared?.has(key) ? { value: below.get(key) } : undefined,
+          () => View.toNode(childOf.expand(parts, view))
+        )
         const paths = checkChildPaths(childPath, tree)
         if (own) written.push(paths)
-        // A provider expanded here is the nearest one for the readers in its closure.
         const inner = expand(
           tree,
           childPath,
           depth + 1,
           own,
-          providersBelow(shared, providers, component, model, node.props, running),
+          below,
           (label) => checkChildPaths(label, tree),
           reads
         )

@@ -696,6 +696,9 @@ type IsOptional<E> = E extends { readonly optional: true } ? true : false
  * Each provider's current value under the local name a reader's `reads`
  * lists it by, or `undefined` for an optional provider that isn't above.
  *
+ * In a headless child's `view` closure, `h.reads` holds what the providers
+ * around that child share, the child included.
+ *
  * @stability experimental
  * @category utility types
  * @since 4.2.0
@@ -2629,12 +2632,16 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
     const view = (inst.at!.v as View.Child<any, any>).view!
     // The closure uses the parent's helper, but its lazy calls live for the child's
     // renders. A virtual list can scroll through many rows while its parent is idle.
+    // What it reads comes from the providers around the child, the child included.
     const parent = inst.parent!
     const saved = parent.lazy
     parent.lazy = inst.lazy
     try {
       inst.lazy?.begin()
-      const node = View.toNode(childCore.expand(parts, view, failed))
+      const node = sharedReads.drawIn(
+        (key) => sharedRun.peek(inst as never, key),
+        () => View.toNode(childCore.expand(parts, view, failed))
+      )
       inst.lazy = parent.lazy
       inst.lazy?.end()
       return node
@@ -4828,7 +4835,10 @@ const finish = (
           )
           if (definition.slots.length > 0) h.slots = outlets
           if (reads.length > 0) {
-            h.reads = sharedReads.values(definition.name, reads, shared)
+            Object.defineProperty(h, "reads", {
+              enumerable: true,
+              get: sharedReads.readsWhereDrawn(definition.name, reads, shared)
+            })
           }
           if (bound !== undefined) {
             const context = bound.context(model, props, results, h.reads)

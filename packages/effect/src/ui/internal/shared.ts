@@ -101,6 +101,64 @@ export const values = (
   return out
 }
 
+type Peek = (key: Component.SharedKey.Any) => { readonly value: unknown } | undefined
+
+let around: Peek | undefined
+
+/**
+ * Runs `draw`, a headless child's view closure, with `peek` finding the providers around what it draws.
+ *
+ * @internal
+ */
+export const drawIn = <A>(peek: Peek, draw: () => A): A => {
+  const outer = around
+  around = peek
+  try {
+    return draw()
+  } finally {
+    around = outer
+  }
+}
+
+type Fallback = ((result: any) => View.Content<any, any>) | undefined
+
+/**
+ * Keeps a `fallback` with the providers around the closure that declared it, as it's drawn once that has returned.
+ *
+ * @internal
+ */
+export const drawLater = (fallback: Fallback): Fallback => {
+  const peek = around
+  return fallback === undefined || peek === undefined
+    ? fallback
+    : (result) => drawIn(peek, () => fallback(result))
+}
+
+/**
+ * Answers `h.reads`: what the component reads, and in a headless child's view closure what it would read there.
+ *
+ * @internal
+ */
+export const readsWhereDrawn = (
+  name: string,
+  reads: ReadonlyArray<Read>,
+  lookup: Component.SharedLookup | undefined
+): () => Component.SharedRecord => {
+  const own = values(name, reads, lookup) as Readonly<Record<string, unknown>>
+  let peek: Peek | undefined
+  let found = own
+  return () => {
+    if (around === undefined) return own as Component.SharedRecord
+    if (around !== peek) {
+      peek = around
+      const drawn: Record<string, unknown> = {}
+      for (const read of reads) drawn[read.name] = (peek(read.key) ?? { value: own[read.name] }).value
+      found = drawn
+    }
+    return found as Component.SharedRecord
+  }
+}
+
 /** @internal */
 export const noReports: ReadonlyArray<never> = []
 

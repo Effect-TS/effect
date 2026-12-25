@@ -314,6 +314,43 @@ describe("shared state", () => {
     })))
 })
 
+describe("h.reads in a provider's view closure", () => {
+  const Around = Component.define({
+    name: "Around",
+    model: Schema.Null,
+    message: TipMessage,
+    reads: { provider: TipsProvider }
+  }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      h.el("div", [
+        h.el("i", h.reads.provider.label),
+        TipsProvider(h, {
+          key: "inner",
+          props: { label: " inner" },
+          view: () => h.el("i", h.reads.provider.label)
+        }),
+        h.el("i", h.reads.provider.label)
+      ])
+  })
+
+  it.effect("answers from that provider, and from the one above around it", () =>
+    provideHost(Effect.gen(function*() {
+      const Page = Component.define({ name: "Page", model: Schema.Null, message: TipMessage }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => TipsProvider(h, { key: "outer", props: { label: " outer" }, view: () => Around(h, { key: "around" }) })
+      })
+      const root = yield* TestHost.mount(Page, {})
+      assert.strictEqual(root.text(), " outer inner outer")
+    })))
+
+  it("answers from that provider in a scene, where nothing is above it", () => {
+    assert.strictEqual(Locator.textOf(Scene.start(Around, {}).root), " inner")
+  })
+})
+
 describe("shared state in a Scene", () => {
   it.effect("gives a reader the default of a provider whose props are optional, and keeps its sends in sent", () =>
     Effect.gen(function*() {

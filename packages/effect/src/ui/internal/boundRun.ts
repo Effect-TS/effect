@@ -14,6 +14,7 @@ import * as childView from "./child.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
 import { segment } from "./paths.ts"
+import { drawLater } from "./shared.ts"
 
 type Inst = Kernel.Instance
 type Rec = Kernel.Rec
@@ -52,7 +53,7 @@ interface Options extends childView.Options {
 const blankView = View.text("")
 
 const placed = (view: View.Child<any, any>, options: childView.Options | undefined): View.Child<any, any> =>
-  options === undefined ? view : { ...view, fallback: options.fallback, slots: options.slots }
+  options === undefined ? view : { ...view, fallback: drawLater(options.fallback), slots: options.slots }
 
 abstract class Binding {
   readonly component: any

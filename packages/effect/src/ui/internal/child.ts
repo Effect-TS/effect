@@ -7,6 +7,7 @@ import type * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Component from "../Component.ts"
 import type * as Feature from "../Feature.ts"
 import type * as View from "../View.ts"
+import { drawLater } from "./shared.ts"
 
 /** @internal */
 export interface Options {
@@ -60,7 +61,7 @@ export const make = (
     onEmit: typeof onEmit === "object"
       ? (event) => onEmit[event._tag](event)
       : onEmit ?? ignore,
-    fallback: options.fallback,
+    fallback: drawLater(options.fallback),
     onFailure: options.onFailure,
     view: options.view,
     slots: options.slots,
