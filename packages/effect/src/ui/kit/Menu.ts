@@ -133,7 +133,8 @@
  * input to a tap, which raises the on-screen keyboard. The arrow keys move
  * the highlight and pass through the input on their way round, except with
  * `autoHighlight`. Enter picks the item, and Space picks it while the input
- * is empty. Home and End move the caret once there's text.
+ * is empty. Home and End move the caret once there's text. The query waits
+ * for the text an input method composes.
  *
  * **Pointer**
  *
@@ -317,7 +318,7 @@ import {
 } from "./internal/menubar.ts"
 import { hideOthers, holdScroll, nextLayerOrder } from "./internal/modal.ts"
 import { listenOutside, releasedOutside } from "./internal/outside.ts"
-import { isMac } from "./internal/platform.ts"
+import { isAndroid, isMac } from "./internal/platform.ts"
 import { activationDirection } from "./internal/safeArea.ts"
 import { sleep } from "./internal/sleep.ts"
 import { ToolbarKey } from "./internal/toolbar.ts"
@@ -3664,7 +3665,13 @@ export const Menu = Html.component({
         })
         .value(query)
         .disabled(disabled)
-        .on("input", ({ value }) => MenuMessage.ChangedInput({ value }))
+        // Android composes every word, so it filters as it goes.
+        .on(
+          "input",
+          ({ composing, value }) =>
+            composing && !isAndroid(globalThis.window ?? null) ? undefined : MenuMessage.ChangedInput({ value })
+        )
+        .on("compositionend", ({ value }) => value === query ? undefined : MenuMessage.ChangedInput({ value }))
         .on("keydown", ({ alt, composing, ctrl, key, meta, shift }) =>
           composing || alt || ctrl || meta
             ? undefined

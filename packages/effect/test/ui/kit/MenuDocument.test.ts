@@ -565,6 +565,24 @@ describe("Menu in a document", { concurrent: false }, () => {
         assert.deepStrictEqual(log(), ["list-navigation", "picked one", "item-press"])
       }).pipe(Effect.scoped)))
 
+  it.effect("text an input method composes filters the items once it's written", () =>
+    Effect.gen(function*() {
+      const { query } = yield* mountCommands({ items: ["one", "two"], filter: true })
+      yield* pressed(byId("commands"), mousePress, 1)
+      const input = item("filter") as HTMLInputElement
+      const seen = () => [query(), item("one").hidden, input.value]
+      input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+      for (const value of ["t", "tw"]) {
+        input.value = value
+        input.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }))
+        yield* tick
+        assert.deepStrictEqual(seen(), ["", false, value])
+      }
+      input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "tw" }))
+      yield* tick
+      assert.deepStrictEqual(seen(), ["tw", true, "tw"])
+    }))
+
   it.effect("a link item is followed and picked once by Space, and by Enter in a filter, but not by a typed space", () =>
     Effect.gen(function*() {
       const space = (target: Element) => {
