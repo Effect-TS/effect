@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlScheduler } from "effect/ui/html"
-import { DatePicker, DatePickerChangeReason, Dialog, Field } from "effect/ui/kit"
+import { DatePicker, DatePickerChangeReason, Dialog, Field, ToastProvider } from "effect/ui/kit"
 import { byId, click, container, inIframe, popovers, press, tick } from "./utils/document.ts"
 
 const utc = (iso: string) => DateTime.makeUnsafe(iso + "T00:00:00Z")
@@ -156,8 +156,14 @@ const InDialog = Html.component({
         log: [...$.model.log, `dialog:close:${reason}`]
       })
   },
-  view: (h, model) =>
-    Dialog(h, {
+  view: (h, model) => {
+    const toasts = ToastProvider(h, {
+      view: (toastProvider) =>
+        toastProvider.viewport(h.div).children(
+          h.button.attrs({ id: "toast", type: "button" }).children("Undo")
+        )
+    })
+    return Dialog(h, {
       props: { open: model.dialog, modal: h.props.modal },
       onEmit: {
         RequestedOpen: () => undefined,
@@ -167,6 +173,7 @@ const InDialog = Html.component({
       view: (dialog) =>
         h.div(
           h.button.attrs({ id: "outside", type: "button" }).children("Outside"),
+          toasts,
           dialog.portal(h.div)?.children(
             dialog.backdrop(h.div.attr("id", "backdrop")),
             dialog.popup(h.div.attr("id", "dialog-popup")).children(
@@ -219,6 +226,7 @@ const InDialog = Html.component({
           )
         )
     })
+  }
 })
 
 const log = () => byId("log").textContent!.split("\n").filter((line) => line !== "")
@@ -426,6 +434,8 @@ describe("DatePicker in a document", { concurrent: false }, () => {
       yield* tick
       yield* open("2026-11-15")
       const outside = byId("outside")
+      // A button can click another control, which is still the same press.
+      outside.addEventListener("click", () => document.body.click(), { once: true })
       press(outside, "mouse")
       yield* tick
       outside.focus()
@@ -452,6 +462,41 @@ describe("DatePicker in a document", { concurrent: false }, () => {
         "picker:open:trigger-press",
         "picker:close:outside-press",
         "dialog:close:outside-press"
+      ])
+    }))
+
+  it.effect("in a non-modal dialog, a press on a toast that moves focus closes only the picker", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const root = yield* BrowserHost.mountEffect(InDialog, { modal: false }, yield* container)
+      yield* tick
+      yield* open("2026-11-15")
+      const toast = byId("toast")
+      press(toast, "mouse")
+      toast.focus()
+      yield* tick
+      toast.dispatchEvent(new PointerEvent("click", { bubbles: true, composed: true, detail: 1, pointerType: "mouse" }))
+      yield* tick
+      assert.deepStrictEqual(root.model()!.log, [
+        "picker:open:trigger-press",
+        "picker:close:focus-out"
+      ])
+    }))
+
+  it.effect("in a dialog, a click outside without a press closes the dialog, also with the picker open", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const root = yield* BrowserHost.mountEffect(InDialog, { modal: false }, yield* container)
+      yield* tick
+      yield* open("2026-11-15")
+      // The keyboard's click, which the picker doesn't close on.
+      byId("outside").click()
+      yield* tick
+      assert.deepStrictEqual(root.model()!.log, [
+        "picker:open:trigger-press",
+        "dialog:close:outside-press",
+        // The dialog returns focus to the page as it closes.
+        "picker:close:focus-out"
       ])
     }))
 })

@@ -24,11 +24,9 @@ export const listenOutside = (
   const document = node.ownerDocument
   const stack = stackOf(document)
   const isInside = (target: Node | null) => target !== null && outside.inside(target)
+  const isOutside = (press: Event) => outside.open() && press.target !== null && !isInside(press.target as Node)
   if (outside.nested !== true) {
-    const popup = {
-      node,
-      takes: (press: Event) => outside.open() && !isInside(press.target as Node | null)
-    }
+    const popup = { node, takes: isOutside }
     stack.popups.push(popup)
     signal.addEventListener("abort", () => {
       stack.popups.splice(stack.popups.indexOf(popup), 1)
@@ -45,32 +43,30 @@ export const listenOutside = (
   let touchPress = false
   const onPointerDown = (event: PointerEvent) => {
     touchPress = false
-    const target = event.target as Node | null
-    if (
-      !outside.open() || target === null ||
-      (event.button !== 0 && outside.anyButton?.() !== true) ||
-      !event.isPrimary || outside.inside(target)
-    ) return
-    if (inKept(target)) return
-    const touch = event.pointerType === "touch"
-    if (!touch && onScrollbar(target, event)) return
+    if (!isOutside(event)) return
     if (yields(event)) {
       yielded = event
       return throughClick(document, event, () => {
         if (yielded === event) yielded = undefined
       })
     }
+    // Also a press that doesn't close this popup, such as one on a toast: the
+    // focus it moves can, and mustn't close the dialog around it as well.
     claimPress(stack, event)
+    const target = event.target as Node
+    const touch = event.pointerType === "touch"
+    if (
+      (event.button !== 0 && outside.anyButton?.() !== true) ||
+      !event.isPrimary || inKept(target) ||
+      (!touch && onScrollbar(target, event))
+    ) return
     if (touch) touchPress = true
     else outside.pressed(event.pointerType)
   }
   const onClick = (event: MouseEvent) => {
     if (!touchPress) return
     touchPress = false
-    const target = event.target as Node | null
-    if (outside.open() && target !== null && !outside.inside(target)) {
-      outside.pressed("touch")
-    }
+    if (isOutside(event)) outside.pressed("touch")
   }
   let settle: ReturnType<typeof setTimeout> | undefined
   const focused = outside.focused

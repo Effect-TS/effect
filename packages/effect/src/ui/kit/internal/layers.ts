@@ -28,6 +28,7 @@ export interface Layer {
 // A popup that isn't a layer but closes on a press outside it, such as a select's.
 export interface Popup {
   readonly node: Element
+  // Whether it is open and the `pointerdown` lands outside it.
   readonly takes: (press: Event) => boolean
 }
 
@@ -111,7 +112,7 @@ const topOf = (stack: Stack, claim: Claim): Layer | undefined =>
 
 const taking = new WeakMap<Event, ReadonlyArray<Popup>>()
 
-// Whether an open popup inside `node` takes the press, decided once per event.
+// Whether an open popup inside `node` takes the `pointerdown`, decided once per event.
 // This goes by nesting, not by mount order: a select mounts before it opens,
 // and an unrelated drawer that ignores presses must not keep it open.
 export const popupTakes = (
@@ -130,18 +131,24 @@ const decided = new WeakMap<Event, Layer | undefined>()
 
 // Decided once per event, which asks for one claim, so a layer that closes
 // while the event runs doesn't hand it on to the one below. A press that a
-// popup inside the top layer takes reaches no layer.
+// popup inside the top layer takes reaches no layer. A click goes where its
+// claimed press went, also one that a click handler sends to another element,
+// but a click without a press, such as the keyboard's, never goes to a popup.
 export const topFor = (
   stack: Stack,
   claim: Claim,
   event?: Event
 ): Layer | undefined => {
   if (event === undefined) return topOf(stack, claim)
+  const pressed = event.type === "pointerdown"
+  if (claim === "outside-press" && !pressed && stack.pressed !== undefined) {
+    return decided.get(stack.pressed)
+  }
   if (!decided.has(event)) {
     const top = topOf(stack, claim)
     decided.set(
       event,
-      top !== undefined && claim === "outside-press" &&
+      top !== undefined && claim === "outside-press" && pressed &&
         popupTakes(stack, top.node, event)
         ? undefined
         : top
