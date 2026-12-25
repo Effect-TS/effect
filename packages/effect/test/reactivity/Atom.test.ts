@@ -1665,6 +1665,173 @@ describe("Atom", { concurrent: false }, () => {
     }
   })
 
+  it.each([false, true])(
+    "does not throw a failure that the reader of an unobserved atom catches (built first: %s)",
+    (builtFirst) => {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(0)
+      const checked = Atom.map(source, (n) => {
+        if (n === 1) throw new Error("offline")
+        return n
+      })
+      const summary = Atom.make((get) => {
+        get(source)
+        try {
+          return get.once(checked)
+        } catch {
+          return -1
+        }
+      })
+
+      try {
+        if (builtFirst) registry.get(checked)
+        registry.mount(summary)
+        registry.set(source, 1)
+        assert.strictEqual(registry.get(summary), -1)
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
+
+  it.each(["mounted", "cached", "unused"] as const)(
+    "gives a listener added during an update the new value once (%s)",
+    (mode) => {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(0)
+      const copy = Atom.map(source, (n) => n)
+      const seen: Array<number> = []
+      const observer = Atom.make((get) => {
+        const n = get(source)
+        if (n > 0) get.subscribe(copy, (value) => seen.push(value), { immediate: true })
+        return n
+      })
+
+      try {
+        registry.mount(observer)
+        if (mode === "mounted") registry.mount(copy)
+        if (mode === "cached") registry.get(copy)
+        registry.set(source, 1)
+        assert.deepStrictEqual(seen, [1])
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
+
+  it("notifies every listener of an atom once when one of them writes", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const copy = Atom.map(source, (n) => n)
+    const seen: Array<number> = []
+
+    try {
+      registry.subscribe(copy, (n) => {
+        if (n === 1) registry.set(source, 2)
+      })
+      registry.subscribe(copy, (n) => seen.push(n))
+      registry.set(source, 1)
+      assert.deepStrictEqual(seen, [2])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("notifies the listeners of dependents before those of their dependencies", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const first = Atom.map(source, (n) => n)
+    const second = Atom.map(source, (n) => n)
+    const end = Atom.map(first, (n) => n)
+    const seen: Array<string> = []
+
+    try {
+      registry.subscribe(source, () => seen.push("source"))
+      registry.subscribe(first, () => seen.push("first"))
+      registry.subscribe(second, () => seen.push("second"))
+      registry.subscribe(end, () => seen.push("end"))
+      registry.set(source, 1)
+      assert.deepStrictEqual(seen, ["end", "first", "second", "source"])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("reads consistent values through a dependency added during an update", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    let end: Atom.Atom<number> = source
+    for (let i = 0; i < 5; i++) end = Atom.map(end, (n) => n)
+    let rebuilds = 0
+    const pair = Atom.make((get) => {
+      rebuilds += 1
+      const n = get(source)
+      return n === 0 ? [n] : [n, get(end)]
+    })
+    const label = Atom.map(pair, (values) => values.join())
+    const seen: Array<string> = []
+
+    try {
+      registry.mount(end)
+      registry.subscribe(label, (value) => seen.push(value))
+      registry.set(source, 1)
+      registry.set(source, 2)
+      registry.set(source, 0)
+      registry.set(source, 3)
+      assert.deepStrictEqual(seen, ["1,1", "2,2", "0", "3,3"])
+      assert.strictEqual(rebuilds, 5)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("does not rebuild a dependency that an atom stops reading in the same update", () => {
+    const registry = AtomRegistry.make()
+    const user = Atom.make<string | null>("admin")
+    const role = Atom.map(user, (name) => name)
+    const isAdmin = Atom.map(role, (name) => name === "admin")
+    const secret = Atom.map(user, (name) => {
+      if (name !== "admin") throw new Error("forbidden")
+      return "secret"
+    })
+    const page = Atom.make((get) => get(isAdmin) ? get(secret) : "sign in")
+    const title = Atom.make((get) => `${get(user)}: ${get(page)}`)
+    const seen: Array<string> = []
+
+    try {
+      registry.subscribe(title, (value) => seen.push(value))
+      registry.set(user, null)
+      registry.set(user, "admin")
+      assert.deepStrictEqual(seen, ["null: sign in", "admin: secret"])
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("throws the repeated failure of an observed atom when its reader catches it", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const failing = Atom.map(Atom.map(Atom.map(source, (n) => n), (n) => n), (n): number => {
+      throw new Error(`offline ${n}`)
+    })
+    const summary = Atom.make((get) => {
+      get(source)
+      try {
+        return get(failing)
+      } catch {
+        return -1
+      }
+    })
+
+    try {
+      registry.mount(summary)
+      assert.throws(() => registry.set(source, 1), "offline 1")
+      assert.throws(() => registry.set(source, 2), "offline 2")
+    } finally {
+      registry.dispose()
+    }
+  })
+
   it("does not throw an earlier failure that the update does not reach", () => {
     const registry = AtomRegistry.make()
     const source = Atom.make(0)
