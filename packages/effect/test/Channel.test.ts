@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Filter from "effect/Filter"
 import * as Latch from "effect/Latch"
+import * as PubSub from "effect/PubSub"
 import type * as Pull from "effect/Pull"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
@@ -1072,6 +1073,65 @@ describe("Channel", () => {
           Effect.exit
         )
         assertExitFailure(exit, Cause.fromReasons<RateLimitError | OtherError>([Cause.makeFailReason(reason), other]))
+      }))
+  })
+
+  describe("runIntoPubSubArray", () => {
+    it.effect("stops pulling and finalizes when the PubSub is shut down", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        let pulled = 0
+        let finalized = false
+        const result = yield* Channel.fromIterableArray([1, 2, 3], 1).pipe(
+          Channel.concat(Channel.end("done")),
+          Channel.mapEffect((chunk) => {
+            pulled++
+            return chunk[0] === 1 ? Effect.as(PubSub.shutdown(pubsub), chunk) : Effect.succeed(chunk)
+          }),
+          Channel.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Channel.runIntoPubSubArray(pubsub)
+        )
+        assert.strictEqual(pulled, 1)
+        assert.strictEqual(finalized, true)
+        assert.isUndefined(result)
+      }))
+
+    it.effect("stops pulling and preserves buffered messages when the PubSub is ended", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        let pulled = 0
+        let finalized = false
+        const result = yield* Channel.fromIterableArray([1, 2, 3], 1).pipe(
+          Channel.concat(Channel.end("done")),
+          Channel.mapEffect((chunk) => {
+            pulled++
+            return chunk[0] === 2 ? Effect.as(PubSub.end(pubsub, 0), chunk) : Effect.succeed(chunk)
+          }),
+          Channel.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Channel.runIntoPubSubArray(pubsub, { shutdownOnEnd: true })
+        )
+        assert.strictEqual(pulled, 2)
+        assert.strictEqual(finalized, true)
+        assert.isUndefined(result)
+        assert.strictEqual(yield* PubSub.take(subscription), 1)
+        assert.strictEqual(yield* PubSub.take(subscription), 0)
+      }))
+
+    it.effect("discards the done value when the channel completes", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const result = yield* Channel.fromIterableArray([1, 2], 2).pipe(
+          Channel.concat(Channel.end("done")),
+          Channel.runIntoPubSubArray(pubsub)
+        )
+        assert.isUndefined(result)
+        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [1, 2])
       }))
   })
 })
