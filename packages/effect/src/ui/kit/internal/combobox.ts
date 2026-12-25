@@ -391,8 +391,9 @@ const groupsOf = <V extends string>(
 
 const focus = <E>(
   step: Step<E>,
-  ref: typeof Input | typeof Trigger | typeof Chip
-): Step<E> => step.run(HtmlCommand.Focus.make({ ref }).pipe(Command.asNoop))
+  ref: typeof Input | typeof Trigger | typeof Chip,
+  options?: Html.FocusOptions
+): Step<E> => step.run(HtmlCommand.Focus.make(options === undefined ? { ref } : { ref, options }).pipe(Command.asNoop))
 
 const picked = <E, V extends string>(
   step: Step<E>,
@@ -1359,7 +1360,8 @@ export const make = <P, E, V extends string = string>(
     const props = s($)
     return focus(
       $,
-      props.inputInPopup === true && !props.open ? Trigger : Input
+      props.inputInPopup === true && !props.open ? Trigger : Input,
+      { focusVisible: true }
     )
   }
 

@@ -728,7 +728,7 @@ const typeKey = <V extends string>(
 }
 
 const focusTrigger = <V extends string>($: SelectUpdate<V>) =>
-  $.run(HtmlCommand.Focus.make({ ref: Trigger }).pipe(Command.asNoop))
+  $.run(HtmlCommand.Focus.make({ ref: Trigger, options: { focusVisible: true } }).pipe(Command.asNoop))
 
 const tolerance = 1
 

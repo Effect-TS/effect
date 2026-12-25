@@ -229,12 +229,19 @@ export interface Rect {
 /**
  * The options of `focus`.
  *
+ * **Details**
+ *
+ * - `preventScroll`: don't scroll the element into view.
+ * - `focusVisible`: whether the element matches `:focus-visible`. Left out,
+ *   the browser decides from how the user last moved focus.
+ *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export interface FocusOptions {
   readonly preventScroll?: boolean | undefined
+  readonly focusVisible?: boolean | undefined
 }
 
 /**

@@ -779,6 +779,12 @@ describe("Combobox", () => {
         "aria-labelledby": labelId
       })
       assert.deepInclude(scene.get(list).attrs, { "aria-labelledby": labelId })
+      scene.fire(Locator.attr("class", "label"), "click", pointer("mouse"))
+      assert.deepStrictEqual(
+        scene.current.pending.map(({ command }) => (command.args as { readonly options?: unknown }).options),
+        [{ focusVisible: true }]
+      )
+      scene.resolve(HtmlCommand.Focus, { found: true })
       scene.fire(trigger, "keydown", key("ArrowDown", { alt: true }))
         .expectIgnored()
       scene.fire(trigger, "keydown", key("g")).emitted(picked("grape", "none"))

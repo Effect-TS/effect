@@ -7,6 +7,7 @@ import { Dialog, Field, Select } from "effect/ui/kit"
 import {
   byId,
   container,
+  focusVisibility,
   holdExits,
   inIframe,
   mouse,
@@ -589,6 +590,18 @@ describe("Select in a document", { concurrent: false }, () => {
         "RequestedOpen trigger-press",
         "RequestedClose cancel-open"
       ])
+    }).pipe(Effect.scoped))
+
+  it.effect("the label and a blocked form focus the trigger with a visible ring", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ required: true })
+      const { calls } = yield* focusVisibility
+      byId(byId("trigger").getAttribute("aria-labelledby")!).click()
+      yield* tick
+      byId("after").focus()
+      document.querySelector<HTMLInputElement>("[name=theme]")!.focus()
+      yield* tick
+      assert.deepStrictEqual(calls.filter(([id]) => id === "trigger"), [["trigger", true], ["trigger", true]])
     }).pipe(Effect.scoped))
 
   it.effect("a close the consumer makes returns focus, whatever the last dismissal did, unless focus is still outside", () =>

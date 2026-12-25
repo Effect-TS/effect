@@ -68,7 +68,8 @@ const found = (
   )
 
 const FocusOptionsSchema = Schema.Struct({
-  preventScroll: Schema.optional(Schema.Boolean)
+  preventScroll: Schema.optional(Schema.Boolean),
+  focusVisible: Schema.optional(Schema.Boolean)
 })
 const ScrollOptionsSchema = Schema.Struct({
   behavior: Schema.optional(Schema.Literals(["auto", "instant", "smooth"])),
