@@ -597,6 +597,22 @@ describe("Menu in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("a popup is named after its trigger only without a name of its own", () =>
+    Effect.gen(function*() {
+      const names = ["aria-label", "aria-labelledby"]
+      for (const label of ["Edit", undefined]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* mountCommands({ items: ["one"], label })
+          keydown(byId("commands"), "ArrowDown")
+          yield* tick
+          assert.deepStrictEqual(
+            names.map((name) => popupOf("commands-positioner").getAttribute(name)),
+            label === undefined ? [null, "commands"] : [label, null]
+          )
+        }))
+      }
+    }))
+
   it.effect("opens from the keyboard onto the first enabled item, moves focus across disabled items right away, and returns focus on Enter", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()

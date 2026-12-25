@@ -2527,9 +2527,9 @@ export const menuFilter = (
  *   `popover="manual"`. A submenu's backdrop has it too, but never opens.
  * - `popup`: `id`, which the `id` prop sets, `tabindex="-1"`, and
  *   `role="menu"`, `aria-orientation` for a horizontal menu and
- *   `aria-labelledby` pointing at the trigger unless the builder has one,
- *   or `role="presentation"` when a `list` or an `input` is drawn
- *   inside it
+ *   `aria-labelledby` pointing at the trigger unless the builder has one or
+ *   an `aria-label`, or `role="presentation"` when a `list` or an `input` is
+ *   drawn inside it
  * - `list`: `id`, `tabindex="-1"`, and the popup's `role="menu"`,
  *   `aria-orientation` and `aria-labelledby`
  * - `item`, `linkItem`: `id`, `role="menuitem"`, `aria-disabled`,
@@ -3400,6 +3400,9 @@ export const Menu = Html.component({
         ? MenuMessage.PressedKey({ key: event.key, action })
         : undefined
 
+    // `aria-labelledby` wins over `aria-label`, so the trigger names only a popup without one.
+    const labelOf = (attrs: Readonly<Record<string, string>>) =>
+      attrs["aria-labelledby"] ?? (attrs["aria-label"] === undefined ? labelledBy : undefined)
     const popup = p.part("div", (b) =>
       placed(b)
         .attrs({
@@ -3416,7 +3419,7 @@ export const Menu = Html.component({
             ? node.attr("role", "presentation")
             : menuRole(node).attr(
               "aria-labelledby",
-              node.elementAttrs["aria-labelledby"] ?? labelledBy
+              labelOf(node.elementAttrs)
             )
         ))
 
@@ -3427,7 +3430,7 @@ export const Menu = Html.component({
         .forward((node) =>
           node.attr(
             "aria-labelledby",
-            node.elementAttrs["aria-labelledby"] ?? labelledBy
+            labelOf(node.elementAttrs)
           )
         )
     })
