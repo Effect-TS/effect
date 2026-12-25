@@ -156,9 +156,15 @@ const fieldOf = (
     ? target
     : element) as HTMLInputElement
 
-const composingCodes = new Set<string>()
-// Cache the result after releasing the key so all listeners of the event agree.
-const composingKeyups = new WeakSet<Event>()
+interface Press {
+  readonly target: Node
+  readonly composing: boolean
+}
+
+// The keys held down, by `code`.
+const presses = new Map<string, Press>()
+// Cache the press after releasing the key so all listeners of the event agree.
+const released = new WeakMap<Event, Press>()
 
 // Safari reports the key that ends a composition with `isComposing` false and `keyCode` 229.
 const isComposingKey = (event: KeyboardEvent): boolean =>
@@ -166,7 +172,7 @@ const isComposingKey = (event: KeyboardEvent): boolean =>
   (event as { readonly keyCode?: number }).keyCode === 229
 
 // Observe releases outside the host too, since focus can move while a key is held.
-// Window blur clears pending keys whose releases may occur in another window or frame.
+// Window blur clears held keys whose releases may occur in another window or frame.
 let watched: Window | null = null
 const watch = (view: Window | null): void => {
   if (view === watched) return
@@ -177,28 +183,30 @@ const watch = (view: Window | null): void => {
   watched = view
 }
 const forgetKeys = (): void => {
-  composingCodes.clear()
+  presses.clear()
   watch(null)
 }
 
 /**
- * Preserves `composing: true` for a commit key released after `compositionend`.
+ * Remembers where each held key was pressed, and whether it was composing, for
+ * the payload of its keyup: focus can move and a composition can end in between.
  * Call for both keydown and keyup before reading the event payload.
  */
 export const noteKey = (event: Event): void => {
   const e = event as KeyboardEvent
   if (!e.code) return
-  if (e.type === "keydown" && isComposingKey(e)) {
-    const node = event.target as Node
-    watch((node.ownerDocument ?? node as Document).defaultView ?? null)
-    composingCodes.add(e.code)
-    return
-  }
-  // Auto-repeat after compositionend still belongs to the held commit key.
-  if (e.type === "keydown" && e.repeat) return
-  if (composingCodes.delete(e.code)) {
-    if (e.type === "keyup") composingKeyups.add(event)
-    if (composingCodes.size === 0) watch(null)
+  const press = presses.get(e.code)
+  if (e.type === "keydown") {
+    const composing = isComposingKey(e)
+    // Auto-repeat still belongs to the press, even after focus moves or the composition ends.
+    if (e.repeat && !composing) return
+    const target = e.repeat && press !== undefined ? press.target : event.target as Node
+    watch((target.ownerDocument ?? target as Document).defaultView ?? null)
+    presses.set(e.code, { target, composing })
+  } else if (press !== undefined) {
+    released.set(event, press)
+    presses.delete(e.code)
+    if (presses.size === 0) watch(null)
   }
 }
 
@@ -241,12 +249,16 @@ export const payloadOf = (
     case "keydown":
     case "keyup": {
       const e = event as KeyboardEvent
+      const press = released.get(event)
       return {
         key: e.key ?? "",
         code: e.code ?? "",
         ...modifiers(event),
-        composing: isComposingKey(e) || composingKeyups.has(event),
+        composing: isComposingKey(e) || press?.composing === true,
         repeat: e.repeat === true,
+        pressedElsewhere: name === "keyup" && !!e.code &&
+          (press === undefined ||
+            (press.target !== target && !element.contains(press.target))),
         editable: isEditable(event.composedPath()[0] ?? target),
         ...selectionOf(target)
       }

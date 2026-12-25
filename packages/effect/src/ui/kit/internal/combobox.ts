@@ -1717,11 +1717,12 @@ export const make = <P, E, V extends string = string>(
           { preventDefault: true }
         )
         // Enter with nothing highlighted closes on keyup, so its keydown can still submit the form, and an
-        // inline list clears on Escape's keyup, so its keydown can still close a dialog around it.
+        // inline list clears on Escape's keyup, so its keydown can still close a dialog around it. Neither acts
+        // on a key pressed elsewhere, such as the Enter on the trigger that moved focus here.
         .on(
           "keyup",
-          ({ composing, key }) =>
-            !composing &&
+          ({ composing, key, pressedElsewhere }) =>
+            !composing && !pressedElsewhere &&
               ((key === "Enter" && open && !inline && highlighted === null) ||
                 (key === "Escape" && inline && !readOnly &&
                   (props.inputValue !== "" || filled)))
