@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { DirectionProvider, Menu, MenuEvents, type MenuItem, MenuTrigger } from "effect/ui/kit"
-import { byId, container, holdExits, inIframe, mouse, popovers, tick } from "./utils/document.ts"
+import { byId, container, holdExits, inIframe, mouse, popovers, tick, traveller } from "./utils/document.ts"
 
 type Rect = {
   readonly x: number
@@ -363,7 +363,7 @@ const mountPage = Effect.fnUntraced(function*(
   return { app, root, log: () => root.model()?.log ?? [] }
 })
 
-const item = (value: string) => document.querySelector<HTMLElement>("[data-testid=" + value + "]")!
+const item = (value: string) => document.querySelector<HTMLElement>(`[data-testid="${value}"]`)!
 const keydown = (
   target: Element,
   key: string,
@@ -404,6 +404,29 @@ const hover = (target: Element) => {
 }
 const shown = (id: string) => byId(id).matches(":popover-open")
 const popupOf = (positioner: string) => byId(positioner).querySelector<HTMLElement>("[data-menu-popup]")!
+
+const mousePress = { pointerType: "mouse", width: 1, height: 1, pressure: 0.5, buttons: 1 }
+
+/** A whole press, let go `dx` px from the right edge of the trigger. */
+const pressed = Effect.fnUntraced(function*(target: Element, contact: PointerEventInit, detail: number, dx = 0) {
+  const init = { bubbles: true, cancelable: true, composed: true, clientX: 180 + dx, clientY: 110 }
+  target.dispatchEvent(new PointerEvent("pointerdown", { ...init, ...contact, isPrimary: true, button: 0 }))
+  target.dispatchEvent(new MouseEvent("mousedown", { ...init, button: 0, buttons: 1, detail }))
+  if (contact.buttons === 1) yield* tick
+  target.dispatchEvent(new PointerEvent("pointerup", { ...init, ...contact, isPrimary: true, buttons: 0 }))
+  ;(dx > 0 ? document.body : target).dispatchEvent(new MouseEvent("mouseup", { ...init, button: 0, detail }))
+  if (dx === 0) {
+    target.dispatchEvent(new PointerEvent("click", { ...init, detail, pointerType: contact.pointerType! }))
+  }
+  yield* tick
+})
+
+const lit = () =>
+  Array.from(
+    document.querySelectorAll("[data-menu-item][data-highlighted]"),
+    (item) => item.getAttribute("data-testid")
+  )
+const pause = (millis: number) => Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, millis)))
 
 describe("Menu in a document", { concurrent: false }, () => {
   it.effect("opens from the keyboard onto the first enabled item, moves focus across disabled items right away, and returns focus on Enter", () =>
@@ -976,13 +999,7 @@ describe("Menu in a document", { concurrent: false }, () => {
         byId("trigger-2").getAttribute("aria-expanded"),
         "true"
       )
-      document.body.dispatchEvent(
-        new MouseEvent("mousemove", {
-          bubbles: true,
-          clientX: 900,
-          clientY: 700
-        })
-      )
+      mouse(document.body, "mousemove", 900, 700)
       yield* TestClock.adjust("200 millis")
       yield* tick
       assert.isTrue(shown("positioner"))
@@ -996,66 +1013,62 @@ describe("Menu in a document", { concurrent: false }, () => {
       ])
     }))
 
-  it.effect("hovering a submenu trigger opens it, and the pointer can cross to it through the safe triangle", () =>
+  it.effect("on the way to a submenu the items it crosses wait, and react as soon as the pointer rests, turns away or presses", () =>
     Effect.gen(function*() {
-      const { log } = yield* mountPage()
-      rects.set("share", { x: 100, y: 100, width: 80, height: 30 })
-      rects.set("share-positioner", { x: 300, y: 80, width: 150, height: 100 })
-      mousedown(byId("trigger"))
-      yield* tick
-      const share = item("share")
-      hover(share)
-      yield* TestClock.adjust("100 millis")
-      yield* tick
-      assert.isTrue(shown("share-positioner"))
-      assert.strictEqual(document.activeElement, share)
-      share.dispatchEvent(
-        new MouseEvent("mouseout", {
-          bubbles: true,
-          clientX: 180,
-          clientY: 115
-        })
-      )
-      document.body.dispatchEvent(
-        new MouseEvent("mousemove", {
-          bubbles: true,
-          clientX: 250,
-          clientY: 120
-        })
-      )
-      yield* TestClock.adjust("10 millis")
-      yield* tick
-      assert.isTrue(shown("share-positioner"))
-      assert.strictEqual(popupOf("positioner").style.pointerEvents, "none")
-      mouse(item("paste"), "mouseenter", 250, 120)
-      yield* tick
-      assert.isFalse(item("paste").hasAttribute("data-highlighted"))
-      assert.isTrue(shown("share-positioner"))
-      item("email").dispatchEvent(
-        new MouseEvent("mousemove", {
-          bubbles: true,
-          clientX: 320,
-          clientY: 100
-        })
-      )
-      yield* tick
-      assert.strictEqual(popupOf("positioner").style.pointerEvents, "")
-      document.body.dispatchEvent(
-        new MouseEvent("mousemove", {
-          bubbles: true,
-          clientX: 900,
-          clientY: 700
-        })
-      )
-      yield* TestClock.adjust("10 millis")
-      yield* tick
-      assert.isFalse(shown("share-positioner"))
-      assert.isTrue(shown("positioner"))
-      assert.deepStrictEqual(log(), [
-        "root RequestedOpen trigger-press",
-        "share RequestedOpen trigger-hover",
-        "share RequestedClose trigger-hover"
-      ])
+      const rows = ["share", "copy", "cut", "paste"]
+      // The submenu lies beside the four rows. Each way starts on its trigger, the first row.
+      const ways: ReadonlyArray<{
+        readonly to: readonly [number, number]
+        readonly end: "arrives" | "rests" | "presses"
+        readonly during: Array<string> | null
+        readonly after: Array<string>
+        readonly stays: boolean
+        readonly picks: Array<string>
+      }> = [
+        { to: [260, 200], end: "arrives", during: [], after: ["share", "link"], stays: true, picks: [] },
+        { to: [125, 230], end: "arrives", during: null, after: ["paste"], stays: false, picks: [] },
+        { to: [175, 175], end: "rests", during: [], after: ["copy"], stays: false, picks: [] },
+        { to: [175, 175], end: "presses", during: [], after: [], stays: false, picks: ["root Picked copy"] }
+      ]
+      for (const { after, during, end, picks, stays, to } of ways) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { log } = yield* mountPage()
+          rows.forEach((row, i) => rects.set(row, { x: 100, y: 130 + i * 28, width: 80, height: 28 }))
+          rects.set("share-positioner", { x: 180, y: 130, width: 160, height: 112 })
+          ;["email", "link"].forEach((row, i) => rects.set(row, { x: 180, y: 130 + i * 56, width: 160, height: 56 }))
+          const move = traveller((x, y) =>
+            [...(shown("share-positioner") ? ["email", "link"] : []), ...rows].map(item).find((element) => {
+              const { bottom, left, right, top } = element.getBoundingClientRect()
+              return x >= left && x < right && y >= top && y < bottom
+            }) ?? document.body
+          )
+          mousedown(byId("trigger"))
+          yield* tick
+          move(118, 140)
+          move(120, 142)
+          yield* TestClock.adjust("100 millis")
+          yield* tick
+          assert.isTrue(shown("share-positioner"))
+          const steps = 8
+          const crossed = new Set<string | null>()
+          for (let i = 1; i <= steps; i++) {
+            move(120 + (to[0] - 120) * i / steps, 142 + (to[1] - 142) * i / steps)
+            yield* Effect.promise(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+            lit().filter((row) => rows.indexOf(row!) > 0).forEach((row) => crossed.add(row))
+          }
+          if (during !== null) assert.deepStrictEqual(Array.from(crossed), during, JSON.stringify(to))
+          if (end === "presses") {
+            yield* pressed(item("copy"), mousePress, 1)
+          } else yield* pause(end === "rests" ? 150 : 0)
+          yield* TestClock.adjust(0)
+          yield* tick
+          assert.deepStrictEqual(
+            [lit(), shown("share-positioner"), log().filter((line) => line.startsWith("root Picked"))],
+            [after, stays, picks],
+            JSON.stringify({ to, end })
+          )
+        }))
+      }
     }))
 
   it.effect("a key on a hover-opened submenu's trigger focuses its first enabled item and keeps it open when the pointer leaves", () =>
@@ -1195,7 +1208,6 @@ describe("Menu in a document", { concurrent: false }, () => {
         "root RequestedClose escape-key"
       ])
     }))
-
   it.effect("keeps focus in the popup when the focused item is removed while open", () =>
     Effect.gen(function*() {
       const { log, root } = yield* mountPage()

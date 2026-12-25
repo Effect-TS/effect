@@ -481,36 +481,39 @@ const TrackTooltip = Mount.makeStream(
   {
     args: Schema.Struct({
       position: Positioning.TrackPositionArgs,
-      triggers: Schema.String
+      triggers: Schema.String,
+      delay: Schema.Number,
+      hoverable: Schema.Boolean
     })
   },
   (node: HTMLElement, args, changes) =>
     Stream.merge(
-      Stream.callback<typeof TooltipMessage.Type>((queue) =>
-        Effect.acquireRelease(
+      Stream.callback<typeof TooltipMessage.Type>((queue) => {
+        let current = args
+        return Effect.acquireRelease(
           Effect.sync(() => {
             const controller = new AbortController()
             const { signal } = controller
             Queue.offerUnsafe(queue, TooltipMessage.ShowedPositioner())
             // Capture, so a handler that stops the press can't hide it. The
-            // triangle only gives the pointer time to reach the popup, so a
-            // press there is outside.
+            // hover area only gives the pointer time to reach the popup, so a
+            // press on the way there is outside.
             listenTrees(node, "mousedown", (event) => {
               const target = elementOf(event.target)
               if (
                 target === null ||
                 (!node.contains(target) &&
-                  target.closest(args.triggers) === null)
+                  target.closest(current.triggers) === null)
               ) Queue.offerUnsafe(queue, TooltipMessage.PressedOutside())
             }, { capture: true, signal })
             joinEscape(node, signal, () => {
               Queue.offerUnsafe(queue, TooltipMessage.PressedEscape())
             })
-            watchHoverArea(
-              node,
-              signal,
-              () => args.triggers,
-              (away) => {
+            watchHoverArea(node, signal, {
+              triggers: () => current.triggers,
+              rest: () => current.delay,
+              live: () => current.hoverable,
+              report: (away) => {
                 Queue.offerUnsafe(
                   queue,
                   away
@@ -518,12 +521,16 @@ const TrackTooltip = Mount.makeStream(
                     : TooltipMessage.ReturnedToHoverArea()
                 )
               }
-            )
+            })
             return controller
-          }),
+          }).pipe(
+            Effect.tap(() =>
+              Effect.forkScoped(Stream.runForEach(changes, (next) => Effect.sync(() => (current = next))))
+            )
+          ),
           (controller) => Effect.sync(() => controller.abort())
         )
-      ),
+      }),
       Positioning.trackPosition(
         node,
         args.position,
@@ -553,6 +560,8 @@ const activeOf = (
 
 // A disabled tooltip never shows, whatever `open` says.
 const shownBy = (props: TooltipProps): boolean => props.open && props.disabled !== true
+
+const delayOf = (props: TooltipProps): number => props.delay ?? 600
 
 const hoverableBy = (props: TooltipProps): boolean => shownBy(props) && props.disableHoverablePopup !== true
 
@@ -861,7 +870,7 @@ export const Tooltip = Html.component({
         ).emit(requestedOpenFor(triggerId))
       }
       return entered.run(
-        WaitBeforeOpening.make({ delay: $.props.delay ?? 600 })
+        WaitBeforeOpening.make({ delay: delayOf($.props) })
       )
     },
     // While a hoverable tooltip shows, the pointer that leaves the trigger
@@ -1026,7 +1035,7 @@ export const Tooltip = Html.component({
       const layer = layered(decorated, tracked.topLayer !== false, shown)
       return shown
         ? layer.onMount(
-          TrackTooltip({ position: tracked, triggers })
+          TrackTooltip({ position: tracked, triggers, delay: delayOf(p.props), hoverable: hoverableBy(p.props) })
         )
         : layer
     })

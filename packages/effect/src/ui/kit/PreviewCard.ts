@@ -475,6 +475,7 @@ const PreviewCardModel = Schema.Struct({
   focusInside: Schema.Boolean,
   pending: Schema.NullOr(PreviewCardOpenReason),
   pendingTrigger: TriggerId,
+  delay: Schema.Number,
   closeDelay: Schema.Number,
   asked: Schema.Boolean,
   reason: Schema.NullOr(PreviewCardOpenReason),
@@ -717,7 +718,8 @@ const TrackDetachedPreviewCardTrigger = Mount.makeStream(
 const TrackPositionerArgs = Schema.Struct({
   position: Positioning.TrackPositionArgs,
   triggers: Schema.String,
-  active: Schema.NullOr(Schema.String)
+  active: Schema.NullOr(Schema.String),
+  delay: Schema.Number
 })
 
 type TrackPositionerArgs = typeof TrackPositionerArgs.Type
@@ -766,12 +768,16 @@ const watchPointer = (
           left: () => send(PreviewCardMessage.FocusedOutside())
         })
         joinEscape(node, signal, () => send(PreviewCardMessage.PressedEscape()))
-        watchHoverArea(node, signal, () => current.triggers, (away) =>
-          send(
-            away
-              ? PreviewCardMessage.LeftHoverArea()
-              : PreviewCardMessage.ReturnedToHoverArea()
-          ))
+        watchHoverArea(node, signal, {
+          triggers: () => current.triggers,
+          rest: () => current.delay,
+          report: (away) =>
+            send(
+              away
+                ? PreviewCardMessage.LeftHoverArea()
+                : PreviewCardMessage.ReturnedToHoverArea()
+            )
+        })
         node.addEventListener("focusin", onFocusIn, { signal })
         node.addEventListener("focusout", onFocusOut, { signal })
         roots.forEach((root) => page.observe(root, { subtree: true, childList: true }))
@@ -956,7 +962,7 @@ export const PreviewCard = Html.component({
     focusInside: false,
     pending: null,
     pendingTrigger: null,
-    closeDelay: 300,
+    ...delaysOf({}),
     asked: false,
     reason: null,
     trigger: null,
@@ -983,6 +989,7 @@ export const PreviewCard = Html.component({
         return uncovered
           ? next
           : $.set(next).evolve({
+            delay,
             closeDelay,
             pending: "trigger-hover",
             pendingTrigger: triggerId
@@ -994,7 +1001,7 @@ export const PreviewCard = Html.component({
       return uncovered || active === null || active === triggerId
         ? $.set(next).run(Command.interrupt(WaitBeforeClosing))
         : openFor(
-          UiStruct.evolve(next, { closeDelay }),
+          UiStruct.evolve(next, { delay, closeDelay }),
           $,
           triggerId,
           "trigger-hover"
@@ -1022,6 +1029,7 @@ export const PreviewCard = Html.component({
       })
       if (!$.props.open) {
         return $.set(next).evolve({
+          delay,
           closeDelay,
           pending: "trigger-focus",
           pendingTrigger: triggerId
@@ -1033,7 +1041,7 @@ export const PreviewCard = Html.component({
       return active === null || active === triggerId
         ? $.set(next).run(Command.interrupt(WaitBeforeClosing))
         : openFor(
-          UiStruct.evolve(next, { closeDelay }),
+          UiStruct.evolve(next, { delay, closeDelay }),
           $,
           triggerId,
           "trigger-focus"
@@ -1264,7 +1272,8 @@ export const PreviewCard = Html.component({
           TrackPreviewCard({
             position: tracked,
             triggers,
-            active: active === null ? null : triggerSelector
+            active: active === null ? null : triggerSelector,
+            delay: model.delay
           })
         )
         : decorated

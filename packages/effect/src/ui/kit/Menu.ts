@@ -136,8 +136,10 @@
  * 200ms later picks it. With `openOnHover`, which a submenu has by
  * default, resting on the trigger for `delay` opens it, and the popup
  * closes `closeDelay` after the pointer leaves both, unless it's crossing
- * to the popup. On the way to a submenu, the parent's items don't react.
- * Hovering another trigger of an open menu moves the popup to it at once.
+ * to the popup. On the way there, the items and triggers it crosses don't
+ * react to it, until it comes no nearer for `delay` or turns away. Any other
+ * time, hovering another trigger of an open menu moves the popup to it at
+ * once.
  * A trigger's own options override the menu's. A press within 500ms of a
  * hover open keeps it open. A `modal` menu, the default for a
  * root menu not opened by hovering, locks the page's scroll, blocks
@@ -296,6 +298,7 @@ import {
   ringFor
 } from "./internal/dom.ts"
 import { type TextFilter, textFilter } from "./internal/filter.ts"
+import { watchHoverArea } from "./internal/hoverArea.ts"
 import { isHover, methodOf, onHover, watchPointerMoves } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
 import { grouped, keyed } from "./internal/list.ts"
@@ -310,7 +313,7 @@ import {
 import { hideOthers, holdScroll, nextLayerOrder } from "./internal/modal.ts"
 import { listenOutside, releasedOutside } from "./internal/outside.ts"
 import { isMac } from "./internal/platform.ts"
-import { activationDirection, inSafeArea, type Point } from "./internal/safeArea.ts"
+import { activationDirection } from "./internal/safeArea.ts"
 import { sleep } from "./internal/sleep.ts"
 import { ToolbarKey } from "./internal/toolbar.ts"
 import { layered, raiseAbove } from "./internal/topLayer.ts"
@@ -1468,6 +1471,7 @@ const TrackMenuArgs = {
   focusLeft: Schema.Boolean,
   closeMethod: Schema.NullOr(MenuInteraction),
   hoverClose: Schema.Boolean,
+  hoverDelay: Schema.Number,
   rtl: Schema.Boolean,
   // The nearest `DirectionProvider`'s direction, which wins over `rtl`.
   provider: Schema.NullOr(Schema.Boolean),
@@ -1667,8 +1671,6 @@ const watch = (
 
     const closing = () => {
       clearTimeout(timer)
-      leftAt = null
-      unblockParent()
       const focused = document.activeElement
       const lost = focusLost() || node.contains(focused)
       if (current.finalFocus && (lost || !current.focusLeft)) {
@@ -1801,74 +1803,6 @@ const watch = (
             cancelable: true
           })
         )
-      }
-    }
-
-    let leftAt: Point | null = null
-    let away = false
-    let unblock: (() => void) | undefined
-    const unblockParent = () => {
-      unblock?.()
-      unblock = undefined
-    }
-    const blockParent = () => {
-      if (!current.nested || unblock !== undefined) return
-      const element = node.parentElement?.closest<HTMLElement>(
-        "[data-menu-popup]"
-      )
-      if (element === null || element === undefined) return
-      const restoreParent = override(element, { "pointer-events": "none" })
-      const restoreNode = override(node, { "pointer-events": "auto" })
-      unblock = () => {
-        restoreParent()
-        restoreNode()
-      }
-    }
-    const onPointerEnter = (event: PointerEvent) => {
-      if (
-        !current.open || !current.hoverClose || !current.nested ||
-        leftAt === null || !isHover(event)
-      ) return
-      const target = event.target
-      if (
-        !isElement(target) || node.contains(target) ||
-        trigger()?.contains(target) === true
-      ) return
-      if (
-        !inSafeArea({ x: event.clientX, y: event.clientY }, leftAt, boxOf(node))
-      ) return
-      blockParent()
-      event.stopPropagation()
-    }
-    const onMouseMove = (event: MouseEvent) => {
-      if (!current.open || !current.hoverClose) return
-      const target = event.target as Node | null
-      const anchor = trigger()
-      const point = { x: event.clientX, y: event.clientY }
-      const onTrigger = isElement(target) &&
-        target.closest(selectors.enabled) !== null
-      if (
-        target !== null &&
-        (node.contains(target) || anchor?.contains(target) === true ||
-          onTrigger)
-      ) {
-        if (node.contains(target)) unblockParent()
-        if (anchor?.contains(target) === true) leftAt = point
-        if (away) {
-          away = false
-          send(MenuMessage.ReturnedToHoverArea())
-        }
-        return
-      }
-      if (leftAt !== null && inSafeArea(point, leftAt, boxOf(node))) {
-        blockParent()
-        return
-      }
-      unblockParent()
-      leftAt = null
-      if (!away) {
-        away = true
-        send(MenuMessage.LeftHoverArea())
       }
     }
 
@@ -2028,11 +1962,7 @@ const watch = (
       ) {
         hold()
       }
-      if (!next.hoverClose) {
-        leftAt = null
-        away = false
-        unblockParent()
-      }
+      if (!next.hoverClose) forgetPointer()
       if (previous.open && next.open && next.lock !== previous.lock) {
         cut(trigger())
       }
@@ -2081,16 +2011,8 @@ const watch = (
       transition.follow(previous, next)
     }
 
-    const onTriggerLeave = (event: MouseEvent) => {
-      if (
-        isElement(event.target) &&
-        event.target.matches(selectors.active)
-      ) {
-        leftAt = { x: event.clientX, y: event.clientY }
-      }
-    }
-
     const open = () => current.open
+    let forgetPointer = () => {}
 
     const controller = new AbortController()
     const { signal } = controller
@@ -2112,18 +2034,14 @@ const watch = (
           capture: true,
           signal
         })
-        document.addEventListener("mousemove", onMouseMove, {
-          capture: true,
-          passive: true,
-          signal
+        forgetPointer = watchHoverArea(node, signal, {
+          triggers: () => selectors.enabled + "," + selectors.active,
+          crossed: current.nested ? () => "[data-menu-item]" : undefined,
+          rest: () => current.hoverDelay,
+          live: () => current.open && current.hoverClose,
+          report: (away) => send(away ? MenuMessage.LeftHoverArea() : MenuMessage.ReturnedToHoverArea())
         })
-        if (current.nested) {
-          // The window sees the capture phase before the document, where the host delegates item handlers.
-          view?.addEventListener("pointerenter", onPointerEnter, {
-            capture: true,
-            signal
-          })
-        } else {
+        if (!current.nested) {
           // A root menu opened by hover leaves focus elsewhere, so it also
           // hears Escape on the document, after its popup's own handler.
           joinEscape(
@@ -2134,11 +2052,6 @@ const watch = (
             true
           )
         }
-        document.addEventListener("mouseout", onTriggerLeave, {
-          capture: true,
-          passive: true,
-          signal
-        })
         watchPointerMoves(node, signal, (event) => {
           if (!current.watchPointer) return
           const item = elementOf(event.target)?.closest("[data-menu-item]")
@@ -2185,7 +2098,6 @@ const watch = (
           uncut()
           unanchor?.()
           resizing?.abort()
-          unblockParent()
           transition.cancel()
           node.inert = false
         })
@@ -3439,6 +3351,7 @@ export const Menu = Html.component({
           focusLeft: model.focusLeft,
           closeMethod: model.closeMethod,
           hoverClose: open && hovered,
+          hoverDelay: model.hoverDelay,
           rtl: cssRtl,
           provider: provided(p.reads.direction),
           trigger: activeTrigger,

@@ -5,7 +5,17 @@ import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { NavigationMenu } from "effect/ui/kit"
-import { byId, click, container, mouse as moveMouse, popovers, press, tick } from "./utils/document.ts"
+import {
+  byId,
+  click,
+  container,
+  layout,
+  mouse as moveMouse,
+  popovers,
+  press,
+  tick,
+  traveller
+} from "./utils/document.ts"
 
 const Message = UiSchema.TaggedEnum({
   RequestedOpen: { value: Schema.String, reason: Schema.String },
@@ -274,6 +284,49 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       mouse(byId("outside"), "mousemove")
       yield* wait
       assert.strictEqual(log().length, 5)
+    }))
+
+  it.effect("a trigger the mouse crosses on its way to the panel gets it only if the mouse rests there, and one it goes along to at once", () =>
+    Effect.gen(function*() {
+      const ways = [
+        { to: [400, 120], rests: true, opened: "products" },
+        { to: [130, 24], rests: false, opened: "products" },
+        { to: [130, 24], rests: true, opened: "solutions" },
+        { to: [130, 8], rests: false, opened: "solutions" }
+      ] as const
+      for (const { opened, rests, to } of ways) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { log } = yield* mountPage()
+          const place = yield* layout
+          const placed = () =>
+            [
+              { element: byId("products-last"), box: [0, 30, 520, 200] },
+              { element: byId("products"), box: [0, 0, 90, 30] },
+              { element: byId("solutions"), box: [90, 0, 90, 30] }
+            ] as const
+          const move = traveller((x, y) =>
+            placed().find(({ box: [left, top, width, height], element }) =>
+              element !== null && x >= left && x < left + width && y >= top && y < top + height
+            )?.element ?? document.body
+          )
+          placed().slice(1).forEach(({ box, element }) => place(element, ...box))
+          move(60, 8)
+          yield* TestClock.adjust("50 millis")
+          yield* tick
+          const positioner = byId("products-last").closest("[role=presentation]")!
+          place(positioner, 0, 30, 520, 200)
+          for (let i = 1; i <= 6; i++) move(60 + (to[0] - 60) * i / 6, 8 + (to[1] - 8) * i / 6)
+          if (rests) yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 100)))
+          else yield* Effect.promise(() => Promise.resolve())
+          assert.deepStrictEqual(
+            log(),
+            ["RequestedOpen products trigger-hover"].concat(
+              opened === "solutions" ? ["RequestedOpen solutions trigger-hover"] : []
+            ),
+            JSON.stringify({ to, rests })
+          )
+        }))
+      }
     }))
 
   it.effect("a hover switch the consumer turns down leaves the pressed panel as it was", () =>
