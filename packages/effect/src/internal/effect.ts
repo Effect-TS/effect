@@ -6019,35 +6019,36 @@ export const runSyncExitWith = <R>(context: Context.Context<R>) => {
     if (effectIsExit(effect)) return effect
     // Every fiber has its own dispatcher. During the call they queue their runs
     // here instead of in microtasks, so fibers take turns as under `runFork`.
-    const runs: Array<() => void> = []
-    let index = 0
+    // A dispatcher has at most one run queued, and removes it when flushed.
+    const runs = new Set<() => void>()
     let running = true
     const scheduler = new Scheduler.MixedScheduler("sync", (run) => {
       if (!running) return Scheduler.setMicrotask(run)
-      runs.push(run)
-      // A run made redundant by a flush finds no tasks, so it needs no cancelling
-      return constVoid
+      runs.add(run)
+      return () => runs.delete(run)
     })
     try {
       const fiber = runFork(effect, { scheduler }) as FiberImpl<A, E>
       do {
-        while (!fiber._exit && index < runs.length) {
-          runs[index++]()
-          // Drop finished runs in bulk, as removing them one by one is quadratic
-          if (index === 1024) {
-            runs.splice(0, index)
-            index = 0
-          }
+        // Also visits the runs added along the way
+        for (const run of runs) {
+          if (fiber._exit) break
+          runs.delete(run)
+          run()
         }
         // Starts fibers the root forked just before it exited, and resumes a
         // root that yielded to another scheduler
         fiber._dispatcher?.flush()
-      } while (!fiber._exit && index < runs.length)
+      } while (!fiber._exit && runs.size > 0)
       return fiber._exit ?? exitDie(new AsyncFiberError(fiber))
     } finally {
       // Fibers that outlive the call continue in microtasks
       running = false
-      for (; index < runs.length; index++) Scheduler.setMicrotask(runs[index])
+      for (const run of runs) {
+        Scheduler.setMicrotask(() => {
+          if (runs.delete(run)) run()
+        })
+      }
     }
   }
 }

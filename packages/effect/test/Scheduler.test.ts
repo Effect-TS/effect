@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, it, vi } from "@effect/vitest"
-import { Cause, Context, Effect, Exit, Fiber } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Queue } from "effect"
 import * as Scheduler from "effect/Scheduler"
 
 describe("Scheduler", () => {
@@ -69,6 +69,21 @@ describe("Scheduler", () => {
     assert.strictEqual(turns, 1)
     await Effect.runPromise(Fiber.join(fiber))
     assert.strictEqual(turns, 10)
+  })
+
+  it("work scheduled after runSync returns waits for earlier microtasks", async () => {
+    const [queue, fiber] = Effect.runSync(Effect.gen(function*() {
+      const queue = yield* Queue.unbounded<number>()
+      const fiber = yield* Effect.forkDetach(Queue.take(queue))
+      return [queue, fiber] as const
+    }))
+
+    const interrupted = Promise.resolve().then(() => fiber.interruptUnsafe())
+    Queue.offerUnsafe(queue, 1)
+    await interrupted
+
+    assert.isTrue(Exit.hasInterrupts(await Effect.runPromise(Fiber.await(fiber))))
+    assert.strictEqual(Queue.sizeUnsafe(queue), 1)
   })
 
   it("runSyncExit does not schedule timers after yielding", () => {
