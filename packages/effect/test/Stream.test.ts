@@ -6507,11 +6507,13 @@ describe("Stream", () => {
       start: (stream: Stream.Stream<number>) => Effect.Effect<Effect.Effect<unknown>, never, Scope.Scope>
     ) {
       let pulled = 0
-      let finalized = false
+      let sourceExit: Exit.Exit<unknown, unknown> | undefined
       const close = yield* Stream.fromEffectRepeat(Effect.map(Effect.sleep("10 millis"), () => ++pulled)).pipe(
-        Stream.ensuring(Effect.sync(() => {
-          finalized = true
-        })),
+        Stream.onExit((exit) =>
+          Effect.sync(() => {
+            sourceExit = exit
+          })
+        ),
         start
       )
       yield* TestClock.adjust("15 millis")
@@ -6519,7 +6521,7 @@ describe("Stream", () => {
       yield* close
       yield* TestClock.adjust("1 second")
       assert.isAtMost(pulled, 2)
-      strictEqual(finalized, true)
+      deepStrictEqual(sourceExit, Exit.void)
     })
 
     it.effect("runIntoPubSub - stops pulling when its PubSub is ended or shut down", () =>
