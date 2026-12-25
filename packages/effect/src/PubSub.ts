@@ -1401,44 +1401,47 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
 export const takeAll = <A>(self: Subscription<A>): Effect.Effect<Arr.NonEmptyArray<A>> =>
   takeBatch(self, 1, Number.POSITIVE_INFINITY) as Effect.Effect<Arr.NonEmptyArray<A>>
 
-const takeBatch = <A>(self: Subscription<A>, min: number, max: number): Effect.Effect<Array<A>> =>
-  core.withFiber((fiber) => self.shutdownFlag.current ? Effect.interrupt : takeLoop(self, fiber, min, max, []))
+// `taken` holds the messages removed so far. It is only mutated when non-empty,
+// so the effect can run again when it starts empty.
+const takeBatch = <A>(
+  self: Subscription<A>,
+  min: number,
+  max: number,
+  taken: Array<A> = []
+): Effect.Effect<Array<A>> =>
+  core.withFiber((fiber) => self.shutdownFlag.current ? Effect.interrupt : takeAvailable(self, fiber, min, max, taken))
 
-// Removes messages until `taken` holds at least `min` of them, then delivers
-// them in the same step, as an interruption before the next step would lose them.
-const takeLoop = <A>(
+const takeAvailable = <A>(
   self: Subscription<A>,
   fiber: FiberImpl,
   min: number,
   max: number,
   taken: Array<A>
 ): Effect.Effect<Array<A>> => {
-  // A message received by waiting has also left space for publishers.
-  let removed = taken.length > 0
-  while (true) {
-    taken = appendAll(taken, self.replayWindow.takeN(max - taken.length))
-    if (self.pollers.length === 0 && taken.length < max) {
-      const polled = self.subscription.pollUpTo(max - taken.length)
-      removed = removed || polled.length > 0
-      taken = appendAll(taken, polled)
-    }
-    if (removed) {
-      self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-    }
-    if (taken.length >= min) {
-      return internalEffect.deliverExit(core.exitSucceed(taken), fiber)
-    } else if (!removed) {
-      const messages = taken
-      // `take` passes its message on in the step that removes it, and the loop
-      // continues in that step.
-      return Effect.flatMap(take(self), (message) => {
-        messages.push(message)
-        return takeLoop(self, fiber, min, max, messages)
-      })
-    }
-    // Releasing space may have let publishers add more messages.
-    removed = false
+  taken = appendAll(taken, self.replayWindow.takeN(max - taken.length))
+  const polled = self.pollers.length === 0 && taken.length < max
+    ? self.subscription.pollUpTo(max - taken.length)
+    : []
+  if (polled.length > 0) {
+    taken = appendAll(taken, polled)
+    self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
   }
+  if (taken.length >= min) {
+    // Deliver in the step that removed the messages, as an interruption before
+    // the next step would lose them.
+    return internalEffect.deliverExit(core.exitSucceed(taken), fiber)
+  } else if (polled.length > 0) {
+    // Publishers may have added more messages. Continue in a new step, so that an
+    // interruption applies before removing them.
+    return takeBatch(self, min, max, taken)
+  }
+  const wait = Effect.flatMap(
+    take(self),
+    (message) => takeAvailable(self, fiber, min, max, appendAll(taken, [message]))
+  )
+  // Start waiting in this step. After a yield, `take` could find new messages
+  // and remove one on its own, instead of the batch removing them together.
+  return (wait as any)[core.evaluate](fiber)[core.evaluate](fiber)
 }
 
 // Avoids copying `that` when `self` is empty.
@@ -1462,12 +1465,16 @@ const pollForItem = <A>(self: Subscription<A>) =>
     }
     set.add(self.pollers)
     MutableList.append(self.pollers, deferred)
-    self.strategy.completePollersUnsafe(
-      self.pubsub,
-      self.subscribers,
-      self.subscription,
-      self.pollers
-    )
+    // When others are waiting, any available messages are already being handed
+    // out. Doing so here too would grow the stack with every waiter.
+    if (self.pollers.length === 1) {
+      self.strategy.completePollersUnsafe(
+        self.pubsub,
+        self.subscribers,
+        self.subscription,
+        self.pollers
+      )
+    }
     if (deferred.effect) return resume(deferred.effect)
     deferred.resumes = [resume]
     return Effect.sync(() => MutableList.remove(self.pollers, deferred))
@@ -2571,6 +2578,7 @@ export class BackPressureStrategy<in out A> implements PubSub.Strategy<A> {
   publishers: MutableList.MutableList<
     readonly [A, Deferred.Deferred<boolean>, boolean]
   > = MutableList.make()
+  private isPublishing = false
 
   get shutdown(): Effect.Effect<void> {
     return Effect.withFiber((fiber) =>
@@ -2612,20 +2620,34 @@ export class BackPressureStrategy<in out A> implements PubSub.Strategy<A> {
     pubsub: PubSub.Atomic<A>,
     subscribers: PubSub.Subscribers<A>
   ): void {
-    let keepPolling = true
-    while (keepPolling && !pubsub.isFull()) {
-      const publisher = MutableList.take(this.publishers)
-      if (publisher === MutableList.Empty) {
-        keepPolling = false
-      } else {
-        const [value, deferred, last] = publisher
-        const published = pubsub.publish(value)
-        if (!published) MutableList.prepend(this.publishers, publisher)
+    // Fibers resumed below can release more space. The loop picks that up, so
+    // nested calls return instead of growing the stack with every message.
+    if (this.isPublishing) return
+    this.isPublishing = true
+    try {
+      while (this.publishers.length > 0 && !pubsub.isFull()) {
+        const published: Array<Deferred.Deferred<boolean>> = []
+        // Fill the space before notifying, so that waiting batches can take
+        // the messages together.
+        do {
+          const publisher = MutableList.take(this.publishers)
+          if (publisher === MutableList.Empty) break
+          const [value, deferred, last] = publisher
+          if (!pubsub.publish(value)) {
+            MutableList.prepend(this.publishers, publisher)
+            break
+          }
+          if (last) published.push(deferred)
+        } while (!pubsub.isFull())
         this.completeSubscribersUnsafe(pubsub, subscribers)
-        // Resuming the publisher can synchronously end the PubSub, so notify
+        // Resuming a publisher can synchronously end the PubSub, so notify
         // waiting subscribers first.
-        if (published && last) Deferred.doneUnsafe(deferred, Exit.succeed(true))
+        for (let i = 0; i < published.length; i++) {
+          Deferred.doneUnsafe(published[i], Exit.succeed(true))
+        }
       }
+    } finally {
+      this.isPublishing = false
     }
   }
 

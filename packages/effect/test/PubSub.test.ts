@@ -882,16 +882,44 @@ describe("PubSub", () => {
       assert.deepStrictEqual([received, yield* PubSub.takeUpTo(subscription, 5)], [[1, 2, 3, 4], [5]])
     }))
 
-  it.effect("a waiting takeBetween receives a large backpressured publishAll", () =>
+  it.effect("a takeBetween below its minimum stops removing messages once interrupted", () =>
     Effect.gen(function*() {
-      const values = Array.makeBy(5000, (i) => i)
       const pubsub = yield* PubSub.bounded<number>(1)
       const subscription = yield* PubSub.subscribe(pubsub)
-      const taker = yield* Effect.forkChild(PubSub.takeBetween(subscription, values.length, values.length), {
-        startImmediately: true
-      })
-      yield* PubSub.publishAll(pubsub, values)
-      assert.deepStrictEqual(yield* Fiber.join(taker), values)
+      const latch = yield* Latch.make()
+      yield* PubSub.publish(pubsub, 1)
+      const taker = yield* latch.await.pipe(
+        Effect.andThen(PubSub.takeBetween(subscription, 3, 3)),
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* PubSub.publish(pubsub, 2).pipe(
+        Effect.andThen(Fiber.interrupt(taker)),
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* latch.open
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(taker)))
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 3), [2])
+    }))
+
+  it.effect("waiting takes receive a large backpressured publishAll", () =>
+    Effect.gen(function*() {
+      const values = Array.makeBy(5000, (i) => i)
+      const consumers: ReadonlyArray<(subscription: PubSub.Subscription<number>) => Effect.Effect<Array<number>>> = [
+        PubSub.takeBetween(values.length, values.length),
+        (subscription) => Effect.forEach(values, () => PubSub.take(subscription)),
+        (subscription) =>
+          Effect.map(
+            Effect.forEach(values, () => PubSub.takeBetween(subscription, 1, 1), { concurrency: "unbounded" }),
+            Array.flatten
+          )
+      ]
+      for (const consume of consumers) {
+        const pubsub = yield* PubSub.bounded<number>(1)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const consumer = yield* Effect.forkChild(consume(subscription), { startImmediately: true })
+        yield* PubSub.publishAll(pubsub, values)
+        assert.deepStrictEqual(yield* Fiber.join(consumer), values)
+      }
     }))
 
   it.effect("batch takes accept a waiter completed with a non-Exit effect", () =>
