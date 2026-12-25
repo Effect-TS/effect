@@ -16,7 +16,7 @@ export interface ResolvedConfig {
   readonly path: string | undefined
   readonly ssl: boolean | ConnectionOptions
   readonly sslOptional: boolean
-  readonly channelBinding: ChannelBinding
+  readonly channelBinding: ChannelBinding | undefined
   readonly username: string
   readonly password: Redacted.Redacted | Effect.Effect<Redacted.Redacted> | undefined
   readonly scramSlot: ScramSlot | undefined
@@ -80,7 +80,7 @@ export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, Sq
       return Effect.fail(configError("No username configured"))
     }
     const ssl = options.ssl ?? (url.ssl === "prefer" ? true : url.ssl ?? false)
-    const channelBinding = options.channelBinding ?? url.channelBinding ?? "prefer"
+    const channelBinding = options.channelBinding ?? url.channelBinding
     if (channelBinding === "require" && ssl === false) {
       return Effect.fail(
         configError("Channel binding is required but TLS is off. Set sslmode=require in the URL, or the ssl option")

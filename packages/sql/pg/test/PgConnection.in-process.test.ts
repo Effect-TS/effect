@@ -1518,18 +1518,25 @@ describe("PgConnection in-process server", () => {
           expectedGs2Header: "p=tls-server-end-point,,"
         },
         {
-          name: "default with a SHA-384 certificate",
-          query: "",
+          name: "prefer with a SHA-384 certificate",
+          query: "?channel_binding=prefer",
           digest: "sha384",
           mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
           expectedGs2Header: "p=tls-server-end-point,,"
         },
         {
-          name: "default without a server offer",
-          query: "",
+          name: "prefer without a server offer",
+          query: "?channel_binding=prefer",
           digest: "sha256",
           mechanisms: ["SCRAM-SHA-256"],
           expectedGs2Header: "y,,"
+        },
+        {
+          name: "default",
+          query: "",
+          digest: "sha256",
+          mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
+          expectedGs2Header: "n,,"
         },
         {
           name: "disable",

@@ -107,17 +107,17 @@ export interface Config {
    *
    * **Details**
    *
-   * - `"prefer"` (the default) uses channel binding when the server offers it
-   *   over TLS.
+   * - `"disable"` (the default) never uses channel binding.
+   * - `"prefer"` uses channel binding when the server offers it over TLS. This is
+   *   the default of `psql` and other libpq clients.
    * - `"require"` fails unless a channel-bound login completes. It needs TLS and
    *   never sends the password to a server that asks for another method.
-   * - `"disable"` never uses channel binding.
    *
    * **Gotchas**
    *
-   * Logins fail behind a proxy that terminates TLS but forwards the server's
-   * `SCRAM-SHA-256-PLUS` offer, as they do with `psql`. Use `"disable"` if you
-   * trust the proxy.
+   * With `"prefer"` and `"require"`, logins fail behind a proxy that terminates
+   * TLS but forwards the server's `SCRAM-SHA-256-PLUS` offer, as they do with
+   * `psql`.
    */
   readonly channelBinding?: "disable" | "prefer" | "require" | undefined
   readonly database?: string | undefined
@@ -2587,7 +2587,7 @@ const connect = (
           return
         }
         case "AuthenticationSASL": {
-          const binding = encrypted && config.channelBinding !== "disable"
+          const binding = encrypted && (config.channelBinding === "prefer" || config.channelBinding === "require")
             ? tlsServerEndPoint(socket as Tls.TLSSocket)
             : undefined
           channelBound = binding !== undefined && message.mechanisms.includes(PgAuth.SCRAM_SHA_256_PLUS)
@@ -2595,7 +2595,7 @@ const connect = (
           if (!message.mechanisms.includes(mechanism)) {
             return failAuth(
               new Error(`Unsupported SASL mechanisms: ${message.mechanisms.join(", ")}`),
-              `PgConnection: Only ${PgAuth.SCRAM_SHA_256} is supported`
+              `PgConnection: Only ${PgAuth.SCRAM_SHA_256} and ${PgAuth.SCRAM_SHA_256_PLUS} are supported`
             )
           }
           const secret = password(channelBound)

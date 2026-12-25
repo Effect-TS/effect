@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer"
 import { createHash } from "node:crypto"
 import type { TLSSocket } from "node:tls"
 
@@ -58,8 +59,10 @@ const signatureDigest = (certificate: Buffer): string | undefined => {
  * `undefined` when its signature algorithm has no single digest (Ed25519).
  */
 export const tlsServerEndPoint = (socket: TLSSocket): Uint8Array | undefined => {
-  const certificate: Buffer | undefined = socket.getPeerCertificate()?.raw
-  if (certificate === undefined) return undefined
+  const raw: Uint8Array | undefined = socket.getPeerCertificate()?.raw
+  if (raw === undefined) return undefined
+  // Deno returns a plain Uint8Array
+  const certificate = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
   const digest = signatureDigest(certificate)
   return digest === undefined ? undefined : createHash(digest).update(certificate).digest()
 }
