@@ -6,6 +6,10 @@ import { BrowserHost, Html } from "effect/ui/html"
 import { NumberField, type NumberFieldProps } from "effect/ui/kit"
 import { container, notWebKit, popovers, tick } from "./utils/document.ts"
 
+// Groups of three, and of two and three, behind every group and decimal
+// separator, and the digits of four scripts.
+const locales = ["en-US", "de-DE", "de-CH", "fr-FR", "pt-PT", "sv-SE", "en-IN", "ar-EG", "fa-IR", "mr-IN"] as const
+
 const Value = Schema.NullOr(Schema.Number)
 const Message = UiSchema.TaggedEnum({
   Updated: { value: Value, reason: Schema.String },
@@ -247,6 +251,60 @@ describe("NumberField in a document", { concurrent: false }, () => {
       assert.strictEqual(input.value, "1,250.75")
       yield* tick
       assert.deepStrictEqual(taken(), [])
+    }))
+
+  it.effect("a pasted number keeps its value, whatever locale wrote it", () =>
+    Effect.gen(function*() {
+      // With a group and a fraction, so the separators tell which is which.
+      const values = [1234.5, -1234567.89]
+      for (const into of locales) {
+        const { input, taken } = yield* mount({ locale: into }, null)
+        for (const from of locales) {
+          for (const value of values) {
+            input.setSelectionRange(0, input.value.length)
+            paste(input, new Intl.NumberFormat(from, { minimumFractionDigits: 2 }).format(value))
+            yield* tick
+            assert.deepStrictEqual(taken(), [`updated ${value} input-paste`], `${from} into ${into}`)
+          }
+        }
+      }
+    }))
+
+  it.effect("pastes the one number in a text, and nothing from a text with more than one", () =>
+    Effect.gen(function*() {
+      const cases: ReadonlyArray<
+        readonly [text: string, value: number | null, props?: Omit<NumberFieldProps, "value">]
+      > = [
+        ["1 000", 1000],
+        ["1e3", 1000],
+        ["12%", 0.12],
+        ["25%", 0.25, { format: { style: "percent" } }],
+        ["25", 0.25, { format: { style: "percent" } }],
+        ["-$1,250.75", -1250.75],
+        ["(1,250.75)", -1250.75],
+        ["12,5", 12.5],
+        ["1.234", 1234, { locale: "de-DE" }],
+        ["1/2", null],
+        ["10:30", null],
+        ["2026-12-24", null],
+        ["24.12.2026", null],
+        ["+98 21 1234", null],
+        ["1,234.5.6", null]
+      ]
+      for (const [text, value, props] of cases) {
+        const { input, taken } = yield* mount({ locale: "en-US", ...props }, null)
+        paste(input, text)
+        yield* tick
+        assert.deepStrictEqual(taken(), value === null ? [] : [`updated ${value} input-paste`], text)
+      }
+
+      // Into a number that has a sign and a decimal separator already.
+      const { input } = yield* mount({ locale: "en-US" }, -12.5)
+      for (const text of ["-3", "4.5"]) {
+        input.setSelectionRange(5, 5)
+        paste(input, text)
+        assert.strictEqual(input.value, "-12.5")
+      }
     }))
 
   it.effect("accepts either apostrophe as the group separator only where the locale groups with one", () =>

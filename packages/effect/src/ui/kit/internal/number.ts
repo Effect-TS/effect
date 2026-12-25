@@ -1,4 +1,5 @@
 import * as BigDecimal from "../../../BigDecimal.ts"
+import * as Option from "../../../Option.ts"
 import { clamp } from "./range.ts"
 
 export type Locale = string | ReadonlyArray<string> | undefined
@@ -124,6 +125,7 @@ interface LocaleDetails {
   readonly group?: string | undefined
   readonly currency?: string | undefined
   readonly percentSign?: string | undefined
+  readonly unit?: string | undefined
   readonly exponentSeparator?: string | undefined
 }
 
@@ -241,6 +243,43 @@ export const parseNumber = (
   return Number.isFinite(parsed) ? parsed : null
 }
 
+const numerals = "[\\p{Nd}" + hanNumerals + "]+"
+const marks = "[.,．，٫٬" + apostropheSigns + "\\p{Zs}]"
+const anyMark = new RegExp(marks, "gu")
+const writtenNumbers = new RegExp(
+  "(?:" + numerals + "(?:" + marks + numerals + ")*|(?<![\\p{L}\\p{Nd}])[.,．٫]" + numerals + ")" +
+    "(?:[eE][-+]?" + numerals + ")?",
+  "gu"
+)
+
+// One character for the ways to write a mark.
+const markOf = (mark: string): string =>
+  spaceSeparator.test(mark) ? " " : apostrophe.test(mark) ? "'" : mark === "．" ? "." : mark === "，" ? "," : mark
+
+// The last group has three digits in every locale, and the ones before it two
+// or three.
+const isGrouped = ([first = "", ...rest]: ReadonlyArray<string>): boolean =>
+  rest.length === 0 || (/^[1-9]\d{0,2}$/.test(first) &&
+    rest.every(({ length }, index) => length === 3 || (length === 2 && index < rest.length - 1)))
+
+// Digits with marks between them, read by where the marks are, so a number of
+// another locale is read as it was meant. The field's own group decides for a
+// single mark that fits both ways, as in `1,234`.
+const readWritten = (written: string, ownGroup: string | undefined): Option.Option<BigDecimal.BigDecimal> => {
+  const [mantissa = "", power = "0"] = toAsciiDigits(written).split(/e/i)
+  const parts = mantissa.split(anyMark)
+  const between = Array.from(mantissa.match(anyMark) ?? [], markOf)
+  const last = between.at(-1)
+  const groups = between.slice(0, -1)
+  const alike = groups.every((mark) => mark === groups[0] && mark !== "٫")
+  const whole = isGrouped(parts) && alike && (last === undefined || (last !== "٫" && last === (groups[0] ?? last)))
+  const fraction = last !== undefined && /[.,٫]/.test(last) && alike && groups[0] !== last &&
+    isGrouped(parts.slice(0, -1))
+  if (!whole && !fraction) return Option.none()
+  const split = fraction && !(whole && ownGroup !== undefined && markOf(ownGroup) === last) ? -1 : parts.length
+  return BigDecimal.fromString(parts.slice(0, split).join("") + "." + parts.slice(split).join("") + "e" + power)
+}
+
 export interface Typing {
   readonly allowed: string
   readonly single: ReadonlyArray<string>
@@ -309,12 +348,52 @@ export const allowsText = (
   typing: Pick<Typing, "allowed">
 ): boolean => Array.from(text).every((character) => allowsCharacter(character, typing))
 
-export const allowedIn = (
+const signWithin = new RegExp(numerals + "\\s*[" + minusSigns + plusSigns + "]\\s*" + numerals, "u")
+
+const placesIn = (text: string): number => percent.test(text) ? 2 : permille.test(text) ? 3 : 0
+
+// A text put into a number leaves one: no sign between digits, and no second
+// decimal separator.
+export const staysNumber = (text: string, { single: [decimal = ""] }: Pick<Typing, "single">): boolean =>
+  !signWithin.test(text) && text.indexOf(decimal) === text.lastIndexOf(decimal)
+
+// The one number in a text, in marks the field reads, or nothing when the text
+// holds none, or several, such as a date.
+export const numberIn = (
   text: string,
-  typing: Pick<Typing, "allowed">
-): string =>
-  Array.from(text).filter((character) => allowsCharacter(character, typing))
-    .join("")
+  locale: Locale,
+  format: Format | undefined,
+  typing: Pick<Typing, "allowed" | "single">
+): string | undefined => {
+  const own = localeDetails(locale, { ...format, useGrouping: true })
+  let input = text.replace(formatControls, "").trim()
+  for (const label of readerOf(locale, format).labels) input = input.replaceAll(label, "")
+  input = input.replace(minuses, "-").replace(pluses, "+")
+  if (own.exponentSeparator !== undefined && own.exponentSeparator !== "") {
+    input = input.replaceAll(own.exponentSeparator, "e")
+  }
+  const [number, another] = input.matchAll(writtenNumbers)
+  if (number === undefined || another !== undefined) return undefined
+  const [written] = number
+  const before = input.slice(0, number.index)
+  const after = input.slice(number.index + written.length)
+  // The hyphen of a word, as in `A-5`, or the minus of a currency.
+  if (/\p{L}-[^\p{L}\s]*$/u.test(before)) return undefined
+  const negative = /^-\S|-[^\p{L}\s]*$/u.test(before) || (/^-\s+$/.test(before) && !/\p{L}/u.test(after)) ||
+    /^\s*-$/.test(after) || (/^\([^\p{L}]*$/u.test(before) && /^[^\p{L}]*\)$/u.test(after))
+  const amount = readWritten(written, own.group)
+  if (Option.isNone(amount)) return undefined
+  const beside = placesIn(/\S?\s*$/.exec(before)![0] + /^\s*\S?/.exec(after)![0])
+  const field = placesIn(own.percentSign ?? own.unit ?? "")
+  const scaled = beside === 0 ? amount.value : BigDecimal.make(amount.value.value, amount.value.scale + beside - field)
+  const sign = negative ? "-" : ""
+  const plain = sign + BigDecimal.format(scaled).replace(".", own.decimal)
+  const value = parseNumber(plain, locale, format)
+  // As it was written, where the field reads that as the same number.
+  return [text.trim(), sign + written].find((own) =>
+    allowsText(own, typing) && staysNumber(own, typing) && parseNumber(own, locale, format) === value
+  ) ?? plain
+}
 
 const navigationKeys = new Set([
   "Backspace",

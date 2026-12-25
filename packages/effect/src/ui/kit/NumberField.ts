@@ -84,10 +84,14 @@
  * digits, separators, signs, and the currency or unit. A second sign or
  * decimal separator is refused unless the selection replaces the first.
  * The digits of every script are read too, and so are a typed percent or
- * permille sign. Pasted text goes in at
- * the caret without the characters that may not be typed, and is dropped
- * unless the text then reads as a number. The buttons have
- * `tabindex="-1"`, as the arrows do their job from the input.
+ * permille sign. The buttons have `tabindex="-1"`, as the arrows do their job
+ * from the input.
+ *
+ * A paste puts the number in the pasted text at the caret, without the text
+ * around it. A number with the separators of another locale, such as
+ * `1.234,56` in an American field, is read as it was meant, and written with
+ * the field's own. Text with no number, or with more than one, such as a
+ * date, changes nothing.
  *
  * The input's `keydown` handler cancels the default of the stepping keys
  * and of a character that may not be typed, so the input gets every
@@ -220,7 +224,6 @@ import {
   withStyle
 } from "./internal/attributes.ts"
 import {
-  allowedIn,
   allowsKey,
   allowsText,
   type Format,
@@ -228,9 +231,11 @@ import {
   highest,
   type Locale as LocaleOption,
   lowest,
+  numberIn,
   parseNumber,
   type Range,
   rounded,
+  staysNumber,
   stepped,
   typingOf,
   validated
@@ -719,23 +724,19 @@ const TrackInput = Mount.makeStream(
         }
         const onPaste = (event: ClipboardEvent) => {
           if (event.defaultPrevented || current.locked) return
-          const pasted = allowedIn(
+          event.preventDefault()
+          const pasted = numberIn(
             event.clipboardData?.getData("text/plain") ?? "",
+            current.locale,
+            current.format as Format | undefined,
             current
           )
-          event.preventDefault()
-          if (pasted === "") return
+          if (pasted === undefined) return
           const start = node.selectionStart ?? node.value.length
           const end = node.selectionEnd ?? start
           const text = node.value.slice(0, start) + pasted +
             node.value.slice(end)
-          if (
-            parseNumber(
-              text,
-              current.locale,
-              current.format as Format | undefined
-            ) === null
-          ) return
+          if (!staysNumber(text, current)) return
           node.setRangeText(pasted, start, end, "end")
           Queue.offerUnsafe(
             queue,
