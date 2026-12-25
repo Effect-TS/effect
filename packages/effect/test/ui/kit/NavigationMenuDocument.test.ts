@@ -95,6 +95,9 @@ const Page = Html.component({
                       h.a.attr("id", `${navigationMenu.value}-first`)
                         .attr("href", "/first").children("First"),
                       navigationMenu.link({
+                        element: h.a.attr("id", `${navigationMenu.value}-second`).attr("href", "#second")
+                      }).children("Second"),
+                      navigationMenu.link({
                         element: h.a.attr("id", `${navigationMenu.value}-last`)
                           .attr("href", "#last"),
                         closeOnClick: true
@@ -189,6 +192,14 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       assert.strictEqual(focused(), "products-first")
       assert.isTrue(key("Tab", { shiftKey: true }))
       assert.strictEqual(focused(), "products")
+      for (const [forward, back] of [["ArrowDown", "ArrowUp"], ["ArrowRight", "ArrowLeft"]] as const) {
+        byId("products-second").focus()
+        assert.isTrue(key(forward))
+        assert.strictEqual(focused(), "products-last")
+        assert.isFalse(key(forward))
+        assert.isTrue(key(back))
+        assert.strictEqual(focused(), "products-second")
+      }
       byId("products-last").focus()
       assert.isTrue(key("Tab"))
       assert.strictEqual(focused(), "solutions")

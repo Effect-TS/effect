@@ -74,7 +74,9 @@
  * Right and Left in a horizontal menu, swapped when it is right-to-left, and
  * Down and Up in a vertical one. Enter and Space press a trigger. Down opens
  * the focused trigger's panel in a horizontal menu, and Right in a vertical
- * one, or Left when it is right-to-left. Focus stays on the trigger.
+ * one, or Left when it is right-to-left. Focus stays on the trigger. In a
+ * panel, Down and Right go to its next link and Up and Left to the one
+ * before, with Right and Left swapped when it is right-to-left.
  *
  * The popup is drawn after the list, so Tab takes the panel's stops as if
  * they followed the open trigger: Tab from the trigger goes to the panel's
@@ -101,8 +103,8 @@
  *
  * **Limits**
  *
- * - There are no submenus, no arrow keys inside a panel, and the panels
- *   other than the open one aren't in the page.
+ * - There are no submenus, and the panels other than the open one aren't in
+ *   the page.
  *
  * **Example** (A header with a Products panel and a plain Docs link)
  *
@@ -190,7 +192,7 @@ import { activeOf, elementOf, isHTMLElement, tabStopsIn } from "./internal/dom.t
 import { watchHoverArea } from "./internal/hoverArea.ts"
 import { onHover } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
-import { itemAttribute, linkAttrs, makeTrackArrowKeys, opensPanel } from "./internal/navigation.ts"
+import { itemAttribute, linkAttrs, makeTrackArrowKeys, moveFocus, opensPanel } from "./internal/navigation.ts"
 import { listenOutside } from "./internal/outside.ts"
 import { makeTrackPresence } from "./internal/presence.ts"
 import { sleep } from "./internal/sleep.ts"
@@ -511,7 +513,8 @@ const TrackPanelArgs = Schema.Struct({
   position: Positioning.TrackPositionArgs,
   scope: Schema.String,
   value: Schema.String,
-  delay: Schema.Number
+  delay: Schema.Number,
+  rtl: Schema.NullOr(Schema.Boolean)
 })
 
 type TrackPanelArgs = typeof TrackPanelArgs.Type
@@ -574,6 +577,8 @@ const watchPanel = (
       return element !== null && root.contains(element)
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      // A panel can lay its links out either way, so both pairs of arrows move through them in order.
+      ;[true, false].forEach((vertical) => moveFocus(node, event, { scope: args.scope, vertical, rtl: current.rtl }))
       if (
         event.key !== "Tab" || event.defaultPrevented || event.ctrlKey ||
         event.altKey || event.metaKey
@@ -915,7 +920,8 @@ export const NavigationMenu = Html.component({
           position: tracked,
           scope,
           value: props.value,
-          delay: props.delay ?? hoverDelay
+          delay: props.delay ?? hoverDelay,
+          rtl: provided(p.reads.direction)
         })
       )
     })
