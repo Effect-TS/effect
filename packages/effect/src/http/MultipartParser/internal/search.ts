@@ -1,18 +1,41 @@
 interface SearchState {
   readonly needle: Uint8Array
   readonly needleLength: number
+  // for each needle index, the length of the longest proper prefix of the needle
+  // that ends there
+  readonly prefixLengths: Uint32Array
 
   previousChunk: Uint8Array | undefined
   previousChunkLength: number
   matchIndex: number
 }
 
+// given that the last `matched` bytes are the start of the needle, returns how
+// many are after reading `byte`
+function advance(
+  needle: Uint8Array,
+  prefixLengths: Uint32Array,
+  matched: number,
+  byte: number
+): number {
+  while (matched > 0 && needle[matched] !== byte) {
+    matched = prefixLengths[matched - 1]
+  }
+  return needle[matched] === byte ? matched + 1 : matched
+}
+
 function makeState(needle_: string): SearchState {
   const needle = new TextEncoder().encode(needle_)
+  const prefixLengths = new Uint32Array(needle.length)
+  for (let i = 1, matched = 0; i < needle.length; i++) {
+    matched = advance(needle, prefixLengths, matched, needle[i])
+    prefixLengths[i] = matched
+  }
 
   return {
     needle,
     needleLength: needle.length,
+    prefixLengths,
     previousChunk: undefined,
     previousChunkLength: 0,
     matchIndex: 0
@@ -77,13 +100,11 @@ export function make(
   // the needle, or the chunk length if there is none
   function partialMatchStart(chunk: Uint8Array, pos: number): number {
     const chunkLength = chunk.length
-    let start = Math.max(pos, chunkLength - state.needleLength + 1)
-    for (; start < chunkLength; start++) {
-      let i = start
-      while (i < chunkLength && chunk[i] === state.needle[i - start]) i++
-      if (i === chunkLength) break
+    let matched = 0
+    for (let i = Math.max(pos, chunkLength - state.needleLength + 1); i < chunkLength; i++) {
+      matched = advance(state.needle, state.prefixLengths, matched, chunk[i])
     }
-    return start
+    return chunkLength - matched
   }
 
   function write(chunk: Uint8Array): void {
