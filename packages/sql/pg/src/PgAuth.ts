@@ -149,8 +149,11 @@ export interface ScramFirst {
   readonly password: string
   readonly clientNonce: string
   readonly clientFirstMessageBare: string
-  /** The `c=` attribute: base64 of the GS2 header and any channel binding data. */
-  readonly channelBinding: string
+  /**
+   * The `c=` attribute: base64 of the GS2 header and any channel binding data.
+   * Defaults to `"biws"`, the encoding of `n,,` (no channel binding).
+   */
+  readonly channelBinding?: string | undefined
 }
 
 /**
@@ -318,7 +321,7 @@ const scramContinueUnsafe = (
     }
   const clientKey = hmacSha256(saltedPassword.bytes, textEncoder.encode("Client Key"))
   const storedKey = sha256(clientKey)
-  const clientFinalMessageWithoutProof = `c=${state.channelBinding},r=${nonce}`
+  const clientFinalMessageWithoutProof = `c=${state.channelBinding ?? "biws"},r=${nonce}`
   const authMessage = textEncoder.encode(
     `${state.clientFirstMessageBare},${serverFirstMessage},${clientFinalMessageWithoutProof}`
   )
