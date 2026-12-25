@@ -48,6 +48,9 @@ export const GuidePageNoDeps = Html.component({
       h.h1(frontmatter?.title ?? "Guide"),
       // `decodeDocument` caches per module, so calling it in `view` is cheap.
       Markdown.view(h, Markdown.decodeDocument(guide), {
+        // Gives headings the ids that `Markdown.headings(document)` lists, so
+        // `#anchor` links and a table of contents have targets.
+        headingIds: true,
         // Override only the nodes that need app markup. The rest keep their
         // unstyled semantic elements.
         views: {

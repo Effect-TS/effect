@@ -579,6 +579,114 @@ export const encodeDocument: (document: Document) => DocumentEncoded = Schema
   .encodeSync(Document)
 
 /**
+ * The plain text of inline content, without its formatting. An image is its
+ * `alt`, an inline island is the text of its label, and a hard line break is
+ * a space.
+ *
+ * @stability experimental
+ * @category getters
+ * @since 4.2.3
+ */
+export const text = (inlines: ReadonlyArray<Inline>): string =>
+  inlines.map((node) => {
+    switch (node._tag) {
+      case "Text":
+      case "InlineCode":
+        return node.value
+      case "Image":
+        return node.alt
+      case "HardBreak":
+        return " "
+      default:
+        return text(node.content)
+    }
+  }).join("")
+
+/**
+ * One heading of a document, as `headings` lists it.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export interface HeadingEntry {
+  readonly id: string
+  readonly level: HeadingLevel
+  readonly text: string
+}
+
+/**
+ * Lists a document's headings in document order, including those inside
+ * lists, block quotes and islands, for a table of contents.
+ *
+ * **Details**
+ *
+ * Each `id` is the one `view` renders with the `headingIds` option. It is in
+ * the style of GitHub's heading anchors: the lowercase text without
+ * punctuation, with a hyphen for each space, and with `-1`, `-2` and so on
+ * added when an earlier heading has the same id. A heading without letters or
+ * numbers gets `section`.
+ *
+ * **Gotchas**
+ *
+ * A heading inside an island is listed even when the island renders nothing
+ * or leaves out its content, so other ids do not depend on the island views.
+ *
+ * **Example** (Listing the headings of a document)
+ *
+ * ```ts import.meta.vitest
+ * import { Result } from "effect"
+ * import { Markdown, MarkdownParser } from "effect/ui/html"
+ *
+ * const document = Result.getOrThrow(
+ *   MarkdownParser.parseMarkdown("# Setup\n\n## With `pnpm`\n\n# Setup")
+ * )
+ *
+ * Markdown.headings(document).map(({ id }) => id) // => ["setup", "with-pnpm", "setup-1"]
+ * ```
+ *
+ * @stability experimental
+ * @category getters
+ * @since 4.2.3
+ */
+export const headings = (document: Document): Array<HeadingEntry> => {
+  const entries: Array<HeadingEntry> = []
+  // The last suffix tried for each id, so many equal headings stay linear.
+  const suffixes = new Map<string, number>()
+  const uniqueId = (content: string): string => {
+    const slug = content.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\s-]/gu, "").replace(/\s/g, "-")
+    const base = /[\p{L}\p{N}]/u.test(slug) ? slug : "section"
+    let id = base
+    let suffix = suffixes.get(base) ?? 0
+    while (suffixes.has(id)) {
+      id = `${base}-${++suffix}`
+    }
+    suffixes.set(base, suffix)
+    suffixes.set(id, 0)
+    return id
+  }
+  const visit = (blocks: ReadonlyArray<Block>): void => {
+    for (const block of blocks) {
+      switch (block._tag) {
+        case "Heading": {
+          const content = text(block.content)
+          entries.push({ id: uniqueId(content), level: block.level, text: content })
+          break
+        }
+        case "List":
+          for (const item of block.items) visit(item.blocks)
+          break
+        case "Blockquote":
+        case "Island":
+          visit(block.blocks)
+      }
+    }
+  }
+  visit(document.blocks)
+  return entries
+}
+
+/**
  * The attribute schema of one island: a struct over the directive's string
  * attributes. Use transforming fields, such as `Schema.NumberFromString`,
  * to decode past strings.
@@ -617,7 +725,8 @@ export type InlineContent<Msg, R = never> = ReadonlyArray<
 /**
  * One view per node. A container's view receives its rendered content
  * after the node. A code block's view receives its occurrence index, in
- * document order, for ids that must differ per block.
+ * document order, for ids that must differ per block. A heading's view
+ * receives its id when the `headingIds` option is on.
  *
  * @stability experimental
  * @category views
@@ -657,7 +766,8 @@ export interface Views<Msg, R = never> {
   readonly Heading: (
     h: Html.H<Msg>,
     heading: Heading,
-    content: InlineContent<Msg, R>
+    content: InlineContent<Msg, R>,
+    id?: string
   ) => View.Content<Msg, R>
   readonly Paragraph: (
     h: Html.H<Msg>,
@@ -767,6 +877,10 @@ export type Islands<Msg, R = never> = Readonly<
  * `InlineR` is the services the inline island views need, kept apart from
  * `R` so that the two records can need different services.
  *
+ * `headingIds` gives each heading the `id` that `headings` lists for it, so
+ * that `#anchor` links have a target. It is off by default. An override of
+ * `Heading` receives the id as its last argument and sets it itself.
+ *
  * @stability experimental
  * @category views
  * @since 4.2.0
@@ -775,6 +889,7 @@ export interface ViewConfig<Msg, R = never, InlineR = R> {
   readonly views?: Partial<Views<Msg, R>> | undefined
   readonly islands?: Islands<Msg, R> | undefined
   readonly inlineIslands?: Islands<Msg, InlineR> | undefined
+  readonly headingIds?: boolean | undefined
 }
 
 const textAlign = {
@@ -809,7 +924,7 @@ export const defaultViews: DefaultViews = {
       Option.getOrUndefined(title)
     ),
   // Cast to one builder type: `children` on a union of builders requires `unknown`.
-  Heading: (h, { level }, content) => (h[`h${level}`] as typeof h.h1).children(content),
+  Heading: (h, { level }, content, id) => (h[`h${level}`] as typeof h.h1).attr("id", id).children(content),
   Paragraph: (h, _paragraph, content) => h.p.children(content),
   CodeBlock: (h, { value }) => h.pre.children(h.code.children(value)),
   List: (h, { isOrdered, startNumber }, items) =>
@@ -932,6 +1047,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
   const views: Views<Msg, R> = { ...defaultViews, ...config.views }
   // The return type preserves both service requirements as `R | InlineR`.
   const inlineIslands = config.inlineIslands as Islands<Msg, any> | undefined
+  const entries = config.headingIds === true ? headings(document) : []
   const occurrences = new Map<string, number>()
   const nextOccurrence = (key: string): number => {
     const index = occurrences.get(key) ?? 0
@@ -968,6 +1084,9 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
             }
             break
           case "Heading":
+            nextOccurrence("Heading")
+            stack.push(node.content)
+            break
           case "Paragraph":
           case "Emphasis":
           case "Strong":
@@ -1039,7 +1158,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
   const block = (node: Block): View.Content<Msg, R> | undefined => {
     switch (node._tag) {
       case "Heading":
-        return views.Heading(h, node, inlines(node.content))
+        return views.Heading(h, node, inlines(node.content), entries[nextOccurrence("Heading")]?.id)
       case "Paragraph":
         return views.Paragraph(h, node, inlines(node.content))
       case "CodeBlock":
