@@ -751,6 +751,7 @@ const DrawerModel = Schema.Struct({
   dismissed: Schema.Boolean,
   strength: Schema.NullOr(Schema.Number),
   releases: Schema.Number,
+  rested: Schema.Boolean,
   height: Schema.Number,
   viewport: Schema.Number,
   fontSize: Schema.Number,
@@ -958,6 +959,7 @@ const TrackSwipeArgs = {
   height: Schema.Number,
   dismissed: Schema.Boolean,
   releases: Schema.Number,
+  rested: Schema.Boolean,
   area: Schema.Boolean
 }
 
@@ -1087,6 +1089,7 @@ const TrackSwipe = Mount.makeStream(
           node.style.setProperty(movementY, shown.y + "px")
         }
         const activate = (g: Gesture, touched: boolean) => {
+          registerSwipeVars(view)
           measure()
           g.active = true
           g.scale = scaleOf(node)
@@ -1451,6 +1454,9 @@ const TrackSwipe = Mount.makeStream(
           Effect.sync(() => {
             const previous = args
             args = next
+            // Registering restyles the whole document, so it waits until the
+            // drawer has come in, or until a swipe writes them every frame.
+            if (next.rested || next.area) registerSwipeVars(view)
             if (
               gesture !== null && (!next.open || !next.enabled || next.area)
             ) cancel()
@@ -1472,10 +1478,7 @@ const TrackSwipe = Mount.makeStream(
       })
     ).pipe(
       // Measure once the commit has shown the popup.
-      Stream.onStart(Effect.andThen(
-        Effect.sync(() => registerSwipeVars(node.ownerDocument.defaultView)),
-        afterHostCommit
-      ))
+      Stream.onStart(afterHostCommit)
     )
 )
 
@@ -1860,6 +1863,7 @@ export const Drawer = Html.component({
     dismissed: false,
     strength: null,
     releases: 0,
+    rested: false,
     height: 0,
     viewport: 0,
     fontSize: 16,
@@ -1935,7 +1939,7 @@ export const Drawer = Html.component({
         DrawerEvents.RequestedOpen({ triggerId, reason: "trigger-press" })
       ),
     RequestedCloseDialog: ($, { reason }) => $.emit(DrawerEvents.RequestedClose({ reason })),
-    SettledDialog: ($, { open }) => $.emit(DrawerEvents.Settled({ open }))
+    SettledDialog: ($, { open }) => $.evolve({ rested: open }).emit(DrawerEvents.Settled({ open }))
   },
   parts: (p, model) => {
     const props = p.props
@@ -2067,6 +2071,7 @@ export const Drawer = Html.component({
               height: model.height,
               dismissed: model.dismissed,
               releases: model.releases,
+              rested: model.rested,
               area: model.area !== null
             })))
 

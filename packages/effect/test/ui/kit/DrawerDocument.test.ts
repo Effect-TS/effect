@@ -812,24 +812,32 @@ describe("Drawer in a document", { concurrent: false }, () => {
       }
     }))
 
-  it.effect("registers the per-frame swipe variables as non-inheriting", () =>
+  it.effect("registers the per-frame swipe variables as non-inheriting, before a drawer enters or once it has", () =>
     Effect.gen(function*() {
-      const app = yield* inIframe
-      const registered: Array<string> = []
-      Object.defineProperty(app.ownerDocument.defaultView!, "CSS", {
-        configurable: true,
-        value: {
-          registerProperty: ({ name, inherits }: PropertyDefinition) => {
-            registered.push(name + (inherits ? " inherits" : ""))
-          }
-        }
-      })
-      yield* mount({ provider: true }, app)
-      assert.deepStrictEqual(registered.sort(), [
-        "--drawer-swipe-movement-x",
-        "--drawer-swipe-movement-y",
-        "--drawer-swipe-progress"
-      ])
+      // Registering restyles the document, which a drawer coming in would show.
+      for (const provider of [true, false]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const app = yield* inIframe
+          const doc = app.ownerDocument
+          const registered: Array<string> = []
+          Object.defineProperty(doc.defaultView!, "CSS", {
+            configurable: true,
+            value: {
+              registerProperty: ({ name, inherits }: PropertyDefinition) => {
+                const entering = doc.querySelector("[data-drawer-popup][data-starting-style]") !== null
+                registered.push(name + (inherits ? " inherits" : "") + (entering && !provider ? " entering" : ""))
+              }
+            }
+          })
+          yield* mount({ provider }, app)
+          yield* tick
+          assert.deepStrictEqual(registered.sort(), [
+            "--drawer-swipe-movement-x",
+            "--drawer-swipe-movement-y",
+            "--drawer-swipe-progress"
+          ], String(provider))
+        }))
+      }
     }))
 
   it.effect("writes the keyboard inset on the viewport while a field has the keyboard up", () =>
