@@ -76,6 +76,83 @@ describe("decodeDocument", () => {
   })
 })
 
+describe("text", () => {
+  it("joins the text of every inline node without its formatting", () => {
+    const [block] = parseMarkdown(
+      "Run *the **`build`*** ~~old~~ [script](/s) ![logo](/l.png)\\\nnow :Kbd[**Shift**]",
+      { inlineIslands: { Kbd: Schema.Struct({}) } }
+    ).blocks
+
+    assert(block._tag === "Paragraph")
+    assert.strictEqual(Markdown.text(block.content), "Run the build old script logo now Shift")
+  })
+})
+
+describe("headings", () => {
+  const ids = (...sourceLines: ReadonlyArray<string>) =>
+    Markdown.headings(parseMarkdown(sourceLines.join("\n\n"))).map(({ id }) => id)
+
+  it("lists headings in document order, including nested ones", () => {
+    const document = parseMarkdown(
+      lines(
+        "# Getting *started*",
+        "",
+        "- item",
+        "",
+        "  ## In a list",
+        "",
+        "> ### In a quote",
+        "",
+        ":::Note",
+        "#### In an island",
+        ":::",
+        "",
+        "Last",
+        "---"
+      )
+    )
+
+    assert.deepStrictEqual(Markdown.headings(document), [
+      { id: "getting-started", level: 1, text: "Getting started" },
+      { id: "in-a-list", level: 2, text: "In a list" },
+      { id: "in-a-quote", level: 3, text: "In a quote" },
+      { id: "in-an-island", level: 4, text: "In an island" },
+      { id: "last", level: 2, text: "Last" }
+    ])
+  })
+
+  it("makes ids from the lowercase text without punctuation", () => {
+    assert.deepStrictEqual(
+      ids(
+        "# What's new in v4.2?",
+        "# Q & A",
+        "# snake_case-name",
+        "# Über 日本語 हिन्दी",
+        "# Ⅳ part",
+        "# 2026",
+        "# &nbsp;Padded",
+        "Two\nlines\n==="
+      ),
+      ["whats-new-in-v42", "q--a", "snake_case-name", "über-日本語-हिन्दी", "ⅳ-part", "2026", "padded", "two-lines"]
+    )
+  })
+
+  it("keeps ids unique when a suffixed id is also a heading's own id", () => {
+    assert.deepStrictEqual(ids("# Foo", "# Foo 1", "# Foo", "# foo!", "# Foo 1"), [
+      "foo",
+      "foo-1",
+      "foo-2",
+      "foo-3",
+      "foo-1-1"
+    ])
+    assert.deepStrictEqual(ids("# Foo", "# Foo", "# Foo 1"), ["foo", "foo-1", "foo-1-1"])
+  })
+
+  it("names headings without letters or numbers", () => {
+    assert.deepStrictEqual(ids("# !!!", "#", "# 🎉", "# - -"), ["section", "section-1", "section-2", "section-3"])
+  })
+})
+
 const spyWarn = Effect.acquireRelease(
   Effect.sync(() => vi.spyOn(console, "warn").mockImplementation(() => undefined)),
   (spy) => Effect.sync(() => spy.mockRestore())
@@ -234,6 +311,47 @@ it.layer(TestHost.layer())("view", (it) => {
 
       assert.deepStrictEqual(received, ["Note-1", "Code-1"])
       expect(warn.mock.calls).toStrictEqual([[expect.stringContaining("No island view registered for \"Wrapper\"")]])
+    }))
+
+  it.effect("renders heading ids only with headingIds, matching headings past a hidden island", () =>
+    Effect.gen(function*() {
+      yield* spyWarn
+      const document = parseMarkdown(
+        lines("# Setup", "", ":::Hidden", "> ## Setup", ":::", "", "## Setup", "", "[Up](#setup)")
+      )
+      const withIds = yield* render(document, { headingIds: true })
+      const withoutIds = yield* render(document)
+
+      assert.strictEqual(
+        withIds,
+        "<div><h1 id=\"setup\">Setup</h1><h2 id=\"setup-2\">Setup</h2><p><a href=\"#setup\">Up</a></p></div>"
+      )
+      assert.strictEqual(withoutIds, withIds.replace(/ id="[^"]*"/g, ""))
+    }))
+
+  it.effect("keeps heading ids matched when an island view leaves out its content", () =>
+    Effect.gen(function*() {
+      const document = parseMarkdown(lines(":::Note", "# One", ":::", "", "# Two"))
+      const html = yield* render(document, { headingIds: true, islands: { Note: (h) => h.hr } })
+
+      assert.strictEqual(html, "<div><hr><h1 id=\"two\">Two</h1></div>")
+    }))
+
+  it.effect("passes heading ids to an override of Heading", () =>
+    Effect.gen(function*() {
+      const received: Array<string | undefined> = []
+      const views: Partial<Markdown.Views<never>> = {
+        Heading: (h, heading, content, id) => {
+          received.push(id)
+          return Markdown.defaultViews.Heading(h, heading, content, id)
+        }
+      }
+      const document = parseMarkdown("# Title")
+      const html = yield* render(document, { views, headingIds: true })
+      yield* render(document, { views })
+
+      assert.strictEqual(html, "<div><h1 id=\"title\">Title</h1></div>")
+      assert.deepStrictEqual(received, ["title", undefined])
     }))
 
   it.effect("renders registered islands with attributes, nested content, and per-name occurrence indices", () =>
