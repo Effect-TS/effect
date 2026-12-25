@@ -465,6 +465,9 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
   if (self.state.isShuttingDown) return
   self.state.isShuttingDown = true
   const releasing = (self as PoolImpl<A, E>)[Releasing]
+  // A release only fails when logging its failure does. Report that at the end,
+  // so it does not skip the other items or the wait.
+  const exits: Array<Exit.Exit<void>> = []
   for (const item of self.state.items) {
     if (item.refCount > 0) {
       item.finalizer = Effect.ensuring(item.finalizer, releasing.release(1))
@@ -474,7 +477,7 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
       self.state.items.delete(item)
       removeAvailable(self, item)
       self.state.invalidated.delete(item)
-      yield* item.finalizer
+      exits.push(yield* Effect.exit(item.finalizer))
     }
   }
   if (self.state.waiters.size > 0) {
@@ -485,6 +488,7 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
   // Give the permits back, so an `invalidate` that raced with the shutdown can
   // still finish.
   yield* releasing.withPermits(Number.MAX_SAFE_INTEGER)(Effect.void)
+  yield* internal.exitAsVoidAll(exits)
 })
 
 /**
