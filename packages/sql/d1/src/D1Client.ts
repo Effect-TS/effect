@@ -23,7 +23,7 @@ import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
 import type { Connection } from "effect/sql/SqlConnection"
-import { SqlError, UnknownError } from "effect/sql/SqlError"
+import { classifySqliteError, SqlError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
 
@@ -33,7 +33,22 @@ const ATTR_DB_OPERATION_BATCH_SIZE = "db.operation.batch.size"
 const ATTR_DB_QUERY_TEXT = "db.query.text"
 
 const classifyError = (cause: unknown, message: string, operation: string) =>
-  new UnknownError({ cause, message, operation })
+  classifySqliteError(sqliteCauseWithCode(cause), { message, operation })
+
+// D1 only exposes the SQLite codes at the end of the message:
+// `D1_ERROR: <message>: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`
+const sqliteCauseWithCode = (cause: unknown): unknown => {
+  if (!(cause instanceof Error) || "code" in cause || "errno" in cause) {
+    return cause
+  }
+  const match = /: (SQLITE_\w+)(?: \(extended: (SQLITE_\w+)\))?$/.exec(cause.message)
+  if (match === null) {
+    return cause
+  }
+  const code = match[2] ?? match[1]
+  const constraint = cause.message.slice(0, match.index).split("UNIQUE constraint failed: ")[1]
+  return Object.assign(cause, constraint === undefined ? { code } : { code, constraint })
+}
 
 /**
  * Unique runtime identifier used to tag `D1Client` values.
