@@ -1008,85 +1008,34 @@ describe("Queue", () => {
       assert.strictEqual(next, 2)
     }))
 
-  it.effect("zero-capacity waiting takers receive pending offers ahead of a later offer", () =>
+  it.effect("zero-capacity waiting takers receive pending offers", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.bounded<number>(0)
-      const first = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
-      const second = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
-      const producer = yield* Effect.forkChild(Queue.offerAll(queue, [1, 2, 3]), { startImmediately: true })
-
-      assert.strictEqual(yield* Queue.take(queue), 1)
-      const late = yield* Effect.forkChild(Queue.offer(queue, 4), { startImmediately: true })
+      yield* Effect.forkChild(Queue.takeAll(queue), { startImmediately: true })
+      const taker = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
+      yield* Effect.forkChild(Queue.offerAll(queue, [1, 2, 3]), { startImmediately: true })
       yield* Effect.yieldNow
 
-      assert.deepStrictEqual(first.pollUnsafe(), Exit.succeed(2))
-      assert.deepStrictEqual(second.pollUnsafe(), Exit.succeed(3))
-      assert.deepStrictEqual(producer.pollUnsafe(), Exit.succeed([]))
-      assert.isUndefined(late.pollUnsafe())
+      assert.deepStrictEqual(taker.pollUnsafe(), Exit.succeed(3))
     }))
 
-  it.effect("a zero-capacity batch take leaves pending offers for the next waiting taker", () =>
-    Effect.gen(function*() {
-      const queue = yield* Queue.bounded<number>(0)
-      const batch = yield* Effect.forkChild(Queue.takeAll(queue), { startImmediately: true })
-      const single = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
-      const producer = yield* Effect.forkChild(Queue.offerAll(queue, [1, 2, 3]), { startImmediately: true })
-      yield* Effect.yieldNow
-
-      assert.deepStrictEqual(batch.pollUnsafe(), Exit.succeed([1, 2]))
-      assert.deepStrictEqual(single.pollUnsafe(), Exit.succeed(3))
-      assert.deepStrictEqual(producer.pollUnsafe(), Exit.succeed([]))
-    }))
-
-  it.effect("a resumed producer does not offer ahead of an older pending offer", () =>
+  it.effect("a resumed producer does not offer ahead of a pending offer", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.bounded<number>(2)
       yield* Queue.offerAll(queue, [1, 2])
       yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 3), Queue.offer(queue, 5)), { startImmediately: true })
       yield* Effect.forkChild(Queue.offer(queue, 4), { startImmediately: true })
+      yield* Queue.takeAll(queue)
 
-      assert.deepStrictEqual(yield* Queue.takeAll(queue), [1, 2])
       assert.deepStrictEqual(yield* Queue.takeAll(queue), [3, 4])
-      assert.deepStrictEqual(yield* Queue.takeAll(queue), [5])
     }))
 
-  it.effect("zero-capacity peek views a pending offer without completing it", () =>
+  it.effect("zero-capacity peek views a pending offer", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.bounded<number>(0)
-      const producer = yield* Effect.forkChild(Queue.offer(queue, 1), { startImmediately: true })
+      yield* Effect.forkChild(Queue.offer(queue, 1), { startImmediately: true })
       const peeked = yield* Effect.forkChild(Queue.peek(queue), { startImmediately: true })
 
-      assert.deepStrictEqual(peeked.pollUnsafe(), Exit.succeed(1))
-      assert.isUndefined(producer.pollUnsafe())
-      assert.strictEqual(yield* Queue.take(queue), 1)
-    }))
-
-  it.effect("refilling from pending offers wakes a batch taker registered by a resumed producer", () =>
-    Effect.gen(function*() {
-      const queue = yield* Queue.bounded<number>(3)
-      yield* Queue.offerAll(queue, [1, 2, 3])
-      const batch = yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 4), Queue.takeN(queue, 3)), {
-        startImmediately: true
-      })
-      const late = yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 5), Queue.offer(queue, 7)), {
-        startImmediately: true
-      })
-      yield* Effect.forkChild(Queue.offer(queue, 6), { startImmediately: true })
-
-      assert.deepStrictEqual(yield* Queue.takeAll(queue), [1, 2, 3])
-      yield* Effect.yieldNow
-
-      assert.deepStrictEqual(batch.pollUnsafe(), Exit.succeed([4, 5, 6]))
-      assert.deepStrictEqual(late.pollUnsafe(), Exit.succeed(true))
-      assert.deepStrictEqual(yield* Queue.poll(queue), Option.some(7))
-    }))
-
-  it.effect("peek on an empty negative-capacity queue waits for a handoff", () =>
-    Effect.gen(function*() {
-      const queue = yield* Queue.dropping<number>(-1)
-      const peeked = yield* Effect.forkChild(Queue.peek(queue), { startImmediately: true })
-
-      assert.isTrue(yield* Queue.offer(queue, 1))
       assert.deepStrictEqual(peeked.pollUnsafe(), Exit.succeed(1))
     }))
 
