@@ -258,6 +258,7 @@ const Page = Html.component({
         view: (dialog) =>
           h.div(
             dialog.portal(h.div)?.children(
+              dialog.backdrop(h.div.attr("id", "backdrop")),
               dialog.popup(h.div).children(form)
             )
           )
@@ -746,6 +747,42 @@ describe("Combobox in a document", { concurrent: false }, () => {
         "RequestedInputValue \"\" input-clear"
       ])
     }).pipe(Effect.scoped))
+
+  it.effect("in a modal dialog, a press outside closes only the combobox", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ dialog: true })
+      type("a")
+      yield* tick
+      assert.isTrue(shown())
+      const backdrop = byId("backdrop")
+      press(backdrop, "mouse")
+      yield* tick
+      backdrop.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          composed: true,
+          detail: 1,
+          pointerType: "mouse"
+        })
+      )
+      yield* tick
+      assert.isFalse(shown())
+      assert.deepStrictEqual(log(), [
+        "RequestedInputValue \"a\" input-change",
+        "RequestedOpen input-change",
+        "RequestedClose outside-press",
+        "RequestedInputValue \"\" input-clear"
+      ])
+      click(backdrop, "mouse")
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "RequestedInputValue \"a\" input-change",
+        "RequestedOpen input-change",
+        "RequestedClose outside-press",
+        "RequestedInputValue \"\" input-clear",
+        "RequestedCloseDialog outside-press"
+      ])
+    }))
 
   for (const inline of [false, true]) {
     it.effect(`${inline ? "inline" : "popup"}: a still pointer leaves the keyboard highlight alone, and moving it highlights the item under it`, () =>

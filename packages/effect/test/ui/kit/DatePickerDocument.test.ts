@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlScheduler } from "effect/ui/html"
-import { DatePicker, DatePickerChangeReason, Field } from "effect/ui/kit"
+import { DatePicker, DatePickerChangeReason, Dialog, Field } from "effect/ui/kit"
 import { byId, click, container, inIframe, popovers, press, tick } from "./utils/document.ts"
 
 const utc = (iso: string) => DateTime.makeUnsafe(iso + "T00:00:00Z")
@@ -120,6 +120,105 @@ const Page = Html.component({
         Message.Closed()
       )
     )
+})
+
+const InDialogMessage = UiSchema.TaggedEnum({
+  RequestedOpenPicker: { reason: DatePickerChangeReason },
+  RequestedClosePicker: { reason: DatePickerChangeReason },
+  RequestedCloseDialog: { reason: Schema.String }
+})
+
+const InDialog = Html.component({
+  name: "InDialog",
+  props: Schema.Struct({ modal: Schema.Boolean }),
+  model: Schema.Struct({
+    dialog: Schema.Boolean,
+    picker: Schema.Boolean,
+    log: Schema.Array(Schema.String)
+  }),
+  message: InDialogMessage
+}).make({
+  init: () => ({ dialog: true, picker: false, log: [] }),
+  update: {
+    RequestedOpenPicker: ($, { reason }) =>
+      $.evolve({
+        picker: true,
+        log: [...$.model.log, `picker:open:${reason}`]
+      }),
+    RequestedClosePicker: ($, { reason }) =>
+      $.evolve({
+        picker: false,
+        log: [...$.model.log, `picker:close:${reason}`]
+      }),
+    RequestedCloseDialog: ($, { reason }) =>
+      $.evolve({
+        dialog: false,
+        log: [...$.model.log, `dialog:close:${reason}`]
+      })
+  },
+  view: (h, model) =>
+    Dialog(h, {
+      props: { open: model.dialog, modal: h.props.modal },
+      onEmit: {
+        RequestedOpen: () => undefined,
+        RequestedClose: ({ reason }) => InDialogMessage.RequestedCloseDialog({ reason }),
+        Settled: () => undefined
+      },
+      view: (dialog) =>
+        h.div(
+          h.button.attrs({ id: "outside", type: "button" }).children("Outside"),
+          dialog.portal(h.div)?.children(
+            dialog.backdrop(h.div.attr("id", "backdrop")),
+            dialog.popup(h.div.attr("id", "dialog-popup")).children(
+              DatePicker(h, {
+                props: {
+                  value: utc("2026-11-15"),
+                  open: model.picker,
+                  month: utc("2026-11-01"),
+                  today: utc("2026-11-26"),
+                  locale: "en-GB"
+                },
+                onEmit: {
+                  Picked: () => undefined,
+                  RequestedOpen: ({ reason }) => InDialogMessage.RequestedOpenPicker({ reason }),
+                  RequestedClose: ({ reason }) => InDialogMessage.RequestedClosePicker({ reason }),
+                  RequestedMonth: () => undefined
+                },
+                view: (datePicker) =>
+                  h.div(
+                    datePicker.input(h.input.attr("id", "input")),
+                    datePicker.trigger(h.button.attr("id", "trigger")),
+                    datePicker.positioner(h.div.attr("id", "positioner")).children(
+                      datePicker.popup(h.div).children(
+                        ...datePicker.months.map((month) =>
+                          month.grid(h.table).children(
+                            h.tbody(
+                              ...month.weeks.map((week) =>
+                                h.tr(
+                                  ...week.map((date) =>
+                                    month.cell({ element: h.td, date }).children(
+                                      month.day({
+                                        element: h.button.attr(
+                                          "id",
+                                          DateTime.formatIsoDateUtc(date)
+                                        ),
+                                        date
+                                      })
+                                    )
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+              })
+            )
+          )
+        )
+    })
 })
 
 const log = () => byId("log").textContent!.split("\n").filter((line) => line !== "")
@@ -270,4 +369,89 @@ describe("DatePicker in a document", { concurrent: false }, () => {
         Effect.provide(HtmlScheduler.layer({ budget: 0 }))
       ))
   }
+
+  it.effect("in a modal dialog, a mouse or touch press outside closes only the picker, and the next press closes the dialog", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const root = yield* BrowserHost.mountEffect(InDialog, { modal: true }, yield* container)
+      yield* tick
+      yield* open("2026-11-15")
+      const backdrop = byId("backdrop")
+      press(backdrop, "mouse")
+      yield* tick
+      backdrop.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          composed: true,
+          detail: 1,
+          pointerType: "mouse"
+        })
+      )
+      yield* tick
+      assert.deepStrictEqual(root.model()!.log, [
+        "picker:open:trigger-press",
+        "picker:close:outside-press"
+      ])
+      assert.isTrue(root.model()!.dialog)
+      assert.isFalse(shown())
+
+      yield* open("2026-11-15")
+      click(backdrop, "touch")
+      yield* tick
+      assert.deepStrictEqual(root.model()!.log, [
+        "picker:open:trigger-press",
+        "picker:close:outside-press",
+        "picker:open:trigger-press",
+        "picker:close:outside-press"
+      ])
+      assert.isTrue(root.model()!.dialog)
+      assert.isFalse(shown())
+
+      click(backdrop, "mouse")
+      yield* tick
+      assert.isFalse(root.model()!.dialog)
+      assert.deepStrictEqual(root.model()!.log, [
+        "picker:open:trigger-press",
+        "picker:close:outside-press",
+        "picker:open:trigger-press",
+        "picker:close:outside-press",
+        "dialog:close:outside-press"
+      ])
+    }))
+
+  it.effect("in a non-modal dialog, a press outside that moves focus closes only the picker", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const root = yield* BrowserHost.mountEffect(InDialog, { modal: false }, yield* container)
+      yield* tick
+      yield* open("2026-11-15")
+      const outside = byId("outside")
+      press(outside, "mouse")
+      yield* tick
+      outside.focus()
+      outside.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          composed: true,
+          detail: 1,
+          pointerType: "mouse"
+        })
+      )
+      yield* tick
+      assert.deepStrictEqual(root.model()!.log, [
+        "picker:open:trigger-press",
+        "picker:close:outside-press"
+      ])
+      assert.isTrue(root.model()!.dialog)
+      assert.isFalse(shown())
+
+      click(outside, "mouse")
+      yield* tick
+      assert.isFalse(root.model()!.dialog)
+      assert.deepStrictEqual(root.model()!.log, [
+        "picker:open:trigger-press",
+        "picker:close:outside-press",
+        "dialog:close:outside-press"
+      ])
+    }))
 })
