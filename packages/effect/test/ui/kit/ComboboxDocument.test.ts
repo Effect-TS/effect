@@ -95,7 +95,8 @@ const Config = Schema.Struct({
   grid: Schema.Boolean,
   inline: Schema.Boolean,
   modal: Schema.Boolean,
-  keepOpen: Schema.Boolean
+  keepOpen: Schema.Boolean,
+  autoHighlight: Schema.Boolean
 })
 type Config = typeof Config.Type
 
@@ -166,6 +167,7 @@ const Page = Html.component({
             required: h.props.required,
             grid: h.props.grid,
             inline: h.props.inline,
+            autoHighlight: h.props.autoHighlight,
             ...(h.props.modal ? { modal: true } : {})
           },
           onEmit: {
@@ -295,6 +297,7 @@ const mountPage = Effect.fnUntraced(function*(
     inline: false,
     modal: false,
     keepOpen: false,
+    autoHighlight: false,
     ...config
   }
   const root = yield* BrowserHost.mountEffect(Page, props, app)
@@ -789,6 +792,30 @@ describe("Combobox in a document", { concurrent: false }, () => {
         yield* tick
         assert.strictEqual(document.activeElement, input())
       }
+    }).pipe(Effect.scoped))
+
+  it.effect("clearing the search keeps its place: on the item just toggled, or on the first one selected", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ inputInPopup: true, multiple: true, autoHighlight: true })
+      byId("trigger").focus()
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      type("gr")
+      yield* tick
+      assert.strictEqual(highlighted(), "grape")
+      keydown(input(), "Enter")
+      yield* tick
+      assert.strictEqual(input().value, "")
+      assert.strictEqual(highlighted(), "grape")
+      type("ap")
+      yield* tick
+      assert.strictEqual(highlighted(), "apple")
+      type("")
+      yield* tick
+      assert.strictEqual(highlighted(), "grape")
+      keydown(input(), "Enter")
+      yield* tick
+      assert.deepStrictEqual(log().filter((line) => line.startsWith("Picked")), ["Picked grape", "Picked "])
     }).pipe(Effect.scoped))
 
   it.effect("with the input in the popup, a touch opens with focus on the popup, and Escape there closes it", () =>

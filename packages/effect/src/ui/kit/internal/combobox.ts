@@ -448,6 +448,33 @@ const highlight = <E, V extends string>(
   )
 }
 
+const chosenIn = <V extends string>(
+  props: Settings<unknown, V>,
+  shown: ReadonlyArray<Item<V>>
+): V | null => {
+  const chosen = new Set(valuesOf(props))
+  return shown.find((item) => chosen.has(item.value))?.value ?? null
+}
+
+// Highlights and scrolls to `target` in the whole list, which an emptied search is about to show.
+const highlightInAll = <E, V extends string>(
+  step: Step<E>,
+  props: Settings<E, V>,
+  target: (shown: ReadonlyArray<Item<V>>) => V | null
+): Step<E> => {
+  const emptied = { ...props, inputValue: "" }
+  const shown = shownOf(step.model, emptied)
+  return highlight(
+    step,
+    emptied,
+    shown,
+    target(shown),
+    "none",
+    true,
+    highlightedOf(step.model, props, shownOf(step.model, props))
+  )
+}
+
 const unhighlight = <E, V extends string>(
   step: Step<E>,
   props: Settings<E, V>,
@@ -503,8 +530,7 @@ const open = <E, V extends string>(
   const shown = shownOf(next.model, opened, true)
   let target: string | null = null
   if (reason !== "input-change" && !next.model.queryChanged) {
-    const chosen = new Set(valuesOf(props))
-    target = shown.find((item) => chosen.has(item.value))?.value ?? null
+    target = chosenIn(props, shown)
     if (
       target === null && reason === "list-navigation" &&
       (selectableOf(props) || autoOf(props))
@@ -590,7 +616,7 @@ const pick = <E, V extends string>(
     )
     if (props.inputValue.trim() === "") return added
     return props.inputInPopup === true
-      ? rewrite(added, props, "", "input-clear")
+      ? highlightInAll(rewrite(added, props, "", "input-clear"), props, () => item.value)
       : dismiss(added, props, "item-press", method)
   }
   const chosen = picked(step, props, item.value, "item-press")
@@ -719,6 +745,9 @@ const edit = <E, V extends string>(
       "input-change",
       "keyboard"
     )
+  }
+  if (query === "" && navigable && filledOf(props) && (inPopup || props.multiple === true)) {
+    return highlightInAll(next, props, (shown) => chosenIn(props, shown))
   }
   if (auto && typed) {
     return next.evolve({ active: null, autoFirst: query !== "" })
@@ -895,8 +924,9 @@ const following = (document: Document, list: () => HTMLElement | null) => {
     if (next === null || next.virtualized) return
     if (previous === null) reveal()
     else {
-      if (next.query !== previous.query) toTop()
-      if (next.active !== previous.active && next.scroll) reveal()
+      const searched = next.query !== previous.query
+      if (searched) toTop()
+      if ((searched || next.active !== previous.active) && next.scroll) reveal()
     }
   }
 }

@@ -148,6 +148,10 @@
  * highlighted does nothing. On the trigger and on a chip, keys held with Alt,
  * Ctrl or Meta are left to the browser.
  *
+ * An emptied search, by the user or, with `inputInPopup`, by a pick in a
+ * `multiple` combobox, keeps the place in the list: it highlights and
+ * scrolls to the first selected item, or the one just picked.
+ *
  * Form:
  *
  * With `name`, `required` or `autoComplete`, the input, or the trigger
