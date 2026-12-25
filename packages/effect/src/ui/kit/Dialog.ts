@@ -126,8 +126,8 @@
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.
  * - `modal: false`: the page stays usable, and the dialog asks to close when
- *   focus leaves it, including out of the page or to another of its
- *   triggers. In Tab order the popup follows the trigger it is open for,
+ *   focus leaves it, including out of the page, into an iframe or to another
+ *   of its triggers. In Tab order the popup follows the trigger it is open for,
  *   wherever its portal is drawn, in browsers where `showPopover` takes a
  *   `source` (Chrome 133+, Firefox 144+, Safari 26+). It keeps document
  *   order when drawn in place, in older browsers, and when it opens with
@@ -995,6 +995,16 @@ const TrackDialog = Mount.makeStream(
         if (!entering && !moved) reclaim(target)
         return true
       })
+      // Focus on `target` leaves a dialog that isn't modal, which asks to close.
+      // Only the active trigger keeps it open. A press on another one switches
+      // to it and is `ignored`.
+      const leave = (target: Node, event?: FocusEvent) => {
+        if (
+          current.modal === false && current.open && showed && !node.contains(target) &&
+          topmost("focus-out", event) && !inDialogAbove(stack, node, target) &&
+          current.dismissible && activeTrigger()?.contains(target) !== true
+        ) send(DialogMessage.FocusedOutside())
+      }
       // Moves between iframes send no event to the parent document.
       // Listen inside same-origin frames to reclaim focus before the next key.
       // Poll for cross-origin moves and to restore listeners after navigation.
@@ -1004,10 +1014,9 @@ const TrackDialog = Mount.makeStream(
         reclaim(focusedNow())
         // The document can't see into a closed root the dialog is in.
         let focused = activeOf(rootOf(node)) ?? activeOf(document)
-        if (
-          !current.open || current.modal !== true ||
-          focused?.localName !== "iframe"
-        ) return
+        if (focused?.localName !== "iframe") return
+        leave(focused)
+        if (!current.open || current.modal !== true) return
         if (!polling) {
           polling = true
           frame(() => {
@@ -1044,19 +1053,7 @@ const TrackDialog = Mount.makeStream(
         else if (isHTMLElement(target) && visited.push(target) > 20) {
           visited.shift()
         }
-        if (
-          focusInside || target === null || current.modal !== false ||
-          !current.open || !showed
-        ) return
-        if (
-          !topmost("focus-out", event) || inDialogAbove(stack, node, target) ||
-          (press !== undefined && target.contains(press.target))
-        ) return
-        // Only the active trigger keeps the dialog open. A press on another
-        // one switches to it and is `ignored`.
-        if (
-          current.dismissible && activeTrigger()?.contains(target) !== true
-        ) send(DialogMessage.FocusedOutside())
+        if (target !== null && (press === undefined || !target.contains(press.target))) leave(target, event)
       }
 
       const recover = () =>

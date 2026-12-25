@@ -1700,6 +1700,29 @@ describe("Dialog in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("a press in an iframe of the page closes a dialog that isn't modal, and one in its own iframe doesn't", () =>
+    Effect.gen(function*() {
+      const { app, log } = yield* mountPage({ modal: false })
+      const popup = app.querySelector(".popup-a")!
+      for (const [parent, asked] of [[popup, []], [app, ["RequestedClose a focus-out"]]] as const) {
+        const frame = parent.appendChild(document.createElement("iframe"))
+        // A press in an iframe sends the page the blur of its window alone.
+        const quiet = new AbortController()
+        for (const type of ["focus", "focusin", "focusout"]) {
+          window.addEventListener(type, (event) => event.stopImmediatePropagation(), {
+            capture: true,
+            signal: quiet.signal
+          })
+        }
+        frame.focus()
+        quiet.abort()
+        window.dispatchEvent(new Event("blur"))
+        yield* tick
+        assert.deepStrictEqual(dismissals(log()), asked)
+        assert.strictEqual(document.activeElement, frame)
+      }
+    }))
+
   it.effect("a touch that closes the dialog moves focus once it lifts, and leaves a field the tap focused", () =>
     Effect.gen(function*() {
       for (const focuses of [false, true]) {
