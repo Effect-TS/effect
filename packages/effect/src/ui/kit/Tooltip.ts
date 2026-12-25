@@ -114,7 +114,8 @@
  * `Positioning` module does the placing, and a popup of your own can use it.
  *
  * A tooltip opens once the pointer has rested on its trigger for `delay`. A
- * pointer that only crosses the trigger opens nothing.
+ * pointer that only crosses the trigger opens nothing. A tooltip whose trigger
+ * leaves the page asks to close.
  *
  * On its own, a tooltip waits its own `delay` on every hover. Below a
  * `TooltipProvider`, once one tooltip of the group
@@ -253,6 +254,7 @@ import { elementOf, listenTrees } from "./internal/dom.ts"
 import { onRest, watchHoverArea } from "./internal/hoverArea.ts"
 import { Point, pointOf } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
+import { watchRemoval } from "./internal/outside.ts"
 import { sleep } from "./internal/sleep.ts"
 import { layered } from "./internal/topLayer.ts"
 import * as Positioning from "./Positioning.ts"
@@ -415,6 +417,7 @@ const TriggerId = Schema.NullOr(Schema.String)
 const TooltipMessage = UiSchema.TaggedEnum({
   EnteredTrigger: { triggerId: TriggerId, at: Schema.NullOr(Point) },
   LeftTrigger: {},
+  RemovedTrigger: {},
   FocusedTrigger: { triggerId: TriggerId, visible: Schema.Boolean },
   BlurredTrigger: {},
   PressedTrigger: {},
@@ -488,6 +491,7 @@ const TrackTooltip = Mount.makeStream(
     args: Schema.Struct({
       position: Positioning.TrackPositionArgs,
       triggers: Schema.String,
+      active: Schema.String,
       delay: Schema.Number,
       hoverable: Schema.Boolean
     })
@@ -528,13 +532,20 @@ const TrackTooltip = Mount.makeStream(
                 )
               }
             })
-            return controller
+            const checkRemoval = watchRemoval(node, signal, () => current.active, () => {
+              Queue.offerUnsafe(queue, TooltipMessage.RemovedTrigger())
+            })
+            return { checkRemoval, controller }
           }).pipe(
-            Effect.tap(() =>
-              Effect.forkScoped(Stream.runForEach(changes, (next) => Effect.sync(() => (current = next))))
+            Effect.tap(({ checkRemoval }) =>
+              Effect.forkScoped(Stream.runForEach(changes, (next) =>
+                Effect.sync(() => {
+                  current = next
+                  checkRemoval()
+                })))
             )
           ),
-          (controller) => Effect.sync(() => controller.abort())
+          ({ controller }) => Effect.sync(() => controller.abort())
         )
       }),
       Positioning.trackPosition(
@@ -878,6 +889,8 @@ export const Tooltip = Html.component({
       }
       return entered.evolve({ at }).run(WaitBeforeOpening.make({ delay: delayOf($.props) }))
     },
+    RemovedTrigger: ($) =>
+      $.evolve({ onTrigger: false, hoverTrigger: null, focused: false, inArea: false }).emit(requestedClose),
     // While a hoverable tooltip shows, the pointer that leaves the trigger
     // is in the hover area, on its way to the popup, until the positioner's
     // mount says it has left.
@@ -1041,7 +1054,13 @@ export const Tooltip = Html.component({
       const layer = layered(decorated, tracked.topLayer !== false, shown)
       return shown
         ? layer.onMount(
-          TrackTooltip({ position: tracked, triggers, delay: delayOf(p.props), hoverable: hoverableBy(p.props) })
+          TrackTooltip({
+            position: tracked,
+            triggers,
+            active: triggerSelector,
+            delay: delayOf(p.props),
+            hoverable: hoverableBy(p.props)
+          })
         )
         : layer
     })

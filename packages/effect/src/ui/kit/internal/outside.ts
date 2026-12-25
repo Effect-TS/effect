@@ -1,4 +1,4 @@
-import { focusedOf, listenTrees } from "./dom.ts"
+import { focusedOf, listenTrees, rootOf } from "./dom.ts"
 import { onScrollbar } from "./interaction.ts"
 import { inKept } from "./topLayer.ts"
 
@@ -64,6 +64,35 @@ export const listenOutside = (
   }
   listenTrees(node, "focusout", onFocusOut, captured)
   signal.addEventListener("abort", () => clearTimeout(settle))
+}
+
+/**
+ * Calls `removed` once the element `selector` matched has left both `node`'s
+ * tree and the document, where a trigger drawn elsewhere can be, until
+ * `signal` aborts. Returns the check, to run when the selector changed.
+ */
+export const watchRemoval = (
+  node: Element,
+  signal: AbortSignal,
+  selector: () => string | null,
+  removed: () => void
+): () => void => {
+  const roots = Array.from(new Set([rootOf(node), node.ownerDocument]))
+  let drawn: string | null = null
+  const check = () => {
+    const now = selector()
+    if (now === null) return
+    if (roots.some((root) => root.querySelector(now) !== null)) drawn = now
+    else if (drawn === now) {
+      drawn = null
+      removed()
+    }
+  }
+  const page = new MutationObserver(check)
+  roots.forEach((root) => page.observe(root, { subtree: true, childList: true }))
+  signal.addEventListener("abort", () => page.disconnect())
+  check()
+  return check
 }
 
 export const releasedOutside = (

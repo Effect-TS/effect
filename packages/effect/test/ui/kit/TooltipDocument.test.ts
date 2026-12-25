@@ -725,6 +725,20 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.isTrue(open())
     }).pipe(Effect.scoped))
 
+  it.effect("closes once the trigger it is open for has left the page, and not for another", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      yield* geometry
+      const root = yield* BrowserHost.mountEffect(Shared, {}, yield* container)
+      yield* tick
+      byId("s2").remove()
+      yield* tick
+      assert.isTrue(root.model()!.open)
+      byId("s1").remove()
+      yield* tick
+      assert.isFalse(root.model()!.open)
+    }).pipe(Effect.scoped))
+
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
     Effect.gen(function*() {
       const root = yield* mountPage()

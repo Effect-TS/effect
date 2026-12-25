@@ -215,12 +215,12 @@ import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
 import { type Attributed, attrSelector, flag, idOf, idSelector, type Keyed, withStyle } from "./internal/attributes.ts"
 import { detachedChannel } from "./internal/detached.ts"
-import { elementOf, focusVisible, rootOf } from "./internal/dom.ts"
+import { elementOf, focusVisible } from "./internal/dom.ts"
 import { watchHoverArea } from "./internal/hoverArea.ts"
 import { lineUnder } from "./internal/inlineRect.ts"
 import { isHover, onHover, Point, pointOf } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
-import { listenOutside } from "./internal/outside.ts"
+import { listenOutside, watchRemoval } from "./internal/outside.ts"
 import { makeTrackPresence, returningFocus } from "./internal/presence.ts"
 import { sleep } from "./internal/sleep.ts"
 import { layered, portalBox, portalStyle } from "./internal/topLayer.ts"
@@ -730,11 +730,7 @@ const watchPointer = (
   changes: Stream.Stream<TrackPositionerArgs>
 ) =>
   Stream.callback<PreviewCardMessage>((queue) => {
-    // Triggers can be in the card's shadow root or, for detached triggers,
-    // in the document. Watch both trees for trigger removal.
-    const roots = new Set([rootOf(node), node.ownerDocument])
     let current = args
-    let removed = false
     const send = (message: PreviewCardMessage) => {
       Queue.offerUnsafe(queue, message)
     }
@@ -747,16 +743,6 @@ const watchPointer = (
     const onFocusOut = (event: FocusEvent) => {
       if (!within(event.relatedTarget)) send(PreviewCardMessage.BlurredPopup())
     }
-    const check = () => {
-      const active = current.active
-      if (
-        removed || active === null ||
-        Array.from(roots).some((root) => root.querySelector(active) !== null)
-      ) return
-      removed = true
-      send(PreviewCardMessage.RemovedTrigger())
-    }
-    const page = new MutationObserver(check)
     const controller = new AbortController()
     const { signal } = controller
     return Effect.acquireRelease(
@@ -780,22 +766,22 @@ const watchPointer = (
         })
         node.addEventListener("focusin", onFocusIn, { signal })
         node.addEventListener("focusout", onFocusOut, { signal })
-        roots.forEach((root) => page.observe(root, { subtree: true, childList: true }))
+        return watchRemoval(
+          node,
+          signal,
+          () => current.active,
+          () => send(PreviewCardMessage.RemovedTrigger())
+        )
       }).pipe(
-        Effect.tap(() =>
+        Effect.tap((checkRemoval) =>
           Effect.forkScoped(Stream.runForEach(changes, (next) =>
             Effect.sync(() => {
-              if (next.active !== current.active) removed = false
               current = next
-              check()
+              checkRemoval()
             })))
         )
       ),
-      () =>
-        Effect.sync(() => {
-          controller.abort()
-          page.disconnect()
-        })
+      () => Effect.sync(() => controller.abort())
     )
   })
 
