@@ -1149,11 +1149,13 @@ const TrackScrub = Mount.makeStream(
         } else {
           pointer = client
         }
-        travelled += current.vertical ? y : x
+        travelled += current.vertical ? -y : x
         if (Math.abs(travelled) < current.pixelSensitivity) return
-        travelled = 0
         moved = true
-        const amount = current.vertical ? -y : x
+        // Whole pixels, so a zoomed page steps by whole steps too. The rest
+        // of the way counts for the next event.
+        const amount = Math.trunc(travelled)
+        travelled -= amount
         if (amount !== 0) {
           Queue.offerUnsafe(
             queue,

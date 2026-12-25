@@ -427,12 +427,13 @@ describe("NumberField in a document", { concurrent: false }, () => {
         shiftKey: true
       })
       yield* tick
-      assert.deepStrictEqual(taken(), ["updated 9 scrub", "updated -21 scrub"])
+      // The two pixels between 14 and 12, by the large step.
+      assert.deepStrictEqual(taken(), ["updated 9 scrub", "updated -11 scrub"])
       pointer(window, "pointerup")
       yield* tick
-      assert.deepStrictEqual(taken(), ["committed -21 scrub"])
+      assert.deepStrictEqual(taken(), ["committed -11 scrub"])
       assert.isFalse(root.hasAttribute("data-scrubbing"))
-      assert.strictEqual(input.value, "-21")
+      assert.strictEqual(input.value, "-11")
       pointer(window, "pointermove", { clientX: 40, clientY: 30 })
       yield* tick
       assert.deepStrictEqual(taken(), [])
@@ -449,6 +450,19 @@ describe("NumberField in a document", { concurrent: false }, () => {
         "updated 9 scrub",
         "committed 9 scrub"
       ])
+    }))
+
+  it.effect("a scrub drag steps by its distance, however many events report it", () =>
+    Effect.gen(function*() {
+      for (const by of [0.75, 1, 3, 7, 84]) {
+        const { app, input } = yield* mount({ locale: "en-US" })
+        const area = app.querySelector<HTMLElement>(".scrub")!
+        pointer(area, "pointerdown", { clientX: 10, clientY: 10 })
+        for (let x = by; x <= 84; x += by) pointer(window, "pointermove", { clientX: 10 + x, clientY: 10 })
+        pointer(window, "pointerup")
+        yield* tick
+        assert.strictEqual(input.value, "89", `${by} px an event`)
+      }
     }))
 
   it.effect("ignores additional pointers during an active scrub drag", () =>
