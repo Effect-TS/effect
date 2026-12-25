@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
-import { DateTime, Effect } from "effect"
+import { DateTime, Effect, Layer, Schema } from "effect"
 import type { Component, Mount, View } from "effect/ui"
-import { View as V } from "effect/ui"
+import { UiSchema, View as V } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { HtmlScene } from "effect/ui/html/testing"
+import { HtmlPlay, HtmlScene, TestHtmlHost } from "effect/ui/html/testing"
 import { Calendar, CalendarEvents, type CalendarProps, DirectionProvider } from "effect/ui/kit"
-import { Locator, Story } from "effect/ui/testing"
+import { Locator, Story, TestHost } from "effect/ui/testing"
 
 type Parts = Component.Headless.Parts<typeof Calendar>
 type H = View.Helper<never, CalendarProps> & View.Tags<Html.Elements, never>
@@ -231,17 +231,18 @@ describe("Calendar", () => {
         "data-readonly": undefined
       })
       // min is Nov 5 and max is Nov 28, so both previous and next are disabled
+      // but stay focusable
       owns(scene, loc("prev"), {
         type: "button",
-        disabled: "",
-        "aria-disabled": undefined,
+        disabled: undefined,
+        "aria-disabled": "true",
         "aria-label": "Previous month",
         "data-disabled": ""
       })
       owns(scene, loc("next"), {
         type: "button",
-        disabled: "",
-        "aria-disabled": undefined,
+        disabled: undefined,
+        "aria-disabled": "true",
         "aria-label": "Next month",
         "data-disabled": ""
       })
@@ -761,8 +762,8 @@ describe("Calendar", () => {
 
       // Bounds inside Esfand 1404 (Feb 20 to Mar 20)
       scene.props(persian({ month: utc("2026-03-01"), min: utc("2026-02-25"), max: utc("2026-03-15") }))
-      owns(scene, loc("prev"), { disabled: "" })
-      owns(scene, loc("next"), { disabled: "" })
+      owns(scene, loc("prev"), { disabled: undefined, "aria-disabled": "true" })
+      owns(scene, loc("next"), { disabled: undefined, "aria-disabled": "true" })
     }))
 
   it.effect("shows multiple consecutive months with one tab stop, disabled duplicate outside days, and cross-grid keyboard navigation", () =>
@@ -886,7 +887,7 @@ describe("Calendar", () => {
         CalendarEvents.RequestedMonth({ month: utc("2027-01-01") })
       )
       scene.props(december({ max: utc("2027-01-31") }))
-      owns(scene, loc("next"), { disabled: "", "data-disabled": "" })
+      owns(scene, loc("next"), { disabled: undefined, "aria-disabled": "true", "data-disabled": "" })
 
       // Changing `months` keeps focus on a day still in its grid...
       scene.focus(dayIn(0, "2026-12-20"))
@@ -933,4 +934,63 @@ describe("Calendar", () => {
         "2026-12-02"
       ])
     }))
+
+  it.effect("keeps focus on previous or next when it reaches min or max", () =>
+    Effect.gen(function*() {
+      const Message = UiSchema.TaggedEnum({
+        RequestedMonth: { month: Schema.DateTimeUtc }
+      })
+
+      const BoundedCalendar = Html.component({
+        name: "BoundedCalendar",
+        model: Schema.Struct({ month: Schema.DateTimeUtc }),
+        message: Message
+      }).make({
+        init: () => ({ month: utc("2026-11-01") }),
+        update: {
+          RequestedMonth: ($, { month }) => $.evolve({ month })
+        },
+        view: (h, model) =>
+          Calendar(h, {
+            props: {
+              value: null,
+              month: model.month,
+              today: utc("2026-11-26"),
+              min: utc("2026-10-10"),
+              max: utc("2026-12-20"),
+              locale: "en-US"
+            },
+            onEmit: {
+              Picked: () => undefined,
+              RequestedMonth: ({ month }) => Message.RequestedMonth({ month })
+            },
+            view: (calendar) =>
+              calendar.root(h.div).children(
+                calendar.months[0].heading(h.h2.class("heading")).children(calendar.months[0].title),
+                calendar.previous(h.button.class("prev")).children("Prev"),
+                calendar.next(h.button.class("next")).children("Next")
+              )
+          })
+      })
+
+      const play = yield* HtmlPlay.make(BoundedCalendar, {})
+      const host = yield* TestHtmlHost.TestHtmlHost
+
+      const reachesBound = Effect.fnUntraced(function*(button: "prev" | "next", title: string) {
+        yield* play.focus(loc(button))
+        yield* play.click(loc(button))
+        yield* play.expect(loc("heading")).toHaveText(title)
+        assert.strictEqual(host.activeElement(), play.root.get(loc(button)))
+        // Pressing again at the bound does nothing
+        yield* play.click(loc(button))
+        yield* play.expect(loc("heading")).toHaveText(title)
+      })
+
+      yield* reachesBound("next", "December 2026")
+      yield* play.click(loc("prev"))
+      yield* reachesBound("prev", "October 2026")
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost.layer()))
+    ))
 })
