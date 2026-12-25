@@ -287,6 +287,35 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
     }).pipe(provideMigration(Db))
   })
 
+  it.effect("lets the event loop run while a fiber outlives a migration", () => {
+    const Table = IndexedDbTable.make({
+      name: "todo",
+      schema: Schema.Struct({ id: Schema.Number }),
+      keyPath: "id"
+    })
+    let fiber: Fiber.Fiber<boolean> | undefined
+    class Db extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), () =>
+      Effect.gen(function*() {
+        fiber = yield* Effect.forkDetach(Effect.gen(function*() {
+          let timerFired = false
+          setTimeout(() => {
+            timerFired = true
+          }, 0)
+          // Bounded, so that a regression fails instead of blocking the process
+          for (let i = 0; i < 10_000; i++) {
+            if (timerFired) return true
+            yield* Effect.yieldNow
+          }
+          return false
+        }))
+      }))
+    {}
+
+    return Effect.gen(function*() {
+      assert.isTrue(yield* Fiber.join(fiber!))
+    }).pipe(provideMigration(Db))
+  })
+
   it.effect("aborts the versionchange transaction when a migration fails", () => {
     const Table = IndexedDbTable.make({
       name: "entries",
@@ -325,11 +354,16 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       schema: Schema.Struct({ id: Schema.Number }),
       keyPath: "id"
     })
-    class Db extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), () =>
-      Effect.andThen(
-        Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10))),
-        Effect.fail("migration failed")
-      ))
+    class Db extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), (api) =>
+      Effect.callback<void, string>((resume) => {
+        // Opening hung only if the migration failed after the open request succeeded,
+        // which happens in the task after `complete`
+        api.transaction.addEventListener("complete", () => {
+          setImmediate(() =>
+            resume(Effect.fail("migration failed"))
+          )
+        })
+      }))
     {}
 
     return Effect.gen(function*() {

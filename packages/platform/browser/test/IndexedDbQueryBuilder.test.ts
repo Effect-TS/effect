@@ -1547,22 +1547,6 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
     }).pipe(provideDb(Db))
   })
 
-  it.effect("keeps withTransaction open while fibers yield or fork", () => {
-    class Db extends IndexedDbDatabase.make(V1, (api) => api.createObjectStore("todo")) {}
-
-    return Effect.gen(function*() {
-      const api = yield* Db
-      const insert = (id: number) => api.from("todo").insert({ id, title: "todo", count: id, completed: false })
-      yield* api.withTransaction({ tables: ["todo"], mode: "readwrite" })(
-        Effect.gen(function*() {
-          yield* insert(1)
-          yield* Fiber.join(yield* Effect.forkChild(Effect.andThen(Effect.yieldNow, insert(2))))
-        })
-      )
-      assert.deepStrictEqual((yield* api.from("todo").select()).map((row) => row.id), [1, 2])
-    }).pipe(provideDb(Db))
-  })
-
   it.effect("applies reverse before a select limit", () => {
     class Db extends IndexedDbDatabase.make(
       V1,

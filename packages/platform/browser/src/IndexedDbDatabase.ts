@@ -16,6 +16,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Effectable from "effect/Effectable"
 import * as Fiber from "effect/Fiber"
+import { constVoid } from "effect/Function"
 import * as Layer from "effect/Layer"
 import * as MutableRef from "effect/MutableRef"
 import * as Reactivity from "effect/reactivity/Reactivity"
@@ -498,9 +499,18 @@ const layer = <DatabaseName extends string>(
             Effect.provideService(IndexedDbQueryBuilder.IndexedDbTransaction, transaction)
           )
           // The transaction commits once control returns to the event loop with no
-          // pending requests, so fibers have to resume in microtasks.
-          fiber = runForkWith(effect, { scheduler: new Scheduler.MixedScheduler("sync") })
+          // pending requests, so fibers have to resume in microtasks. Fibers that
+          // outlive the migration go back to the previous scheduler.
+          let migrating = true
+          const dispatcher = Context.get(context, Scheduler.Scheduler).makeDispatcher()
+          const scheduler = new Scheduler.MixedScheduler("async", (f) => {
+            if (migrating) queueMicrotask(f)
+            else dispatcher.scheduleTask(f, 0)
+            return constVoid
+          })
+          fiber = runForkWith(effect, { scheduler })
           fiber.addObserver((exit) => {
+            migrating = false
             if (exit._tag === "Failure") {
               try {
                 transaction.abort()
