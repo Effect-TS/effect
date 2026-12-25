@@ -1012,6 +1012,29 @@ describe("Channel", () => {
         assert.deepStrictEqual(abortReason, Cause.die("finalizer"))
       }))
 
+    it.effect("nested pipeToOrFail aborts the writable with the original cause", () =>
+      Effect.gen(function*() {
+        let abortReason: unknown = undefined
+        yield* channel.pipe(
+          Channel.pipeToOrFail(
+            Channel.identity<readonly [number], never, void>().pipe(
+              Channel.pipeToOrFail(Channel.fromWritableStream<never, string, number>({
+                evaluate: () =>
+                  new WritableStream({
+                    abort(reason) {
+                      abortReason = reason
+                    }
+                  }),
+                onError: String
+              }))
+            )
+          ),
+          Channel.runDrain,
+          Effect.exit
+        )
+        assert.deepStrictEqual(abortReason, Cause.die("finalizer"))
+      }))
+
     it.live("fromTransformStream fails instead of hanging when closeOnDone is false", () =>
       Effect.gen(function*() {
         const exit = yield* channel.pipe(
@@ -1027,6 +1050,16 @@ describe("Channel", () => {
         assertExitFailure(exit, Cause.die("finalizer"))
       }))
   })
+
+  it.effect("catchDefect catches a Cause.Done defect that holds a cause", () =>
+    Effect.gen(function*() {
+      const defect = Cause.Done(Cause.die("defect"))
+      const caught = yield* Channel.die(defect).pipe(
+        Channel.catchDefect((defect) => Channel.succeed(defect)),
+        Channel.runCollect
+      )
+      assert.deepStrictEqual(caught, [defect])
+    }))
 
   describe("typed recovery with mixed causes", () => {
     class MixedError extends Data.TaggedError("MixedError") {}

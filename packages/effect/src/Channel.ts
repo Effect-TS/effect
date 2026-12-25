@@ -1864,7 +1864,9 @@ export const pullIntoWritableStream = <A, IE, E>(options: {
           // Keep upstream failures from `pipeToOrFail` encoded, as the cause can
           // still reach the error handlers of the other channel.
           options.onAbort?.(done.failure)
-          const reason = unwrapUpstreamFailure(done.failure)
+          // The writable is outside of any channel, so undo every nested encoding.
+          let reason: Cause.Cause<unknown> = done.failure
+          while (hasUpstreamFailure(reason)) reason = unwrapUpstreamFailure(reason)
           return Effect.promise(() => writer.abort(reason).catch(constVoid))
         }
       )
@@ -7184,12 +7186,19 @@ export const pipeToOrFail: {
 )
 
 // Upstream failures are hidden from downstream error handlers by encoding them
-// as a `Die(Cause.Done(cause))` defect, which is unwrapped again once the
-// downstream has exited.
+// as an `UpstreamFailure` defect, which is unwrapped again once the downstream
+// has exited. The class is private so that no other defect can match it.
+class UpstreamFailure {
+  readonly cause: Cause.Cause<unknown>
+  constructor(cause: Cause.Cause<unknown>) {
+    this.cause = cause
+  }
+}
+
 const isUpstreamFailure = (
   reason: Cause.Reason<unknown>
-): reason is Cause.Die & { readonly defect: Cause.Done<Cause.Cause<unknown>> } =>
-  reason._tag === "Die" && Cause.isDone(reason.defect) && Cause.isCause(reason.defect.value)
+): reason is Cause.Die & { readonly defect: UpstreamFailure } =>
+  reason._tag === "Die" && reason.defect instanceof UpstreamFailure
 
 /** @internal */
 export const hasUpstreamFailure = (cause: Cause.Cause<unknown>): boolean => cause.reasons.some(isUpstreamFailure)
@@ -7200,14 +7209,14 @@ export const upstreamFailureToDefect = <A, E, Done, R>(
 ): Pull.Pull<A, never, Done, R> =>
   Effect.catchCause(pull, (cause) => {
     const done = Pull.filterDone(cause)
-    return Result.isSuccess(done) ? Effect.failCause(cause) : Effect.die(Cause.Done(done.failure))
+    return Result.isSuccess(done) ? Effect.failCause(cause) : Effect.die(new UpstreamFailure(done.failure))
   }) as Pull.Pull<A, never, Done, R>
 
 /** @internal */
 export const unwrapUpstreamFailure = <E>(cause: Cause.Cause<E>): Cause.Cause<unknown> =>
   hasUpstreamFailure(cause)
     ? Cause.fromReasons(
-      cause.reasons.flatMap((reason) => isUpstreamFailure(reason) ? reason.defect.value.reasons : [reason])
+      cause.reasons.flatMap((reason) => isUpstreamFailure(reason) ? reason.defect.cause.reasons : [reason])
     )
     : cause
 
