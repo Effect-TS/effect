@@ -551,6 +551,20 @@ describe("Menu in a document", { concurrent: false }, () => {
         assert.deepStrictEqual(log(), open ? ["trigger-press"] : ["trigger-press", "cancel-open"], `${slip} px`)
       }).pipe(Effect.scoped)))
 
+  it.effect("Enter still held from opening the menu picks nothing, until it's pressed again", () =>
+    Effect.forEach([false, true], (filter) =>
+      Effect.gen(function*() {
+        const { log } = yield* mountCommands({ items: ["one", "two"], filter })
+        keydown(byId("commands"), "ArrowDown")
+        yield* tick
+        assert.isTrue(keydown(document.activeElement!, "Enter", { repeat: true }).defaultPrevented)
+        yield* tick
+        assert.deepStrictEqual(log(), ["list-navigation"])
+        keydown(document.activeElement!, "Enter")
+        yield* tick
+        assert.deepStrictEqual(log(), ["list-navigation", "picked one", "item-press"])
+      }).pipe(Effect.scoped)))
+
   it.effect("opens from the keyboard onto the first enabled item, moves focus across disabled items right away, and returns focus on Enter", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()

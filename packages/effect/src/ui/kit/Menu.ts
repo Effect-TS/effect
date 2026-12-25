@@ -117,7 +117,8 @@
  * vertical `Toolbar`, which moves focus with them. In the popup the
  * arrow keys of its `orientation`, Home and End move between items,
  * disabled ones included, and typing moves to the next item whose label
- * starts with what's typed. Enter and Space pick the highlighted item.
+ * starts with what's typed. Enter and Space pick the highlighted item. Enter
+ * held down since the menu opened picks nothing.
  * On a submenu trigger, the arrow key towards the submenu in the parent's
  * direction, Enter and Space open it, and in the submenu the arrow key
  * back in the submenu's direction closes it. Escape
@@ -1759,7 +1760,7 @@ const watch = (
       ) {
         event.preventDefault()
         event.stopPropagation()
-        item.click()
+        if (!event.repeat) item.click()
         return
       }
       const nav = keys(current.orientation, current.provider ?? rtl)
@@ -3376,7 +3377,10 @@ export const Menu = Html.component({
       })
 
     const keyMessage = (action: ItemAction | null) => (event: Html.KeyPayload) =>
-      event.composing || (event.key === "Enter" && action?.kind === "link")
+      event.key === "Enter" && event.repeat
+        // The Enter that opened the menu, still held down.
+        ? MenuMessage.PressedKey({ key: event.key, action: null })
+        : event.composing || (event.key === "Enter" && action?.kind === "link")
         ? undefined
         : !event.alt && !event.ctrl && !event.meta &&
             (event.key.startsWith("Arrow") || event.key === "Home" ||
