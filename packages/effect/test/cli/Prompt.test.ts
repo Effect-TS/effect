@@ -165,6 +165,60 @@ describe("Prompt.Date", () => {
 
       assert.deepStrictEqual(result, new Date(2024, 0, 5, 12))
     }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("keeps a month step in the next month when the day does not exist there", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 0, 31, 12)
+      yield* TestTerminal.inputKey("up")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "MM-DD" }))
+
+      assert.deepStrictEqual(result, new Date(2024, 1, 29, 12))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("keeps a month step back in the previous month when the day does not exist there", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2023, 2, 31, 12)
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "MM-DD" }))
+
+      assert.deepStrictEqual(result, new Date(2023, 1, 28, 12))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("moves a typed month to its last day when the day does not exist there", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 0, 31, 12)
+      yield* TestTerminal.inputText("4\n")
+
+      const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "MM-DD" }))
+
+      assert.deepStrictEqual(result, new Date(2024, 3, 30, 12))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("keeps a year step in February from Feb 29", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 1, 29, 12)
+      yield* TestTerminal.inputKey("up")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "YYYY-MM-DD" }))
+
+      assert.deepStrictEqual(result, new Date(2025, 1, 28, 12))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("rolls a December month step into January of the next year", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 11, 31, 12)
+      yield* TestTerminal.inputKey("up")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "MM-DD" }))
+
+      assert.deepStrictEqual(result, new Date(2025, 0, 31, 12))
+    }).pipe(Effect.provide(TestLayer)))
 })
 
 describe("Prompt.succeed", () => {
