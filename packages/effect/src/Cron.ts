@@ -14,7 +14,7 @@ import type * as DateTime from "./DateTime.ts"
 import * as Equal from "./Equal.ts"
 import * as Equ from "./Equivalence.ts"
 import { format as formatValue } from "./Formatter.ts"
-import { constFalse, constVoid, dual, pipe } from "./Function.ts"
+import { constVoid, dual, pipe } from "./Function.ts"
 import * as Hash from "./Hash.ts"
 import { type Inspectable, NodeInspectSymbol } from "./Inspectable.ts"
 import * as dateTime from "./internal/dateTime.ts"
@@ -55,9 +55,9 @@ const TypeId = "~effect/Cron"
  * **Gotchas**
  *
  * The policy does not apply to local times skipped when clocks move forward. A
- * matching time inside such a gap resolves to the instant after the gap, the
- * same under every policy, and near a gap `next` and `prev` are not guaranteed
- * to return the nearest matching instant.
+ * matching time inside such a gap is shifted forward by the length of the gap,
+ * the same under every policy. For example, a 02:30 schedule runs at 03:30 when
+ * clocks move from 02:00 to 03:00.
  *
  * **Example** (Running every occurrence of a repeated hour)
  *
@@ -907,25 +907,91 @@ const stepCron = (cron: Cron, now: DateTime.DateTime.Input | undefined, directio
   const zoned = dateTime.makeZonedUnsafe(start, {
     timeZone: useHostZone ? dateTime.zoneMakeLocal() : Option.getOrUndefined(cron.tz)
   })
-  if (cron.onDstOverlap !== "both") {
-    return searchCron(cron, zoned, direction, cron.onDstOverlap)
-  }
-  // Both occurrences are eligible, so the result is the nearest of the two
-  // single-occurrence searches in the search direction.
-  const earlier = searchCron(cron, zoned, direction, "earlier")
-  const later = searchCron(cron, zoned, direction, "later")
-  if (direction === "next") {
-    return earlier <= later ? earlier : later
-  }
-  return earlier >= later ? earlier : later
+  return new Date(searchCron(cron, zoned, direction))
 }
 
-const searchCron = (
-  cron: Cron,
-  zoned: DateTime.Zoned,
-  direction: "next" | "prev",
-  onDstOverlap: "earlier" | "later"
-): Date => {
+const dayMillis = 86_400_000
+
+const searchCron = (cron: Cron, zoned: DateTime.Zoned, direction: "next" | "prev"): number => {
+  const reverse = direction === "prev"
+  const zone = zoned.zone
+  const offsetAt = (millis: number): number => {
+    if (zone._tag === "Offset") {
+      return zone.offset
+    }
+    return zone.id === "UTC" ? 0 : dateTime.zonedOffset(dateTime.makeZonedUnsafe(millis, { timeZone: zone }))
+  }
+
+  // Finds the nearest occurrence around an offset change. Under a fixed offset,
+  // wall-clock order is instant order, so search under each offset, limited to
+  // the instants where its wall times count:
+  // - in a gap, skipped wall times keep the old offset for one gap length
+  // - in a fold, the policy can drop one of the two occurrences
+  const searchChange = (from: number, transition: number, before: number, after: number) => {
+    const repeated = before - after
+    const beforeEnd = repeated < 0 || cron.onDstOverlap === "later" ? transition - repeated : transition
+    const afterStart = repeated > 0 && cron.onDstOverlap === "earlier" ? transition + repeated : transition
+    const earlier = scanCalendar(cron, (reverse ? Math.min(from, beforeEnd) : from) + before, direction) - before
+    const later = scanCalendar(cron, (reverse ? from : Math.max(from, afterStart)) + after, direction) - after
+    const useEarlier = reverse
+      ? later < afterStart || earlier > later
+      : earlier < beforeEnd && earlier < later
+    return useEarlier ? { millis: earlier, offset: before } : { millis: later, offset: after }
+  }
+
+  // The first whole second under the new offset, given that the offset changes
+  // within a day of `near`.
+  const findTransition = (near: number, before: number): number => {
+    let lo = near - dayMillis
+    let hi = near + dayMillis
+    while (hi - lo > 1000) {
+      const mid = lo + Math.floor((hi - lo) / 2000) * 1000
+      if (offsetAt(mid) === before) {
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    return hi
+  }
+
+  // `next` returns the first occurrence at or after this second, `prev` the last
+  // one before it.
+  const start = reverse
+    ? Math.ceil(zoned.epochMilliseconds / 1000) * 1000
+    : Math.floor(zoned.epochMilliseconds / 1000) * 1000 + 1000
+
+  // Like DateTime disambiguation, assume at most one offset change within a day
+  // of an instant.
+  let before = offsetAt(start - dayMillis)
+  let after = offsetAt(start + dayMillis)
+  let candidate: { readonly millis: number; readonly offset: number }
+  if (before === after) {
+    candidate = { millis: scanCalendar(cron, start + before, direction) - before, offset: before }
+  } else {
+    const transition = findTransition(start, before)
+    candidate = searchChange(start, transition, before, after)
+    if (Math.abs(candidate.millis - transition) <= dayMillis) {
+      return candidate.millis
+    }
+  }
+
+  // The offset can change again on the way to the candidate. That does not
+  // affect which wall time matches, except around a change next to it.
+  before = offsetAt(candidate.millis - dayMillis)
+  after = offsetAt(candidate.millis + dayMillis)
+  if (before === after) {
+    return candidate.millis + candidate.offset - before
+  }
+  const from = reverse
+    ? Math.min(start, candidate.millis + dayMillis + 1000)
+    : Math.max(start, candidate.millis - dayMillis)
+  return searchChange(from, findTransition(candidate.millis, before), before, after).millis
+}
+
+// Finds the nearest matching wall time, encoded as UTC milliseconds: at or after
+// `wallMillis` for "next", before it for "prev". Expects a whole second.
+const scanCalendar = (cron: Cron, wallMillis: number, direction: "next" | "prev"): number => {
   const reverse = direction === "prev"
   const tick = reverse ? -1 : 1
   const table = cron[direction]
@@ -935,240 +1001,142 @@ const searchCron = (
     (next: number, current: number) => next < current :
     (next: number, current: number) => next > current
 
-  const utc = dateTime.isTimeZoneNamed(zoned.zone) && zoned.zone.id === "UTC"
-  // Going backward, a candidate inside a gap is left in place: it resolves to
-  // the instant after the gap, and the range check below rejects it when that
-  // instant is not before the input.
-  const adjustDst = utc || reverse ? constVoid : (current: Date) => {
-    const adjusted = dateTime.makeZonedUnsafe(current, {
-      timeZone: zoned.zone,
-      adjustForTimeZone: true
-    }).pipe(dateTime.toDate)
+  const current = new Date(reverse ? wallMillis - 1000 : wallMillis)
 
-    const drift = current.getTime() - adjusted.getTime()
-    if (drift > 0) {
-      current.setTime(current.getTime() + drift)
-    }
-  }
-
-  // Repeated wall times resolve to the occurrence chosen by the policy. Gaps
-  // resolve to the instant after the gap under either disambiguation.
-  const disambiguation = onDstOverlap === "later" ? "later" : "compatible"
-  const resolve = (wallMillis: number) =>
-    dateTime.makeZonedUnsafe(wallMillis, {
-      timeZone: zoned.zone,
-      adjustForTimeZone: true,
-      disambiguation
-    }).epochMilliseconds
-
-  // Inside a fold, wall-clock order differs from instant order, so a candidate
-  // can resolve to an instant on the wrong side of the input.
-  const isOutOfRange = utc ? constFalse : reverse ?
-    (wallMillis: number) => resolve(wallMillis) >= zoned.epochMilliseconds :
-    (wallMillis: number) => resolve(wallMillis) <= zoned.epochMilliseconds
-
-  // A fold near the input shows as a larger offset a day before it than a day
-  // after it (DateTime disambiguation assumes the same single transition).
-  // Inside a fold the resolved instant moves in the same direction as the wall
-  // time, so the rejected candidates form one interval no longer than the
-  // fold: when the wall time one fold length ahead is in range, binary search
-  // for the first second in range instead of stepping through the interval.
-  // Gaps break that ordering, so they keep stepping one second at a time.
-  let foldSeconds: number | undefined
-  const skipOutOfRange = (current: Date) => {
-    if (foldSeconds === undefined) {
-      const offsetAt = (millis: number) =>
-        dateTime.zonedOffset(dateTime.makeZonedUnsafe(millis, { timeZone: zoned.zone }))
-      foldSeconds = Math.floor(
-        (offsetAt(zoned.epochMilliseconds - 86_400_000) - offsetAt(zoned.epochMilliseconds + 86_400_000)) / 1000
-      )
-    }
-    const after = (seconds: number) => current.getTime() + tick * seconds * 1000
-    let outOfRange = 0
-    let inRange = 1
-    if (foldSeconds > 0 && !isOutOfRange(after(foldSeconds))) {
-      inRange = foldSeconds
-      while (inRange - outOfRange > 1) {
-        const mid = outOfRange + Math.floor((inRange - outOfRange) / 2)
-        if (isOutOfRange(after(mid))) {
-          outOfRange = mid
-        } else {
-          inRange = mid
-        }
-      }
-    }
-    current.setTime(after(inRange))
-  }
-
-  const result = dateTime.mutate(zoned, (current) => {
-    // When the input is in the occurrence the policy excludes, eligible
-    // instants of the same fold can lie behind its wall time in the search
-    // direction. Start from the wall time of the input under the policy's
-    // offset so they are visited; candidates that resolve on the wrong side
-    // of the input are skipped below.
-    const shift = utc ? 0 : zoned.epochMilliseconds - resolve(current.getTime())
-    if (reverse ? shift > 0 : shift < 0) {
-      current.setTime(current.getTime() + shift)
-    }
-
-    // Start from the nearest whole second strictly past the input in the search
-    // direction. Going backward, a fractional input already has one.
-    const offset = reverse && current.getUTCMilliseconds() > 0 ? 0 : tick
-    current.setUTCSeconds(current.getUTCSeconds() + offset, 0)
-
-    for (let i = 0; i < 10_000; i++) {
-      if (cron.seconds.size !== 0) {
-        const currentSecond = current.getUTCSeconds()
-        const nextSecond = table.second[currentSecond]
-        if (nextSecond === undefined) {
-          current.setUTCMinutes(current.getUTCMinutes() + tick, boundary.second)
-          adjustDst(current)
-          continue
-        }
-        if (needsStep(nextSecond, currentSecond)) {
-          current.setUTCSeconds(nextSecond)
-          adjustDst(current)
-          continue
-        }
-      }
-
-      if (cron.minutes.size !== 0) {
-        const currentMinute = current.getUTCMinutes()
-        const nextMinute = table.minute[currentMinute]
-        if (nextMinute === undefined) {
-          current.setUTCHours(current.getUTCHours() + tick, boundary.minute, boundary.second)
-          adjustDst(current)
-          continue
-        }
-        if (needsStep(nextMinute, currentMinute)) {
-          current.setUTCMinutes(nextMinute, boundary.second)
-          adjustDst(current)
-          continue
-        }
-      }
-
-      if (cron.hours.size !== 0) {
-        const currentHour = current.getUTCHours()
-        const nextHour = table.hour[currentHour]
-        if (nextHour === undefined) {
-          current.setUTCDate(current.getUTCDate() + tick)
-          current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
-          adjustDst(current)
-          continue
-        }
-        if (needsStep(nextHour, currentHour)) {
-          current.setUTCHours(nextHour, boundary.minute, boundary.second)
-          adjustDst(current)
-          continue
-        }
-      }
-
-      if (cron.weekdays.size !== 0 || cron.days.size !== 0) {
-        if (cron.and) {
-          const matchesDay = cron.days.size === 0 || cron.days.has(current.getUTCDate())
-          const matchesWeekday = cron.weekdays.size === 0 || cron.weekdays.has(current.getUTCDay())
-          if (!matchesDay || !matchesWeekday) {
-            current.setUTCDate(current.getUTCDate() + tick)
-            current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
-            adjustDst(current)
-            continue
-          }
-        } else {
-          let a: number = reverse ? -Infinity : Infinity
-          let b: number = reverse ? -Infinity : Infinity
-
-          if (cron.weekdays.size !== 0) {
-            const currentWeekday = current.getUTCDay()
-            const nextWeekday = table.weekday[currentWeekday]
-            if (nextWeekday === undefined) {
-              a = reverse ?
-                boundary.weekday - 7 - currentWeekday :
-                7 - currentWeekday + boundary.weekday
-            } else {
-              a = nextWeekday - currentWeekday
-            }
-          }
-
-          if (cron.days.size !== 0 && a !== 0) {
-            const currentDay = current.getUTCDate()
-            const nextDay = table.day[currentDay]
-            if (nextDay === undefined) {
-              if (reverse) {
-                const previous = new Date(current)
-                // Day zero is the previous month's last day. These two probes cover every
-                // valid day-of-month.
-                previous.setUTCDate(0)
-                let day = table.day[previous.getUTCDate()]
-                if (day === undefined) {
-                  previous.setUTCDate(0)
-                  day = table.day[previous.getUTCDate()]
-                }
-                if (day === undefined) {
-                  throw new Error("Unable to find cron date")
-                }
-                previous.setUTCDate(day)
-                b = (previous.getTime() - current.getTime()) / 86_400_000
-              } else {
-                b = daysInMonth(current) - currentDay + boundary.day
-              }
-            } else if (!reverse && nextDay > daysInMonth(current)) {
-              // The next matching day does not exist in the current month. Setting it
-              // directly would overflow and skip earlier matching days next month.
-              b = daysInMonth(current) - currentDay + boundary.day
-            } else {
-              b = nextDay - currentDay
-            }
-          }
-
-          const addDays = reverse ? Math.max(a, b) : Math.min(a, b)
-          if (addDays !== 0) {
-            current.setUTCDate(current.getUTCDate() + addDays)
-            current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
-            adjustDst(current)
-            continue
-          }
-        }
-      }
-
-      if (cron.months.size !== 0) {
-        const currentMonth = current.getUTCMonth() + 1
-        const nextMonth = table.month[currentMonth]
-        const clampBoundaryDay = (targetMonthIndex: number): number => {
-          const maxDayInMonth = daysInMonth(new Date(Date.UTC(current.getUTCFullYear(), targetMonthIndex + 1, 0)))
-          if (cron.days.size !== 0 && cron.weekdays.size === 0) {
-            return reverse ? table.day[maxDayInMonth] ?? maxDayInMonth : boundary.day
-          }
-          return reverse ? maxDayInMonth : 1
-        }
-        if (nextMonth === undefined) {
-          current.setUTCFullYear(current.getUTCFullYear() + tick)
-          current.setUTCMonth(boundary.month, clampBoundaryDay(boundary.month))
-          current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
-          adjustDst(current)
-          continue
-        }
-        if (needsStep(nextMonth, currentMonth)) {
-          const targetMonthIndex = nextMonth - 1
-          current.setUTCMonth(targetMonthIndex, clampBoundaryDay(targetMonthIndex))
-          current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
-          adjustDst(current)
-          continue
-        }
-      }
-
-      if (isOutOfRange(current.getTime())) {
-        skipOutOfRange(current)
-        i = -1 // skipped fold candidates do not count against the search budget
+  for (let i = 0; i < 10_000; i++) {
+    if (cron.seconds.size !== 0) {
+      const currentSecond = current.getUTCSeconds()
+      const nextSecond = table.second[currentSecond]
+      if (nextSecond === undefined) {
+        current.setUTCMinutes(current.getUTCMinutes() + tick, boundary.second)
         continue
       }
-
-      return
+      if (needsStep(nextSecond, currentSecond)) {
+        current.setUTCSeconds(nextSecond)
+        continue
+      }
     }
 
-    throw new Error("Unable to find cron date")
-  }, { disambiguation })
+    if (cron.minutes.size !== 0) {
+      const currentMinute = current.getUTCMinutes()
+      const nextMinute = table.minute[currentMinute]
+      if (nextMinute === undefined) {
+        current.setUTCHours(current.getUTCHours() + tick, boundary.minute, boundary.second)
+        continue
+      }
+      if (needsStep(nextMinute, currentMinute)) {
+        current.setUTCMinutes(nextMinute, boundary.second)
+        continue
+      }
+    }
 
-  return dateTime.toDateUtc(result)
+    if (cron.hours.size !== 0) {
+      const currentHour = current.getUTCHours()
+      const nextHour = table.hour[currentHour]
+      if (nextHour === undefined) {
+        current.setUTCDate(current.getUTCDate() + tick)
+        current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
+        continue
+      }
+      if (needsStep(nextHour, currentHour)) {
+        current.setUTCHours(nextHour, boundary.minute, boundary.second)
+        continue
+      }
+    }
+
+    if (cron.weekdays.size !== 0 || cron.days.size !== 0) {
+      if (cron.and) {
+        const matchesDay = cron.days.size === 0 || cron.days.has(current.getUTCDate())
+        const matchesWeekday = cron.weekdays.size === 0 || cron.weekdays.has(current.getUTCDay())
+        if (!matchesDay || !matchesWeekday) {
+          current.setUTCDate(current.getUTCDate() + tick)
+          current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
+          continue
+        }
+      } else {
+        let a: number = reverse ? -Infinity : Infinity
+        let b: number = reverse ? -Infinity : Infinity
+
+        if (cron.weekdays.size !== 0) {
+          const currentWeekday = current.getUTCDay()
+          const nextWeekday = table.weekday[currentWeekday]
+          if (nextWeekday === undefined) {
+            a = reverse ?
+              boundary.weekday - 7 - currentWeekday :
+              7 - currentWeekday + boundary.weekday
+          } else {
+            a = nextWeekday - currentWeekday
+          }
+        }
+
+        if (cron.days.size !== 0 && a !== 0) {
+          const currentDay = current.getUTCDate()
+          const nextDay = table.day[currentDay]
+          if (nextDay === undefined) {
+            if (reverse) {
+              const previous = new Date(current)
+              // Day zero is the previous month's last day. These two probes cover every
+              // valid day-of-month.
+              previous.setUTCDate(0)
+              let day = table.day[previous.getUTCDate()]
+              if (day === undefined) {
+                previous.setUTCDate(0)
+                day = table.day[previous.getUTCDate()]
+              }
+              if (day === undefined) {
+                throw new Error("Unable to find cron date")
+              }
+              previous.setUTCDate(day)
+              b = (previous.getTime() - current.getTime()) / 86_400_000
+            } else {
+              b = daysInMonth(current) - currentDay + boundary.day
+            }
+          } else if (!reverse && nextDay > daysInMonth(current)) {
+            // The next matching day does not exist in the current month. Setting it
+            // directly would overflow and skip earlier matching days next month.
+            b = daysInMonth(current) - currentDay + boundary.day
+          } else {
+            b = nextDay - currentDay
+          }
+        }
+
+        const addDays = reverse ? Math.max(a, b) : Math.min(a, b)
+        if (addDays !== 0) {
+          current.setUTCDate(current.getUTCDate() + addDays)
+          current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
+          continue
+        }
+      }
+    }
+
+    if (cron.months.size !== 0) {
+      const currentMonth = current.getUTCMonth() + 1
+      const nextMonth = table.month[currentMonth]
+      const clampBoundaryDay = (targetMonthIndex: number): number => {
+        const maxDayInMonth = daysInMonth(new Date(Date.UTC(current.getUTCFullYear(), targetMonthIndex + 1, 0)))
+        if (cron.days.size !== 0 && cron.weekdays.size === 0) {
+          return reverse ? table.day[maxDayInMonth] ?? maxDayInMonth : boundary.day
+        }
+        return reverse ? maxDayInMonth : 1
+      }
+      if (nextMonth === undefined) {
+        current.setUTCFullYear(current.getUTCFullYear() + tick)
+        current.setUTCMonth(boundary.month, clampBoundaryDay(boundary.month))
+        current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
+        continue
+      }
+      if (needsStep(nextMonth, currentMonth)) {
+        const targetMonthIndex = nextMonth - 1
+        current.setUTCMonth(targetMonthIndex, clampBoundaryDay(targetMonthIndex))
+        current.setUTCHours(boundary.hour, boundary.minute, boundary.second)
+        continue
+      }
+    }
+
+    return current.getTime()
+  }
+
+  throw new Error("Unable to find cron date")
 }
 
 /**
