@@ -186,6 +186,53 @@ describe("Socket", { concurrent: false }, () => {
       })
   )
 
+  it.live("closes while a peer is not reading buffered writes", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 }).pipe(Scope.provide(scope))
+      assert.strictEqual(server.address._tag, "InetAddressV4")
+      if (server.address._tag !== "InetAddressV4") return
+      const wrote = yield* Deferred.make<void>()
+      yield* server.run(() =>
+        Effect.gen(function*() {
+          const conn = Option.getOrThrow(yield* Effect.serviceOption(NodeSocket.NetSocket))
+          conn.write(Buffer.alloc(16 * 1024 * 1024))
+          yield* Deferred.succeed(wrote, undefined)
+          return yield* Effect.never
+        })
+      ).pipe(Effect.forkIn(scope))
+      const socket = Net.createConnection({ host: "127.0.0.1", port: server.address.port })
+      socket.on("error", () => {})
+      socket.pause()
+      yield* Effect.addFinalizer(() => Effect.sync(() => socket.destroy()))
+      yield* Deferred.await(wrote)
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+      const exit = yield* Fiber.await(closing).pipe(
+        Effect.timeout("2 seconds"),
+        Effect.ensuring(Effect.sync(() => socket.destroy()))
+      )
+      assert.isTrue(Exit.isSuccess(exit))
+    }))
+
+  it.live("closes while a TLS handshake is incomplete", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const server = yield* NodeSocketServer.makeTls({ host: "127.0.0.1", port: 0, cert, key }).pipe(
+        Scope.provide(scope)
+      )
+      assert.strictEqual(server.address._tag, "InetAddressV4")
+      if (server.address._tag !== "InetAddressV4") return
+      const socket = Net.createConnection({ host: "127.0.0.1", port: server.address.port })
+      socket.on("error", () => {})
+      yield* Effect.promise(() => new Promise<void>((resolve) => socket.once("connect", resolve)))
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+      const exit = yield* Fiber.await(closing).pipe(
+        Effect.timeout("2 seconds"),
+        Effect.ensuring(Effect.sync(() => socket.destroy()))
+      )
+      assert.isTrue(Exit.isSuccess(exit))
+    }))
+
   it.live.each(["returns", "is interrupted"] as const)(
     "closes accepted WebSocket connection when handler %s without opening socket",
     (mode) =>
