@@ -3,8 +3,10 @@ import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
+import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Redactable from "effect/Redactable"
+import * as Scope from "effect/Scope"
 import { collectGarbage } from "./utils/gc.ts"
 
 interface ContextInternals {
@@ -262,6 +264,101 @@ describe("Context", () => {
     })
     assertFalse(Context.hasSameCache(left, Context.merge(left, stale)))
     assertFalse(Context.hasSameCache(left, Context.merge(stale, stale)))
+  })
+
+  it("merges divergent overlays over a shared large base without copying", () => {
+    const Cached = Context.Service<number>("ContextTest/MergeSiblingCached", { fiberCached: true })
+    const baseKeys = Array.from({ length: 12 }, (_, i) => Context.Service<number>(`ContextTest/SiblingBase${i}`))
+    const extraKeys = Array.from({ length: 10 }, (_, i) => Context.Service<number>(`ContextTest/SiblingExtra${i}`))
+    const base = new Map(baseKeys.map((key, i) => [key.key, i]))
+    const root = Context.makeUnsafe<never>(base)
+
+    // Both sides add distinct services, override a shared extra key, and shadow base keys differently
+    const left = root.pipe(
+      Context.add(extraKeys[0], 100),
+      Context.add(baseKeys[1], 101),
+      Context.add(extraKeys[1], 102),
+      Context.add(baseKeys[2], 103)
+    )
+    const right = root.pipe(
+      Context.add(extraKeys[2], 200),
+      Context.add(extraKeys[0], 201),
+      Context.add(baseKeys[2], 202),
+      Context.add(baseKeys[3], 203)
+    )
+
+    const merged = Context.merge(left, right)
+    strictEqual((merged as unknown as ContextInternals).base, base)
+    assertFalse(Context.hasSameCache(left, merged))
+    assertFalse(Context.hasSameCache(right, merged))
+
+    // Exact key order & value parity with full-map merge:
+    // baseKeys[1] reverts to base value (1), baseKeys[2] & baseKeys[3] take right's overrides,
+    // extraKeys[0] keeps left's position with right's value, followed by extraKeys[1] then extraKeys[2].
+    const expected = new Map(left.mapUnsafe)
+    right.mapUnsafe.forEach((value, key) => expected.set(key, value))
+    deepStrictEqual([...merged.mapUnsafe], [...expected])
+
+    // When `left` only shadows a base key and `right` is the unshadowed base, overlay empties cleanly
+    const reverted = Context.merge(Context.add(root, baseKeys[0], 999), root)
+    strictEqual((reverted as unknown as ContextInternals).base, base)
+    assertTrue(reverted !== root)
+    deepStrictEqual([...reverted.mapUnsafe], [...base])
+
+    // Exceeding maxDepth falls back to copying
+    let leftMany = root
+    let rightMany = root
+    for (let i = 0; i < 5; i++) {
+      leftMany = Context.add(leftMany, extraKeys[i], i)
+      rightMany = Context.add(rightMany, extraKeys[i + 5], i + 5)
+    }
+    const overflow = Context.merge(leftMany, rightMany)
+    assertTrue((overflow as unknown as ContextInternals).base !== base)
+    strictEqual(overflow.mapUnsafe.size, base.size + 10)
+
+    // Legacy contexts on either side fall back to copying
+    const legacyLeft = Object.assign(Context.add(root, extraKeys[0], 1), {})
+    Object.assign(legacyLeft, { cacheRoot: legacyLeft })
+    const normalRight = Context.add(root, extraKeys[1], 2)
+    assertTrue((Context.merge(legacyLeft, normalRight) as unknown as ContextInternals).base !== base)
+
+    const legacyRight = Object.assign(Context.add(root, extraKeys[1], 2), {})
+    Object.assign(legacyRight, { cacheRoot: legacyRight })
+    assertTrue(
+      (Context.merge(Context.add(root, extraKeys[0], 1), legacyRight) as unknown as ContextInternals).base !== base
+    )
+
+    // Stale fiber cache roots are not reused
+    const staleRight = Object.assign(Context.add(root, Cached, 7), {
+      cacheRoot: (root as unknown as { cacheRoot: unknown }).cacheRoot
+    })
+    assertFalse(Context.hasSameCache(root, Context.merge(Context.add(root, extraKeys[0], 1), staleRight)))
+
+    // Small bases (<= maxDepth) keep empty-merge reference identity
+    const smallLeft = Context.add(Context.empty(), A, 1)
+    strictEqual(Context.merge(smallLeft, Context.empty()), smallLeft)
+  })
+
+  it("does not copy a large base map when closing a scope from another fiber", () => {
+    const baseKeys = Array.from({ length: 20 }, (_, i) => Context.Service<number>(`ContextTest/ScopeClose${i}`))
+    let copies = 0
+    class CountingMap extends Map<string, any> {
+      override [Symbol.iterator](): MapIterator<[string, any]> {
+        copies++
+        return super[Symbol.iterator]()
+      }
+    }
+    const base = new CountingMap(baseKeys.map((key, i) => [key.key, i]))
+    const services = Context.makeUnsafe<never>(base)
+    const run = Effect.runSyncWith(services)
+    const resource = Effect.acquireRelease(Effect.void, () => Effect.sync(() => {}))
+
+    const scope = Scope.makeUnsafe()
+    run(Scope.provide(resource, scope))
+    copies = 0
+    run(Scope.close(scope, Exit.void))
+
+    strictEqual(copies, 0)
   })
 
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(

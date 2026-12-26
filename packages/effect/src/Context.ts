@@ -1313,11 +1313,13 @@ export const getOption: {
  * {@link makeUnsafe}) and none of `that`'s keys is in that map. Otherwise
  * `self` is copied, so a replaced service is not kept alive.
  *
- * As an exception, when `that` is `self`, or still extends the map and overlays
- * of `self`, the result shares `that`'s storage. A service in the shared map is
- * then kept alive even if `that` replaces it. A context derived from `self`
- * with {@link add} stops extending it when an overlay of `self` is replaced,
- * `maxDepth` is exceeded, or repeated reads flatten either context.
+ * As an exception, when `that` is `self`, still extends the map and overlays of
+ * `self`, or both contexts share the same underlying map of more than
+ * `maxDepth` services and their combined overlays have at most `maxDepth`
+ * distinct keys, the result shares that underlying map. A service in the shared
+ * map is then kept alive even if `that` replaces it. A context derived from
+ * `self` with {@link add} stops extending it when an overlay of `self` is
+ * replaced, `maxDepth` is exceeded, or repeated reads flatten either context.
  *
  * **Example** (Merging two contexts)
  *
@@ -1360,6 +1362,32 @@ export const merge: {
     while (overlay !== undefined && overlay !== impl.overlay) overlay = overlay.parent
     if (overlay === impl.overlay) {
       return makeOverlay(undefined, other.base, other.overlay, other.depth, impl.maxDepth)
+    }
+  }
+  // Both sides grew from the same large base map with divergent overlays:
+  // combine only the overlaid entries instead of copying the entire base map.
+  if (
+    impl.base === other.base &&
+    impl.base.size > impl.maxDepth &&
+    !isContext(impl.cacheRoot) &&
+    !isContext(other.cacheRoot)
+  ) {
+    const added = new Map<string, any>()
+    applyOverlays(added, impl.overlay)
+    // `that` holds the services of `base`, so `base` entries win over `self`'s overlays.
+    added.forEach((_, key) => {
+      if (impl.base.has(key)) added.delete(key)
+    })
+    applyOverlays(added, other.overlay)
+    if (added.size <= impl.maxDepth) {
+      if (added.size === 0) {
+        return makeFlat(undefined, impl.base, impl.maxDepth)
+      }
+      let overlay: Overlay | undefined
+      added.forEach((value, key) => {
+        overlay = { key, value, parent: overlay }
+      })
+      return makeOverlay(undefined, impl.base, overlay, added.size, impl.maxDepth)
     }
   }
   const right = that.mapUnsafe
