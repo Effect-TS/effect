@@ -9,9 +9,10 @@
  * Mount `TrackDismissal` on the widget's element while it is visible. A
  * nested layer takes precedence over its ancestor; otherwise, the later
  * mount takes precedence. `Dialog`, `AlertDialog`, `Popover` and `Drawer`
- * share this stack. They claim every reason, even when configured to ignore
- * it, such as an outside press with `disablePointerDismissal`. An open
- * `Tooltip`, `PreviewCard`, `NavigationMenu` or root `Menu` joins it for
+ * share this stack, and claim every reason, even when configured to ignore it,
+ * such as an outside press with `disablePointerDismissal`. An open
+ * `DatePicker` joins for `escape-key`, `outside-press` and `focus-out`. An
+ * open `Tooltip`, `PreviewCard`, `NavigationMenu` or root `Menu` joins it for
  * `escape-key` only, so Escape closes it before the dialog around it.
  * A modal dialog still traps Tab while a custom layer inside it is open.
  *
@@ -78,7 +79,7 @@ import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Mount from "../Mount.ts"
-import { isElement } from "./internal/dom.ts"
+import { isElement, listenTrees } from "./internal/dom.ts"
 import { onScrollbar } from "./internal/interaction.ts"
 import { claimPress, join, type Layer, listenEscape, rewatch, stackOf, topFor } from "./internal/layers.ts"
 import { inKept } from "./internal/topLayer.ts"
@@ -229,13 +230,8 @@ export const trackDismissal = (
       Effect.sync(() => {
         listenEscape(stack, layer, signal, () => send("escape-key"))
         const capture = { capture: true, signal }
-        document.addEventListener("pointerdown", onPointerDown, capture)
-        document.addEventListener("focusin", onFocusIn, capture)
-        let root = node.getRootNode()
-        while ("host" in root) {
-          root.addEventListener("focusin", onFocusIn as EventListener, capture)
-          root = (root as ShadowRoot).host.getRootNode()
-        }
+        listenTrees(node, "pointerdown", onPointerDown, capture)
+        listenTrees(node, "focusin", onFocusIn, capture)
         join(stack, layer, signal)
       }).pipe(
         Effect.tap(() =>

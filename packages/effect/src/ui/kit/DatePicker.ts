@@ -48,7 +48,8 @@
  * Enter and Space press the trigger. Opening focuses the calendar's focused
  * day; see `Calendar` for its navigation keys. Picking a day, pressing
  * Escape or pressing or moving focus outside the picker requests a close.
- * Escape during input-method composition does not close the popup.
+ * Escape during input-method composition does not close the popup. Inside a
+ * `Dialog`, Escape, a press outside and focus leaving reach the picker first.
  * When `open` turns false with focus still in the popup, focus goes back to
  * the trigger. Focus that already left stays where it went.
  *
@@ -158,7 +159,6 @@
  */
 import type * as DateTime from "../../DateTime.ts"
 import * as Effect from "../../Effect.ts"
-import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Struct from "../../Struct.ts"
@@ -169,6 +169,7 @@ import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
 import { Calendar } from "./Calendar.ts"
 import { DateField, DateFieldProps } from "./DateField.ts"
+import { trackDismissal } from "./Dismissal.ts"
 import { type Attributed, attrSelector, fallbackLabel, flag, ownStyle } from "./internal/attributes.ts"
 import {
   CalendarDate,
@@ -180,9 +181,6 @@ import {
   startOfMonth,
   windowOf
 } from "./internal/calendar.ts"
-import { isElement } from "./internal/dom.ts"
-import { trackComposing } from "./internal/interaction.ts"
-import { listenOutside } from "./internal/outside.ts"
 import { layered, raiseAbove } from "./internal/topLayer.ts"
 import { frameOf } from "./internal/transition.ts"
 import * as Positioning from "./Positioning.ts"
@@ -234,7 +232,8 @@ export type DatePickerProps = typeof DatePickerProps.Type
  * **Details**
  *
  * - `"trigger-press"`: a press, or Enter or Space, on the trigger
- * - `"escape-key"`: Escape in the popup, the input or the trigger
+ * - `"escape-key"`: Escape, unless already prevented or an input method is
+ *   composing
  * - `"outside-press"`: a press outside the input, the trigger and the popup
  * - `"focus-out"`: focus left the input, the trigger and the popup
  * - `"day-press"`: a day was picked
@@ -348,63 +347,50 @@ const TrackDatePicker = Mount.makeStream(
   },
   (node: HTMLElement, args, changes) =>
     Stream.merge(
-      Stream.callback<DatePickerMessage>((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            const document = node.ownerDocument
-            const controller = new AbortController()
-            const anchors = args.input + "," + args.trigger
-            const dismiss = (reason: typeof DismissReason.Type) =>
-              Queue.offerUnsafe(queue, DatePickerMessage.Dismissed({ reason }))
-            const inside = (target: Node) =>
-              node.contains(target) ||
-              (isElement(target) && target.closest(anchors) !== null)
-            const composing = trackComposing(document, controller.signal)
-            raiseAbove(node)
-            listenOutside(node, controller.signal, {
-              open: () => true,
-              inside,
-              pressed: () => dismiss("outside-press"),
-              focused: () => dismiss("focus-out")
-            })
-            // Capture Escape before day handlers or an enclosing Dialog.
-            document.addEventListener("keydown", (event) => {
-              const target = event.target as Node | null
-              if (
-                event.key !== "Escape" || event.defaultPrevented ||
-                composing(event) || target === null || !inside(target)
-              ) return
-              event.preventDefault()
-              dismiss("escape-key")
-            }, { capture: true, signal: controller.signal })
-            frameOf(document.defaultView)(() => {
-              if (controller.signal.aborted) return
-              node.querySelector<HTMLElement>(
-                "[role=\"grid\"] [tabindex=\"0\"]"
-              )?.focus()
-            })
-            return controller
-          }),
-          // Restore focus before the browser blurs the hidden day and touches the Field.
-          (controller) =>
-            Effect.sync(() => {
-              controller.abort()
-              const document = node.ownerDocument
-              const focused = document.activeElement
-              if (focused !== null && node.contains(focused)) {
-                document.querySelector<HTMLElement>(args.trigger)?.focus({
-                  preventScroll: true
-                })
-              }
-            })
+      trackDismissal(node, {
+        insideSelector: args.input + "," + args.trigger,
+        reasons: DismissReason.literals
+      }).pipe(
+        Stream.map(({ reason }) =>
+          DatePickerMessage.Dismissed({
+            reason: reason as typeof DismissReason.Type
+          })
         )
       ),
-      Positioning.trackPosition(
-        node,
-        args.position,
-        Stream.map(changes, (next) => next.position)
-      ).pipe(
-        Stream.map((placement) => DatePickerMessage.ChangedPlacement({ placement }))
+      Stream.merge(
+        Stream.callback<never>(() => {
+          const controller = new AbortController()
+          return Effect.acquireRelease(
+            Effect.sync(() => {
+              raiseAbove(node)
+              frameOf(node.ownerDocument.defaultView)(() => {
+                if (controller.signal.aborted) return
+                node.querySelector<HTMLElement>(
+                  "[role=\"grid\"] [tabindex=\"0\"]"
+                )?.focus()
+              })
+            }),
+            // Restore focus before the browser blurs the hidden day and touches the Field.
+            () =>
+              Effect.sync(() => {
+                controller.abort()
+                const document = node.ownerDocument
+                const focused = document.activeElement
+                if (focused !== null && node.contains(focused)) {
+                  document.querySelector<HTMLElement>(args.trigger)?.focus({
+                    preventScroll: true
+                  })
+                }
+              })
+          )
+        }),
+        Positioning.trackPosition(
+          node,
+          args.position,
+          Stream.map(changes, (next) => next.position)
+        ).pipe(
+          Stream.map((placement) => DatePickerMessage.ChangedPlacement({ placement }))
+        )
       )
     )
 )
