@@ -32,6 +32,10 @@ import type { Teardown } from "effect/Runtime"
  * - `disableErrorReporting`: Turn off automatic error logging.
  * - `disablePrettyLogger`: Avoid adding the pretty logger.
  * - `teardown`: Provide custom finalization logic.
+ * - `reraiseSignal`: On POSIX, re-raise the received signal when teardown calls
+ *   `onExit`. If the process survives the signal, exit with the teardown's code.
+ * - `handleSighup`: Also interrupt the main fiber on `SIGHUP`, as on `SIGINT` and
+ *   `SIGTERM`.
  *
  * @stability unstable
  * @category running
@@ -42,6 +46,8 @@ export const runMain: {
     options?: {
       readonly disableErrorReporting?: boolean | undefined
       readonly teardown?: Teardown | undefined
+      readonly reraiseSignal?: boolean | undefined
+      readonly handleSighup?: boolean | undefined
     }
   ): <E, A>(effect: Effect<A, E>) => void
   <E, A>(
@@ -49,6 +55,8 @@ export const runMain: {
     options?: {
       readonly disableErrorReporting?: boolean | undefined
       readonly teardown?: Teardown | undefined
+      readonly reraiseSignal?: boolean | undefined
+      readonly handleSighup?: boolean | undefined
     }
   ): void
 } = NodeRuntime.runMain
