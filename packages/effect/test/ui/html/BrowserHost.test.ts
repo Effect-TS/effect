@@ -1725,6 +1725,20 @@ describe("BrowserHost", { concurrent: false }, () => {
       // "B" was dropped when a render didn't use it.
       assert.deepStrictEqual(render("B", "C"), ["shared B"])
     })
+
+    it("releases a long shared path when only one lazy call remains", () => {
+      const lazies = new View.Lazies()
+      const h = View.makeHelper<never, {}>({}, undefined, undefined, undefined, { lazy: lazies })
+      const shared = Array.from({ length: 20_000 }, (_, index) => index)
+      const cell = (_h: unknown, ...args: ReadonlyArray<unknown>) => View.text(String(args.at(-1)))
+      h.lazy(cell, ...shared, "a")
+      const b = h.lazy(cell, ...shared, "b")
+      lazies.begin()
+      assert.strictEqual(h.lazy(cell, ...shared, "b"), b)
+      lazies.end()
+      // Node reuse alone cannot detect retained maps.
+      assert.isTrue(lazies.entries.get(shared[0]) === lazies.used[0])
+    })
   })
 
   describe("events", () => {
