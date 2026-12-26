@@ -341,6 +341,36 @@ describe("Pool", () => {
       yield* Effect.timeout(Fiber.joinAll(fibers), Duration.seconds(1))
     }))
 
+  it.live.each([false, true])(
+    "a borrower replaces a failed item when another borrower leaves before the pool grows (retry succeeds: %s)",
+    (retrySucceeds) =>
+      Effect.gen(function*() {
+        let attempts = 0
+        const pool = yield* Pool.makeWithTTL({
+          acquire: Effect.suspend(() => {
+            const attempt = ++attempts
+            if (attempt === 1) return Effect.succeed("first")
+            if (attempt === 2) return Effect.fail("stale")
+            return retrySucceeds ? Effect.succeed("recovered") : Effect.fail("fresh")
+          }),
+          min: 1,
+          max: 2,
+          timeToLive: Duration.infinity
+        })
+        const owner = yield* Scope.fork(yield* Effect.scope)
+        const first = yield* Pool.get(pool).pipe(Scope.provide(owner))
+        yield* Pool.invalidate(pool, first)
+        const second = yield* Effect.forkChild(
+          Effect.exit(Effect.scoped(Pool.get(pool))),
+          { startImmediately: true }
+        )
+        strictEqual((yield* Pool.stats(pool)).pending, 1)
+        yield* Scope.close(owner, Exit.void)
+        const exit = yield* Effect.timeout(Fiber.join(second), Duration.seconds(1))
+        deepStrictEqual(exit, retrySucceeds ? Exit.succeed("recovered") : Exit.fail("fresh"))
+      })
+  )
+
   it.effect("stops acquiring once the last waiting borrower has its failure", () =>
     Effect.gen(function*() {
       let attempts = 0
