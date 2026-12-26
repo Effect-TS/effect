@@ -847,12 +847,16 @@ export const setPartsUtc: {
 
 const constDayMillis = 24 * 60 * 60 * 1000
 
-const clampBeforeGap = (
+// Rounding resolves a skipped wall-clock time to the edge of the gap, instead of shifting it by the gap's length.
+type RoundingDisambiguation = "startOf" | "endOf"
+
+// Finds the first instant after the gap that skips `adjustedMillis`.
+const findGapEnd = (
   adjustedMillis: number,
   lo: number,
   hi: number,
   zone: DateTime.TimeZone.Named
-): DateTime.Zoned => {
+): number => {
   while (lo + 1 < hi) {
     const mid = lo + Math.floor((hi - lo) / 2)
     if (toDate(makeZonedProto(mid, zone)).getTime() <= adjustedMillis) {
@@ -861,13 +865,13 @@ const clampBeforeGap = (
       hi = mid
     }
   }
-  return makeZonedProto(lo, zone)
+  return hi
 }
 
 const makeZonedFromAdjusted = (
   adjustedMillis: number,
   zone: DateTime.TimeZone,
-  disambiguation: DateTime.Disambiguation | "endOf"
+  disambiguation: DateTime.Disambiguation | RoundingDisambiguation
 ): DateTime.Zoned => {
   if (zone._tag === "Offset") {
     return makeZonedProto(adjustedMillis - zone.offset, zone)
@@ -905,13 +909,16 @@ const makeZonedFromAdjusted = (
         case "earlier":
           return makeZonedProto(adjustedMillis - afterOffset, zone)
 
-        case "endOf":
-          return clampBeforeGap(
+        case "startOf":
+        case "endOf": {
+          const gapEnd = findGapEnd(
             adjustedMillis,
             adjustedMillis - afterOffset,
             adjustedMillis - beforeOffset,
             zone
           )
+          return makeZonedProto(disambiguation === "startOf" ? gapEnd : gapEnd - 1, zone)
+        }
 
         case "compatible":
         case "later":
@@ -926,7 +933,7 @@ const makeZonedFromAdjusted = (
     zone
   )
   if (currentBeforeOffset === beforeOffset) {
-    if (disambiguation === "earlier" || disambiguation === "compatible") {
+    if (disambiguation === "earlier" || disambiguation === "compatible" || disambiguation === "startOf") {
       return makeZonedProto(adjustedMillis - beforeOffset, zone)
     }
     const laterOffset = calculateNamedOffset(
@@ -974,7 +981,7 @@ const calculateNamedOffset = (
 const mutateInternal = (
   self: DateTime.DateTime,
   f: (date: Date) => void,
-  disambiguation: DateTime.Disambiguation | "endOf" = "compatible"
+  disambiguation: DateTime.Disambiguation | RoundingDisambiguation = "compatible"
 ): DateTime.DateTime => {
   if (self._tag === "Utc") {
     const date = toDateUtc(self)
@@ -1002,7 +1009,7 @@ export const mutate: {
 const mutateWithOffset = (
   self: DateTime.DateTime,
   f: (date: Date) => void,
-  disambiguation: DateTime.Disambiguation | "endOf" = "compatible"
+  disambiguation: DateTime.Disambiguation | RoundingDisambiguation = "compatible"
 ): DateTime.DateTime => {
   if (self._tag === "Utc" || self.zone._tag === "Offset") {
     return mutateInternal(self, f, disambiguation)
@@ -1162,7 +1169,7 @@ const mutateRounding = (
   self: DateTime.DateTime,
   part: DateTime.DateTime.UnitSingular,
   f: (date: Date) => void,
-  disambiguation?: DateTime.Disambiguation | "endOf"
+  disambiguation: RoundingDisambiguation
 ): DateTime.DateTime =>
   part === "day" || part === "week" || part === "month" || part === "year"
     ? mutateInternal(self, f, disambiguation)
@@ -1219,7 +1226,7 @@ export const startOf: {
   }): A
 } = dual(isDateTimeArgs, (self: DateTime.DateTime, part: DateTime.DateTime.UnitSingular, options?: {
   readonly weekStartsOn?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | undefined
-}): DateTime.DateTime => mutateRounding(self, part, (date) => startOfDate(date, part, options)))
+}): DateTime.DateTime => mutateRounding(self, part, (date) => startOfDate(date, part, options), "startOf"))
 
 const endOfDate = (date: Date, part: DateTime.DateTime.UnitSingular, options?: {
   readonly weekStartsOn?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | undefined
@@ -1301,7 +1308,7 @@ export const nearest: {
     } else {
       date.setTime(endMillis)
     }
-  }))
+  }, "startOf"))
 
 // =============================================================================
 // formatting
