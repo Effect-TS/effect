@@ -2224,13 +2224,15 @@ export const optimisticFn: {
  * **Details**
  *
  * Observed atoms made stale by the callback are rebuilt once it completes, and
- * their listeners are notified once with the final batched state. Reading an
- * atom in the callback returns a value that includes the updates made so far,
- * rebuilding only what that read needs. Writing a derived atom rebuilds nothing,
- * and its value is kept unless a dependency changes later in the callback. Lazy
- * atoms that nothing observes stay stale until they are next read, as they do
- * outside a batch. A function atom such as `Atom.fn` written in the callback
- * still runs when the batch completes, even when nothing observes it.
+ * their listeners are notified once with the final batched state. Lazy atoms
+ * that nothing observes stay stale until they are next read, as they do outside
+ * a batch. A function atom such as `Atom.fn` written in the callback still runs
+ * when the batch completes, even when nothing observes it.
+ *
+ * Reading a derived atom in the callback returns a value that includes the
+ * updates made so far. A value written to a derived atom is kept unless one of
+ * its dependencies changes later in the callback. Both can rebuild dependencies
+ * before the callback completes, and again if they change after that.
  *
  * @stability unstable
  * @category batching

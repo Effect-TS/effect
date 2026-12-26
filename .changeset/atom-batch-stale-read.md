@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix reads and writes inside `Atom.batch` ignoring earlier updates in the batch that reach an atom through another derived atom.
+Fix reads and writes in `Atom.batch` ignoring earlier updates that reach an atom through another derived atom.
