@@ -1,5 +1,18 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cache, Context, Data, Deferred, Duration, Effect, Exit, Fiber, Latch, MutableHashMap, Option } from "effect"
+import {
+  Cache,
+  Context,
+  Data,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Latch,
+  MutableHashMap,
+  Option,
+  Scheduler
+} from "effect"
 import { Persistable, PersistedCache, Persistence } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
@@ -881,6 +894,21 @@ describe("Cache", () => {
           yield* Cache.set(cache, "test3", 44)
 
           assert.strictEqual(lookupCount(), 0)
+        }))
+
+      it.effect("interrupting a get does not poison a value being set", () =>
+        Effect.gen(function*() {
+          const { cache } = yield* makeTestCache(10)
+          yield* Cache.set(cache, "test", 42).pipe(
+            Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+            Effect.forkChild({ startImmediately: true })
+          )
+          while (!(yield* Cache.has(cache, "test"))) yield* Effect.yieldNow
+          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "test"), Option.some(42))
+
+          const reader = yield* Effect.forkChild(Cache.get(cache, "test"), { startImmediately: true })
+          yield* Fiber.interrupt(reader)
+          assert.deepStrictEqual(yield* Effect.exit(Cache.get(cache, "test")), Exit.succeed(42))
         }))
 
       it.effect("set enforces capacity", () =>
