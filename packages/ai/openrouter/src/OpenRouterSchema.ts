@@ -83,7 +83,8 @@ export const Answer = Schema.Union([
     probabilities: Schema.optional(Schema.Record(Schema.String, Schema.Finite)),
     legend: Schema.optional(Schema.Record(Schema.String, Schema.Json))
   }),
-  Schema.Struct({ type: Schema.Literal("noul"), noul: Schema.Finite })
+  Schema.Struct({ type: Schema.Literal("noul"), noul: Schema.Finite }),
+  Schema.Struct({ type: Schema.Literal("refusal") })
 ])
 
 /**

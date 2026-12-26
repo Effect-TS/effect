@@ -775,6 +775,42 @@ describe("OpenRouterDecisionModel", () => {
       assert.strictEqual(error.reason._tag, "InvalidOutputError")
     }))
 
+  it.effect("decideSettled keeps the other answers when one question is refused", () =>
+    Effect.gen(function*() {
+      const { outcomes } = yield* DecisionModel.decideSettled(TicketTriage, { input: ticket }).pipe(
+        Effect.provide(OpenRouterDecisionModel.layer({ model: "test/decision-model" })),
+        Effect.provide(makeClientLayer((request) =>
+          Effect.succeed(jsonResponse(request, {
+            ...decisionsResponse,
+            answers: { ...decisionsResponse.answers, department: { type: "refusal" } }
+          }))
+        ))
+      )
+
+      assert.isTrue(Result.isFailure(outcomes.department) && outcomes.department.failure.reason === "Refused")
+      assert.isTrue(Result.isSuccess(outcomes.frustration) && outcomes.frustration.success.rating === 1.6)
+      assert.deepStrictEqual(outcomes.urgent, Result.succeed({ probability: 0.999 }))
+    }))
+
+  it.effect("decide reports the refused question in a ContentPolicyError", () =>
+    Effect.gen(function*() {
+      const error = yield* DecisionModel.decide(TicketTriage, { input: ticket }).pipe(
+        Effect.provide(OpenRouterDecisionModel.layer({ model: "test/decision-model" })),
+        Effect.provide(makeClientLayer((request) =>
+          Effect.succeed(jsonResponse(request, {
+            ...decisionsResponse,
+            answers: { ...decisionsResponse.answers, urgent: { type: "refusal" } }
+          }))
+        )),
+        Effect.flip
+      )
+
+      assert.strictEqual(error.reason._tag, "ContentPolicyError")
+      if (error.reason._tag === "ContentPolicyError") {
+        assert.include(error.reason.description, "urgent")
+      }
+    }))
+
   it.effect("decideSettled reports choice and score answers without probabilities as NoDistribution", () =>
     Effect.gen(function*() {
       const { probabilities: _choice, ...department } = decisionsResponse.answers.department
