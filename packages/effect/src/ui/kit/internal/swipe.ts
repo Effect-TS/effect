@@ -1,6 +1,7 @@
 // Swipe pieces shared by Drawer, Toast and Swipe.
 import * as Schema from "../../../Schema.ts"
 import { followPointer, onPath } from "./dom.ts"
+import { clamp } from "./range.ts"
 
 export const SwipeDirection = Schema.Literals(["up", "down", "left", "right"])
 
@@ -60,9 +61,18 @@ export const displacement = (
     ? -x
     : x
 
-// Movement in a direction that isn't allowed resists.
-export const damp = (delta: number, allowed: boolean): number =>
-  allowed ? delta : Math.sign(delta) * Math.abs(delta) ** 0.5
+const damp = (excess: number): number => Math.sign(excess) * Math.abs(excess) ** 0.5
+
+// A position past `min` or `max` resists.
+export const resist = (
+  position: number,
+  min: number,
+  max: number,
+  resistance: (excess: number) => number = damp
+): number => {
+  const end = clamp(position, min, max)
+  return position === end ? position : end + resistance(position - end)
+}
 
 export const freeze = (element: HTMLElement): () => void => {
   const { transition } = element.style
@@ -75,6 +85,29 @@ export const freeze = (element: HTMLElement): () => void => {
 export interface Point {
   readonly x: number
   readonly y: number
+}
+
+// How far an edge pair moved together. Edges that part, as when the size
+// changes around a fixed side or center, didn't move the element.
+const shift = (start: number, end: number): number => clamp(0, Math.min(start, end), Math.max(start, end))
+
+// Freezes an element at rest, which `rest` puts it at. `caught` is how far
+// from there it showed, as when a transition was still moving it.
+export const catchAt = (
+  element: HTMLElement,
+  rest: () => void
+): { readonly thaw: () => void; readonly caught: Point } => {
+  const from = element.getBoundingClientRect()
+  const thaw = freeze(element)
+  rest()
+  const to = element.getBoundingClientRect()
+  return {
+    thaw,
+    caught: {
+      x: shift(from.left - to.left, from.right - to.right),
+      y: shift(from.top - to.top, from.bottom - to.bottom)
+    }
+  }
 }
 
 interface Sample extends Point {
@@ -175,6 +208,10 @@ export const swipe = (
 ): () => void => {
   if (directions.length === 0) return () => {}
   let stop: (() => void) | undefined
+  const clear = () => {
+    node.style.removeProperty(movementX)
+    node.style.removeProperty(movementY)
+  }
   const onPointerDown = (down: PointerEvent) => {
     if (
       stop !== undefined || down.button !== 0 ||
@@ -184,6 +221,7 @@ export const swipe = (
     record(samples, { x: 0, y: 0 }, down.timeStamp)
     let horizontal: boolean | undefined
     let point = { x: 0, y: 0 }
+    let caught = 0
     let along = 0
     let thaw: (() => void) | undefined
     const directionOf = (delta: number): SwipeDirection =>
@@ -203,16 +241,23 @@ export const swipe = (
         if (!directions.some((d) => isHorizontal(d) === horizontal)) {
           return stop?.()
         }
-        thaw = freeze(node)
-        report({ _tag: "StartedSwipe" })
+        const held = catchAt(node, () => {
+          report({ _tag: "StartedSwipe" })
+          clear()
+        })
+        thaw = held.thaw
+        caught = horizontal ? held.caught.x : held.caught.y
+        const across = horizontal ? held.caught.y : held.caught.x
+        if (across !== 0) {
+          node.style.setProperty(horizontal ? movementY : movementX, across + "px")
+        }
       }
-      const delta = horizontal ? point.x : point.y
-      const allowed = directions.includes(directionOf(delta))
-      along = allowed || resistance === undefined
-        ? damp(delta, allowed)
-        : delta === 0
-        ? 0
-        : delta / (resistance.stiffness + Math.abs(delta) / resistance.limit)
+      along = resist(
+        caught + (horizontal ? point.x : point.y),
+        directions.includes(directionOf(-1)) ? -Infinity : Math.min(0, caught),
+        directions.includes(directionOf(1)) ? Infinity : Math.max(0, caught),
+        resistance && ((excess) => excess / (resistance.stiffness + Math.abs(excess) / resistance.limit))
+      )
       node.style.setProperty(horizontal ? movementX : movementY, along + "px")
     }
     const unfollow = followPointer(node, down.pointerId, move, (ended) => {
@@ -223,7 +268,8 @@ export const swipe = (
       if (ended.type === "pointerup") move(ended as PointerEvent)
       stop?.()
       const direction = directionOf(horizontal ? point.x : point.y)
-      const moved = Math.abs(along)
+      // Only the pointer's own movement dismisses.
+      const moved = Math.abs(along - caught)
       let fastEnough = false
       if (velocityType === "average") {
         const duration = ended.timeStamp - down.timeStamp
@@ -236,7 +282,7 @@ export const swipe = (
       const dismissed = released && directions.includes(direction) &&
         (moved >= distance || fastEnough)
       if (dismissed) node.setAttribute("data-swipe-direction", direction)
-      else node.style.removeProperty(horizontal ? movementX : movementY)
+      else clear()
       report({ _tag: "EndedSwipe", dismissed, direction })
     })
     stop = () => {

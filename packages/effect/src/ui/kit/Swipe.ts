@@ -37,6 +37,8 @@
  * - While dragging, inline `transition: none`, and `--swipe-movement-x` or
  *   `--swipe-movement-y` in px. Movement against allowed directions uses
  *   square-root damping or `resistance`.
+ * - An element caught during a transition moves from where it was caught, so
+ *   both variables can be set. That distance never counts toward a dismissal.
  * - On `Cancelled`, the movement is removed and the transition restored, so
  *   the element goes back with its own transition.
  * - On `Dismissed`, the transition is restored, the movement stays and
@@ -65,8 +67,8 @@
  *   that is itself a link can't be swiped.
  * - A dismissal is final: the mount expects the element to leave. To keep
  *   the element after all, render it under a new key.
- * - The movement starts at 0, and either dismisses or goes back. A row that
- *   snaps open to show actions isn't covered.
+ * - A swipe either dismisses or goes back. A row that snaps open to show
+ *   actions isn't covered.
  * - An exiting element can be grabbed again. Pass `directions: []` while it
  *   exits to prevent that.
  *
@@ -230,10 +232,7 @@ export const trackSwipe = (
     }
     const onSwipe: SwipeReport = (event) => {
       swiping = event._tag === "StartedSwipe"
-      if (swiping) {
-        clear()
-        node.removeAttribute("data-swipe-direction")
-      }
+      if (swiping) node.removeAttribute("data-swipe-direction")
       report(
         event._tag === "StartedSwipe"
           ? { _tag: "Started" }
