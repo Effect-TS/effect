@@ -830,6 +830,22 @@ describe("Command", () => {
         assert.isTrue(stderr.join("\n").includes("use --no-verbose by itself to set --verbose to false"))
       }).pipe(Effect.provide(TestLayer)))
 
+    it.effect("should not repeat the inline value when hinting how to use a negated flag", () =>
+      Effect.gen(function*() {
+        const command = Command.make("deploy", {
+          verbose: Flag.Boolean("verbose")
+        })
+
+        const runCommand = Command.runWith(command, {
+          version: "1.0.0"
+        })
+
+        yield* runCommand(["--no-verbose=true"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
+
+        const stderr = yield* TestConsole.errorLines
+        assert.include(stderr.join("\n"), "use --no-verbose by itself to set --verbose to false")
+      }).pipe(Effect.provide(TestLayer)))
+
     it.effect("should expose setting global flags in Command.provide APIs", () =>
       Effect.gen(function*() {
         const Region = GlobalFlag.Setting("region")({
