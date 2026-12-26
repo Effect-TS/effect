@@ -8,13 +8,18 @@
  * to avoid read-to-write lock upgrades, which serializes them behind other
  * writers even when they only read. Clients opened with `readonly: true` are
  * unaffected. Busy waits block the event loop because `bun:sqlite` is
- * synchronous. Database export and extension loading are supported; streaming
- * queries and `updateValues` are not.
+ * synchronous. Database export, extension loading, and streaming queries are
+ * supported; `updateValues` is not. Streams read rows synchronously in chunks
+ * and hold the connection and SQLite's read lock until they end, so queries
+ * that run per row need the same transaction as the stream. Run a streamed write
+ * with `RETURNING` in a transaction if it may stop early. Otherwise a failed
+ * commit is a defect or, depending on the Bun version, not reported at all.
  *
  * @stability unstable
  * @since 4.0.0
  */
 import { constants, Database } from "bun:sqlite"
+import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
@@ -133,7 +138,7 @@ interface SqliteConnection extends Connection {
 }
 
 /**
- * Creates a scoped Bun SQLite client for a database file, enabling WAL and a 5-second busy timeout by default. Explicit transactions on writable connections take the write lock for their duration, even when they only read; clients opened with `readonly: true` are unaffected. Streaming queries are not implemented.
+ * Creates a scoped Bun SQLite client for a database file, enabling WAL and a 5-second busy timeout by default. Explicit transactions on writable connections take the write lock for their duration, even when they only read; clients opened with `readonly: true` are unaffected.
  *
  * @stability unstable
  * @category constructors
@@ -264,8 +269,34 @@ export const make = (
         executeUnprepared(sql, params, transformRows) {
           return this.execute(sql, params, transformRows)
         },
-        executeStream(_sql, _params) {
-          return Stream.die("executeStream not implemented")
+        executeStream(sql, params, transformRows) {
+          return Effect.withFiber<Stream.Stream<any>, never, Scope.Scope>((fiber) => {
+            const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers)
+            return Effect.acquireRelease(
+              // A dedicated statement, as running the cached one again would
+              // invalidate this iterator.
+              Effect.sync(() => {
+                const statement = db.prepare(sql)
+                // @ts-ignore bun-types missing safeIntegers method, fixed in https://github.com/oven-sh/bun/pull/26627
+                statement.safeIntegers(useSafeIntegers)
+                return statement
+              }),
+              // Frees the statement, which also releases SQLite's read lock.
+              (statement) => Effect.sync(() => statement.finalize())
+            ).pipe(
+              Effect.map((statement) => Stream.fromIteratorSucceed(statement.iterate(params as any), 128))
+            )
+          }).pipe(
+            Stream.unwrap,
+            Stream.catchCauseFilter(
+              Cause.findDefect,
+              (defect) =>
+                Stream.fail(new SqlError({ reason: classifyError(defect, "Failed to execute statement", "execute") }))
+            ),
+            transformRows
+              ? Stream.mapArray((chunk) => transformRows(chunk) as any)
+              : identity
+          )
         },
         export: Effect.try({
           try: () => db.serialize(),
