@@ -220,11 +220,15 @@ describe("FileSystem", { concurrent: false }, () => {
     ))
 })
 
+type RealpathCallback = (error: NodeJS.ErrnoException | null, resolved?: string) => void
 const state = vi.hoisted(() => ({
   enabled: false,
   values: {} as Record<string, bigint>,
   positions: [] as Array<number | bigint | undefined>,
-  writes: [] as Array<number | NodeJS.ErrnoException>
+  writes: [] as Array<number | NodeJS.ErrnoException>,
+  realpath: undefined as ((path: string, callback: RealpathCallback) => void) | undefined,
+  realpathNative: undefined as ((path: string, callback: RealpathCallback) => void) | undefined,
+  realpathCalls: [] as Array<string>
 }))
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -264,8 +268,20 @@ vi.mock("node:fs", async (importOriginal) => {
       return typeof result === "number" ? callback(null, result) : callback(result)
     }
   }
+  const makeRealpath = (native: boolean) => (path: string, callback: RealpathCallback) => {
+    const implementation = native ? state.realpathNative : state.realpath
+    if (state.enabled && implementation) {
+      state.realpathCalls.push(`${native ? "native" : "js"}:${path}`)
+      return implementation(path, callback)
+    }
+    return native
+      ? original.realpath.native(path, callback)
+      : original.realpath(path, callback)
+  }
+  const realpath = Object.assign(makeRealpath(false), { native: makeRealpath(true) })
   return {
     ...original,
+    realpath,
     ...Object.fromEntries(
       Object.entries(doubles).map(([name, implementation]) => [
         name,
@@ -279,6 +295,20 @@ vi.mock("node:fs", async (importOriginal) => {
 const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
 const oversized = maxSafe + 2n
 
+const withPlatform = <A, E, R>(platform: NodeJS.Platform, effect: () => Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!
+      Object.defineProperty(process, "platform", { value: platform })
+      return descriptor
+    }),
+    () => Effect.suspend(effect),
+    (descriptor) =>
+      Effect.sync(() => {
+        Object.defineProperty(process, "platform", descriptor)
+      })
+  )
+
 describe("NodeFileSystem precision", { concurrent: false }, () => {
   afterEach(() => {
     state.enabled = false
@@ -287,6 +317,9 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
     state.enabled = true
     state.positions = []
     state.writes = []
+    state.realpath = undefined
+    state.realpathNative = undefined
+    state.realpathCalls = []
     state.values = {
       size: 4n,
       blksize: 4096n,
@@ -397,4 +430,47 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
         assert.deepStrictEqual(info.mtime, Option.some(new Date(0)))
       }).pipe(Effect.provide(NodeFileSystem.layer)))
   }
+
+  it.effect("realPath falls back to the JS implementation when native realpath returns EUNKNOWN on Windows", () =>
+    Effect.gen(function*() {
+      const eunknown = Object.assign(new Error("EUNKNOWN: unknown error"), { code: "EUNKNOWN" })
+      state.realpathNative = (_path, callback) => callback(eunknown)
+      state.realpath = (path, callback) => callback(null, `js:${path}`)
+      const fs = yield* FileSystem.FileSystem
+      const resolved = yield* withPlatform("win32", () => fs.realPath("vault"))
+      assert.strictEqual(resolved, "js:vault")
+      assert.deepStrictEqual(state.realpathCalls, ["native:vault", "js:vault"])
+    }).pipe(Effect.provide(NodeFileSystem.layer)))
+
+  it.effect("realPath keeps the native result on Windows when it succeeds", () =>
+    Effect.gen(function*() {
+      state.realpathNative = (path, callback) => callback(null, `native:${path}`)
+      state.realpath = (path, callback) => callback(null, `js:${path}`)
+      const fs = yield* FileSystem.FileSystem
+      const resolved = yield* withPlatform("win32", () => fs.realPath("vault"))
+      assert.strictEqual(resolved, "native:vault")
+      assert.deepStrictEqual(state.realpathCalls, ["native:vault"])
+    }).pipe(Effect.provide(NodeFileSystem.layer)))
+
+  it.effect("realPath returns the JS error when the Windows fallback also fails", () =>
+    Effect.gen(function*() {
+      const eunknown = Object.assign(new Error("EUNKNOWN: unknown error"), { code: "EUNKNOWN" })
+      const enoent = Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" })
+      state.realpathNative = (_path, callback) => callback(eunknown)
+      state.realpath = (_path, callback) => callback(enoent)
+      const fs = yield* FileSystem.FileSystem
+      const error = yield* Effect.flip(withPlatform("win32", () => fs.realPath("vault")))
+      assert.strictEqual(error.reason._tag, "NotFound")
+      assert.deepStrictEqual(state.realpathCalls, ["native:vault", "js:vault"])
+    }).pipe(Effect.provide(NodeFileSystem.layer)))
+
+  it.effect("realPath uses the JS implementation on non-Windows platforms", () =>
+    Effect.gen(function*() {
+      state.realpathNative = (path, callback) => callback(null, `native:${path}`)
+      state.realpath = (path, callback) => callback(null, `js:${path}`)
+      const fs = yield* FileSystem.FileSystem
+      const resolved = yield* withPlatform("linux", () => fs.realPath("vault"))
+      assert.strictEqual(resolved, "js:vault")
+      assert.deepStrictEqual(state.realpathCalls, ["js:vault"])
+    }).pipe(Effect.provide(NodeFileSystem.layer)))
 })
