@@ -71,6 +71,29 @@ describe("ManagedRuntime", () => {
     assert.isTrue(Exit.hasInterrupts(exit))
   })
 
+  it.effect("retained contextEffect from an unbuilt runtime dies after disposal without building", () =>
+    Effect.gen(function*() {
+      let builds = 0
+      const runtime = ManagedRuntime.make(Layer.effectDiscard(Effect.sync(() => {
+        builds++
+      })))
+      const contextEffect = runtime.contextEffect
+      yield* runtime.disposeEffect
+
+      assert.deepStrictEqual(yield* Effect.exit(contextEffect), Exit.die("ManagedRuntime disposed"))
+      assert.strictEqual(builds, 0)
+    }))
+
+  it.effect("retained contextEffect from a built runtime dies after disposal", () =>
+    Effect.gen(function*() {
+      const runtime = ManagedRuntime.make(Layer.empty)
+      const contextEffect = runtime.contextEffect
+      yield* contextEffect
+      yield* runtime.disposeEffect
+
+      assert.deepStrictEqual(yield* Effect.exit(contextEffect), Exit.die("ManagedRuntime disposed"))
+    }))
+
   test("disposeEffect inside runPromise after an async boundary releases the layer", async () => {
     let released = false
     const runtime = ManagedRuntime.make(Layer.effectDiscard(Effect.addFinalizer(() =>
