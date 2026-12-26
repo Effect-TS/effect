@@ -1,7 +1,8 @@
 /**
  * Message digests: MD5, SHA-1, SHA-256, SHA-384, and SHA-512.
  *
- * The {@link Digest} service computes digests and lowercase hex strings.
+ * The {@link Digest} service computes digests and lowercase hex strings, and
+ * its `sink` computes the digest of a stream.
  * Provide {@link layerWebCrypto} to run it on the `WebCrypto` reference,
  * or mock the service with `Layer.mock`.
  *
@@ -27,7 +28,8 @@ import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Hex from "../encoding/Hex.ts"
 import * as Layer from "../Layer.ts"
-import { webCryptoDigest } from "./internal/digest.ts"
+import type * as Sink from "../Sink.ts"
+import { webCryptoDigest, webCryptoSink } from "./internal/digest.ts"
 import * as Md5 from "./internal/md5.ts"
 import { WebCrypto } from "./WebCrypto.ts"
 
@@ -185,6 +187,7 @@ export const nameSuffix = (hash: Algorithm): string =>
  * ```
  *
  * @see {@link digestSync} for input that is already in memory
+ * @see {@link Digest} for hashing a stream with any algorithm, using its `sink`
  *
  * @stability unstable
  * @category constructors
@@ -226,6 +229,25 @@ export const digestSync = (algorithm: SyncAlgorithm, data: Uint8Array): Uint8Arr
  * hex.length // => 64
  * ```
  *
+ * **Example** (Hashing a stream)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Stream } from "effect"
+ * import { Digest } from "effect/crypto"
+ * import { Hex } from "effect/encoding"
+ *
+ * const encoder = new TextEncoder()
+ * const body = Stream.make(encoder.encode("a"), encoder.encode("bc"))
+ *
+ * const program = Effect.gen(function*() {
+ *   const digest = yield* Digest.Digest
+ *   return yield* Stream.run(body, digest.sink(Digest.sha1))
+ * })
+ *
+ * const hash = await Effect.runPromise(program.pipe(Effect.provide(Digest.layerWebCrypto)))
+ * Hex.encode(hash) // => "a9993e364706816aba3e25717850c26c9cd0d89d"
+ * ```
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0
@@ -239,6 +261,16 @@ export class Digest extends Context.Service<Digest, {
    * Computes the digest of `data` as lowercase hex.
    */
   readonly digestHex: (algorithm: Algorithm, data: Uint8Array) => Effect.Effect<string>
+  /**
+   * Creates a sink that computes the digest of all bytes it receives.
+   *
+   * **Gotchas**
+   *
+   * Memory use depends on the layer. The Node.js, Bun, and Deno layers hash each
+   * chunk as it arrives. {@link layerWebCrypto} does so only for MD5, and holds
+   * the whole input in memory for the SHA algorithms.
+   */
+  readonly sink: (algorithm: Algorithm) => Sink.Sink<Uint8Array, Uint8Array>
 }>()("effect/crypto/Digest") {}
 
 /**
@@ -246,15 +278,20 @@ export class Digest extends Context.Service<Digest, {
  *
  * **When to use**
  *
- * Use when the runtime has no platform crypto layer, such as Workers. On Node.js
- * and Bun, prefer `NodeCrypto.layerDigest` and `BunCrypto.layerDigest`, which
- * run on `node:crypto`.
+ * Use when the runtime has no platform crypto layer, such as Workers. On Node.js,
+ * Bun, and Deno, prefer `NodeCrypto.layerDigest`, `BunCrypto.layerDigest`, and
+ * `DenoCrypto.layerDigest`, which run on `node:crypto`.
  *
  * **Details**
  *
  * The SHA algorithms run on `crypto.subtle`, and MD5 on the pure TypeScript
  * implementation. Without `crypto.subtle`, the layer still builds and MD5
  * keeps working, but SHA digests die.
+ *
+ * **Gotchas**
+ *
+ * `crypto.subtle` cannot hash incrementally, so `sink` holds the whole input in
+ * memory for the SHA algorithms. MD5 hashes each chunk as it arrives.
  *
  * @stability unstable
  * @category layers
@@ -265,7 +302,8 @@ export const layerWebCrypto: Layer.Layer<Digest> = Layer.effect(
   WebCrypto.use((crypto) =>
     Effect.succeed({
       digest: (algorithm, data) => webCryptoDigest(crypto, algorithm, data),
-      digestHex: (algorithm, data) => Effect.map(webCryptoDigest(crypto, algorithm, data), Hex.encode)
+      digestHex: (algorithm, data) => Effect.map(webCryptoDigest(crypto, algorithm, data), Hex.encode),
+      sink: (algorithm) => webCryptoSink(crypto, algorithm)
     })
   )
 )

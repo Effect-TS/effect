@@ -33,6 +33,7 @@ import * as Signature from "effect/crypto/Signature"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
+import * as Sink from "effect/Sink"
 import * as NodeCrypto from "node:crypto"
 
 /**
@@ -69,7 +70,8 @@ const nodeDigest = (algorithm: Digest.Algorithm, data: Uint8Array): Uint8Array =
  *
  * MD5 and the SHA algorithms run synchronously on `node:crypto`. On Node.js,
  * `crypto.subtle.digest` sends each call to the threadpool, which is
- * noticeably slower for small inputs. Output is identical to
+ * noticeably slower for small inputs. `sink` hashes each chunk as it arrives,
+ * without holding the input in memory. Output is identical to
  * `Digest.layerWebCrypto`.
  *
  * @stability unstable
@@ -79,7 +81,15 @@ const nodeDigest = (algorithm: Digest.Algorithm, data: Uint8Array): Uint8Array =
 export const layerDigest: Layer.Layer<Digest.Digest> = Layer.succeed(Digest.Digest, {
   digest: (algorithm, data) => Effect.sync(() => nodeDigest(algorithm, data)),
   digestHex: (algorithm, data) =>
-    Effect.sync(() => NodeCrypto.createHash(nodeHashNames[algorithm.name]).update(data).digest("hex"))
+    Effect.sync(() => NodeCrypto.createHash(nodeHashNames[algorithm.name]).update(data).digest("hex")),
+  sink: (algorithm) =>
+    Sink.map(
+      Sink.reduce(
+        () => NodeCrypto.createHash(nodeHashNames[algorithm.name]),
+        (hash, chunk: Uint8Array) => hash.update(chunk)
+      ),
+      (hash) => new Uint8Array(hash.digest())
+    )
 })
 
 // Copies the Buffer, which may be a view into Node's shared pool.
