@@ -63,6 +63,9 @@ const hide = (
   if (body === null) return { undo: () => {}, blocks: () => false, isolate: () => {} }
   const controller = new AbortController()
   const hosts = new Set<Element>()
+  // Hosts another script took `inert` off, as 1Password's save prompt does each
+  // time it is set. Setting it again would never end.
+  const conceded = new Set<Element>()
   const selector = modal === undefined ? exposed : exposed + ",iframe,object,embed"
   // The kit's marks, with the value each attribute had before.
   const marks = new Map<Element, readonly [string, string | null]>()
@@ -85,7 +88,13 @@ const hide = (
     mark()
   })
   const forget = (records: ReadonlyArray<MutationRecord>) => {
-    for (const record of records) marks.delete(record.target as Element)
+    for (const { attributeName, target } of records) {
+      const element = target as Element
+      marks.delete(element)
+      if (attributeName === "inert" && !element.hasAttribute("inert") && hosts.delete(element)) {
+        conceded.add(element)
+      }
+    }
   }
   const stopWatching = () => {
     if (visibility === undefined) return
@@ -237,9 +246,10 @@ const hide = (
   // closed shadow root, leaving the rest of the page free of inherited inert.
   const isolate = (target: Element | null) => {
     // `blocksNow` can re-mark, so check `keep` and `marks` after it.
-    if (!isHTMLElement(target) || !blocksNow(target) || keep.has(target) || marks.get(target)?.[0] === "inert") {
-      return
-    }
+    if (
+      !isHTMLElement(target) || !blocksNow(target) || keep.has(target) || conceded.has(target) ||
+      marks.get(target)?.[0] === "inert"
+    ) return
     hosts.add(target)
     mark()
   }

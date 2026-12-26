@@ -296,6 +296,32 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   }
   await touch.close()
 
+  // 1Password's save prompt is a popover that takes `inert` off itself each time.
+  {
+    const field = await opened("")
+    await field.evaluate(() => {
+      const prompt = document.body.appendChild(document.createElement("div"))
+      prompt.attachShadow({ mode: "closed" }).append(document.createElement("iframe"))
+      prompt.popover = "manual"
+      prompt.style.cssText = "margin:0;padding:0;border:0;left:0;top:0"
+      prompt.showPopover()
+      globalThis.removals = 0
+      const observer = new MutationObserver(() => {
+        // Gives in at last, so a failure ends.
+        if (removals === 50 || !prompt.hasAttribute("inert")) return
+        removals++
+        prompt.removeAttribute("inert")
+      })
+      observer.observe(prompt, { attributeFilter: ["inert"] })
+    })
+    await page.mouse.move(20, 20)
+    await page.mouse.move(400, 400)
+    await page.mouse.move(30, 30)
+    await field.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    const removed = await field.evaluate(() => globalThis.removals)
+    expect(removed === 1, "A modal leaves alone a prompt that keeps itself usable", removed)
+  }
+
   // A closed root hides where an event came from, so these need its own tree.
   // Only trap-focus lets the layer above keep focus.
   const aboveInClosedRoot = async () => {
