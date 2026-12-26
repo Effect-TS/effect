@@ -529,7 +529,7 @@ export class Decoding<S extends Schema.Constraint> {
    * ```
    *
    * @see {@link succeedEffect} for the Effect variant
-   * @see {@link fail} for asserting decoding failures
+   * @see {@link Decoding.fail} for asserting decoding failures
    * @stability unstable
    */
   async succeed<S extends Schema.ConstraintDecoder<unknown, never>>(
@@ -610,7 +610,7 @@ export class Decoding<S extends Schema.Constraint> {
    * without satisfying the assertion. Required decoding services come from the
    * calling fiber.
    *
-   * @see {@link fail} for the Promise variant
+   * @see {@link Decoding.fail} for the Promise variant
    * @see {@link succeedEffect} for asserting decoding success
    * @stability unstable
    */
@@ -727,7 +727,7 @@ export class Encoding<S extends Schema.Constraint> {
    * ```
    *
    * @see {@link succeedEffect} for the Effect variant
-   * @see {@link fail} for asserting encoding failures
+   * @see {@link Encoding.fail} for asserting encoding failures
    * @stability unstable
    */
   async succeed<S extends Schema.ConstraintEncoder<unknown, never>>(
@@ -808,7 +808,7 @@ export class Encoding<S extends Schema.Constraint> {
    * without satisfying the assertion. Required encoding services come from the
    * calling fiber.
    *
-   * @see {@link fail} for the Promise variant
+   * @see {@link Encoding.fail} for the Promise variant
    * @see {@link succeedEffect} for asserting encoding success
    * @stability unstable
    */
