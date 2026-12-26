@@ -254,6 +254,11 @@ describe("Array", () => {
       )
     })
 
+    it("split distributes the remainder across the first groups", () => {
+      deepStrictEqual(Arr.split([1, 2, 3, 4, 5, 6], 4), [[1, 2], [3, 4], [5], [6]])
+      deepStrictEqual(Arr.split(Arr.range(1, 10).values(), 3), [[1, 2, 3, 4], [5, 6, 7], [8, 9, 10]])
+    })
+
     it("drop", () => {
       deepStrictEqual(pipe(Arr.empty(), Arr.drop(0)), [])
       deepStrictEqual(pipe([1, 2], Arr.drop(0)), [1, 2])
