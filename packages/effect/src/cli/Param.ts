@@ -1510,12 +1510,17 @@ export const withDefault: {
  * @since 4.0.0
  */
 export const withFallbackConfig: {
-  <B>(config: Config.Config<B>): <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>) => Param<Kind, A | B, R>
-  <Kind extends ParamKind, A, B, R = never>(self: Param<Kind, A, R>, config: Config.Config<B>): Param<Kind, A | B, R>
-} = dual(2, <Kind extends ParamKind, A, B, R>(
+  <B, R2 = never>(
+    config: Config.Config<B, R2>
+  ): <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>) => Param<Kind, A | B, R | Exclude<R2, Environment>>
+  <Kind extends ParamKind, A, B, R = never, R2 = never>(
+    self: Param<Kind, A, R>,
+    config: Config.Config<B, R2>
+  ): Param<Kind, A | B, R | Exclude<R2, Environment>>
+} = dual(2, <Kind extends ParamKind, A, B, R, R2>(
   self: Param<Kind, A, R>,
-  config: Config.Config<B>
-): Param<Kind, A | B, R> => {
+  config: Config.Config<B, R2>
+): Param<Kind, A | B, R | R2> => {
   const toInvalidValue = (
     error: CliError.MissingOption | CliError.MissingArgument,
     configError: Config.ConfigError

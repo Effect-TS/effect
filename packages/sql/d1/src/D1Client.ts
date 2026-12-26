@@ -404,9 +404,13 @@ export const make = (
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig = (
-  config: Config.Wrap<D1ClientConfig>
-): Layer.Layer<D1Client | Client.SqlClient, Config.ConfigError> =>
+export const layerConfig = <R = never>(
+  config: Config.Wrap<D1ClientConfig, R>
+): Layer.Layer<
+  D1Client | Client.SqlClient,
+  Config.ConfigError,
+  Exclude<Exclude<R, Scope.Scope>, Reactivity.Reactivity>
+> =>
   Layer.effectContext(
     Config.unwrap(config).pipe(
       Effect.flatMap(make),

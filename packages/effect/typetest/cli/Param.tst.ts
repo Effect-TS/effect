@@ -1,10 +1,17 @@
-import { Context, Effect, Path, type Schema } from "effect"
+import { Config, Context, Effect, Path, type Schema } from "effect"
 import { Argument, Flag, Prompt } from "effect/cli"
 import { describe, expect, it } from "tstyche"
 
 describe("Param", () => {
   class Settings extends Context.Service<Settings, string>()("Settings") {}
   class Fallback extends Context.Service<Fallback, number>()("Fallback") {}
+
+  it("combines parser and fallback config services", () => {
+    const config = Config.Int("count").pipe(Config.mapEffect(() => Fallback))
+    const flag = Flag.String("name").pipe(Flag.withDefault(Settings), Flag.withFallbackConfig(config))
+    expect(flag).type.toBe<Flag.Flag<string | number, Settings | Fallback>>()
+    expect(Argument.withFallbackConfig(Argument.Int("count"), config)).type.toBe<Argument.Argument<number, Fallback>>()
+  })
 
   it("keeps the CLI environment implicit", () => {
     const flag = Flag.String("path").pipe(Flag.withDefault(Effect.map(Path.Path, (path) => path.sep)))

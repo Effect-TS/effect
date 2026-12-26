@@ -401,11 +401,13 @@ export const layerFrom = <E, R>(
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig: (
-  config: Config.Wrap<PgliteClientConfig.ConfigBase>
-) => Layer.Layer<PgliteClient | Client.SqlClient, Config.ConfigError | SqlError> = (
-  config: Config.Wrap<PgliteClientConfig.ConfigBase>
-): Layer.Layer<PgliteClient | Client.SqlClient, Config.ConfigError | SqlError> =>
+export const layerConfig = <R = never>(
+  config: Config.Wrap<PgliteClientConfig.ConfigBase, R>
+): Layer.Layer<
+  PgliteClient | Client.SqlClient,
+  Config.ConfigError | SqlError,
+  Exclude<R, Scope.Scope | Reactivity.Reactivity>
+> =>
   layerFrom(Effect.flatMap(
     Config.unwrap(config),
     (resolved) => make(resolved as PgliteClientConfig)

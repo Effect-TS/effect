@@ -30,6 +30,7 @@ import * as Layer from "effect/Layer"
 import * as Dns from "effect/net/Dns"
 import * as NetAddress from "effect/net/NetAddress"
 import * as Result from "effect/Result"
+import type * as Scope from "effect/Scope"
 
 /**
  * Options for the Deno `Dns` service.
@@ -190,7 +191,7 @@ export const layer: Layer.Layer<Dns.Dns> = Layer.effect(Dns.Dns, Effect.orDie(ma
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig = (
-  options: Config.Wrap<Options>
-): Layer.Layer<Dns.Dns, Config.ConfigError | NetAddress.NetAddressError> =>
+export const layerConfig = <R = never>(
+  options: Config.Wrap<Options, R>
+): Layer.Layer<Dns.Dns, Config.ConfigError | NetAddress.NetAddressError, Exclude<R, Scope.Scope>> =>
   Layer.effect(Dns.Dns, Effect.flatMap(Config.unwrap(options), make))

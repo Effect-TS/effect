@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema } from "effect"
+import { Config, ConfigProvider, Context, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema } from "effect"
 import { Argument, CliError, Command, Flag, Param, Primitive, Prompt, TerminalCapabilities } from "effect/cli"
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
@@ -509,6 +509,19 @@ describe("Param", () => {
   })
 
   describe("withFallbackConfig", () => {
+    it.effect("uses a service-backed config when the flag is missing", () => {
+      class Name extends Context.Service<Name, string>()("Name") {}
+      const fallback = Config.succeed("fallback").pipe(Config.mapEffect(() => Name))
+      const flag = Flag.String("name").pipe(Flag.withFallbackConfig(fallback))
+
+      return Effect.gen(function*() {
+        const [, missing] = yield* flag.parse({ flags: {}, arguments: [] })
+        const [, supplied] = yield* flag.parse({ flags: { name: ["Bob"] }, arguments: [] })
+        assert.strictEqual(missing, "Alice")
+        assert.strictEqual(supplied, "Bob")
+      }).pipe(Effect.provideService(Name, "Alice"), Effect.provide(TestLayer))
+    })
+
     it.effect("uses ConfigProvider when a boolean flag is missing", () => {
       const provider = ConfigProvider.fromEnv({
         env: {

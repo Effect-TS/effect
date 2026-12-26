@@ -1342,13 +1342,13 @@ export const layerStoreRedis = (options?: {
  * @category layers
  * @since 4.0.7
  */
-export const layerStoreRedisConfig = (
+export const layerStoreRedisConfig = <R = never>(
   options: Config.Wrap<{
     readonly prefix?: string | undefined
     readonly probeLease?: Duration.Input | undefined
     readonly idleTimeToLive?: Duration.Input | undefined
-  }>
-): Layer.Layer<CircuitBreakerStore, Config.ConfigError, Redis.Redis> =>
+  }, R>
+): Layer.Layer<CircuitBreakerStore, Config.ConfigError, Redis.Redis | Exclude<R, Scope.Scope>> =>
   Layer.effect(CircuitBreakerStore, Effect.flatMap(Config.unwrap(options), makeStoreRedis))
 
 const makeStoreRedis = Effect.fnUntraced(function*(options?: {

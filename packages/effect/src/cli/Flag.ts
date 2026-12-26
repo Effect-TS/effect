@@ -830,9 +830,12 @@ export const withDefault: {
  * @since 4.0.0
  */
 export const withFallbackConfig: {
-  <B>(config: Config.Config<B>): <A, R>(self: Flag<A, R>) => Flag<A | B, R>
-  <A, B, R = never>(self: Flag<A, R>, config: Config.Config<B>): Flag<A | B, R>
-} = dual(2, <A, B, R>(self: Flag<A, R>, config: Config.Config<B>) => Param.withFallbackConfig(self, config))
+  <B, R2 = never>(config: Config.Config<B, R2>): <A, R>(self: Flag<A, R>) => Flag<A | B, R | Exclude<R2, Environment>>
+  <A, B, R = never, R2 = never>(
+    self: Flag<A, R>,
+    config: Config.Config<B, R2>
+  ): Flag<A | B, R | Exclude<R2, Environment>>
+} = dual(2, <A, B, R, R2>(self: Flag<A, R>, config: Config.Config<B, R2>) => Param.withFallbackConfig(self, config))
 
 /**
  * Adds a fallback prompt that is shown when a required flag is missing.
