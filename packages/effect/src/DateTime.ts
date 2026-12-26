@@ -2542,6 +2542,13 @@ export const endOf: {
  * If the part is `week`, the `weekStartsOn` option can be used to specify the
  * day of the week that the week starts on. The default is 0 (Sunday).
  *
+ * **Gotchas**
+ *
+ * Zoned values are rounded by the clock time in their zone, not by elapsed time.
+ * When clocks go back, this can skip the second pass of the repeated hour: in
+ * New York, the first `01:30` rounded to the nearest `hour` is `02:00`, which is
+ * 90 minutes later.
+ *
  * **Example** (Rounding DateTime values to nearest units)
  *
  * ```ts import.meta.vitest
