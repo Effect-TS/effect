@@ -100,6 +100,72 @@ describe("VariantSchema", () => {
 
     assert.strictEqual(Test.extract(namedFirst, "a").fields.value, Schema.String)
   })
+
+  it("extracts nested VariantSchema.Union fields per variant in Struct and Class", () => {
+    const Variants = VariantSchema.make({ variants: ["read", "create"], defaultVariant: "read" })
+
+    const Pending = Variants.Struct({
+      status: Schema.Literal("pending"),
+      createdAt: Variants.Field({ read: Schema.Number, create: Schema.Literal("SERVER_TIMESTAMP") })
+    })
+    const Done = Variants.Struct({ status: Schema.Literal("done") })
+    const State = Variants.Union([Pending, Done])
+
+    const Job = Variants.Struct({ state: State })
+    const read = Variants.extract(Job, "read")
+    const create = Variants.extract(Job, "create")
+
+    assert.strictEqual(read.fields.state, State)
+    assert.strictEqual(create.fields.state, State.create)
+    assert.deepStrictEqual(
+      Schema.decodeUnknownSync(create)({ state: { status: "pending", createdAt: "SERVER_TIMESTAMP" } }),
+      { state: { status: "pending", createdAt: "SERVER_TIMESTAMP" } }
+    )
+    assert.isFalse(Schema.is(create)({ state: { status: "pending", createdAt: 123 } }))
+    assert.deepStrictEqual(
+      Schema.decodeUnknownSync(read)({ state: { status: "pending", createdAt: 123 } }),
+      { state: { status: "pending", createdAt: 123 } }
+    )
+    assert.isFalse(Schema.is(read)({ state: { status: "pending", createdAt: "SERVER_TIMESTAMP" } }))
+
+    const Wrapped = Variants.Struct({ job: Job })
+    assert.strictEqual(Variants.extract(Wrapped, "read").fields.job.fields.state, State)
+    assert.strictEqual(Variants.extract(Wrapped, "create").fields.job.fields.state, State.create)
+
+    class PendingClass extends Variants.Class<PendingClass>("PendingClass")({
+      status: Schema.Literal("pending"),
+      createdAt: Variants.Field({ read: Schema.Number, create: Schema.Literal("SERVER_TIMESTAMP") })
+    }) {}
+    class DoneClass extends Variants.Class<DoneClass>("DoneClass")({
+      status: Schema.Literal("done")
+    }) {}
+    const ClassState = Variants.Union([PendingClass, DoneClass])
+    class JobClass extends Variants.Class<JobClass>("JobClass")({
+      state: ClassState
+    }) {}
+
+    assert.strictEqual(JobClass.fields.state, ClassState)
+    assert.strictEqual(JobClass.read.fields.state, ClassState.read)
+    assert.strictEqual(JobClass.create.fields.state, ClassState.create)
+    const decodedClass = Schema.decodeUnknownSync(JobClass)({ state: { status: "pending", createdAt: 123 } })
+    assert.isTrue(decodedClass instanceof JobClass)
+    assert.isTrue(decodedClass.state instanceof PendingClass)
+    assert.deepStrictEqual(
+      Schema.decodeUnknownSync(JobClass.create)({ state: { status: "pending", createdAt: "SERVER_TIMESTAMP" } }),
+      { state: { status: "pending", createdAt: "SERVER_TIMESTAMP" } }
+    )
+
+    class ExtendedJob extends JobClass.extend<ExtendedJob>("ExtendedJob")({
+      label: Schema.String
+    }) {}
+    assert.strictEqual(ExtendedJob.fields.state, ClassState)
+    assert.strictEqual(ExtendedJob.create.fields.state, ClassState.create)
+
+    const plainUnion = Schema.Union([Schema.Literal("a"), Schema.Literal("b")])
+    const WithPlainUnion = Variants.Struct({ tag: plainUnion })
+    assert.strictEqual(Variants.extract(WithPlainUnion, "read").fields.tag, plainUnion)
+    assert.strictEqual(Variants.extract(WithPlainUnion, "create").fields.tag, plainUnion)
+  })
 })
 
 describe("Model", () => {
@@ -213,4 +279,32 @@ describe("Model", () => {
       )
       assert.include(error.message, "createdAt")
     }))
+
+  it("extracts Model.Union nested inside Model.Class across variants", () => {
+    class Pending extends Model.Class<Pending>("Pending")({
+      status: Schema.Literal("pending"),
+      id: Model.GeneratedByDb(Schema.Number)
+    }) {}
+    class Done extends Model.Class<Done>("Done")({
+      status: Schema.Literal("done")
+    }) {}
+    const State = Model.Union([Pending, Done])
+    class Job extends Model.Class<Job>("Job")({
+      id: Model.GeneratedByDb(Schema.Number),
+      state: State
+    }) {}
+
+    assert.strictEqual(Job.fields.state, State)
+    assert.strictEqual(Job.select.fields.state, State.select)
+    assert.strictEqual(Job.insert.fields.state, State.insert)
+    assert.strictEqual(Job.json.fields.state, State.json)
+    assert.strictEqual(Model.extract(Job, "insert").fields.state, State.insert)
+
+    const selected = Schema.decodeUnknownSync(Job)({ id: 1, state: { status: "pending", id: 2 } })
+    assert.isTrue(selected instanceof Job)
+    assert.isTrue(selected.state instanceof Pending)
+
+    const inserted = Schema.decodeUnknownSync(Job.insert)({ state: { status: "pending" } })
+    assert.deepStrictEqual(inserted, { state: { status: "pending" } })
+  })
 })
