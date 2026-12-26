@@ -9364,7 +9364,16 @@ export const forkChild: <
  * **Gotchas**
  *
  * A fiber that closes its own scope is not interrupted or awaited by that
- * close. An uninterruptible fiber can delay scope closure.
+ * close. This includes a close inside an operator that runs effects in fibers
+ * and waits for them, such as {@link timeout}, {@link race} or a concurrent
+ * {@link all}. Other effects of that operator can still be running while the
+ * resources of the scope are released.
+ *
+ * If a child from {@link forkChild} closes the scope, the fiber is interrupted,
+ * but the close does not wait for it, because the fiber waits for its child. Its
+ * finalizers can still be running while the resources of the scope are released.
+ *
+ * An uninterruptible fiber can delay scope closure.
  *
  * **Example** (Forking into a supplied scope)
  *
@@ -9435,7 +9444,16 @@ export const forkIn: {
  * **Gotchas**
  *
  * A fiber that closes its own scope is not interrupted or awaited by that
- * close. An uninterruptible fiber can delay scope closure.
+ * close. This includes a close inside an operator that runs effects in fibers
+ * and waits for them, such as {@link timeout}, {@link race} or a concurrent
+ * {@link all}. Other effects of that operator can still be running while the
+ * resources of the scope are released.
+ *
+ * If a child from {@link forkChild} closes the scope, the fiber is interrupted,
+ * but the close does not wait for it, because the fiber waits for its child. Its
+ * finalizers can still be running while the resources of the scope are released.
+ *
+ * An uninterruptible fiber can delay scope closure.
  *
  * **Example** (Forking into the current scope)
  *

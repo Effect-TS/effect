@@ -142,6 +142,12 @@ const makeUnsafe = <K, A = unknown, E = unknown>(
  * `FiberMap.run`, and the fibers will be automatically removed from the
  * `FiberMap` when they complete.
  *
+ * **Gotchas**
+ *
+ * A fiber of the map that closes this Scope, itself or in a child fiber, is
+ * treated like a fiber from `Effect.forkIn` that closes its own scope. If it does
+ * so before it has been added to the map, it is interrupted.
+ *
  * **Example** (Creating a scoped FiberMap)
  *
  * ```ts import.meta.vitest
@@ -181,7 +187,7 @@ export const make = <K, A = unknown, E = unknown>(): Effect.Effect<FiberMap<K, A
         const state = map.state
         if (state._tag === "Closed") return Effect.void
         map.state = { _tag: "Closed" }
-        return Fiber.interruptAll(state.fibers).pipe(
+        return internalEffect.fiberInterruptAllAttached(state.fibers).pipe(
           Deferred.into(map.deferred)
         )
       })
