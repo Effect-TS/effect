@@ -1216,6 +1216,155 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(item(5).getBoundingClientRect().top, 4)
     }))
 
+  it.effect("moves the visible row by the scroll alone when a row above resizes in the same frame", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (
+        const { first, followEnd = false, page = false, size } of [
+          { first: "scroll", size: 220 },
+          { first: "resize", size: 220 },
+          { first: "scroll", size: 5, followEnd: { threshold: 48 } },
+          { first: "resize", size: 5, page: true }
+        ]
+      ) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 18, size: itemSize }
+          const { item, relayout, scrollTo } = yield* Steps([{ count: 100, followEnd }], { page, tall })
+          const viewport = page ? document.documentElement : document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(400)
+          yield* tick
+          yield* tick
+          const before = item(20).getBoundingClientRect().top
+
+          // A row above is measured at its real size as the user scrolls up 10px.
+          tall.size = size
+          viewport.scrollTop -= 10
+          if (first === "scroll") relayout()
+          notify(item(18))
+          if (first === "resize") relayout()
+          yield* tick
+
+          // A shift under half a pixel is left alone.
+          assert.closeTo(item(20).getBoundingClientRect().top - before, 10, 0.5, JSON.stringify({ first, page, size }))
+        }))
+      }
+    }))
+
+  it.effect("keeps a scroll under half a pixel and corrects a resize seen before its event", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const tall = { index: 18, size: itemSize }
+      const { item, relayout, scrollTo } = yield* Steps([{ count: 100 }], { tall })
+      const viewport = document.querySelector<HTMLElement>(".viewport")!
+      scrollTo(400)
+      yield* tick
+      yield* tick
+      const before = item(20).getBoundingClientRect().top
+      tall.size = 220
+      viewport.scrollTop -= 0.25
+      notify(item(18))
+      relayout()
+      yield* tick
+      assert.closeTo(item(20).getBoundingClientRect().top - before, 0.25, 0.5)
+    }))
+
+  it.effect("scrolls by the scroll alone past an item its styles pin to the viewport's top", () =>
+    Effect.gen(function*() {
+      const { item, scrollTo, scrollTop } = yield* Steps([{ count: 100, sticky: [20] }])
+      scrollTo(400)
+      yield* tick
+      yield* tick
+      const pinned = item(20)
+      const { getBoundingClientRect } = pinned
+      pinned.style.position = "sticky"
+      scrollTo(401)
+      yield* tick
+      pinned.getBoundingClientRect = () => rect(0, itemSize)
+      const offsets: Array<number> = []
+      for (const top of [410, 425]) {
+        scrollTo(top)
+        yield* tick
+        offsets.push(scrollTop())
+      }
+      pinned.getBoundingClientRect = getBoundingClientRect
+      assert.deepStrictEqual(offsets, [410, 425])
+    }))
+
+  it.effect("moves the visible row by the scroll alone after rows above shrink and clamp the offset", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const first of ["scroll", "resize"]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 32, size: 220 }
+          const { item, relayout, scrollTo } = yield* Steps([{ count: 40 }], { tall })
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          const limit = () => viewport.scrollHeight - viewport.clientHeight
+          // The estimates settle.
+          for (let i = 0; i < 5; i++) {
+            scrollTo(limit())
+            yield* tick
+          }
+          const before = item(37).getBoundingClientRect().top
+          tall.size = 20
+          // Laid out, the offset is clamped to the new end, and the user scrolls up from there.
+          viewport.scrollTop = limit() - 20
+          if (first === "scroll") relayout()
+          notify(item(32))
+          if (first === "resize") relayout()
+          yield* tick
+          assert.closeTo(item(37).getBoundingClientRect().top - before, 20, 0.5, first)
+        }))
+      }
+    }))
+
+  it.effect("leaves a jump past the anchor where it lands as a row resizes", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const tall = { index: 18, size: itemSize }
+      const { item, scrollTo, scrollTop } = yield* Steps([{ count: 100 }], { tall })
+      scrollTo(400)
+      yield* tick
+      yield* tick
+      tall.size = 220
+      scrollTo(0)
+      notify(item(18))
+      yield* tick
+      assert.strictEqual(scrollTop(), 0)
+    }))
+
+  it.effect("keeps a scroll when the list is its own viewport", () =>
+    Effect.gen(function*() {
+      const geometry = yield* layout()
+      const Demo = Html.component({
+        name: "Demo",
+        model: Schema.Struct({}),
+        message: Schema.Never
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) =>
+          VirtualList(h, {
+            props: { count: 100, itemSize },
+            view: (virtualList) =>
+              virtualList.viewport(virtualList.list(h.ul.class("viewport list"))).children(
+                virtualList.items.map((index) =>
+                  virtualList.item({ element: h.li.class("item").key(String(index)), index }).children("Item " + index)
+                )
+              )
+          })
+      })
+      const app = yield* container
+      yield* BrowserHost.mountEffect(Demo, {}, app)
+      geometry.install()
+      yield* tick
+      yield* tick
+      for (const top of [400, 380, 390]) {
+        geometry.scrollTo(top)
+        yield* tick
+        assert.strictEqual(geometry.scrollTop(), top)
+      }
+    }))
+
   it.effect("recaptures the anchor when the anchored row shrinks above the viewport", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
