@@ -216,14 +216,13 @@ export const make = Effect.fnUntraced(
     ] => {
       const stream = response.stream.pipe(
         Stream.decodeText(),
-        Stream.pipeThroughChannel(Sse.decode()),
+        Stream.pipeThroughChannel(Sse.decode({ ignoreRetry: true })),
         Stream.filterMap((event) => {
           const data = decodeChatCompletionSseData(event.data)
           return data !== undefined ? Result.succeed(data) : Result.failVoid
         }),
         Stream.takeUntil((event) => event === "[DONE]"),
         Stream.catchTags({
-          Retry: (error) => Stream.die(error),
           SseError: (error) => Stream.fail(Errors.mapSseError(error, "createResponseStream")),
           HttpClientError: (error) => Stream.fromEffect(Errors.mapHttpClientError(error, "createResponseStream"))
         })

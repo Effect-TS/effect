@@ -220,6 +220,55 @@ describe("OpenAiClient", () => {
         ].join("")
       }))))
 
+    it.effect("continues streaming past SSE retry lines in separate chunks", () =>
+      Effect.gen(function*() {
+        const client = yield* OpenAiClient.OpenAiClient
+
+        const events = yield* client.createResponseStream({
+          model: "gpt-4o-mini",
+          messages: [{ role: "user", content: "hello" }]
+        }).pipe(
+          Effect.flatMap(([_, stream]) => Stream.runCollect(stream))
+        )
+
+        assert.strictEqual(events.length, 3)
+        assert.propertyVal(events[0], "id", "chatcmpl_retry_1")
+        assert.propertyVal(events[1], "id", "chatcmpl_retry_1")
+        assert.strictEqual(events[2], "[DONE]")
+      }).pipe(Effect.provide(makeTestLayer({
+        _tag: "RawSse",
+        body: [
+          "retry: 3000\n\n",
+          `data: ${
+            JSON.stringify({
+              id: "chatcmpl_retry_1",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [{
+                index: 0,
+                delta: { role: "assistant", content: "Hello" },
+                finish_reason: null
+              }]
+            })
+          }\n\n`,
+          "retry: 1000\n\n",
+          `data: ${
+            JSON.stringify({
+              id: "chatcmpl_retry_1",
+              object: "chat.completion.chunk",
+              model: "gpt-4o-mini",
+              created: 1,
+              choices: [{
+                index: 0,
+                delta: {},
+                finish_reason: "stop"
+              }]
+            })
+          }\n\ndata: [DONE]\n\n`
+        ]
+      }))))
+
     it.effect("passes chat-completions tool_choice payload through unchanged", () =>
       Effect.gen(function*() {
         const client = yield* OpenAiClient.OpenAiClient
@@ -525,7 +574,7 @@ type MockResponse =
   }
   | {
     readonly _tag: "RawSse"
-    readonly body: string
+    readonly body: string | ReadonlyArray<string>
     readonly status?: number | undefined
     readonly headers?: Record<string, string> | undefined
   }
@@ -614,7 +663,9 @@ const makeResponse = (
     ? JSON.stringify(response.body)
     : response._tag === "Sse"
     ? toSseBody(response.events)
-    : response.body
+    : typeof response.body === "string"
+    ? response.body
+    : toReadableStream(response.body)
 
   return HttpClientResponse.fromWeb(
     request,
@@ -642,3 +693,15 @@ const toSseBody = (events: ReadonlyArray<Schema.Json>): string =>
     const data = event === "[DONE]" ? event : JSON.stringify(event)
     return `data: ${data}\n\n`
   }).join("")
+
+const toReadableStream = (chunks: ReadonlyArray<string>): ReadableStream<Uint8Array> => {
+  const encoder = new TextEncoder()
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk))
+      }
+      controller.close()
+    }
+  })
+}
