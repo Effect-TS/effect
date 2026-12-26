@@ -40,6 +40,34 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
       Effect.provide(Reactivity.layer)
     ))
 
+  it.effect("classifies D1 errors from the sqlite codes in the message", () =>
+    Effect.gen(function*() {
+      const sql = yield* D1Client.D1Client
+      yield* sql`CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT UNIQUE NOT NULL, author TEXT, year INTEGER, UNIQUE (author, year))`
+      yield* sql`INSERT INTO books VALUES ('a', 'Dune', 'Herbert', 1965)`
+
+      const title = yield* Effect.flip(sql`INSERT INTO books VALUES ('b', 'Dune', 'Lynch', 1984)`)
+      assert.strictEqual(title.reason._tag, "UniqueViolation")
+      if (title.reason._tag === "UniqueViolation") {
+        assert.strictEqual(title.reason.constraint, "books.title")
+      }
+
+      const authorYear = yield* Effect.flip(sql`INSERT INTO books VALUES ('b', 'Emma', 'Herbert', 1965)`)
+      assert.strictEqual(authorYear.reason._tag, "UniqueViolation")
+      if (authorYear.reason._tag === "UniqueViolation") {
+        assert.strictEqual(authorYear.reason.constraint, "books.author, books.year")
+      }
+
+      const primaryKey = yield* Effect.flip(sql`INSERT INTO books VALUES ('a', 'Emma', 'Austen', 1815)`)
+      assert.strictEqual(primaryKey.reason._tag, "ConstraintError")
+
+      const notNull = yield* Effect.flip(sql`INSERT INTO books VALUES ('b', NULL, 'Austen', 1815)`)
+      assert.strictEqual(notNull.reason._tag, "ConstraintError")
+
+      const syntax = yield* Effect.flip(sql`SELEC 1`)
+      assert.strictEqual(syntax.reason._tag, "UnknownError")
+    }).pipe(Effect.provide(D1Miniflare.layerClient)))
+
   it.effect("fails with SqlError when prepare throws on raw and unprepared queries", () =>
     Effect.gen(function*() {
       const cause = new Error("prepare failed")
@@ -185,7 +213,7 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         sql`INSERT INTO test (name) VALUES (${"duplicate"})`
       ]).pipe(Effect.flip)
 
-      assert.strictEqual(error.reason._tag, "UnknownError")
+      assert.strictEqual(error.reason._tag, "UniqueViolation")
       assert.strictEqual(error.reason.operation, "execute")
       const rows = yield* sql`SELECT * FROM test`
       assert.deepStrictEqual(rows, [])
