@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as Effect from "effect/Effect"
-import * as HttpServer from "effect/http/HttpServer"
-import * as Layer from "effect/Layer"
 import { parseArgs } from "node:util"
 import * as DevToolsServer from "../DevToolsServer.ts"
 
@@ -51,18 +49,14 @@ if (values.help === true) {
     dispatch: values.dispatch === true,
     fields: values.field
   }
-  Layer.build(
-    Layer.provideMerge(DevToolsServer.app(options), DevToolsServer.listener(options))
-  ).pipe(
-    Effect.flatMap((context) =>
-      HttpServer.addressFormattedWith((url) =>
-        Effect.sync(() =>
-          process.stdout.write(
-            "Effect UI DevTools: " + url + "\nEffect UI DevTools MCP server: " +
-              url + "/mcp\n"
-          )
+  DevToolsServer.start(options).pipe(
+    Effect.andThen((url) =>
+      Effect.sync(() =>
+        process.stdout.write(
+          "Effect UI DevTools: " + url + "\nEffect UI DevTools MCP server: " +
+            url + "/mcp\n"
         )
-      ).pipe(Effect.provide(context))
+      )
     ),
     Effect.andThen(Effect.never),
     Effect.scoped,
