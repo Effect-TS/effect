@@ -1127,12 +1127,20 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
       const scope = internal.scopeMakeUnsafe()
       const previousContext = fiber.context
       fiber.setContext(Context.add(impl[AcquireContext], Scope.Scope, scope))
+      // Set until the item's finalizer takes over the scope. From then on a
+      // borrower may hold the item, so nothing here may close it.
       let acquiring = true
       impl[Acquiring]++
-      const use = Effect.flatMap(Effect.exit(impl[Acquire]), (exit): Effect.Effect<PoolItem<A, E>> => {
-        // Publish completion and the item without yielding between them.
-        acquiring = false
-        impl[Acquiring]--
+      // Only the acquisition and `onAcquire` are interruptible.
+      const use = Effect.flatMap(Effect.exit(restore(impl[Acquire])), (exit): Effect.Effect<PoolItem<A, E>> => {
+        // Shutdown waits for this fiber, but not for cleanup forked into a scope
+        // that is already closed, so let the exit handler clean up instead.
+        if (
+          (fiber as internal.FiberImpl)._interruptedCause !== undefined ||
+          self.state.scope.state._tag === "Closed"
+        ) {
+          return internal.interrupt
+        }
         const item: PoolItemImpl<A, E> = {
           exit,
           finalizer: Effect.ignoreCause(Scope.close(scope, exit), {
@@ -1152,8 +1160,11 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         item.release = constant(internal.suspend(item[ReturnLease]))
         const onAcquire = Effect.suspend(() =>
           // A borrower may have removed the item before the callback runs.
-          self.state.items.has(item) ? self.config.strategy.onAcquire(item) : Effect.void
+          self.state.items.has(item) ? restore(self.config.strategy.onAcquire(item)) : Effect.void
         )
+        // Publish completion and the item without yielding between them.
+        acquiring = false
+        impl[Acquiring]--
         if (exit._tag === "Success") {
           self.state.items.add(item)
           addAvailable(self, item)
@@ -1172,18 +1183,21 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
           // healthy item beside it may not reach that sleeper.
           wakeWaiters(self, fiber, 1)
         }
-        // Do not let cleanup delay a replacement acquisition.
-        return Effect.as(
-          Effect.forkIn(Effect.andThen(item.finalizer, onAcquire), self.state.scope, { startImmediately: true }),
-          item
+        // Do not let cleanup delay a replacement acquisition. Fork it without
+        // yielding, as closing the pool in between would skip it.
+        Fiber.runIn(
+          internal.forkUnsafe(fiber, Effect.andThen(item.finalizer, onAcquire), true, true, true),
+          self.state.scope
         )
+        return Effect.succeed(item)
       })
       return internal.onExitPrimitive(
-        restore(use) as Effect.Effect<PoolItem<A, E>>,
+        use as Effect.Effect<PoolItem<A, E>>,
         (exit) => {
           fiber.setContext(previousContext)
-          if (acquiring) impl[Acquiring]--
-          return exit._tag === "Failure" ? internal.scopeCloseUnsafe(scope, exit) : undefined
+          if (!acquiring) return undefined
+          impl[Acquiring]--
+          return internal.scopeCloseUnsafe(scope, exit)
         },
         true
       )
