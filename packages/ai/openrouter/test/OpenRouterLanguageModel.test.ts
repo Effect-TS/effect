@@ -364,6 +364,123 @@ describe("OpenRouterLanguageModel", () => {
           }]
         }
       }))))
+
+    it.effect("decodes generateObject tuple, record, and optional responses with the default codec for non-OpenAI/Anthropic models", () =>
+      Effect.gen(function*() {
+        const schema = Schema.Struct({
+          items: Schema.Tuple([Schema.String, Schema.Number]),
+          tags: Schema.Record(Schema.String, Schema.Number),
+          note: Schema.optional(Schema.String)
+        })
+        const response = yield* LanguageModel.generateObject({
+          prompt: "Return structured data",
+          schema
+        }).pipe(Effect.provide(OpenRouterLanguageModel.model("google/gemini-3.8-flash")))
+
+        const requests = yield* MockHttpClient.requests
+        const body = yield* getRequestBody(requests[0])
+        strictEqual(body.response_format.json_schema.schema.properties.items.type, "array")
+        strictEqual(body.response_format.json_schema.schema.properties.tags.type, "object")
+        deepStrictEqual(body.response_format.json_schema.schema.required, ["items", "tags"])
+        deepStrictEqual(response.value, { items: ["x", 1], tags: { a: 1 } })
+      }).pipe(Effect.provide(makeTestLayer({
+        body: {
+          choices: [{
+            finish_reason: "stop",
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({ items: ["x", 1], tags: { a: 1 } })
+            }
+          }]
+        }
+      }))))
+
+    it.effect("decodes generateObject root anyOf unions with the Anthropic codec", () =>
+      Effect.gen(function*() {
+        const schema = Schema.Union([
+          Schema.Struct({ kind: Schema.Literal("a"), value: Schema.String }),
+          Schema.Struct({ kind: Schema.Literal("b"), count: Schema.Number })
+        ])
+        const response = yield* LanguageModel.generateObject({
+          prompt: "Return a union member",
+          schema
+        }).pipe(Effect.provide(OpenRouterLanguageModel.model("anthropic/claude-sonnet-4.5")))
+
+        const requests = yield* MockHttpClient.requests
+        const body = yield* getRequestBody(requests[0])
+        assert.isTrue(Array.isArray(body.response_format.json_schema.schema.anyOf))
+        deepStrictEqual(response.value, { kind: "a", value: "ok" })
+      }).pipe(Effect.provide(makeTestLayer({
+        body: {
+          choices: [{
+            finish_reason: "stop",
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({ kind: "a", value: "ok" })
+            }
+          }]
+        }
+      }))))
+
+    it.effect("decodes generateObject tuple and record responses with the Anthropic codec", () =>
+      Effect.gen(function*() {
+        const schema = Schema.Struct({
+          items: Schema.Tuple([Schema.String, Schema.Number]),
+          tags: Schema.Record(Schema.String, Schema.Number)
+        })
+        const response = yield* LanguageModel.generateObject({
+          prompt: "Return structured data",
+          schema
+        }).pipe(Effect.provide(OpenRouterLanguageModel.model("anthropic/claude-sonnet-4.5")))
+
+        const requests = yield* MockHttpClient.requests
+        const body = yield* getRequestBody(requests[0])
+        strictEqual(body.response_format.json_schema.schema.properties.items.type, "object")
+        strictEqual(body.response_format.json_schema.schema.properties.tags.type, "array")
+        deepStrictEqual(response.value, { items: ["x", 1], tags: { a: 1 } })
+      }).pipe(Effect.provide(makeTestLayer({
+        body: {
+          choices: [{
+            finish_reason: "stop",
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({ items: { "0": "x", "1": 1 }, tags: [{ "0": "a", "1": 1 }] })
+            }
+          }]
+        }
+      }))))
+
+    it.effect("decodes generateObject tuple and record responses with the OpenAI codec", () =>
+      Effect.gen(function*() {
+        const schema = Schema.Struct({
+          items: Schema.Tuple([Schema.String, Schema.Number]),
+          tags: Schema.Record(Schema.String, Schema.Number)
+        })
+        const response = yield* LanguageModel.generateObject({
+          prompt: "Return structured data",
+          schema
+        }).pipe(Effect.provide(OpenRouterLanguageModel.model("openai/gpt-4o-mini")))
+
+        const requests = yield* MockHttpClient.requests
+        const body = yield* getRequestBody(requests[0])
+        strictEqual(body.response_format.json_schema.schema.properties.items.type, "object")
+        strictEqual(body.response_format.json_schema.schema.properties.tags.type, "array")
+        deepStrictEqual(response.value, { items: ["x", 1], tags: { a: 1 } })
+      }).pipe(Effect.provide(makeTestLayer({
+        body: {
+          choices: [{
+            finish_reason: "stop",
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({ items: { "0": "x", "1": 1 }, tags: [{ "0": "a", "1": 1 }] })
+            }
+          }]
+        }
+      }))))
   })
 
   it.effect("model provides openrouter provider metadata", () =>
