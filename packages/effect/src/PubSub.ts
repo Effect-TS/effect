@@ -27,6 +27,7 @@ import { nextPow2 } from "./Number.ts"
 import * as Option from "./Option.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
+import * as Scheduler from "./Scheduler.ts"
 import * as Scope from "./Scope.ts"
 import type { Covariant, Invariant } from "./Types.ts"
 
@@ -160,6 +161,13 @@ export declare namespace PubSub {
   export interface Strategy<in out A> {
     /**
      * Describes any finalization logic associated with this strategy.
+     *
+     * **Details**
+     *
+     * `PubSub.shutdown` runs this before it closes the subscriptions, so that
+     * waiting publishers can be interrupted before closing a subscription frees
+     * space for them. It must not wait for subscribers to finish, as they are
+     * only interrupted afterwards.
      */
     readonly shutdown: Effect.Effect<void>
 
@@ -840,14 +848,21 @@ export const isEmpty = <A>(self: PubSub<A>): Effect.Effect<boolean> => Effect.ma
  * @since 2.0.0
  */
 export const shutdown = <A>(self: PubSub<A>): Effect.Effect<void> =>
-  Effect.uninterruptible(Effect.withFiber((fiber) => {
+  Effect.withFiber<void>((fiber) => {
     MutableRef.set(self.shutdownFlag, true)
-    return Scope.close(self.scope, Exit.interrupt(fiber.id)).pipe(
-      Effect.andThen(self.strategy.shutdown),
+    // Closing a subscription frees space, which would admit waiting publishers
+    // instead of interrupting them.
+    return self.strategy.shutdown.pipe(
+      Effect.ensuring(Scope.close(self.scope, Exit.interrupt(fiber.id))),
       Effect.when(self.shutdownHook.open),
       Effect.asVoid
     )
-  }))
+  }).pipe(
+    Effect.uninterruptible,
+    // Yielding before the publishers are interrupted would let another fiber
+    // free space and admit them.
+    Effect.provideService(Scheduler.PreventSchedulerYield, true)
+  )
 
 /**
  * Ends the `PubSub` with a final message.
@@ -1301,16 +1316,20 @@ export const subscribe = <A>(self: PubSub<A>): Effect.Effect<Subscription<A>, ne
     })
   )
 
+// Interrupting a waiter can run its fiber's observers synchronously. If one
+// throws, the remaining waiters must still be interrupted.
+const interruptAll = <A>(waiters: Iterable<Deferred.Deferred<A>>, fiberId: number): Effect.Effect<void> =>
+  Effect.flatMap(
+    Effect.forEach(waiters, (waiter) => Effect.exit(Deferred.interruptWith(waiter, fiberId))),
+    Exit.asVoidAll
+  )
+
 const unsubscribe = <A>(self: Subscription<A>): Effect.Effect<void> =>
   Effect.uninterruptible(
     Effect.withFiber<void>((state) => {
       MutableRef.set(self.shutdownFlag, true)
-      return Effect.forEach(
-        MutableList.takeAll(self.pollers),
-        (d) => Deferred.interruptWith(d, state.id),
-        { discard: true, concurrency: "unbounded" }
-      ).pipe(
-        Effect.tap(() =>
+      return interruptAll(MutableList.takeAll(self.pollers), state.id).pipe(
+        Effect.ensuring(
           Effect.sync(() => {
             self.subscribers.delete(self.subscription)
             self.subscription.unsubscribe()
@@ -2604,11 +2623,8 @@ export class BackPressureStrategy<in out A> implements PubSub.Strategy<A> {
 
   get shutdown(): Effect.Effect<void> {
     return Effect.withFiber((fiber) =>
-      Effect.forEach(
-        MutableList.takeAll(this.publishers),
-        ([_, deferred, last]) => last ? Deferred.interruptWith(deferred, fiber.id) : Effect.void,
-        { concurrency: "unbounded", discard: true }
-      )
+      // A `publishAll` waits with one entry per message, sharing a deferred.
+      interruptAll(new Set(MutableList.takeAll(this.publishers).map(([_, deferred]) => deferred)), fiber.id)
     )
   }
 
