@@ -169,8 +169,9 @@ export declare namespace PubSub {
      *
      * **Details**
      *
-     * The publisher may have yielded since `publish` checked `ended`, so it
-     * must be checked again before registering or publishing the surplus.
+     * The publisher may have yielded since `publish` checked `isShutdown` and
+     * `ended`, so both must be checked again before registering or publishing
+     * the surplus.
      *
      * `owner` is the `PubSub` being published to. A strategy that makes the
      * publisher wait reports it to the publisher's `Supervisor` as what the
@@ -2621,17 +2622,13 @@ export class BackPressureStrategy<in out A> implements PubSub.Strategy<A> {
     owner?: PubSub<A>
   ): Effect.Effect<boolean> {
     return internalEffect.callbackNoSignal<boolean>((resume) => {
-      // The publisher may have yielded since `publish` checked `ended`, and
-      // `end` only rejects publishers that are already registered.
-      if (Option.isSome(ended.current)) return resume(Effect.succeed(false))
+      // The publisher may have yielded since `publish` made these checks, and
+      // `shutdown` and `end` only settle publishers that are already registered.
+      if (isShutdown.current || Option.isSome(ended.current)) return resume(Effect.succeed(false))
       const deferred = Deferred.makeUnsafe<boolean>()
       this.offerUnsafe(elements, deferred)
       this.onPubSubEmptySpaceUnsafe(pubsub, subscribers)
       this.completeSubscribersUnsafe(pubsub, subscribers)
-      if (MutableRef.get(isShutdown)) {
-        this.removeUnsafe(deferred)
-        return resume(Effect.interrupt)
-      }
       if (deferred.effect) return resume(deferred.effect)
       deferred.resumes = [resume]
       return Effect.sync(() => this.removeUnsafe(deferred))
@@ -2836,11 +2833,11 @@ export class SlidingStrategy<in out A> implements PubSub.Strategy<A> {
     pubsub: PubSub.Atomic<A>,
     subscribers: PubSub.Subscribers<A>,
     elements: Iterable<A>,
-    _isShutdown: MutableRef.MutableRef<boolean>,
+    isShutdown: MutableRef.MutableRef<boolean>,
     ended: MutableRef.MutableRef<Option.Option<A>>
   ): Effect.Effect<boolean> {
     return Effect.sync(() => {
-      if (Option.isSome(ended.current)) return false
+      if (isShutdown.current || Option.isSome(ended.current)) return false
       this.slidingPublishUnsafe(pubsub, elements)
       this.completeSubscribersUnsafe(pubsub, subscribers)
       return true
