@@ -274,6 +274,24 @@ describe("Cron", () => {
     strictEqual(format([]), "* * * * * *")
   })
 
+  it("format preserves requiring both days and weekdays", () => {
+    const cases = [
+      ["0 0 */2 * mon", "0 0 */2 * 1"],
+      ["0 0 1 * */2", "0 0 1 * */2"],
+      ["0 0 */31 * mon", "0 0 */31 * 1"],
+      ["0 0 13 * */7", "0 0 13 * */7"],
+      ["0 0 */2,10 * mon", "0 0 */31,1-9/2,10,11-31/2 * 1"],
+      ["0 0 13 * */2,mon", "0 0 13 * */7,0-2,4,6"]
+    ]
+
+    for (const [input, expected] of cases) {
+      const cron = Cron.parseUnsafe(input)
+      const formatted = Cron.format(cron)
+      strictEqual(formatted, expected)
+      assertTrue(Equal.equals(Cron.parseUnsafe(formatted), cron))
+    }
+  })
+
   it("make supports requiring both days and weekdays", () => {
     const utc = DateTime.zoneMakeNamedUnsafe("UTC")
     const values = {

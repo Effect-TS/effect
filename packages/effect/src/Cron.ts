@@ -697,9 +697,13 @@ export const parseUnsafe = (cron: string, tz?: DateTime.TimeZone | string, optio
  *
  * **Gotchas**
  *
- * Formatting drops the timezone information, the `onDstOverlap` policy, and
- * the `and` restriction between days and weekdays. Parsing the result is therefore not guaranteed to produce
- * an equivalent schedule.
+ * Formatting drops the timezone information and the `onDstOverlap` policy.
+ *
+ * The `and` restriction between days and weekdays is kept by writing one of
+ * those fields with a leading wildcard step, such as `*\/2`. This is not possible
+ * for a schedule whose days exclude `1` and whose weekdays exclude Sunday,
+ * which can only be created with {@link make}. Parsing the result of such a
+ * schedule matches days or weekdays instead of both.
  *
  * **Example** (Formatting a cron expression)
  *
@@ -721,6 +725,22 @@ export const format = (cron: Cron, options?: {
 }): string => {
   const segments = [cron.seconds, cron.minutes, cron.hours, cron.days, cron.months, cron.weekdays]
     .map(formatSegment)
+
+  // `parse` only requires both days and weekdays when one of them starts with `*`
+  if (cron.and && cron.days.size !== 0 && cron.weekdays.size !== 0) {
+    const dayStep = formatWildcardStep(cron.days, dayOptions)
+    const weekdayStep = formatWildcardStep(cron.weekdays, weekdayOptions)
+    if (dayStep !== undefined && (cron.days.size > 1 || weekdayStep === undefined)) {
+      segments[3] = dayStep
+    } else if (weekdayStep !== undefined) {
+      segments[5] = weekdayStep
+    } else if (cron.days.has(dayOptions.min)) {
+      segments[3] = `*/${dayOptions.max},${segments[3]}`
+    } else if (cron.weekdays.has(weekdayOptions.min)) {
+      segments[5] = `*/${weekdayOptions.max},${segments[5]}`
+    }
+  }
+
   return (
     options?.includeSeconds !== true && cron.seconds.size === 1 && cron.seconds.has(0) ? segments.slice(1) : segments
   ).join(" ")
@@ -749,6 +769,18 @@ const formatSegment = (values: ReadonlySet<number>): string => {
     }
   }
   return segments.join(",")
+}
+
+const formatWildcardStep = (values: ReadonlySet<number>, options: SegmentOptions): string | undefined => {
+  for (let step = 2; step <= options.max; step++) {
+    const expanded = new Set<number>()
+    for (let value = options.min; value <= options.max; value += step) {
+      expanded.add(options.normalize?.(value) ?? value)
+    }
+    if (expanded.size === values.size && Array.from(expanded).every((value) => values.has(value))) {
+      return `*/${step}`
+    }
+  }
 }
 
 /**
