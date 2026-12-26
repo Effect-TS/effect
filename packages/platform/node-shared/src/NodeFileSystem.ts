@@ -569,13 +569,25 @@ const readLink = (() => {
 
 // == realPath
 
+const isEunknownRealPathError = (error: Error.PlatformError): boolean =>
+  error.reason._tag === "Unknown" &&
+  (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "EUNKNOWN"
+
 const realPath = (() => {
-  const nodeRealPath = effectify(
-    process.platform === "win32" ? NFS.realpath.native : NFS.realpath,
+  const nodeRealPathNative = effectify(
+    NFS.realpath.native,
     handleErrnoException("FileSystem", "realPath"),
     handleBadArgument("realPath")
   )
-  return (path: string) => nodeRealPath(path)
+  const nodeRealPathJs = effectify(
+    NFS.realpath,
+    handleErrnoException("FileSystem", "realPath"),
+    handleBadArgument("realPath")
+  )
+  return (path: string) =>
+    process.platform === "win32"
+      ? Effect.catchIf(nodeRealPathNative(path), isEunknownRealPathError, () => nodeRealPathJs(path))
+      : nodeRealPathJs(path)
 })()
 
 // == rename
