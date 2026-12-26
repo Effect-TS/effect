@@ -972,7 +972,7 @@ export function fromEnv(options?: {
         ...(globalThis as {
           readonly process?: { readonly env?: Record<string, string | undefined> }
         }).process?.env,
-        ...(import.meta as any)?.env
+        ...(import.meta as any).env
       }, options)).load(path)
     )
   )
