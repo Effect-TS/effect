@@ -129,6 +129,15 @@ export interface IndexedDbQueryBuilder<
   /** @internal */
   readonly fromCache: Map<string, IndexedDbQuery.From<IndexedDbVersion.TableWithName<Source, any>>>
 
+  /**
+   * Clears every table in the database.
+   *
+   * **Details**
+   *
+   * Inside `withTransaction`, it joins the surrounding transaction. If that
+   * transaction is `"readonly"` or omits a table, it fails without clearing
+   * anything.
+   */
   readonly clearAll: Effect.Effect<void, IndexedDbQueryError>
 
   readonly withTransaction: <
@@ -1279,39 +1288,41 @@ const applyClearAll = (options: {
   readonly database: globalThis.IDBDatabase
 }) =>
   transactionCallback<void>((resume) => {
-    const database = options.database
-    const tables = database.objectStoreNames
-    const transaction = getOrCreateTransaction(database, [...tables], "readwrite")
-
-    for (let t = 0; t < tables.length; t++) {
-      const objectStore = transaction.objectStore(tables[t])
-      const request = objectStore.clear()
-
-      request.onerror = () => {
-        resume(
-          Effect.fail(
-            new IndexedDbQueryError({
-              reason: "TransactionError",
-              cause: request.error
-            })
-          )
-        )
-      }
+    const tables = Array.from(options.database.objectStoreNames)
+    if (tables.length === 0) {
+      return resume(Effect.void)
     }
+    const transaction = getOrCreateTransaction(options.database, tables, "readwrite")
+    const fail = (cause: unknown) => resume(Effect.fail(new IndexedDbQueryError({ reason: "TransactionError", cause })))
 
-    transaction.onerror = () => {
-      resume(
-        Effect.fail(
-          new IndexedDbQueryError({
-            reason: "TransactionError",
-            cause: transaction.error
-          })
-        )
+    // Check before clearing, so that recovering from the error cannot commit a partial clear.
+    if (
+      transaction.mode === "readonly" ||
+      tables.some((table) => !transaction.objectStoreNames.contains(table))
+    ) {
+      return fail(
+        new Error(`clearAll requires a "readwrite" transaction that includes every table: ${tables.join(", ")}`)
       )
     }
 
-    transaction.oncomplete = () => {
-      resume(Effect.void)
+    const requests = tables.map((table) => transaction.objectStore(table).clear())
+
+    if (transaction !== getCurrentTransaction()) {
+      transaction.oncomplete = () => resume(Effect.void)
+      transaction.onabort = () => fail(transaction.error)
+      return
+    }
+
+    // The surrounding transaction stays open and owns its own handlers, so only listen to the requests.
+    let remaining = requests.length
+    for (const request of requests) {
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        remaining -= 1
+        if (remaining === 0) {
+          resume(Effect.void)
+        }
+      }
     }
   })
 
@@ -2075,14 +2086,15 @@ export const make = <Source extends IndexedDbVersion.AnyWithProps>({
   return self
 }
 
+const getCurrentTransaction = () => Context.getOrUndefined(Fiber.getCurrent()!.context, IndexedDbTransaction)
+
 const getOrCreateTransaction = (
   database: globalThis.IDBDatabase,
   tables: ReadonlyArray<string>,
   mode: globalThis.IDBTransactionMode,
   options?: IDBTransactionOptions
 ) => {
-  const fiber = Fiber.getCurrent()!
-  const transaction = Context.getOrUndefined(fiber.context, IndexedDbTransaction)
+  const transaction = getCurrentTransaction()
   if (transaction !== undefined) return transaction
   try {
     return database.transaction(tables, mode, options)
