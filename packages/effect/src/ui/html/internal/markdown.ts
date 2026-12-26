@@ -258,6 +258,107 @@ interface BlockNode {
   problem: string | undefined
 }
 
+/** Records where blocks are in the original input. The parser only has one when positions are asked for. */
+const makeTracker = (input: string) => {
+  // Counted from the original input, as the parser sees it without a byte order mark or frontmatter.
+  const lineStarts = [input.length - stripBom(input).length]
+  for (const { 0: end, index } of input.matchAll(/\r\n|\n|\r/g)) {
+    lineStarts.push(index + end.length)
+  }
+  const positions = new Map<BlockNode, Markdown.Position>()
+  /** The footnote definitions kept as text at the start of a paragraph. */
+  const footnotes = new Map<BlockNode, Markdown.Position>()
+  /** The lines of paragraphs, by line number. */
+  const lines = new Map<number, Markdown.Position>()
+  let line = 0
+  let lineEnd: Markdown.Point = { line, offset: 0 }
+
+  const pointAt = (offset: number): Markdown.Point => ({ line, offset: lineStarts[line - 1] + offset })
+  const move = (point: Markdown.Point, by: number): Markdown.Point => ({ line: point.line, offset: point.offset + by })
+  /** Extends a block and those around it to the end of the line. */
+  const extend = (block: BlockNode | undefined) => {
+    for (; block !== undefined; block = block.parent) {
+      const position = positions.get(block)
+      if (position !== undefined) {
+        positions.set(block, { start: position.start, end: lineEnd })
+      }
+    }
+  }
+  const place = (
+    node: Markdown.Block | Markdown.ListItem,
+    start: Markdown.Point | undefined,
+    end: Markdown.Point | undefined
+  ) => {
+    if (start !== undefined && end !== undefined) {
+      Object.assign(node, { position: { start, end } })
+    }
+  }
+  return {
+    extend,
+    /** Extends the blocks that the current line left open. */
+    endLine(tip: BlockNode | undefined, blank: boolean) {
+      // A line that is blank after its `>` markers belongs to the quote, not to the blocks in it.
+      if (blank) {
+        while (tip !== undefined && tip.type !== "blockquote") {
+          tip = tip.parent
+        }
+      }
+      extend(tip)
+    },
+    startLine(text: string) {
+      line++
+      lineEnd = pointAt(trimEnd(text, " \t").length)
+    },
+    open(block: BlockNode, offset: number) {
+      positions.set(block, { start: pointAt(offset), end: lineEnd })
+      extend(block.parent)
+    },
+    addLine(offset: number) {
+      lines.set(line, { start: pointAt(offset), end: lineEnd })
+    },
+    /** Records that the next line of a paragraph is a footnote definition. */
+    addFootnote(paragraph: BlockNode) {
+      const added = lines.get(paragraph.line)
+      if (added !== undefined) {
+        footnotes.set(paragraph, { start: footnotes.get(paragraph)?.start ?? added.start, end: added.end })
+      }
+    },
+    /** Drops a task marker from the paragraph line it ends on. */
+    dropMarker(paragraph: BlockNode, marker: string) {
+      const first = lines.get(paragraph.line)
+      if (first !== undefined && !marker.includes("\n")) {
+        lines.set(paragraph.line, { start: move(first.start, marker.length), end: first.end })
+      }
+    },
+    placeBlock(node: Markdown.Block | Markdown.ListItem, block: BlockNode) {
+      const position = positions.get(block)
+      // Definitions and table headers are taken from paragraphs, so where these start depends on the lines left.
+      const first = block.type === "paragraph" || block.type === "heading" || block.type === "table"
+        ? lines.get(block.line)
+        : undefined
+      if (block.type === "paragraph") {
+        const footnote = footnotes.get(block)
+        const last = lines.get(block.line + countNewlines(block.text) - 1)
+        place(node, (footnote ?? first)?.start, (block.text === "" ? footnote : last)?.end)
+      } else {
+        place(node, (first ?? position)?.start, position?.end)
+      }
+    },
+    placeFootnotes(node: Markdown.Block, block: BlockNode) {
+      const position = footnotes.get(block)
+      place(node, position?.start, position?.end)
+    },
+    /** Places a node at some text on a block's first line, or on its last for a negative offset from the end. */
+    placeText(node: Markdown.Block, block: BlockNode, offset: number, length: number) {
+      const position = positions.get(block)
+      if (position !== undefined) {
+        const start = move(offset < 0 ? position.end : position.start, offset)
+        place(node, start, move(start, length))
+      }
+    }
+  }
+}
+
 interface ListMarker {
   readonly ordered: boolean
   readonly start: number | null
@@ -409,6 +510,8 @@ const nonEmpty = Option.liftPredicate((text: string) => text !== "")
 const normalizeLabel = (label: string): string =>
   trim(label, " \t\n").replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
 
+const countNewlines = (text: string): number => text.split("\n").length - 1
+
 // The end of a bare link destination, or -1 when its parentheses are unbalanced.
 const destinationEnd = (source: string, start: number): number => {
   let open = 0
@@ -437,7 +540,8 @@ const destinationEnd = (source: string, start: number): number => {
 const parse = (
   input: string,
   sourceLength: number,
-  options: Options
+  options: Options,
+  tracker: ReturnType<typeof makeTracker> | undefined
 ): { readonly document: Markdown.Document; readonly problems: ReadonlyArray<Problem> } => {
   const problems: Array<Problem> = []
   const report = (type: keyof typeof guidance, line: number, column = 0) =>
@@ -575,6 +679,9 @@ const parse = (
     }
     block.lastLine = padding + line.slice(offset)
     block.text += block.lastLine + "\n"
+    if (block.type === "paragraph") {
+      tracker?.addLine(nextNonspace)
+    }
   }
   const canContain = (parent: BlockNode, type: BlockType) =>
     parent.type === "list"
@@ -588,7 +695,7 @@ const parse = (
   }
 
   const stripDefinition = (block: BlockNode, consumed: string) => {
-    block.line += consumed.split("\n").length - 1
+    block.line += countNewlines(consumed)
     block.text = block.text.slice(consumed.length)
     if (block.text === "") {
       block.lastLine = ""
@@ -601,6 +708,7 @@ const parse = (
         footnotes.add(normalizeLabel(footnote[1]))
         report("footnoteDefinition", block.line)
         block.definitions += footnote[0]
+        tracker?.addFootnote(block)
         stripDefinition(block, footnote[0])
         continue
       }
@@ -642,7 +750,8 @@ const parse = (
   }
   const addChild = (
     type: BlockType,
-    fields?: Partial<BlockNode>
+    fields?: Partial<BlockNode>,
+    start = nextNonspace
   ): BlockNode => {
     while (!canContain(current(), type)) {
       finalize(current())
@@ -650,6 +759,7 @@ const parse = (
     const parent = current()
     const child = Object.assign(makeBlock(type, parent, lineNumber), fields)
     parent.children.push(child)
+    tracker?.open(child, start)
     tip = child
     return child
   }
@@ -693,6 +803,7 @@ const parse = (
       finalize(open)
     }
     block.closing = fence
+    tracker?.extend(block)
     finalize(block)
   }
   const closingFence = () => indented ? undefined : /^:{3,}(?=[ \t]*$)/.exec(rest())?.[0]
@@ -704,6 +815,7 @@ const parse = (
     advanceOffset(end + 3 - offset, false)
     findNextNonspace()
     if (blank) {
+      tracker?.extend(comment)
       finalize(comment)
     }
     return !blank
@@ -740,6 +852,7 @@ const parse = (
             ? /^(?:`{3,}|~{3,})(?=[ \t]*$)/.exec(rest())
             : null
           if (closing !== null && closing[0].length >= block.fenceLength) {
+            tracker?.extend(block)
             finalize(block)
             return CONSUMED
           }
@@ -1040,9 +1153,11 @@ const parse = (
       if (!indented || current().type === "paragraph" || blank) {
         return NONE
       }
+      // The indentation is the syntax of this block, so its position includes it.
+      const start = offset
       advanceOffset(4, true)
       closeUnmatched()
-      addChild("code")
+      addChild("code", undefined, start)
       return LEAF
     }
   ]
@@ -1057,6 +1172,8 @@ const parse = (
   }
 
   for (const source of lines) {
+    tracker?.endLine(tip, blank)
+    tracker?.startLine(source)
     line = source
     lineNumber++
     offset = 0
@@ -1122,6 +1239,7 @@ const parse = (
       }
     }
   }
+  tracker?.endLine(tip, blank)
   for (let open = tip; open !== undefined; open = tip) {
     finalize(open)
   }
@@ -1929,24 +2047,40 @@ const parse = (
       ? /^\[([ \txX])\][ \t\n]+(?=\S)/.exec(first.text)
       : null
     if (marker !== null) {
-      first.line += marker[0].split("\n").length - 1
+      first.line += countNewlines(marker[0])
       first.text = first.text.slice(marker[0].length)
+      tracker?.dropMarker(first, marker[0])
     }
-    return {
+    const node: Markdown.ListItem = {
       _tag: "ListItem",
       checked: marker === null ? Option.none() : Option.some(marker[1].toLowerCase() === "x"),
       blocks: item.children.flatMap(toBlock)
     }
+    tracker?.placeBlock(node, item)
+    return node
   }
   const literalParagraph = (value: string): Markdown.Block => ({
     _tag: "Paragraph",
     content: [{ _tag: "Text", value }]
   })
   const toBlock = (block: BlockNode): Markdown.Block | Array<Markdown.Block> => {
+    const node = convert(block)
+    if (!Array.isArray(node)) {
+      tracker?.placeBlock(node, block)
+    }
+    return node
+  }
+  const convert = (block: BlockNode): Markdown.Block | Array<Markdown.Block> => {
     switch (block.type) {
       case "heading": {
         const heading: Markdown.Block = { _tag: "Heading", level: block.level, content: content(block) }
-        return block.definitions === "" ? heading : [literalParagraph(trimEnd(block.definitions, " \t\n")), heading]
+        if (block.definitions === "") {
+          return heading
+        }
+        const definitions = literalParagraph(trimEnd(block.definitions, " \t\n"))
+        tracker?.placeFootnotes(definitions, block)
+        tracker?.placeBlock(heading, block)
+        return [definitions, heading]
       }
       case "thematicBreak":
         return { _tag: "ThematicBreak" }
@@ -1986,18 +2120,25 @@ const parse = (
             : options.island?.(block.name, block.attributes, block.line, false))
         if (problem !== undefined) {
           problems.push({ line: block.line, column: 0, message: problem })
-          return [
-            literalParagraph(block.source),
-            ...block.children.flatMap(toBlock),
-            ...(block.closing === undefined ? [] : [literalParagraph(block.closing)])
-          ]
+          const opening = literalParagraph(block.source)
+          tracker?.placeText(opening, block, 0, block.source.length)
+          const nodes = [opening, ...block.children.flatMap(toBlock)]
+          if (block.closing !== undefined) {
+            const closing = literalParagraph(block.closing)
+            tracker?.placeText(closing, block, -block.closing.length, block.closing.length)
+            nodes.push(closing)
+          }
+          return nodes
         }
-        const label: Array<Markdown.Block> = block.label === undefined
-          ? []
-          : [{
+        const label: Array<Markdown.Block> = []
+        if (block.label !== undefined) {
+          const node: Markdown.Block = {
             _tag: "Paragraph",
             content: parseInlines(block.label, block.line, block.depth)
-          }]
+          }
+          tracker?.placeText(node, block, block.source.indexOf("[") + 1, block.label.length)
+          label.push(node)
+        }
         return {
           _tag: "Island",
           name: block.name,
@@ -2261,7 +2402,7 @@ export const parseDocument = <
   readonly problems: ReadonlyArray<MarkdownParser.Problem>
 } => {
   checkOptions(options)
-  const { frontmatter: schema, inlineIslands, islands } = options
+  const { frontmatter: schema, inlineIslands, islands, positions } = options
   const source = stripBom(input)
   const split = splitFrontmatter(source)
   const problems: Array<MarkdownParser.Problem> = []
@@ -2284,7 +2425,7 @@ export const parseDocument = <
     island: islands === undefined && inlineIslands === undefined
       ? undefined
       : islandCheck(islands ?? {}, inlineIslands ?? {})
-  })
+  }, positions === true ? makeTracker(input) : undefined)
   for (const { line, message } of parsed.problems) {
     problems.push({ line, message })
   }

@@ -97,6 +97,11 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * succeed with an object of fields, or with `null` or `undefined` for an empty
  * block.
  *
+ * With `positions`, every block and list item has a `position`: the lines and
+ * offsets it covers in the source. Use it for edit links, comments anchored to
+ * a block, or scroll sync between an editor and a preview. Inline nodes, table
+ * rows and table cells have none.
+ *
  * **Gotchas**
  *
  * The schema decodes whatever `parseFrontmatter` returns. YAML reads
@@ -104,6 +109,19 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * `Schema.NumberFromString`, and `title: 2026` fails `Schema.String` unless
  * the value is quoted.
  *
+ * **Example** (Linking a block to its source)
+ *
+ * ```ts import.meta.vitest
+ * import { MarkdownParser } from "effect/ui/html"
+ *
+ * const source = "# Notes\n\n- one\n- two\n"
+ * const { document } = MarkdownParser.parseMarkdownLenient(source, { positions: true })
+ *
+ * document.blocks[1].position // => { start: { line: 3, offset: 9 }, end: { line: 4, offset: 20 } }
+ * source.slice(9, 20) // => "- one\n- two"
+ * ```
+ *
+ * @see {@link Markdown.Position} for what a position covers.
  * @stability experimental
  * @category models
  * @since 4.2.0
@@ -114,6 +132,7 @@ export interface Options<
   readonly islands?: Markdown.IslandDefinitions | undefined
   readonly inlineIslands?: Markdown.IslandDefinitions | undefined
   readonly frontmatter?: F | undefined
+  readonly positions?: boolean | undefined
   readonly parseFrontmatter?: ((block: string) => Result.Result<unknown, { readonly message: string }>) | undefined
 }
 
