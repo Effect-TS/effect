@@ -1518,19 +1518,23 @@ const messageLimit = (input: ByteSize.Input = DEFAULT_MAX_MESSAGE_BYTES) => {
     : Effect.fail(fail(new ConfigurationError({ description: "maxMessageBytes must be a positive safe integer" })))
 }
 
+// Each UTF-16 code unit contributes one to three UTF-8 bytes, including unpaired surrogates.
+const exceedsMessageLimit = (text: string, maxBytes: number) =>
+  text.length > maxBytes || (text.length * 3 > maxBytes && encoder.encode(text).length > maxBytes)
+
 const encodeMessage = Effect.fnUntraced(function*(message: McpSchema.JsonRpcMessage, maxBytes: number) {
   const json = yield* Effect.try({
     try: () => JSON.stringify(message),
     catch: (cause) => fail(new TransportError({ description: "Cannot encode MCP message", cause }))
   })
-  if (encoder.encode(json).length > maxBytes) {
+  if (exceedsMessageLimit(json, maxBytes)) {
     return yield* limitError("MCP message exceeds maxMessageBytes")
   }
   return json
 })
 
 const parseMessage = Effect.fnUntraced(function*(text: string, maxBytes: number) {
-  if (encoder.encode(text).length > maxBytes) {
+  if (exceedsMessageLimit(text, maxBytes)) {
     return yield* limitError("MCP message exceeds maxMessageBytes")
   }
   const json = yield* Effect.try({
