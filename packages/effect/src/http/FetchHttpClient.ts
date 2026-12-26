@@ -29,6 +29,13 @@ import * as HttpClientResponse from "./HttpClientResponse.ts"
  * Defaults to `globalThis.fetch`. When not explicitly provided in context,
  * `FetchHttpClient` uses the current `globalThis.fetch` on each request.
  *
+ * **Gotchas**
+ *
+ * On React Native, a request with `HttpClient.FollowRedirectsEnabled` set to
+ * `false` fails unless `Fetch` is provided explicitly, because the global
+ * fetch may be React Native's built-in one, which ignores
+ * `redirect: "manual"`. Provide one that supports it, such as `expo/fetch`.
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0
@@ -106,6 +113,22 @@ const detectStreamBodySupport = () => {
   }
 }
 
+// The `whatwg-fetch` polyfill, React Native's built-in fetch, is built on
+// XMLHttpRequest and ignores `redirect: "manual"`. Wrappers can hide its
+// `polyfill` flag, so on React Native only an explicit `Fetch` is trusted.
+const manualRedirectUnsupported = (fetch: typeof globalThis.fetch | undefined): string | undefined => {
+  const impl = fetch ?? globalThis.fetch
+  if (typeof impl !== "function") return "fetch is not available"
+  if (
+    (impl as any).polyfill === true ||
+    (fetch === undefined &&
+      typeof navigator !== "undefined" &&
+      (navigator as { readonly product?: unknown }).product === "ReactNative")
+  ) {
+    return "This fetch cannot send a request without following redirects; provide one that supports redirect: \"manual\" with FetchHttpClient.Fetch"
+  }
+}
+
 const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fiber) => {
   if (request.headers.upgrade !== undefined) {
     return Effect.fail(
@@ -118,6 +141,14 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
     )
   }
   const fetch = Context.getOrUndefined(fiber.context, Fetch)
+  if (!fiber.getRef(HttpClient.FollowRedirectsEnabled)) {
+    const description = manualRedirectUnsupported(fetch)
+    if (description !== undefined) {
+      return Effect.fail(
+        new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, description }) })
+      )
+    }
+  }
   const options: globalThis.RequestInit = Context.getOrUndefined(fiber.context, RequestInit) ?? {}
   let headers = options.headers
     ? Headers.merge(Headers.fromInput(options.headers as Headers.Input), request.headers)
@@ -139,6 +170,7 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
             duplex: typeof ReadableStream !== "undefined" && body instanceof ReadableStream ? "half" : undefined,
             signal: uploadController ? AbortSignal.any([signal, uploadController.signal]) : signal
           }
+          if (!fiber.getRef(HttpClient.FollowRedirectsEnabled)) init.redirect = "manual"
           return fetch ? fetch(url, init) : globalThis.fetch(url, init)
         },
         catch: (cause) =>

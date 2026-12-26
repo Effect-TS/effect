@@ -62,6 +62,20 @@ describe("NativeHttpClient", () => {
     }
   )
 
+  it("fails without sending when redirects must not be followed", async () => {
+    let sent = 0
+    const error = await run("ios", async () => {
+      sent++
+      return new Response("")
+    }, (client) =>
+      client.get("https://api.test/token").pipe(
+        Effect.flip,
+        Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
+      ))
+    assert.strictEqual(error.reason._tag, "TransportError")
+    assert.strictEqual(sent, 0)
+  })
+
   it("doesn't read the upload or send a request whose scope closes first", async () => {
     let sent = 0
     let pulled = 0
