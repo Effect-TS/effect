@@ -53,9 +53,10 @@ const TypeId = "~effect/cli/Prompt"
  * @category models
  * @since 4.0.0
  */
-export interface Prompt<Output> extends Effect.Effect<Output, Terminal.QuitError, Environment> {
+export interface Prompt<out Output, out R = never> extends Effect.Effect<Output, Terminal.QuitError, Environment | R> {
   readonly [TypeId]: {
     readonly _Output: Covariant<Output>
+    readonly _R: Covariant<R>
   }
 }
 
@@ -66,7 +67,7 @@ export interface Prompt<Output> extends Effect.Effect<Output, Terminal.QuitError
  * @category guards
  * @since 4.0.0
  */
-export const isPrompt = (u: unknown): u is Prompt<unknown> => Predicate.hasProperty(u, TypeId)
+export const isPrompt = (u: unknown): u is Any => Predicate.hasProperty(u, TypeId)
 
 /**
  * Represents the services available to a custom `Prompt`.
@@ -132,14 +133,14 @@ export type ProcessInput<A> = Data.TaggedEnum<{
  * @category models
  * @since 4.0.0
  */
-export interface Handlers<State, Output, Input = Terminal.UserInput> {
+export interface Handlers<State, Output, Input = Terminal.UserInput, R = never, RProcess = R, RClear = R> {
   /**
    * A function that is called to render the current frame of the `Prompt`.
    */
   readonly render: (
     state: State,
     action: Action<State, Output>
-  ) => Effect.Effect<string, never, Environment>
+  ) => Effect.Effect<string, never, Environment | R>
   /**
    * A function that is called to process user input and determine the next
    * `Prompt.Action` that should be taken.
@@ -147,7 +148,7 @@ export interface Handlers<State, Output, Input = Terminal.UserInput> {
   readonly process: (
     input: Input,
     state: State
-  ) => Effect.Effect<Action<State, Output>, never, Environment>
+  ) => Effect.Effect<Action<State, Output>, never, Environment | RProcess>
   /**
    * A function that is called to clear the terminal screen before rendering
    * the next frame of the `Prompt`.
@@ -155,7 +156,7 @@ export interface Handlers<State, Output, Input = Terminal.UserInput> {
   readonly clear: (
     state: State,
     action: Action<State, Output>
-  ) => Effect.Effect<string, never, Environment>
+  ) => Effect.Effect<string, never, Environment | RClear>
 }
 
 /**
@@ -281,7 +282,7 @@ export interface ConfirmOptions extends ThemeOptions {
  * @category options
  * @since 4.0.0
  */
-export interface DateOptions extends ThemeOptions {
+export interface DateOptions<R = never> extends ThemeOptions {
   /**
    * The message to display in the prompt.
    */
@@ -299,7 +300,7 @@ export interface DateOptions extends ThemeOptions {
    * An effectful function that can be used to validate the value entered into
    * the prompt before final submission.
    */
-  readonly validate?: (value: globalThis.Date) => Effect.Effect<globalThis.Date, string>
+  readonly validate?: (value: globalThis.Date) => Effect.Effect<globalThis.Date, string, Environment | R>
   /**
    * Custom locales that can be used in place of the defaults.
    */
@@ -357,7 +358,7 @@ export interface DateOptions extends ThemeOptions {
  * @category options
  * @since 4.0.0
  */
-export interface IntOptions extends ThemeOptions {
+export interface IntOptions<R = never> extends ThemeOptions {
   /**
    * The message to display in the prompt.
    */
@@ -388,7 +389,7 @@ export interface IntOptions extends ThemeOptions {
    * An effectful function that can be used to validate the value entered into
    * the prompt before final submission.
    */
-  readonly validate?: (value: number) => Effect.Effect<number, string>
+  readonly validate?: (value: number) => Effect.Effect<number, string, Environment | R>
 }
 
 /**
@@ -398,7 +399,7 @@ export interface IntOptions extends ThemeOptions {
  * @category options
  * @since 4.0.0
  */
-export interface NumberOptions extends IntOptions {
+export interface NumberOptions<R = never> extends IntOptions<R> {
   /**
    * The precision to use for the floating point value (defaults to `2`).
    */
@@ -413,7 +414,7 @@ export interface NumberOptions extends IntOptions {
  * @category options
  * @since 4.0.0
  */
-export interface ListOptions extends TextOptions {
+export interface ListOptions<R = never> extends TextOptions<R> {
   /**
    * The delimiter that separates list entries.
    */
@@ -432,7 +433,7 @@ export interface ListOptions extends TextOptions {
  * @category options
  * @since 4.0.0
  */
-export interface FileOptions extends ThemeOptions {
+export interface FileOptions<R = never> extends ThemeOptions {
   /**
    * The path type that will be selected, defaulting to `"file"`.
    */
@@ -458,7 +459,7 @@ export interface FileOptions extends ThemeOptions {
    * A predicate or effect that keeps a file in the prompt when it returns
    * `true`, defaulting to returning all files.
    */
-  readonly filter?: (file: string) => boolean | Effect.Effect<boolean, never, Environment>
+  readonly filter?: (file: string) => boolean | Effect.Effect<boolean, never, Environment | R>
 }
 
 /**
@@ -582,7 +583,7 @@ export interface SelectChoice<A> {
  * @category options
  * @since 4.0.0
  */
-export interface TextOptions extends ThemeOptions {
+export interface TextOptions<R = never> extends ThemeOptions {
   /**
    * The message to display in the prompt.
    */
@@ -595,7 +596,7 @@ export interface TextOptions extends ThemeOptions {
    * An effectful function that can be used to validate the value entered into
    * the prompt before final submission.
    */
-  readonly validate?: (value: string) => Effect.Effect<string, string>
+  readonly validate?: (value: string) => Effect.Effect<string, string, Environment | R>
 }
 
 /**
@@ -707,7 +708,9 @@ const getTheme = (options: ThemeOptions): Effect.Effect<Theme> =>
  * @category utility types
  * @since 4.0.0
  */
-export type Any = Prompt<unknown>
+export type Any = Prompt<unknown, unknown>
+
+type Services<P> = P extends Prompt<unknown, infer R> ? R : never
 
 /**
  * Namespace containing return-type helpers for `Prompt.all`.
@@ -727,7 +730,8 @@ export declare namespace All {
    * @category utility types
    * @since 4.0.0
    */
-  export type ReturnIterable<T extends Iterable<Any>> = [T] extends [Iterable<Prompt<infer A>>] ? Prompt<Array<A>>
+  export type ReturnIterable<T extends Iterable<Any>> = [T] extends [Iterable<Prompt<infer A, infer R>>] ?
+    Prompt<Array<A>, R>
     : never
 
   /**
@@ -740,7 +744,8 @@ export declare namespace All {
    */
   export type ReturnTuple<T extends ReadonlyArray<unknown>> = Prompt<
     T[number] extends never ? []
-      : { -readonly [K in keyof T]: [T[K]] extends [Prompt<infer _A>] ? _A : never }
+      : { -readonly [K in keyof T]: [T[K]] extends [Prompt<infer _A, unknown>] ? _A : never },
+    Services<T[number]>
   > extends infer X ? X : never
 
   /**
@@ -753,8 +758,9 @@ export declare namespace All {
    */
   export type ReturnObject<T> = [T] extends [Record<PropertyKey, Any>] ? Prompt<
       {
-        -readonly [K in keyof T]: [T[K]] extends [Prompt<infer _A>] ? _A : never
-      }
+        -readonly [K in keyof T]: [T[K]] extends [Prompt<infer _A, unknown>] ? _A : never
+      },
+      Services<T[keyof T]>
     >
     : never
 
@@ -820,15 +826,15 @@ export declare namespace All {
  * @since 4.0.0
  */
 export const all: <
-  const Arg extends Iterable<Prompt<any>> | Record<PropertyKey, Prompt<any>>
+  const Arg extends Iterable<Any> | Record<PropertyKey, Any>
 >(arg: Arg) => All.Return<Arg> = function() {
   if (arguments.length === 1) {
     if (isPrompt(arguments[0])) {
       return map(arguments[0], (x) => [x]) as any
     } else if (Predicate.isIterable(arguments[0])) {
-      return allTupled(Arr.fromIterable(arguments[0] as Iterable<Prompt<any>>)) as any
+      return allTupled(Arr.fromIterable(arguments[0] as Iterable<Any>)) as any
     } else {
-      const fields = arguments[0] as Readonly<Record<PropertyKey, Prompt<any>>>
+      const fields = arguments[0] as Readonly<Record<PropertyKey, Any>>
       const entries = InternalRecord.ownEnumerableKeys(fields).map((key) => [key, fields[key]] as const)
       if (entries.length === 0) {
         return succeed({}) as any
@@ -936,21 +942,21 @@ export const Confirm = (options: ConfirmOptions): Prompt<boolean> => {
  * @since 4.0.0
  */
 export const Custom: {
-  <State, Output>(
-    initialState: State | Effect.Effect<State, never, Environment>,
-    handlers: Handlers<State, Output>
-  ): Prompt<Output>
-  <State, Output, A>(
-    initialState: State | Effect.Effect<State, never, Environment>,
+  <State, Output, R = never, RState = never, RProcess = never, RClear = never>(
+    initialState: State | Effect.Effect<State, never, Environment | RState>,
+    handlers: Handlers<State, Output, Terminal.UserInput, R, RProcess, RClear>
+  ): Prompt<Output, Exclude<R | RState | RProcess | RClear, Environment>>
+  <State, Output, A, R = never, RState = never, RProcess = never, RClear = never>(
+    initialState: State | Effect.Effect<State, never, Environment | RState>,
     events: Queue.Dequeue<A, never>,
-    handlers: Handlers<State, Output, ProcessInput<A>>
-  ): Prompt<Output>
-} = <State, Output, A>(
-  initialState: State | Effect.Effect<State, never, Environment>,
+    handlers: Handlers<State, Output, ProcessInput<A>, R, RProcess, RClear>
+  ): Prompt<Output, Exclude<R | RState | RProcess | RClear, Environment>>
+} = <State, Output, A, R = never, RState = never, RProcess = never, RClear = never>(
+  initialState: State | Effect.Effect<State, never, Environment | RState>,
   ...args:
-    | [handlers: Handlers<State, Output, Terminal.UserInput>]
-    | [events: Queue.Dequeue<A, never>, handlers: Handlers<State, Output, ProcessInput<A>>]
-): Prompt<Output> => {
+    | [handlers: Handlers<State, Output, Terminal.UserInput, R, RProcess, RClear>]
+    | [events: Queue.Dequeue<A, never>, handlers: Handlers<State, Output, ProcessInput<A>, R, RProcess, RClear>]
+): Prompt<Output, Exclude<R | RState | RProcess | RClear, Environment>> => {
   const [events, handlers] = args.length === 1
     ? [undefined, args[0]] as const
     : [args[0], args[1]] as const
@@ -986,8 +992,8 @@ export const Custom: {
  * @category constructors
  * @since 4.0.0
  */
-export const Date = (options: DateOptions): Prompt<globalThis.Date> => {
-  const opts: DateOptionsReq = {
+export const Date = <R = never>(options: DateOptions<R>): Prompt<globalThis.Date, Exclude<R, Environment>> => {
+  const opts: DateOptionsReq<R> = {
     initial: new globalThis.Date(),
     dateMask: "YYYY-MM-DD HH:mm:ss",
     validate: Effect.succeed,
@@ -1030,8 +1036,8 @@ export const Date = (options: DateOptions): Prompt<globalThis.Date> => {
  * @category constructors
  * @since 4.0.0
  */
-export const File = (options: FileOptions = {}): Prompt<string> => {
-  const opts: FileOptionsReq = {
+export const File = <R = never>(options: FileOptions<R> = {}): Prompt<string, Exclude<R, Environment>> => {
+  const opts: FileOptionsReq<R> = {
     ...options,
     type: options.type ?? "file",
     message: options.message ?? `Choose a file`,
@@ -1043,7 +1049,7 @@ export const File = (options: FileOptions = {}): Prompt<string> => {
   const initialState: Effect.Effect<
     FileState,
     never,
-    Environment
+    Environment | R
   > = Effect.gen(function*() {
     const currentPath = yield* resolveCurrentPath(Option.none(), opts)
     const path = yield* Path.Path
@@ -1078,16 +1084,16 @@ export const File = (options: FileOptions = {}): Prompt<string> => {
  * @since 4.0.0
  */
 export const flatMap: {
-  <Output, Output2>(
-    f: (output: Output) => Prompt<Output2>
-  ): (self: Prompt<Output>) => Prompt<Output2>
-  <Output, Output2>(
-    self: Prompt<Output>,
-    f: (output: Output) => Prompt<Output2>
-  ): Prompt<Output2>
-} = dual(2, <Output, Output2>(
-  self: Prompt<Output>,
-  f: (output: Output) => Prompt<Output2>
+  <Output, Output2, R2 = never>(
+    f: (output: Output) => Prompt<Output2, R2>
+  ): <R>(self: Prompt<Output, R>) => Prompt<Output2, R | R2>
+  <Output, Output2, R = never, R2 = never>(
+    self: Prompt<Output, R>,
+    f: (output: Output) => Prompt<Output2, R2>
+  ): Prompt<Output2, R | R2>
+} = dual(2, <Output, Output2, R, R2>(
+  self: Prompt<Output, R>,
+  f: (output: Output) => Prompt<Output2, R2>
 ) => {
   const op = Object.create(proto)
   op._tag = "OnSuccess"
@@ -1108,8 +1114,8 @@ export const flatMap: {
  * @category constructors
  * @since 4.0.0
  */
-export const Number = (options: NumberOptions): Prompt<number> => {
-  const opts: NumberOptionsReq = {
+export const Number = <R = never>(options: NumberOptions<R>): Prompt<number, Exclude<R, Environment>> => {
+  const opts: NumberOptionsReq<R> = {
     default: 0,
     min: globalThis.Number.NEGATIVE_INFINITY,
     max: globalThis.Number.POSITIVE_INFINITY,
@@ -1147,9 +1153,9 @@ export const Number = (options: NumberOptions): Prompt<number> => {
  * @category constructors
  * @since 4.0.0
  */
-export const Hidden = (
-  options: TextOptions
-): Prompt<Redacted.Redacted> => basePrompt(options, "hidden").pipe(map(Redacted.make))
+export const Hidden = <R = never>(
+  options: TextOptions<R>
+): Prompt<Redacted.Redacted, Exclude<R, Environment>> => basePrompt(options, "hidden").pipe(map(Redacted.make))
 
 /**
  * Creates an integer prompt.
@@ -1163,8 +1169,8 @@ export const Hidden = (
  * @category constructors
  * @since 4.0.0
  */
-export const Int = (options: IntOptions): Prompt<number> => {
-  const opts: IntOptionsReq = {
+export const Int = <R = never>(options: IntOptions<R>): Prompt<number, Exclude<R, Environment>> => {
+  const opts: IntOptionsReq<R> = {
     default: 0,
     min: globalThis.Number.NEGATIVE_INFINITY,
     max: globalThis.Number.POSITIVE_INFINITY,
@@ -1202,7 +1208,7 @@ export const Int = (options: IntOptions): Prompt<number> => {
  * @category constructors
  * @since 4.0.0
  */
-export const List = (options: ListOptions): Prompt<Array<string>> =>
+export const List = <R = never>(options: ListOptions<R>): Prompt<Array<string>, Exclude<R, Environment>> =>
   String(options).pipe(
     map((output) => output.split(options.delimiter ?? ","))
   )
@@ -1217,13 +1223,13 @@ export const List = (options: ListOptions): Prompt<Array<string>> =>
 export const map: {
   <Output, Output2>(
     f: (output: Output) => Output2
-  ): (self: Prompt<Output>) => Prompt<Output2>
-  <Output, Output2>(
-    self: Prompt<Output>,
+  ): <R>(self: Prompt<Output, R>) => Prompt<Output2, R>
+  <Output, Output2, R = never>(
+    self: Prompt<Output, R>,
     f: (output: Output) => Output2
-  ): Prompt<Output2>
-} = dual(2, <Output, Output2>(
-  self: Prompt<Output>,
+  ): Prompt<Output2, R>
+} = dual(2, <Output, Output2, R>(
+  self: Prompt<Output, R>,
   f: (output: Output) => Output2
 ) => flatMap(self, (a) => succeed(f(a))))
 
@@ -1235,9 +1241,9 @@ export const map: {
  * @category constructors
  * @since 4.0.0
  */
-export const Password = (
-  options: TextOptions
-): Prompt<Redacted.Redacted> => basePrompt(options, "password").pipe(map(Redacted.make))
+export const Password = <R = never>(
+  options: TextOptions<R>
+): Prompt<Redacted.Redacted, Exclude<R, Environment>> => basePrompt(options, "password").pipe(map(Redacted.make))
 
 /**
  * Runs a prompt by reading terminal input and rendering prompt frames until the
@@ -1252,14 +1258,14 @@ export const Password = (
  * @category running
  * @since 4.0.0
  */
-export const run: <Output>(
-  self: Prompt<Output>
+export const run: <Output, R = never>(
+  self: Prompt<Output, R>
 ) => Effect.Effect<
   Output,
   Terminal.QuitError,
-  Environment
+  Environment | R
 > = Effect.fnUntraced(
-  function*<Output>(self: Prompt<Output>) {
+  function*<Output, R>(self: Prompt<Output, R>) {
     const terminal = yield* Terminal.Terminal
     const input = yield* Effect.cached(terminal.readInput)
     return yield* runWithInput(self, terminal, input)
@@ -1431,9 +1437,9 @@ export const succeed = <A>(value: A): Prompt<A> => {
  * @category constructors
  * @since 4.0.0
  */
-export const String = (
-  options: TextOptions
-): Prompt<string> => basePrompt(options, "text")
+export const String = <R = never>(
+  options: TextOptions<R>
+): Prompt<string, Exclude<R, Environment>> => basePrompt(options, "text")
 
 /**
  * Creates a toggle prompt that lets the user switch between active and inactive
@@ -1465,7 +1471,8 @@ const proto = {
     }
   }),
   [TypeId]: {
-    _Output: (_: never) => _
+    _Output: (_: never) => _,
+    _R: (_: never) => _
   }
 }
 
@@ -1504,11 +1511,7 @@ interface Succeed extends
   }>
 {}
 
-const allTupled = <const T extends ArrayLike<Prompt<any>>>(arg: T): Prompt<
-  {
-    [K in keyof T]: [T[K]] extends [Prompt<infer A>] ? A : never
-  }
-> => {
+const allTupled = <const T extends ReadonlyArray<Any>>(arg: T): All.ReturnTuple<T> => {
   if (arg.length === 0) {
     return succeed([]) as any
   }
@@ -1523,11 +1526,11 @@ const allTupled = <const T extends ArrayLike<Prompt<any>>>(arg: T): Prompt<
   return result as any
 }
 
-const runWithInput = <Output>(
-  prompt: Prompt<Output>,
+const runWithInput = <Output, R>(
+  prompt: Prompt<Output, R>,
   terminal: Terminal.Terminal,
   input: Terminal.Terminal["readInput"]
-): Effect.Effect<Output, NoSuchElementError, Environment | Scope.Scope> =>
+): Effect.Effect<Output, NoSuchElementError, Environment | R | Scope.Scope> =>
   Effect.suspend(() => {
     const op = prompt as PromptPrimitive
     switch (op._tag) {
@@ -1706,7 +1709,7 @@ const handleConfirmProcess = (input: Terminal.UserInput, defaultValue: boolean) 
   return Effect.succeed(Action.Beep())
 }
 
-interface DateOptionsReq extends OptionsReq<DateOptions> {}
+interface DateOptionsReq<R = unknown> extends OptionsReq<DateOptions<R>> {}
 
 interface DateState {
   readonly typed: string
@@ -1877,7 +1880,7 @@ const handleDateRender = (options: DateOptionsReq) => {
   }
 }
 
-const handleDateProcess = (options: DateOptionsReq) => {
+const handleDateProcess = <R>(options: DateOptionsReq<R>) => {
   return (input: Terminal.UserInput, state: DateState) => {
     switch (input.key.name) {
       case "left": {
@@ -2249,7 +2252,7 @@ class Meridiem extends DatePart {
   }
 }
 
-interface FileOptionsReq extends OptionsReq<Omit<FileOptions, "startingPath" | "default">> {
+interface FileOptionsReq<R = unknown> extends OptionsReq<Omit<FileOptions<R>, "startingPath" | "default">> {
   readonly startingPath: Option.Option<string>
   readonly default: Option.Option<string>
 }
@@ -2298,7 +2301,7 @@ const resolveCurrentPath = (
   return Effect.sync(() => process.cwd())
 }
 
-const getFileList = Effect.fnUntraced(function*(directory: string, options: FileOptionsReq) {
+const getFileList = Effect.fnUntraced(function*<R>(directory: string, options: FileOptionsReq<R>) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const files = yield* Effect.orDie(fs.readDirectory(directory)).pipe(
@@ -2592,7 +2595,7 @@ const processFileInput = (input: string, state: FileState) => {
   return Effect.succeed(Action.NextFrame({ state: updateFileState(state, query) }))
 }
 
-const processSelection = Effect.fnUntraced(function*(state: FileState, options: FileOptionsReq) {
+const processSelection = Effect.fnUntraced(function*<R>(state: FileState, options: FileOptionsReq<R>) {
   if (state.files.length === 0) {
     return Action.Beep()
   }
@@ -2632,7 +2635,7 @@ const processSelection = Effect.fnUntraced(function*(state: FileState, options: 
   return Action.Submit({ value: resolvedPath })
 })
 
-const handleFileProcess = (options: FileOptionsReq) => {
+const handleFileProcess = <R>(options: FileOptionsReq<R>) => {
   return Effect.fnUntraced(function*(input: Terminal.UserInput, state: FileState) {
     // Navigation is bound to ctrl chords rather than bare `j`/`k`, so that every
     // printable character reaches the filter input.
@@ -2974,8 +2977,8 @@ const handleMultiSelectRender = <A>(options: SelectOptionsReq<A>) => {
   }
 }
 
-interface IntOptionsReq extends OptionsReq<IntOptions> {}
-interface NumberOptionsReq extends OptionsReq<NumberOptions> {}
+interface IntOptionsReq<R = unknown> extends OptionsReq<IntOptions<R>> {}
+interface NumberOptionsReq<R = unknown> extends OptionsReq<NumberOptions<R>> {}
 
 interface NumberState {
   readonly cursor: number
@@ -3139,7 +3142,7 @@ const handleRenderInteger = (options: IntOptionsReq) => {
   }
 }
 
-const handleProcessInteger = (options: IntOptionsReq) => {
+const handleProcessInteger = <R>(options: IntOptionsReq<R>) => {
   return (input: Terminal.UserInput, state: NumberState) => {
     if (input.key.ctrl && input.key.name === "u") {
       return processNumberClear(state)
@@ -3212,7 +3215,7 @@ const handleRenderFloat = (options: NumberOptionsReq) => {
   }
 }
 
-const handleProcessFloat = (options: NumberOptionsReq) => {
+const handleProcessFloat = <R>(options: NumberOptionsReq<R>) => {
   return (input: Terminal.UserInput, state: NumberState) => {
     if (input.key.ctrl && input.key.name === "u") {
       return processNumberClear(state)
@@ -3717,7 +3720,7 @@ const handleAutoCompleteProcess = <A>(options: AutoCompleteOptionsReq<A>) => {
   }
 }
 
-interface TextOptionsReq extends OptionsReq<TextOptions> {
+interface TextOptionsReq<R = unknown> extends OptionsReq<TextOptions<R>> {
   /**
    * The type of the text option.
    */
@@ -3939,7 +3942,7 @@ const handleTextRender = (options: TextOptionsReq) => {
   }
 }
 
-const handleTextProcess = (options: TextOptionsReq) => {
+const handleTextProcess = <R>(options: TextOptionsReq<R>) => {
   return (input: Terminal.UserInput, state: TextState) => {
     if (input.key.ctrl) {
       switch (input.key.name) {
@@ -4000,11 +4003,11 @@ const handleTextClear = (options: TextOptionsReq) => {
   }
 }
 
-const basePrompt = (
-  options: TextOptions,
+const basePrompt = <R = never>(
+  options: TextOptions<R>,
   type: TextOptionsReq["type"]
-): Prompt<string> => {
-  const opts: TextOptionsReq = {
+): Prompt<string, Exclude<R, Environment>> => {
+  const opts: TextOptionsReq<R> = {
     default: "",
     type,
     validate: Effect.succeed,

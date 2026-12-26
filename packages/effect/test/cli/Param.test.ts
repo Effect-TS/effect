@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema } from "effect"
+import { Config, ConfigProvider, Context, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema } from "effect"
 import { Argument, CliError, Command, Flag, Param, Primitive, Prompt, TerminalCapabilities } from "effect/cli"
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
@@ -248,6 +248,38 @@ describe("Param", () => {
     }).pipe(Effect.provide(TestLayer)))
 
   describe("withFallbackPrompt", () => {
+    it.effect("uses the validator service only for missing input", () => {
+      class Users
+        extends Context.Service<Users, { validate: (name: string) => Effect.Effect<string, string> }>()("Users")
+      {}
+      const validated: Array<string> = []
+      return Effect.gen(function*() {
+        const prompt = Prompt.String({
+          message: "Username",
+          validate: (name) => Users.use((users) => users.validate(name))
+        })
+        const flag = Flag.String("name").pipe(Flag.withFallbackPrompt(prompt))
+
+        yield* TestTerminal.inputText("mia\n")
+        const [, supplied] = yield* flag.parse({ flags: { name: ["Ava"] }, arguments: [] })
+        assert.strictEqual(supplied, "Ava")
+        assert.deepStrictEqual(validated, [])
+
+        const [, prompted] = yield* flag.parse({ flags: {}, arguments: [] })
+        assert.strictEqual(prompted, "MIA")
+        assert.deepStrictEqual(validated, ["mia"])
+      }).pipe(
+        Effect.provideService(Users, {
+          validate: (name) =>
+            Effect.sync(() => {
+              validated.push(name)
+              return name.toUpperCase()
+            })
+        }),
+        Effect.provide(TestLayer)
+      )
+    })
+
     it.effect("prompts for missing flag values and preserves remaining args", () =>
       Effect.gen(function*() {
         const prompt = Prompt.String({ message: "Name" })
