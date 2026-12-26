@@ -259,6 +259,39 @@ describe("ManagedRuntime", () => {
       assert.deepEqual(events, ["layer released", "second disposeEffect done"])
     }))
 
+  it.effect("rejects new work when the layer build completes during disposal", () =>
+    Effect.gen(function*() {
+      let released = 0
+      const runtime: ManagedRuntime.ManagedRuntime<never, never> = ManagedRuntime.make(
+        Layer.effectDiscard(Effect.gen(function*() {
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              released++
+            })
+          )
+          yield* Effect.yieldNow
+          yield* runtime.disposeEffect
+        }))
+      )
+      yield* Effect.exit(runtime.contextEffect)
+      strictEqual(released, 1)
+
+      const exits = [
+        runtime.runSyncExit(Effect.void),
+        yield* Effect.exit(Effect.sync(() => runtime.runSync(Effect.void))),
+        yield* Fiber.await(runtime.runFork(Effect.void)),
+        yield* Effect.callback<Exit.Exit<void>>((resume) => {
+          runtime.runCallback(Effect.void, { onExit: (exit) => resume(Effect.succeed(exit)) })
+        }),
+        yield* Effect.promise(() => runtime.runPromiseExit(Effect.void)),
+        yield* Effect.exit(Effect.promise(() => runtime.runPromise(Effect.void))),
+        yield* Effect.exit(Effect.promise(() => runtime.context()))
+      ]
+      for (const exit of exits) {
+        assert.deepStrictEqual(exit, Exit.die("ManagedRuntime disposed"))
+      }
+    }))
+
   test("a layer build interrupted by dispose can dispose the runtime", async () => {
     let cleaned = false
     const started = Promise.withResolvers<void>()
