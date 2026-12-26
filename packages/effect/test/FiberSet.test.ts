@@ -29,6 +29,21 @@ describe("FiberSet", () => {
       assert.isTrue(started)
     }))
 
+  for (const child of [false, true]) {
+    it.effect(`a fiber can close the scope${child ? " in a child fiber" : ""}`, () =>
+      Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const container = yield* FiberSet.make().pipe(Scope.provide(scope))
+        // Yield, so that the fiber is added before it closes the scope
+        const close = Effect.andThen(Effect.yieldNow, Scope.close(scope, Exit.void))
+        const fiber = yield* FiberSet.run(
+          container,
+          Effect.as(child ? Effect.timeout(close, "5 seconds") : close, "closed")
+        )
+        assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.succeed("closed"))
+      }))
+  }
+
   it.effect("identifies FiberSet in JSON", () =>
     Effect.gen(function*() {
       const set = yield* FiberSet.make()

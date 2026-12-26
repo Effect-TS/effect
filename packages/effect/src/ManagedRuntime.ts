@@ -17,7 +17,12 @@ import * as Deferred from "./Deferred.ts"
 import * as Effect from "./Effect.ts"
 import * as Exit from "./Exit.ts"
 import * as Fiber from "./Fiber.ts"
-import { fiberEnterUninterruptibleUnsafe, type FiberImpl, scopeRemoveFinalizerUnsafe } from "./internal/effect.ts"
+import {
+  fiberAwaitedBy,
+  fiberEnterUninterruptibleUnsafe,
+  type FiberImpl,
+  scopeRemoveFinalizerUnsafe
+} from "./internal/effect.ts"
 import * as Layer from "./Layer.ts"
 import { hasProperty } from "./Predicate.ts"
 import * as Scope from "./Scope.ts"
@@ -401,7 +406,11 @@ export const make = <R, ER>(
     disposeEffect: Effect.withFiber((fiber) => {
       if (disposed !== undefined) {
         if (fiber.getRef(DisposingRuntimes).has(self)) return Effect.void
-        for (let current = fiber as FiberImpl<any, any> | undefined; current; current = current._parent) {
+        for (
+          let current = fiber as FiberImpl<any, any> | undefined;
+          current;
+          current = fiberAwaitedBy(current)
+        ) {
           if (managedFibers.has(current)) return Effect.void
         }
         return Deferred.await(disposed)
@@ -411,9 +420,15 @@ export const make = <R, ER>(
       const done = disposed = Deferred.makeUnsafe<void>()
       // Closing fiberScope interrupts and awaits every managed fiber. Exempt the
       // disposing fiber and its ancestors, which would otherwise await themselves.
-      for (let current = fiber as FiberImpl<any, any> | undefined; current; current = current._parent) {
+      for (
+        let current = fiber as FiberImpl<any, any> | undefined;
+        current;
+        current = fiberAwaitedBy(current)
+      ) {
         disposingFibers.add(current)
         scopeRemoveFinalizerUnsafe(fiberScope, current)
+        // Interrupt the build, or its other layers would go on without the runtime
+        if (current === buildFiber) current.interruptUnsafe(fiber.id)
       }
       ;(self as Mutable<ManagedRuntime<R, ER>>).contextEffect = Effect.die("ManagedRuntime disposed")
       self.cachedContext = undefined

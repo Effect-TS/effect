@@ -573,6 +573,8 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     this._running = false
     this._deferredInterrupt = false
     this._parent = undefined
+    this._parentScope = undefined
+    this._waiter = undefined
     this._asyncContext = undefined
     this.cache.runtimeMetrics?.recordFiberStart(this.context)
     this.supervisor = this.cache.supervisor
@@ -605,6 +607,11 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   declare _running: boolean
   declare _deferredInterrupt: boolean
   declare _parent: FiberImpl<any, any> | undefined
+  // Set if `_parent` is not a real parent, but the owner of this scope
+  declare _parentScope: ScopeImpl | undefined
+  // The fiber that does nothing but wait for this one, which runs a part of its
+  // work, such as a side of a race or a finalizer of a scope it closes
+  declare _waiter: FiberImpl<any, any> | undefined
   declare _asyncContext: AsyncContext | undefined
 
   // set in setContext
@@ -706,7 +713,9 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     if (this._parent) {
       this._parent._children?.delete(this)
       this._parent = undefined
+      this._parentScope = undefined
     }
+    this._waiter = undefined
     this.supervisor?.onEnd(this, exit)
     if (this._observers !== undefined) {
       const observers = this._observers
@@ -1855,6 +1864,7 @@ export const raceAll = <Eff extends Effect.Effect<any, any, any>>(
         // Register the fiber before it runs, so a race it settles during its
         // first step interrupts it.
         const fiber = new FiberImpl(parent.context)
+        fiber._waiter = parent as FiberImpl
         fibers.add(fiber)
         fiber.addObserver((exit) => {
           fibers.delete(fiber)
@@ -1895,6 +1905,7 @@ export const raceAllFirst = <Eff extends Effect.Effect<any, any, any>>(
         // Register the fiber before it runs, so a race it settles during its
         // first step interrupts it.
         const fiber = new FiberImpl(parent.context)
+        fiber._waiter = parent as FiberImpl
         fibers.add(fiber)
         fiber.addObserver((exit) => {
           fibers.delete(fiber)
@@ -4104,11 +4115,31 @@ export const scopeClose = <A, E>(self: Scope.Scope, exit_: Exit.Exit<A, E>) =>
     return scopeCloseUnsafe(self, exit_) ?? void_
   })
 
+interface ScopeImpl extends Scope.Closeable {
+  // The id of the fiber that closed the scope, or a scope that contains it
+  closedBy: number | undefined
+  // The fiber that opened the scope and closes it before it exits
+  owner: FiberImpl | undefined
+  // Whether another fiber closed the scope, so that the owner does not wait for
+  // the fibers of the scope
+  abandoned: boolean
+}
+
 /** @internal */
 export const scopeCloseUnsafe = <A, E>(self: Scope.Scope, exit_: Exit.Exit<A, E>) => {
   const state = self.state
   if (state._tag === "Closed") return
   self.state = { _tag: "Closed", exit: exit_ }
+  let closer = getCurrentFiber() as FiberImpl | undefined
+  const owner = (self as ScopeImpl).owner
+  let byOwner = closer === owner
+  while (closer?._waiter !== undefined) {
+    closer = closer._waiter
+    if (closer === owner) byOwner = true
+  }
+  ;(self as ScopeImpl).closedBy = closer?.id
+  ;(self as ScopeImpl).owner = undefined
+  ;(self as ScopeImpl).abandoned = !byOwner
   if (self.parent !== undefined) {
     scopeRemoveFinalizerUnsafe(self.parent, self)
   }
@@ -4149,20 +4180,18 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
 ) {
   const exits: Array<Exit.Exit<any, never> | FiberImpl<any, never>> = []
   const fibers: Array<FiberImpl<any, never>> = []
-  const arr = Array.from(finalizers)
-  const parent = getCurrentFiber()!
+  const arr = Array.from(finalizers.values())
+  const parent = getCurrentFiber() as FiberImpl
   for (let i = arr.length - 1; i >= 0; i--) {
-    const [key, finalizer] = arr[i]
+    const finalizer = arr[i]
     if (self.strategy === "sequential") {
       exits.push(yield* exit(runFinalizer(finalizer, exit_)))
-    } else if (key !== parent) {
-      // Skip the closing fiber's own `forkIn` / `Fiber.runIn` finalizer, as
-      // running it in another fiber would wait for the closing fiber to exit.
+    } else {
       const eff = runFinalizer(finalizer, exit_)
       if (eff != null && effectIsExit(eff)) {
         exits.push(eff)
       } else {
-        const fiber = forkUnsafe(parent, eff, true, true, "inherit")
+        const fiber = forkPartUnsafe(parent, eff)
         fibers.push(fiber)
         exits.push(fiber)
       }
@@ -4185,6 +4214,7 @@ export const scopeFork = (scope: Scope.Scope, finalizerStrategy?: "sequential" |
 /** @internal */
 export const scopeForkUnsafe = (scope: Scope.Scope, finalizerStrategy?: "sequential" | "parallel") => {
   const child = makeScope(finalizerStrategy, scope)
+  child.owner = (scope as ScopeImpl).owner
   if (scope.state._tag === "Closed") {
     child.state = scope.state
     return child
@@ -4259,15 +4289,30 @@ export const scopeRemoveFinalizerUnsafe = (
 export const scopeMakeUnsafe = (finalizerStrategy?: "sequential" | "parallel"): Scope.Closeable =>
   makeScope(finalizerStrategy, undefined)
 
+/**
+ * Makes a scope that `owner` always closes before it exits. A fiber of the scope
+ * is then like a child of `owner`, which cannot exit before that fiber does.
+ *
+ * @internal
+ */
+export const scopeMakeOwnedUnsafe = (owner: FiberImpl): Scope.Closeable => {
+  const scope = makeScope(undefined, undefined)
+  scope.owner = owner
+  return scope
+}
+
 const makeScope = (
   finalizerStrategy: "sequential" | "parallel" = "sequential",
   parent: Scope.Scope | undefined
-): Scope.Closeable => ({
+): ScopeImpl => ({
   [ScopeCloseableTypeId]: ScopeCloseableTypeId,
   [ScopeTypeId]: ScopeTypeId,
   strategy: finalizerStrategy,
   parent,
-  state: constScopeEmpty
+  state: constScopeEmpty,
+  closedBy: undefined,
+  owner: undefined,
+  abandoned: false
 })
 
 const constScopeEmpty = { _tag: "Empty" } as const
@@ -4289,7 +4334,7 @@ export const provideScope: {
 export const scoped = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, Scope.Scope>> =>
   withFiber((fiber) => {
     const prev = fiber.context
-    const scope = scopeMakeUnsafe()
+    const scope = scopeMakeOwnedUnsafe(fiber as FiberImpl)
     fiber.setContext(Context.add(fiber.context, scopeTag, scope))
     onExitUnsafe<A, E>(fiber, (exit) => {
       fiber.setContext(prev)
@@ -4314,8 +4359,8 @@ export const scopeUse: {
 export const scopedWith = <A, E, R>(
   f: (scope: Scope.Scope) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> =>
-  suspend(() => {
-    const scope = scopeMakeUnsafe()
+  withFiber((fiber) => {
+    const scope = scopeMakeOwnedUnsafe(fiber as FiberImpl)
     return onExit(f(scope), (exit) => suspend(() => scopeCloseUnsafe(scope, exit) ?? void_))
   })
 
@@ -4657,7 +4702,11 @@ const makeCachedUnsafe = <A, E, R>(
     run.awaiters++
     onExitUnsafe(fiber, () => {
       // Abandon the run once every caller has left, unless its source already finished.
-      if (--run.awaiters > 0 || run.done) return
+      if (--run.awaiters > 0 || run.done) {
+        // The run goes on for the other callers, so this one no longer waits for it.
+        if (run.fiber._waiter === fiber) run.fiber._waiter = undefined
+        return
+      }
       // Detach before interruption so new callers start a fresh run.
       if (current === run) current = undefined
       return fiberInterrupt(run.fiber)
@@ -4684,6 +4733,7 @@ const makeCachedUnsafe = <A, E, R>(
         awaiters: 0,
         done: false
       }
+      run.fiber._waiter = fiber as FiberImpl
       current = run
       // Join before evaluating, which may synchronously re-enter and interrupt other awaiters.
       const joined = join(fiber, run)
@@ -5299,7 +5349,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
   ): Effect.Effect<void, E | E2, R> => {
     const fibers = new Set<Fiber.Fiber<X, E>>()
     return callbackNoSignal((resume) => {
-      const parent = getCurrentFiber()!
+      const parent = getCurrentFiber() as FiberImpl
       let effect: Effect.Effect<X, E, R> | undefined = first
       let terminal: Exit.Exit<void, E | E2> | undefined
       let pumping = false
@@ -5342,7 +5392,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
             }
             // The mapper may have failed a sibling before returning this effect.
             if (terminal) break
-            const fiber = forkUnsafe(parent, eff, true, true, "inherit")
+            const fiber = forkPartUnsafe(parent, eff)
             if (fiber._exit) {
               record(item, fiber._exit, i)
               continue
@@ -5721,7 +5771,8 @@ export const forkUnsafe = <FA, FE, A, E, R>(
   effect: Effect.Effect<A, E, R>,
   immediate = false,
   daemon = false,
-  uninterruptible: boolean | "inherit" = false
+  uninterruptible: boolean | "inherit" = false,
+  scope?: ScopeImpl | undefined
 ): FiberImpl<A, E> => {
   const parentRuntime = parent as FiberImpl<FA, FE>
   const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible
@@ -5729,6 +5780,9 @@ export const forkUnsafe = <FA, FE, A, E, R>(
   if (!daemon) {
     parentRuntime.children().add(child)
     child._parent = parentRuntime
+  } else if (scope?.owner !== undefined) {
+    child._parent = scope.owner
+    child._parentScope = scope
   }
   if (immediate) {
     child.evaluate(effect as any)
@@ -5739,6 +5793,20 @@ export const forkUnsafe = <FA, FE, A, E, R>(
     child.yieldNow(effect as any, 0, false, parentRuntime.currentDispatcher)
   }
   return child
+}
+
+/**
+ * Runs a part of the work of `waiter` in a new fiber. `waiter` must do nothing
+ * but wait for it, because a scope that the new fiber closes leaves `waiter`
+ * alone, as if `waiter` closed the scope itself.
+ *
+ * @internal
+ */
+export const forkPartUnsafe = <A, E, R>(waiter: FiberImpl, effect: Effect.Effect<A, E, R>): FiberImpl<A, E> => {
+  const fiber = new FiberImpl<A, E>(waiter.context, waiter.interruptible, waiter)
+  fiber._waiter = waiter
+  fiber.evaluate(effect as any)
+  return fiber
 }
 
 /** @internal */
@@ -5793,10 +5861,65 @@ export const awaitAllChildren = <A, E, R>(
     )
   })
 
-// Interrupts the attached fiber, unless it is the fiber running the close. It is
-// keyed by the fiber, so that parallel scopes can skip it on the closing fiber.
+/**
+ * Returns the fiber that cannot go on, or at least cannot exit, before `fiber`
+ * has exited. It is always older than `fiber`, so that these links cannot form a
+ * cycle.
+ *
+ * @internal
+ */
+export const fiberAwaitedBy = (fiber: FiberImpl): FiberImpl | undefined => {
+  if (fiber._waiter !== undefined) return fiber._waiter
+  let scope: Scope.Scope | undefined = fiber._parentScope
+  while (scope !== undefined) {
+    if ((scope as ScopeImpl).abandoned) return undefined
+    scope = scope.parent
+  }
+  return fiber._parent
+}
+
+// Interrupts a fiber because `closer` closes its scope, and returns whether the
+// close must wait for it. A fiber that waits for `closer` cannot be awaited. It is
+// left alone if the close is a part of its own work, but not if a child closes
+// the scope: the fiber can be using the resources of the scope in the meantime.
+const interruptAttachedUnsafe = (
+  fiber: Fiber.Fiber<any, any>,
+  closer: FiberImpl,
+  fiberId: number
+): boolean => {
+  let current: FiberImpl | undefined = closer
+  // Also set if `closer` does not come from the fiber at all
+  let inChild = false
+  while (current !== undefined && current !== fiber) {
+    if (current._waiter === undefined) inChild = true
+    current = fiberAwaitedBy(current)
+  }
+  if (inChild) fiber.interruptUnsafe(fiberId, fiberStackAnnotations(closer))
+  return current === undefined
+}
+
 const fiberScopeFinalizer = (fiber: Fiber.Fiber<any, any>) => (): Effect.Effect<void> =>
-  withFiber((current) => current === fiber ? void_ : fiberInterrupt(fiber))
+  withFiber((closer) =>
+    interruptAttachedUnsafe(fiber, closer as FiberImpl, closer.id) ? asVoid(fiberAwait(fiber)) : void_
+  )
+
+/**
+ * Interrupts the fibers of a collection because its scope closes, like the
+ * fibers that are attached to a scope.
+ *
+ * @internal
+ */
+export const fiberInterruptAllAttached = (
+  fibers: Iterable<Fiber.Fiber<any, any>>,
+  fiberId?: number | undefined
+): Effect.Effect<void> =>
+  withFiber((closer) => {
+    const awaited = Arr.empty<Fiber.Fiber<any, any>>()
+    for (const fiber of fibers) {
+      if (interruptAttachedUnsafe(fiber, closer as FiberImpl, fiberId ?? closer.id)) awaited.push(fiber)
+    }
+    return asVoid(fiberAwaitAll(awaited))
+  })
 
 /** @internal */
 export const forkIn: {
@@ -5831,12 +5954,20 @@ export const forkIn: {
       // A closed scope gets an unstarted fiber, which is interrupted below
       const fiber = scope.state._tag === "Closed"
         ? new FiberImpl<A, E>(parent.context, true, parent as FiberImpl)
-        : forkUnsafe(parent, self, options?.startImmediately, true, options?.uninterruptible)
+        : forkUnsafe(
+          parent,
+          self,
+          options?.startImmediately,
+          true,
+          options?.uninterruptible,
+          scope as ScopeImpl
+        )
       if (!(fiber as FiberImpl<any, any>)._exit) {
         if (scope.state._tag !== "Closed") {
           scopeAddFinalizerUnsafe(scope, fiber, fiberScopeFinalizer(fiber))
           fiber.addObserver(() => scopeRemoveFinalizerUnsafe(scope, fiber))
-        } else {
+        } else if ((scope as ScopeImpl).closedBy !== fiber.id) {
+          // Like `fiberScopeFinalizer`, leave a fiber alone that closed the scope itself
           fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent))
         }
       }
@@ -5926,6 +6057,12 @@ export const fiberRunIn: {
   } else if (scope.state._tag === "Closed") {
     self.interruptUnsafe(self.id)
     return self
+  }
+  const owner = (scope as ScopeImpl).owner
+  // Links only point to older fibers, so that they cannot form a cycle
+  if (owner !== undefined && owner.id < self.id && self._parent === undefined) {
+    self._parent = owner
+    self._parentScope = scope as ScopeImpl
   }
   scopeRemoveFinalizerUnsafe(scope, self)
   scopeAddFinalizerUnsafe(scope, self, fiberScopeFinalizer(self))
