@@ -227,18 +227,20 @@ export const makeWebSocket: (
       let context = services
       context = Context.add(context, IncomingMessage, req)
       context = Context.add(context, Socket.WebSocket, conn)
+      const closeConnection = Effect.sync(() => {
+        conn.close()
+      })
       pipe(
         Socket.fromWebSocket(
           Effect.acquireRelease(
             Effect.succeed(conn),
-            (conn) =>
-              Effect.sync(() => {
-                conn.close()
-              })
+            () => closeConnection
           ),
           { disableReconnects: true }
         ),
         Effect.flatMap(handler),
+        // Close the connection even when the handler ended before acquiring the reader.
+        Effect.ensuring(closeConnection),
         Effect.ignoreCause({ log: "Unhandled", message: "Unhandled error in SocketServer" }),
         Effect.runForkWith(context),
         trackFiber
@@ -341,6 +343,11 @@ const makeNetServer = Effect.fnUntraced(function*(options: {
       conn.on("error", (err) => {
         error = err
       })
+      const closeConnection = Effect.sync(() => {
+        if (conn.closed === false) {
+          conn.destroySoon()
+        }
+      })
       pipe(
         NodeSocket.fromDuplex(
           Effect.acquireRelease(
@@ -363,16 +370,13 @@ const makeNetServer = Effect.fnUntraced(function*(options: {
               }
               return Effect.succeed(conn)
             }),
-            (conn) =>
-              Effect.sync(() => {
-                if (conn.closed === false) {
-                  conn.destroySoon()
-                }
-              })
+            () => closeConnection
           ),
           { tlsServer: true, disableReconnects: true }
         ),
         Effect.flatMap(handler),
+        // Close the connection even when the handler ended before acquiring the reader.
+        Effect.ensuring(closeConnection),
         Effect.ignoreCause({ log: "Unhandled", message: "Unhandled error in SocketServer" }),
         Effect.runForkWith(Context.add(services, NodeSocket.NetSocket, conn)),
         trackFiber

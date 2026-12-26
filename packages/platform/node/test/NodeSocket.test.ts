@@ -140,6 +140,92 @@ describe("Socket", { concurrent: false }, () => {
       assert.isTrue(Exit.isSuccess(exit))
     }))
 
+  const earlyEndHandlers: ReadonlyArray<{
+    readonly name: string
+    readonly handler: (socket: Socket.Socket) => Effect.Effect<void, string>
+  }> = [
+    { name: "returns before acquiring the reader", handler: () => Effect.void },
+    { name: "fails before acquiring the reader", handler: () => Effect.fail("boom") },
+    {
+      name: "acquires only the writer",
+      handler: (socket) => Effect.scoped(Effect.asVoid(socket.writer))
+    }
+  ]
+
+  it.live.each(earlyEndHandlers)(
+    "closes a TCP connection when the handler $name",
+    ({ handler }) =>
+      Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+        const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 }).pipe(Scope.provide(scope))
+        assert.strictEqual(server.address._tag, "InetAddressV4")
+        if (server.address._tag !== "InetAddressV4") return
+        const handled = yield* Deferred.make<void>()
+        yield* server.run((socket) => handler(socket).pipe(Effect.onExit(() => Deferred.succeed(handled, undefined))))
+          .pipe(Effect.forkIn(scope))
+        const socket = Net.createConnection({ host: "127.0.0.1", port: server.address.port })
+        socket.on("error", () => {})
+        const closed = new Promise<void>((resolve) => socket.once("close", resolve))
+        yield* Effect.gen(function*() {
+          yield* Deferred.await(handled)
+          yield* Effect.promise(() => closed).pipe(Effect.timeout("1 second"))
+          const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+          const exit = yield* Fiber.await(closing).pipe(Effect.timeout("1 second"))
+          assert.isTrue(Exit.isSuccess(exit))
+        }).pipe(Effect.ensuring(Effect.sync(() => socket.destroy())))
+      })
+  )
+
+  it.live("closes the server scope when a handler is interrupted before acquiring the reader", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 }).pipe(Scope.provide(scope))
+      assert.strictEqual(server.address._tag, "InetAddressV4")
+      if (server.address._tag !== "InetAddressV4") return
+      const started = yield* Deferred.make<void>()
+      yield* server.run(() =>
+        Effect.gen(function*() {
+          yield* Deferred.succeed(started, undefined)
+          return yield* Effect.never
+        })
+      ).pipe(Effect.forkIn(scope))
+      const socket = Net.createConnection({ host: "127.0.0.1", port: server.address.port })
+      socket.on("error", () => {})
+      yield* Effect.gen(function*() {
+        yield* Deferred.await(started)
+        const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+        const exit = yield* Fiber.await(closing).pipe(Effect.timeout("1 second"))
+        assert.isTrue(Exit.isSuccess(exit))
+      }).pipe(Effect.ensuring(Effect.sync(() => socket.destroy())))
+    }))
+
+  it.live("closes a WebSocket connection when the handler returns before acquiring the reader", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const server = yield* NodeSocketServer.makeWebSocket({ host: "127.0.0.1", port: 0 }).pipe(Scope.provide(scope))
+      assert.strictEqual(server.address._tag, "InetAddressV4")
+      if (server.address._tag !== "InetAddressV4") return
+      const handled = yield* Deferred.make<void>()
+      yield* server.run(() => Deferred.succeed(handled, undefined)).pipe(Effect.forkIn(scope))
+      const socket = new NodeWS.WebSocket(`ws://127.0.0.1:${server.address.port}`)
+      const opened = new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve)
+        socket.once("error", reject)
+      })
+      const closed = new Promise<void>((resolve) => socket.once("close", resolve))
+      yield* Effect.gen(function*() {
+        yield* Effect.promise(() => opened).pipe(Effect.timeout("1 second"))
+        yield* Deferred.await(handled)
+        yield* Effect.promise(() => closed).pipe(Effect.timeout("2 seconds"))
+        const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+        const exit = yield* Fiber.await(closing).pipe(Effect.timeout("2 seconds"))
+        assert.isTrue(Exit.isSuccess(exit))
+      }).pipe(Effect.ensuring(Effect.sync(() => socket.terminate())))
+    }))
+
   it.live("releases a WebSocket that does not answer the close frame", () =>
     Effect.gen(function*() {
       const server = yield* NodeSocketServer.makeWebSocket({ host: "127.0.0.1", port: 0 })
