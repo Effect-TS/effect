@@ -19,6 +19,53 @@ const makeWorker = Effect.gen(function*() {
 })
 
 describe("FiberMap", () => {
+  it.effect("iterates open and closed containers", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const map = yield* FiberMap.make<string>().pipe(Scope.provide(scope))
+      const fiber = yield* FiberMap.run(map, "key", Effect.never)
+      assert.deepStrictEqual([...map], [["key", fiber]])
+      strictEqual(yield* FiberMap.size(map), 1)
+
+      yield* Scope.close(scope, Exit.void)
+
+      strictEqual(yield* FiberMap.size(map), 0)
+      assert.deepStrictEqual([...map], [])
+      assert.deepStrictEqual(globalThis.Array.from(map), [])
+      const iterator = map[Symbol.iterator]()
+      strictEqual(iterator.next().done, true)
+      strictEqual(iterator.next().done, true)
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+    }))
+
+  it.effect("iterates while interrupting fibers and running scope finalizers", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const observed: Array<number> = []
+      const ready = yield* Deferred.make<void>()
+      let observe: () => void = () => {}
+      yield* Scope.addFinalizer(scope, Effect.sync(() => observe()))
+      const map = yield* FiberMap.make<string>().pipe(Scope.provide(scope))
+      observe = () => {
+        observed.push([...map].length)
+      }
+      const fiber = yield* FiberMap.run(
+        map,
+        "key",
+        Deferred.succeed(ready, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Effect.sync(observe))
+        )
+      )
+      yield* Deferred.await(ready)
+      strictEqual(yield* FiberMap.size(map), 1)
+
+      yield* Scope.close(scope, Exit.void)
+
+      assert.deepStrictEqual(observed, [0, 0])
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+    }))
+
   it.effect("run registers a fiber even when it interrupts its forker during startup", () =>
     assertRegistersDuringStartup((work, scope) =>
       FiberMap.make<string>().pipe(
