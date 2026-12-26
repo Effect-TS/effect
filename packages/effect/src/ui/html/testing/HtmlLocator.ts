@@ -589,8 +589,9 @@ const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
     tag === "input" &&
     (type === "button" || type === "submit" || type === "reset")
   ) {
-    const value = reader.attr(node, "value") ??
-      (reader.prop(node, "value") as string | undefined)
+    // The property wins over the attribute, as when rendered.
+    const prop = reader.prop(node, "value")
+    const value = prop === undefined ? reader.attr(node, "value") : String(prop)
     if (value !== undefined && value !== "") return normalize(value)
     return type === "submit" ? "Submit" : type === "reset" ? "Reset" : ""
   }
