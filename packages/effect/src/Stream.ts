@@ -9938,9 +9938,12 @@ export const changesWithEffect: {
       Effect.sync(() => {
         let first = true
         let last: A
+        // Generators run an `Exit` inline without yielding to the scheduler, so
+        // suspend the pull to keep the loop interruptible.
+        const next = Effect.suspend(() => pull)
         return Effect.gen(function*() {
           while (true) {
-            const arr = yield* pull
+            const arr = yield* next
             const out: Array<A> = []
             let i = 0
             if (first) {

@@ -6764,6 +6764,21 @@ describe("Stream", () => {
           assert.deepStrictEqual(retainedIds, [])
         })
     )
+
+    it.effect("can be interrupted while skipping elements from a synchronous pull", () =>
+      Effect.gen(function*() {
+        let calls = 0
+        const fiber = yield* Stream.fromPull(Effect.succeed(Effect.succeed(Array.of(1)))).pipe(
+          // Stop skipping eventually, so that a loop that never yields fails instead of hanging.
+          Stream.changesWithEffect(() => Effect.succeed(++calls < 10_000)),
+          Stream.take(2),
+          Stream.runDrain,
+          Effect.forkChild
+        )
+        yield* Effect.yieldNow
+        yield* Fiber.interrupt(fiber)
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+      }))
   })
 })
 
