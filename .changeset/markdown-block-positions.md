@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `MarkdownParser.parseMarkdownWithPositions`, which also returns the source offsets of each block and list item.
+Add a `positions` option to `MarkdownParser` and `MarkdownVite`, which gives each Markdown block and list item its source lines and offsets.

@@ -258,51 +258,42 @@ interface BlockNode {
   problem: string | undefined
 }
 
-interface SourceRange {
-  start: number
-  end: number
-}
-
-/**
- * Records where blocks are in the original input. The parser only calls it when given one, so parsing without
- * positions does no tracking, and a bundle that never asks for positions leaves this out.
- *
- * @internal
- */
-export const makeTracker = (input: string) => {
+/** Records where blocks are in the original input. The parser only has one when positions are asked for. */
+const makeTracker = (input: string) => {
   // Counted from the original input, as the parser sees it without a byte order mark or frontmatter.
   const lineStarts = [input.length - stripBom(input).length]
   for (const { 0: end, index } of input.matchAll(/\r\n|\n|\r/g)) {
     lineStarts.push(index + end.length)
   }
-  const positions = new Map<Markdown.Block | Markdown.ListItem, MarkdownParser.Position>()
-  const ranges = new Map<BlockNode, SourceRange>()
+  const positions = new Map<BlockNode, Markdown.Position>()
   /** The footnote definitions kept as text at the start of a paragraph. */
-  const footnotes = new Map<BlockNode, SourceRange>()
+  const footnotes = new Map<BlockNode, Markdown.Position>()
   /** The lines of paragraphs, by line number. */
-  const lines = new Map<number, SourceRange>()
-  let lineNumber = 0
-  let lineStart = 0
-  let lineEnd = 0
+  const lines = new Map<number, Markdown.Position>()
+  let line = 0
+  let lineEnd: Markdown.Point = { line, offset: 0 }
 
+  const pointAt = (offset: number): Markdown.Point => ({ line, offset: lineStarts[line - 1] + offset })
+  const move = (point: Markdown.Point, by: number): Markdown.Point => ({ line: point.line, offset: point.offset + by })
   /** Extends a block and those around it to the end of the line. */
   const extend = (block: BlockNode | undefined) => {
     for (; block !== undefined; block = block.parent) {
-      const range = ranges.get(block)
-      if (range !== undefined) {
-        range.end = lineEnd
+      const position = positions.get(block)
+      if (position !== undefined) {
+        positions.set(block, { start: position.start, end: lineEnd })
       }
     }
   }
   const place = (
     node: Markdown.Block | Markdown.ListItem,
-    start: number | undefined = 0,
-    end: number | undefined = start
+    start: Markdown.Point | undefined,
+    end: Markdown.Point | undefined
   ) => {
-    positions.set(node, { start, end })
+    if (start !== undefined && end !== undefined) {
+      Object.assign(node, { position: { start, end } })
+    }
   }
   return {
-    positions,
     extend,
     /** Extends the blocks that the current line left open. */
     endLine(tip: BlockNode | undefined, blank: boolean) {
@@ -314,33 +305,33 @@ export const makeTracker = (input: string) => {
       }
       extend(tip)
     },
-    startLine(line: string) {
-      lineStart = lineStarts[lineNumber++]
-      lineEnd = lineStart + trimEnd(line, " \t").length
+    startLine(text: string) {
+      line++
+      lineEnd = pointAt(trimEnd(text, " \t").length)
     },
     open(block: BlockNode, offset: number) {
-      ranges.set(block, { start: lineStart + offset, end: lineEnd })
+      positions.set(block, { start: pointAt(offset), end: lineEnd })
       extend(block.parent)
     },
     addLine(offset: number) {
-      lines.set(lineNumber, { start: lineStart + offset, end: lineEnd })
+      lines.set(line, { start: pointAt(offset), end: lineEnd })
     },
     /** Records that the next line of a paragraph is a footnote definition. */
     addFootnote(paragraph: BlockNode) {
-      const line = lines.get(paragraph.line)
-      if (line !== undefined) {
-        footnotes.set(paragraph, { start: footnotes.get(paragraph)?.start ?? line.start, end: line.end })
+      const added = lines.get(paragraph.line)
+      if (added !== undefined) {
+        footnotes.set(paragraph, { start: footnotes.get(paragraph)?.start ?? added.start, end: added.end })
       }
     },
     /** Drops a task marker from the paragraph line it ends on. */
     dropMarker(paragraph: BlockNode, marker: string) {
-      const line = lines.get(paragraph.line)
-      if (line !== undefined && !marker.includes("\n")) {
-        line.start += marker.length
+      const first = lines.get(paragraph.line)
+      if (first !== undefined && !marker.includes("\n")) {
+        lines.set(paragraph.line, { start: move(first.start, marker.length), end: first.end })
       }
     },
     placeBlock(node: Markdown.Block | Markdown.ListItem, block: BlockNode) {
-      const range = ranges.get(block)
+      const position = positions.get(block)
       // Definitions and table headers are taken from paragraphs, so where these start depends on the lines left.
       const first = block.type === "paragraph" || block.type === "heading" || block.type === "table"
         ? lines.get(block.line)
@@ -350,24 +341,23 @@ export const makeTracker = (input: string) => {
         const last = lines.get(block.line + countNewlines(block.text) - 1)
         place(node, (footnote ?? first)?.start, (block.text === "" ? footnote : last)?.end)
       } else {
-        place(node, (first ?? range)?.start, range?.end)
+        place(node, (first ?? position)?.start, position?.end)
       }
     },
     placeFootnotes(node: Markdown.Block, block: BlockNode) {
-      const range = footnotes.get(block)
-      place(node, range?.start, range?.end)
+      const position = footnotes.get(block)
+      place(node, position?.start, position?.end)
     },
-    /** Places a node at some text of a block, where a negative offset counts from the block's end. */
+    /** Places a node at some text on a block's first line, or on its last for a negative offset from the end. */
     placeText(node: Markdown.Block, block: BlockNode, offset: number, length: number) {
-      const { end, start } = ranges.get(block) ?? { start: 0, end: 0 }
-      const from = (offset < 0 ? end : start) + offset
-      place(node, from, from + length)
+      const position = positions.get(block)
+      if (position !== undefined) {
+        const start = move(offset < 0 ? position.end : position.start, offset)
+        place(node, start, move(start, length))
+      }
     }
   }
 }
-
-/** @internal */
-export type Tracker = ReturnType<typeof makeTracker>
 
 interface ListMarker {
   readonly ordered: boolean
@@ -551,7 +541,7 @@ const parse = (
   input: string,
   sourceLength: number,
   options: Options,
-  tracker?: Tracker
+  tracker: ReturnType<typeof makeTracker> | undefined
 ): { readonly document: Markdown.Document; readonly problems: ReadonlyArray<Problem> } => {
   const problems: Array<Problem> = []
   const report = (type: keyof typeof guidance, line: number, column = 0) =>
@@ -2405,15 +2395,14 @@ export const parseDocument = <
   F extends Markdown.IslandDefinition | undefined = undefined
 >(
   input: string,
-  options: MarkdownParser.Options<F> = {},
-  tracker?: Tracker
+  options: MarkdownParser.Options<F> = {}
 ): {
   readonly document: Markdown.Document
   readonly frontmatter: ParsedFrontmatter<Schema.Schema.Type<F>> | undefined
   readonly problems: ReadonlyArray<MarkdownParser.Problem>
 } => {
   checkOptions(options)
-  const { frontmatter: schema, inlineIslands, islands } = options
+  const { frontmatter: schema, inlineIslands, islands, positions } = options
   const source = stripBom(input)
   const split = splitFrontmatter(source)
   const problems: Array<MarkdownParser.Problem> = []
@@ -2436,7 +2425,7 @@ export const parseDocument = <
     island: islands === undefined && inlineIslands === undefined
       ? undefined
       : islandCheck(islands ?? {}, inlineIslands ?? {})
-  }, tracker)
+  }, positions === true ? makeTracker(input) : undefined)
   for (const { line, message } of parsed.problems) {
     problems.push({ line, message })
   }

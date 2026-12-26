@@ -103,6 +103,11 @@ describe("markdown", () => {
     }
   })
 
+  it("emits positions when asked to", () => {
+    expect(transform("# Title", "/site/src/content/about.md", { positions: true })?.code)
+      .toContain("\"position\":{\"start\":{\"line\":1,\"offset\":0},\"end\":{\"line\":1,\"offset\":7}}")
+  })
+
   it("leaves non-markdown modules untouched", () => {
     expect(transform("# Title", "/site/src/main.ts")).toBeUndefined()
     expect(transform("# Title", "/site/src/content/about.md.bak"))
