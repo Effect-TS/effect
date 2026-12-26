@@ -21,6 +21,7 @@
           python3
           rustc
           rustfmt
+          z3
         ];
       };
     });
