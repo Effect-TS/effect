@@ -20,6 +20,14 @@ import type * as Socket from "./Socket.ts"
  * Context service for a socket server, exposing its bound address and a run
  * loop that handles each accepted `Socket`.
  *
+ * **Details**
+ *
+ * When a handler succeeds, fails or is interrupted, the server starts closing
+ * its connection, even if the handler never acquired the socket's `reader`. The
+ * connection can stay open after the handler ends while buffered writes are
+ * sent. It can also close while the handler is still running, for example when
+ * the peer disconnects or the `reader`'s scope closes.
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0

@@ -63,12 +63,20 @@ export class IncomingMessage extends Context.Service<
  * listening with the supplied options, queues pending connections until `run`
  * is called, and closes the server when the scope ends.
  *
+ * **Details**
+ *
+ * `closeTimeout` is how many milliseconds open connections get to finish
+ * writing once the scope closes, before they are destroyed. It defaults to 500,
+ * so a peer that stops reading does not block shutdown.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const make = (
-  options: Net.ServerOpts & Net.ListenOptions
+  options: Net.ServerOpts & Net.ListenOptions & {
+    readonly closeTimeout?: number | undefined
+  }
 ): Effect.Effect<
   SocketServer.SocketServer["Service"],
   SocketServer.SocketServerError,
@@ -76,6 +84,7 @@ export const make = (
 > =>
   makeNetServer({
     listenOptions: options,
+    closeTimeout: options.closeTimeout,
     connectionEvent: "connection",
     createServer: () => Net.createServer(options)
   })
@@ -89,7 +98,9 @@ export const make = (
  * @since 4.0.0
  */
 export const layer: (
-  options: Net.ServerOpts & Net.ListenOptions
+  options: Net.ServerOpts & Net.ListenOptions & {
+    readonly closeTimeout?: number | undefined
+  }
 ) => Layer.Layer<
   SocketServer.SocketServer,
   SocketServer.SocketServerError
@@ -107,12 +118,18 @@ export const layer: (
  * also provided as `NodeSocket.NetSocket`. Connections that fail the handshake
  * are destroyed and the server keeps listening.
  *
+ * `closeTimeout` is how many milliseconds open connections get to finish their
+ * handshake or writes once the scope closes, before they are destroyed. It
+ * defaults to 500, so an unresponsive peer does not block shutdown.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const makeTls = (
-  options: Tls.TlsOptions & Net.ListenOptions
+  options: Tls.TlsOptions & Net.ListenOptions & {
+    readonly closeTimeout?: number | undefined
+  }
 ): Effect.Effect<
   SocketServer.SocketServer["Service"],
   SocketServer.SocketServerError,
@@ -120,6 +137,7 @@ export const makeTls = (
 > =>
   makeNetServer({
     listenOptions: options,
+    closeTimeout: options.closeTimeout,
     connectionEvent: "secureConnection",
     createServer: () => {
       const server = Tls.createServer(options)
@@ -139,7 +157,9 @@ export const makeTls = (
  * @since 4.0.0
  */
 export const layerTls: (
-  options: Tls.TlsOptions & Net.ListenOptions
+  options: Tls.TlsOptions & Net.ListenOptions & {
+    readonly closeTimeout?: number | undefined
+  }
 ) => Layer.Layer<
   SocketServer.SocketServer,
   SocketServer.SocketServerError
@@ -222,39 +242,45 @@ export const makeWebSocket: (
     const scope = yield* Scope.make()
     const services = Context.omit(Scope.Scope)(yield* Effect.context<R>()) as Context.Context<R>
     const trackFiber = Fiber.runIn(scope)
-    const prevOnConnection = onConnection
-    onConnection = function(conn: NodeWS.WebSocket, req: Http.IncomingMessage) {
+    const accept = (conn: NodeWS.WebSocket, req: Http.IncomingMessage) => {
       let context = services
       context = Context.add(context, IncomingMessage, req)
       context = Context.add(context, Socket.WebSocket, conn)
+      // a protocol error from the peer must not become an uncaught exception
+      // when no reader is attached
+      conn.on("error", Function.constVoid)
+      const close = Effect.sync(() => {
+        conn.close()
+        // the peer's close frame is only read when the connection is flowing
+        conn.resume()
+      })
       pipe(
         Socket.fromWebSocket(
-          Effect.acquireRelease(
-            Effect.succeed(conn),
-            (conn) =>
-              Effect.sync(() => {
-                conn.close()
-              })
-          ),
+          Effect.acquireRelease(Effect.succeed(conn), () => close),
           { disableReconnects: true }
         ),
         Effect.flatMap(handler),
+        // the handler may end without acquiring the socket's reader
+        Effect.ensuring(close),
         Effect.ignoreCause({ log: "Unhandled", message: "Unhandled error in SocketServer" }),
         Effect.runForkWith(context),
         trackFiber
       )
     }
-    pendingConnections.forEach(([req, remove], conn) => {
-      remove()
-      onConnection(conn, req)
-    })
+    // accept connections inside the callback, so interrupting `run` while a
+    // handler starts still restores the listener and closes the scope
     return yield* Effect.callback<never>((_resume) => {
-      return Effect.sync(() => {
-        onConnection = prevOnConnection
+      const prevOnConnection = onConnection
+      onConnection = accept
+      pendingConnections.forEach(([req, remove], conn) => {
+        remove()
+        accept(conn, req)
       })
-    }).pipe(
-      Effect.ensuring(Scope.close(scope, Exit.void))
-    )
+      return Effect.suspend(() => {
+        onConnection = prevOnConnection
+        return Scope.close(scope, Exit.void)
+      })
+    })
   })
 
   const boundAddress = yield* socketAddressFromNode(server.address()!)
@@ -285,6 +311,7 @@ const makeNetServer = Effect.fnUntraced(function*(options: {
   readonly createServer: () => Net.Server
   readonly connectionEvent: "connection" | "secureConnection"
   readonly listenOptions: Net.ListenOptions
+  readonly closeTimeout: number | undefined
 }) {
   const errorDeferred = Deferred.makeUnsafe<never, Error>()
   const pending = new Map<Net.Socket, () => void>()
@@ -299,18 +326,32 @@ const makeNetServer = Effect.fnUntraced(function*(options: {
     conn.on("error", remove)
   }
   let onConnection = defaultOnConnection
-  // oxlint-disable-next-line prefer-const
-  let server: Net.Server | undefined
+  const server = options.createServer()
+  // `server.close` waits for every accepted connection, including TLS
+  // connections that have not completed their handshake
+  const connections = new Set<Net.Socket>()
+  server.on("connection", (conn: Net.Socket) => {
+    connections.add(conn)
+    conn.once("close", () => connections.delete(conn))
+  })
   yield* Effect.addFinalizer(() =>
     Effect.callback<void>((resume) => {
       pending.forEach((remove, conn) => {
         remove()
         conn.destroy()
       })
-      server?.close(() => resume(Effect.void))
+      // a peer that stops reading would otherwise keep a flushing connection,
+      // and so the server, open indefinitely
+      const timeout = setTimeout(
+        () => connections.forEach((conn) => conn.destroy()),
+        options.closeTimeout ?? 500
+      )
+      server.close(() => {
+        clearTimeout(timeout)
+        resume(Effect.void)
+      })
     })
   )
-  server = options.createServer()
   server.on(options.connectionEvent, (conn: Net.Socket) => {
     // pause immediately so nothing is dropped before a handler acquires the
     // socket's reader. Deno's node:net compatibility layer leaves the socket
@@ -335,11 +376,15 @@ const makeNetServer = Effect.fnUntraced(function*(options: {
     const scope = yield* Scope.make()
     const services = Context.omit(Scope.Scope)(yield* Effect.context<R>()) as Context.Context<R>
     const trackFiber = Fiber.runIn(scope)
-    const prevOnConnection = onConnection
-    onConnection = function(conn: Net.Socket) {
+    const accept = (conn: Net.Socket) => {
       let error: Error | undefined
       conn.on("error", (err) => {
         error = err
+      })
+      const close = Effect.sync(() => {
+        if (conn.closed === false) {
+          conn.destroySoon()
+        }
       })
       pipe(
         NodeSocket.fromDuplex(
@@ -363,26 +408,27 @@ const makeNetServer = Effect.fnUntraced(function*(options: {
               }
               return Effect.succeed(conn)
             }),
-            (conn) =>
-              Effect.sync(() => {
-                if (conn.closed === false) {
-                  conn.destroySoon()
-                }
-              })
+            () => close
           ),
           { tlsServer: true, disableReconnects: true }
         ),
         Effect.flatMap(handler),
+        // the handler may end without acquiring the socket's reader
+        Effect.ensuring(close),
         Effect.ignoreCause({ log: "Unhandled", message: "Unhandled error in SocketServer" }),
         Effect.runForkWith(Context.add(services, NodeSocket.NetSocket, conn)),
         trackFiber
       )
     }
-    pending.forEach((remove, conn) => {
-      remove()
-      onConnection(conn)
-    })
+    // accept connections inside the callback, so interrupting `run` while a
+    // handler starts still restores the listener and closes the scope
     return yield* Effect.callback<never>((_resume) => {
+      const prevOnConnection = onConnection
+      onConnection = accept
+      pending.forEach((remove, conn) => {
+        remove()
+        accept(conn)
+      })
       return Effect.suspend(() => {
         onConnection = prevOnConnection
         return Scope.close(scope, Exit.void)
