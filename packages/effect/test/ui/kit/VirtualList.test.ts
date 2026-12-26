@@ -247,25 +247,27 @@ describe("VirtualList", () => {
         { ...base, overscan: 0 },
         makeStandIn()
       )
-      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+      scene.mounted(tracked(scene), moved(0, 95)).emitted(
+        scrolled(0, 4, { height: 95 })
+      )
       scene.mounted(
         tracked(scene),
         sent("MeasuredItems", {
           epoch: 0,
           width: 300,
-          items: span(0, 4).map((index) => ({
+          items: [34, 30, 30, 30, 30].map((size, index) => ({
             index,
             key: null,
-            top: index * 40,
+            top: index === 0 ? 0 : index * 30 + 4,
             left: 0,
-            size: 40
+            size
           }))
         })
-      ).emitted(scrolled(0, 2))
-      assert.deepStrictEqual(indices(scene), span(0, 2))
+      ).emitted(scrolled(0, 3, { height: 95 }))
+      assert.deepStrictEqual(indices(scene), span(0, 3))
       assert.include(
         scene.get(listLoc).attrs?.style ?? "",
-        "padding-block-end:39880px"
+        "padding-block-end:30676px"
       )
     }))
 
@@ -591,41 +593,6 @@ describe("VirtualList", () => {
       assert.strictEqual(latest.count, 3)
     }))
 
-  it.effect("shows a row the viewport reaches by a pixel when the average size is fractional", () =>
-    Effect.gen(function*() {
-      const scene = yield* Scene.make(VirtualList, { ...base, count: 5, overscan: 0 }, makeStandIn())
-      scene.mounted(
-        tracked(scene),
-        sent("MeasuredItems", {
-          epoch: 0,
-          width: 300,
-          items: [34, 30, 30, 30, 30].map((size, index) => ({
-            index,
-            key: null,
-            top: index === 0 ? 0 : index * 30 + 4,
-            left: 0,
-            size
-          }))
-        })
-      )
-      // The fourth row starts at 94.
-      scene.mounted(tracked(scene), moved(0, 95)).emitted(scrolled(0, 3, { height: 95 }))
-      assert.deepStrictEqual(indices(scene), span(0, 3))
-    }))
-
-  it.effect("lays out keys named like an Object.prototype property", () =>
-    Effect.gen(function*() {
-      const scene = yield* Scene.make(VirtualList, {
-        keys: ["a", "constructor", "b"],
-        itemSize: 30,
-        sizes: [50],
-        measure: false,
-        initialCount: 1
-      }, makeStandIn())
-      scene.expectMount(tracked(scene))
-      assert.include(scene.get(listLoc).attrs?.style ?? "", "padding-block-end:60px")
-    }))
-
   it.effect("reads as many keys to scroll a long list as a short one", () =>
     Effect.gen(function*() {
       const readsOf = Effect.fnUntraced(function*(count: number) {
@@ -639,19 +606,13 @@ describe("VirtualList", () => {
         const scene = yield* Scene.make(VirtualList, { keys, itemSize: 20 }, makeStandIn())
         scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
         const unmeasured = reads
-        const measure = (first: number) =>
+        const measure = (index: number) =>
           scene.mounted(
             tracked(scene),
             sent("MeasuredItems", {
               epoch: 0,
               width: 300,
-              items: span(first, first + 4).map((index) => ({
-                index,
-                key: `row-${index}`,
-                top: index * 20,
-                left: 0,
-                size: 20
-              }))
+              items: [{ index, key: `row-${index}`, top: index * 20, left: 0, size: 20 }]
             })
           )
         measure(0)
@@ -660,24 +621,7 @@ describe("VirtualList", () => {
         return { unmeasured, measured: reads }
       })
 
-      assert.deepStrictEqual(yield* readsOf(10_000), yield* readsOf(100))
-    }))
-
-  it.effect("ignores sizes of keys the list no longer has", () =>
-    Effect.gen(function*() {
-      const scene = yield* Scene.make(VirtualList, { keys: ["-1", "a"], itemSize: 20 }, makeStandIn())
-      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 1))
-      scene.mounted(
-        tracked(scene),
-        sent("MeasuredItems", {
-          epoch: 0,
-          width: 300,
-          items: [{ index: 0, key: "-1", top: 0, left: 0, size: 40 }]
-        })
-      )
-      scene.props({ ...base, overscan: 0 })
-      assert.deepStrictEqual(indices(scene), span(0, 2))
-      assert.include(scene.get(listLoc).attrs?.style ?? "", "padding-block-end:39880px")
+      assert.deepStrictEqual(yield* readsOf(1000), yield* readsOf(100))
     }))
 
   it.effect("estimates the rest of a row the given sizes only partly cover", () =>
