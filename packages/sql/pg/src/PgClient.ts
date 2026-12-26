@@ -139,6 +139,11 @@ export interface PgClientConfig<R = never> {
   readonly port?: number | undefined
   readonly path?: string | undefined
   readonly ssl?: boolean | ConnectionOptions | undefined
+  /**
+   * Binds SCRAM logins to the server's TLS certificate. Defaults to `"disable"`.
+   * See `PgConnection.Config.channelBinding`.
+   */
+  readonly channelBinding?: "disable" | "prefer" | "require" | undefined
   readonly database?: string | undefined
   readonly username?: string | undefined
   /**

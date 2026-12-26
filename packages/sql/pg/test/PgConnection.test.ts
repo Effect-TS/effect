@@ -199,6 +199,20 @@ describe("PgConnection config", () => {
       assert.strictEqual(error.reason.message, "PgConnection: Unrecognized sslmode in URL: \"invalid\"")
     }))
 
+  it.effect("rejects an unrecognized channel_binding before connecting", () =>
+    Effect.gen(function*() {
+      let connected = false
+      const error = yield* Effect.flip(PgConnection.make({
+        url: Redacted.make("postgresql://user@localhost/db?channel_binding=invalid"),
+        stream: () => {
+          connected = true
+          throw new Error("test connection")
+        }
+      }))
+      assert.isFalse(connected)
+      assert.strictEqual(error.reason._tag, "ConnectionError")
+    }))
+
   it.effect("rejects a non-postgres URL protocol", () =>
     Effect.gen(function*() {
       const error = yield* Effect.flip(PgConnection.make({

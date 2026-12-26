@@ -177,6 +177,7 @@ const dumpConnection = Effect.fnUntraced(function*(options: PgClientConfig) {
       application_name: startup.application_name,
       options: startup.options,
       connect_timeout: connectTimeout,
+      channel_binding: config.channelBinding,
       ...yield* tlsParameters(config)
     }),
     password: yield* Password.resolve(config.password)

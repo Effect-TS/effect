@@ -55,6 +55,17 @@ describe("PgAuth", () => {
       success(PgAuth.scramFinish(continued.state, encoder.encode(scram.serverFinalMessage)))
     })
 
+    it("continues from a state without channel binding data", () => {
+      const state: PgAuth.ScramFirst = {
+        _tag: "ScramFirst",
+        password: scram.password,
+        clientNonce: scram.clientNonce,
+        clientFirstMessageBare: scram.clientFirstMessage.slice("n,,".length)
+      }
+      const continued = success(PgAuth.scramContinue(state, encoder.encode(scram.serverFirstMessage)))
+      assert.strictEqual(decoder.decode(continued.response), scram.clientFinalMessage)
+    })
+
     it("rejects a server nonce that does not extend the client nonce", () => {
       const started = success(PgAuth.scramInit({ password: scram.password, nonce: scram.clientNonce }))
       assertFailureTagged(
