@@ -5,11 +5,11 @@ import { TestClock } from "effect/testing"
 import { Command, Component, Query, UiSchema } from "effect/ui"
 import { Story, TestHost } from "effect/ui/testing"
 
-// The server: each request opens a "db" span under the client span its `traceparent` names.
+// The server: each request opens a "db" span under the client span its `traceparent` names, if any.
 const server = HttpClient.make((request, url) =>
   Effect.as(
     Effect.withSpan(Effect.void, `db ${url.pathname}`, {
-      parent: Option.getOrThrow(HttpTraceContext.fromHeaders(request.headers))
+      parent: Option.getOrUndefined(HttpTraceContext.fromHeaders(request.headers))
     }),
     HttpClientResponse.fromWeb(request, new Response("ok"))
   )

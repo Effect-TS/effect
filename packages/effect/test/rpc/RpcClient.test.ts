@@ -791,6 +791,30 @@ describe("RpcClient", () => {
       assert.deepStrictEqual((yield* Queue.takeAll(sent)).map((message) => message._tag), ["Interrupt"])
     }))
 
+  it.effect("sends only the upstream span when no tracer is installed", () =>
+    Effect.gen(function*() {
+      const requests: Array<unknown> = []
+      const { client } = yield* RpcClient.makeNoSerialization(TestGroup, {
+        onFromClient: ({ message }) => {
+          if (message._tag === "Request") {
+            requests.push({ traceId: message.traceId, spanId: message.spanId, sampled: message.sampled })
+          }
+          return Effect.die("send failed")
+        }
+      })
+      const upstream = { traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7", sampled: true }
+      const calls = Effect.all([Effect.exit(client.Ping()), Effect.exit(Stream.runDrain(client.Events()))])
+
+      yield* calls
+      yield* calls.pipe(Effect.withSpan("local"))
+      const none = { traceId: undefined, spanId: undefined, sampled: undefined }
+      assert.deepStrictEqual(requests.splice(0), [none, none, none, none])
+
+      yield* calls.pipe(Effect.withParentSpan(Tracer.externalSpan(upstream)))
+      yield* calls.pipe(Effect.withSpan("local"), Effect.withParentSpan(Tracer.externalSpan(upstream)))
+      assert.deepStrictEqual(requests, [upstream, upstream, upstream, upstream])
+    }))
+
   it.effect("does not send Interrupt when a failed streaming send closes its scope", () =>
     Effect.gen(function*() {
       const sent: Array<string> = []
