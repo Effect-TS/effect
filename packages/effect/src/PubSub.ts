@@ -18,8 +18,10 @@ import * as Effect from "./Effect.ts"
 import * as Exit from "./Exit.ts"
 import type { LazyArg } from "./Function.ts"
 import { dual, identity } from "./Function.ts"
+import * as core from "./internal/core.ts"
 import * as Count from "./internal/count.ts"
 import * as internalEffect from "./internal/effect.ts"
+import type { FiberImpl } from "./internal/effect.ts"
 import * as Latch from "./Latch.ts"
 import * as MutableList from "./MutableList.ts"
 import * as MutableRef from "./MutableRef.ts"
@@ -1357,23 +1359,15 @@ const unsubscribe = <A>(self: Subscription<A>): Effect.Effect<void> =>
  * @since 4.0.0
  */
 export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
-  Effect.suspend(() => {
-    if (self.shutdownFlag.current) {
-      return Effect.interrupt
-    }
-    if (self.replayWindow.remaining > 0) {
-      const message = self.replayWindow.take()!
-      return Effect.succeed(message)
-    }
+  core.withFiber((fiber) => {
+    if (self.shutdownFlag.current) return Effect.interrupt
+    if (self.replayWindow.remaining > 0) return deliver(self, fiber, self.replayWindow.take()!)
     const message = self.pollers.length === 0
       ? self.subscription.poll()
       : MutableList.Empty
-    if (message === MutableList.Empty) {
-      return pollForItem(self)
-    } else {
-      self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-      return Effect.succeed(message)
-    }
+    return message === MutableList.Empty
+      ? waitForItem(self, fiber)
+      : deliver(self, fiber, message)
   })
 
 /**
@@ -1406,40 +1400,82 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
  * @since 4.0.0
  */
 export const takeAll = <A>(self: Subscription<A>): Effect.Effect<Arr.NonEmptyArray<A>> =>
-  Effect.suspend(function loop(value?: [A]): Effect.Effect<Arr.NonEmptyArray<A>> {
-    if (self.shutdownFlag.current) {
-      return Effect.interrupt
+  core.withFiber((fiber) => {
+    if (self.shutdownFlag.current) return Effect.interrupt
+    if (self.replayWindow.remaining === 0 && mustWait(self)) {
+      return waitForItem(
+        self,
+        fiber,
+        (item) => deliver(self, fiber, Arr.prepend(takeAvailable(self, Number.POSITIVE_INFINITY), item))
+      )
     }
-    let as = self.pollers.length === 0
-      ? self.subscription.pollUpTo(Number.POSITIVE_INFINITY)
-      : []
-    if (value) {
-      as = value.concat(as)
-    }
-    self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-    if (self.replayWindow.remaining > 0) {
-      return Effect.succeed(self.replayWindow.takeAll().concat(as) as Arr.NonEmptyArray<A>)
-    } else if (!Arr.isArrayNonEmpty(as)) {
-      return Effect.flatMap(pollForItem(self), (item) => loop([item]))
-    }
-    return Effect.succeed(as)
+    return deliver(self, fiber, takeAvailable(self, Number.POSITIVE_INFINITY) as Arr.NonEmptyArray<A>)
   })
 
-const pollForItem = <A>(self: Subscription<A>) =>
-  internalEffect.callbackNoSignal<A>((resume) => {
+// Removes up to `max` messages without waiting, replayed messages first.
+const takeAvailable = <A>(self: Subscription<A>, max: number): Array<A> => {
+  if (self.replayWindow.remaining >= max) return self.replayWindow.takeN(max)
+  const replayed = self.replayWindow.takeAll()
+  if (self.pollers.length > 0) return replayed
+  const messages = self.subscription.pollUpTo(max - replayed.length)
+  return replayed.length === 0 ? messages : replayed.concat(messages)
+}
+
+// Releasing space resumes publishers inside the take, and one of them can
+// interrupt the taking fiber. The messages are already removed, so deliver them
+// first and let the interrupt stop the fiber at its next step.
+const deliverTake = (exit: Exit.Exit<any, any>, fiber: FiberImpl): core.Primitive | core.Yield => {
+  const primitive = exit as unknown as core.Primitive
+  if (!fiber._deferredInterrupt) return primitive[core.evaluate](fiber)
+  fiber._deferredInterrupt = false
+  try {
+    return primitive[core.evaluate](fiber)
+  } finally {
+    if (fiber.interruptible) fiber._deferredInterrupt = true
+  }
+}
+
+// Passes taken messages on in the fiber step that removed them, because an
+// interruption before the next step would lose them.
+const deliver = <A, B>(self: Subscription<A>, fiber: FiberImpl, taken: B): Effect.Effect<B> => {
+  self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
+  return deliverTake(core.exitSucceed(taken), fiber) as any
+}
+
+// Earlier waiters go first, even if messages are buffered.
+const mustWait = <A>(self: Subscription<A>): boolean => self.pollers.length > 0 || self.subscription.isEmpty()
+
+// Starts waiting in the current fiber step, so no message can arrive between the
+// caller's empty check and the registration.
+const waitForItem = <A, B = A>(
+  self: Subscription<A>,
+  fiber: FiberImpl,
+  onItem?: (item: A) => Effect.Effect<B>,
+  claim?: Claim<A>
+): Effect.Effect<B> => {
+  if (onItem) fiber._stack.push(onItemCont(onItem))
+  const next = (pollForItem(self, claim) as any)[core.evaluate](fiber)
+  // Registering can receive a message right away, which must not wait for the next step.
+  return core.isExit(next) ? deliverTake(next, fiber) as any : next
+}
+
+const onItemCont = core.makePrimitive<(onItem: (item: any) => Effect.Effect<any>) => core.Primitive>({
+  op: "PubSubOnItem",
+  [core.contA](item) {
+    return this[core.args](item)
+  }
+})
+
+const pollForItem = <A>(self: Subscription<A>, claim?: Claim<A>) =>
+  internalEffect.callbackNoSignal<A>((resume_) => {
+    const resume = (effect: Effect.Effect<A>) => resume_(receive(self, effect, claim))
     if (self.shutdownFlag.current) return resume(Effect.interrupt)
-    if (Option.isSome(self.ended.current)) {
-      // Messages may have been published after the empty check, before this callback ran.
-      const message = self.pollers.length === 0
-        ? self.subscription.poll()
-        : MutableList.Empty
-      if (message !== MutableList.Empty) {
-        self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-        return resume(Effect.succeed(message))
-      }
+    if (Option.isSome(self.ended.current) && self.subscription.isEmpty()) {
       return resume(Effect.succeed(self.ended.current.value))
     }
     const deferred = Deferred.makeUnsafe<A>()
+    // Set before registering, so that a claim counts a message as soon as it arrives.
+    deferred.resumes = [resume]
     let set = self.subscribers.get(self.subscription)
     if (!set) {
       set = new Set()
@@ -1453,8 +1489,6 @@ const pollForItem = <A>(self: Subscription<A>) =>
       self.subscription,
       self.pollers
     )
-    if (deferred.effect) return resume(deferred.effect)
-    deferred.resumes = [resume]
     return Effect.sync(() => MutableList.remove(self.pollers, deferred))
   }, self)
 
@@ -1498,29 +1532,26 @@ const pollForItem = <A>(self: Subscription<A>) =>
 export const takeUpTo: {
   (max: number): <A>(self: Subscription<A>) => Effect.Effect<Array<A>>
   <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>>
-} = dual(2, <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>> =>
-  Effect.suspend(() => {
-    if (self.shutdownFlag.current) return Effect.interrupt
-    let limit = Count.normalize(max)
-    let replay: Array<A> | undefined = undefined
-    if (self.replayWindow.remaining >= limit) {
-      return Effect.succeed(self.replayWindow.takeN(limit))
-    } else if (self.replayWindow.remaining > 0) {
-      replay = self.replayWindow.takeAll()
-      limit = limit - replay.length
-    }
-    const as = self.pollers.length === 0
-      ? self.subscription.pollUpTo(limit)
-      : []
-    self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-    return replay ? Effect.succeed(replay.concat(as)) : Effect.succeed(as)
-  }))
+} = dual(
+  2,
+  <A>(self: Subscription<A>, max: number): Effect.Effect<Array<A>> =>
+    core.withFiber((fiber) =>
+      self.shutdownFlag.current
+        ? Effect.interrupt
+        : deliver(self, fiber, takeAvailable(self, Count.normalize(max)))
+    )
+)
 
 /**
  * Takes between the specified minimum and maximum number of messages from the
  * subscription. Finite fractional bounds are rounded down, while `NaN` and
  * non-positive bounds are treated as `0`. Will suspend if the normalized
  * minimum number is not immediately available.
+ *
+ * **Details**
+ *
+ * If the take is interrupted before it reaches the minimum, the messages it has
+ * collected stay in the subscription, and the next take receives them first.
  *
  * **Example** (Taking between a minimum and maximum)
  *
@@ -1556,42 +1587,115 @@ export const takeBetween: {
 } = dual(
   3,
   <A>(self: Subscription<A>, min: number, max: number): Effect.Effect<Array<A>> =>
-    Effect.suspend(() => takeRemainderLoop(self, Count.normalize(min), Count.normalize(max), []))
+    core.withFiber((fiber) => {
+      const atLeast = Count.normalize(min)
+      const atMost = Count.normalize(max)
+      if (atMost < atLeast) return Effect.succeed([])
+      if (self.shutdownFlag.current) return Effect.interrupt
+      const available = self.replayWindow.remaining + (self.pollers.length === 0 ? self.subscription.size() : 0)
+      if (available >= atLeast) return deliver(self, fiber, takeAvailable(self, atMost))
+      const held = holdMessages(self as SubscriptionImpl<A>)
+      const claim: Claim<A> = { self, held, min: atLeast, max: atMost, count: 0, finals: 0 }
+      internalEffect.onExitUnsafe(fiber, (exit) => {
+        if (exit._tag === "Failure") releaseClaim(claim)
+        return undefined
+      })
+      return collect(claim, fiber, false)
+    })
 )
 
-const takeRemainderLoop = <A>(
-  self: Subscription<A>,
-  min: number,
-  max: number,
-  acc: Array<A>
-): Effect.Effect<Array<A>> => {
-  if (max < min) {
-    return Effect.succeed(acc)
+// A `takeBetween` that is waiting for its minimum. It leaves the messages it has
+// collected in the subscription and only claims how many of them are its own.
+interface Claim<A> {
+  readonly self: Subscription<A>
+  readonly held: HeldMessages<A>
+  readonly min: number
+  readonly max: number
+  count: number
+  // How often it received the final message of `end`, which is never used up.
+  finals: number
+}
+
+const holdMessages = <A>(self: SubscriptionImpl<A>): HeldMessages<A> => {
+  if (self.replayWindow instanceof HeldMessages) return self.replayWindow
+  const held = new HeldMessages(self.replayWindow.takeAll())
+  self.replayWindow = held
+  return held
+}
+
+const collect = <A>(claim: Claim<A>, fiber: FiberImpl, single: boolean): Effect.Effect<Array<A>> => {
+  const { held, self } = claim
+  if (self.shutdownFlag.current) return Effect.interrupt
+  const limit = single ? 1 : claim.max - claim.count - claim.finals
+  const available = held.claim(limit)
+  claim.count += available
+  if (available < limit && self.pollers.length === 0) {
+    const messages = self.subscription.pollUpTo(limit - available)
+    for (let i = 0; i < messages.length; i++) held.add(messages[i])
+    claim.count += held.claim(messages.length)
   }
-  return Effect.flatMap(takeUpTo(self, max), (bs) => {
-    for (let i = 0; i < bs.length; i++) {
-      acc.push(bs[i])
+  if (claim.count + claim.finals >= claim.min) return deliver(self, fiber, takeClaimed(claim, fiber))
+  self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
+  if (held.remaining > 0 || !mustWait(self)) {
+    // Take one message next, as waiting for it would.
+    return core.withFiber((fiber) => collect(claim, fiber, !single))
+  }
+  return waitForItem(
+    self,
+    fiber,
+    () => {
+      if (self.shutdownFlag.current) return Effect.interrupt
+      if (claim.count + claim.finals >= claim.min) {
+        return deliverTake(core.exitSucceed(takeClaimed(claim, fiber)), fiber) as any
+      }
+      return core.withFiber((fiber) => collect(claim, fiber, false))
+    },
+    claim
+  )
+}
+
+// Runs as soon as a waiting take is completed. A claim counts the message. Other
+// takes exchange it for the oldest held message, if there is one: a take that was
+// woken by `releaseClaim` can publish before the held messages are handed out.
+const receive = <A>(self: Subscription<A>, effect: Effect.Effect<A>, claim?: Claim<A>): Effect.Effect<A> => {
+  const held = self.replayWindow
+  if (!(held instanceof HeldMessages)) return effect
+  const accept = (item: A | AbsentValue): A => {
+    if (!claim && held.remaining === 0) return item as A
+    if (item !== AbsentValue) {
+      const isFinal = Option.isSome(self.ended.current) && item === self.ended.current.value &&
+        self.subscription.isEmpty()
+      if (!isFinal) held.add(item)
+      if (claim && isFinal) claim.finals++
+      else if (claim) claim.count += held.claim(1)
     }
-    const remaining = min - bs.length
-    if (remaining === 1) {
-      return Effect.map(take(self), (b) => {
-        acc.push(b)
-        return acc
-      })
-    }
-    if (remaining > 1) {
-      return Effect.flatMap(take(self), (b) => {
-        acc.push(b)
-        return takeRemainderLoop(
-          self,
-          remaining - 1,
-          max - bs.length - 1,
-          acc
-        )
-      })
-    }
-    return Effect.succeed(acc)
-  })
+    return claim ? item as A : held.take()!
+  }
+  // A custom strategy can complete a poller with any effect.
+  if (!core.isExit(effect)) return Effect.map(effect, accept)
+  return effect._tag === "Success" ? core.exitSucceed(accept(effect.value as A)) : effect
+}
+
+// Also removes the `releaseClaim` finalizer from the top of the stack: passing
+// through it takes another fiber step, in which an interruption would lose the
+// messages.
+const takeClaimed = <A>(claim: Claim<A>, fiber: FiberImpl): Array<A> => {
+  fiber._stack.pop()
+  const messages = claim.held.takeClaimed(claim.count)
+  for (let i = 0; i < claim.finals; i++) {
+    messages.push(Option.getOrThrow(claim.self.ended.current))
+  }
+  return messages
+}
+
+const releaseClaim = <A>({ count, held, self }: Claim<A>): void => {
+  if (self.shutdownFlag.current) return
+  held.claimed -= count
+  let poller: Deferred.Deferred<any> | MutableList.Empty
+  while (held.remaining > 0 && (poller = MutableList.take(self.pollers)) !== MutableList.Empty) {
+    // Only wakes the take: `receive` gives it the oldest held message.
+    Deferred.doneUnsafe(poller, Exit.succeed(AbsentValue))
+  }
 }
 
 /**
@@ -2485,7 +2589,7 @@ class SubscriptionImpl<in out A> implements Subscription<A> {
   readonly shutdownHook: Latch.Latch
   readonly shutdownFlag: MutableRef.MutableRef<boolean>
   readonly strategy: PubSub.Strategy<A>
-  readonly replayWindow: PubSub.ReplayWindow<A>
+  replayWindow: PubSub.ReplayWindow<A>
   readonly ended: MutableRef.MutableRef<Option.Option<A>>
 
   constructor(
@@ -3051,6 +3155,46 @@ class ReplayWindowImpl<A> implements PubSub.ReplayWindow<A> {
   }
   takeAll(): Array<A> {
     return this.takeN(this.remaining)
+  }
+}
+
+// Messages that waiting `takeBetween` calls have collected, oldest first.
+// Replaces the replay window of the subscription, because every take reads that
+// first. Only the messages that nobody claims count as remaining.
+class HeldMessages<A> implements PubSub.ReplayWindow<A> {
+  readonly messages: MutableList.MutableList<A> = MutableList.make()
+  claimed = 0
+
+  constructor(replayed: Array<A>) {
+    MutableList.appendAllUnsafe(this.messages, replayed, true)
+  }
+  get remaining(): number {
+    return this.messages.length - this.claimed
+  }
+  claim(max: number): number {
+    const count = Math.min(max, this.remaining)
+    this.claimed += count
+    return count
+  }
+  add(message: A): void {
+    MutableList.append(this.messages, message)
+  }
+  takeClaimed(count: number): Array<A> {
+    this.claimed -= count
+    return MutableList.takeN(this.messages, count)
+  }
+  take(): A | undefined {
+    return this.takeN(1)[0]
+  }
+  takeN(n: number): Array<A> {
+    return MutableList.takeN(this.messages, Math.min(n, this.remaining))
+  }
+  takeAll(): Array<A> {
+    return this.takeN(this.remaining)
+  }
+  close(): void {
+    MutableList.clear(this.messages)
+    this.claimed = 0
   }
 }
 
