@@ -545,6 +545,93 @@ development:
     })
   })
 
+  // YAML 1.2.2 §7.3.3 (ns-plain-first): `,`, `]`, `}`, `#`, `|`, `>`, `%`, `@`, and `` ` ``
+  // cannot start a plain scalar.
+  describe("plain scalars starting with disallowed indicators", () => {
+    it("rejects disallowed leading indicators in block values", () => {
+      for (
+        const source of [
+          "a: @b\n",
+          "a: `b\n",
+          "a: > text\n",
+          "a: |0\n",
+          "a: |10\n  b\n",
+          "a: ># comment\n  b\n",
+          "a: , b\n",
+          "a: ]\n",
+          "a: }\n",
+          "a: %b\n",
+          "a:\n  @b\n",
+          "a: &x `b\n",
+          "- @b\n"
+        ]
+      ) {
+        failureMessage(source)
+        failureMessage(source, Yaml.parseAll)
+      }
+    })
+
+    it("rejects disallowed leading indicators in block keys", () => {
+      for (const indicator of ["@", "`", "|", ">", ",", "]", "}", "%"]) {
+        const source = `x: 1\n${indicator}a: b\n`
+        failureMessage(source)
+        failureMessage(source, Yaml.parseAll)
+      }
+    })
+
+    it("rejects disallowed leading indicators in flow scalars", () => {
+      for (
+        const source of [
+          "[@b]\n",
+          "[`b]\n",
+          "[|b]\n",
+          "[>b]\n",
+          "[%b]\n",
+          "[a, b,#comment\n]\n",
+          "{@a: b}\n",
+          "{a: >b}\n"
+        ]
+      ) {
+        failureMessage(source)
+        failureMessage(source, Yaml.parseAll)
+      }
+    })
+
+    it("keeps disallowed indicators inside scalars and allowed leading punctuation", () => {
+      assert.deepStrictEqual(
+        parse(
+          "email: ada@example.com\npipe: a | b > c\nfolded: first\n  @second\n  | third\nlisten: :8080\nrange: =1.2\noption: -x\nquestion: ?a\npath: ~/a\nflow: [a@b, c|d, e#f, :80, =1, -x, ?a, ~/a]\n"
+        ),
+        {
+          email: "ada@example.com",
+          pipe: "a | b > c",
+          folded: "first @second | third",
+          listen: ":8080",
+          range: "=1.2",
+          option: "-x",
+          question: "?a",
+          path: "~/a",
+          flow: ["a@b", "c|d", "e#f", ":80", "=1", "-x", "?a", "~/a"]
+        }
+      )
+    })
+  })
+
+  // YAML 1.2.2 §7.4.1: flow sequence entries cannot be empty.
+  describe("empty flow sequence entries", () => {
+    it("rejects empty flow sequence entries", () => {
+      for (const source of ["[a, , b]\n", "[ , a]\n", "[,]\n", "[a, , ]\n", "[\n  a,\n  ,\n  b\n]\n"]) {
+        failureMessage(source)
+        failureMessage(source, Yaml.parseAll)
+      }
+    })
+
+    it("allows a single trailing comma and property-only entries", () => {
+      assert.deepStrictEqual(parse("[a, ]\n"), ["a"])
+      assert.deepStrictEqual(parse("[!!str , &x , : , a]\n"), ["", null, { "": null }, "a"])
+    })
+  })
+
   describe("scalar conformance boundaries", () => {
     it.each([
       ["colon followed by space", "description: Use when: deploy\n"],
