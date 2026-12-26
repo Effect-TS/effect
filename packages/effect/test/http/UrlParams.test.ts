@@ -79,6 +79,10 @@ describe("UrlParams", () => {
         url: "ht\ttps:\n//user:password@api.test/path",
         expected: "ht\ttps:\n//REDACTED:REDACTED@api.test/path"
       },
+      {
+        url: "https://api.test/file?si\tg=a&\nSignature=b&%73i\r\ng=c&page=1",
+        expected: "https://api.test/file?si\tg=REDACTED&\nSignature=REDACTED&%73i\r\ng=REDACTED&page=1"
+      },
       { url: "https:/\\user:password@api.test/path", names: [], expected: "https:/\\REDACTED:REDACTED@api.test/path" }
     ])("redacts $url", ({ expected, names, url }) => {
       Assert.strictEquals(UrlParams.redactUrl(url, names), expected)
