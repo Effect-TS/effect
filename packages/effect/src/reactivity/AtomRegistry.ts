@@ -1089,6 +1089,14 @@ export const consumeSkipInitialRun = (ctx: Atom.AtomContext): boolean => {
     (keptParents === undefined || keptParents.every(([parent, lifetime]) => parent.lifetime === lifetime))
 }
 
+/**
+ * Whether the running build already has a value, such as one from `setSelf`.
+ * The registry ignores what such a build returns.
+ *
+ * @internal
+ */
+export const hasPublished = (ctx: Atom.AtomContext): boolean => (ctx as Lifetime<any>).node.state === NodeState.valid
+
 interface Lifetime<A> extends Atom.AtomContext {
   isFn: boolean
   readonly node: NodeImpl<A>
@@ -1226,6 +1234,8 @@ const LifetimeProto: Omit<Lifetime<any>, "node" | "finalizers" | "disposed" | "i
 
   setSelf<A>(this: Lifetime<any>, a: A): void {
     if (this.disposed) return
+    // the value replaces the seed, so a later build must not keep it
+    this.node.preserveInitialValueOnBuild = false
     this.node.setValue(a as any)
   },
 
