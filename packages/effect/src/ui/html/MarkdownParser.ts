@@ -23,7 +23,8 @@
  * `parseMarkdown` and `parseMarkdownWithFrontmatter` return a `Result` that
  * fails with a `ParseError` naming the first problem and its line.
  * `parseMarkdownLenient` recovers unsupported syntax as text and returns
- * diagnostics alongside the document.
+ * diagnostics alongside the document. `parseMarkdownWithPositions` does the
+ * same and also returns where each block is in the source.
  *
  * It is a pure function of a string, so it runs in a build, a script, a
  * server or a browser. The Vite plugin in `effect/ui/html/MarkdownVite`
@@ -36,7 +37,7 @@ import * as Data from "../../Data.ts"
 import * as Option from "../../Option.ts"
 import * as Result from "../../Result.ts"
 import type * as Schema from "../../Schema.ts"
-import { parseDocument } from "./internal/markdown.ts"
+import { makeTracker, parseDocument, type Tracker } from "./internal/markdown.ts"
 import type * as Markdown from "./Markdown.ts"
 
 /**
@@ -74,7 +75,7 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
 
 /**
  * Options for `parseMarkdown`, `parseMarkdownWithFrontmatter`,
- * `parseMarkdownLenient` and the Vite plugin.
+ * `parseMarkdownLenient`, `parseMarkdownWithPositions` and the Vite plugin.
  *
  * **Details**
  *
@@ -143,6 +144,44 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
 }
 
 /**
+ * A range of the source, as UTF-16 offsets into the string passed to the
+ * parser: `source.slice(start, end)` is the text it covers.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export interface Position {
+  readonly start: number
+  readonly end: number
+}
+
+/**
+ * A leniently parsed document with the position of each of its blocks and list
+ * items, keyed by the node object.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export interface ParsedWithPositions<A = unknown> extends LenientParsed<A> {
+  readonly positions: ReadonlyMap<Markdown.Block | Markdown.ListItem, Position>
+}
+
+const parseLenient = <F extends FrontmatterDefinition | undefined>(
+  input: string,
+  options: Options<F> | undefined,
+  tracker?: Tracker
+): LenientParsed<Schema.Schema.Type<F>> => {
+  const { document, frontmatter, problems } = parseDocument(input, options, tracker)
+  return {
+    document,
+    frontmatter: frontmatter === undefined ? Option.none() : Option.some(frontmatter.decoded),
+    problems
+  }
+}
+
+/**
  * Parses Markdown source into a document, frontmatter fields and line
  * diagnostics. Unsupported syntax is recovered as text instead of failing
  * with a `ParseError`; invalid option schemas still throw.
@@ -204,6 +243,7 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
  * ```
  *
  * @see {@link parseMarkdown} for Markdown you author, which fails on the first problem.
+ * @see {@link parseMarkdownWithPositions} to also locate each block in the source.
  * @stability experimental
  * @category parsing
  * @since 4.2.0
@@ -213,13 +253,62 @@ export const parseMarkdownLenient = <
 >(
   input: string,
   options?: Options<F>
-): LenientParsed<Schema.Schema.Type<F>> => {
-  const { document, frontmatter, problems } = parseDocument(input, options)
-  return {
-    document,
-    frontmatter: frontmatter === undefined ? Option.none() : Option.some(frontmatter.decoded),
-    problems
-  }
+): LenientParsed<Schema.Schema.Type<F>> => parseLenient(input, options)
+
+/**
+ * Parses Markdown source like `parseMarkdownLenient`, and also returns the
+ * source position of every block and list item.
+ *
+ * **When to use**
+ *
+ * Use to point from a rendered document back to its source, such as edit links,
+ * comments anchored to a block, or scroll sync between an editor and a preview.
+ *
+ * **Details**
+ *
+ * The document is the same one `parseMarkdownLenient` returns. `positions` has
+ * an entry for the blocks and list items at every level, but not for inline
+ * nodes, table rows or table cells.
+ *
+ * - Offsets count from the start of `input`, including a byte order mark and a
+ *   frontmatter block.
+ * - A position starts at the block's first character, such as a list marker or
+ *   an opening fence, after any indentation. Indented code includes its
+ *   indentation.
+ * - A position ends before trailing whitespace and blank lines.
+ * - Inside a quote or list item, the text of a block that spans several lines
+ *   includes the `>` markers and indentation of the lines after its first.
+ *
+ * **Gotchas**
+ *
+ * `positions` is keyed by object identity, so look nodes up with the ones in
+ * the returned `document`. A decoded or copied document has no positions.
+ *
+ * **Example** (Finding the source of each block)
+ *
+ * ```ts import.meta.vitest
+ * import { MarkdownParser } from "effect/ui/html"
+ *
+ * const source = "# Notes\n\n- one\n- two\n"
+ * const { document, positions } = MarkdownParser.parseMarkdownWithPositions(source)
+ *
+ * positions.get(document.blocks[1]) // => { start: 9, end: 20 }
+ * source.slice(9, 20) // => "- one\n- two"
+ * ```
+ *
+ * @see {@link parseMarkdownLenient} for the same result without positions.
+ * @stability experimental
+ * @category parsing
+ * @since 4.2.3
+ */
+export const parseMarkdownWithPositions = <
+  F extends FrontmatterDefinition | undefined = undefined
+>(
+  input: string,
+  options?: Options<F>
+): ParsedWithPositions<Schema.Schema.Type<F>> => {
+  const tracker = makeTracker(input)
+  return { ...parseLenient(input, options, tracker), positions: tracker.positions }
 }
 
 /**
