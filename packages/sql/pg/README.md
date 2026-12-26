@@ -92,6 +92,11 @@ const program = Effect.gen(function*() {
 
 Strings bind to enum columns without any setup; the server infers the type.
 
+A list of numbers binds as the narrowest of `int4[]`, `int8[]` and `float8[]`
+that holds every element, so `[9, 7.5]` is a `float8[]` and
+`[1, 3_000_000_000]` an `int8[]`. Use `PgTypes.array` to choose the element
+type yourself.
+
 The fallback applies to every OID without a codec, not only enums. A value
 that cannot be text fails with `PgTypes.CodecError`:
 
