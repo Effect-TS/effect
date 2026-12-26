@@ -5427,6 +5427,34 @@ describe("Stream", () => {
         deepStrictEqual(result, [[2, 4, 6, 8], [1]])
       }).pipe(Effect.scoped))
 
+    it.effect("stops pulling the source when both sides stopped early", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        let finalized = false
+        const [evens, odds] = yield* Stream.range(1, 100).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() => Effect.sleep("10 millis")),
+          Stream.tap(() =>
+            Effect.sync(() => {
+              pulled++
+            })
+          ),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.partition((n) => n % 2 === 0 ? Result.succeed(n) : Result.fail(n))
+        )
+        const fiber = yield* Effect.all([
+          Stream.runCollect(Stream.take(evens, 1)),
+          Stream.runCollect(Stream.take(odds, 1))
+        ], { concurrency: 2 }).pipe(Effect.forkChild)
+        yield* TestClock.adjust("1 second")
+        deepStrictEqual(yield* Fiber.join(fiber), [[2], [1]])
+        // The pull in progress is interrupted.
+        assert.strictEqual(pulled, 2)
+        assert.isTrue(finalized)
+      }))
+
     it.effect("errors", () =>
       Effect.gen(function*() {
         const { result1, result2 } = yield* pipe(
@@ -6725,6 +6753,34 @@ describe("Stream", () => {
         ], { concurrency: "unbounded" })
 
         assert.deepStrictEqual(result, [1])
+      }))
+  })
+
+  describe("runIntoQueue", () => {
+    it.effect("stops pulling and finalizes when the queue ends", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        let finalized = false
+        const stream = Stream.iterate(1, (n) => n + 1).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() => Effect.sleep("10 millis")),
+          Stream.tap(() =>
+            Effect.sync(() => {
+              pulled++
+            })
+          ),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          }))
+        )
+        const queue = yield* Queue.unbounded<number, Cause.Done>()
+        const fiber = yield* Effect.forkChild(Stream.runIntoQueue(stream, queue))
+        yield* TestClock.adjust("15 millis")
+        yield* Queue.end(queue)
+        yield* TestClock.adjust("1 second")
+        assert.isAtMost(pulled, 2)
+        assert.isTrue(finalized)
+        assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
       }))
   })
 })

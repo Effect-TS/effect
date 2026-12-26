@@ -4540,7 +4540,8 @@ export const partitionQueue: {
       R | Scope.Scope
     > {
       const scope = yield* Effect.scope
-      const pull = yield* Channel.toPullScoped(self.channel, scope)
+      const sourceScope = yield* Scope.fork(scope)
+      const pull = yield* Channel.toPullScoped(self.channel, sourceScope)
       const capacity = options?.capacity === "unbounded" ? undefined : options?.capacity ?? DefaultChunkSize
       const passes = yield* Queue.make<Pass, E | Cause.Done>({ capacity })
       const fails = yield* Queue.make<Fail, E | Cause.Done>({ capacity })
@@ -4574,6 +4575,13 @@ export const partitionQueue: {
           if (passFiber) yield* Fiber.join(passFiber)
         }
       }).pipe(
+        // Stop the source once both sides have stopped. One side stopping must not
+        // end the other.
+        Effect.raceFirst(Effect.andThen(
+          Effect.exit(Queue.await(passes)),
+          Effect.exit(Queue.await(fails))
+        )),
+        Effect.andThen(Scope.close(sourceScope, Exit.interrupt())),
         Effect.onError((cause) => {
           Queue.failCauseUnsafe(passes, cause)
           Queue.failCauseUnsafe(fails, cause)
