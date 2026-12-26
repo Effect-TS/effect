@@ -1217,6 +1217,7 @@ describe("positions", () => {
         "::A",
         "::A[w]",
         ":::A[w]",
+        ":::A[]",
         ":::",
         ":::A{w"
       ),
@@ -1235,7 +1236,9 @@ describe("positions", () => {
         for (const node of nodes) {
           assert.isDefined(node.position)
           const { end, start } = node.position
-          assert.isTrue(from <= start.offset && start.offset < end.offset && end.offset <= to)
+          assert.isTrue(from <= start.offset && start.offset <= end.offset && end.offset <= to)
+          // Only the paragraph of an empty island label, as in `:::A[]`, covers no text.
+          assert.isTrue(start.offset < end.offset || (node._tag === "Paragraph" && node.content.length === 0))
           for (const { line, offset } of [start, end]) {
             assert.strictEqual(line, source.slice(0, offset).split(/\r\n|\n|\r/).length)
           }
