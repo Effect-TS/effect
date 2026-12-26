@@ -23,6 +23,19 @@ describe("Cookies", () => {
       )
     })
 
+    it("rejects unpaired surrogates while encoding valid surrogate pairs", () => {
+      for (const value of ["\ud800", "\udc00"]) {
+        const result = Cookies.makeCookie("session", value)
+        assert(Result.isFailure(result))
+        assert.isTrue(Cookies.isCookiesError(result.failure))
+        assert.strictEqual(result.failure.reason._tag, "InvalidCookieValue")
+        assert.instanceOf(result.failure.reason.cause, URIError)
+      }
+
+      const valid = Result.getOrThrow(Cookies.makeCookie("session", "😀"))
+      assert.strictEqual(Cookies.serializeCookie(valid), "session=%F0%9F%98%80")
+    })
+
     it("accepts RFC 6265 token names and legitimate domains and paths", () => {
       for (const domain of ["sub.example.com", ".sub.example.com"]) {
         const cookie = Result.getOrThrow(

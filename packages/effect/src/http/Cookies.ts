@@ -483,7 +483,13 @@ export function makeCookie(
   value: string,
   options?: Cookie["options"] | undefined
 ): Result.Result<Cookie, CookiesError> {
-  const encodedValue = encodeURIComponent(value)
+  let encodedValue: string
+  try {
+    encodedValue = encodeURIComponent(value)
+  } catch (cause) {
+    // The value has an unpaired surrogate
+    return Result.fail(CookiesError.fromReason("InvalidCookieValue", cause))
+  }
   const error = validateCookie(name, encodedValue, options)
   if (error !== undefined) {
     return Result.fail(error)
