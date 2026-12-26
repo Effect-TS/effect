@@ -4259,7 +4259,11 @@ export const raceAll = <S extends ReadonlyArray<Stream<any, any, any>>>(
           }),
           Effect.map(([, chunk]) => chunk)
         )
-      }))
+      })).pipe(
+        // When every stream loses, the `Done` of an empty stream can sit next to a
+        // failure, which operators would read as a normal end. Keep the failure.
+        Pull.catchDone(() => Cause.done())
+      )
       return Effect.suspend(() => winner ?? race)
     })
   ))

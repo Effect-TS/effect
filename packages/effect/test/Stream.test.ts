@@ -3124,6 +3124,20 @@ describe("Stream", () => {
         )
         deepStrictEqual(result, [0, 1, 2, 3])
       }))
+
+    it.effect("recovers from failure when another stream is empty", () =>
+      Effect.gen(function*() {
+        const emptyFirst = yield* Stream.race(Stream.empty, Stream.fail("boom")).pipe(
+          Stream.catch((error) => Stream.make(`caught ${error}`)),
+          Stream.runCollect
+        )
+        const failureFirst = yield* Stream.race(Stream.fail("boom"), Stream.empty).pipe(
+          Stream.catch((error) => Stream.make(`caught ${error}`)),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(emptyFirst, ["caught boom"])
+        assert.deepStrictEqual(failureFirst, ["caught boom"])
+      }))
   })
 
   it.effect("onStart", () =>
