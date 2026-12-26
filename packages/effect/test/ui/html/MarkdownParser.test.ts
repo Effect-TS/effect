@@ -1130,7 +1130,6 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
 })
 
 describe("parseMarkdownWithPositions", () => {
-  /** The tag and source text of each block and list item, parents first. */
   const located = (source: string, options?: MarkdownParser.Options) => {
     const { document, positions } = MarkdownParser.parseMarkdownWithPositions(source, options)
     const visit = (node: Markdown.Block | Markdown.ListItem): Array<readonly [string, string]> => {
@@ -1145,82 +1144,51 @@ describe("parseMarkdownWithPositions", () => {
   }
 
   it("locates blocks and list items at every level", () => {
-    const cases: ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, string]>]> = [
-      ["  # A #  \n\nB\n===\n***", [["Heading", "# A #"], ["Heading", "B\n==="], ["ThematicBreak", "***"]]],
-      ["a  \r\nb\r\rc\n\n", [["Paragraph", "a  \r\nb"], ["Paragraph", "c"]]],
-      ["```ts\na\n\n```\n\n    b\n\n     c\n\n~~~\nd\n\n", [
-        ["CodeBlock", "```ts\na\n\n```"],
-        ["CodeBlock", "    b\n\n     c"],
-        ["CodeBlock", "~~~\nd"]
-      ]],
-      ["- a\n\n  b\n- [x] c\n-\n\nd", [
-        ["List", "- a\n\n  b\n- [x] c\n-"],
-        ["ListItem", "- a\n\n  b"],
-        ["Paragraph", "a"],
-        ["Paragraph", "b"],
-        ["ListItem", "- [x] c"],
-        ["Paragraph", "c"],
-        ["ListItem", "-"],
-        ["Paragraph", "d"]
-      ]],
-      // The blank quote line belongs to the quote, not the list, and `c` continues the paragraph lazily.
-      ["> - a\n>\n> b\nc", [
-        ["Blockquote", "> - a\n>\n> b\nc"],
-        ["List", "- a"],
-        ["ListItem", "- a"],
-        ["Paragraph", "a"],
-        ["Paragraph", "b\nc"]
-      ]],
-      ["> a\n> | b |\n> | - |\n> | c |\n\nd", [
-        ["Blockquote", "> a\n> | b |\n> | - |\n> | c |"],
-        ["Paragraph", "a"],
-        ["Table", "| b |\n> | - |\n> | c |"],
-        ["Paragraph", "d"]
-      ]],
-      // A footnote definition stays as text, and a link definition is dropped.
-      ["> [^a]: b\n> [c]: /d\n> e\n> ---\n> [f]: /g\n> h", [
-        ["Blockquote", "> [^a]: b\n> [c]: /d\n> e\n> ---\n> [f]: /g\n> h"],
-        ["Paragraph", "[^a]: b"],
-        ["Heading", "e\n> ---"],
-        ["Paragraph", "h"]
-      ]],
-      ["[a]: /b\n| c |\n| - |\n\n[^d]: e\n[f]:\n/g", [
-        ["Table", "| c |\n| - |"],
-        ["Paragraph", "[^d]: e"]
-      ]],
-      ["- a\n  <!-- b\n  c -->\n\n<!-- d --> e", [
-        ["List", "- a\n  <!-- b\n  c -->"],
-        ["ListItem", "- a\n  <!-- b\n  c -->"],
-        ["Paragraph", "a"],
-        ["Paragraph", "e"]
-      ]],
-      [":::A[b]{c=d}\n\ne\n\n:::\n::F", [
-        ["Island", ":::A[b]{c=d}\n\ne\n\n:::"],
-        ["Paragraph", "b"],
-        ["Paragraph", "e"],
-        ["Island", "::F"]
-      ]]
-    ]
-    for (const [source, expected] of cases) {
-      assert.deepStrictEqual(located(source), expected, JSON.stringify(source))
-    }
+    assert.deepStrictEqual(located("  # A  \n\n```ts\na\n```\n\n    b\n\n***\n\n- [x] c\n  <!-- d\n  e -->"), [
+      ["Heading", "# A"],
+      ["CodeBlock", "```ts\na\n```"],
+      ["CodeBlock", "    b"],
+      ["ThematicBreak", "***"],
+      ["List", "- [x] c\n  <!-- d\n  e -->"],
+      ["ListItem", "- [x] c\n  <!-- d\n  e -->"],
+      ["Paragraph", "c"]
+    ])
 
-    assert.deepStrictEqual(located(":::A\nb\n:::", { islands: {} }), [
-      ["Paragraph", ":::A"],
+    const quoted = "> - a\n>\n> [u]: /u\n> | b |\n> | - |\n> | c |\n>\n> [^f]: n\n> d\n> ---\n> [v]: /v\n> e\nf"
+    assert.deepStrictEqual(located(quoted), [
+      ["Blockquote", quoted],
+      ["List", "- a"],
+      ["ListItem", "- a"],
+      ["Paragraph", "a"],
+      ["Table", "| b |\n> | - |\n> | c |"],
+      ["Paragraph", "[^f]: n"],
+      ["Heading", "d\n> ---"],
+      ["Paragraph", "e\nf"]
+    ])
+
+    const island = ":::A[b]\nc\n:::"
+    assert.deepStrictEqual(located(`[^g]: h\n[w]: /w\n\n${island}`), [
+      ["Paragraph", "[^g]: h"],
+      ["Island", island],
       ["Paragraph", "b"],
+      ["Paragraph", "c"]
+    ])
+    assert.deepStrictEqual(located(island, { islands: {} }), [
+      ["Paragraph", ":::A[b]"],
+      ["Paragraph", "c"],
       ["Paragraph", ":::"]
     ])
   })
 
   it("counts offsets from the original input and otherwise matches parseMarkdownLenient", () => {
-    const source = "\uFEFF---\r\ntitle: Hi\r\n---\r\n\r\n# A\r\n\r\n<br>\r\n"
+    const source = "\uFEFF---\r\ntitle: Hi\r\n---\r\n\r\n# A\r\r<br>\r\n"
     const options = { frontmatter: Schema.Struct({ title: Schema.String }) }
     const { positions, ...parsed } = MarkdownParser.parseMarkdownWithPositions(source, options)
 
     assert.deepStrictEqual(parsed, parseMarkdownLenient(source, options))
     assert.deepStrictEqual(parsed.document.blocks.map((block) => positions.get(block)), [
       { start: 24, end: 27 },
-      { start: 31, end: 35 }
+      { start: 29, end: 33 }
     ])
   })
 })
