@@ -368,7 +368,11 @@ function compileJsonSchema(
     }
     if (check._tag === "Filter") {
       dependencies.push(false)
-      return undefined
+      // `annotate` on a checked schema targets its last check, so keep the annotations even without a JSON form.
+      const ordinary = collectJsonSchemaAnnotations(annotations, options)
+      return ordinary === undefined
+        ? undefined
+        : [ordinary, hasOnlyKeywords(ordinary, promotableAnnotationKeywords) ? true : undefined]
     }
 
     const schemas = check.checks.flatMap((child, index) => {
