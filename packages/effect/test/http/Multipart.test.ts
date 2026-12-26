@@ -494,6 +494,41 @@ describe("Multipart", () => {
     deepStrictEqual(events, [["text/plain", "a\tb\tc"]])
   })
 
+  it("skips leading header value whitespace across chunk boundaries", () => {
+    const encoder = new TextEncoder()
+    const prefix = "--x\r\nContent-Disposition: form-data; name=\"field\"\r\n"
+    const suffix = "\r\n\r\nvalue\r\n--x--\r\n"
+
+    for (
+      const chunks of [
+        [`${prefix}X-Kind: blue${suffix}`],
+        [`${prefix}X-Kind:blue${suffix}`],
+        [`${prefix}X-Kind:`, `blue${suffix}`],
+        [`${prefix}X-Kind:`, ` blue${suffix}`],
+        [`${prefix}X-Kind: `, `blue${suffix}`],
+        [`${prefix}X-Kind: `, `\tblue${suffix}`]
+      ]
+    ) {
+      const kinds: Array<unknown> = []
+      const parser = MultipartParser.make({
+        headers: { "content-type": "multipart/form-data; boundary=x" },
+        onField(info) {
+          kinds.push(info.headers["x-kind"])
+        },
+        onFile: () => () => {},
+        onError(error) {
+          kinds.push(error)
+        },
+        onDone() {}
+      })
+      for (const chunk of chunks) {
+        parser.write(encoder.encode(chunk))
+      }
+      parser.end()
+      deepStrictEqual(kinds, ["blue"])
+    }
+  })
+
   it("handles the final boundary delimiter split between the trailing hyphens", () => {
     const boundary = "----testboundary"
     const encoder = new TextEncoder()
