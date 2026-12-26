@@ -15,6 +15,7 @@ import * as Result from "effect/Result"
 import * as Schedule from "effect/Schedule"
 import * as Scheduler from "effect/Scheduler"
 import * as Stream from "effect/Stream"
+import * as TestClock from "effect/testing/TestClock"
 
 describe("Channel", () => {
   it.effect("pipeToOrFail restores upstream failures when interrupted during downstream cleanup", () =>
@@ -731,6 +732,143 @@ describe("Channel", () => {
       }))
   })
 
+  describe("stops pulling when its output queue is closed", () => {
+    // Emits 1, 2, 3, ... every 10 millis and never ends.
+    const makeSource = () => {
+      const state = { pulled: 0, finalized: false }
+      const channel = Channel.fromPull(Effect.succeed(
+        Effect.map(Effect.sleep("10 millis"), () => ++state.pulled)
+      )).pipe(
+        Channel.ensuring(Effect.sync(() => {
+          state.finalized = true
+        }))
+      )
+      return { state, channel }
+    }
+
+    // Pulls the first element, then leaves the channel alone for a second.
+    const pullOnce = Effect.fnUntraced(function*<E>(channel: Channel.Channel<number, E>) {
+      const pull = yield* Channel.toPullScoped(channel, yield* Effect.scope)
+      const fiber = yield* Effect.forkChild(pull)
+      yield* TestClock.adjust("10 millis")
+      assert.strictEqual(yield* Fiber.join(fiber), 1)
+      yield* TestClock.adjust("1 second")
+      return pull
+    })
+
+    it.effect("merge - after the halt strategy ended it", () =>
+      Effect.gen(function*() {
+        const { channel, state } = makeSource()
+        const pull = yield* pullOnce(Channel.interruptWhen(channel, Effect.sleep("15 millis")))
+        assert.deepStrictEqual(state, { pulled: 1, finalized: true })
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+      }))
+
+    it.effect("merge - after the other side failed", () =>
+      Effect.gen(function*() {
+        const { channel, state } = makeSource()
+        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("15 millis"), Effect.fail("boom")))
+        const pull = yield* pullOnce(Channel.merge(channel, failing))
+        assert.deepStrictEqual(state, { pulled: 1, finalized: true })
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
+    it.effect("merge - does not start another pull once it ended", () =>
+      Effect.gen(function*() {
+        const messages = yield* Queue.unbounded<number>()
+        yield* Queue.offerAll(messages, [1, 2])
+        const channel = Channel.fromPull(Effect.succeed(Queue.take(messages)))
+        const pull = yield* Channel.toPullScoped(
+          Channel.interruptWhen(channel, Effect.sleep("15 millis")),
+          yield* Effect.scope
+        )
+        assert.strictEqual(yield* pull, 1)
+        // 2 is offered already when the channel ends.
+        yield* TestClock.adjust("1 second")
+        assert.strictEqual(yield* pull, 2)
+        yield* TestClock.adjust("1 second")
+        yield* Queue.offer(messages, 3)
+        yield* TestClock.adjust("1 second")
+        assert.strictEqual(yield* Queue.size(messages), 1)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+      }))
+
+    const f = (n: number) => n === 3 ? Effect.fail("boom") : Effect.succeed(n)
+    const operators = {
+      "mapEffect unordered": [3, Channel.mapEffect(f, { concurrency: 2, unordered: true })],
+      "concurrent flatMap": [
+        4,
+        Channel.flatMap((n: number) => Channel.fromEffect(f(n)), {
+          concurrency: 2,
+          bufferSize: 0
+        })
+      ]
+    } as const
+    for (const [name, [pulled, operator]] of Object.entries(operators)) {
+      it.effect(`${name} - after an element failed`, () =>
+        Effect.gen(function*() {
+          const { channel, state } = makeSource()
+          const pull = yield* pullOnce(operator(channel))
+          assert.strictEqual(state.pulled, pulled)
+          // An element offered before the failure is still emitted.
+          assert.strictEqual(yield* pull, 2)
+          assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+        }))
+    }
+
+    it.effect("concurrent flatMap - does not pull another channel once it failed", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("15 millis"), Effect.fail("boom")))
+        const opening = Channel.fromPull(Effect.as(Effect.sleep("20 millis"), Cause.done()))
+        const channel = Channel.fromIterable([Channel.succeed(1), failing, opening, Channel.succeed(3)]).pipe(
+          Channel.tap(() => Effect.sync(() => pulled++)),
+          Channel.mergeAll({ concurrency: 4 })
+        )
+        const pull = yield* pullOnce(channel)
+        assert.strictEqual(pulled, 3)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
+    it.effect("concurrent flatMap - stops the other inner channels", () =>
+      Effect.gen(function*() {
+        const { channel, state } = makeSource()
+        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("15 millis"), Effect.fail("boom")))
+        const pull = yield* pullOnce(
+          Channel.fromIterable([channel, failing]).pipe(Channel.mergeAll({ concurrency: 2 }))
+        )
+        assert.deepStrictEqual(state, { pulled: 2, finalized: true })
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
+    it.effect("runIntoQueue - does not start another pull after an offer that waited", () =>
+      Effect.gen(function*() {
+        let pulled = 0
+        const channel = Channel.fromPull(Effect.succeed(Effect.sync(() => ++pulled)))
+        const queue = yield* Queue.bounded<number, Cause.Done>(1)
+        const fiber = yield* Effect.forkChild(Channel.runIntoQueue(channel, queue))
+        yield* TestClock.adjust("1 second")
+        assert.strictEqual(pulled, 2)
+        yield* Queue.end(queue)
+        assert.deepStrictEqual(yield* Queue.takeAll(queue), [1])
+        assert.deepStrictEqual(yield* Queue.takeAll(queue), [2])
+        yield* Fiber.join(fiber)
+        assert.strictEqual(pulled, 2)
+      }))
+
+    it.effect("runIntoQueue", () =>
+      Effect.gen(function*() {
+        const { channel, state } = makeSource()
+        const queue = yield* Queue.unbounded<number, Cause.Done>()
+        const fiber = yield* Effect.forkChild(Channel.runIntoQueue(channel, queue))
+        yield* TestClock.adjust("15 millis")
+        yield* Queue.end(queue)
+        yield* TestClock.adjust("1 second")
+        assert.deepStrictEqual(state, { pulled: 2, finalized: true })
+        assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
+      }))
+  })
+
   describe("switchMap", () => {
     it.effect("interrupts previous channels and runs their finalizers", () =>
       Effect.gen(function*() {
@@ -742,7 +880,97 @@ describe("Channel", () => {
       }))
   })
 
+  describe("merge", () => {
+    const halts = {
+      left: (quiet: Channel.Channel<number>, ending: Channel.Channel<number>) =>
+        Channel.merge(ending, quiet, { haltStrategy: "left" }),
+      right: (quiet: Channel.Channel<number>, ending: Channel.Channel<number>) =>
+        Channel.merge(quiet, ending, { haltStrategy: "right" })
+    }
+    for (const [strategy, merge] of Object.entries(halts)) {
+      it.effect(`interrupts the other side's pull when it ends, haltStrategy: ${strategy}`, () =>
+        Effect.gen(function*() {
+          let finalized = false
+          const messages = yield* Queue.unbounded<number>()
+          const quiet = Channel.fromPull(Effect.succeed(Queue.take(messages))).pipe(
+            Channel.ensuring(Effect.sync(() => {
+              finalized = true
+            }))
+          )
+          const pull = yield* Channel.toPullScoped(merge(quiet, Channel.succeed(1)), yield* Effect.scope)
+          assert.strictEqual(yield* pull, 1)
+          yield* TestClock.adjust("1 second")
+          assert.isTrue(finalized)
+          yield* Queue.offer(messages, 2)
+          yield* TestClock.adjust("1 second")
+          assert.strictEqual(yield* Queue.size(messages), 1)
+          assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+        }))
+    }
+
+    it.effect("interrupts a side that ends the other one while it is still starting", () =>
+      Effect.gen(function*() {
+        const messages = yield* Queue.unbounded<number>()
+        const started = yield* Deferred.make<void>()
+        const right = Channel.fromPull(Effect.succeed(
+          Effect.andThen(Deferred.succeed(started, undefined), Queue.take(messages))
+        ))
+        const left = Channel.fromEffectDrain(Deferred.await(started))
+        const pull = yield* Channel.toPullScoped(
+          Channel.merge(left, right, { haltStrategy: "left" }),
+          yield* Effect.scope
+        )
+        yield* Queue.offer(messages, 1)
+        yield* TestClock.adjust("1 second")
+        assert.strictEqual(yield* Queue.size(messages), 1)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+      }))
+  })
+
   describe("interruptWhen", () => {
+    const signals = {
+      succeeds: [Effect.succeed("done"), Exit.fail(Cause.Done("done"))],
+      fails: [Effect.fail("boom"), Exit.fail("boom")]
+    } as const
+    for (const [name, [signal, expected]] of Object.entries(signals)) {
+      it.effect(`interrupts the pull in progress when the effect ${name} before the next pull`, () =>
+        Effect.gen(function*() {
+          let finalized = false
+          const messages = yield* Queue.unbounded<number>()
+          yield* Queue.offer(messages, 1)
+          const source = Channel.fromPull(Effect.succeed(Queue.take(messages))).pipe(
+            Channel.ensuring(Effect.sync(() => {
+              finalized = true
+            }))
+          )
+          const effect: Effect.Effect<string, string> = Effect.andThen(Effect.sleep("15 millis"), signal)
+          const pull = yield* Channel.toPullScoped(Channel.interruptWhen(source, effect), yield* Effect.scope)
+          assert.strictEqual(yield* pull, 1)
+          yield* TestClock.adjust("15 millis")
+          assert.isTrue(finalized)
+          yield* Queue.offer(messages, 2)
+          yield* TestClock.adjust("1 second")
+          assert.strictEqual(yield* Queue.size(messages), 1)
+          assert.deepStrictEqual(yield* Effect.exit(pull), expected)
+        }))
+    }
+
+    it.effect("interrupts a channel that is still opening", () =>
+      Effect.gen(function*() {
+        let interrupted = false
+        const opening: Effect.Effect<Channel.Channel<number>> = Effect.onInterrupt(Effect.never, () =>
+          Effect.sync(() => {
+            interrupted = true
+          }))
+        const pull = yield* Channel.toPullScoped(
+          Channel.interruptWhen(Channel.unwrap(opening), Effect.sleep("15 millis")),
+          yield* Effect.scope
+        )
+        yield* TestClock.adjust("15 millis")
+        assert.isTrue(interrupted)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+      }))
+
     it.effect("interrupts the current element", () =>
       Effect.gen(function*() {
         const interrupted = yield* Ref.make(false)

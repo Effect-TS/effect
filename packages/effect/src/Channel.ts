@@ -496,6 +496,25 @@ export const toTransform = <OutElem, OutErr, OutDone, InElem, InErr, InDone, Env
  */
 export const DefaultChunkSize: number = 4096
 
+// Offers to a closed queue are discarded, so interrupt the producer instead of
+// letting it pull the rest of its source. The result of `Queue.offer` can't tell
+// them apart, because an open "dropping" queue also returns `false`.
+const whenOpen = <A, E, B, E2, R>(
+  queue: Queue.Enqueue<A, E>,
+  offer: Effect.Effect<B, E2, R>
+): Effect.Effect<B, E2, R> => queue.state._tag === "Open" ? offer : Effect.interrupt
+
+// Repeats a producer's step for as long as its queue is open. An offer can wait
+// until after the queue has closed, so check again before the next pull.
+const foreverOpen = <A, E, B, E2, R>(
+  queue: Queue.Enqueue<A, E>,
+  step: Effect.Effect<B, E2, R>
+): Effect.Effect<never, E2, R> =>
+  Effect.andThen(
+    Effect.whileLoop({ while: () => queue.state._tag === "Open", body: () => step, step: () => {} }),
+    Effect.interrupt
+  )
+
 const asyncQueue = <A, E = never, R = never>(
   scope: Scope.Scope,
   f: (queue: Queue.Queue<A, E | Cause.Done>) => Effect.Effect<unknown, E, R | Scope.Scope>,
@@ -2353,8 +2372,9 @@ const mapEffectConcurrent = <
           onSuccess: (value: OutElem2) => Effect.flatMap(Queue.offer(queue, value), release)
         })
         yield* semaphore.take(1).pipe(
-          Effect.flatMap(() => pull),
+          Effect.flatMap(() => whenOpen(queue, pull)),
           Effect.flatMap((value) => {
+            if (queue.state._tag !== "Open") return Effect.interrupt
             const index = i++
             trackFiber(runFork(handle(Effect.suspend(() => f(value, index)))))
             return Effect.void
@@ -6614,9 +6634,13 @@ export const mergeAll: {
                 )
               }
             }
+            // Returning interrupts the workers, so wait until the elements they
+            // offered before the queue was closed are taken.
+            if (pullFiber === undefined && queue.state._tag !== "Open") return yield* doneLatch.await
             const channel = pullFiber === undefined
               ? yield* pull
               : yield* Fiber.join(pullFiber)
+            if (queue.state._tag !== "Open") return yield* doneLatch.await
             const childScope = Scope.forkUnsafe(forkedScope)
             const childPull = yield* toTransform(channel)(upstream, childScope)
 
@@ -6634,7 +6658,7 @@ export const mergeAll: {
             const fiber = yield* childPull.pipe(
               Effect.tap(() => Effect.yieldNow),
               Effect.flatMap((value) => Queue.offer(queue, value)),
-              Effect.forever({ disableYield: true }),
+              (step) => foreverOpen(queue, step),
               Effect.onError(Effect.fnUntraced(function*(cause) {
                 const exit = Pull.doneExitFromCause(cause)
                 const closeExit = yield* Effect.exit(Scope.close(childScope, exit))
@@ -6691,6 +6715,12 @@ export type HaltStrategy = "left" | "right" | "both" | "either"
 /**
  * Returns a new channel, which is the merge of this channel and the specified
  * channel.
+ *
+ * **Details**
+ *
+ * By default, the merged channel ends when both channels end. When one channel
+ * fails or `haltStrategy` ends the merged channel, the other channel is
+ * interrupted. An element that it has already emitted is still delivered.
  *
  * **Example** (Merging channels)
  *
@@ -6794,24 +6824,38 @@ export const merge: {
     const queue = yield* Queue.bounded<OutElem | OutElem1, OutErr | OutErr1 | Cause.Done<OutDone | OutDone1>>(0)
     yield* Scope.addFinalizer(forkedScope, Queue.shutdown(queue))
     let done = 0
+    const fibers: { left?: Fiber.Fiber<unknown, unknown>; right?: Fiber.Fiber<unknown, unknown> } = {}
+    const isOffering = { left: false, right: false }
+    // Ends the channel and interrupts the other side's pull. Interrupting it while
+    // it offers would withdraw an element that the consumer should still receive.
+    const close = (
+      side: "left" | "right",
+      cause: Cause.Cause<OutErr | OutErr1 | Cause.Done<OutDone | OutDone1>>
+    ): Effect.Effect<void> =>
+      Effect.withFiber((fiber) => {
+        Queue.failCauseUnsafe(queue, cause)
+        const other = side === "left" ? "right" : "left"
+        if (!isOffering[other]) fibers[other]?.interruptUnsafe(fiber.id)
+        return Effect.void
+      })
     function onExit(
       side: "left" | "right",
       cause: Cause.Cause<OutErr | OutErr1 | Cause.Done<OutDone | OutDone1>>
     ): Effect.Effect<void> {
       done++
       if (!Pull.isDoneCause(cause)) {
-        return Queue.failCause(queue, cause)
+        return close(side, cause)
       }
       switch (strategy) {
         case "both": {
-          return done === 2 ? Queue.failCause(queue, cause) : Effect.void
+          return done === 2 ? close(side, cause) : Effect.void
         }
         case "left":
         case "right": {
-          return side === strategy ? Queue.failCause(queue, cause) : Effect.void
+          return side === strategy ? close(side, cause) : Effect.void
         }
         case "either": {
-          return Queue.failCause(queue, cause)
+          return close(side, cause)
         }
       }
     }
@@ -6828,11 +6872,22 @@ export const merge: {
       >,
       scope: Scope.Closeable
     ) =>
-      toTransform(channel)(upstream, scope).pipe(
+      // Registered from inside, because a side can end the other while it starts.
+      Effect.withFiber((fiber) => {
+        fibers[side] = fiber
+        return toTransform(channel)(upstream, scope)
+      }).pipe(
         Effect.flatMap((pull) =>
           pull.pipe(
-            Effect.flatMap((value) => Queue.offer(queue, value)),
-            Effect.forever
+            Effect.flatMap((value) => {
+              isOffering[side] = true
+              return Queue.offer(queue, value)
+            }),
+            Effect.flatMap(() => {
+              isOffering[side] = false
+              return Effect.yieldNow
+            }),
+            (step) => foreverOpen(queue, step)
           )
         ),
         Effect.onError((cause) =>
@@ -8889,7 +8944,7 @@ export const runIntoQueue: {
     queue: Queue.Queue<OutElem, OutErr | Cause.Done>
   ): Effect.Effect<void, never, Env> =>
     Effect.uninterruptibleMask((restore) =>
-      runForEach(self, (value) => Queue.offer(queue, value)).pipe(
+      runForEach(self, (value) => Effect.flatMap(Queue.offer(queue, value), () => whenOpen(queue, Effect.void))).pipe(
         restore,
         Effect.exit,
         Effect.flatMap((exit) => {
@@ -8933,18 +8988,19 @@ export const runIntoQueueArray: {
     queue: Queue.Queue<OutElem, OutErr | Cause.Done>
   ): Effect.Effect<void, never, Env> =>
     Effect.uninterruptibleMask((restore) =>
-      runForEach(self, (value) => Queue.offerAll(queue, value)).pipe(
-        restore,
-        Effect.exit,
-        Effect.flatMap((exit) => {
-          if (Exit.isSuccess(exit)) {
-            Queue.endUnsafe(queue)
-          } else {
-            Queue.failCauseUnsafe(queue, exit.cause)
-          }
-          return Effect.void
-        })
-      )
+      runForEach(self, (value) => Effect.flatMap(Queue.offerAll(queue, value), () => whenOpen(queue, Effect.void)))
+        .pipe(
+          restore,
+          Effect.exit,
+          Effect.flatMap((exit) => {
+            if (Exit.isSuccess(exit)) {
+              Queue.endUnsafe(queue)
+            } else {
+              Queue.failCauseUnsafe(queue, exit.cause)
+            }
+            return Effect.void
+          })
+        )
     )
 )
 
