@@ -859,7 +859,8 @@ const parse = (
       return LEAF
     },
     () => {
-      const match = indented ? null : /^`{3,}(?!.*`)|^~{3,}/.exec(rest())
+      // The lookahead stops at the next backtick, as `.*` would rescan the line for every backtick given back.
+      const match = indented ? null : /^`{3,}(?![^`]*`)|^~{3,}/.exec(rest())
       if (match === null) {
         return NONE
       }
