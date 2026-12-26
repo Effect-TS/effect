@@ -68,6 +68,8 @@ export const expiresAt = (
 
 const resumeGuardMillis = 60_000
 
+// The encoded void exit is a constant that needs no services, so one encode
+// serves every workflow object in the isolate.
 let voidExitCache: Promise<string> | undefined
 const voidExitText = (): Promise<
   string
@@ -86,6 +88,8 @@ export type WorkflowAlarm = Pick<DurableObjectStorage, "deleteAlarm" | "setAlarm
 /** @internal */
 export interface WorkflowRuntimeOptions {
   readonly registry: Registrations
+  /** The context the runtime runs its effects with. */
+  readonly context?: Context.Context<never> | undefined
   readonly name: string
   readonly sql: SqlStorage
   readonly alarm: WorkflowAlarm
@@ -117,6 +121,9 @@ interface Inflight {
 
 /** @internal */
 export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRuntime => {
+  const context = options.context ?? Context.empty()
+  const runPromise = Effect.runPromiseWith(context)
+  const runFork = Effect.runForkWith(context)
   const name = decodeName(options.name)
   if (name === undefined) {
     throw new Error("ClusterWorkflow requires a canonical workflow Durable Object name")
@@ -251,7 +258,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
     if (hasParents) yield* Effect.promise(syncAlarm)
     WorkflowStorage.saveCompletion(sql, text, options.now())
     releaseInflight(owner)
-    if (hasParents) options.waitUntil(Effect.runPromise(deliverToParents))
+    if (hasParents) options.waitUntil(runPromise(deliverToParents))
     else yield* Effect.promise(syncAlarm)
     return text
   })
@@ -264,7 +271,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
   // child's own defect from a transport failure, and a parent replaying a
   // discarded child finds the result instead of restarting it.
   const failAttempt = (cause: Cause.Cause<unknown>, owner?: Inflight["instance"]): Promise<string> =>
-    Effect.runPromise(Effect.gen(function*() {
+    runPromise(Effect.gen(function*() {
       yield* Effect.logError("Workflow execution failed", cause)
       const text = yield* encodeDefectResult(Cause.squash(cause))
       return yield* completeAttempt(text, owner)
@@ -305,7 +312,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
       readonly result: Workflow.Result<unknown, unknown>
       readonly text: string
     }): Promise<string> =>
-      Effect.runPromise(
+      runPromise(
         Effect.gen(function*() {
           // Stay in flight until the result is saved so a concurrent resume
           // queues behind this attempt instead of replaying alongside it.
@@ -327,12 +334,12 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
       if (attempt.result._tag !== "Complete") return persist(attempt)
       // Close retained scopes before saving, so a durable completion never
       // has unrun finalizers. A dying finalizer fails the attempt instead.
-      return Effect.runPromise(Effect.exit(closeExecutionScope)).then((closed) =>
+      return runPromise(Effect.exit(closeExecutionScope)).then((closed) =>
         Exit.isSuccess(closed) ? persist(attempt) : failAttempt(closed.cause, instance)
       )
     }
-    const fiber = Effect.runFork(execute)
-    const settled = Effect.runPromise(Fiber.await(fiber)).then((exit) => {
+    const fiber = runFork(execute)
+    const settled = runPromise(Fiber.await(fiber)).then((exit) => {
       if (Exit.isSuccess(exit)) return finish(exit.value)
       if (Cause.hasInterruptsOnly(exit.cause) && (instance.interrupted || instance.suspended)) {
         // A hard interrupt (or a completion preempting the fiber after it
@@ -341,12 +348,12 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
         const result: Workflow.Result<unknown, unknown> = instance.interrupted
           ? new Workflow.Complete({ exit: exit as Exit.Exit<unknown, unknown> })
           : new Workflow.Suspended({})
-        return Effect.runPromise(encodeResult(workflow, result, registration.context))
+        return runPromise(encodeResult(workflow, result, registration.context))
           .then((text) => finish({ result, text }))
       }
       // A defect ends every retained attempt; a replay starts in fresh scopes.
       // Stay in flight while closing so cleanup precedes any replay.
-      return Effect.runPromise(Effect.exit(closeExecutionScope)).then((closed) =>
+      return runPromise(Effect.exit(closeExecutionScope)).then((closed) =>
         failAttempt(Exit.isSuccess(closed) ? exit.cause : Cause.combine(exit.cause, closed.cause), instance)
       )
     })
@@ -416,7 +423,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
     // attempt cannot clear the pending resume without a restart.
     if (!requestWake(mode)) return Promise.resolve()
     return syncAlarm()
-      .then(() => Effect.runPromise(deferredState.deferredDone(executionId, deferredName)))
+      .then(() => runPromise(deferredState.deferredDone(executionId, deferredName)))
       .then(() => resume(mode))
   }
 
@@ -445,7 +452,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
       )
       return Effect.promise(syncAlarm).pipe(
         Effect.andThen(Effect.forkDetach(wake)),
-        Effect.flatMap((fiber) => Effect.sync(() => detach(Effect.runPromise(Fiber.await(fiber)))))
+        Effect.flatMap((fiber) => Effect.sync(() => detach(runPromise(Fiber.await(fiber)))))
       )
     })
 
@@ -461,7 +468,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
     if (current === undefined) return signalled
     current.instance.interrupted = true
     return signalled
-      .then(() => Effect.runPromise(Fiber.interrupt(current.fiber)))
+      .then(() => runPromise(Fiber.interrupt(current.fiber)))
       .then(() => undefined)
   }
 
@@ -491,7 +498,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
         return WorkflowStorage.saveDeferred(sql, clock.deferredName, voidExit)
       })
       if (completed.length > 0) requestWake("automatic")
-      return Effect.runPromise(Effect.forEach(
+      return runPromise(Effect.forEach(
         completed,
         (clock) => deferredState.deferredDone(executionId, clock.deferredName),
         { discard: true }
@@ -503,7 +510,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
         // would replay the attempt once it suspends, for no reason.
         return (pending && inflight === undefined ? resume(mode) : Promise.resolve()).then(syncAlarm)
       })
-    }).then(() => Effect.runPromise(deliverToParents)).then(() => undefined)
+    }).then(() => runPromise(deliverToParents)).then(() => undefined)
   }
 
   const runtime: WorkflowRuntime = {

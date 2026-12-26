@@ -9,8 +9,8 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
   {
     message: Schema.String
   },
-  // You can define error status codes directly on the error class
-  { httpApiStatus: 401 }
+  // You can define the error status directly on the error class
+  { httpApiStatus: "Unauthorized" }
 ) {}
 
 export class Authorization extends HttpApiMiddleware.Service<Authorization, {

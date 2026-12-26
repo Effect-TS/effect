@@ -18,7 +18,7 @@ import * as Parser from "../parser.ts"
 // Helpers
 // ---------------------------------------------------------------------------
 
-const toFlagType = (single: Param.Single<"flag", unknown>): Completions.FlagType => {
+const toFlagType = (single: Param.Single<"flag", unknown, unknown>): Completions.FlagType => {
   const tag = single.primitiveType._tag
   switch (tag) {
     case "Boolean":
@@ -44,7 +44,7 @@ const toFlagType = (single: Param.Single<"flag", unknown>): Completions.FlagType
   }
 }
 
-const toArgumentType = (single: Param.Single<"argument", unknown>): Completions.ArgumentType => {
+const toArgumentType = (single: Param.Single<"argument", unknown, unknown>): Completions.ArgumentType => {
   const tag = single.primitiveType._tag
   switch (tag) {
     case "Int":
@@ -73,20 +73,20 @@ const toArgumentType = (single: Param.Single<"argument", unknown>): Completions.
 // ---------------------------------------------------------------------------
 
 type FlagParam =
-  | Param.Single<"flag", unknown>
-  | Param.Map<"flag", unknown, unknown>
-  | Param.Transform<"flag", unknown, unknown>
-  | Param.Optional<"flag", unknown>
-  | Param.Variadic<"flag", unknown>
+  | Param.Single<"flag", unknown, unknown>
+  | Param.Map<"flag", unknown, unknown, unknown>
+  | Param.Transform<"flag", unknown, unknown, unknown>
+  | Param.Optional<"flag", unknown, unknown>
+  | Param.Variadic<"flag", unknown, unknown>
 
 /**
  * Pairs each single flag with whether it can be repeated. The outermost
  * variadic decides, and each `orElse` alternative is resolved separately.
  */
 const repeatableSingles = (
-  param: Param.Param<"flag", unknown>,
+  param: Param.Param<"flag", unknown, unknown>,
   repeatable?: boolean
-): Array<readonly [Param.Single<"flag", unknown>, boolean]> => {
+): Array<readonly [Param.Single<"flag", unknown, unknown>, boolean]> => {
   const p = param as FlagParam
   switch (p._tag) {
     case "Single":
@@ -105,7 +105,7 @@ const repeatableSingles = (
 }
 
 const buildResolvedFlag = (
-  single: Param.Single<"flag", unknown>,
+  single: Param.Single<"flag", unknown, unknown>,
   repeatable: boolean,
   registries: ReadonlyArray<Parser.FlagRegistry>
 ): Completions.FlagDescriptor | undefined => {
@@ -167,7 +167,7 @@ const buildResolvedFlag = (
   }
 }
 
-type FlagEntries = ReadonlyArray<readonly [Param.Single<"flag", unknown>, boolean]>
+type FlagEntries = ReadonlyArray<readonly [Param.Single<"flag", unknown, unknown>, boolean]>
 
 interface AncestorScope {
   readonly entries: FlagEntries
@@ -177,14 +177,14 @@ interface AncestorScope {
 interface GlobalScope {
   // Extracted once per flag: `orElse` alternatives build new params on every
   // call, and registry resolution matches params by identity.
-  readonly entries: ReadonlyMap<GlobalFlag.GlobalFlag<any>, FlagEntries>
+  readonly entries: ReadonlyMap<GlobalFlag.GlobalFlag<any, unknown>, FlagEntries>
   readonly registry: Parser.FlagRegistry
 }
 
 const buildDescriptor = (
   cmd: Command.Any,
   ancestorScopes: ReadonlyArray<AncestorScope>,
-  globalFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>,
+  globalFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>,
   globalScope: GlobalScope
 ): Completions.CommandDescriptor => {
   const impl = toImpl(cmd)
@@ -233,7 +233,7 @@ const buildDescriptor = (
         required: !metadata.isOptional &&
           (!metadata.isVariadic || Option.exists(metadata.variadicMin, (min) => min > 0)),
         variadic: metadata.isVariadic,
-        type: toArgumentType(single as Param.Single<"argument", unknown>)
+        type: toArgumentType(single as Param.Single<"argument", unknown, unknown>)
       })
     }
   }
@@ -276,7 +276,7 @@ const buildDescriptor = (
  */
 export const fromCommand = (
   cmd: Command.Any,
-  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any>> = []
+  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>> = []
 ): Completions.CommandDescriptor => {
   const entries = new Map(
     getGlobalFlagsForCommandTree(cmd, builtIns).map((flag) => [flag, repeatableSingles(flag.flag)] as const)

@@ -172,7 +172,7 @@ export type ArgumentType =
 export const fromCommand = (
   command: Command.Any,
   options?: {
-    readonly builtIns?: ReadonlyArray<GlobalFlag.GlobalFlag<any>> | undefined
+    readonly builtIns?: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>> | undefined
   } | undefined
 ): CommandDescriptor => Descriptor.fromCommand(command, options?.builtIns)
 

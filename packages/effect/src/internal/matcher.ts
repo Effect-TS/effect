@@ -435,6 +435,13 @@ export const discriminatorStartsWith = (field: string) => (pattern: string, f: (
 }
 
 /** @internal */
+export const discriminatorEndsWith = (field: string) => (pattern: string, f: (...args: Array<any>) => any) => {
+  const pred = (_: any) => _ != null && typeof _[field] === "string" && _[field].endsWith(pattern)
+
+  return (self: any): any => self.add(makeWhen(pred, f))
+}
+
+/** @internal */
 export const discriminators = (field: string) => (fields: object) => {
   const predicate = makeWhen(
     (arg: any) => arg != null && Object.hasOwn(fields, arg[field]) && (fields as any)[arg[field]] !== undefined,
@@ -477,6 +484,9 @@ export const tag: <
 
 /** @internal */
 export const tagStartsWith = discriminatorStartsWith("_tag")
+
+/** @internal */
+export const tagEndsWith = discriminatorEndsWith("_tag")
 
 /** @internal */
 export const tags = discriminators("_tag")

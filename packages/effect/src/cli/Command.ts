@@ -15,13 +15,10 @@ import type { NonEmptyArray, NonEmptyReadonlyArray } from "../Array.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
-import type * as FileSystem from "../FileSystem.ts"
 import { dual } from "../Function.ts"
 import type * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
-import type * as Path from "../Path.ts"
 import * as Predicate from "../Predicate.ts"
-import type { ChildProcessSpawner } from "../process/ChildProcessSpawner.ts"
 import * as References from "../References.ts"
 import * as Result from "../Result.ts"
 import * as Runtime from "../Runtime.ts"
@@ -51,6 +48,11 @@ import * as Prompt from "./Prompt.ts"
  *
  * **Details**
  *
+ * `R` tracks handler services and `RParse` tracks services needed during parsing
+ * and validation. Parsing runs before the handler. Supply parser services to the
+ * effect returned by `Command.run` or `Command.runWith`. `Command.provide` and
+ * its variants supply services only to the handler.
+ *
  * Commands are the core building blocks of CLI applications. They define:
  *
  * - The command name and description
@@ -61,14 +63,12 @@ import * as Prompt from "./Prompt.ts"
  * **Example** (Defining CLI commands)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Argument, Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -76,11 +76,7 @@ import * as Prompt from "./Prompt.ts"
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Simple command with no configuration
@@ -121,15 +117,21 @@ import * as Prompt from "./Prompt.ts"
  * @category models
  * @since 4.0.0
  */
-export interface Command<in out Name extends string, in Input, out ContextInput = {}, out E = never, out R = never>
-  extends
-    Effect.Effect<
-      ContextInput,
-      never,
-      CommandContext<Name>
-    >
+export interface Command<
+  in out Name extends string,
+  in Input,
+  out ContextInput = {},
+  out E = never,
+  out R = never,
+  out RParse = never
+> extends
+  Effect.Effect<
+    ContextInput,
+    never,
+    CommandContext<Name>
+  >
 {
-  readonly [TypeId]: Command.Variance<Input, E, R>
+  readonly [TypeId]: Command.Variance<Input, E, R, RParse>
 
   /**
    * The name of the command.
@@ -197,10 +199,11 @@ export declare namespace Command {
    * @category models
    * @since 4.0.0
    */
-  export interface Variance<in Input, out E, out R> {
+  export interface Variance<in Input, out E, out R, out RParse = never> {
     readonly Input: Contravariant<Input>
     readonly E: Covariant<E>
     readonly R: Covariant<R>
+    readonly RParse: Covariant<RParse>
   }
 
   /**
@@ -261,8 +264,8 @@ export declare namespace Command {
    */
   export interface Config {
     readonly [key: PropertyKey]:
-      | Param.Param<Param.ParamKind, any>
-      | ReadonlyArray<Param.Param<Param.ParamKind, any> | Config>
+      | Param.Any
+      | ReadonlyArray<Param.Any | Config>
       | Config
   }
 
@@ -280,8 +283,8 @@ export declare namespace Command {
    */
   export interface FlagConfig {
     readonly [key: PropertyKey]:
-      | Param.Param<typeof Param.flagKind, any>
-      | ReadonlyArray<Param.Param<typeof Param.flagKind, any> | FlagConfig>
+      | Param.AnyFlag
+      | ReadonlyArray<Param.AnyFlag | FlagConfig>
       | FlagConfig
   }
 
@@ -346,7 +349,7 @@ export declare namespace Command {
      * @since 4.0.0
      */
     export type InferValue<A> = A extends ReadonlyArray<any> ? { readonly [Key in keyof A]: InferValue<A[Key]> }
-      : A extends Param.Param<infer _Kind, infer _Value> ? _Value
+      : A extends Param.Param<infer _Kind, infer _Value, infer _R> ? _Value
       : A extends Config ? Infer<A>
       : never
   }
@@ -396,19 +399,18 @@ export declare namespace Command {
 }
 
 /**
- * Services required by CLI parsing and execution.
+ * Services required by CLI parsing, prompts, and the wizard.
  *
  * **Details**
  *
- * This includes file-system and path services for arguments, terminal and
- * stdio services for running commands, and child-process spawning for
- * process-related CLI features.
+ * `Command.run` additionally requires `Stdio` to read command-line arguments.
+ * `Command.runWith` accepts arguments directly.
  *
  * @stability unstable
  * @category utility types
  * @since 4.0.0
  */
-export type Environment = FileSystem.FileSystem | Path.Path | Terminal.Terminal | ChildProcessSpawner | Stdio.Stdio
+export type Environment = Prompt.Environment
 
 /**
  * A utility type to extract the error type from a `Command`.
@@ -422,25 +424,45 @@ export type Error<C> = C extends Command<
   infer _Input,
   infer _ContextInput,
   infer _Error,
-  infer _Requirements
+  infer _Requirements,
+  infer _Parse
 > ? _Error :
   never
 
 /**
- * A utility type to extract the required services type from a `Command`.
+ * Extracts the services required by a command handler after applying handler providers.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.3.0
+ */
+export type HandlerServices<C> = C extends Command<infer _Name, infer _Input, infer _CI, infer _E, infer R, infer _RP> ?
+  R
+  : never
+
+/**
+ * Extracts the additional services required to parse and validate a command's input.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.3.0
+ */
+export type ParserServices<C> = C extends Command<infer _Name, infer _Input, infer _CI, infer _E, infer _R, infer RP> ?
+  RP
+  : never
+
+/**
+ * Extracts the union of a command's handler and parser services, excluding
+ * the implicit CLI environment.
+ *
+ * @see {@link HandlerServices}
+ * @see {@link ParserServices}
  *
  * @stability unstable
  * @category utility types
  * @since 4.0.0
  */
-export type Services<C> = C extends Command<
-  infer _Name,
-  infer _Input,
-  infer _ContextInput,
-  infer _Error,
-  infer _Requirements
-> ? _Requirements :
-  never
+export type Services<C> = HandlerServices<C> | ParserServices<C>
 
 /**
  * Service context for a specific command, enabling subcommands to access their parent's parsed configuration.
@@ -455,14 +477,12 @@ export type Services<C> = C extends Command<
  * **Example** (Accessing parent command context)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -470,11 +490,7 @@ export type Services<C> = C extends Command<
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const parent = Command.make("app").pipe(
@@ -555,6 +571,11 @@ export const isCommand = (u: unknown): u is Command.Any => Predicate.hasProperty
 /* Constructors                                                               */
 /* ========================================================================== */
 
+type ConfigServices<A> = A extends Param.Param.Variance<infer _A, infer R> ? R
+  : A extends ReadonlyArray<infer Item> ? ConfigServices<Item>
+  : A extends Command.Config ? { [K in keyof A]-?: ConfigServices<A[K]> }[keyof A]
+  : never
+
 /**
  * Creates a `Command` from a name, an optional configuration, and an optional
  * handler.
@@ -570,14 +591,12 @@ export const isCommand = (u: unknown): u is Command.Any => Predicate.hasProperty
  * **Example** (Creating commands)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Argument, Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -585,11 +604,7 @@ export const isCommand = (u: unknown): u is Command.Any => Predicate.hasProperty
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Simple command with no configuration
@@ -653,13 +668,13 @@ export const make: {
   <Name extends string, const Config extends Command.Config>(
     name: Name,
     config: Config
-  ): Command<Name, Command.Config.Infer<Config>, {}, never, never>
+  ): Command<Name, Command.Config.Infer<Config>, {}, never, never, ConfigServices<Config>>
 
   <Name extends string, const Config extends Command.Config, R, E>(
     name: Name,
     config: Config,
     handler: (config: Command.Config.Infer<Config>) => Effect.Effect<void, E, R>
-  ): Command<Name, Command.Config.Infer<Config>, {}, E, Exclude<R, BuiltInSettingContext>>
+  ): Command<Name, Command.Config.Infer<Config>, {}, E, Exclude<R, BuiltInSettingContext>, ConfigServices<Config>>
 } = ((
   name: string,
   config?: Command.Config,
@@ -689,14 +704,12 @@ export const make: {
  * **Example** (Adding command handlers)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -704,11 +717,7 @@ export const make: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Command without initial handler
@@ -739,17 +748,17 @@ export const make: {
 export const withHandler: {
   <A, R, E>(
     handler: (value: A) => Effect.Effect<void, E, R>
-  ): <Name extends string, XR, XE, ContextInput>(
-    self: Command<Name, A, ContextInput, XE, XR>
-  ) => Command<Name, A, ContextInput, XE | E, Exclude<R, BuiltInSettingContext>>
-  <Name extends string, A, XR, XE, R, E, ContextInput>(
-    self: Command<Name, A, ContextInput, XE, XR>,
+  ): <Name extends string, XR, XE, ContextInput, RParse>(
+    self: Command<Name, A, ContextInput, XE, XR, RParse>
+  ) => Command<Name, A, ContextInput, XE | E, Exclude<R, BuiltInSettingContext>, RParse>
+  <Name extends string, A, XR, XE, R, E, ContextInput, RParse = never>(
+    self: Command<Name, A, ContextInput, XE, XR, RParse>,
     handler: (value: A) => Effect.Effect<void, E, R>
-  ): Command<Name, A, ContextInput, XE | E, Exclude<R, BuiltInSettingContext>>
-} = dual(2, <Name extends string, A, XR, XE, R, E, ContextInput>(
-  self: Command<Name, A, ContextInput, XE, XR>,
+  ): Command<Name, A, ContextInput, XE | E, Exclude<R, BuiltInSettingContext>, RParse>
+} = dual(2, <Name extends string, A, XR, XE, R, E, ContextInput, RParse>(
+  self: Command<Name, A, ContextInput, XE, XR, RParse>,
   handler: (value: A) => Effect.Effect<void, E, R>
-): Command<Name, A, ContextInput, XE | E, Exclude<R, BuiltInSettingContext>> =>
+): Command<Name, A, ContextInput, XE | E, Exclude<R, BuiltInSettingContext>, RParse> =>
   makeCommand({ ...toImpl(self), handle: handler } as any))
 
 /**
@@ -765,9 +774,9 @@ export const withHandler: {
  * `withHandler` keeps them.
  *
  * A `CliError` failure is shown with the command help, like a parse error.
- * Fail with `CliError.ValidationError` to supply the message. Any other
- * failure is reported like a handler failure: `runWith` fails with the
- * original error and does not show help, an error with
+ * Fail with `CliError.ValidationError` to supply the message and exit with
+ * code `2`. Any other failure is reported like a handler failure: `runWith`
+ * fails with the original error and does not show help, an error with
  * `CliError.userMessage` is rendered unless `renderErrors` is `false`, and
  * the error type is added to the command's error type. Use your own tagged
  * errors when callers need to tell the failures apart, for example to map
@@ -785,15 +794,13 @@ export const withHandler: {
  * **Example** (Rejecting mutually exclusive flags)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { CliError, Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  * import { TestConsole } from "effect/testing"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   TestConsole.layer,
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
@@ -802,11 +809,7 @@ export const withHandler: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const download = Command.make("download", {
@@ -837,15 +840,13 @@ export const withHandler: {
  * **Example** (Failing with a domain error)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Schema, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Schema, Terminal } from "effect"
  * import { CliError, Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  * import { TestConsole } from "effect/testing"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   TestConsole.layer,
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
@@ -854,11 +855,7 @@ export const withHandler: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * class ConflictingFlags extends Schema.TaggedError<ConflictingFlags>()("ConflictingFlags", {
@@ -894,21 +891,21 @@ export const withHandler: {
  * @since 4.1.0
  */
 export const validate: {
-  <Input, E2 = CliError.CliError>(
-    f: (input: Input) => Effect.Effect<void, E2, Environment>
-  ): <Name extends string, ContextInput, E, R>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E | Exclude<E2, CliError.CliError>, R>
-  <Name extends string, Input, ContextInput, E, R, E2 = CliError.CliError>(
-    self: Command<Name, Input, ContextInput, E, R>,
-    f: (input: Input) => Effect.Effect<void, E2, Environment>
-  ): Command<Name, Input, ContextInput, E | Exclude<E2, CliError.CliError>, R>
-} = dual(2, <Name extends string, Input, ContextInput, E, R, E2>(
-  self: Command<Name, Input, ContextInput, E, R>,
-  f: (input: Input) => Effect.Effect<void, E2, Environment>
-): Command<Name, Input, ContextInput, E | Exclude<E2, CliError.CliError>, R> => {
+  <Input, E2 = CliError.CliError, R2 = never>(
+    f: (input: Input) => Effect.Effect<void, E2, Environment | R2>
+  ): <Name extends string, ContextInput, RParse, E, R>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E | Exclude<E2, CliError.CliError>, R, RParse | Exclude<R2, Environment>>
+  <Name extends string, Input, ContextInput, E, R, E2 = CliError.CliError, RParse = never, R2 = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
+    f: (input: Input) => Effect.Effect<void, E2, Environment | R2>
+  ): Command<Name, Input, ContextInput, E | Exclude<E2, CliError.CliError>, R, RParse | Exclude<R2, Environment>>
+} = dual(2, <Name extends string, Input, ContextInput, RParse, E, R, E2, R2>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
+  f: (input: Input) => Effect.Effect<void, E2, Environment | R2>
+): Command<Name, Input, ContextInput, E | Exclude<E2, CliError.CliError>, R, RParse | R2> => {
   const impl = toImpl(self)
-  return makeCommand<Name, Input, E | E2 | CliError.CliError, R, ContextInput>({
+  return makeCommand<Name, Input, E | E2 | CliError.CliError, R, ContextInput, RParse | R2>({
     ...impl,
     parse: (raw) => Effect.tap(impl.parse(raw), f)
   }) as any
@@ -977,14 +974,12 @@ const normalizeSubcommandEntries = (
  * **Example** (Adding subcommands)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -992,11 +987,7 @@ const normalizeSubcommandEntries = (
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Parent command with shared flags
@@ -1039,14 +1030,15 @@ const normalizeSubcommandEntries = (
 export const withSubcommands: {
   <const Subcommands extends ReadonlyArray<Command.SubcommandEntry>>(
     subcommands: Subcommands
-  ): <Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
+  ): <Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
   ) => Command<
     Name,
     Simplify<Input | ContextInput>,
     ContextInput,
     E | ExtractSubcommandErrors<Subcommands>,
-    R | Exclude<ExtractSubcommandContext<Subcommands>, CommandContext<Name>>
+    R | Exclude<HandlerServices<ExtractSubcommand<Subcommands[number]>>, CommandContext<Name>>,
+    RParse | ParserServices<ExtractSubcommand<Subcommands[number]>>
   >
   <
     Name extends string,
@@ -1054,16 +1046,18 @@ export const withSubcommands: {
     E,
     R,
     ContextInput,
-    const Subcommands extends ReadonlyArray<Command.SubcommandEntry>
+    const Subcommands extends ReadonlyArray<Command.SubcommandEntry>,
+    RParse = never
   >(
-    self: Command<Name, Input, ContextInput, E, R>,
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     subcommands: Subcommands
   ): Command<
     Name,
     Simplify<Input | ContextInput>,
     ContextInput,
     E | ExtractSubcommandErrors<Subcommands>,
-    R | Exclude<ExtractSubcommandContext<Subcommands>, CommandContext<Name>>
+    R | Exclude<HandlerServices<ExtractSubcommand<Subcommands[number]>>, CommandContext<Name>>,
+    RParse | ParserServices<ExtractSubcommand<Subcommands[number]>>
   >
 } = dual(2, <
   Name extends string,
@@ -1071,16 +1065,18 @@ export const withSubcommands: {
   E,
   R,
   ContextInput,
+  RParse,
   const Subcommands extends ReadonlyArray<Command.SubcommandEntry>
 >(
-  self: Command<Name, Input, ContextInput, E, R>,
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   subcommands: Subcommands
 ): Command<
   Name,
   Simplify<Input | ContextInput>,
   ContextInput,
   E | ExtractSubcommandErrors<Subcommands>,
-  R | Exclude<ExtractSubcommandContext<Subcommands>, CommandContext<Name>>
+  R | Exclude<HandlerServices<ExtractSubcommand<Subcommands[number]>>, CommandContext<Name>>,
+  RParse | ParserServices<ExtractSubcommand<Subcommands[number]>>
 > => {
   const normalized = normalizeSubcommandEntries(subcommands)
   checkForDuplicateFlags(self, normalized.flat)
@@ -1161,36 +1157,39 @@ export const withSubcommands: {
 export const withSharedFlags: {
   <const SharedFlags extends Command.FlagConfig>(
     sharedFlags: SharedFlags
-  ): <Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
+  ): <Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
   ) => Command<
     Name,
     Simplify<Input & Command.Config.Infer<SharedFlags>>,
     Simplify<ContextInput & Command.Config.Infer<SharedFlags>>,
     E,
-    R
+    R,
+    RParse | ConfigServices<SharedFlags>
   >
-  <Name extends string, Input, E, R, ContextInput, const SharedFlags extends Command.FlagConfig>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  <Name extends string, Input, E, R, ContextInput, const SharedFlags extends Command.FlagConfig, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     sharedFlags: SharedFlags
   ): Command<
     Name,
     Simplify<Input & Command.Config.Infer<SharedFlags>>,
     Simplify<ContextInput & Command.Config.Infer<SharedFlags>>,
     E,
-    R
+    R,
+    RParse | ConfigServices<SharedFlags>
   >
 } = dual(
   2,
-  <Name extends string, Input, E, R, ContextInput, const SharedFlags extends Command.FlagConfig>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  <Name extends string, Input, E, R, ContextInput, const SharedFlags extends Command.FlagConfig, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     sharedFlags: SharedFlags
   ): Command<
     Name,
     Simplify<Input & Command.Config.Infer<SharedFlags>>,
     Simplify<ContextInput & Command.Config.Infer<SharedFlags>>,
     E,
-    R
+    R,
+    RParse | ConfigServices<SharedFlags>
   > => {
     const impl = toImpl(self)
     const sharedConfig = parseConfig(sharedFlags)
@@ -1208,7 +1207,7 @@ export const withSharedFlags: {
 
     const parseShared = makeParser(sharedConfig, { allowLeftovers: true }) as (
       input: ParsedTokens
-    ) => Effect.Effect<SharedInput, CliError.CliError, Environment>
+    ) => Effect.Effect<SharedInput, CliError.CliError, Environment | ConfigServices<SharedFlags>>
 
     const parse = Effect.fnUntraced(function*(raw: ParsedTokens) {
       const base = yield* impl.parse(raw)
@@ -1259,22 +1258,37 @@ export const withSharedFlags: {
  * @since 4.0.0
  */
 export const withGlobalFlags: {
-  <const GlobalFlags extends ReadonlyArray<GlobalFlag.GlobalFlag<any>>>(
+  <const GlobalFlags extends ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>>(
     globalFlags: GlobalFlags
-  ): <Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E, Exclude<R, ExtractGlobalFlagContext<GlobalFlags>>>
+  ): <Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<
+    Name,
+    Input,
+    ContextInput,
+    E,
+    Exclude<R, ExtractGlobalFlagContext<GlobalFlags>>,
+    RParse | ConfigServices<GlobalFlags[number]["flag"]>
+  >
   <
     Name extends string,
     Input,
     E,
     R,
     ContextInput,
-    const GlobalFlags extends ReadonlyArray<GlobalFlag.GlobalFlag<any>>
+    const GlobalFlags extends ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>,
+    RParse = never
   >(
-    self: Command<Name, Input, ContextInput, E, R>,
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     globalFlags: GlobalFlags
-  ): Command<Name, Input, ContextInput, E, Exclude<R, ExtractGlobalFlagContext<GlobalFlags>>>
+  ): Command<
+    Name,
+    Input,
+    ContextInput,
+    E,
+    Exclude<R, ExtractGlobalFlagContext<GlobalFlags>>,
+    RParse | ConfigServices<GlobalFlags[number]["flag"]>
+  >
 } = dual(
   2,
   <
@@ -1283,11 +1297,19 @@ export const withGlobalFlags: {
     E,
     R,
     ContextInput,
-    const GlobalFlags extends ReadonlyArray<GlobalFlag.GlobalFlag<any>>
+    const GlobalFlags extends ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>,
+    RParse = never
   >(
-    self: Command<Name, Input, ContextInput, E, R>,
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     globalFlags: GlobalFlags
-  ): Command<Name, Input, ContextInput, E, Exclude<R, ExtractGlobalFlagContext<GlobalFlags>>> => {
+  ): Command<
+    Name,
+    Input,
+    ContextInput,
+    E,
+    Exclude<R, ExtractGlobalFlagContext<GlobalFlags>>,
+    RParse | ConfigServices<GlobalFlags[number]["flag"]>
+  > => {
     const impl = toImpl(self)
     const next = Array.from(new Set([...impl.globalFlags, ...globalFlags]))
     return makeCommand({ ...impl, globalFlags: next }) as any
@@ -1295,16 +1317,15 @@ export const withGlobalFlags: {
 )
 
 // Type extractors for subcommand arrays - T[number] gives union of all elements
-type ExtractGlobalFlagContext<T extends ReadonlyArray<GlobalFlag.GlobalFlag<any>>> = T[number] extends infer F
-  ? F extends GlobalFlag.Setting<infer Id, infer _A> ? GlobalFlag.Setting.Identifier<Id>
+type ExtractGlobalFlagContext<T extends ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>> = T[number] extends infer F
+  ? F extends GlobalFlag.Setting<infer Id, infer _A, infer _R> ? GlobalFlag.Setting.Identifier<Id>
   : never
   : never
 type BuiltInSettingContext = ExtractGlobalFlagContext<typeof GlobalFlag.BuiltIns>
-type ExtractSubcommand<T> = T extends Command<infer _Name, infer _Input, infer _CI, infer _E, infer _R> ? T
+type ExtractSubcommand<T> = T extends Command.Any ? T
   : T extends Command.SubcommandGroup<infer Commands> ? Commands[number]
   : never
 type ExtractSubcommandErrors<T extends ReadonlyArray<Command.SubcommandEntry>> = Error<ExtractSubcommand<T[number]>>
-type ExtractSubcommandContext<T extends ReadonlyArray<Command.SubcommandEntry>> = Services<ExtractSubcommand<T[number]>>
 
 /**
  * Sets the description for a command.
@@ -1317,14 +1338,12 @@ type ExtractSubcommandContext<T extends ReadonlyArray<Command.SubcommandEntry>> 
  * **Example** (Setting descriptions)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1332,11 +1351,7 @@ type ExtractSubcommandContext<T extends ReadonlyArray<Command.SubcommandEntry>> 
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const output: Array<string> = []
@@ -1360,15 +1375,15 @@ type ExtractSubcommandContext<T extends ReadonlyArray<Command.SubcommandEntry>> 
  * @since 4.0.0
  */
 export const withDescription: {
-  (description: string): <const Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E, R>
-  <const Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  (description: string): <const Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E, R, RParse>
+  <const Name extends string, Input, E, R, ContextInput, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     description: string
-  ): Command<Name, Input, ContextInput, E, R>
-} = dual(2, <const Name extends string, Input, E, R, ContextInput>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E, R, RParse>
+} = dual(2, <const Name extends string, Input, E, R, ContextInput, RParse>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   description: string
 ) => makeCommand({ ...toImpl(self), description }))
 
@@ -1386,15 +1401,15 @@ export const withDescription: {
  * @since 4.0.0
  */
 export const withShortDescription: {
-  (shortDescription: string): <const Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E, R>
-  <const Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  (shortDescription: string): <const Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E, R, RParse>
+  <const Name extends string, Input, E, R, ContextInput, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     shortDescription: string
-  ): Command<Name, Input, ContextInput, E, R>
-} = dual(2, <const Name extends string, Input, E, R, ContextInput>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E, R, RParse>
+} = dual(2, <const Name extends string, Input, E, R, ContextInput, RParse>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   shortDescription: string
 ) => makeCommand({ ...toImpl(self), shortDescription }))
 
@@ -1411,15 +1426,15 @@ export const withShortDescription: {
  * @since 4.0.0
  */
 export const withAlias: {
-  (alias: string): <const Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E, R>
-  <const Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  (alias: string): <const Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E, R, RParse>
+  <const Name extends string, Input, E, R, ContextInput, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     alias: string
-  ): Command<Name, Input, ContextInput, E, R>
-} = dual(2, <const Name extends string, Input, E, R, ContextInput>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E, R, RParse>
+} = dual(2, <const Name extends string, Input, E, R, ContextInput, RParse>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   alias: string
 ) => makeCommand({ ...toImpl(self), alias }))
 
@@ -1454,10 +1469,10 @@ export const withAlias: {
  * @category combinators
  * @since 4.0.0
  */
-export const unlisted = <const Name extends string, Input, E, R, ContextInput>(
-  self: Command<Name, Input, ContextInput, E, R>
-): Command<Name, Input, ContextInput, E, R> =>
-  makeCommand({ ...toImpl(self), unlisted: true }) as Command<Name, Input, ContextInput, E, R>
+export const unlisted = <const Name extends string, Input, E, R, ContextInput, RParse = never>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>
+): Command<Name, Input, ContextInput, E, R, RParse> =>
+  makeCommand({ ...toImpl(self), unlisted: true }) as Command<Name, Input, ContextInput, E, R, RParse>
 
 /**
  * Adds a custom annotation to a command.
@@ -1486,16 +1501,16 @@ export const annotate: {
   <I, S>(
     service: Context.Key<I, S>,
     value: NoInfer<S>
-  ): <Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E, R>
-  <Name extends string, Input, E, R, ContextInput, I, S>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  ): <Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E, R, RParse>
+  <Name extends string, Input, E, R, ContextInput, I, S, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     service: Context.Key<I, S>,
     value: NoInfer<S>
-  ): Command<Name, Input, ContextInput, E, R>
-} = dual(3, <Name extends string, Input, E, R, ContextInput, I, S>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E, R, RParse>
+} = dual(3, <Name extends string, Input, E, R, ContextInput, RParse, I, S>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   service: Context.Key<I, S>,
   value: NoInfer<S>
 ) => {
@@ -1530,15 +1545,15 @@ export const annotate: {
 export const annotateMerge: {
   <I>(
     annotations: Context.Context<I>
-  ): <Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E, R>
-  <Name extends string, Input, E, R, ContextInput, I>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  ): <Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E, R, RParse>
+  <Name extends string, Input, E, R, ContextInput, I, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     annotations: Context.Context<I>
-  ): Command<Name, Input, ContextInput, E, R>
-} = dual(2, <Name extends string, Input, E, R, ContextInput, I>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E, R, RParse>
+} = dual(2, <Name extends string, Input, E, R, ContextInput, RParse, I>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   annotations: Context.Context<I>
 ) => {
   const impl = toImpl(self)
@@ -1595,17 +1610,17 @@ export const withExamples: {
     examples:
       | ReadonlyArray<Command.Example>
       | ((context: { readonly commandPath: ReadonlyArray<string> }) => ReadonlyArray<Command.Example>)
-  ): <const Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E, R>
-  <const Name extends string, Input, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  ): <const Name extends string, Input, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E, R, RParse>
+  <const Name extends string, Input, E, R, ContextInput, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     examples:
       | ReadonlyArray<Command.Example>
       | ((context: { readonly commandPath: ReadonlyArray<string> }) => ReadonlyArray<Command.Example>)
-  ): Command<Name, Input, ContextInput, E, R>
-} = dual(2, <const Name extends string, Input, E, R, ContextInput>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E, R, RParse>
+} = dual(2, <const Name extends string, Input, E, R, ContextInput, RParse>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   examples:
     | ReadonlyArray<Command.Example>
     | ((context: { readonly commandPath: ReadonlyArray<string> }) => ReadonlyArray<Command.Example>)
@@ -1620,12 +1635,12 @@ export const withExamples: {
 /* ========================================================================== */
 
 // Internal helper: transforms a command's handler while preserving other properties
-const mapHandler = <Name extends string, Input, E, R, ContextInput, E2, R2>(
-  self: Command<Name, Input, ContextInput, E, R>,
+const mapHandler = <Name extends string, Input, E, R, ContextInput, RParse, E2, R2>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   f: (handler: Effect.Effect<void, E | CliError.CliError, R | Environment>, input: Input) => Effect.Effect<void, E2, R2>
-): Command<Name, Input, ContextInput, E | E2, R2> => {
+): Command<Name, Input, ContextInput, E | E2, R2, RParse> => {
   const impl = toImpl(self)
-  return makeCommand<Name, Input, E | E2, R2, ContextInput>({
+  return makeCommand<Name, Input, E | E2, R2, ContextInput, RParse>({
     ...impl,
     handle: (input, path) => f(impl.handle(input, path), input)
   })
@@ -1635,17 +1650,20 @@ const mapHandler = <Name extends string, Input, E, R, ContextInput, E2, R2>(
  * Provides the handler of a command with the services produced by a layer
  * that optionally depends on the command-line input to be created.
  *
+ * **Gotchas**
+ *
+ * Parsing and validation run before this layer is available. Provide their
+ * services to the effect returned by `Command.run` or `Command.runWith`.
+ *
  * **Example** (Providing command services)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, PlatformError, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, PlatformError, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1653,11 +1671,7 @@ const mapHandler = <Name extends string, Input, E, R, ContextInput, E2, R2>(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const output: Array<string> = []
@@ -1700,18 +1714,18 @@ export const provide: {
     options?: {
       readonly local?: boolean | undefined
     } | undefined
-  ): <const Name extends string, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E | LE, Exclude<R, LA> | LR>
-  <const Name extends string, Input, E, R, ContextInput, LA, LE, LR>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  ): <const Name extends string, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E | LE, Exclude<R, LA> | LR, RParse>
+  <const Name extends string, Input, E, R, ContextInput, LA, LE, LR, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     layer: Layer.Layer<LA, LE, LR> | ((input: Input) => Layer.Layer<LA, LE, LR>),
     options?: {
       readonly local?: boolean | undefined
     } | undefined
-  ): Command<Name, Input, ContextInput, E | LE, Exclude<R, LA> | LR>
-} = dual((args) => isCommand(args[0]), <const Name extends string, Input, E, R, ContextInput, LA, LE, LR>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E | LE, Exclude<R, LA> | LR, RParse>
+} = dual((args) => isCommand(args[0]), <const Name extends string, Input, E, R, ContextInput, RParse, LA, LE, LR>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   layer: Layer.Layer<LA, LE, LR> | ((input: Input) => Layer.Layer<LA, LE, LR>),
   options?: { readonly local?: boolean | undefined } | undefined
 ) =>
@@ -1737,16 +1751,16 @@ export const provideSync: {
   <I, S, Input>(
     service: Context.Key<I, S>,
     implementation: S | ((input: Input) => S)
-  ): <const Name extends string, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E, Exclude<R, I>>
-  <const Name extends string, Input, E, R, ContextInput, I, S>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  ): <const Name extends string, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E, Exclude<R, I>, RParse>
+  <const Name extends string, Input, E, R, ContextInput, I, S, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     service: Context.Key<I, S>,
     implementation: S | ((input: Input) => S)
-  ): Command<Name, Input, ContextInput, E, Exclude<R, I>>
-} = dual(3, <const Name extends string, Input, E, R, ContextInput, I, S>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E, Exclude<R, I>, RParse>
+} = dual(3, <const Name extends string, Input, E, R, ContextInput, RParse, I, S>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   service: Context.Key<I, S>,
   implementation: S | ((input: Input) => S)
 ) =>
@@ -1778,16 +1792,16 @@ export const provideEffect: {
   <I, S, Input, R2, E2>(
     service: Context.Key<I, S>,
     effect: Effect.Effect<S, E2, R2> | ((input: Input) => Effect.Effect<S, E2, R2>)
-  ): <const Name extends string, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E | E2, Exclude<R, I> | R2>
-  <const Name extends string, Input, E, R, ContextInput, I, S, R2, E2>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  ): <const Name extends string, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E | E2, Exclude<R, I> | R2, RParse>
+  <const Name extends string, Input, E, R, ContextInput, I, S, R2, E2, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     service: Context.Key<I, S>,
     effect: Effect.Effect<S, E2, R2> | ((input: Input) => Effect.Effect<S, E2, R2>)
-  ): Command<Name, Input, ContextInput, E | E2, Exclude<R, I> | R2>
-} = dual(3, <const Name extends string, Input, E, R, ContextInput, I, S, R2, E2>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E | E2, Exclude<R, I> | R2, RParse>
+} = dual(3, <const Name extends string, Input, E, R, ContextInput, RParse, I, S, R2, E2>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   service: Context.Key<I, S>,
   effect: Effect.Effect<S, E2, R2> | ((input: Input) => Effect.Effect<S, E2, R2>)
 ) =>
@@ -1808,15 +1822,15 @@ export const provideEffect: {
 export const provideEffectDiscard: {
   <_, Input, E2, R2>(
     effect: Effect.Effect<_, E2, R2> | ((input: Input) => Effect.Effect<_, E2, R2>)
-  ): <const Name extends string, E, R, ContextInput>(
-    self: Command<Name, Input, ContextInput, E, R>
-  ) => Command<Name, Input, ContextInput, E | E2, R | R2>
-  <const Name extends string, Input, E, R, ContextInput, _, E2, R2>(
-    self: Command<Name, Input, ContextInput, E, R>,
+  ): <const Name extends string, E, R, ContextInput, RParse>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Command<Name, Input, ContextInput, E | E2, R | R2, RParse>
+  <const Name extends string, Input, E, R, ContextInput, _, E2, R2, RParse = never>(
+    self: Command<Name, Input, ContextInput, E, R, RParse>,
     effect: Effect.Effect<_, E2, R2> | ((input: Input) => Effect.Effect<_, E2, R2>)
-  ): Command<Name, Input, ContextInput, E | E2, R | R2>
-} = dual(2, <const Name extends string, Input, E, R, ContextInput, _, E2, R2>(
-  self: Command<Name, Input, ContextInput, E, R>,
+  ): Command<Name, Input, ContextInput, E | E2, R | R2, RParse>
+} = dual(2, <const Name extends string, Input, E, R, ContextInput, RParse, _, E2, R2>(
+  self: Command<Name, Input, ContextInput, E, R, RParse>,
   effect: Effect.Effect<_, E2, R2> | ((input: Input) => Effect.Effect<_, E2, R2>)
 ) =>
   mapHandler(self, (handler, input) => Effect.andThen(typeof effect === "function" ? effect(input) : effect, handler)))
@@ -1836,14 +1850,12 @@ export const provideEffectDiscard: {
  * **Example** (Constructing command arguments)
  *
  * ```ts import.meta.vitest
- * import { Console, Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Console, Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1851,11 +1863,7 @@ export const provideEffectDiscard: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const command = Command.make("app")
@@ -1875,17 +1883,17 @@ export const provideEffectDiscard: {
  * @category running
  * @since 4.0.0
  */
-export const wizard = <Name extends string, Input, E, R, ContextInput>(
-  command: Command<Name, Input, ContextInput, E, R>,
+export const wizard = <Name extends string, Input, E, R, ContextInput, RParse = never>(
+  command: Command<Name, Input, ContextInput, E, R, RParse>,
   options?: {
     readonly prefix?: ReadonlyArray<string> | undefined
   } | undefined
-): Effect.Effect<Array<string>, CliError.CliError | Terminal.QuitError, Environment> =>
+): Effect.Effect<Array<string>, CliError.CliError | Terminal.QuitError, Environment | RParse> =>
   Effect.map(Wizard.run(command, options), (result) => result.args)
 
 const getOutOfScopeGlobalFlagErrors = (
-  allFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>,
-  activeFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>,
+  allFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>,
+  activeFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>,
   flagMap: Record<string, ReadonlyArray<string>>,
   commandPath: ReadonlyArray<string>
 ): ReadonlyArray<CliError.UnrecognizedOption> => {
@@ -1922,8 +1930,8 @@ const getOutOfScopeGlobalFlagErrors = (
   return errors
 }
 
-const showHelp = <Name extends string, Input, E, R, ContextInput>(
-  command: Command<Name, Input, ContextInput, E, R>,
+const showHelp = <Name extends string, Input, E, R, ContextInput, RParse>(
+  command: Command<Name, Input, ContextInput, E, R, RParse>,
   error: CliError.ShowHelp,
   renderErrors: boolean
 ): Effect.Effect<void, CliError.CliError, Environment> =>
@@ -1969,7 +1977,6 @@ const showUserError = (error: object, userMessage: string): Effect.Effect<void> 
  * ```ts import.meta.vitest
  * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
@@ -1984,11 +1991,7 @@ const showUserError = (error: object, userMessage: string): Effect.Effect<void> 
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const output: Array<string> = []
@@ -2018,18 +2021,18 @@ export const run: {
   (config: {
     readonly version: string
     readonly renderErrors?: boolean | undefined
-  }): <Name extends string, Input, E, R, ContextInput>(
-    command: Command<Name, Input, ContextInput, E, R>
-  ) => Effect.Effect<void, E | CliError.CliError, R | Environment>
-  <Name extends string, Input, E, R, ContextInput>(
-    command: Command<Name, Input, ContextInput, E, R>,
+  }): <Name extends string, Input, E, R, ContextInput, RParse>(
+    command: Command<Name, Input, ContextInput, E, R, RParse>
+  ) => Effect.Effect<void, E | CliError.CliError, R | RParse | Environment | Stdio.Stdio>
+  <Name extends string, Input, E, R, ContextInput, RParse = never>(
+    command: Command<Name, Input, ContextInput, E, R, RParse>,
     config: {
       readonly version: string
       readonly renderErrors?: boolean | undefined
     }
-  ): Effect.Effect<void, E | CliError.CliError, R | Environment>
-} = dual(2, <Name extends string, Input, E, R, ContextInput>(
-  command: Command<Name, Input, ContextInput, E, R>,
+  ): Effect.Effect<void, E | CliError.CliError, R | RParse | Environment | Stdio.Stdio>
+} = dual(2, <Name extends string, Input, E, R, ContextInput, RParse>(
+  command: Command<Name, Input, ContextInput, E, R, RParse>,
   config: {
     readonly version: string
     readonly renderErrors?: boolean | undefined
@@ -2060,14 +2063,12 @@ export const run: {
  * **Example** (Running commands with explicit arguments)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -2075,11 +2076,7 @@ export const run: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const output: Array<string> = []
@@ -2108,15 +2105,15 @@ export const run: {
  * @category running
  * @since 4.0.0
  */
-export const runWith = <const Name extends string, Input, E, R, ContextInput>(
-  command: Command<Name, Input, ContextInput, E, R>,
+export const runWith = <const Name extends string, Input, E, R, ContextInput, RParse = never>(
+  command: Command<Name, Input, ContextInput, E, R, RParse>,
   config: {
     readonly version: string
     readonly renderErrors?: boolean | undefined
   }
 ): (
   input: ReadonlyArray<string>
-) => Effect.Effect<void, Exclude<E, Terminal.QuitError> | CliError.CliError, R | Environment> => {
+) => Effect.Effect<void, Exclude<E, Terminal.QuitError> | CliError.CliError, R | RParse | Environment> => {
   const commandImpl = toImpl(command)
   return Effect.fnUntraced(
     function*(args: ReadonlyArray<string>) {

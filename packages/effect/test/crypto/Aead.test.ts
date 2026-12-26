@@ -263,7 +263,7 @@ describe("Aead", () => {
 
     it.effect("rejects bad nonces and short ciphertexts before implementations, as layerWebCrypto does", () => {
       const { calls, layer } = recorded()
-      const failures = (layer: Layer.Layer<Aead.Aead, never, SecureRandom.SecureRandom>) =>
+      const failures = (layer: Layer.Layer<Aead.Aead>) =>
         Effect.gen(function*() {
           const aead = yield* Aead.Aead
           const errors: Array<readonly [string, string, string]> = []

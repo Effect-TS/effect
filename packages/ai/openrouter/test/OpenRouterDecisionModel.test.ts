@@ -775,6 +775,33 @@ describe("OpenRouterDecisionModel", () => {
       assert.strictEqual(error.reason._tag, "InvalidOutputError")
     }))
 
+  it.effect("decideSettled preserves the probability when classification is refused", () =>
+    Effect.gen(function*() {
+      const definition = Decision.make({
+        input: Ticket,
+        decisions: {
+          plain: TicketTriage.decisions.urgent,
+          act: TicketTriage.decisions.department
+        }
+      })
+      const { outcomes } = yield* DecisionModel.decideSettled(definition, { input: ticket }).pipe(
+        Effect.provide(OpenRouterDecisionModel.layer({ model: "test/decision-model" })),
+        Effect.provide(makeClientLayer((request) =>
+          Effect.succeed(jsonResponse(request, {
+            model: "test/decision-model",
+            answers: {
+              plain: { type: "noul", noul: 0.99 },
+              act: { type: "refusal" }
+            },
+            usage: { input_tokens: 10, output_tokens: 5 }
+          }))
+        ))
+      )
+
+      assert.deepStrictEqual(outcomes.plain, Result.succeed({ probability: 0.99 }))
+      assert.isTrue(Result.isFailure(outcomes.act) && outcomes.act.failure.reason === "Refused")
+    }))
+
   it.effect("decideSettled reports choice and score answers without probabilities as NoDistribution", () =>
     Effect.gen(function*() {
       const { probabilities: _choice, ...department } = decisionsResponse.answers.department

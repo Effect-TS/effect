@@ -1174,6 +1174,71 @@ describe("SqlMessageStorage", () => {
           expect(yield* sql`SELECT id FROM cluster_messages WHERE request_id = ${requestId}`).toEqual([])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
+      it.effect("clearAddress clears nothing once the expected request is gone", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const save = Effect.gen(function*() {
+            const request = yield* makeRequest({
+              rpc: PrimaryKeyTest,
+              payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
+            })
+            const result = yield* storage.saveRequest(request)
+            assert.strictEqual(result._tag, "Success")
+            return request.envelope
+          })
+          const first = yield* save
+          yield* storage.clearAddress(first.address, { expectedRequestId: first.requestId })
+          const second = yield* save
+          yield* storage.clearAddress(first.address, { expectedRequestId: first.requestId })
+          const stored = yield* storage.requestsForAddress({ address: first.address, tag: PrimaryKeyTest._tag })
+          assert.deepStrictEqual(stored.map(({ requestId }) => requestId), [String(second.requestId)])
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
+      it.effect("processedRequests pages through a tag's completed requests by reply id", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const cutoff = Date.UTC(2026, 0, 1)
+          const save = Effect.fnUntraced(function*(
+            entityId: string,
+            completedAt: number,
+            options?: Parameters<typeof makeRequest>[0]
+          ) {
+            const request = yield* makeRequest({ entityId, ...options })
+            yield* storage.saveRequest(request)
+            yield* storage.saveReply(yield* makeReply(request, completedAt))
+            return String(request.envelope.requestId)
+          })
+          // Collations may ignore case; 17- and 18-digit reply ids distinguish numeric from text ordering.
+          const lowerTag = Rpc.make("getuser", { payload: { id: Schema.Number } })
+          yield* save("1", Date.UTC(2025, 4, 1), { entityType: "TEST" })
+          yield* save("2", Date.UTC(2025, 4, 2), { rpc: lowerTag })
+          const second = yield* save("3", Date.UTC(2025, 10, 1))
+          const first = yield* save("4", Date.UTC(2025, 5, 1))
+          yield* save("5", cutoff)
+
+          const page = (limit: number, after?: Snowflake.Snowflake) =>
+            storage.processedRequests({
+              entityType: "test",
+              tag: GetUserRpc._tag,
+              completedBefore: cutoff,
+              after,
+              limit
+            })
+          const seen: Array<string> = []
+          let after: Snowflake.Snowflake | undefined
+          while (true) {
+            const [next] = yield* page(1, after)
+            if (!next) break
+            seen.push(next.request.requestId)
+            after = next.replyId
+          }
+          assert.deepStrictEqual(seen, [first, second])
+          assert.deepStrictEqual((yield* page(Infinity)).map(({ request }) => request.requestId), [first, second])
+          assert.deepStrictEqual(yield* page(0.5), [])
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
       it.effect("deleteProcessed takes an unbounded, extreme or fractional cutoff", () =>
         Effect.gen(function*() {
           yield* truncate

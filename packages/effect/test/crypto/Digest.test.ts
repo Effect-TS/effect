@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import * as Digest from "effect/crypto/Digest"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
+import * as Stream from "effect/Stream"
 import * as NodeCrypto from "node:crypto"
 import { encode } from "../utils/crypto.ts"
 
@@ -58,4 +59,29 @@ describe("Digest", () => {
         assert.strictEqual(yield* digest.digestHex(Digest.md5, data), expected, `length ${length}`)
       }
     }).pipe(Effect.provide(Digest.layerWebCrypto)))
+
+  it.effect("sink hashes all chunks and can be reused", () =>
+    Effect.gen(function*() {
+      const digest = yield* Digest.Digest
+      const chunks = Stream.make(encode("a"), encode(""), encode("bc"))
+      // RFC 1321 and FIPS 180-2 "abc" vectors.
+      for (
+        const [algorithm, hex] of [
+          [Digest.md5, "900150983cd24fb0d6963f7d28e17f72"],
+          [Digest.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]
+        ] as const
+      ) {
+        const sink = digest.sink(algorithm)
+        assert.strictEqual(Hex.encode(yield* Stream.run(chunks, sink)), hex)
+        assert.strictEqual(Hex.encode(yield* Stream.run(chunks, sink)), hex)
+      }
+    }).pipe(Effect.provide(Digest.layerWebCrypto)))
+
+  it("makeHasher continues after a digest", () => {
+    const data = encode("1234567890".repeat(8))
+    const hasher = Digest.makeHasher(Digest.md5).update(data.subarray(0, 70))
+    const prefix = hasher.digest()
+    assert.strictEqual(Hex.encode(hasher.update(data.subarray(70)).digest()), "57edf4a22be3c955ac49da2e2107b67a")
+    assert.deepStrictEqual(prefix, Digest.digestSync(Digest.md5, data.subarray(0, 70)))
+  })
 })

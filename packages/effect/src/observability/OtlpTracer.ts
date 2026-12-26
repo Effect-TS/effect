@@ -72,7 +72,8 @@ export const make: (
     readonly maxQueueSize?: number | undefined
     /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
     readonly concurrency?: Concurrency | undefined
-    readonly onDrop?: ((count: number) => void) | undefined
+    /** Called synchronously when items are dropped before being sent, with the reason. */
+    readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
     readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
     readonly shutdownTimeout?: Duration.Input | undefined
     /**
@@ -244,7 +245,8 @@ export const layer: (options: {
   readonly maxQueueSize?: number | undefined
   /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
   readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
   readonly shutdownTimeout?: Duration.Input | undefined
   /**
@@ -304,7 +306,8 @@ export const layerFromConfig = (options?: {
   readonly headers?: Headers.Input | undefined
   /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
   readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
 }): Layer.Layer<Exporter.Flusher, never, HttpClient.HttpClient | OtlpSerialization> =>
   Effect.gen(function*() {
@@ -490,16 +493,17 @@ const makeOtlpSpan = (self: SpanImpl): OtlpSpan => {
   }
   let otelStatus: Status
 
-  if (status.exit._tag === "Success") {
+  const cause = status.exit._tag === "Failure" ? Tracer.causeWithoutIgnoredErrors(status.exit.cause) : undefined
+  if (cause === undefined) {
     otelStatus = { code: StatusCode.Unset }
-  } else if (Cause.hasInterruptsOnly(status.exit.cause)) {
+  } else if (Cause.hasInterruptsOnly(cause)) {
     otelStatus = { code: StatusCode.Unset }
     attributes.push({
       key: "effect.fiber.interrupted",
       value: { boolValue: true }
     })
   } else {
-    const errors = Cause.prettyErrors(status.exit.cause, {
+    const errors = Cause.prettyErrors(cause, {
       includeCauseInStack: true
     })
     otelStatus = errors.length > 0

@@ -48,9 +48,9 @@ export interface HandlerContext {
  * @category models
  * @since 4.0.0
  */
-export interface Action<A> {
+export interface Action<A, out R = never> {
   readonly _tag: "Action"
-  readonly flag: Flag.Flag<A>
+  readonly flag: Flag.Flag<A, R>
   readonly run: (
     value: A,
     context: HandlerContext
@@ -64,10 +64,10 @@ export interface Action<A> {
  * @category services
  * @since 4.0.0
  */
-export interface Setting<Id extends string, A> extends Context.Service<Setting.Identifier<Id>, A> {
+export interface Setting<Id extends string, A, out R = never> extends Context.Service<Setting.Identifier<Id>, A> {
   readonly _tag: "Setting"
   readonly id: Id
-  readonly flag: Flag.Flag<A>
+  readonly flag: Flag.Flag<A, R>
 }
 
 /**
@@ -95,7 +95,7 @@ export declare namespace Setting {
  * @category models
  * @since 4.0.0
  */
-export type GlobalFlag<A> = Action<A> | Setting<any, A>
+export type GlobalFlag<A, R = never> = Action<A, R> | Setting<any, A, R>
 
 /* ========================================================================== */
 /* Constructors                                                               */
@@ -108,13 +108,13 @@ export type GlobalFlag<A> = Action<A> | Setting<any, A>
  * @category constructors
  * @since 4.0.0
  */
-export const Action = <A>(options: {
-  readonly flag: Flag.Flag<A>
+export const Action = <A, R = never>(options: {
+  readonly flag: Flag.Flag<A, R>
   readonly run: (
     value: A,
     context: HandlerContext
   ) => Effect.Effect<void>
-}): Action<A> => ({
+}): Action<A, R> => ({
   _tag: "Action",
   flag: options.flag,
   run: options.run
@@ -130,9 +130,9 @@ export const Action = <A>(options: {
 export const Setting = <const Id extends string>(
   id: Id
 ) =>
-<A>(options: {
-  readonly flag: Flag.Flag<A>
-}): Setting<Id, A> => {
+<A, R = never>(options: {
+  readonly flag: Flag.Flag<A, R>
+}): Setting<Id, A, R> => {
   settingIdCounter += 1
   const ref = Context.Service<Setting.Identifier<Id>, A>(
     `effect/cli/GlobalFlag/${id}/${settingIdCounter}`

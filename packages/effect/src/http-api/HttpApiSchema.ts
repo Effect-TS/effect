@@ -26,11 +26,23 @@ import * as SchemaAST from "../SchemaAST.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import * as Socket from "../socket/Socket.ts"
 import * as Stream from "../Stream.ts"
+import type * as Types from "../Types.ts"
+import type { ValidateHeaders } from "./internal/headers.ts"
+
+interface StatusAnnotations {
+  /**
+   * The HTTP status of the response, as a numeric code (for example, `404`)
+   * or a literal name (for example, `"NotFound"`).
+   *
+   * @stability unstable
+   * @since 4.0.0
+   */
+  readonly httpApiStatus?: number | StatusLiteral | undefined
+}
 
 declare module "../Schema.ts" {
   namespace Annotations {
-    interface Augment {
-      readonly httpApiStatus?: number | undefined
+    interface Augment extends StatusAnnotations {
       /**
        * The encoding of the payload or response.
        * This is kept internal because encodings are only exposed through the `as*` functions.
@@ -118,7 +130,8 @@ export type ResponseEncoding = {
 const StreamSchemaTypeId = "~effect/http-api/HttpApiSchema/Stream"
 
 /**
- * Common HTTP status code literals accepted by {@link status}.
+ * Common HTTP status code literals accepted by {@link status} and the
+ * `httpApiStatus` annotation.
  *
  * @stability unstable
  * @category models
@@ -808,20 +821,23 @@ const upgradeSchema = Schema.declare(Socket.isSocket).pipe(status(101))
  * @category constructors
  * @since 4.0.6
  */
-export function Upgrade(options: { readonly protocol: string }): Upgrade<never>
+export function Upgrade(options: {
+  readonly protocol: string
+  readonly headers?: undefined
+}): Upgrade<never>
 /**
  * @stability unstable
  */
 export function Upgrade<H extends Schema.Struct.Fields>(options: {
   readonly protocol: string
-  readonly headers: H
+  readonly headers: H & ValidateHeaders<Types.NoInfer<H>>
 }): Upgrade<Schema.Struct<H>>
 /**
  * @stability unstable
  */
 export function Upgrade<H extends Schema.Top>(options: {
   readonly protocol: string
-  readonly headers: H
+  readonly headers: H & ValidateHeaders<Types.NoInfer<H>>
 }): Upgrade<H>
 /**
  * @stability unstable
@@ -936,9 +952,10 @@ export type WithHeadersValueTypeId = typeof WithHeadersValueTypeId
  * - `schema` is the inner response schema. Success responses may wrap
  *   `StreamSse` and `StreamUint8Array`; error responses remain non-streaming.
  *   Nesting `WithHeaders` is rejected at construction.
- * - `headers` is any schema; endpoint construction applies
- *   a StringTree codec unless codecs are disabled. Optional headers that encode
- *   to `undefined` are omitted from the response.
+ * - `headers` is a schema whose fields each encode to a string, not an array;
+ *   endpoint construction applies a StringTree codec unless codecs are
+ *   disabled. Optional headers that encode to `undefined` are omitted from the
+ *   response.
  * - Status and response-encoding annotations are resolved from the wrapper
  *   first, falling through to the inner schema.
  * - A header-carrying response cannot share its status and content type with
@@ -1028,14 +1045,14 @@ const withHeadersValueSchema = Schema.declare(isWithHeadersValue)
  */
 export function WithHeaders<S extends Schema.Top, H extends Schema.Struct.Fields>(
   schema: S,
-  headers: H
+  headers: H & ValidateHeaders<Types.NoInfer<H>>
 ): WithHeaders<S, Schema.Struct<H>>
 /**
  * @stability unstable
  */
 export function WithHeaders<S extends Schema.Top, H extends Schema.Top>(
   schema: S,
-  headers: H
+  headers: H & ValidateHeaders<Types.NoInfer<H>>
 ): WithHeaders<S, H>
 /**
  * @stability unstable
@@ -1203,7 +1220,7 @@ export function encodeToWithHeaders<
   Headers extends Schema.Struct.Fields
 >(options: {
   readonly body: Body
-  readonly headers: Headers
+  readonly headers: Headers & ValidateHeaders<Types.NoInfer<Headers>>
 }, transformation: {
   readonly decode: (
     value: Schema.Struct.Type<{ readonly body: Body; readonly headers: Schema.Struct<Headers> }>
@@ -1525,10 +1542,10 @@ function findHttpApiStatusAnnotation(
 }
 
 function resolveHttpApiStatus(ast: SchemaAST.AST): number | undefined {
-  const annotations = findHttpApiStatusAnnotation(ast)
   // An explicit undefined clears the status instead of falling back to key context.
-  if (annotations !== undefined) return annotations.httpApiStatus as number | undefined
-  return ast.context?.annotations?.httpApiStatus
+  const annotations = findHttpApiStatusAnnotation(ast) ?? ast.context?.annotations
+  const status = annotations?.httpApiStatus as number | StatusLiteral | undefined
+  return typeof status === "string" ? HttpStatus.fromLiteral(status) : status
 }
 
 const defaultJsonEncoding: Encoding = {

@@ -11,6 +11,7 @@ import * as Hex from "effect/encoding/Hex"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import * as Result from "effect/Result"
+import * as Stream from "effect/Stream"
 import * as NodeCryptoModule from "node:crypto"
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -53,6 +54,17 @@ describe("NodeCrypto", () => {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
       )
       assert.strictEqual((yield* digest.digest(Digest.sha512, abc)).length, 64)
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)))
+
+  it.effect("layerDigest sink hashes all chunks and can be reused", () =>
+    Effect.gen(function*() {
+      const digest = yield* Digest.Digest
+      const sink = digest.sink(Digest.sha256)
+      const chunks = Stream.make(encode("a"), encode(""), encode("bc"))
+      // FIPS 180-2 "abc" vector.
+      const expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      assert.strictEqual(Hex.encode(yield* Stream.run(chunks, sink)), expected)
+      assert.strictEqual(Hex.encode(yield* Stream.run(chunks, sink)), expected)
     }).pipe(Effect.provide(NodeCrypto.layerDigest)))
 
   it.effect("layerMac signs with byte-backed and CryptoKey-backed keys", () =>

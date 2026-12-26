@@ -346,6 +346,12 @@ const webCryptoParams = (algorithm: Hkdf | Pbkdf2, options: DeriveOptions): Hkdf
 /**
  * Layer that provides `Kdf` on the `WebCrypto` reference.
  *
+ * **When to use**
+ *
+ * Use when the runtime has no platform crypto layer, such as Workers. On Node.js
+ * and Bun, prefer `NodeCrypto.layerKdf` and `BunCrypto.layerKdf`, which add
+ * Argon2id.
+ *
  * **Details**
  *
  * HKDF and PBKDF2 run on `crypto.subtle`, off the event loop where the runtime

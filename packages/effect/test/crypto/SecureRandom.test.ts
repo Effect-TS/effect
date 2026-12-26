@@ -138,6 +138,19 @@ describe("SecureRandom", () => {
     }).pipe(Effect.provide(SecureRandom.layerWebCrypto), Effect.provide(WebCrypto.layer(crypto)))
   })
 
+  it.effect("works without a layer and reads the WebCrypto reference on every call", () =>
+    Effect.gen(function*() {
+      const random = yield* SecureRandom.SecureRandom
+      assert.match(yield* random.uuidV4(), uuidV4Regex)
+      const crypto = {
+        getRandomValues: (array: Uint8Array) => array.fill(7)
+      } as unknown as Crypto
+      assert.deepStrictEqual(
+        yield* random.randomBytes(3).pipe(Effect.provideService(WebCrypto.WebCrypto, crypto)),
+        Uint8Array.of(7, 7, 7)
+      )
+    }))
+
   it("provides synchronous functions over globalThis.crypto", () => {
     assert.strictEqual(SecureRandom.randomBytesUnsafe(200_000).length, 200_000)
     assert.match(SecureRandom.randomHexUnsafe(32), /^[0-9a-f]{64}$/)

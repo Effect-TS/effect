@@ -48,9 +48,12 @@ interface LockSession {
   readonly pinLock: string | undefined
 }
 
-// This exact FNV-1a hash, including its tag, UTF-8 encoding and signed 32-bit
+// Each shard group gets its own advisory-lock namespace, so a group's lock keys
+// do not depend on which other groups a runner is configured with. This exact
+// FNV-1a hash, including its tag, separator, UTF-8 encoding and signed 32-bit
 // result, is a persistent advisory-lock wire format and must never change.
-const postgresLockNamespace = (prefix: string): number => Fnv1a.hash32(`effect-cluster:${prefix}`) | 0
+const postgresLockNamespace = (prefix: string, group: string): number =>
+  Fnv1a.hash32(`effect-cluster:${prefix}\0${group}`) | 0
 
 const makeStorage = Effect.fnUntraced(function*(options: {
   readonly prefix?: string | undefined
@@ -68,9 +71,6 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   const layerScope = yield* Effect.scope
   const prefix = options?.prefix ?? "cluster"
   const table = (name: string) => `${prefix}_${name}`
-  const pgLockNamespace = postgresLockNamespace(prefix)
-  // PostgreSQL exposes the signed int4 lock key through pg_locks as an unsigned oid.
-  const pgLockNamespaceOid = pgLockNamespace >>> 0
 
   // MySQL identifies a lock holder by connection id. Behind Vitess that is the
   // id of vtgate's lock connection for the session, which vtgate replaces
@@ -321,18 +321,20 @@ const makeStorage = Effect.fnUntraced(function*(options: {
 
   // Splits shardIds into the advisory locks held by the lock session and the rest.
   const pgHeldLocks = Effect.fnUntraced(function*(conn: Connection, pid: number, shardIds: ReadonlyArray<string>) {
-    const held: Array<string> = []
-    const notHeld = new Map(shardIds.map((shardId) => [lockNumbers.get(shardId)!, shardId]))
     const takenLocks = yield* conn.executeValues(
-      `SELECT objid FROM pg_locks WHERE locktype = 'advisory' AND granted = true AND classid = ${pgLockNamespaceOid} AND objsubid = 2 AND pid = ${pid} ORDER BY objid`,
+      `SELECT classid, objid FROM pg_locks WHERE locktype = 'advisory' AND granted = true AND objsubid = 2 AND pid = ${pid}`,
       []
     )
-    for (let i = 0; i < takenLocks.length; i++) {
-      const lockNum = takenLocks[i][0] as number
-      const shardId = notHeld.get(lockNum)
-      if (shardId === undefined) continue
-      held.push(shardId)
-      notHeld.delete(lockNum)
+    const taken = new Set(takenLocks.map(([classid, objid]) => `${classid}:${objid}`))
+    const held: Array<string> = []
+    const notHeld: Array<string> = []
+    for (let i = 0; i < shardIds.length; i++) {
+      const shardId = shardIds[i]
+      if (taken.has(pgLockKeys.get(shardId)!.held)) {
+        held.push(shardId)
+      } else {
+        notHeld.push(shardId)
+      }
     }
     return [held, notHeld] as const
   })
@@ -379,7 +381,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       return (_address: string, shardIds: ReadonlyArray<string>) =>
         useLockConn(Effect.fnUntraced(function*(conn, pid) {
           const [acquiredShardIds, toAcquire] = yield* pgHeldLocks(conn, pid, shardIds)
-          if (toAcquire.size === 0) {
+          if (toAcquire.length === 0) {
             return acquiredShardIds
           }
           const rows = yield* conn.executeUnprepared(`SELECT ${pgLocks(toAcquire)}`, [], undefined)
@@ -467,14 +469,19 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     }
   })
 
-  const lockNumbers = new Map<string, number>()
-  for (let i = 0; i < availableShardGroups.length; i++) {
-    const group = availableShardGroups[i]
-    const base = (i + 1) * 1000000
+  // PostgreSQL advisory locks use the two int4 key form: the group's namespace
+  // and the shard number.
+  const pgLockKeys = new Map<string, {
+    readonly namespace: number
+    readonly shard: number
+    // How pg_locks reports the lock, which shows the signed namespace as an
+    // unsigned oid.
+    readonly held: string
+  }>()
+  for (const group of availableShardGroups) {
+    const namespace = postgresLockNamespace(prefix, group)
     for (let shard = 1; shard <= config.shardsPerGroup; shard++) {
-      const shardId = ShardId.make(group, shard).toString()
-      const lockNum = base + shard
-      lockNumbers.set(shardId, lockNum)
+      pgLockKeys.set(ShardId.make(group, shard).toString(), { namespace, shard, held: `${namespace >>> 0}:${shard}` })
     }
   }
 
@@ -495,11 +502,11 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     }
   }
 
-  const pgLocks = (shardIdsMap: Map<number, string>) =>
-    Array.from(
-      shardIdsMap.entries(),
-      ([lockNum, shardId]) => `pg_try_advisory_lock(${pgLockNamespace}, ${lockNum}) AS "${shardId}"`
-    ).join(", ")
+  const pgLocks = (shardIds: ReadonlyArray<string>) =>
+    shardIds.map((shardId) => {
+      const key = pgLockKeys.get(shardId)!
+      return `pg_try_advisory_lock(${key.namespace}, ${key.shard}) AS "${shardId}"`
+    }).join(", ")
 
   const mysqlLocks = (shardIds: ReadonlyArray<string>) =>
     shardIds.map((shardId) => `GET_LOCK('${lockNames.get(shardId)!}', 0) AS "${shardId}"`).join(", ")
@@ -651,11 +658,13 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       }
       return (_address: string, shardId: string) =>
         useLockConn(Effect.fnUntraced(function*(conn) {
-          const lockNum = lockNumbers.get(shardId)!
+          const { namespace, shard } = pgLockKeys.get(shardId)!
           for (let i = 0; i < 5; i++) {
-            yield* conn.executeRaw(`SELECT pg_advisory_unlock(${pgLockNamespace}, ${lockNum})`, [])
+            yield* conn.executeRaw(`SELECT pg_advisory_unlock(${namespace}, ${shard})`, [])
             const takenLocks = yield* conn.executeValues(
-              `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted = true AND classid = ${pgLockNamespaceOid} AND objid = ${lockNum} AND objsubid = 2 AND pid = pg_backend_pid()`,
+              `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted = true AND classid = ${
+                namespace >>> 0
+              } AND objid = ${shard} AND objsubid = 2 AND pid = pg_backend_pid()`,
               []
             )
             if (takenLocks.length === 0) return

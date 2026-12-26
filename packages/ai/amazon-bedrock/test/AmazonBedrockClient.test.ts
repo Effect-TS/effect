@@ -1,7 +1,7 @@
 import { AmazonBedrockClient } from "@effect/ai-amazon-bedrock"
 import { assert, describe, it } from "@effect/vitest"
 import { assertDefined } from "@effect/vitest/utils"
-import { ConfigProvider, Effect, Layer, Redacted, Stream, Tracer } from "effect"
+import { ConfigProvider, Effect, Layer, Redacted, Sink, Stream, Tracer } from "effect"
 import { AiError } from "effect/ai"
 import { Digest, Mac, SecureRandom } from "effect/crypto"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse, UrlParams } from "effect/http"
@@ -95,7 +95,8 @@ describe("AmazonBedrockClient", () => {
               Effect.sync(() => {
                 calls.digest += 1
                 return sha256Hex(data)
-              })
+              }),
+            sink: () => Sink.die("unexpected Digest.sink call")
           }),
           Mac.layerWebCryptoWith({
             hmac: (_, key, data) => {
@@ -123,7 +124,10 @@ describe("AmazonBedrockClient", () => {
       Effect.gen(function*() {
         const http = makeHttpClient((request) => Effect.succeed(jsonResponse(request, 200, converseBody)))
         // Every method of a mocked service dies when it is called.
-        const unusedCrypto = Layer.merge(Layer.mock(Digest.Digest, {}), Layer.mock(Mac.Mac, {}))
+        const unusedCrypto = Layer.merge(
+          Layer.mock(Digest.Digest, { sink: () => Sink.die("unexpected Digest.sink call") }),
+          Layer.mock(Mac.Mac, {})
+        )
 
         yield* converse.pipe(
           Effect.provide(AmazonBedrockClient.layer({ apiKey: Redacted.make("bedrock-api-key") })),

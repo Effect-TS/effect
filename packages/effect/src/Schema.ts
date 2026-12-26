@@ -90,6 +90,7 @@ import * as SchemaTransformation from "./SchemaTransformation.ts"
 import * as SemVer_ from "./SemVer.ts"
 import * as SemVerRange_ from "./SemVerRange.ts"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "./StandardSchema.ts"
+import * as Str from "./String.ts"
 import type { Assign, Lambda, Mutable, Simplify } from "./Struct.ts"
 import * as Struct_ from "./Struct.ts"
 import type { IsUnion, RequiredKeys } from "./Types.ts"
@@ -6906,6 +6907,66 @@ export function isTrimmed(annotations?: Annotations.Filter) {
       ...annotations
     }
   )
+}
+
+/**
+ * Checks for at least one non-whitespace character, preserving the string
+ * unchanged, including leading and trailing whitespace.
+ *
+ * **When to use**
+ *
+ * Use when free-form text is required. To also forbid surrounding whitespace,
+ * combine {@link isNonEmpty} with {@link isTrimmed} instead.
+ *
+ * **Details**
+ *
+ * Rejects empty and whitespace-only strings using the same whitespace semantics
+ * as `String.hasNonWhitespace`. Supports JSON Schema pattern output and arbitrary
+ * generation through {@link isPattern}.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.3.0
+ */
+export function isNonBlank(annotations?: Annotations.Filter) {
+  return isPattern(Str.NON_WHITESPACE_REGEXP, {
+    expected: "a string with at least one non-whitespace character",
+    representation: {
+      id: "effect/schema/isNonBlank",
+      payload: null
+    },
+    ...annotations
+  })
+}
+/**
+ * Validates that a string contains no unpaired UTF-16 surrogates.
+ *
+ * **When to use**
+ *
+ * Use when text must cross an encoding boundary that requires well-formed Unicode.
+ *
+ * **Details**
+ *
+ * Accepts empty strings and supplementary characters such as emoji. Arbitrary
+ * generation preserves complete surrogate pairs when shrinking examples.
+ * JSON Schema expresses this check as a Unicode pattern.
+ *
+ * @see {@link isMaxCodePoints} for limiting the code point count
+ * @stability stable
+ * @category validation
+ * @since 4.3.0
+ */
+export function isWellFormed(annotations?: Annotations.Filter) {
+  return makeFilter(Str.isWellFormed, {
+    expected: "a well-formed Unicode string",
+    representation: {
+      id: "effect/schema/isWellFormed",
+      payload: null
+    },
+    toJsonSchema: () => ({ pattern: /^[^\uD800-\uDFFF]*$/u.source }),
+    arbitraryConstraint: { wellFormed: true },
+    ...annotations
+  })
 }
 /**
  * Validates that a string matches the specified regular expression pattern.
@@ -14496,6 +14557,8 @@ const CryptoJsonWebKey = Struct({
   dp: CryptoJsonWebKeyMember,
   dq: CryptoJsonWebKeyMember,
   qi: CryptoJsonWebKeyMember,
+  pub: CryptoJsonWebKeyMember,
+  priv: CryptoJsonWebKeyMember,
   oth: optionalKey(ArraySchema(Struct({
     r: CryptoJsonWebKeyMember,
     d: CryptoJsonWebKeyMember,
@@ -19133,6 +19196,7 @@ export declare namespace Annotations {
       readonly maxLength?: number | undefined
       readonly minCodePoints?: number | undefined
       readonly maxCodePoints?: number | undefined
+      readonly wellFormed?: true | undefined
       readonly minSize?: number | undefined
       readonly maxSize?: number | undefined
       readonly minProperties?: number | undefined
