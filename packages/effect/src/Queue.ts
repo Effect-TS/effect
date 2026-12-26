@@ -1517,7 +1517,7 @@ export const take: <A, E>(self: Dequeue<A, E>) => Effect<A, E> = core.makePrimit
     const self = this[core.args]
     const exit = takeUnsafe(self)
     return exit !== undefined
-      ? (exit as unknown as core.Primitive)[core.evaluate](fiber)
+      ? internalEffect.deliverExit(exit, fiber)
       : internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), take(self))
   }
 })
@@ -2068,12 +2068,13 @@ const takeBetweenUnsafe = <A, E>(
   return core.exitSucceed(messages)
 }
 
-// Deliver dequeued results in the same fiber step to prevent message loss on interruption.
+// Deliver dequeued results in the same fiber step to prevent message loss on
+// interruption, including by a producer resumed while releasing capacity.
 const suspendTake: <A, E>(f: () => Effect<A, E>) => Effect<A, E> = core.makePrimitive({
   op: "QueueTake",
   [core.evaluate](fiber) {
     const effect = this[core.args]()
-    return core.isExit(effect) ? (effect as unknown as core.Primitive)[core.evaluate](fiber) : effect
+    return core.isExit(effect) ? internalEffect.deliverExit(effect, fiber) : effect
   }
 })
 
