@@ -25,6 +25,7 @@
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
+import * as HttpServer from "effect/http/HttpServer"
 import * as Layer from "effect/Layer"
 import * as Predicate from "effect/Predicate"
 import type * as Http from "node:http"
@@ -318,7 +319,8 @@ const reasonOf = (error: unknown): string =>
  * @since 4.2.0
  */
 export const plugin = (options?: Options): Plugin => {
-  const url = DevToolsServer.url(options)
+  const configuredUrl = DevToolsServer.url(options)
+  let url = configuredUrl
   const size = Math.max(1, options?.size ?? 1_000)
   const fields = options?.fields
   const hot = options?.hot !== false
@@ -400,12 +402,19 @@ export const plugin = (options?: Options): Plugin => {
         if (fiber !== undefined) return
         let settle: (ok: boolean) => void = () => {}
         bound = new Promise((resolve) => settle = resolve)
-        fiber = Layer.build(DevToolsServer.layer(options)).pipe(
-          Effect.andThen(Effect.sync(() => {
-            settle(true)
-            logger.info("Effect UI DevTools: " + url)
-            logger.info("Effect UI DevTools MCP server: " + url + "/mcp")
-          })),
+        fiber = Layer.build(
+          Layer.provideMerge(DevToolsServer.app(options), DevToolsServer.listener(options))
+        ).pipe(
+          Effect.flatMap((context) =>
+            HttpServer.addressFormattedWith((boundUrl) =>
+              Effect.sync(() => {
+                url = boundUrl
+                settle(true)
+                logger.info("Effect UI DevTools: " + boundUrl)
+                logger.info("Effect UI DevTools MCP server: " + boundUrl + "/mcp")
+              })
+            ).pipe(Effect.provide(context))
+          ),
           Effect.andThen(Effect.never),
           Effect.scoped,
           Effect.catchCause((cause) =>
@@ -413,7 +422,7 @@ export const plugin = (options?: Options): Plugin => {
               settle(false)
               if (Cause.hasInterruptsOnly(cause)) return
               logger.warn(
-                "Effect UI DevTools could not start on " + url + ": " +
+                "Effect UI DevTools could not start on " + configuredUrl + ": " +
                   reasonOf(Cause.squash(cause)) +
                   ". Give DevToolsVite.plugin another port."
               )
