@@ -1,7 +1,7 @@
 import { OpenRouterClient } from "@effect/ai-openrouter"
 import * as Errors from "@effect/ai-openrouter/internal/errors"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Context, Effect, Exit, Layer, Option, Redacted, type Schema } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Option, Redacted, type Schema, Stream } from "effect"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 
 describe("OpenRouterClient", () => {
@@ -140,6 +140,30 @@ describe("OpenRouterClient", () => {
         }
       }
     }))))
+
+  it.effect("skips SSE retry directives", () =>
+    Effect.gen(function*() {
+      const client = yield* OpenRouterClient.OpenRouterClient
+      const [, stream] = yield* client.createChatCompletionStream({
+        model: "openai/gpt-4o-mini",
+        messages: [{ role: "user", content: "hello" }]
+      })
+      const chunks = yield* Stream.runCollect(stream)
+
+      assert.deepStrictEqual(chunks.map((chunk) => chunk.choices[0]?.delta.content), ["Hello"])
+    }).pipe(Effect.provide(makeTestLayer({
+      _tag: "Sse",
+      prelude: "retry: 3000\n\n",
+      events: [
+        {
+          id: "response-1",
+          object: "chat.completion.chunk",
+          model: "openai/gpt-4o-mini",
+          created: 1,
+          choices: [{ index: 0, delta: { content: "Hello" }, finish_reason: "stop" }]
+        }
+      ]
+    }))))
 })
 
 type MockResponse =
@@ -152,6 +176,8 @@ type MockResponse =
   | {
     readonly _tag: "Sse"
     readonly events: ReadonlyArray<Schema.Json>
+    /** Sent before the events, in a network chunk of its own. */
+    readonly prelude?: string | undefined
     readonly status?: number | undefined
     readonly headers?: Record<string, string> | undefined
   }
@@ -199,6 +225,17 @@ const makeTestLayer = (
     Layer.provide(Layer.succeed(MockOpenRouterResponse, { response }))
   )
 
+const toChunkedBody = (chunks: ReadonlyArray<string>): ReadableStream<Uint8Array> =>
+  new ReadableStream({
+    start(controller) {
+      const encoder = new TextEncoder()
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk))
+      }
+      controller.close()
+    }
+  })
+
 const makeResponse = (
   request: HttpClientRequest.HttpClientRequest,
   response: MockResponse
@@ -212,7 +249,7 @@ const makeResponse = (
 
   return HttpClientResponse.fromWeb(
     request,
-    new Response(body, {
+    new Response(response._tag === "Sse" && response.prelude ? toChunkedBody([response.prelude, body]) : body, {
       status: response.status ?? 200,
       headers: {
         "content-type": contentType,
