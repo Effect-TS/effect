@@ -557,7 +557,7 @@ class RegistryImpl implements AtomRegistry {
     const node = this.ensureNode(atom)
     if (node.skipInitialRun) node.preserveInitialValueOnBuild = false
     node.skipInitialRun = false
-    node.invalidate()
+    node.refresh()
   }
 
   scheduleAtomRemoval(atom: Atom.Atom<any>): void {
@@ -691,6 +691,110 @@ const NodeState = {
 } as const
 type NodeState = number
 
+interface Update {
+  // dependents and listeners that have to wait for a build to finish
+  readonly queue: Array<() => void>
+  failure: unknown
+}
+
+// A change flags its direct dependents as dirty before it rebuilds any of them,
+// and a read during the update first rebuilds the dirty nodes it depends on. So
+// no build reads a value the change has yet to replace, and a value that stays
+// equal costs its dependents nothing.
+//
+// A node rebuilt because a build read it leaves its dependents and listeners to
+// the queue of the update being propagated: run there and then, they could read
+// the node that is still building.
+const propagation = {
+  update: undefined as Update | undefined,
+  reading: false,
+  // the number of dirty nodes that others depend on
+  blocking: 0,
+  // Raised when the outermost update ends, so that a flag it leaves behind
+  // counts for nothing.
+  round: 0,
+  // Raised by every change that does not come from rebuilding a dirty node, as
+  // it can reach nodes found up to date before.
+  epoch: 0
+}
+
+// the queue to leave dependents and listeners to, if they have to wait
+const deferTo = (): Array<() => void> | undefined =>
+  propagation.reading && batchState.phase !== BatchPhase.collect ? propagation.update?.queue : undefined
+
+function recordFailure(update: Update, error: unknown): void {
+  if (update.failure === noFailure) update.failure = error
+}
+
+// Runs `f` and all that it leaves waiting, then rethrows the first failure.
+function propagateUpdate(f: () => void): void {
+  const { reading, update: outer } = propagation
+  const update: Update = propagation.update = { queue: [f], failure: noFailure }
+  propagation.reading = false
+  for (const run of update.queue) {
+    try {
+      run()
+    } catch (error) {
+      recordFailure(update, error)
+    }
+  }
+  propagation.update = outer
+  propagation.reading = reading
+  if (outer === undefined) {
+    propagation.round++
+    propagation.blocking = 0
+  }
+  if (update.failure !== noFailure) throw update.failure
+}
+
+// Rebuilds the dirty nodes above a node, in the order they were read, until the
+// node is dirty itself or up to date. Stopping there spares a dependency that
+// its next build may no longer read. Walks up without recursion, as a chain can
+// outgrow the call stack.
+function settle(root: NodeImpl<any>): void {
+  const reading = propagation.reading
+  propagation.reading = true
+  // the nodes below the one being settled, and the parents they have left
+  const path: Array<readonly [node: NodeImpl<any>, parents: Iterator<NodeImpl<any>>]> = []
+  let node = root
+  let parents: Iterator<NodeImpl<any>> = root.parents.values()
+  let unfinished = false
+  root.settledIn = propagation.epoch
+  while (true) {
+    const next = node.dirty ? undefined : parents.next()
+    if (next === undefined || next.done) {
+      const below = path.pop()
+      if (below === undefined) break
+      if (node.dirty) {
+        try {
+          node.value()
+        } catch {
+          // left for the build that reads the node
+        }
+      }
+      node = below[0]
+      parents = below[1]
+      continue
+    }
+    const parent = next.value
+    // a parent that is building is what reads this node, which can only offer
+    // the value it has
+    if (parent.building) {
+      unfinished = true
+      continue
+    }
+    if (parent.settled) continue
+    path.push([node, parents])
+    node = parent
+    parents = parent.parents.values()
+    // set on the way up, so that a cycle ends
+    parent.settledIn = propagation.epoch
+  }
+  propagation.reading = reading
+  // that build may still change its dependents, so check them again
+  if (unfinished) propagation.epoch++
+}
+
 class NodeImpl<A> {
   constructor(
     registry: RegistryImpl,
@@ -712,13 +816,24 @@ class NodeImpl<A> {
   // reaching the effect, such as one waiting for a runtime
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
+  // the round in which a parent it has read changed
+  dirtyIn = -1
+  // whether anything depended on it when it became dirty
+  blocking = false
+  // the epoch in which nothing above it was found dirty
+  settledIn = -1
+  // raised for every value committed
+  version = 0
   // a write asked for a rebuild when the batch commits
   refreshed = false
   failed = false
+  // the dependents have heard of the current failure
+  failureHeard = false
 
-  // Every parent that holds this node as a child. A stale node keeps the
-  // parents of its last build, so they are not released and their next change
-  // still reaches it. A build drops the parents it did not read.
+  // Every parent that holds this node as a child, in the order they were read.
+  // A stale node keeps the parents of its last build, so they are not released
+  // and their next change still reaches it. A build drops the parents it did
+  // not read.
   parents = new Set<NodeImpl<any>>()
   children = new Set<NodeImpl<any>>()
   listeners = new Set<() => void>()
@@ -766,17 +881,69 @@ class NodeImpl<A> {
     }
   }
 
+  get dirty(): boolean {
+    return this.dirtyIn === propagation.round
+  }
+
+  // whether the update being propagated has nothing left to change here
+  get settled(): boolean {
+    return propagation.blocking === 0
+      ? !this.dirty
+      : !this.dirty && (this.parents.size === 0 || this.settledIn === propagation.epoch)
+  }
+
+  markDirty(): void {
+    this.failureHeard = false
+    if (this.dirty) return
+    this.dirtyIn = propagation.round
+    this.blocking = this.children.size > 0
+    if (!this.blocking) return
+    propagation.blocking++
+  }
+
+  clearDirty(): void {
+    if (!this.dirty) return
+    this.dirtyIn = -1
+    if (this.blocking) propagation.blocking--
+  }
+
   _value: A = undefined as any
   value(): A {
-    // a build can be superseded by a nested one, and that one staled again
-    // before the outer read returns
-    while ((this.state & NodeFlags.waitingForValue) !== 0) {
-      this.build()
-    }
+    // a batch reads the values from before it until it commits
+    if (!this.settled && batchState.phase !== BatchPhase.collect) this.catchUp()
+    // `rebuild`, without its stack frame in a long chain of first reads
+    while (this.outdated) this.build()
     return this._value
   }
 
+  rebuild(): void {
+    // a build can be superseded by a nested one, and that one staled again
+    // before the outer read returns
+    while (this.outdated) this.build()
+  }
+
+  get outdated(): boolean {
+    return (this.state & NodeFlags.waitingForValue) !== 0 ||
+      (this.dirty && batchState.phase !== BatchPhase.collect)
+  }
+
+  // Rebuilds the node if the update being propagated changed a parent.
+  catchUp(): void {
+    if (this.state === NodeState.valid || this.failed) settle(this)
+    if (!this.dirty) return
+    try {
+      this.rebuild()
+    } catch (error) {
+      // the update fails even if the reader recovers, as it does when an
+      // observed node is rebuilt before anything reads it
+      if (this.isObserved) recordFailure(propagation.update!, error)
+      throw error
+    }
+  }
+
   build(): void {
+    if (this.state === NodeState.valid) this.state = NodeState.stale
+    this.clearDirty()
     const lifetime = makeLifetime(this)
     // release a failed or superseded build; its finalizers run only once, so
     // their failure is rethrown once this build commits
@@ -790,10 +957,13 @@ class NodeImpl<A> {
     this.lifetime = lifetime
     let value: A
     let read = false
+    const reading = propagation.reading
+    propagation.reading = true
     try {
       value = this.atom.read(lifetime)
       read = true
     } finally {
+      propagation.reading = reading
       const reads = lifetime.reads!
       lifetime.reads = undefined
       if (this.lifetime === lifetime) {
@@ -829,6 +999,11 @@ class NodeImpl<A> {
   // pulled or observed. The read's error is the one reported.
   fail(): void {
     this.failed = true
+    // a retry changes nothing for the dependents: two that recover from the
+    // failure would otherwise rebuild each other forever
+    if (this.failureHeard && batchState.phase !== BatchPhase.collect) return
+    this.failureHeard = this.isObserved
+    propagation.epoch++
     try {
       this.invalidateChildren()
     } catch {
@@ -866,11 +1041,15 @@ class NodeImpl<A> {
   }
 
   dropUnread(reads: Set<NodeImpl<any>>): void {
-    if (reads.size === this.parents.size) return
+    const parents = this.parents
+    // the reads are in the order of this build, which the parents may not be
+    this.parents = reads
+    if (reads.size === parents.size) return
     const observed = this.isObserved
-    for (const parent of this.parents) {
+    for (const parent of parents) {
       if (reads.has(parent)) continue
-      this.parents.delete(parent)
+      // a walk up may still be going through the old set
+      parents.delete(parent)
       parent.children.delete(this)
       if (observed) {
         parent.childObserved(-1)
@@ -894,6 +1073,7 @@ class NodeImpl<A> {
       this.skipInitialRun = skipInitialRun
       this.state = NodeState.stale
       this._value = value
+      this.version++
       if (this.listeners.size > 0) {
         this.announce()
       }
@@ -919,6 +1099,8 @@ class NodeImpl<A> {
     // dependents that failed along with this node get another try
     const recovered = this.failed
     this.failed = false
+    this.failureHeard = false
+    if (recovered) propagation.epoch++
     this.state = NodeState.valid
     if (equal) {
       if (recovered) this.invalidateChildren()
@@ -926,6 +1108,7 @@ class NodeImpl<A> {
     }
 
     this._value = value
+    this.version++
     let failure: unknown = noFailure
     try {
       // A first value cannot replace one held by a dependent. Recovery still
@@ -948,12 +1131,33 @@ class NodeImpl<A> {
   announce(): void {
     if (batchState.phase === BatchPhase.collect) {
       batchState.notify.add(this)
+      return
+    }
+    const queue = deferTo()
+    if (queue !== undefined) {
+      queue.push(() => this.notify())
     } else {
       this.notify()
     }
   }
 
+  // A write or refresh made while an update propagates is an update of its own,
+  // complete when it returns.
+  write(value: A): void {
+    propagation.epoch++
+    if (propagation.update === undefined && !propagation.reading) return this.setValue(value)
+    propagateUpdate(() => this.setValue(value))
+  }
+
+  refresh(): void {
+    propagation.epoch++
+    if (propagation.update === undefined && !propagation.reading) return this.invalidate()
+    propagateUpdate(() => this.invalidate())
+  }
+
   invalidate(): void {
+    this.clearDirty()
+    this.failureHeard = false
     if (this.state === NodeState.valid) {
       this.state = NodeState.stale
       try {
@@ -980,7 +1184,8 @@ class NodeImpl<A> {
       }
       batchState.stale.push(this)
     } else if (this.isObserved) {
-      this.value()
+      // without looking up first, as the build may stop reading a parent
+      this.rebuild()
     } else {
       this.invalidateChildren()
     }
@@ -990,10 +1195,32 @@ class NodeImpl<A> {
     if (this.children.size === 0) {
       return
     }
+    // a batch rebuilds nothing until it commits
+    if (batchState.phase === BatchPhase.collect) return this.invalidateEach(false)
+    const waiting = deferTo()
+    if (this.children.size === 1 && waiting === undefined) {
+      // nothing can be rebuilt before the change reaches an only child
+      const child: NodeImpl<any> = this.children.values().next().value!
+      if (child.affectedBy(this)) child.invalidate()
+      return
+    }
+    for (const child of this.children) {
+      if (child.affectedBy(this)) child.markDirty()
+    }
+    if (waiting !== undefined) {
+      waiting.push(() => this.invalidateEach(true))
+      return
+    }
+    if (propagation.update !== undefined) return this.invalidateEach(true)
+    propagateUpdate(() => this.invalidateEach(true))
+  }
+
+  // A child is no longer dirty once the read of another one rebuilt it.
+  invalidateEach(flagged: boolean): void {
     let failure: unknown = noFailure
     // a snapshot: a rebuild adds and drops children
     for (const child of Array.from(this.children)) {
-      if (!child.affectedBy(this)) continue
+      if (flagged ? !child.dirty : !child.affectedBy(this)) continue
       try {
         child.invalidate()
       } catch (error) {
@@ -1033,6 +1260,7 @@ class NodeImpl<A> {
   remove() {
     const observed = this.isObserved
     this.state = NodeState.removed
+    this.clearDirty()
     this.listeners.clear()
     try {
       this.disposeLifetime()
@@ -1051,7 +1279,15 @@ class NodeImpl<A> {
     }
   }
 
-  subscribe(listener: () => void): () => void {
+  subscribe(run: () => void): () => void {
+    // a batch tells its listeners at the end, whenever they were added
+    let heard = batchState.phase === BatchPhase.collect ? -1 : this.version
+    const listener = () => {
+      // a nested write, or its own subscription, has given it the value
+      if (heard === this.version) return
+      heard = this.version
+      run()
+    }
     const observed = this.isObserved
     this.listeners.add(listener)
     if (!observed) {
@@ -1209,7 +1445,7 @@ const LifetimeProto: Omit<Lifetime<any>, "node" | "finalizers" | "disposed" | "i
 
   refreshSelf(this: Lifetime<any>): void {
     if (this.disposed) return
-    this.node.invalidate()
+    this.node.refresh()
   },
 
   mount<A>(this: Lifetime<any>, atom: Atom.Atom<A>): void {
@@ -1226,7 +1462,7 @@ const LifetimeProto: Omit<Lifetime<any>, "node" | "finalizers" | "disposed" | "i
 
   setSelf<A>(this: Lifetime<any>, a: A): void {
     if (this.disposed) return
-    this.node.setValue(a as any)
+    this.node.write(a as any)
   },
 
   set<R, W>(this: Lifetime<any>, atom: Atom.Writable<R, W>, value: W): void {
@@ -1309,7 +1545,7 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     if (this.node.state === NodeState.stale && !this.node.building) {
       this.node.disposeLifetime()
     }
-    return this.node.setValue(value)
+    return this.node.write(value)
   }
   refreshSelf() {
     // a write that refreshes its own atom, such as a call of a function atom,
@@ -1318,7 +1554,7 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
       this.node.refreshed = true
       batchState.stale.push(this.node)
     }
-    return this.node.invalidate()
+    return this.node.refresh()
   }
 }
 
