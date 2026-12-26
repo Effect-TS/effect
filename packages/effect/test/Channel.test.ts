@@ -4,6 +4,7 @@ import { Cause, Data, Deferred, pipe, Ref } from "effect"
 import * as Arr from "effect/Array"
 import * as Channel from "effect/Channel"
 import * as Chunk from "effect/Chunk"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
@@ -1055,6 +1056,65 @@ describe("Channel", () => {
           )
           assert.isTrue(Exit.isSuccess(exit), name)
         }
+      }))
+
+    it.effect("handlers that do not match keep the cause", () =>
+      Effect.gen(function*() {
+        class OtherError extends Data.TaggedError("OtherError") {}
+        class ReasonError extends Data.TaggedError("ReasonError")<{ readonly reason: MixedError | OtherError }> {}
+        class UnusedError extends Data.TaggedError("UnusedError")<{ readonly reason: MixedError }> {}
+        const self: Channel.Channel<never, ReasonError | UnusedError, never> = Channel.failCause(Cause.combine(
+          Cause.annotate(
+            Cause.fail(new ReasonError({ reason: error })),
+            Context.make(Cause.StackTrace, { name: "inner", stack: () => undefined, parent: undefined })
+          ),
+          Cause.fromReasons([
+            Cause.makeInterruptReason(1),
+            Cause.makeFailReason(new ReasonError({ reason: error }))
+          ])
+        ))
+        const expected = yield* Effect.exit(Channel.runDrain(self))
+        const skipped: Record<string, Channel.Channel<unknown, unknown, unknown>> = {
+          catchTag: Channel.catchTag(self, "UnusedError", () => recovered),
+          catchIf: Channel.catchIf(self, () => false, () => recovered),
+          catchFilter: Channel.catchFilter(self, Result.fail, () => recovered),
+          catchReason: Channel.catchReason(self, "ReasonError", "OtherError", () => recovered),
+          "catchReason orElse": Channel.catchReason(
+            self,
+            "UnusedError",
+            "MixedError",
+            () => recovered,
+            () => recovered
+          ),
+          catchReasons: Channel.catchReasons(self, "ReasonError", { OtherError: () => recovered }),
+          "catchReasons orElse": Channel.catchReasons(
+            self,
+            "UnusedError",
+            { MixedError: () => recovered },
+            () => recovered
+          )
+        }
+        for (const [name, channel] of Object.entries(skipped)) {
+          assert.deepStrictEqual(yield* Effect.exit(Channel.runDrain(channel)), expected, name)
+        }
+      }))
+
+    it.effect("catchFilter re-fails with only the filter failures", () =>
+      Effect.gen(function*() {
+        const exit = yield* Channel.failCause(Cause.fromReasons<string | number>([
+          Cause.makeFailReason(1),
+          Cause.makeInterruptReason(1),
+          Cause.makeFailReason("accepted"),
+          Cause.makeFailReason(2)
+        ])).pipe(
+          Channel.catchFilter(
+            (e) => typeof e === "string" ? Result.succeed(e) : Result.fail(`rejected: ${e}`),
+            () => recovered
+          ),
+          Channel.runDrain,
+          Effect.exit
+        )
+        assert.deepStrictEqual(reasonsOf(exit), [["Fail", "rejected: 1"], ["Interrupt", 1], ["Fail", "rejected: 2"]])
       }))
 
     it.effect("error mapping keeps defects and interrupts", () =>
