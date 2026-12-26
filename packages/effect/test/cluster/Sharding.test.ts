@@ -3354,19 +3354,28 @@ describe.concurrent("Sharding defect recovery", () => {
       })
       const defaultShard = ShardId.make("default", 1)
       const workflowShard = ShardId.make("workflow", 1)
+      const emptyShard = ShardId.make("default", 2)
       yield* TestClock.adjust(1)
       yield* activate(defaultShard)
       yield* activate(workflowShard)
       yield* TestClock.adjust(1)
 
+      assert.isTrue(manager.hasServersUnsafe(defaultShard))
+      assert.isTrue(manager.hasServersUnsafe(workflowShard))
+      assert.isFalse(manager.hasServersUnsafe(emptyShard))
+
       const interruptWorkflow = yield* manager.interruptShard(workflowShard).pipe(Effect.forkChild)
       yield* TestClock.adjust(1000)
       assert.deepStrictEqual(interruptWorkflow.pollUnsafe(), Exit.void)
       assert.strictEqual(stopped, 1)
+      assert.isFalse(manager.hasServersUnsafe(workflowShard))
+      assert.isTrue(manager.hasServersUnsafe(defaultShard))
+
       const interruptDefault = yield* manager.interruptShard(defaultShard).pipe(Effect.forkChild)
       yield* TestClock.adjust(1000)
       assert.deepStrictEqual(interruptDefault.pollUnsafe(), Exit.void)
       assert.strictEqual(stopped, 2)
+      assert.isFalse(manager.hasServersUnsafe(defaultShard))
     }).pipe(Effect.provide(BlockedRebuildSharding)))
 })
 

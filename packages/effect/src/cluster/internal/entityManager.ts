@@ -5,7 +5,6 @@ import * as Context from "../../Context.ts"
 import * as Duration from "../../Duration.ts"
 import type { Input } from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
-import * as Equal from "../../Equal.ts"
 import * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
 import { constVoid, identity } from "../../Function.ts"
@@ -245,12 +244,15 @@ export const make = Effect.fnUntraced(function*<
     (registration) => Effect.sync(registration.remove)
   )
 
-  const serverCloseLatches = new Set<{
-    readonly address: EntityAddress
-    readonly closed: Latch.Latch
-    readonly force: Latch.Latch
-    closing: boolean
-  }>()
+  const serverCloseLatchesByShard = new Map<
+    string,
+    Set<{
+      readonly address: EntityAddress
+      readonly closed: Latch.Latch
+      readonly force: Latch.Latch
+      closing: boolean
+    }>
+  >()
   const processedRequestIds = new Set<Snowflake.Snowflake>()
 
   const entities: ResourceMap<
@@ -307,7 +309,14 @@ export const make = Effect.fnUntraced(function*<
       scope,
       () => {
         closeLatches.closed.openUnsafe()
-        serverCloseLatches.delete(closeLatches)
+        const shardKey = address.shardId.toString()
+        const shardLatches = serverCloseLatchesByShard.get(shardKey)
+        if (shardLatches !== undefined) {
+          shardLatches.delete(closeLatches)
+          if (shardLatches.size === 0) {
+            serverCloseLatchesByShard.delete(shardKey)
+          }
+        }
         return Effect.void
       }
     )
@@ -792,7 +801,13 @@ export const make = Effect.fnUntraced(function*<
       return yield* new EntityNotAssignedToRunner({ address })
     }
     // Do not make shard interruption wait for an entity that is still building.
-    serverCloseLatches.add(closeLatches)
+    const shardKey = address.shardId.toString()
+    let shardLatches = serverCloseLatchesByShard.get(shardKey)
+    if (shardLatches === undefined) {
+      shardLatches = new Set()
+      serverCloseLatchesByShard.set(shardKey, shardLatches)
+    }
+    shardLatches.add(closeLatches)
     activeServers.set(address.entityId, state)
     if (reapable) reaper.wakeUnsafe()
     residentMailboxes.add(activeRequests)
@@ -1024,23 +1039,21 @@ export const make = Effect.fnUntraced(function*<
   return identity<EntityManager>({
     interruptShard: (shardId: ShardId, options) =>
       Effect.suspend(function loop(): Effect.Effect<void> {
+        const shardLatches = serverCloseLatchesByShard.get(shardId.toString())
+        if (shardLatches === undefined || shardLatches.size === 0) return Effect.void
         const fibers = Arr.empty<Fiber.Fiber<void>>()
         if (options?.force === true) {
-          serverCloseLatches.forEach((latches) => {
-            if (shardId[Equal.symbol](latches.address.shardId)) {
-              latches.force.openUnsafe()
-            }
+          shardLatches.forEach((latches) => {
+            latches.force.openUnsafe()
           })
         }
         // Look entities up by address: `activeServers` is keyed by entity id,
         // so an entity with the same id on another shard can hide this one.
-        serverCloseLatches.forEach((latches) => {
-          if (shardId[Equal.symbol](latches.address.shardId)) {
-            if (!latches.closing) {
-              fibers.push(runFork(entities.removeIgnore(latches.address)))
-            }
-            fibers.push(runFork(latches.closed.await))
+        shardLatches.forEach((latches) => {
+          if (!latches.closing) {
+            fibers.push(runFork(entities.removeIgnore(latches.address)))
           }
+          fibers.push(runFork(latches.closed.await))
         })
         if (fibers.length === 0) return Effect.void
         return Effect.flatMap(Fiber.joinAll(fibers), loop)
@@ -1068,10 +1081,8 @@ export const make = Effect.fnUntraced(function*<
       processedRequestIds.clear()
     },
     hasServersUnsafe(shardId) {
-      for (const { address } of serverCloseLatches) {
-        if (shardId[Equal.symbol](address.shardId)) return true
-      }
-      return false
+      const shardLatches = serverCloseLatchesByShard.get(shardId.toString())
+      return shardLatches !== undefined && shardLatches.size > 0
     },
     isResidentUnsafe: (address) => entities.hasUnsafe(address),
     residentAddressesUnsafe: () => entities.keysUnsafe(),
