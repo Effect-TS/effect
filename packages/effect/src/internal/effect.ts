@@ -6012,14 +6012,74 @@ export const runPromise: <A, E>(
     | undefined
 ) => Promise<A> = runPromiseWith(Context.empty())
 
+// Nothing interleaves with a `runSync` call, so all of its fibers share one queue.
+// Fibers that outlive the call get a queue each, so that they never depend on a
+// timer that belongs to another request.
+class RunSyncScheduler extends Scheduler.MixedScheduler {
+  queue: Scheduler.SchedulerDispatcher | undefined = undefined
+  hasScheduled = false
+  isRunning = true
+
+  constructor() {
+    super("sync")
+  }
+
+  override makeDispatcher(): any {
+    if (!this.isRunning) return super.makeDispatcher()
+    let own: Scheduler.SchedulerDispatcher | undefined
+    const current = () =>
+      this.isRunning
+        ? this.queue ??= super.makeDispatcher()
+        : own ??= super.makeDispatcher()
+    const dispatcher: Scheduler.SchedulerDispatcher = {
+      scheduleTask: (task, priority) => {
+        this.hasScheduled = true
+        current().scheduleTask(task, priority)
+      },
+      flush: () => current().flush()
+    }
+    return dispatcher
+  }
+
+  runToCompletion(root: FiberImpl<any, any>): void {
+    do {
+      this.hasScheduled = false
+      this.queue?.flush()
+      // The root can have been given another scheduler
+      root._dispatcher?.flush()
+    } while (this.hasScheduled)
+  }
+}
+
+/**
+ * Runs all fibers of the effect until they finish or wait for something
+ * asynchronous. The returned fiber is still running only in the latter case.
+ *
+ * @internal
+ */
+const runForkSyncWith = <R>(context: Context.Context<R>) => {
+  const runFork = runForkWith(context)
+  return <A, E>(effect: Effect.Effect<A, E, R>): FiberImpl<A, E> => {
+    const scheduler = new RunSyncScheduler()
+    try {
+      const fiber = runFork(effect, { scheduler }) as FiberImpl<A, E>
+      scheduler.runToCompletion(fiber)
+      return fiber
+    } finally {
+      scheduler.isRunning = false
+    }
+  }
+}
+
+/** @internal */
+export const runForkSync: <A, E>(effect: Effect.Effect<A, E>) => FiberImpl<A, E> = runForkSyncWith(Context.empty())
+
 /** @internal */
 export const runSyncExitWith = <R>(context: Context.Context<R>) => {
-  const runFork = runForkWith(context)
+  const runForkSync = runForkSyncWith(context)
   return <A, E>(effect: Effect.Effect<A, E, R>): Exit.Exit<A, E> => {
     if (effectIsExit(effect)) return effect
-    const scheduler = new Scheduler.MixedScheduler("sync")
-    const fiber = runFork(effect, { scheduler }) as FiberImpl<A, E>
-    fiber._dispatcher?.flush()
+    const fiber = runForkSync(effect)
     return fiber._exit ?? exitDie(new AsyncFiberError(fiber))
   }
 }
