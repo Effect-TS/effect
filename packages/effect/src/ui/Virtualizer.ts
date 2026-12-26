@@ -625,56 +625,43 @@ const layoutOf = (model: Model, props: Props): Layout => {
   ) return cached.layout
   const rows = Math.ceil(count / lanes)
   const sizes = measured ? model.sizes : {}
-  const indexOf = indexer(props)
-  const own = new Set<number>()
+  const own: Array<number> = []
   let sum = 0
   let known = 0
   for (const key in sizes) {
     sum += sizes[key]!
     known++
-    const index = indexOf(key)
-    if (index >= 0 && index < count) own.add(Math.floor(index / lanes))
+    const index = indexOf(props, key)
+    if (index >= 0 && index < count) own.push(Math.floor(index / lanes))
   }
-  if (known === 0) {
-    sum = props.itemSize
-    known = 1
-  }
-  const estimate = sum / known
+  const estimate = known === 0 ? props.itemSize : sum / known
   const given = props.sizes === undefined ? [0] : sumsOf(props.sizes, lanes)
+  // The first row the given sizes don't cover in full.
   const covered = Math.min(Math.floor(count / lanes), given.length - 1)
-  if (props.sizes !== undefined && covered < rows) own.add(covered)
-  // Where the rows after each row in `own` start. Known sizes are summed apart
-  // from the count of estimated rows, so a rounded estimate can't move a row
+  if (covered < rows) own.push(covered)
+  // Where a row starts when no row has a size of its own.
+  const base = (row: number) => given[Math.min(row, covered)]! + Math.max(0, row - covered) * estimate
+  // `tops[at]` is where row `froms[at]` starts: the first row, and each row
+  // right below one in `own`. Any other row is placed from the nearest of them
+  // above it, as far below it as in `base`. So the estimate can't move a row
   // that only has known sizes above it.
-  const spans = [{ from: 0, sum: 0, estimated: 0 }]
-  const heightTo = (row: number, { estimated, from, sum }: typeof spans[number]) => ({
-    sum: sum + (given[Math.min(row, covered)]! - given[Math.min(from, covered)]!),
-    estimated: estimated + Math.max(0, row - Math.max(from, covered))
-  })
-  for (const row of [...own].sort((a, b) => a - b)) {
+  const froms = [0]
+  const tops = [0]
+  const topOf = (row: number, at: number) => tops[at]! + (base(row) - base(froms[at]!))
+  for (const row of own.sort((a, b) => a - b)) {
+    const at = froms.length - 1
+    // Another item in the row has already added it.
+    if (row < froms[at]!) continue
     let size = 0
     for (let index = row * lanes; index < Math.min(count, (row + 1) * lanes); index++) {
       const key = sizeKey(props, index)
       size = Math.max(size, Object.hasOwn(sizes, key) ? sizes[key]! : props.sizes?.[index] ?? estimate)
     }
-    const above = heightTo(row, spans[spans.length - 1]!)
-    spans.push(
-      size === estimate
-        ? { from: row + 1, sum: above.sum, estimated: above.estimated + 1 }
-        : { from: row + 1, sum: above.sum + size, estimated: above.estimated }
-    )
+    tops.push(topOf(row, at) + size)
+    froms.push(row + 1)
   }
-  const offsetOf = (row: number): number => {
-    let low = 0
-    let high = spans.length - 1
-    while (low < high) {
-      const middle = (low + high + 1) >> 1
-      if (spans[middle]!.from <= row) low = middle
-      else high = middle - 1
-    }
-    const above = heightTo(row, spans[low]!)
-    return above.sum + above.estimated * sum / known + row * gap
-  }
+  const offsetOf = (row: number): number =>
+    topOf(row, lastWhere(froms.length - 1, (at) => froms[at]! <= row)) + row * gap
   const layout = { count, lanes, gap, rows, offsetOf, total: rows === 0 ? 0 : offsetOf(rows) - gap }
   layouts.set(model.sizes, { layout, props })
   return layout
@@ -683,16 +670,14 @@ const layoutOf = (model: Model, props: Props): Layout => {
 // Where each key is in the list, kept for the keys array. The map is only
 // built once a key is looked up, so a list with nothing measured has none.
 const indexes = new WeakMap<object, Map<string, number>>()
-const indexer = ({ keys }: Props): (key: string) => number => {
-  if (keys === undefined) return Number
+const indexOf = ({ keys }: Props, key: string): number => {
+  if (keys === undefined) return Number(key)
   let map = indexes.get(keys)
-  return (key) => {
-    if (map === undefined) {
-      indexes.set(keys, map = new Map())
-      for (let index = 0; index < keys.length; index++) map.set(keys[index]!, index)
-    }
-    return map.get(key) ?? -1
+  if (map === undefined) {
+    indexes.set(keys, map = new Map())
+    for (let index = 0; index < keys.length; index++) map.set(keys[index]!, index)
   }
+  return map.get(key) ?? -1
 }
 
 // The given sizes summed by row, for the rows they cover in full.
@@ -710,16 +695,19 @@ const sumsOf = (sizes: ReadonlyArray<number>, lanes: number): Array<number> => {
   return sums
 }
 
-const rowAt = (layout: Layout, y: number): number => {
+// The last index up to `high` that `fits`, or 0 when none does.
+const lastWhere = (high: number, fits: (index: number) => boolean): number => {
   let low = 0
-  let high = Math.max(0, layout.rows - 1)
   while (low < high) {
     const middle = Math.ceil((low + high) / 2)
-    if (layout.offsetOf(middle) <= y) low = middle
+    if (fits(middle)) low = middle
     else high = middle - 1
   }
   return low
 }
+
+const rowAt = (layout: Layout, y: number): number =>
+  lastWhere(Math.max(0, layout.rows - 1), (row) => layout.offsetOf(row) <= y)
 
 const rowOf = (layout: Layout, index: number): number => Math.floor(index / layout.lanes)
 
@@ -1051,9 +1039,8 @@ const measured = <M extends Model>(
   }
   if (!changed) return model
   if (props.keys !== undefined && Object.keys(sizes).length > 2 * count + 64) {
-    const indexOf = indexer(props)
     sizes = Object.fromEntries(
-      Object.entries(sizes).filter(([key]) => indexOf(key) >= 0)
+      Object.entries(sizes).filter(([key]) => indexOf(props, key) >= 0)
     )
   }
   return {

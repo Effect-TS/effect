@@ -599,7 +599,7 @@ describe("VirtualList", () => {
         let reads = 0
         const keys = new Proxy(Array.from({ length: count }, (_, i) => `row-${i}`), {
           get(target, property, receiver) {
-            if (typeof property === "string" && /^\d+$/.test(property)) reads++
+            reads++
             return Reflect.get(target, property, receiver)
           }
         })
@@ -622,6 +622,22 @@ describe("VirtualList", () => {
       })
 
       assert.deepStrictEqual(yield* readsOf(1000), yield* readsOf(100))
+    }))
+
+  it.effect("measures rows in a list too long to keep an offset for every row", () =>
+    Effect.gen(function*() {
+      const count = 2 ** 40
+      const scene = yield* Scene.make(VirtualList, { count, itemSize: 20, overscan: 0 }, makeStandIn())
+      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+      scene.mounted(
+        tracked(scene),
+        sent("MeasuredItems", {
+          epoch: 0,
+          width: 300,
+          items: span(0, 4).map((index) => ({ index, key: null, top: index * 40, left: 0, size: 40 }))
+        })
+      ).emitted(scrolled(0, 2))
+      assert.include(scene.get(listLoc).attrs?.style ?? "", `padding-block-end:${(count - 3) * 40}px`)
     }))
 
   it.effect("estimates the rest of a row the given sizes only partly cover", () =>
