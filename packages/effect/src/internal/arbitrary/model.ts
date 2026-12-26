@@ -74,6 +74,8 @@ export interface GenerationState {
 
 /** @internal */
 export interface Generator<A> {
+  /** Compiler placeholders whose minimum costs are still being solved. */
+  readonly sources?: ReadonlyArray<Compiled<any>>
   readonly minCost: number
   readonly generate: (state: GenerationState) => Generation<A>
 }
@@ -397,6 +399,24 @@ export const filterSample = <A>(self: Sample<A>, predicate: (value: A) => boolea
 /** @internal */
 export function makeGenerator<A>(minCost: number, generate: Generator<A>["generate"]): Generator<A> {
   return { minCost, generate }
+}
+
+/** @internal */
+export function composeGenerator<A>(
+  inputs: ReadonlyArray<Generator<any>>,
+  computeMinCost: () => number,
+  generate: Generator<A>["generate"]
+): Generator<A> {
+  const sources = inputs.flatMap((input) => input.sources ?? [])
+  return sources.length === 0
+    ? makeGenerator(computeMinCost(), generate)
+    : {
+      sources,
+      get minCost() {
+        return computeMinCost()
+      },
+      generate
+    }
 }
 
 /** @internal */
