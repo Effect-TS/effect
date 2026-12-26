@@ -719,6 +719,9 @@ export const offer: {
  * This is an unsafe operation that directly modifies the queue without Effect wrapping.
  * Use this only when you're certain about the synchronous nature of the operation.
  *
+ * It never waits, so a producer resumed by a take can use it to add a message
+ * ahead of offers that are still waiting. `offer` keeps them in order.
+ *
  * **Example** (Offering a value synchronously)
  *
  * ```ts import.meta.vitest
@@ -819,7 +822,7 @@ export const offerAll: {
   // Admitting what fits and registering the rest are one step, so no take can
   // free capacity between them
   internalEffect.callbackNoSignal<Array<A>>((resume) => {
-    const remaining = offerAllUnsafe(self, messages)
+    const remaining = hasPendingOffers(self) ? Arr.fromIterable(messages) : offerAllUnsafe(self, messages)
     if (remaining.length === 0 || self.strategy === "dropping") {
       return resume(core.exitSucceed(remaining))
     }
@@ -838,6 +841,9 @@ export const offerAll: {
  * **Gotchas**
  *
  * This is an unsafe operation that directly modifies the queue without Effect wrapping.
+ *
+ * It never waits, so a producer resumed by a take can use it to add messages
+ * ahead of offers that are still waiting. `offerAll` keeps them in order.
  *
  * **Example** (Offering multiple values synchronously)
  *
@@ -2104,9 +2110,19 @@ const awaitTake = <A, E>(self: Dequeue<A, E>, ready: () => boolean) =>
 
 const offerOrWait = <A, E>(self: Enqueue<A, E>, message: A) =>
   internalEffect.callbackNoSignal<boolean>(
-    (resume) => offerUnsafe(self, message) ? resume(exitTrue) : waitToOffer(self, { _tag: "Single", message, resume }),
+    (resume) =>
+      !hasPendingOffers(self) && offerUnsafe(self, message)
+        ? resume(exitTrue)
+        : waitToOffer(self, { _tag: "Single", message, resume }),
     self
   )
+
+// A producer resumed by `releaseCapacity` can offer while older offers are
+// still pending and capacity is free. It has to register behind them, and the
+// same release then admits it if it fits. Without capacity, offers are handed
+// to waiting takers instead.
+const hasPendingOffers = <A, E>(self: Enqueue<A, E>): boolean =>
+  self.capacity > 0 && self.state._tag === "Open" && self.state.offers.size > 0
 
 const waitToOffer = <A, E>(self: Enqueue<A, E>, entry: Queue.OfferEntry<A>) => {
   if (self.state._tag !== "Open") return resumeUnoffered(entry)
@@ -2160,7 +2176,9 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
   for (const entry of self.state.offers) {
     let n = self.capacity - self.messages.length
     if (n <= 0) break
-    else if (entry._tag === "Single") {
+    // A producer resumed earlier in this loop can be waiting for these messages.
+    scheduleReleaseTaker(self as Queue<A, E>)
+    if (entry._tag === "Single") {
       MutableList.append(self.messages, entry.message)
       self.state.offers.delete(entry)
       entry.resume(exitTrue)
