@@ -119,7 +119,8 @@ export interface PersistedQueue<in out A, out R = never> {
    * relies on those clocks agreeing.
    * Retries still use the queue's `retrySchedule`, and the delay does not
    * count an attempt. A zero, negative or omitted delay enqueues the element
-   * immediately.
+   * immediately. A finite delay too long for the store to represent fails with
+   * `PersistedQueueError`.
    *
    * An infinite delay does nothing: the id is returned, but nothing is stored
    * and no de-duplication record is written, so the same id can be offered
@@ -1605,7 +1606,8 @@ const sqlTableName = (options: { readonly tableName?: string | undefined } | und
  * another poll re-claims the row.
  *
  * Offer and retry delays are measured with the database clock and rounded up
- * to whole seconds.
+ * to whole seconds. Except on PostgreSQL, an offer whose delay ends after the
+ * year 9999 fails.
  *
  * An id re-offered with `deduplicate: "untilExecuted"` keeps only its latest
  * failure.
@@ -1707,7 +1709,11 @@ export const makeStorageSql: (
     return sql.onDialectOrElse({
       pg: () => sql`${sqlNow} + INTERVAL '${s} seconds'`,
       mysql: () => sql`DATE_ADD(${sqlNow}, INTERVAL ${s} SECOND)`,
-      mssql: () => sql`DATEADD(SECOND, ${s}, ${sqlNow})`,
+      // DATEADD takes a 32-bit number, which only covers 68 years of seconds
+      mssql: () =>
+        sql`DATEADD(SECOND, ${sql.literal(String(seconds % 86400))}, DATEADD(DAY, ${
+          sql.literal(String(Math.trunc(seconds / 86400)))
+        }, ${sqlNow}))`,
       orElse: () => sql`datetime(${sqlNow}, '${s} seconds')`
     })
   }
@@ -1723,7 +1729,8 @@ export const makeStorageSql: (
   const visibleAfter = (delay: Duration.Duration) => {
     const seconds = Math.max(Math.ceil(Duration.toSeconds(delay)), 0)
     return sql.onDialectOrElse({
-      pg: () => sql`clock_timestamp() + INTERVAL '${sql.literal(seconds.toString())} seconds'`,
+      // PostgreSQL 14 rejects interval literals of 2^31 seconds or more
+      pg: () => sql`clock_timestamp() + ${sql.literal(seconds.toString())} * INTERVAL '1 second'`,
       mysql: () => secondsOffset(seconds + 1),
       mssql: () => secondsOffset(seconds),
       orElse: () => sqliteOffset(seconds)
@@ -1738,11 +1745,12 @@ export const makeStorageSql: (
         VALUES (${id}, ${name}, ${element}, 'pending', 0, ${visibleAt}, ${sqlNow}, ${sqlNow})
         ON CONFLICT (id, queue_name) DO NOTHING
       `,
+    // INSERT IGNORE would also hide a visible_at that is out of range
     mysql: () => (id: string, name: string, element: string, visibleAt: Fragment) =>
       sql`
-        INSERT IGNORE INTO ${tableNameSql} (id, queue_name, element, state, attempts, visible_at, created_at, updated_at)
+        INSERT INTO ${tableNameSql} (id, queue_name, element, state, attempts, visible_at, created_at, updated_at)
         VALUES (${id}, ${name}, ${element}, 'pending', 0, ${visibleAt}, ${sqlNow}, ${sqlNow})
-      `,
+      `.pipe(Effect.catchReason("SqlError", "UniqueViolation", () => Effect.void)),
     // Avoids MERGE WITH (HOLDLOCK), whose range locks deadlock concurrent offers.
     // - READCOMMITTEDLOCK makes the check wait for an uncommitted duplicate, even
     //   under read committed snapshot.
@@ -1781,11 +1789,12 @@ export const makeStorageSql: (
             @id = ${id}, @name = ${name}, @element = ${element}, @visible_at = @visible_at, @xact_abort = @xact_abort;
         `
     },
-    // sqlite
+    // sqlite. INSERT OR IGNORE would also hide a visible_at that is out of range
     orElse: () => (id: string, name: string, element: string, visibleAt: Fragment) =>
       sql`
-        INSERT OR IGNORE INTO ${tableNameSql} (id, queue_name, element, state, attempts, visible_at, created_at, updated_at)
+        INSERT INTO ${tableNameSql} (id, queue_name, element, state, attempts, visible_at, created_at, updated_at)
         VALUES (${id}, ${name}, ${element}, 'pending', 0, ${visibleAt}, ${sqlNow}, ${sqlNow})
+        ON CONFLICT (id, queue_name) DO NOTHING
       `
   })
 
@@ -2135,16 +2144,29 @@ export const makeStorageSql: (
         ))
     )
 
+  // An out of range visible_at fails the insert before the database looks for a
+  // duplicate id. Duplicates ignore their delay, so when the delay could be out
+  // of range, look for one first.
+  const maxSafeDelay = Duration.days(365_000)
+  const insertUnlessExists = <A, E, R>(id: string, name: string, insert: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(
+      sql`SELECT sequence FROM ${tableNameSql} WHERE id = ${id} AND queue_name = ${name}`,
+      (rows) => rows.length === 0 ? insert : Effect.void
+    )
+
   return PersistedQueueStore.of({
     offer: ({ deduplicate, delay, element, id, isCustomId, name }) =>
       Effect.catchCause(
         Effect.suspend(() => {
-          const insert = offer(
+          let insert: Effect.Effect<unknown, SqlError> = offer(
             id,
             name,
             JSON.stringify(element),
             delay === undefined ? sqlNow : visibleAfter(delay)
           )
+          if (isCustomId && delay !== undefined && Duration.isGreaterThan(delay, maxSafeDelay)) {
+            insert = insertUnlessExists(id, name, insert)
+          }
           // generated ids are never offered twice
           return deduplicate === "untilExecuted" && isCustomId
             ? replaceExecuted(id, name, insert)
