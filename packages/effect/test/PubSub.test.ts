@@ -775,6 +775,56 @@ describe("PubSub", () => {
       })
     ))
 
+  const takes: ReadonlyArray<(subscription: PubSub.Subscription<number>) => Effect.Effect<number | Array<number>>> = [
+    PubSub.take,
+    PubSub.takeAll
+  ]
+
+  it.effect("takes keep removed messages when interrupted at a scheduler yield", () =>
+    interruptAtEveryYield((budget) =>
+      Effect.gen(function*() {
+        for (const take of takes) {
+          const pubsub = yield* PubSub.unbounded<number>()
+          const subscription = yield* PubSub.subscribe(pubsub)
+          yield* PubSub.publish(pubsub, 1)
+          const fiber = yield* Effect.forkChild(budget(take(subscription)), { startImmediately: true })
+          yield* Fiber.interrupt(fiber)
+          const exit = yield* Fiber.await(fiber)
+          const received = Exit.isSuccess(exit) ? Array.ensure(exit.value as number | Array<number>) : []
+          received.push(...yield* PubSub.takeUpTo(subscription, 1))
+          if (received.length !== 1 || received[0] !== 1) return false
+        }
+        return true
+      })
+    ))
+
+  it.effect("takes deliver removed messages before an interrupt from a resumed publisher", () =>
+    Effect.gen(function*() {
+      for (const take of takes) {
+        const pubsub = yield* PubSub.bounded<number>(1)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const latch = yield* Latch.make()
+        yield* PubSub.publish(pubsub, 1)
+        let received: Array<number> = []
+        let ranAfter = false
+        const taker = yield* Effect.gen(function*() {
+          yield* latch.await
+          received = Array.ensure(yield* take(subscription))
+          yield* Effect.yieldNow
+          ranAfter = true
+        }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* PubSub.publish(pubsub, 2).pipe(
+          Effect.andThen(Fiber.interrupt(taker)),
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* latch.open
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(taker)))
+        assert.isFalse(ranAfter)
+        assert.deepStrictEqual(received, [1])
+        assert.strictEqual(yield* PubSub.take(subscription), 2)
+      }
+    }))
+
   it.effect("a take that starts waiting after unsubscribe is interrupted", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {

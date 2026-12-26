@@ -1140,6 +1140,31 @@ export const suspend: <A, E, R>(
   }
 })
 
+/**
+ * Passes `exit` to the next continuation in the current step, even if the fiber
+ * was interrupted during that step. The interrupt then applies at the next step.
+ *
+ * Use it when the current step took something, such as a queued message, that an
+ * interrupt would otherwise lose. Call only within `withFiber` or a primitive's
+ * `evaluate`, and return the result.
+ *
+ * @internal
+ */
+export const deliverExit = <A, E>(
+  exit: Exit.Exit<A, E>,
+  fiber: FiberImpl
+): Effect.Effect<A, E> => {
+  const primitive = exit as any
+  if (!fiber._deferredInterrupt) return primitive[evaluate](fiber)
+  fiber._deferredInterrupt = false
+  try {
+    return primitive[evaluate](fiber)
+  } finally {
+    // Leaving an uninterruptible region checks for the interrupt itself.
+    if (fiber.interruptible) fiber._deferredInterrupt = true
+  }
+}
+
 /** @internal */
 export const fromOption: <
   Arg extends Option.Option<unknown> | LazyArg<unknown>,
