@@ -598,6 +598,135 @@ describe("BunHttpServer", () => {
       assert.strictEqual(yield* fetchText(`${url}/fallback`), "first")
     }))
 
+  for (const mode of ["write", "writeAll"] as const) {
+    it.live(`applies native WebSocket backpressure in ${mode} without dropping frames`, () =>
+      Effect.gen(function*() {
+        const count = 256
+        const server = yield* BunHttpServer.make({
+          hostname: "127.0.0.1",
+          port: 0,
+          websocket: { backpressureLimit: 128 * 1024 }
+        })
+        yield* server.serve(Effect.gen(function*() {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          const socket = yield* request.upgrade
+          const writer = yield* socket.writer
+          const frames = Array.from({ length: count }, (_, index) => {
+            const frame = new Uint8Array(64 * 1024)
+            new DataView(frame.buffer).setUint32(0, index)
+            return frame
+          })
+          if (mode === "writeAll") {
+            yield* writer.writeAll([frames[0], ...frames.slice(1)])
+          } else {
+            for (const frame of frames) yield* writer.write(frame)
+          }
+          yield* writer.write("")
+          yield* writer.write(new Uint8Array(0))
+          yield* writer.write("last")
+          yield* writer.write(new Socket.CloseEvent(1000))
+          return HttpServerResponse.empty()
+        }))
+        const port = (server.address as NetAddress.InetAddress).port
+        const received = yield* Effect.callback<Array<number | string>, Error>((resume) => {
+          const ws = new WebSocket(`ws://127.0.0.1:${port}`)
+          const received: Array<number | string> = []
+          ws.binaryType = "arraybuffer"
+          ws.onmessage = ({ data }) =>
+            received.push(
+              typeof data === "string" ? data : data.byteLength === 0 ?
+                "empty binary" :
+                new DataView(data).getUint32(0)
+            )
+          ws.onerror = () => resume(Effect.fail(new Error("WebSocket client failed")))
+          ws.onclose = () => resume(Effect.succeed(received))
+          return Effect.sync(() => ws.close())
+        })
+        assert.deepStrictEqual(received, [
+          ...Array.from({ length: count }, (_, index) => index),
+          "",
+          "empty binary",
+          "last"
+        ])
+      }))
+  }
+
+  it.live("keeps the WebSocket drain gate when a blocked writer is interrupted", () =>
+    Effect.gen(function*() {
+      const server = yield* BunHttpServer.make({
+        hostname: "127.0.0.1",
+        port: 0,
+        websocket: { backpressureLimit: 128 * 1024 }
+      })
+      yield* server.serve(Effect.gen(function*() {
+        const request = yield* HttpServerRequest.HttpServerRequest
+        const socket = yield* request.upgrade
+        const writer = yield* socket.writer
+        const frame = new Uint8Array(64 * 1024)
+        const writing = yield* writer.writeAll([frame, ...Array.from({ length: 255 }, () => frame)]).pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* Fiber.interrupt(writing)
+        yield* writer.write("after interruption")
+        yield* writer.write(new Socket.CloseEvent(1000))
+        return HttpServerResponse.empty()
+      }))
+      const port = (server.address as NetAddress.InetAddress).port
+      const messages = yield* Effect.callback<Array<string>, Error>((resume) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}`)
+        const messages: Array<string> = []
+        ws.onmessage = ({ data }) => {
+          if (typeof data === "string") messages.push(data)
+        }
+        ws.onerror = () => resume(Effect.fail(new Error("WebSocket client failed")))
+        ws.onclose = () => resume(Effect.succeed(messages))
+        return Effect.sync(() => ws.close())
+      })
+      assert.deepStrictEqual(messages, ["after interruption"])
+    }))
+
+  it.live("fails a pending WebSocket write when the peer disconnects before draining", () =>
+    Effect.gen(function*() {
+      const result = yield* Deferred.make<Exit.Exit<void, Socket.SocketError>>()
+      const server = yield* BunHttpServer.make({
+        hostname: "127.0.0.1",
+        port: 0,
+        websocket: { backpressureLimit: 128 * 1024 }
+      })
+      yield* server.serve(Effect.gen(function*() {
+        const request = yield* HttpServerRequest.HttpServerRequest
+        const socket = yield* request.upgrade
+        const writer = yield* socket.writer
+        const frame = new Uint8Array(64 * 1024)
+        const outcome = yield* Effect.exit(writer.writeAll([frame, ...Array.from({ length: 255 }, () => frame)]))
+        yield* Deferred.succeed(result, outcome)
+        return HttpServerResponse.empty()
+      }))
+      const port = (server.address as NetAddress.InetAddress).port
+      yield* Effect.callback<void, Error>((resume) => {
+        const socket = Net.createConnection({ host: "127.0.0.1", port })
+        socket.on("connect", () =>
+          socket.write([
+            "GET / HTTP/1.1",
+            `Host: 127.0.0.1:${port}`,
+            "Connection: Upgrade",
+            "Upgrade: websocket",
+            "Sec-WebSocket-Version: 13",
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+            "",
+            ""
+          ].join("\r\n")))
+        socket.on("data", () => socket.destroy())
+        socket.on("error", (error) => resume(Effect.fail(error)))
+        socket.on("close", () => resume(Effect.void))
+        return Effect.sync(() => socket.destroy())
+      })
+      const outcome = yield* Deferred.await(result)
+      const failure = Exit.findErrorOption(outcome)
+      assert.strictEqual(failure._tag, "Some")
+      if (failure._tag === "Some") assert.strictEqual(failure.value.reason._tag, "SocketCloseError")
+    }))
+
   it.effect("compresses outgoing WebSocket messages when per-message deflate is negotiated", () =>
     Effect.gen(function*() {
       const payload = "a".repeat(4_096)
