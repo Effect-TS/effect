@@ -2,6 +2,7 @@ import { describe, it } from "@effect/vitest"
 import { ByteSize, Effect, ErrorReporter, FileSystem, identity, Path, Schema, Sink, Stream, Unify } from "effect"
 import { HttpClientRequest, HttpIncomingMessage, HttpServerRequest, Multipart, MultipartParser } from "effect/http"
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable"
+import * as Search from "effect/http/MultipartParser/Search"
 import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert"
 
 describe("Multipart", () => {
@@ -526,6 +527,44 @@ describe("Multipart", () => {
 
     deepStrictEqual(fields, [["field", "value"]])
     deepStrictEqual(errors, [])
+  })
+
+  it("parses a body with a 252-character boundary", () => {
+    const boundary = "b".repeat(252)
+    const value = "x".repeat(256)
+    const fields: Array<string> = []
+    const errors: Array<MultipartParser.MultipartError> = []
+    const parser = MultipartParser.make({
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      onField(_info, chunk) {
+        fields.push(new TextDecoder().decode(chunk))
+      },
+      onFile: () => () => {},
+      onError(error) {
+        errors.push(error)
+      },
+      onDone() {}
+    })
+
+    parser.write(
+      new TextEncoder().encode(
+        `--${boundary}\r\nContent-Disposition: form-data; name="a"\r\n\r\n${value}\r\n--${boundary}--\r\n`
+      )
+    )
+    parser.end()
+
+    deepStrictEqual(errors, [])
+    deepStrictEqual(fields, [value])
+  })
+
+  it("passes chunks through when the search string is empty", () => {
+    const chunks: Array<[number, Uint8Array]> = []
+    const search = Search.make("", (index, chunk) => chunks.push([index, chunk]))
+
+    search.write(Uint8Array.of(65))
+    search.end()
+
+    deepStrictEqual(chunks, [[0, Uint8Array.of(65)]])
   })
 
   it.effect("returns distinct persisted file paths as non-stream parts", () =>
