@@ -11,7 +11,7 @@ import { report } from "./queryCore.ts"
 const none: ReadonlyArray<never> = []
 
 const foldOf = (inst: Kernel.Instance): View.HeadFold | undefined => {
-  const elements = (inst.component as unknown as Component.Any).elements
+  const elements = inst.component.elements
   return elements?.head ??
     (heads.html !== undefined && elements?.name === "html"
       ? heads.html
@@ -92,7 +92,8 @@ class Folding {
       }
     }
     const conflicts: Array<Head.Conflict> = []
-    const folded = node(this.root) ?? { entries: none, children: none }
+    const root = tree.fallbackOwner ?? this.root
+    const folded = node(root) ?? { entries: none, children: none }
     const value = fold.merge(folded, {
       onConflict: (conflict) => conflicts.push(conflict)
     })
@@ -108,7 +109,7 @@ class Folding {
     }
     const title = fold.title(value)
     tree.head = { value, title }
-    const ctx = this.root.env.ctx ?? Context.empty()
+    const ctx = root.env.ctx ?? Context.empty()
     for (const conflict of conflicts) report(ctx, conflict)
     const give = tree.host.head
     if (give !== undefined) {
