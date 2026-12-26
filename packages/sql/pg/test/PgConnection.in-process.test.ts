@@ -1,4 +1,4 @@
-import { PgConnection } from "@effect/sql-pg"
+import { PgConnection, PgTypes } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Option, Redacted, Scheduler, Scope, Stream } from "effect"
 import * as TestClock from "effect/testing/TestClock"
@@ -136,6 +136,77 @@ const frontendPreparedNames = (message: Buffer): ReadonlyArray<string> => {
     offset += 1 + length
   }
   return names
+}
+
+/** Parameter type OIDs declared by the `Parse` messages in a frontend write. */
+const frontendParameterTypes = (message: Buffer): ReadonlyArray<ReadonlyArray<number>> => {
+  const types: Array<ReadonlyArray<number>> = []
+  let offset = 0
+  while (offset < message.length) {
+    const tag = String.fromCharCode(message[offset])
+    const length = message.readInt32BE(offset + 1)
+    if (tag === "P") {
+      let cursor = message.indexOf(0, offset + 5) + 1
+      cursor = message.indexOf(0, cursor) + 1
+      const count = message.readInt16BE(cursor)
+      cursor += 2
+      const oids: Array<number> = []
+      for (let index = 0; index < count; index++) {
+        oids.push(message.readInt32BE(cursor))
+        cursor += 4
+      }
+      types.push(oids)
+    }
+    offset += 1 + length
+  }
+  return types
+}
+
+/** Raw parameter values of the first `Bind` message in a frontend write. */
+const frontendBindValues = (message: Buffer): ReadonlyArray<Buffer | null> => {
+  let offset = 0
+  while (offset < message.length) {
+    const tag = String.fromCharCode(message[offset])
+    const length = message.readInt32BE(offset + 1)
+    if (tag === "B") {
+      let cursor = message.indexOf(0, offset + 5) + 1
+      cursor = message.indexOf(0, cursor) + 1
+      cursor += 2 + message.readInt16BE(cursor) * 2
+      const count = message.readInt16BE(cursor)
+      cursor += 2
+      const values: Array<Buffer | null> = []
+      for (let index = 0; index < count; index++) {
+        const size = message.readInt32BE(cursor)
+        cursor += 4
+        values.push(size === -1 ? null : message.subarray(cursor, cursor + size))
+        if (size !== -1) cursor += size
+      }
+      return values
+    }
+    offset += 1 + length
+  }
+  return []
+}
+
+/** Decodes a one-dimensional binary `int8[]` or `float8[]` into its elements. */
+const binaryArrayElements = (array: Buffer): ReadonlyArray<number | bigint | null> => {
+  const elementOid = array.readInt32BE(8)
+  const count = array.readInt32BE(12)
+  const elements: Array<number | bigint | null> = []
+  let cursor = 20
+  for (let index = 0; index < count; index++) {
+    const size = array.readInt32BE(cursor)
+    cursor += 4
+    if (size === -1) {
+      elements.push(null)
+      continue
+    }
+    assert.strictEqual(size, 8)
+    elements.push(elementOid === PgTypes.OID.int8 ? array.readBigInt64BE(cursor) : array.readDoubleBE(cursor))
+    cursor += 8
+  }
+  assert.strictEqual(cursor, array.length)
+  return elements
 }
 
 const consumeFrontend = (
@@ -620,6 +691,51 @@ describe("PgConnection in-process server", () => {
       assert.strictEqual(firstName.length, 1)
       assert.strictEqual(secondName.length, 1)
       assert.notStrictEqual(firstName[0], secondName[0])
+    }))
+
+  it.effect("binds a list of numbers as the widest numeric array type its elements need", () =>
+    Effect.gen(function*() {
+      const writes: Array<Buffer> = []
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, callback) {
+          writes.push(Buffer.from(chunk))
+          queueMicrotask(() => {
+            socket.push(
+              writes.length === 1
+                ? Buffer.concat([authenticationOk, backendKeyData, readyForQuery])
+                : emptyQueryResult
+            )
+          })
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+      const cases: ReadonlyArray<readonly [ReadonlyArray<unknown>, number, ReadonlyArray<number | bigint | null>]> = [
+        [[9, 7.5], PgTypes.OID.float8Array, [9, 7.5]],
+        [[1, 3_000_000_000], PgTypes.OID.int8Array, [1n, 3_000_000_000n]],
+        [[1, 2n], PgTypes.OID.int8Array, [1n, 2n]],
+        [[3_000_000_000, 7.5, null], PgTypes.OID.float8Array, [3_000_000_000, 7.5, null]]
+      ]
+      for (const [index, [list, arrayOid, elements]] of cases.entries()) {
+        const before = writes.length
+        // Distinct statements, so every case sends its own `Parse` with the array type.
+        yield* connection.query(`SELECT $1 AS c${index}`, [list])
+        const write = writes[before]
+        assert.deepStrictEqual(frontendParameterTypes(write), [[arrayOid]], String(list))
+        const [array] = frontendBindValues(write)
+        assert.deepStrictEqual(binaryArrayElements(array!), elements, String(list))
+      }
+
+      // A bigint cannot widen to float8 without losing digits, and other types never widen.
+      for (const list of [[1, 2.5, 3n], [1, true], [1, "2"]]) {
+        const error = yield* Effect.flip(connection.query("SELECT $1", [list]))
+        assert.instanceOf(error.reason.cause, PgTypes.CodecError)
+        assert.strictEqual(
+          (error.reason.cause as PgTypes.CodecError).message,
+          "Array parameter elements must have the same inferred OID"
+        )
+      }
     }))
 
   it.effect("does not collide text and binary prepared cache keys on embedded NUL", () =>
