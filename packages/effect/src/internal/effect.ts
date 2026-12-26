@@ -548,6 +548,18 @@ const captureAsyncContext = (): AsyncContext | undefined =>
 /** @internal */
 export const getCurrentFiber = (): Fiber.Fiber<any, any> | undefined => (globalThis as any)[currentFiberTypeId]
 
+// An observer runs in the stack of whatever completes the fiber, so a throw must
+// not reach it, or the observers after it. Report it as an uncaught error.
+const notifyObserver = <A, E>(cb: (exit: Exit.Exit<A, E>) => void, exit: Exit.Exit<A, E>): void => {
+  try {
+    cb(exit)
+  } catch (error) {
+    queueMicrotask(() => {
+      throw error
+    })
+  }
+}
+
 /** @internal */
 export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   toString() {
@@ -621,7 +633,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   }
   addObserver(cb: (exit: Exit.Exit<A, E>) => void): () => void {
     if (this._exit) {
-      cb(this._exit)
+      notifyObserver(cb, this._exit)
       return constVoid
     }
     ;(this._observers ??= []).push(cb)
@@ -712,7 +724,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
       const observers = this._observers
       this._observers = undefined
       for (let i = 0; i < observers.length; i++) {
-        observers[i](exit)
+        notifyObserver(observers[i], exit)
       }
     }
     // The stack is already empty: a fiber exits only once its continuations are
