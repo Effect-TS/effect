@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, it, vi } from "@effect/vitest"
-import { Context, Effect, Exit } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Queue } from "effect"
 import * as Scheduler from "effect/Scheduler"
 
 describe("Scheduler", () => {
@@ -27,6 +27,63 @@ describe("Scheduler", () => {
     const exit = Effect.runSyncExit(Effect.as(Effect.yieldNow, 1))
 
     assert.deepStrictEqual(exit, Exit.succeed(1))
+  })
+
+  it("runSyncExit runs child fibers that yield", () => {
+    const exit = Effect.runSyncExit(
+      Effect.all([Effect.as(Effect.yieldNow, 1), Effect.as(Effect.yieldNow, 2)], { concurrency: 2 })
+    )
+
+    assert.deepStrictEqual(exit, Exit.succeed([1, 2]))
+  })
+
+  it("runSyncExit runs child fibers that yield automatically", () => {
+    const work = Effect.forEach([1, 2, 3], Effect.succeed)
+    const exit = Effect.runSyncExit(
+      Effect.all([work, work], { concurrency: 2 }).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)
+      )
+    )
+
+    assert.deepStrictEqual(exit, Exit.succeed([[1, 2, 3], [1, 2, 3]]))
+  })
+
+  it("runSyncExit fails with AsyncFiberError when a child fiber is asynchronous", () => {
+    const exit = Effect.runSyncExit(
+      Effect.all([Effect.yieldNow, Effect.never], { concurrency: 2 })
+    )
+
+    assert.isTrue(Exit.isFailure(exit) && Cause.isAsyncFiberError(Cause.squash(exit.cause)))
+  })
+
+  it("runSyncExit returns when the root exits and detached fibers continue", async () => {
+    let turns = 0
+    const fiber = Effect.runSync(
+      Effect.sync(() => turns++).pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ times: 9 }),
+        Effect.forkDetach
+      )
+    )
+
+    assert.strictEqual(turns, 1)
+    await Effect.runPromise(Fiber.join(fiber))
+    assert.strictEqual(turns, 10)
+  })
+
+  it("work scheduled after runSync returns waits for earlier microtasks", async () => {
+    const [queue, fiber] = Effect.runSync(Effect.gen(function*() {
+      const queue = yield* Queue.unbounded<number>()
+      const fiber = yield* Effect.forkDetach(Queue.take(queue))
+      return [queue, fiber] as const
+    }))
+
+    const interrupted = Promise.resolve().then(() => fiber.interruptUnsafe())
+    Queue.offerUnsafe(queue, 1)
+    await interrupted
+
+    assert.isTrue(Exit.hasInterrupts(await Effect.runPromise(Fiber.await(fiber))))
+    assert.strictEqual(Queue.sizeUnsafe(queue), 1)
   })
 
   it("runSyncExit does not schedule timers after yielding", () => {
