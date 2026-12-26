@@ -1,6 +1,6 @@
 {
   "name": "@effect/chat-teams",
-  "version": "4.2.2",
+  "version": "4.2.3",
   "type": "module",
   "license": "MIT",
   "description": "The Microsoft Teams adapter for effect/chat",
