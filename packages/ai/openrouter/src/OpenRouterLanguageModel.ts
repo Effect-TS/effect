@@ -1080,7 +1080,8 @@ const makeResponse = Effect.fnUntraced(
       for (let index = 0; index < toolCalls.length; index++) {
         const toolCall = toolCalls[index]
         const toolName = toolCall.function.name
-        const toolParams = toolCall.function.arguments ?? "{}"
+        // Some providers send empty arguments for tools without parameters
+        const toolParams = toolCall.function.arguments || "{}"
         let params: unknown
         // @effect-diagnostics-next-line tryCatchInEffectGen:off
         try {

@@ -1038,12 +1038,11 @@ const makeResponse = Effect.fnUntraced(
         for (const [index, toolCall] of message.tool_calls.entries()) {
           const toolId = toolCall.id ?? `${rawResponse.id}_tool_${index}`
           const toolName = toolNameMapper.getCustomName(toolCall.function?.name ?? "unknown_tool")
-          const toolParamsJson = toolCall.function?.arguments ?? "{}"
           const params = yield* parseToolCallParams(
             config,
             options,
             toolName,
-            toolParamsJson,
+            toolCall.function?.arguments ?? "",
             toolCodecs,
             "makeResponse"
           )
@@ -1146,12 +1145,11 @@ const makeStreamResponse = Effect.fnUntraced(
             // The response failed, so its tool calls may be incomplete and must
             // not run.
             if (hasError) continue
-            const toolParams = toolCall.arguments.length > 0 ? toolCall.arguments : "{}"
             const params = yield* parseToolCallParams(
               config,
               options,
               toolCall.name,
-              toolParams,
+              toolCall.arguments,
               toolCodecs,
               "makeStreamResponse"
             )
@@ -1427,8 +1425,9 @@ const getToolStrictMode = (tool: Tool.Any, config: typeof Config.Service): boole
 type ToolCodec = ReturnType<typeof toCodecOpenAI>["codec"]
 type ToolCodecs = ReadonlyMap<Tool.Any, ToolCodec>
 
-// With deferred validation, return arguments that cannot be parsed as raw text
-// for the caller to handle.
+// Some providers send empty arguments for tools without parameters, so treat
+// them as `{}`. With deferred validation, return arguments that cannot be parsed
+// as raw text for the caller to handle.
 const parseToolCallParams = Effect.fnUntraced(function*(
   config: typeof Config.Service,
   options: LanguageModel.ProviderOptions,
@@ -1440,7 +1439,7 @@ const parseToolCallParams = Effect.fnUntraced(function*(
   let toolParams: unknown
   // @effect-diagnostics-next-line tryCatchInEffectGen:off
   try {
-    toolParams = Tool.unsafeSecureJsonParse(text)
+    toolParams = Tool.unsafeSecureJsonParse(text.length === 0 ? "{}" : text)
   } catch (cause) {
     if (options.toolCallValidation === "deferred") {
       return text
