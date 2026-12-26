@@ -1547,6 +1547,91 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
     }).pipe(provideDb(Db))
   })
 
+  it.effect("keeps withTransaction open when fibers yield or fork", () => {
+    class Db extends IndexedDbDatabase.make(V1, (api) => api.createObjectStore("todo")) {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      const insert = (id: number) =>
+        Effect.andThen(Effect.yieldNow, api.from("todo").insert({ id, title: "", count: 1, completed: false }))
+      yield* api.withTransaction({ tables: ["todo"], mode: "readwrite" })(
+        Effect.gen(function*() {
+          yield* insert(1)
+          yield* Effect.all([insert(2), insert(3)], { concurrency: 2 })
+          yield* Fiber.join(yield* Effect.forkChild(insert(4)))
+        })
+      )
+
+      const rows = yield* api.from("todo").select()
+      assert.deepStrictEqual(rows.map((row) => row.id), [1, 2, 3, 4])
+    }).pipe(provideDb(Db))
+  })
+
+  it.effect("rolls back withTransaction writes when a forked fiber yields and fails", () => {
+    class Db extends IndexedDbDatabase.make(V1, (api) => api.createObjectStore("todo")) {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      yield* Effect.result(
+        api.withTransaction({ tables: ["todo"], mode: "readwrite" })(
+          Effect.gen(function*() {
+            yield* api.from("todo").insert({ id: 1, title: "committed", count: 1, completed: false })
+            const fiber = yield* Effect.forkChild(Effect.andThen(Effect.yieldNow, Effect.fail("rollback")))
+            return yield* Fiber.join(fiber)
+          })
+        )
+      )
+
+      assert.deepStrictEqual(yield* api.from("todo").select(), [])
+    }).pipe(provideDb(Db))
+  })
+
+  it.live("completes withTransaction when the transaction finishes before the effect", () => {
+    class Db extends IndexedDbDatabase.make(V1, (api) => api.createObjectStore("todo")) {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      const result = yield* api.withTransaction({ tables: ["todo"], mode: "readwrite" })(
+        Effect.gen(function*() {
+          yield* api.from("todo").insert({ id: 1, title: "", count: 1, completed: false })
+          yield* Effect.sleep("20 millis")
+          return "done"
+        })
+      )
+
+      assert.strictEqual(result, "done")
+      assert.deepStrictEqual((yield* api.from("todo").select()).map((row) => row.id), [1])
+    }).pipe(provideDb(Db))
+  })
+
+  it.live("lets the event loop run once the effect or the transaction of withTransaction ends", () => {
+    class Db extends IndexedDbDatabase.make(V1, (api) => api.createObjectStore("todo")) {}
+
+    const yieldUntilTimer = Effect.gen(function*() {
+      let timerFired = false
+      setTimeout(() => {
+        timerFired = true
+      }, 0)
+      // Bounded, so that a regression fails instead of blocking the process
+      for (let i = 0; i < 10_000; i++) {
+        if (timerFired) return true
+        yield* Effect.yieldNow
+      }
+      return false
+    })
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      const withTransaction = api.withTransaction({ tables: ["todo"], mode: "readwrite" })
+
+      const fiber = yield* withTransaction(Effect.forkDetach(yieldUntilTimer))
+      assert.isTrue(yield* Fiber.join(fiber))
+
+      // The transaction commits during the sleep
+      assert.isTrue(yield* withTransaction(Effect.andThen(Effect.sleep("20 millis"), yieldUntilTimer)))
+    }).pipe(provideDb(Db))
+  })
+
   it.effect("applies reverse before a select limit", () => {
     class Db extends IndexedDbDatabase.make(
       V1,
