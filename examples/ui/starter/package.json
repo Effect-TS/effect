@@ -1,0 +1,20 @@
+{
+  "name": "starter",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "A minimal Effect UI web app with plain CSS, a Story test and DevTools",
+  "scripts": {
+    "dev": "vite"
+  },
+  "dependencies": {
+    "effect": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "workspace:*",
+    "@effect/ui-devtools": "workspace:*",
+    "@effect/vitest": "workspace:*",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

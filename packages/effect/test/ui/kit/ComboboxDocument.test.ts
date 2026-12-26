@@ -4,7 +4,18 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Combobox, Dialog, Field } from "effect/ui/kit"
-import { byId, click, container, holdExits, inIframe, mouse, popovers, press, tick } from "./utils/document.ts"
+import {
+  activate,
+  byId,
+  click,
+  container,
+  holdExits,
+  inIframe,
+  mouse,
+  popovers,
+  press,
+  tick
+} from "./utils/document.ts"
 
 type Rect = {
   readonly x: number
@@ -258,6 +269,7 @@ const Page = Html.component({
         view: (dialog) =>
           h.div(
             dialog.portal(h.div)?.children(
+              dialog.backdrop(h.div.attr("id", "backdrop")),
               dialog.popup(h.div).children(form)
             )
           )
@@ -747,6 +759,42 @@ describe("Combobox in a document", { concurrent: false }, () => {
       ])
     }).pipe(Effect.scoped))
 
+  it.effect("in a modal dialog, a press outside closes only the combobox", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ dialog: true })
+      type("a")
+      yield* tick
+      assert.isTrue(shown())
+      const backdrop = byId("backdrop")
+      press(backdrop, "mouse")
+      yield* tick
+      backdrop.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          composed: true,
+          detail: 1,
+          pointerType: "mouse"
+        })
+      )
+      yield* tick
+      assert.isFalse(shown())
+      assert.deepStrictEqual(log(), [
+        "RequestedInputValue \"a\" input-change",
+        "RequestedOpen input-change",
+        "RequestedClose outside-press",
+        "RequestedInputValue \"\" input-clear"
+      ])
+      click(backdrop, "mouse")
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "RequestedInputValue \"a\" input-change",
+        "RequestedOpen input-change",
+        "RequestedClose outside-press",
+        "RequestedInputValue \"\" input-clear",
+        "RequestedCloseDialog outside-press"
+      ])
+    }))
+
   for (const inline of [false, true]) {
     it.effect(`${inline ? "inline" : "popup"}: a still pointer leaves the keyboard highlight alone, and moving it highlights the item under it`, () =>
       Effect.gen(function*() {
@@ -798,5 +846,80 @@ describe("Combobox in a document", { concurrent: false }, () => {
       mouse(item("banana"), "mousemove", 0, 24)
       yield* tick
       assert.strictEqual(highlighted(), "banana")
+    }).pipe(Effect.scoped))
+
+  it.effect("with the input in the popup, opening with Enter on the trigger stays open on release, even if held to repeat, and a later Enter in the input still closes it", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ inputInPopup: true })
+      const trigger = byId("trigger")
+      trigger.focus()
+      // Native button activation clicks on Enter's keydown, moving focus to the
+      // input before the same press's keyup lands there.
+      assert.isFalse(keydown(trigger, "Enter", { code: "Enter" }).defaultPrevented)
+      activate(trigger)
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(document.activeElement, input())
+      assert.isUndefined(highlighted())
+      keyup(input(), "Enter", { code: "Enter" })
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(document.activeElement, input())
+      // A fresh Enter pressed and released in the input leaves keydown
+      // unprevented (so a form can submit) and closes the popup on keyup.
+      assert.isFalse(keydown(input(), "Enter", { code: "Enter" }).defaultPrevented)
+      yield* tick
+      keyup(input(), "Enter", { code: "Enter" })
+      yield* tick
+      assert.isFalse(shown())
+      assert.strictEqual(document.activeElement, trigger)
+      // Holding Enter on the trigger sends repeated keydowns to the input after
+      // focus moves; releasing that held key still leaves the popup open.
+      assert.isFalse(keydown(trigger, "Enter", { code: "Enter" }).defaultPrevented)
+      activate(trigger)
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(document.activeElement, input())
+      assert.isFalse(
+        keydown(input(), "Enter", { code: "Enter", repeat: true }).defaultPrevented
+      )
+      yield* tick
+      keyup(input(), "Enter", { code: "Enter" })
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(document.activeElement, input())
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen trigger-press",
+        "RequestedClose none",
+        "RequestedOpen trigger-press"
+      ])
+    }).pipe(Effect.scoped))
+
+  it.effect("an inline combobox ignores an Escape release whose press started elsewhere, and still clears on an Escape pressed in the input", () =>
+    Effect.gen(function*() {
+      const { root } = yield* mountPage({ inline: true })
+      root.send(Message.Picked({ value: ["apple"] }))
+      root.send(
+        Message.RequestedInputValue({ inputValue: "Apple", reason: "test" })
+      )
+      yield* tick
+      assert.strictEqual(input().value, "Apple")
+      // Focus moving to the inline input during an Escape keydown elsewhere
+      // (for example, closing a nested popup) lands that key's keyup here.
+      byId("before").focus()
+      keydown(byId("before"), "Escape", { code: "Escape" })
+      input().focus()
+      keyup(input(), "Escape", { code: "Escape" })
+      yield* tick
+      assert.strictEqual(input().value, "Apple")
+      assert.deepStrictEqual(root.model()?.value, ["apple"])
+      // A fresh Escape pressed and released in the input leaves keydown
+      // unprevented (so a surrounding dialog can close) and clears on keyup.
+      assert.isFalse(keydown(input(), "Escape", { code: "Escape" }).defaultPrevented)
+      yield* tick
+      keyup(input(), "Escape", { code: "Escape" })
+      yield* tick
+      assert.strictEqual(input().value, "")
+      assert.deepStrictEqual(root.model()?.value, [])
     }).pipe(Effect.scoped))
 })

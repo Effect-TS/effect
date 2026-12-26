@@ -507,6 +507,33 @@ export const makeEncodedStorage: (options?: {
         WHERE processed = ${sqlFalse} AND request_id = ${requestId} AND kind = ${messageKindAckChunk}
       `
   })
+  // Runs in clearReplies' transaction, after lockRequest
+  const deleteReplies: (requestId: string) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    mssql: () => (requestId) =>
+      sql`
+        DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
+        WHERE r.request_id = ${requestId}
+      `,
+    // Deleting by request_id takes gap locks that deadlock with replies to
+    // other requests, so find the ids unlocked and delete by unique id. In a
+    // caller's transaction that read may use an older snapshot and miss
+    // replies, so delete by request_id there.
+    mysql: () => (requestId) =>
+      Effect.flatMap(
+        Effect.serviceOption(sql.transactionService),
+        (transaction) =>
+          Option.isSome(transaction) && transaction.value[1] > 0
+            ? sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${requestId}`
+            : Effect.flatMap(
+              sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${repliesTableSql} WHERE request_id = ${requestId}`,
+              (rows) =>
+                rows.length === 0 ? Effect.void : sql`
+                DELETE FROM ${repliesTableSql} WHERE id IN (${sql.literal(rows.map((row) => String(row.id)).join(","))})
+              `.unprepared
+            )
+      ).pipe(Effect.provideService(SqlClient.SafeIntegers, true)),
+    orElse: () => (requestId) => sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${requestId}`
+  })
   const deleteRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
     // Messages before replies: see lockRequest
     mssql: () => (ids) =>
@@ -856,10 +883,12 @@ export const makeEncodedStorage: (options?: {
         // Lock and check the current reply before mutating any of the request family.
         const current = yield* lockRequest(id, stamped)
         if (expectedReplyId !== undefined && current.length === 0) return
-        yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id} AND kind = ${messageKindInterrupt} ${stamped}`
+        // Acknowledgements are always deleted, because their chunks are.
+        yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id}
+          AND (kind = ${messageKindAckChunk} OR (kind = ${messageKindInterrupt} ${stamped}))`
         yield* sql`UPDATE ${messagesTableSql} SET processed = ${sqlFalse}, last_reply_id = NULL, last_read = NULL
           WHERE request_id = ${id} ${stamped}`
-        yield* sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
+        yield* deleteReplies(id)
       },
       sql.withTransaction,
       PersistenceError.refail,

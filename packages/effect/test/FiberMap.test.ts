@@ -208,6 +208,16 @@ describe("FiberMap", () => {
       strictEqual(yield* FiberMap.size(set), 0)
     }))
 
+  it.effect("iterating yields running entries and is empty once the scope closes", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const map = yield* FiberMap.make<string>().pipe(Scope.provide(scope))
+      const fiber = yield* FiberMap.run(map, "a", Effect.never)
+      assert.deepStrictEqual([...map], [["a", fiber]])
+      yield* Scope.close(scope, Exit.void)
+      assert.deepStrictEqual([...map], [])
+    }))
+
   it.effect("onlyIfMissing", () =>
     Effect.gen(function*() {
       const handle = yield* FiberMap.make<string>()

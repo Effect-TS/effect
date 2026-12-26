@@ -7,7 +7,21 @@ import {
   deepStrictEqual,
   strictEqual
 } from "@effect/vitest/utils"
-import { Array, Cause, Deferred, Duration, Effect, Fiber, Option, Ref, Result, Sink, Stream } from "effect"
+import {
+  Array,
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Option,
+  PubSub,
+  Queue,
+  Ref,
+  Result,
+  Sink,
+  Stream
+} from "effect"
 import { constTrue, pipe } from "effect/Function"
 import { TestClock } from "effect/testing"
 
@@ -138,6 +152,63 @@ describe("Sink", () => {
         strictEqual(cancels, 1)
         strictEqual(readable.locked, false)
         strictEqual(writable.locked, false)
+      }))
+
+    it.effect("fromQueue - stops pulling when the queue is closed", () =>
+      Effect.gen(function*() {
+        const queue = yield* Queue.unbounded<number, Cause.Done>()
+        let pulled = 0
+        let finalized = false
+        yield* Stream.make(1, 2, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap((n) => {
+            pulled++
+            return n === 1 ? Queue.shutdown(queue) : Effect.void
+          }),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.run(Sink.fromQueue(queue))
+        )
+        strictEqual(pulled, 1)
+        strictEqual(finalized, true)
+      }))
+
+    it.effect("fromQueue - keeps pulling when a dropping queue is full", () =>
+      Effect.gen(function*() {
+        const queue = yield* Queue.dropping<number, Cause.Done>(1)
+        let pulled = 0
+        yield* Stream.range(1, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() =>
+            Effect.sync(() => {
+              pulled++
+            })
+          ),
+          Stream.run(Sink.fromQueue(queue))
+        )
+        strictEqual(pulled, 3)
+        deepStrictEqual(yield* Queue.collect(queue), [1])
+      }))
+
+    it.effect("fromPubSub - stops pulling when the PubSub is closed", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        let pulled = 0
+        let finalized = false
+        yield* Stream.make(1, 2, 3).pipe(
+          Stream.rechunk(1),
+          Stream.tap((n) => {
+            pulled++
+            return n === 1 ? PubSub.shutdown(pubsub) : Effect.void
+          }),
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Stream.run(Sink.fromPubSub(pubsub))
+        )
+        strictEqual(pulled, 1)
+        strictEqual(finalized, true)
       }))
   })
 
@@ -485,4 +556,14 @@ describe("Sink", () => {
         )
       }))
   })
+
+  it.effect("catchCause does not catch the defect of an upstream finalizer", () =>
+    Effect.gen(function*() {
+      const exit = yield* Stream.make(1).pipe(
+        Stream.ensuring(Effect.die("finalizer")),
+        Stream.run(Sink.drain.pipe(Sink.catchCause(() => Effect.void))),
+        Effect.exit
+      )
+      assertExitFailure(exit, Cause.die("finalizer"))
+    }))
 })

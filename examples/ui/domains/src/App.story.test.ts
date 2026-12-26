@@ -61,7 +61,7 @@ describe("App", () => {
           .send(AppMessage.PickedSortOrder({ value: "PriceAscending" }))
           .keepPending("ranges")
         assert.isTrue(story.model.catalog)
-        assert.deepStrictEqual(story.queryInfo[1]!.args, [{
+        assert.deepStrictEqual(story.queryInfo[1].args, [{
           label: "effect",
           ...catalogRange
         }])
@@ -72,7 +72,7 @@ describe("App", () => {
     it.effect("adds a domain once and removes it", () =>
       Effect.gen(function*() {
         const story = yield* Story.make(AppNoDeps, { route: search("effect") })
-        const domain = top("effect")[0]!
+        const domain = top("effect")[0]
         assert.strictEqual(domain._tag, "Available")
         if (domain._tag !== "Available") return
         story.keepPending("top")

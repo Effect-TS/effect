@@ -102,6 +102,16 @@ describe("FiberSet", () => {
       strictEqual(yield* FiberSet.size(set), 0)
     }))
 
+  it.effect("iterating yields running fibers and is empty once the scope closes", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const set = yield* FiberSet.make().pipe(Scope.provide(scope))
+      const fiber = yield* FiberSet.run(set, Effect.never)
+      assert.deepStrictEqual([...set], [fiber])
+      yield* Scope.close(scope, Exit.void)
+      assert.deepStrictEqual([...set], [])
+    }))
+
   it.effect("propagateInterruption false ignores external interruption", () =>
     Effect.gen(function*() {
       const set = yield* FiberSet.make()

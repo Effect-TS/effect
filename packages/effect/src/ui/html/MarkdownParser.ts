@@ -4,11 +4,17 @@
  * The parser follows CommonMark and adds GFM tables, strikethrough,
  * autolinks and task lists, `::Name` and `:::Name` block islands, and
  * `:Name[label]{key="value"}` inline islands. Strict parsing reports the
- * construct and line for unsupported syntax: raw HTML, reference links and
- * images, footnotes, leaf directive labels, a block island written inside
- * a line, nesting more than 100 levels deep, and URLs that fail
- * `Markdown.isAllowedUrl`. A bare `:name` in prose, such as `10:30`, is text.
- * HTML comments are omitted outside code.
+ * construct and line for unsupported syntax: raw HTML, footnotes, leaf
+ * directive labels, a block island written inside a line, nesting more than
+ * 100 levels deep, and URLs that fail `Markdown.isAllowedUrl`. A bare
+ * `:name` in prose, such as `10:30`, is text. HTML comments are omitted
+ * outside code.
+ *
+ * Reference links and images, such as `[text][label]`, become ordinary
+ * `Link` and `Image` nodes, and their definitions are dropped. A reference
+ * without a definition is text. The URLs and titles that references add to a
+ * document are limited to 65,536 characters, or to the length of the source if
+ * that is longer.
  *
  * Block quotes, list items, container islands, emphasis, strong,
  * strikethrough, links and labelled inline islands share the 100-level
@@ -151,9 +157,10 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
  * Recovery preserves surrounding structure. For example, `<br>` becomes
  * text inside its table cell. Recovery depends on the construct:
  *
- * - Raw HTML, invalid inline islands and reference definitions become literal text.
- * - Reference links, reference images and footnote references retain their
- *   source delimiters as text. Markdown inside their labels still parses.
+ * - Raw HTML, invalid inline islands and footnote definitions become literal text.
+ * - Footnote references, and reference links and images past the document's
+ *   limit, retain their source delimiters as text. Markdown inside their labels
+ *   still parses.
  * - A link whose URL fails `Markdown.isAllowedUrl` is replaced by its parsed
  *   label, an image by its alt text, and an autolink by its URL as text. The
  *   diagnostic names the URL.

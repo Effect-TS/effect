@@ -6,15 +6,15 @@ export const UploadStatus = Schema.Literals(["Uploading", "Done", "Cancelled"])
 export type UploadStatus = typeof UploadStatus.Type
 
 export const Upload = Schema.Struct({
-  id: Schema.Number,
+  id: Schema.Finite,
   fileName: Schema.String,
-  sizeMegabytes: Schema.Number,
+  sizeMegabytes: Schema.Finite,
   status: UploadStatus
 })
 export type Upload = typeof Upload.Type
 
 export const UploadsModel = Schema.Struct({
-  uploadId: Schema.Number,
+  uploadId: Schema.Finite,
   uploads: Schema.Array(Upload)
 })
 export type UploadsModel = typeof UploadsModel.Type
@@ -32,10 +32,10 @@ const withStatus =
 
 export const UploadsMessage = UiSchema.TaggedEnum({
   ClickedStartUpload: {},
-  ClickedCancelUpload: { uploadId: Schema.Number },
+  ClickedCancelUpload: { uploadId: Schema.Finite },
   ClickedCancelAllUploads: {},
-  ClickedRestartUpload: { uploadId: Schema.Number },
-  CompletedUploadFile: { uploadId: Schema.Number }
+  ClickedRestartUpload: { uploadId: Schema.Finite },
+  CompletedUploadFile: { uploadId: Schema.Finite }
 })
 
 export interface FakeFile {
@@ -56,7 +56,7 @@ const MILLISECONDS_PER_MEGABYTE = 100
 export class UploadFile extends Command.Service<UploadFile>()(
   "uploads/UploadFile",
   {
-    args: { uploadId: Schema.Number, sizeMegabytes: Schema.Number },
+    args: { uploadId: Schema.Finite, sizeMegabytes: Schema.Finite },
     success: UploadsMessage,
     group: ["uploadId"],
     mode: "switch"

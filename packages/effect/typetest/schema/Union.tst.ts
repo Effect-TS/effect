@@ -227,6 +227,18 @@ describe("Union", () => {
 
         expect(schema.discriminants).type.toBe<readonly []>()
       })
+
+      it("preserves toTaggedUnion type after annotate, annotateKey, check, and rebuild", () => {
+        const A = Schema.Struct({ type: Schema.tag("A"), a: Schema.String })
+        const B = Schema.Struct({ type: Schema.tag("B"), b: Schema.Number })
+        const schema = Schema.Union([A, B]).pipe(Schema.toTaggedUnion("type"))
+        type Expected = Schema.toTaggedUnion<"type", readonly [typeof A, typeof B]>
+
+        expect(schema.annotate({ description: "annotated" })).type.toBe<Expected>()
+        expect(schema.annotateKey({ description: "key" })).type.toBe<Expected>()
+        expect(schema.check(Schema.makeFilter(() => true))).type.toBe<Expected>()
+        expect(schema.rebuild(schema.ast)).type.toBe<Expected>()
+      })
     })
 
     describe("matching", () => {

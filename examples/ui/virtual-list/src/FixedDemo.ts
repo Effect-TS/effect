@@ -7,7 +7,7 @@ const FixedMessage = UiSchema.TaggedEnum({ ClickedLast: {} })
 
 export const FixedDemo = Html.component({
   name: "FixedDemo",
-  model: Schema.Struct({ jump: Schema.Number }),
+  model: Schema.Struct({ jump: Schema.Finite }),
   message: FixedMessage
 }).make({
   init: () => ({ jump: 0 }),

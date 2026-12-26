@@ -5,12 +5,12 @@ import { VirtualList, VirtualListScrollTarget } from "effect/ui/kit"
 import { textOf } from "./shared.ts"
 
 const BigMessage = UiSchema.TaggedEnum({
-  ClickedJump: { index: Schema.Number }
+  ClickedJump: { index: Schema.Finite }
 })
 
 export const BigDemo = Html.component({
   name: "BigDemo",
-  model: Schema.Struct({ index: Schema.Number, jump: Schema.Number }),
+  model: Schema.Struct({ index: Schema.Finite, jump: Schema.Finite }),
   message: BigMessage
 }).make({
   init: () => ({ index: 0, jump: 0 }),
