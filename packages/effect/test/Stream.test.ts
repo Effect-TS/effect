@@ -38,6 +38,7 @@ import { TestClock } from "effect/testing"
 import * as fc from "fast-check"
 import { assertCauseFail, assertFailure } from "./utils/assert.ts"
 import { chunkCoordination } from "./utils/chunkCoordination.ts"
+import { collectGarbage } from "./utils/gc.ts"
 
 describe("Stream", () => {
   describe("callback", () => {
@@ -6726,6 +6727,43 @@ describe("Stream", () => {
 
         assert.deepStrictEqual(result, [1])
       }))
+  })
+
+  describe("changesWithEffect", () => {
+    it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+      "does not retain skipped elements before the next emit",
+      () =>
+        Effect.gen(function*() {
+          const references: Array<WeakRef<{ readonly id: number }>> = []
+          const control = new WeakRef({})
+          let retainedIds: Array<number> | undefined
+
+          const result = yield* Stream.range(0, 10).pipe(
+            Stream.rechunk(1),
+            Stream.map((id) => ({ id })),
+            Stream.changesWithEffect((current, last) =>
+              Effect.gen(function*() {
+                if (current.id < 10) {
+                  references.push(new WeakRef(current))
+                  return true
+                }
+                yield* collectGarbage
+                assert.isUndefined(control.deref())
+                retainedIds = references.flatMap((reference) => {
+                  const value = reference.deref()
+                  return value === undefined ? [] : [value.id]
+                })
+                return current.id === last.id
+              })
+            ),
+            Stream.runCollect
+          )
+
+          assert.deepStrictEqual(result, [{ id: 0 }, { id: 10 }])
+          assert.strictEqual(references.length, 9)
+          assert.deepStrictEqual(retainedIds, [])
+        })
+    )
   })
 })
 
