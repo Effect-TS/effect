@@ -774,8 +774,13 @@ export const make = (
             )
             const headerFilter = fiber.getRef(TracerHeaderFilter)
             tracing.addHeaderAttributes(span, "request", request.headers, headerFilter, redactedHeaderNames)
+            // Nothing reports a span made when no tracer is installed, so it must not
+            // become the parent of a downstream service.
             request = fiber.getRef(TracerPropagationEnabled)
-              ? HttpClientRequest.setHeaders(request, TraceContext.toHeaders(span))
+              ? HttpClientRequest.setHeaders(
+                request,
+                TraceContext.toHeaders(span, { skipUnreported: fiber.cache.tracer === undefined })
+              )
               : request
             return Effect.withParentSpan(
               exchange(request, (response) => {
@@ -2365,6 +2370,10 @@ export const TracerHeaderFilter = Context.Reference<
  * When this is `true`, the client writes the compact B3 `b3` header and the
  * W3C `traceparent` header. The default is on. The client span is still
  * created when this is `false`.
+ *
+ * When no `Tracer` is installed, nothing reports the client span, so the
+ * headers do not name it. A `traceparent` received from an upstream caller is
+ * forwarded unchanged, and no trace headers are sent when there is none.
  *
  * **Gotchas**
  *

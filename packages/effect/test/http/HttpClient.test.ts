@@ -25,6 +25,9 @@ import {
   HttpClientError,
   HttpClientRequest,
   HttpClientResponse,
+  HttpMiddleware,
+  HttpServerRequest,
+  HttpServerResponse,
   HttpTraceContext,
   UrlParams
 } from "effect/http"
@@ -642,7 +645,8 @@ Missing key
       return { client, sent: () => sent }
     }
 
-    it.effect("sends trace headers by default", () =>
+    // https://opentelemetry.io/docs/specs/otel/trace/api/#behavior-of-the-api-in-the-absence-of-an-installed-sdk
+    it.effect("omits trace headers when no tracer is installed", () =>
       Effect.gen(function*() {
         const { client, sent } = makeCapturingClient()
 
@@ -650,8 +654,89 @@ Missing key
 
         const request = sent()
         assert(request !== undefined)
-        assert.strictEqual(typeof request.headers.b3, "string")
-        assert.strictEqual(typeof request.headers.traceparent, "string")
+        assert.isUndefined(request.headers.b3)
+        assert.isUndefined(request.headers.traceparent)
+      }))
+
+    it.effect("forwards an upstream traceparent when no tracer is installed", () =>
+      Effect.gen(function*() {
+        const inbound = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        const { client, sent } = makeCapturingClient()
+        const request = HttpServerRequest.fromWeb(
+          new Request("http://localhost/", { headers: { traceparent: inbound } })
+        )
+        const app = HttpMiddleware.tracer(
+          Effect.as(Effect.withSpan(client.get("http://test/"), "application.work"), HttpServerResponse.empty())
+        )
+
+        yield* app.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request))
+
+        const sentRequest = sent()
+        assert(sentRequest !== undefined)
+        assert.strictEqual(sentRequest.headers.traceparent, inbound)
+        assert.strictEqual(sentRequest.headers.b3, "4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1")
+      }))
+
+    it.effect("sends trace headers for the client span when a tracer is installed", () =>
+      Effect.gen(function*() {
+        const { client, sent } = makeCapturingClient()
+        let clientSpan: Tracer.NativeSpan | undefined
+        const tracer = Tracer.make({
+          span(options) {
+            clientSpan = new Tracer.NativeSpan(options)
+            return clientSpan
+          }
+        })
+
+        yield* client.get("http://test/").pipe(Effect.provideService(Tracer.Tracer, tracer))
+
+        const request = sent()
+        assert(request !== undefined)
+        assert(clientSpan !== undefined)
+        assert.strictEqual(
+          request.headers.traceparent,
+          `00-${clientSpan.traceId.padStart(32, "0")}-${clientSpan.spanId}-01`
+        )
+        assert.strictEqual(request.headers.b3, `${clientSpan.traceId}-${clientSpan.spanId}-1`)
+      }))
+
+    it.effect("sends the client span as parent when a tracer is installed inside a server span", () =>
+      Effect.gen(function*() {
+        const inbound = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        const { client, sent } = makeCapturingClient()
+        const spans: Array<Tracer.NativeSpan> = []
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options)
+            spans.push(span)
+            return span
+          }
+        })
+        const request = HttpServerRequest.fromWeb(
+          new Request("http://localhost/", { headers: { traceparent: inbound } })
+        )
+        const app = HttpMiddleware.tracer(
+          Effect.as(Effect.withSpan(client.get("http://test/"), "application.work"), HttpServerResponse.empty())
+        )
+
+        yield* app.pipe(
+          Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+          Effect.provideService(Tracer.Tracer, tracer)
+        )
+
+        const server = spans.find((span) => span.kind === "server")
+        const work = spans.find((span) => span.name === "application.work")
+        const upstream = spans.find((span) => span.kind === "client")
+        assert(server !== undefined)
+        assert(work !== undefined)
+        assert(upstream !== undefined)
+        assert.strictEqual(server.traceId, "4bf92f3577b34da6a3ce929d0e0e4736")
+        assert.strictEqual(Option.getOrUndefined(work.parent)?.spanId, server.spanId)
+        assert.strictEqual(Option.getOrUndefined(upstream.parent)?.spanId, work.spanId)
+        assert.strictEqual(
+          sent()?.headers.traceparent,
+          `00-4bf92f3577b34da6a3ce929d0e0e4736-${upstream.spanId}-01`
+        )
       }))
 
     it.effect("omits trace headers when tracing is disabled", () =>
