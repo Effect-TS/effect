@@ -81,6 +81,71 @@ describe("Migrator.make", () => {
         assert.deepStrictEqual(completed, [])
       }))
 
+    it.effect("rejects an out-of-order migration before running pending migrations", () =>
+      Effect.gen(function*() {
+        const table = "out_of_order_migrations"
+        const applied = { "1_init": Effect.void, "3_add_preferences": Effect.void }
+        yield* PgliteMigrator.run({ loader: Migrator.fromRecord(applied), table })
+
+        let executed = false
+        const migration = Effect.sync(() => {
+          executed = true
+        })
+        const loader = Migrator.fromRecord({
+          ...applied,
+          "2_add_email": migration,
+          "4_add_phone": migration
+        })
+        const result = yield* Effect.result(PgliteMigrator.run({ loader, table }))
+
+        assert.isFalse(executed)
+        assert(result._tag === "Failure")
+        assert(result.failure._tag === "MigrationError")
+        assert.strictEqual(result.failure.kind, "BadState")
+        assert.include(
+          result.failure.message,
+          `"2_add_email" has not been applied, but its id is lower than the latest applied migration "3_add_preferences"`
+        )
+      }))
+
+    it.effect("reports both names when an applied migration ID is reused", () =>
+      Effect.gen(function*() {
+        const table = "renamed_migrations"
+        yield* PgliteMigrator.run({ loader: Migrator.fromRecord({ "2_add_email": Effect.void }), table })
+
+        const loader = Migrator.fromRecord({ "2_add_preferences": Effect.void })
+        const error = yield* Effect.flip(PgliteMigrator.run({ loader, table }))
+
+        assert(error._tag === "MigrationError")
+        assert.strictEqual(error.kind, "BadState")
+        assert.include(error.message, `"2_add_email" was applied, but id 2 is now loaded as "2_add_preferences"`)
+      }))
+
+    it.effect("allows numbering gaps and applied migrations missing from the loader", () =>
+      Effect.gen(function*() {
+        const table = "rolling_deploy_migrations"
+        yield* PgliteMigrator.run({
+          loader: Migrator.fromRecord({
+            "1_init": Effect.void,
+            "3_add_email": Effect.void,
+            "4_add_phone": Effect.void
+          }),
+          table
+        })
+
+        const older = yield* PgliteMigrator.run({
+          loader: Migrator.fromRecord({ "1_init": Effect.void, "3_add_email": Effect.void }),
+          table
+        })
+        const newer = yield* PgliteMigrator.run({
+          loader: Migrator.fromRecord({ "1_init": Effect.void, "7_add_preferences": Effect.void }),
+          table
+        })
+
+        assert.deepStrictEqual(older, [])
+        assert.deepStrictEqual(newer, [[7, "add_preferences"]])
+      }))
+
     it.effect("transforms only the migrations table writes", () =>
       Effect.gen(function*() {
         const transformed: Array<string> = []
