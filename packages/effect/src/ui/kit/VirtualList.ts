@@ -219,7 +219,6 @@
  */
 
 import * as Effect from "../../Effect.ts"
-import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import type * as Component from "../Component.ts"
@@ -507,14 +506,13 @@ const limitProbe = (list: HTMLElement, viewport: HTMLElement | null, horizontal:
   }
 }
 
-const TrackVirtualList = Mount.makeStream(
+const TrackVirtualList = Mount.makeCallback<typeof TrackVirtualListArgs, Virtualizer.Message, HTMLElement>(
   "TrackVirtualList",
   { args: TrackVirtualListArgs },
-  (list: HTMLElement, initial, changes) =>
-    Stream.callback<Virtualizer.Message>((queue) =>
+  (list, initial, changes, send) =>
+    Effect.suspend(() =>
       Effect.gen(function*() {
         let args: TrackVirtualListArgs = initial
-        const send = (message: Virtualizer.Message) => Queue.offerUnsafe(queue, message)
         const document = list.ownerDocument
         const window = document.defaultView!
 
