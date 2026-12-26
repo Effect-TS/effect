@@ -591,6 +591,41 @@ describe("VirtualList", () => {
       assert.strictEqual(latest.count, 3)
     }))
 
+  it.effect("shows a row the viewport reaches by a pixel when the average size is fractional", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(VirtualList, { ...base, count: 5, overscan: 0 }, makeStandIn())
+      scene.mounted(
+        tracked(scene),
+        sent("MeasuredItems", {
+          epoch: 0,
+          width: 300,
+          items: [34, 30, 30, 30, 30].map((size, index) => ({
+            index,
+            key: null,
+            top: index === 0 ? 0 : index * 30 + 4,
+            left: 0,
+            size
+          }))
+        })
+      )
+      // The fourth row starts at 94.
+      scene.mounted(tracked(scene), moved(0, 95)).emitted(scrolled(0, 3, { height: 95 }))
+      assert.deepStrictEqual(indices(scene), span(0, 3))
+    }))
+
+  it.effect("lays out keys named like an Object.prototype property", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(VirtualList, {
+        keys: ["a", "constructor", "b"],
+        itemSize: 30,
+        sizes: [50],
+        measure: false,
+        initialCount: 1
+      }, makeStandIn())
+      scene.expectMount(tracked(scene))
+      assert.include(scene.get(listLoc).attrs?.style ?? "", "padding-block-end:60px")
+    }))
+
   it.effect("reads as many keys to scroll a long list as a short one", () =>
     Effect.gen(function*() {
       const readsOf = Effect.fnUntraced(function*(count: number) {

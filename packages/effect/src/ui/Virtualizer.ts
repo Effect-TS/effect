@@ -635,32 +635,46 @@ const layoutOf = (model: Model, props: Props): Layout => {
     const index = indexOf(key)
     if (index >= 0 && index < count) own.add(Math.floor(index / lanes))
   }
-  const estimate = known === 0 ? props.itemSize : sum / known
+  if (known === 0) {
+    sum = props.itemSize
+    known = 1
+  }
+  const estimate = sum / known
   const given = props.sizes === undefined ? [0] : sumsOf(props.sizes, lanes)
   const covered = Math.min(Math.floor(count / lanes), given.length - 1)
   if (props.sizes !== undefined && covered < rows) own.add(covered)
-  // Where a row starts with nothing measured. The rows in `at` differ from
-  // it, and `shifts` adds up by how much.
-  const base = (row: number) => given[Math.min(row, covered)]! + Math.max(0, row - covered) * estimate + row * gap
-  const at = [...own].sort((a, b) => a - b)
-  const shifts = [0]
-  const offsetOf = (row: number): number => {
-    let low = 0
-    let high = at.length
-    while (low < high) {
-      const middle = (low + high) >> 1
-      if (at[middle]! < row) low = middle + 1
-      else high = middle
-    }
-    return base(row) + shifts[low]!
-  }
-  at.forEach((row, i) => {
+  // Where the rows after each row in `own` start. Known sizes are summed apart
+  // from the count of estimated rows, so a rounded estimate can't move a row
+  // that only has known sizes above it.
+  const spans = [{ from: 0, sum: 0, estimated: 0 }]
+  const heightTo = (row: number, { estimated, from, sum }: typeof spans[number]) => ({
+    sum: sum + (given[Math.min(row, covered)]! - given[Math.min(from, covered)]!),
+    estimated: estimated + Math.max(0, row - Math.max(from, covered))
+  })
+  for (const row of [...own].sort((a, b) => a - b)) {
     let size = 0
     for (let index = row * lanes; index < Math.min(count, (row + 1) * lanes); index++) {
-      size = Math.max(size, sizes[sizeKey(props, index)] ?? props.sizes?.[index] ?? estimate)
+      const key = sizeKey(props, index)
+      size = Math.max(size, Object.hasOwn(sizes, key) ? sizes[key]! : props.sizes?.[index] ?? estimate)
     }
-    shifts.push(shifts[i]! + size - (row < covered ? given[row + 1]! - given[row]! : estimate))
-  })
+    const above = heightTo(row, spans[spans.length - 1]!)
+    spans.push(
+      size === estimate
+        ? { from: row + 1, sum: above.sum, estimated: above.estimated + 1 }
+        : { from: row + 1, sum: above.sum + size, estimated: above.estimated }
+    )
+  }
+  const offsetOf = (row: number): number => {
+    let low = 0
+    let high = spans.length - 1
+    while (low < high) {
+      const middle = (low + high + 1) >> 1
+      if (spans[middle]!.from <= row) low = middle
+      else high = middle - 1
+    }
+    const above = heightTo(row, spans[low]!)
+    return above.sum + above.estimated * sum / known + row * gap
+  }
   const layout = { count, lanes, gap, rows, offsetOf, total: rows === 0 ? 0 : offsetOf(rows) - gap }
   layouts.set(model.sizes, { layout, props })
   return layout
