@@ -9938,13 +9938,9 @@ export const changesWithEffect: {
       Effect.sync(() => {
         let first = true
         let last: A
-        return Effect.flatMap(
-          pull,
-          Effect.fnUntraced(function* loop(arr): Generator<
-            Pull.Pull<any, E | E2, void, R2>,
-            Arr.NonEmptyReadonlyArray<A>,
-            any
-          > {
+        return Effect.gen(function*() {
+          while (true) {
+            const arr = yield* pull
             const out: Array<A> = []
             let i = 0
             if (first) {
@@ -9959,9 +9955,9 @@ export const changesWithEffect: {
               last = a
               out.push(a)
             }
-            return Arr.isArrayNonEmpty(out) ? out : yield* Effect.flatMap(pull, Effect.fnUntraced(loop))
-          })
-        )
+            if (Arr.isArrayNonEmpty(out)) return out
+          }
+        })
       }))
 )
 
