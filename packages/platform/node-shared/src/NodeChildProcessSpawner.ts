@@ -208,6 +208,20 @@ const isUnsignallableProcessGroup = (error: unknown): boolean =>
  */
 const emptyProcessGroups = new WeakSet<SpawnedProcess>()
 
+// Once the leader has been reaped, a process with its PID cannot belong
+// to the original group. The group may have disappeared between probes.
+const leaderPidReused = (childProcess: SpawnedProcess): boolean => {
+  if (!hasExited(childProcess)) {
+    return false
+  }
+  try {
+    globalThis.process.kill(childProcess.pid!, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | undefined)?.code !== "ESRCH"
+  }
+}
+
 /**
  * Signals the child's process group, and returns `false` without signalling
  * once the group has been found empty. A group is only found empty after its
@@ -216,6 +230,10 @@ const emptyProcessGroups = new WeakSet<SpawnedProcess>()
  */
 const signalProcessGroup = (childProcess: SpawnedProcess, signal: NodeJS.Signals | 0): boolean => {
   if (emptyProcessGroups.has(childProcess)) {
+    return false
+  }
+  if (leaderPidReused(childProcess)) {
+    emptyProcessGroups.add(childProcess)
     return false
   }
   try {

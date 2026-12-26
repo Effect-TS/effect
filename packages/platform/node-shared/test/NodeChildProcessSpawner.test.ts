@@ -628,12 +628,17 @@ const stubProcessGroup = Effect.fnUntraced(function*(state: "zombies" | "empty")
   const nativeKill = process.kill.bind(process)
   const group = {
     pid: 0,
+    reused: false,
     probes: 0,
     signals: [] as Array<string | number | undefined>,
     leaderSignals: [] as Array<string | number | undefined>
   }
   const kill = vi.spyOn(process, "kill").mockImplementation((target, signal) => {
     if (group.pid !== 0 && target === group.pid) {
+      if (signal === 0) {
+        if (group.reused) return true
+        throw Object.assign(new Error("kill"), { code: "ESRCH" })
+      }
       group.leaderSignals.push(signal)
       return true
     }
@@ -706,6 +711,22 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
       assert.strictEqual(group.probes + group.signals.length, 1)
       assert.deepStrictEqual(group.leaderSignals, [])
     }).pipe(Effect.provide(ProxyServices)))
+
+  it.live("stops targeting the group when the exited leader's PID is reused", () =>
+    Effect.gen(function*() {
+      const group = yield* stubProcessGroup("zombies")
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, ["-e", ""], { detached: true })
+        group.pid = handle.pid
+        assert.strictEqual(yield* handle.exitCode, 0)
+        group.reused = true
+        yield* Effect.ignore(handle.kill())
+        group.reused = false
+      }))
+      assert.deepStrictEqual(group.signals, [])
+      assert.deepStrictEqual(group.leaderSignals, [])
+      assert.strictEqual(group.probes, 1)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 
   it.live("kill waits for a process group that exists but cannot be signalled", () =>
     Effect.gen(function*() {
