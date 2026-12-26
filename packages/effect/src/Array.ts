@@ -2829,7 +2829,8 @@ export const splitAtNonEmpty: {
  * **Details**
  *
  * `n` is rounded down and normalized to at least `1`, with `NaN` treated as
- * `1`. The last chunk may be shorter.
+ * `1`. If there are fewer than `n` elements, each gets its own chunk.
+ * Chunk sizes differ by at most one, with larger chunks first.
  *
  * **Example** (Splitting into groups)
  *
@@ -2850,7 +2851,15 @@ export const split: {
   <A>(self: Iterable<A>, n: number): Array<Array<A>>
 } = dual(2, <A>(self: Iterable<A>, n: number) => {
   const input = fromIterable(self)
-  return chunksOf(input, Math.ceil(input.length / Count.normalizeNonEmpty(n)))
+  const count = Math.min(input.length, Count.normalizeNonEmpty(n))
+  const out: Array<Array<A>> = []
+  let start = 0
+  for (let remaining = count; remaining > 0; remaining--) {
+    const end = start + Math.ceil((input.length - start) / remaining)
+    out.push(input.slice(start, end))
+    start = end
+  }
+  return out
 })
 
 /**
