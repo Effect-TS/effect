@@ -1060,8 +1060,8 @@ export const layer: Layer.Layer<
  * `currentPid` is the process ID of the proxy process that new spawns go to,
  * which is the parent process ID of the commands it launches. It is `None`
  * from the moment that proxy process is seen to exit, or is replaced after a
- * credential change, until the replacement started by a later spawn is ready.
- * It is also `None` after the layer's scope closes.
+ * credential change or socket deletion, until the replacement started by a later
+ * spawn is ready. It is also `None` after the layer's scope closes.
  *
  * **Gotchas**
  *
@@ -1112,8 +1112,8 @@ export class ProxyProcess extends Context.Service<ProxyProcess, {
  * `env` replace these. A custom entry point must call
  * `NodeChildProcessProxy.run`. Commands always receive their own environment.
  *
- * If the proxy process exits, or the application changes its user or group
- * IDs, the next spawn starts a new proxy process and waits until it is ready.
+ * If the proxy process exits, its socket is deleted, or the application changes
+ * its user or group IDs, the next spawn starts a new one and waits until ready.
  * Spawns are not queued: each one waits, interruptibly, and its request is
  * created only when it is sent, so a spawn interrupted while waiting never
  * starts its command. A spawn whose proxy process fails to start fails with a

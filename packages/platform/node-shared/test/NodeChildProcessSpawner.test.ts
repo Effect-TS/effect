@@ -24,7 +24,7 @@ import NodeFs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import Net from "node:net"
 import { constants as osConstants } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { vi } from "vitest"
 
 const NodeServices = NodeChildProcessSpawner.layer.pipe(
@@ -405,6 +405,32 @@ ${proxyProcessSource}`
       while (isAlive(first) || isAlive(second)) yield* Effect.sleep("10 millis")
       assert.isAbove(denied.length, 0)
     }).pipe(Effect.provide(ProxyServices), Effect.scoped, Effect.timeout("5 seconds")))
+
+  it.live("replaces a proxy process whose socket was deleted, and keeps its running commands", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const socket = join(yield* fs.makeTempDirectoryScoped(), "socket")
+      const program = `process.once("message", ({ socketPath }) => {
+  process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(socket)}, socketPath)
+})
+${proxyProcessSource}`
+
+      yield* Effect.gen(function*() {
+        const first = yield* proxyPid
+        const running = yield* ChildProcess.make("sh", ["-c", "read line; echo \"got $line\"; exit 3"])
+        yield* fs.remove(dirname(yield* fs.readFileString(socket)), { recursive: true })
+
+        const second = yield* proxyPid
+        assert.notStrictEqual(second, first)
+        assert.deepStrictEqual(yield* currentPid, Option.some(second))
+        assert.strictEqual(yield* proxyPid, second)
+
+        yield* Stream.run(Stream.make(new TextEncoder().encode("hello\n")), running.stdin)
+        assert.strictEqual(yield* Stream.mkString(Stream.decodeText(running.stdout)), "got hello\n")
+        assert.strictEqual(yield* running.exitCode, 3)
+        while (isAlive(first)) yield* Effect.sleep("10 millis")
+      }).pipe(Effect.scoped, Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program] })))
+    }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
   it.live("reports a duplex write failure to a later reader when EOF arrives before Spawned", () =>
     Effect.gen(function*() {
