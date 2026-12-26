@@ -1282,4 +1282,71 @@ describe("Menu in a document", { concurrent: false }, () => {
         "RequestedCloseDialog outside-press"
       ])
     }))
+
+  it.effect("focus follows the pointer out of a submenu, so Enter doesn't pick the item it left", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      mousedown(byId("trigger"))
+      yield* tick
+      const share = item("share")
+      const email = item("email")
+      hover(share)
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      mouse(share, "mouseleave")
+      hover(email)
+      yield* tick
+      assert.strictEqual(document.activeElement, email)
+      mouse(email, "mouseleave")
+      yield* tick
+      assert.strictEqual(document.activeElement, popupOf("share-positioner"))
+      hover(share)
+      yield* tick
+      assert.isTrue(share.hasAttribute("data-highlighted"))
+      assert.isFalse(email.hasAttribute("data-highlighted"))
+      assert.strictEqual(document.activeElement, share)
+      keydown(share, "Enter")
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, email)
+      mouse(share, "mouseleave", 0, 4)
+      rest(share, 4)
+      yield* tick
+      assert.strictEqual(document.activeElement, email)
+      assert.isTrue(email.hasAttribute("data-highlighted"))
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen trigger-press",
+        "share RequestedOpen trigger-hover"
+      ])
+    }))
+
+  it.effect("returns focus to a filtered parent menu when the pointer moves onto a submenu trigger, and closes the submenu when filtered out", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ filter: true })
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      keydown(document.activeElement!, "End")
+      yield* tick
+      keydown(document.activeElement!, "ArrowRight")
+      yield* tick
+      const share = item("share")
+      const email = item("email")
+      const input = item("input") as HTMLInputElement
+      hover(share)
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      assert.isTrue(share.hasAttribute("data-highlighted"))
+      assert.isFalse(email.hasAttribute("data-highlighted"))
+      assert.strictEqual(document.activeElement, input)
+      input.value = "pa"
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+      yield* tick
+      assert.isFalse(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, input)
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen list-navigation",
+        "share RequestedOpen list-navigation",
+        "share RequestedClose none"
+      ])
+    }))
 })
