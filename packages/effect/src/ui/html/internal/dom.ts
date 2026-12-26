@@ -3,7 +3,7 @@ import * as transitionRun from "../../internal/transitionRun.ts"
 import type * as View from "../../View.ts"
 import type * as Html from "../Html.ts"
 import * as documentHead from "./documentHead.ts"
-import { attributeName, isCustomTag } from "./elements.ts"
+import { asciiLower, attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
@@ -17,14 +17,42 @@ export const HTML = "http://www.w3.org/1999/xhtml"
 /** @internal */
 export const SVG = "http://www.w3.org/2000/svg"
 
+const XLINK = "http://www.w3.org/1999/xlink"
+const XML = "http://www.w3.org/XML/1998/namespace"
+const XMLNS = "http://www.w3.org/2000/xmlns/"
+
+// The HTML parser's "adjust foreign attributes" list. The qualified name maps to
+// the namespace and local name `setAttributeNS` needs; the server writes the
+// same names and lets the browser parser namespace them.
+const foreignAttributes = new Map<string, readonly [string, string]>([
+  ["xlink:actuate", [XLINK, "actuate"]],
+  ["xlink:arcrole", [XLINK, "arcrole"]],
+  ["xlink:href", [XLINK, "href"]],
+  ["xlink:role", [XLINK, "role"]],
+  ["xlink:show", [XLINK, "show"]],
+  ["xlink:title", [XLINK, "title"]],
+  ["xlink:type", [XLINK, "type"]],
+  ["xml:lang", [XML, "lang"]],
+  ["xml:space", [XML, "space"]],
+  ["xmlns", [XMLNS, "xmlns"]],
+  ["xmlns:xlink", [XMLNS, "xlink"]]
+])
+
 /** @internal */
 export const MathML = "http://www.w3.org/1998/Math/MathML"
 
+/** `annotation-xml` is an HTML integration point only for these encodings. */
+const htmlAnnotation = (element: globalThis.Element): boolean => {
+  const encoding = element.getAttribute("encoding")
+  if (encoding === null) return false
+  const value = asciiLower(encoding)
+  return value === "text/html" || value === "application/xhtml+xml"
+}
+
 /**
  * The namespace the HTML parser gives a `tag` element under `parent`, or
- * `undefined` for HTML. Mirrors `namespaceOf` in `server.ts`, except that
- * `annotation-xml` children stay MathML: browsers don't render them, so the
- * encoding check isn't worth its bytes.
+ * `undefined` for HTML. Mirrors `namespaceOf` in `server.ts`, including the
+ * `annotation-xml` encoding check.
  *
  * @internal
  */
@@ -36,6 +64,11 @@ export const namespaceIn = (parent: globalThis.Node | undefined, tag: string): s
       if (name !== "foreignObject" && name !== "desc" && name !== "title") return SVG
       break
     case MathML:
+      if (name === "annotation-xml") {
+        // An HTML annotation holds HTML content; otherwise MathML content, but `svg` is SVG.
+        if (!htmlAnnotation(element!)) return tag === "svg" ? SVG : MathML
+        break
+      }
       if (
         !(name === "mi" || name === "mo" || name === "mn" || name === "ms" || name === "mtext") || tag === "mglyph" ||
         tag === "malignmark"
@@ -45,6 +78,23 @@ export const namespaceIn = (parent: globalThis.Node | undefined, tag: string): s
       }
   }
   return tag === "svg" ? SVG : tag === "math" ? MathML : undefined
+}
+
+const writeAttribute = (
+  element: globalThis.Element,
+  name: string,
+  value: string | undefined
+): void => {
+  const foreign = element.namespaceURI === SVG || element.namespaceURI === MathML
+    ? foreignAttributes.get(name)
+    : undefined
+  if (foreign !== undefined) {
+    if (value === undefined) element.removeAttributeNS(foreign[0], foreign[1])
+    else element.setAttributeNS(foreign[0], name, value)
+    return
+  }
+  if (value === undefined) element.removeAttribute(name)
+  else element.setAttribute(name, value)
 }
 
 // An element fits under `parent` if its namespace is the one `createElement` would give it there.
@@ -1036,17 +1086,9 @@ export const makeHost = (
       ) {
         value = undefined
       }
-      // The HTML parser puts `xlink:href` on SVG and MathML elements in the XLink namespace.
-      if (normalized === "xlink:href" && element.namespaceURI !== HTML) {
-        const XLink = "http://www.w3.org/1999/xlink"
-        if (value === undefined) element.removeAttributeNS(XLink, "href")
-        else element.setAttributeNS(XLink, normalized, value)
-        return
-      }
       const style = normalized === "style" ? native(element, "style") : undefined
       if (style === undefined) {
-        if (value === undefined) element.removeAttribute(normalized)
-        else element.setAttribute(normalized, value)
+        writeAttribute(element, normalized, value)
         return
       }
       // CSSOM writes work under style-src-attr 'none'. The browser normalizes
