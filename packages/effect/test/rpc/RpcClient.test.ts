@@ -1958,4 +1958,18 @@ describe("RpcClient", () => {
         params: { value: "batched" }
       })
     }))
+
+  it("exposes reason.cause as Error.cause on RpcClientError", () => {
+    const inner = new Error("spawn failed")
+    const error = new RpcClientError({
+      reason: new RpcClientDefect({ message: "Error in worker", cause: inner })
+    })
+    assert.strictEqual(error.cause, inner)
+    assert.include(Cause.pretty(Cause.fail(error)), "spawn failed")
+
+    const noCause = new RpcClientError({
+      reason: new RpcClientDefect({ message: "connection dropped", cause: undefined })
+    })
+    assert.isUndefined(noCause.cause)
+  })
 })
