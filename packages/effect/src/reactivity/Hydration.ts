@@ -217,5 +217,5 @@ const releaseInitial = (node: AtomRegistry.Node<any>): void => {
   // which valueOption does not expose. Only release an Initial, not newer client results.
   if (!AsyncResult.isAsyncResult(internal._value) || !AsyncResult.isInitial(internal._value)) return
   internal.preserveInitialValueOnBuild = false
-  internal.invalidate()
+  internal.refresh()
 }

@@ -1650,6 +1650,57 @@ describe("Atom", { concurrent: false }, () => {
     expect(count).toEqual(3)
   })
 
+  it("reads and updates see earlier writes through observed derived atoms in a batch", () => {
+    const registry = AtomRegistry.make()
+    const count = Atom.make(1)
+    const doubled = Atom.map(count, (n) => n * 2)
+    const total = Atom.writable((get) => get(doubled), (ctx, value: number) => ctx.setSelf(value))
+    registry.mount(total)
+
+    Atom.batch(() => {
+      registry.set(count, 2)
+      assert.strictEqual(registry.get(total), 4)
+      registry.set(count, 3)
+      registry.update(total, (n) => n + 10)
+    })
+    assert.strictEqual(registry.get(total), 16)
+  })
+
+  it("reads in a batch do not rebuild an atom when its withEquality dependency is unchanged", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const parity = Atom.make((get) => ({ odd: get(source) % 2 === 1 })).pipe(
+      Atom.withEquality<{ odd: boolean }>((a, b) => a.odd === b.odd)
+    )
+    let builds = 0
+    const label = Atom.make((get) => {
+      builds++
+      return get(parity).odd ? "odd" : "even"
+    })
+    registry.mount(label)
+
+    Atom.batch(() => {
+      registry.set(source, 3)
+      assert.strictEqual(registry.get(label), "odd")
+    })
+    assert.strictEqual(builds, 1)
+  })
+
+  it("runs a function atom once when its dependent is written between two calls in a batch", () => {
+    const registry = AtomRegistry.make()
+    const calls: Array<number> = []
+    const save = Atom.fn((n: number) => Effect.sync(() => calls.push(n)))
+    const status = Atom.writable((get) => get(save)._tag as string, (ctx, value: string) => ctx.setSelf(value))
+    registry.mount(status)
+
+    Atom.batch(() => {
+      registry.set(save, 1)
+      registry.set(status, "edited")
+      registry.set(save, 2)
+    })
+    assert.deepStrictEqual(calls, [2])
+  })
+
   it("notifies listeners after batch commit", async () => {
     const r = AtomRegistry.make()
     const state = Atom.make(1).pipe(Atom.keepAlive)
