@@ -1814,6 +1814,52 @@ describe("ScopedCache", () => {
       }))
   })
 
+  it.effect("a fiber of an entry can close the cache", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const shutdown = yield* Latch.make()
+      const cache = yield* ScopedCache.make({
+        capacity: 10,
+        lookup: (_key: string) => shutdown.await.pipe(Effect.andThen(Scope.close(scope, Exit.void)), Effect.forkScoped)
+      }).pipe(Scope.provide(scope))
+      const closer = yield* ScopedCache.get(cache, "key")
+      yield* shutdown.open
+      assert.deepStrictEqual(yield* Fiber.await(closer), Exit.void)
+    }))
+
+  it.effect("a fiber of an entry can evict that entry", () =>
+    Effect.gen(function*() {
+      const start = yield* Latch.make()
+      const cache: ScopedCache.ScopedCache<string, Fiber.Fiber<string>> = yield* ScopedCache.make({
+        capacity: 1,
+        lookup: (key: string) =>
+          key === "evicted"
+            ? start.await.pipe(
+              Effect.andThen(Effect.suspend(() => ScopedCache.get(cache, "other"))),
+              Effect.as(key),
+              Effect.forkScoped
+            )
+            : Effect.forkScoped(Effect.succeed(key))
+      })
+      const fiber = yield* ScopedCache.get(cache, "evicted")
+      yield* start.open
+      assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.succeed("evicted"))
+    }))
+
+  it.effect("a fiber of an expired entry can list the keys", () =>
+    Effect.gen(function*() {
+      const start = yield* Latch.make()
+      const cache: ScopedCache.ScopedCache<string, Fiber.Fiber<Array<string>>> = yield* ScopedCache.make({
+        capacity: 1,
+        timeToLive: 0,
+        lookup: (_key: string) =>
+          start.await.pipe(Effect.andThen(Effect.suspend(() => ScopedCache.keys(cache))), Effect.forkScoped)
+      })
+      const fiber = yield* ScopedCache.get(cache, "expired")
+      yield* start.open
+      assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.succeed([]))
+    }))
+
   describe("integration tests", () => {
     describe("TestClock Integration", () => {
       it.effect("resource cleanup timing is correct", () =>
