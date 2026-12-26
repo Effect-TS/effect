@@ -2054,6 +2054,27 @@ describe("Atom", { concurrent: false }, () => {
     cancel()
   })
 
+  it("reports the defect of a finalizer that dies when the stream ends", async () => {
+    const stream = Stream.make(1).pipe(Stream.ensuring(Effect.die("finalizer")))
+    const atom = Atom.make(stream)
+    const pull = Atom.pull(stream)
+    const r = AtomRegistry.make()
+    r.mount(atom)
+    r.mount(pull)
+
+    await vitest.advanceTimersByTimeAsync(0)
+    r.set(pull, void 0)
+    await vitest.advanceTimersByTimeAsync(0)
+    const result = r.get(atom)
+    const pullResult = r.get(pull)
+    assert(AsyncResult.isFailure(result))
+    assert(AsyncResult.isFailure(pullResult))
+    assert.deepStrictEqual(result.cause, Cause.die("finalizer"))
+    assert.deepStrictEqual(pullResult.cause, Cause.die("finalizer"))
+    assert.deepStrictEqual(AsyncResult.value(result), Option.some(1))
+    assert.deepStrictEqual(AsyncResult.value(pullResult), Option.some({ done: false, items: [1] }))
+  })
+
   it("stream empty produces NoSuchElementError", async () => {
     const atom = Atom.make(Stream.empty) satisfies Atom.Atom<
       AsyncResult.AsyncResult<never, Cause.NoSuchElementError>

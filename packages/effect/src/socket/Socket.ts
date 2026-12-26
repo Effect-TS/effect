@@ -24,6 +24,7 @@ import * as Layer from "../Layer.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import type * as Redacted from "../Redacted.ts"
+import * as Result from "../Result.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
@@ -621,16 +622,14 @@ const toChannelWithReader = <A extends Uint8Array | string, IE>(
     yield* upstream.pipe(
       Effect.flatMap((chunk) => writeChunk(writer, chunk)),
       Effect.forever({ disableYield: true }),
-      Effect.catchCauseFilter(
-        Pull.filterNoDone,
-        (cause) =>
-          Effect.suspend(() => {
-            writeFailure = cause as Cause.Cause<SocketError | IE>
-            // closing the read scope fails a suspended pull, which is the
-            // reader contract, so the read side needs no per-pull failure race
-            return Scope.close(readScope, Exit.void)
-          })
-      ),
+      Effect.catchCause((cause) => {
+        const done = Pull.filterDone(cause)
+        if (Result.isSuccess(done)) return Effect.void
+        writeFailure = done.failure as Cause.Cause<SocketError | IE>
+        // closing the read scope fails a suspended pull, which is the
+        // reader contract, so the read side needs no per-pull failure race
+        return Scope.close(readScope, Exit.void)
+      }),
       Effect.ensuring(Scope.close(writeScope, Exit.void)),
       Effect.forkIn(scope)
     )
