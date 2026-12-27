@@ -1254,7 +1254,7 @@ describe("Serializers", () => {
         ] as const
         await decoding.succeed(encodedEntries, expected)
         const decodedFormData = await Effect.runPromise(decoding.decodeUnknownEffect(encodedEntries))
-        const entries = [...decodedFormData.entries()] as [string, string | File][]
+        const entries = [...decodedFormData.entries()] as Array<[string, string | File]>
         deepStrictEqual(
           await Promise.all(entries.map(async ([name, value]) =>
             typeof value === "string"
