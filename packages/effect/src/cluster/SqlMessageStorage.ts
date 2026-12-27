@@ -780,6 +780,71 @@ export const makeEncodedStorage: (options?: {
     `.unprepared
   })
 
+  const saveReplyForDialect: (reply: Reply.Encoded) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    // One atomic statement saves four round-trips per reply (BEGIN, lockRequest,
+    // UPDATE, INSERT, COMMIT -> 1). WithExit materializes the request lock first
+    // to preserve deleteProcessed's request-first lock order across the request
+    // family; Chunk only updates the request row itself.
+    pg: () => (reply) => {
+      const row = replyToRow(reply)
+      return reply._tag === "Chunk"
+        ? sql`
+          WITH updated AS (
+            UPDATE ${messagesTableSql}
+            SET last_reply_id = ${reply.id}
+            WHERE id = ${reply.requestId}
+            RETURNING id
+          )
+          INSERT INTO ${repliesTableSql} (id, kind, request_id, payload, sequence)
+          SELECT
+            CAST(${row.id} AS BIGINT),
+            NULL,
+            CAST(${row.request_id} AS BIGINT),
+            CAST(${row.payload} AS TEXT),
+            CAST(${row.sequence} AS INT)
+          FROM updated
+        `
+        : sql`
+          WITH locked AS MATERIALIZED (
+            SELECT id FROM ${messagesTableSql}
+            WHERE id = ${reply.requestId}
+            FOR UPDATE
+          ),
+          updated AS (
+            UPDATE ${messagesTableSql}
+            SET processed = TRUE, last_reply_id = ${reply.id}
+            WHERE request_id = ${reply.requestId}
+              AND EXISTS (SELECT 1 FROM locked)
+            RETURNING id
+          )
+          INSERT INTO ${repliesTableSql} (id, kind, request_id, payload, sequence)
+          SELECT
+            CAST(${row.id} AS BIGINT),
+            ${replyKindWithExit},
+            CAST(${row.request_id} AS BIGINT),
+            CAST(${row.payload} AS TEXT),
+            NULL
+          FROM locked
+          WHERE EXISTS (SELECT 1 FROM updated)
+        `
+    },
+    orElse: () => (reply) => {
+      const row = replyToRow(reply)
+      const update = reply._tag === "Chunk" ?
+        sql`UPDATE ${messagesTableSql} SET last_reply_id = ${reply.id} WHERE id = ${reply.requestId}` :
+        sql`UPDATE ${messagesTableSql} SET processed = ${sqlTrue}, last_reply_id = ${reply.id} WHERE request_id = ${reply.requestId}`
+      return lockRequest(reply.requestId).pipe(
+        Effect.flatMap((request) =>
+          // the request was deleted, so there is nothing left to reply to
+          request.length === 0 ? Effect.void : update.unprepared.pipe(
+            Effect.andThen(sql`INSERT INTO ${repliesTableSql} ${sql.insert(row)}`)
+          )
+        ),
+        sql.withTransaction
+      )
+    }
+  })
+
   const encoded: MessageStorage.Encoded = {
     saveEnvelope: ({ deliverAt, envelope, primaryKey }) =>
       Effect.suspend(() => {
@@ -851,21 +916,7 @@ export const makeEncodedStorage: (options?: {
       ),
 
     saveReply: (reply) =>
-      Effect.suspend(() => {
-        const row = replyToRow(reply)
-        const update = reply._tag === "Chunk" ?
-          sql`UPDATE ${messagesTableSql} SET last_reply_id = ${reply.id} WHERE id = ${reply.requestId}` :
-          sql`UPDATE ${messagesTableSql} SET processed = ${sqlTrue}, last_reply_id = ${reply.id} WHERE request_id = ${reply.requestId}`
-        return lockRequest(reply.requestId).pipe(
-          Effect.flatMap((request) =>
-            // the request was deleted, so there is nothing left to reply to
-            request.length === 0 ? Effect.void : update.unprepared.pipe(
-              Effect.andThen(sql`INSERT INTO ${repliesTableSql} ${sql.insert(row)}`)
-            )
-          ),
-          sql.withTransaction
-        )
-      }).pipe(
+      Effect.suspend(() => saveReplyForDialect(reply)).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
