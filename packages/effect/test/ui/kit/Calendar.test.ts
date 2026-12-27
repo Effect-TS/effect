@@ -993,4 +993,26 @@ describe("Calendar", () => {
       Effect.scoped,
       Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost.layer()))
     ))
+
+  it.effect("keeps the props month when a day receives focus before SyncedMonth runs", () =>
+    Effect.gen(function*() {
+      const august = baseProps({
+        value: null,
+        month: utc("2026-08-01"),
+        today: utc("2026-06-10")
+      })
+      const june = baseProps({
+        value: null,
+        month: utc("2026-06-01"),
+        today: utc("2026-06-10")
+      })
+      const scene = yield* makeScene(august)
+
+      // Month changes before SyncedMonth runs, then focus lands on June 10.
+      scene.props(june)
+      scene.focus(dayLoc("2026-06-10"))
+
+      scene.parts(({ months: [month] }) => assert.strictEqual(month.title, "June 2026"))
+      owns(scene, dayLoc("2026-06-10"), { "data-focused": "" })
+    }))
 })
