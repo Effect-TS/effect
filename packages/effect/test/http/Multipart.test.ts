@@ -348,6 +348,28 @@ describe("Multipart", () => {
       strictEqual(error.reason._tag, "Parse")
     }))
 
+  it.effect("propagates Parse when a part ends before its headers", () =>
+    Effect.gen(function*() {
+      const encoder = new TextEncoder()
+      const field = `--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n`
+      const unterminated = `--b\r\nContent-Disposition: form-data; name="b"\r\n--b--\r\n`
+      const cases: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+        [unterminated, []],
+        [field + unterminated, ["a"]]
+      ]
+      for (const [body, expected] of cases) {
+        const fields: Array<string> = []
+        const error = yield* Stream.make(encoder.encode(body)).pipe(
+          Stream.pipeThroughChannel(Multipart.makeChannel({ "content-type": "multipart/form-data; boundary=b" })),
+          Stream.runForEach((part) => Effect.sync(() => part._tag === "Field" && fields.push(part.key))),
+          Effect.flip
+        )
+
+        strictEqual(error.reason._tag, "Parse")
+        deepStrictEqual(fields, expected)
+      }
+    }))
+
   it.each<{
     description: string
     options: {
