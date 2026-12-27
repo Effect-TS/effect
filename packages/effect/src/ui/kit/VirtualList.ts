@@ -690,7 +690,8 @@ const TrackVirtualList = Mount.makeStream(
           if (viewport === null && placed > 0.5) return
           for (const item of itemsOf()) {
             const rect = placedAt(item)
-            if (rect.bottom > top + 0.5) {
+            // An item its styles pin to the viewport doesn't move with a scroll.
+            if (rect.bottom > top + 0.5 && window.getComputedStyle(item).position !== "sticky") {
               anchor = { id: identity(item), top: rect.top - top, placed }
               return
             }
@@ -718,6 +719,22 @@ const TrackVirtualList = Mount.makeStream(
           // Keep the fractional target so whole-pixel rounding can't accumulate.
           anchor = { id, top: target, placed: nextPlaced }
           return true
+        }
+
+        // A scroll and a resize can land in one frame, the scroll's event first.
+        // A scroll moves the whole list, so what the anchor moved within it is
+        // the resize's. `from` is the offset before the scroll.
+        const keepScrolled = (from: number) => {
+          // A clamp before the scroll may have made up for the rows that shrank.
+          if (anchor === null || list === viewport || hidden() || from > extent()) return
+          const { id, placed, top } = anchor
+          const item = itemsOf().find((item) => identity(item) === id)
+          if (item === undefined) return
+          const view = box()
+          const at = placedAt(item).top - view.top
+          const delta = at - placement(view.top) - (top - placed)
+          // A jump that left the anchor below the viewport stays where it landed.
+          if (at - delta < view.height) scrollBy(delta)
         }
 
         const anchorAt = (start: number): Virtualizer.Position | null => {
@@ -1071,8 +1088,10 @@ const TrackVirtualList = Mount.makeStream(
             sync()
             return startScroll()
           }
+          const from = seen
           interrupted()
           startScroll()
+          keepScrolled(from)
           capture()
           gap = Infinity
           report(null)
@@ -1175,7 +1194,8 @@ const TrackVirtualList = Mount.makeStream(
             report(request.scrollTo)
           } else {
             // Without input, count only the offset moved back so a regrown clamp stays within threshold.
-            const back = seen - scrollTop()
+            const from = seen
+            const back = from - scrollTop()
             const clamp = clamped()
             // Rounded scroll ranges can leave a followed end up to 1px away.
             const ended = args.threshold !== null && gap <= Virtualizer.edgeThreshold
@@ -1197,7 +1217,8 @@ const TrackVirtualList = Mount.makeStream(
             } else {
               halt()
               // Keep the anchor through a clamp, unless at the end, but never undo a scroll.
-              kept = (back === 0 || (clamp && !ended)) && keepAnchor(clamp)
+              if (back === 0 || clamp) kept = !(clamp && ended) && keepAnchor(clamp)
+              else keepScrolled(from)
               // Measure the gap again, so rounding doesn't count as the end moving away.
               if (kept && clamp && toEnd() <= gap + 1.5) gap = Infinity
             }
