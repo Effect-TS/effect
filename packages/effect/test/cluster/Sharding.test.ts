@@ -6730,6 +6730,43 @@ describe("Sharding fast rotation and shard lock waiters", { concurrent: false },
       }).pipe(Effect.provide(FastRotationSharding(storageState)))
     }))
 
+  it.effect("triggers an early assignment refresh when notifyLocal receives a request for an unassigned shard", () =>
+    Effect.gen(function*() {
+      const storageState = makeFailoverStorageState({ assignSelf: false })
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const shardId = sharding.getShardId(EntityId.make("1"), "default")
+        yield* TestClock.adjust(10)
+        assert.isFalse(sharding.hasShardId(shardId))
+
+        storageState.assignSelf = true
+        const request = new Message.IncomingRequest({
+          envelope: {
+            _tag: "Request",
+            requestId: Snowflake.Snowflake(BigInt(1)),
+            address: EntityAddress.make({
+              shardId,
+              entityType: EntityType.make(TestEntity.type),
+              entityId: EntityId.make("1")
+            }),
+            tag: "GetUser",
+            payload: { id: 1 },
+            headers: Headers.empty
+          },
+          lastSentReply: Option.none(),
+          respond: () => Effect.void,
+          codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
+        })
+        const exit = yield* Effect.exit(sharding.notify(request))
+        assert.isTrue(Exit.isFailure(exit))
+
+        for (let i = 0; i < 6 && !sharding.hasShardId(shardId); i++) {
+          yield* TestClock.adjust(100)
+        }
+        assert.isTrue(sharding.hasShardId(shardId))
+      }).pipe(Effect.provide(FastRotationSharding(storageState)))
+    }))
+
   it.effect("probes unacquired shards at 100ms while callers await the lock, and backs off once waiters cancel", () =>
     Effect.gen(function*() {
       const storageState = makeFailoverStorageState({ lockHeldElsewhere: true })

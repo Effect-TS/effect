@@ -1383,6 +1383,13 @@ const make = Effect.gen(function*() {
 
       if (message._tag === "IncomingRequest" || message._tag === "IncomingEnvelope") {
         if (!isLocal) {
+          if (
+            message._tag === "IncomingRequest" &&
+            !MutableRef.get(isShutdown) &&
+            !MutableHashSet.has(selfShards, address.shardId)
+          ) {
+            requestAssignmentRefresh()
+          }
           return Effect.fail(new EntityNotAssignedToRunner({ address }))
         } else if (
           message._tag === "IncomingRequest" && state.manager.isProcessingFor(message, { excludeReplies: true })
