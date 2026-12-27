@@ -480,7 +480,7 @@ describe("Serializers", () => {
 
             const decoding = asserts.decoding()
             await decoding.succeed(1)
-            await encoding.fail(-1, `Expected a value greater than or equal to 1`)
+            await decoding.fail(-1, `Expected a value greater than or equal to 1`)
             await decoding.succeed(1.2)
             await decoding.succeed("Infinity", Infinity)
             await decoding.fail("-Infinity", `Expected a value greater than or equal to 1`)
@@ -1103,8 +1103,9 @@ describe("Serializers", () => {
           })()
         )
         // Error: message, name, and stack
+        const withStack = { name: "b", message: "a", stack: "c" }
         await decoding.succeed(
-          { name: "b", message: "a", stack: "c" },
+          withStack,
           (() => {
             const err = new Error("a")
             err.name = "b"
@@ -1112,6 +1113,7 @@ describe("Serializers", () => {
             return err
           })()
         )
+        strictEqual((await Effect.runPromise(decoding.decodeUnknownEffect(withStack))).stack, "c")
         // Error: message and cause
         await decoding.succeed(
           { message: "a", cause: { message: "b" } },
@@ -1138,14 +1140,12 @@ describe("Serializers", () => {
         await encoding.succeed(customError, { name: "CustomError", message: "b", stack: "custom stack" })
 
         const decoding = asserts.decoding()
-        await decoding.succeed(
-          { message: "a", stack: "stack" },
-          error
-        )
-        await decoding.succeed(
-          { name: "CustomError", message: "b", stack: "custom stack" },
-          customError
-        )
+        const withStack = { message: "a", stack: "stack" }
+        await decoding.succeed(withStack, error)
+        strictEqual((await Effect.runPromise(decoding.decodeUnknownEffect(withStack))).stack, "stack")
+        const withCustomStack = { name: "CustomError", message: "b", stack: "custom stack" }
+        await decoding.succeed(withCustomStack, customError)
+        strictEqual((await Effect.runPromise(decoding.decodeUnknownEffect(withCustomStack))).stack, "custom stack")
       })
 
       it("Error with excluded cause", async () => {
@@ -1199,6 +1199,10 @@ describe("Serializers", () => {
           "a=1&b=two",
           new URLSearchParams("a=1&b=two")
         )
+        deepStrictEqual(
+          [...(await Effect.runPromise(decoding.decodeUnknownEffect("a=1&b=two"))).entries()],
+          [["a", "1"], ["b", "two"]]
+        )
       })
 
       it.skipIf(isDeno)("File", async () => {
@@ -1212,10 +1216,16 @@ describe("Serializers", () => {
         )
 
         const decoding = asserts.decoding()
+        const encodedFile = { data: "aGk=", type: "text/plain", name: "note.txt", lastModified: 123 }
         await decoding.succeed(
-          { data: "aGk=", type: "text/plain", name: "note.txt", lastModified: 123 },
+          encodedFile,
           new File(["hi"], "note.txt", { type: "text/plain", lastModified: 123 })
         )
+        const decodedFile = await Effect.runPromise(decoding.decodeUnknownEffect(encodedFile))
+        strictEqual(await decodedFile.text(), "hi")
+        strictEqual(decodedFile.name, "note.txt")
+        strictEqual(decodedFile.type, "text/plain")
+        strictEqual(decodedFile.lastModified, 123)
       })
 
       it.skipIf(isDeno)("FormData", async () => {
@@ -1238,12 +1248,27 @@ describe("Serializers", () => {
         const expected = new FormData()
         expected.append("a", "1")
         expected.append("b", new File(["hi"], "note.txt", { type: "text/plain", lastModified: 123 }))
-        await decoding.succeed(
+        const encodedEntries = [
+          ["a", { _tag: "String", value: "1" }],
+          ["b", { _tag: "File", value: { data: "aGk=", type: "text/plain", name: "note.txt", lastModified: 123 } }]
+        ] as const
+        await decoding.succeed(encodedEntries, expected)
+        const decodedFormData = await Effect.runPromise(decoding.decodeUnknownEffect(encodedEntries))
+        deepStrictEqual(
+          await Promise.all([...decodedFormData.entries()].map(async ([name, value]) =>
+            typeof value === "string"
+              ? [name, value] as const
+              : [name, {
+                name: value.name,
+                type: value.type,
+                lastModified: value.lastModified,
+                data: await value.text()
+              }] as const
+          )),
           [
-            ["a", { _tag: "String", value: "1" }],
-            ["b", { _tag: "File", value: { data: "aGk=", type: "text/plain", name: "note.txt", lastModified: 123 } }]
-          ],
-          expected
+            ["a", "1"],
+            ["b", { name: "note.txt", type: "text/plain", lastModified: 123, data: "hi" }]
+          ]
         )
       })
 
@@ -2663,8 +2688,9 @@ Expected "Infinity" | "-Infinity" | "NaN"`
             return err
           })()
         )
+        const withStack = { name: "b", message: "a", stack: "c" }
         await decoding.succeed(
-          { name: "b", message: "a", stack: "c" },
+          withStack,
           (() => {
             const err = new Error("a")
             err.name = "b"
@@ -2672,6 +2698,7 @@ Expected "Infinity" | "-Infinity" | "NaN"`
             return err
           })()
         )
+        strictEqual((await Effect.runPromise(decoding.decodeUnknownEffect(withStack))).stack, "c")
       })
 
       it("URL", async () => {
