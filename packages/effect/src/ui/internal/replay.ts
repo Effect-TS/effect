@@ -229,17 +229,13 @@ export const replayLog = <
   const reads = sharedReads.readsOf(component.definition)
   // Defer the error until a query reads a value missing from the log.
   const readsAt = (shared: Component.SharedRecord | undefined) =>
-    reads.length === 0 ? undefined : sharedReads.lazyValues(
-      component.definition.name,
-      reads,
-      (provider) => {
-        const read = reads.find((read) => read.provider === provider)!
-        if (shared !== undefined && Object.hasOwn(shared, read.name)) return shared[read.name]
-        throw new Error(
-          `${label}: ${component.definition.name} reads the shared state of ${read.key.name}, which the log holds only from its first Update`
-        )
-      }
-    )
+    sharedReads.lazyRecord(component as any, (provider) => {
+      const read = reads.find((read) => read.provider === provider)!
+      if (shared !== undefined && Object.hasOwn(shared, read.name)) return shared[read.name]
+      throw new Error(
+        `${label}: ${component.definition.name} reads the shared state of ${read.key.name}, which the log holds only from its first Update`
+      )
+    })
   const checkShared = (wire: { readonly seq: number }, value: unknown) => {
     const placeholder = findPlaceholder(value)
     if (placeholder !== undefined) {

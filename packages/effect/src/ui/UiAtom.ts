@@ -47,7 +47,7 @@ import type * as Component from "./Component.ts"
 import { follow } from "./internal/fork.ts"
 import * as Kernel from "./internal/kernel.ts"
 import { noop } from "./internal/noop.ts"
-import { noReports } from "./internal/shared.ts"
+import { noReports, readsOf } from "./internal/shared.ts"
 import * as sharedRun from "./internal/sharedRun.ts"
 
 /**
@@ -401,7 +401,7 @@ const keyFor = (
     Kernel.Tree,
     WeakMap<AtomRegistry.AtomRegistry, Map<Atom.Atom<any>, Kernel.Instance>>
   >()
-  return {
+  const key: Component.SharedKey.Any = {
     name,
     sharesSchema: schema,
     receives: Schema.Never,
@@ -411,6 +411,7 @@ const keyFor = (
       return { value: registry.get(peekAtom(definition, model, props)) }
     },
     "~provider": (reader) => {
+      if (reader.tree.host.inert) return recordedIn(key, reader)
       const atom = atomOf(reader)
       if (atom === undefined) return undefined
       // Read the registry from the services the reader's Commands run with, skipping Layers still building.
@@ -459,7 +460,7 @@ const keyFor = (
       if (provider === undefined) {
         // Opened here rather than in `bindAll`, so an Atom that throws fails this reader, not its parent.
         try {
-          provider = providerIn(name, reader.tree, registry, atom, byAtom)
+          provider = providerIn(key, reader.tree, registry, atom, byAtom)
         } catch (error) {
           return failed(reader, error)
         }
@@ -468,11 +469,34 @@ const keyFor = (
       return provider
     }
   }
+  return key as Component.SharedKey.Any & Record<string, unknown>
+}
+
+// A painted copy reads the recorded value, or peeks the Atom without one, and never subscribes.
+const recordedIn = (key: Component.SharedKey.Any, reader: Kernel.Instance): Kernel.Instance | undefined => {
+  const bound = (reader.reading as sharedRun.Reading).providers.get(key)
+  if (bound !== undefined) return bound
+  const definition = (reader.component as unknown as Component.Any).definition
+  const name = readsOf(definition).find((read) => read.key === key)!.name
+  const recorded = reader.recordedShared
+  try {
+    const held = recorded !== undefined && Object.hasOwn(recorded, name)
+      ? { value: recorded[name] }
+      : key["~peek"]!(reader.tree.context!, definition, reader.model, reader.props)
+    return held && {
+      tree: reader.tree,
+      path: key.name,
+      component: { definition: key },
+      providing: { value: held.value, readers: new Set() }
+    } as unknown as Kernel.Instance
+  } catch (error) {
+    return failed(reader, error)
+  }
 }
 
 // The synthetic provider stays subscribed until its last reader leaves.
 const providerIn = (
-  name: string,
+  key: Component.SharedKey.Any,
   tree: Kernel.Tree,
   registry: AtomRegistry.AtomRegistry,
   atom: Atom.Atom<any>,
@@ -483,7 +507,10 @@ const providerIn = (
     readers: new Readers(() => {
       close()
       providers.delete(atom)
+      // Without a logged change there is no value to release.
+      if (providing.seq !== undefined) tree.log?.(provider, { _tag: "SharedReleased" })
     }),
+    source: { definition: key },
     seq: undefined,
     round: false,
     collected: noReports,
@@ -491,11 +518,11 @@ const providerIn = (
   }
   const provider = {
     tree,
-    path: name,
+    path: key.name,
     closed: false,
     providing,
     component: {
-      definition: { name, shares: () => registry.get(atom) }
+      definition: { name: key.name, shares: () => registry.get(atom) }
     }
   } as unknown as Kernel.Instance
   const close = registry.subscribe(

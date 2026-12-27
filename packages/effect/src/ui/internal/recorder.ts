@@ -179,9 +179,8 @@ export const make = (
       case "SharedChanged":
       case "SharedReleased": {
         const providing = inst.providing as Providing
-        const { name, sharesSchema } = providing.source!
-        // Keep only the key metadata. The synthetic provider closes over the registry.
-        entry.component = { definition: { name, sharesSchema } }
+        // The synthetic provider's own component closes over the registry.
+        entry.component = providing.source
         // The last delivery before a render is the value the reader will draw.
         for (const reader of providing.readers) {
           if (reader.rendered !== undefined) causes.set(reader, next)

@@ -1504,8 +1504,8 @@ export interface Encoder {
  *
  * **Details**
  *
- * An object Model is encoded once per reference, and a struct Model is encoded
- * field by field, nested structs included, as Models are immutable. Frames
+ * An object Model or shared value is encoded once per reference, and a struct
+ * one field by field, nested structs included, as both are immutable. Frames
  * share these encoded values, so treat them as read-only.
  *
  * @stability experimental
@@ -1585,16 +1585,16 @@ export const makeEncoder = (options?: {
       value,
       field === "model"
     )
-  const encodeWith = (schema: Schema.Top, id: string, value: unknown, isModel = false) => {
+  const encodeWith = (schema: Schema.Top, id: string, value: unknown, once = false) => {
     if (holdsRedactedOverlap(schema.ast)) {
-      const { out, rejected } = isModel
+      const { out, rejected } = once
         ? redactedOf(schema.ast)(value)
         : encodeRedacted(schema.ast, value)
       if (rejected) warn(id, "a part of it didn't match its Schema")
       return out
     }
     try {
-      return isModel ? encodeModel(schema.ast, value) : codecOf(schema.ast)(value)
+      return once ? encodeModel(schema.ast, value) : codecOf(schema.ast)(value)
     } catch (error) {
       warn(id, String(error))
       return failed
@@ -1626,10 +1626,12 @@ export const makeEncoder = (options?: {
         )
     }
   }
+  // Every reader of a source logs the same value.
+  const structuralOnce = cacheObject((value: unknown) => structural(value))
   const encodeRead = (key: SharedSource["component"]["definition"], value: unknown) =>
     key.sharesSchema === undefined
-      ? structural(value)
-      : encodeWith(key.sharesSchema, `${key.name}.shares`, value) as Schema.Json
+      ? structuralOnce(value)
+      : encodeWith(key.sharesSchema, `${key.name}.shares`, value, true) as Schema.Json
   const encodeShared = (
     component: Component.Mountable.Any,
     shared: Component.SharedRecord

@@ -160,6 +160,20 @@ type IsExcluded = (
   resolve: (session: string, seq: number) => Entry | undefined
 ) => boolean
 
+// The slot a hidden entry takes among its instance's coalesced entries. A
+// reader's binding is independent of its last Model.
+const slotOf = (entry: Entry): string | undefined => {
+  switch (entry._tag) {
+    case "Waiting":
+    case "Mounted":
+    case "Update":
+      return "state"
+    case "SharedBound":
+    case "SharedChanged":
+      return "shared"
+  }
+}
+
 const makeSession = (
   id: string,
   size: number,
@@ -168,7 +182,7 @@ const makeSession = (
   const entries = new Map<number, Entry>()
   const shared = new Shared()
   const hidden = new Set<number>()
-  const coalesced = new Map<number, Entry>()
+  const coalesced = new Map<number, Map<string, Entry>>()
   const instances = new Map<number, InstanceState>()
   const runs = new Map<string, Mutable<Inspector.Record>>()
   const mounts = new Map<number, Mutable<Inspector.Record>>()
@@ -643,34 +657,31 @@ const makeSession = (
       ) {
         const instance = entry.instance
         hidden.add(entry.seq)
-        // A reader's binding is independent of its last Model.
-        const slot = entry._tag === "SharedBound" ? -instance - 1 : instance
-        const state = entry._tag === "Update" || entry._tag === "Mounted" ||
-          entry._tag === "Waiting" || entry._tag === "SharedChanged" || entry._tag === "SharedBound"
+        const slot = slotOf(entry)
         const gone = entry._tag === "Unmounted" || entry._tag === "SharedReleased"
         const fleeting = gone && instance > settled
-        // Only the latest state counts, and an instance that came and went
-        // between shown entries leaves no trace.
-        const replaced = state || fleeting ? coalesced.get(slot) : undefined
-        if (replaced !== undefined) {
+        let kept = coalesced.get(instance)
+        const discard = (replaced: Entry) => {
           const inst = instances.get(instance)
           if (inst?.state === replaced.seq) {
             inst.state = previous.get(replaced.seq)?.seq
           }
           evict(replaced.seq, replaced, false)
         }
-        if (state) coalesced.set(slot, entry)
-        else if (fleeting) {
+        // Only the latest state counts, and an instance that came and went
+        // between shown entries leaves no trace.
+        if (fleeting) {
+          kept?.forEach(discard)
           coalesced.delete(instance)
-          const binding = coalesced.get(-instance - 1)
-          if (binding !== undefined) {
-            evict(binding.seq, binding, false)
-            coalesced.delete(-instance - 1)
-          }
+        } else if (slot !== undefined) {
+          const replaced = kept?.get(slot)
+          if (replaced !== undefined) discard(replaced)
+          if (kept === undefined) coalesced.set(instance, kept = new Map())
+          kept.set(slot, entry)
         }
         // Keep other unmounts, and run ends a held entry started, without a
         // slot so a late viewer replays them. The rest only update records.
-        transient = fleeting || !(state || gone)
+        transient = fleeting || !(slot !== undefined || gone)
       } else {
         // Any shown entry, FetchStarted included, closes the coalescing interval.
         settled = newest
