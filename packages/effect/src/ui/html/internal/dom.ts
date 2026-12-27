@@ -871,9 +871,7 @@ export const makeHost = (
       }
     }
     if (name === "pointerdown") lastPointer = pointerTypeOf(event) || undefined
-    else if (
-      name === "keyup" || (name === "keydown" && listening.has("keyup"))
-    ) noteKey(event)
+    else if (name === "keydown" || name === "keyup") noteKey(event)
     else if (name === "beforeinput") {
       const state = composed || isComposing(target)
         ? undefined

@@ -1,7 +1,7 @@
 import { OpenAiClient } from "@effect/ai-openai-compat"
 import * as Errors from "@effect/ai-openai-compat/internal/errors"
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, Layer, Redacted, type Schema, Stream } from "effect"
+import { Context, Duration, Effect, Layer, Redacted, type Schema, Stream } from "effect"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 
 describe("OpenAiClient", () => {
@@ -453,28 +453,59 @@ describe("OpenAiClient", () => {
         }
       }))))
 
-    it.effect("maps insufficient quota errors to QuotaExhaustedError", () =>
+    it.effect.each([
+      { status: 429, type: "insufficient_quota", code: "insufficient_quota" },
+      { status: 429, type: "exceeded_current_quota_error" },
+      { status: 402 }
+    ])("maps spent balance errors to QuotaExhaustedError: %o", ({ status, ...error }) =>
+      Effect.gen(function*() {
+        const client = yield* OpenAiClient.OpenAiClient
+
+        const aiError = yield* client.createResponse({
+          model: "gpt-4o-mini",
+          messages: [{ role: "user", content: "hello" }]
+        }).pipe(Effect.flip)
+
+        assert.strictEqual(aiError._tag, "AiError")
+        assert.strictEqual(aiError.method, "createResponse")
+        assert.strictEqual(aiError.reason._tag, "QuotaExhaustedError")
+      }).pipe(Effect.provide(makeTestLayer({
+        _tag: "Json",
+        status,
+        body: { error: { message: "Your balance is too low", ...error } }
+      }))))
+
+    it.effect("maps Gemini RESOURCE_EXHAUSTED 429 responses to retryable RateLimitError", () =>
       Effect.gen(function*() {
         const client = yield* OpenAiClient.OpenAiClient
 
         const error = yield* client.createResponse({
-          model: "gpt-4o-mini",
+          model: "gemini-2.5-flash",
           messages: [{ role: "user", content: "hello" }]
         }).pipe(Effect.flip)
 
         assert.strictEqual(error._tag, "AiError")
         assert.strictEqual(error.method, "createResponse")
-        assert.strictEqual(error.reason._tag, "QuotaExhaustedError")
+        assert.strictEqual(error.reason._tag, "RateLimitError")
+        assert.isTrue(error.isRetryable)
+        if (error.reason._tag !== "RateLimitError") {
+          return yield* Effect.die(new Error("Expected RateLimitError"))
+        }
+        assert.strictEqual(
+          error.reason.retryAfter === undefined ? undefined : Duration.toMillis(error.reason.retryAfter),
+          7000
+        )
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Json",
         status: 429,
-        body: {
+        headers: { "retry-after": "7" },
+        body: [{
           error: {
-            message: "You exceeded your current quota",
-            type: "insufficient_quota",
-            code: "insufficient_quota"
+            code: 429,
+            message: "Resource has been exhausted (e.g. check quota).",
+            status: "RESOURCE_EXHAUSTED"
           }
-        }
+        }]
       }))))
   })
 })

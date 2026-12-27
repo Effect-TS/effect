@@ -557,7 +557,7 @@ class RegistryImpl implements AtomRegistry {
     const node = this.ensureNode(atom)
     if (node.skipInitialRun) node.preserveInitialValueOnBuild = false
     node.skipInitialRun = false
-    node.invalidate()
+    node.refresh()
   }
 
   scheduleAtomRemoval(atom: Atom.Atom<any>): void {
@@ -715,6 +715,8 @@ class NodeImpl<A> {
   // a write asked for a rebuild when the batch commits
   refreshed = false
   failed = false
+  // the `batchState.version` this node was last brought up to date for
+  settledAt = -1
 
   // Every parent that holds this node as a child. A stale node keeps the
   // parents of its last build, so they are not released and their next change
@@ -768,12 +770,50 @@ class NodeImpl<A> {
 
   _value: A = undefined as any
   value(): A {
+    if (
+      batchState.phase === BatchPhase.collect && this.state === NodeState.valid &&
+      this.settledAt !== batchState.version && !this.building
+    ) {
+      this.settle(false)
+    }
     // a build can be superseded by a nested one, and that one staled again
     // before the outer read returns
     while ((this.state & NodeFlags.waitingForValue) !== 0) {
       this.build()
     }
     return this._value
+  }
+
+  // Until a batch commits, an observed node that went stale has not told its
+  // dependents. Rebuilding those above this node makes it stale only if one of
+  // them really changed.
+  settle(writing: boolean): void {
+    this.settledAt = batchState.version
+    for (const parent of this.parents) {
+      // a stale parent without a lifetime has told its dependents, so this node
+      // was written since; a write leaves function atoms to the commit
+      if (parent.state === NodeState.valid ? parent.building : !parent.lifetime || (writing && parent.refreshed)) {
+        continue
+      }
+      try {
+        parent.value()
+      } catch {
+        // the parent made this node stale, so its next build meets the failure
+      }
+      if (!writing && this.state !== NodeState.valid) return
+    }
+  }
+
+  // Changes from before a write must not replace its value at commit.
+  beforeWrite(): void {
+    if (batchState.phase !== BatchPhase.collect) return
+    if (!this.building) this.settle(true)
+    batchState.version++
+  }
+
+  refresh(): void {
+    batchState.version++
+    this.invalidate()
   }
 
   build(): void {
@@ -818,7 +858,7 @@ class NodeImpl<A> {
         this.failed = false
         this.state = NodeState.valid
       } else {
-        this.setValue(value)
+        this.commitValue(value)
       }
     }
     if (lifetime.failure !== noFailure) throw lifetime.failure
@@ -903,7 +943,13 @@ class NodeImpl<A> {
     this.setValue(value)
   }
 
+  // A write from outside a build.
   setValue(value: A): void {
+    this.beforeWrite()
+    this.commitValue(value)
+  }
+
+  commitValue(value: A): void {
     const initialized = (this.state & NodeFlags.initialized) !== 0
     let equal = false
     if (initialized) {
@@ -1209,7 +1255,7 @@ const LifetimeProto: Omit<Lifetime<any>, "node" | "finalizers" | "disposed" | "i
 
   refreshSelf(this: Lifetime<any>): void {
     if (this.disposed) return
-    this.node.invalidate()
+    this.node.refresh()
   },
 
   mount<A>(this: Lifetime<any>, atom: Atom.Atom<A>): void {
@@ -1305,11 +1351,12 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.registry.set(atom, value)
   }
   setSelf(value: any) {
+    this.node.beforeWrite()
     // the value replaces a build that is stale until the batch commits
     if (this.node.state === NodeState.stale && !this.node.building) {
       this.node.disposeLifetime()
     }
-    return this.node.setValue(value)
+    return this.node.commitValue(value)
   }
   refreshSelf() {
     // a write that refreshes its own atom, such as a call of a function atom,
@@ -1318,7 +1365,7 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
       this.node.refreshed = true
       batchState.stale.push(this.node)
     }
-    return this.node.invalidate()
+    return this.node.refresh()
   }
 }
 
@@ -1346,6 +1393,8 @@ export type BatchPhase = typeof BatchPhase[keyof typeof BatchPhase]
 export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
+  // goes up with every write and refresh, so a read settles a node once for each
+  version: 0,
   stale: [] as Array<NodeImpl<any>>,
   notify: new Set<NodeImpl<any>>()
 }

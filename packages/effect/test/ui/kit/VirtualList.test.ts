@@ -247,25 +247,27 @@ describe("VirtualList", () => {
         { ...base, overscan: 0 },
         makeStandIn()
       )
-      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+      scene.mounted(tracked(scene), moved(0, 95)).emitted(
+        scrolled(0, 4, { height: 95 })
+      )
       scene.mounted(
         tracked(scene),
         sent("MeasuredItems", {
           epoch: 0,
           width: 300,
-          items: span(0, 4).map((index) => ({
+          items: [34, 30, 30, 30, 30].map((size, index) => ({
             index,
             key: null,
-            top: index * 40,
+            top: index === 0 ? 0 : index * 30 + 4,
             left: 0,
-            size: 40
+            size
           }))
         })
-      ).emitted(scrolled(0, 2))
-      assert.deepStrictEqual(indices(scene), span(0, 2))
+      ).emitted(scrolled(0, 3, { height: 95 }))
+      assert.deepStrictEqual(indices(scene), span(0, 3))
       assert.include(
         scene.get(listLoc).attrs?.style ?? "",
-        "padding-block-end:39880px"
+        "padding-block-end:30676px"
       )
     }))
 
@@ -589,6 +591,81 @@ describe("VirtualList", () => {
       scene.props({ keys, itemSize: 20, count: 1000 })
       assert.deepStrictEqual(indices(scene), [0, 1, 2])
       assert.strictEqual(latest.count, 3)
+    }))
+
+  it.effect("reads as many keys to scroll a long list as a short one", () =>
+    Effect.gen(function*() {
+      const readsOf = Effect.fnUntraced(function*(count: number) {
+        let reads = 0
+        const keys = new Proxy(Array.from({ length: count }, (_, i) => `row-${i}`), {
+          get(target, property, receiver) {
+            reads++
+            return Reflect.get(target, property, receiver)
+          }
+        })
+        const scene = yield* Scene.make(VirtualList, { keys, itemSize: 20 }, makeStandIn())
+        scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+        const unmeasured = reads
+        const measure = (index: number) =>
+          scene.mounted(
+            tracked(scene),
+            sent("MeasuredItems", {
+              epoch: 0,
+              width: 300,
+              items: [{ index, key: `row-${index}`, top: index * 20, left: 0, size: 20 }]
+            })
+          )
+        measure(0)
+        reads = 0
+        measure(5)
+        return { unmeasured, measured: reads }
+      })
+
+      assert.deepStrictEqual(yield* readsOf(1000), yield* readsOf(100))
+    }))
+
+  it.effect("measures rows in a list too long to keep an offset for every row", () =>
+    Effect.gen(function*() {
+      const count = 2 ** 40
+      const scene = yield* Scene.make(VirtualList, { count, itemSize: 20, overscan: 0 }, makeStandIn())
+      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+      scene.mounted(
+        tracked(scene),
+        sent("MeasuredItems", {
+          epoch: 0,
+          width: 300,
+          items: span(0, 4).map((index) => ({ index, key: null, top: index * 40, left: 0, size: 40 }))
+        })
+      ).emitted(scrolled(0, 2))
+      assert.include(scene.get(listLoc).attrs?.style ?? "", `padding-block-end:${(count - 3) * 40}px`)
+    }))
+
+  it.effect("estimates the rest of a row the given sizes only partly cover", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(VirtualList, {
+        count: 9,
+        itemSize: 20,
+        sizes: [50, 10, 70],
+        measure: false,
+        overscan: 0
+      }, makeStandIn())
+      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 2))
+      scene.mounted(
+        tracked(scene),
+        sent("MeasuredItems", {
+          epoch: 0,
+          width: 300,
+          items: [0, 1, 2].map((index) => ({
+            index,
+            key: null,
+            top: index < 2 ? 0 : 50,
+            left: (index % 2) * 100,
+            size: 50
+          }))
+        })
+      ).emitted(scrolled(0, 3))
+      // The rows are 50, 70, 20, 20 and 20 tall.
+      assert.include(scene.get(listLoc).attrs?.style ?? "", "padding-block-end:60px")
     }))
 
   it.effect("drops what it measured when the dataset changes", () =>

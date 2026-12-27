@@ -20,7 +20,7 @@
 {"example":20,"section":"Backslash escapes","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"https://example.com?find=\\*","title":null,"content":[{"_tag":"Text","value":"https://example.com?find=\\*"}]}]}]}}
 {"example":21,"section":"Backslash escapes","error":"Unsupported markdown node \"html\" (line 1). Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views."}
 {"example":22,"section":"Backslash escapes","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/bar*","title":"ti*tle","content":[{"_tag":"Text","value":"foo"}]}]}]}}
-{"example":23,"section":"Backslash escapes","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
+{"example":23,"section":"Backslash escapes","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/bar*","title":"ti*tle","content":[{"_tag":"Text","value":"foo"}]}]}]}}
 {"example":24,"section":"Backslash escapes","document":{"blocks":[{"_tag":"CodeBlock","language":"foo+bar","meta":null,"value":"foo"}]}}
 {"example":25,"section":"Entity and numeric character references","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"  & © Æ Ď\n¾ ℋ ⅆ\n∲ ≧̸"}]}]}}
 {"example":26,"section":"Entity and numeric character references","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"# Ӓ Ϡ �"}]}]}}
@@ -30,7 +30,7 @@
 {"example":30,"section":"Entity and numeric character references","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"&MadeUpEntity;"}]}]}}
 {"example":31,"section":"Entity and numeric character references","error":"Unsupported markdown node \"html\" (line 1). Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views."}
 {"example":32,"section":"Entity and numeric character references","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/föö","title":"föö","content":[{"_tag":"Text","value":"foo"}]}]}]}}
-{"example":33,"section":"Entity and numeric character references","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
+{"example":33,"section":"Entity and numeric character references","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/föö","title":"föö","content":[{"_tag":"Text","value":"foo"}]}]}]}}
 {"example":34,"section":"Entity and numeric character references","document":{"blocks":[{"_tag":"CodeBlock","language":"föö","meta":null,"value":"foo"}]}}
 {"example":35,"section":"Entity and numeric character references","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"InlineCode","value":"f&ouml;&ouml;"}]}]}}
 {"example":36,"section":"Entity and numeric character references","document":{"blocks":[{"_tag":"CodeBlock","language":null,"meta":null,"value":"f&ouml;f&ouml;"}]}}
@@ -189,33 +189,33 @@
 {"example":189,"section":"HTML blocks","error":"Unsupported markdown node \"html\" (line 1). Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views."}
 {"example":190,"section":"HTML blocks","error":"Unsupported markdown node \"html\" (line 1). Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views."}
 {"example":191,"section":"HTML blocks","error":"Unsupported markdown node \"html\" (line 1). Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views."}
-{"example":192,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":193,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":194,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":195,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":196,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
+{"example":192,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":193,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"the title","content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":194,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"my_(url)","title":"title (with parens)","content":[{"_tag":"Text","value":"Foo*bar]"}]}]}]}}
+{"example":195,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"my url","title":"title","content":[{"_tag":"Text","value":"Foo bar"}]}]}]}}
+{"example":196,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"\ntitle\nline1\nline2\n","content":[{"_tag":"Text","value":"foo"}]}]}]}}
 {"example":197,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]: /url 'title"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"with blank line'"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]"}]}]}}
-{"example":198,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
+{"example":198,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
 {"example":199,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]:"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]"}]}]}}
-{"example":200,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
+{"example":200,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
 {"example":201,"section":"Link reference definitions","error":"Unsupported markdown node \"html\" (line 1). Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views."}
-{"example":202,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":203,"section":"Link reference definitions","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":204,"section":"Link reference definitions","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":205,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":206,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":207,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":208,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
+{"example":202,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url\\bar*baz","title":"foo\"bar\\baz","content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":203,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"url","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":204,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"first","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":205,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"Foo"}]}]}]}}
+{"example":206,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/φου","title":null,"content":[{"_tag":"Text","value":"αγω"}]}]}]}}
+{"example":207,"section":"Link reference definitions","document":{"blocks":[]}}
+{"example":208,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"bar"}]}]}}
 {"example":209,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]: /url \"title\" ok"}]}]}}
-{"example":210,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
+{"example":210,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"\"title\" ok"}]}]}}
 {"example":211,"section":"Link reference definitions","document":{"blocks":[{"_tag":"CodeBlock","language":null,"meta":null,"value":"[foo]: /url \"title\""},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]"}]}]}}
 {"example":212,"section":"Link reference definitions","document":{"blocks":[{"_tag":"CodeBlock","language":null,"meta":null,"value":"[foo]: /url"},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]"}]}]}}
 {"example":213,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"Foo\n[bar]: /baz"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[bar]"}]}]}}
-{"example":214,"section":"Link reference definitions","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":215,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":216,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":217,"section":"Link reference definitions","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":218,"section":"Link reference definitions","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
+{"example":214,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Heading","level":1,"content":[{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"Foo"}]}]},{"_tag":"Blockquote","blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"bar"}]}]}]}}
+{"example":215,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Heading","level":1,"content":[{"_tag":"Text","value":"bar"}]},{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":216,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"===\n"},{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":217,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/foo-url","title":"foo","content":[{"_tag":"Text","value":"foo"}]},{"_tag":"Text","value":",\n"},{"_tag":"Link","url":"/bar-url","title":"bar","content":[{"_tag":"Text","value":"bar"}]},{"_tag":"Text","value":",\n"},{"_tag":"Link","url":"/baz-url","title":null,"content":[{"_tag":"Text","value":"baz"}]}]}]}}
+{"example":218,"section":"Link reference definitions","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"foo"}]}]},{"_tag":"Blockquote","blocks":[]}]}}
 {"example":219,"section":"Paragraphs","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"aaa"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"bbb"}]}]}}
 {"example":220,"section":"Paragraphs","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"aaa\nbbb"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"ccc\nddd"}]}]}}
 {"example":221,"section":"Paragraphs","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"aaa"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"bbb"}]}]}}
@@ -314,7 +314,7 @@
 {"example":314,"section":"Lists","document":{"blocks":[{"_tag":"List","isOrdered":false,"startNumber":null,"items":[{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"a"}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"b"}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"c"}]}]}]}]}}
 {"example":315,"section":"Lists","document":{"blocks":[{"_tag":"List","isOrdered":false,"startNumber":null,"items":[{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"a"}]}]},{"_tag":"ListItem","checked":null,"blocks":[]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"c"}]}]}]}]}}
 {"example":316,"section":"Lists","document":{"blocks":[{"_tag":"List","isOrdered":false,"startNumber":null,"items":[{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"a"}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"b"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"c"}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"d"}]}]}]}]}}
-{"example":317,"section":"Lists","error":"Unsupported markdown node \"definition\" (line 4). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
+{"example":317,"section":"Lists","document":{"blocks":[{"_tag":"List","isOrdered":false,"startNumber":null,"items":[{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"a"}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"b"}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"d"}]}]}]}]}}
 {"example":318,"section":"Lists","document":{"blocks":[{"_tag":"List","isOrdered":false,"startNumber":null,"items":[{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"a"}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"CodeBlock","language":null,"meta":null,"value":"b\n\n"}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"c"}]}]}]}]}}
 {"example":319,"section":"Lists","document":{"blocks":[{"_tag":"List","isOrdered":false,"startNumber":null,"items":[{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"a"}]},{"_tag":"List","isOrdered":false,"startNumber":null,"items":[{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"b"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"c"}]}]}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"d"}]}]}]}]}}
 {"example":320,"section":"Lists","document":{"blocks":[{"_tag":"List","isOrdered":false,"startNumber":null,"items":[{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"a"}]},{"_tag":"Blockquote","blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"b"}]}]}]},{"_tag":"ListItem","checked":null,"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"c"}]}]}]}]}}
@@ -524,73 +524,73 @@
 {"example":524,"section":"Links","error":"Unsupported markdown node \"html\" (line 1). Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views."}
 {"example":525,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo"},{"_tag":"InlineCode","value":"](/uri)"}]}]}}
 {"example":526,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo"},{"_tag":"Link","url":"https://example.com/?search=](uri)","title":null,"content":[{"_tag":"Text","value":"https://example.com/?search=](uri)"}]}]}]}}
-{"example":527,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":528,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":529,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":530,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":531,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":532,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":533,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":534,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":535,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
+{"example":527,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":528,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"link [foo [bar]]"}]}]}]}}
+{"example":529,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"link [bar"}]}]}]}}
+{"example":530,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"link "},{"_tag":"Emphasis","content":[{"_tag":"Text","value":"foo "},{"_tag":"Strong","content":[{"_tag":"Text","value":"bar"}]},{"_tag":"Text","value":" "},{"_tag":"InlineCode","value":"#"}]}]}]}]}}
+{"example":531,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Image","url":"moon.jpg","alt":"moon","title":null}]}]}]}}
+{"example":532,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo "},{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"bar"}]},{"_tag":"Text","value":"]"},{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"ref"}]}]}]}}
+{"example":533,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo "},{"_tag":"Emphasis","content":[{"_tag":"Text","value":"bar "},{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"baz"}]}]},{"_tag":"Text","value":"]"},{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"ref"}]}]}]}}
+{"example":534,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"*"},{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"foo*"}]}]}]}}
+{"example":535,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"foo *bar"}]},{"_tag":"Text","value":"*"}]}]}}
 {"example":536,"section":"Links","error":"Unsupported markdown node \"html\" (line 1). Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views."}
-{"example":537,"section":"Links","error":"Unsupported markdown node \"definition\" (line 3). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":538,"section":"Links","error":"Unsupported markdown node \"definition\" (line 3). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":539,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":540,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":541,"section":"Links","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":542,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":543,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 2). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":544,"section":"Links","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":545,"section":"Links","error":"Unsupported markdown node \"definition\" (line 3). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
+{"example":537,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo"},{"_tag":"InlineCode","value":"][ref]"}]}]}}
+{"example":538,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo"},{"_tag":"Link","url":"https://example.com/?search=][ref]","title":null,"content":[{"_tag":"Text","value":"https://example.com/?search=][ref]"}]}]}]}}
+{"example":539,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":540,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"ẞ"}]}]}]}}
+{"example":541,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"Baz"}]}]}]}}
+{"example":542,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo] "},{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"bar"}]}]}]}}
+{"example":543,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]\n"},{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"bar"}]}]}]}}
+{"example":544,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url1","title":null,"content":[{"_tag":"Text","value":"bar"}]}]}]}}
+{"example":545,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[bar][foo!]"}]}]}}
 {"example":546,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo][ref[]"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[ref[]: /uri"}]}]}}
 {"example":547,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo][ref[bar]]"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[ref[bar]]: /uri"}]}]}}
 {"example":548,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[[[foo]]]"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[[[foo]]]: /url"}]}]}}
-{"example":549,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":550,"section":"Links","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
+{"example":549,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":550,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/uri","title":null,"content":[{"_tag":"Text","value":"bar\\"}]}]}]}}
 {"example":551,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[]"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[]: /uri"}]}]}}
 {"example":552,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[\n]"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[\n]: /uri"}]}]}}
-{"example":553,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":554,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":555,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":556,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":557,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":558,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":559,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":560,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":561,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":562,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":563,"section":"Links","error":"Unsupported markdown node \"definition\" (line 3). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":564,"section":"Links","error":"Unsupported markdown node \"definition\" (line 1). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":565,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":566,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":567,"section":"Links","error":"Unsupported markdown node \"definition\" (line 3). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":568,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":569,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":570,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
-{"example":571,"section":"Links","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
+{"example":553,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":554,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Emphasis","content":[{"_tag":"Text","value":"foo"}]},{"_tag":"Text","value":" bar"}]}]}]}}
+{"example":555,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"Foo"}]}]}]}}
+{"example":556,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"foo"}]},{"_tag":"Text","value":"\n[]"}]}]}}
+{"example":557,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":558,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Emphasis","content":[{"_tag":"Text","value":"foo"}]},{"_tag":"Text","value":" bar"}]}]}]}}
+{"example":559,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"["},{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Emphasis","content":[{"_tag":"Text","value":"foo"}]},{"_tag":"Text","value":" bar"}]},{"_tag":"Text","value":"]"}]}]}}
+{"example":560,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[[bar "},{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":561,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"Foo"}]}]}]}}
+{"example":562,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"foo"}]},{"_tag":"Text","value":" bar"}]}]}}
+{"example":563,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]"}]}]}}
+{"example":564,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"*"},{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"foo*"}]}]}]}}
+{"example":565,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url2","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":566,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url1","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":567,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"","title":null,"content":[{"_tag":"Text","value":"foo"}]}]}]}}
+{"example":568,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url1","title":null,"content":[{"_tag":"Text","value":"foo"}]},{"_tag":"Text","value":"(not a link)"}]}]}}
+{"example":569,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]"},{"_tag":"Link","url":"/url","title":null,"content":[{"_tag":"Text","value":"bar"}]}]}]}}
+{"example":570,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"/url2","title":null,"content":[{"_tag":"Text","value":"foo"}]},{"_tag":"Link","url":"/url1","title":null,"content":[{"_tag":"Text","value":"baz"}]}]}]}}
+{"example":571,"section":"Links","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[foo]"},{"_tag":"Link","url":"/url1","title":null,"content":[{"_tag":"Text","value":"bar"}]}]}]}}
 {"example":572,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"foo","title":"title"}]}]}}
-{"example":573,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
+{"example":573,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"train.jpg","alt":"foo bar","title":"train & tracks"}]}]}}
 {"example":574,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url2","alt":"foo bar","title":null}]}]}}
 {"example":575,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url2","alt":"foo bar","title":null}]}]}}
-{"example":576,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":577,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
+{"example":576,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"train.jpg","alt":"foo bar","title":"train & tracks"}]}]}}
+{"example":577,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"train.jpg","alt":"foo bar","title":"train & tracks"}]}]}}
 {"example":578,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"train.jpg","alt":"foo","title":null}]}]}}
 {"example":579,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"My "},{"_tag":"Image","url":"/path/to/train.jpg","alt":"foo bar","title":"title"}]}]}}
 {"example":580,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"url","alt":"foo","title":null}]}]}}
 {"example":581,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"","title":null}]}]}}
-{"example":582,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":583,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":584,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":585,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":586,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":587,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":588,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":589,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
+{"example":582,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"foo","title":null}]}]}}
+{"example":583,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"foo","title":null}]}]}}
+{"example":584,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"foo","title":"title"}]}]}}
+{"example":585,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"foo bar","title":"title"}]}]}}
+{"example":586,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"Foo","title":"title"}]}]}}
+{"example":587,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"foo","title":"title"},{"_tag":"Text","value":"\n[]"}]}]}}
+{"example":588,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"foo","title":"title"}]}]}}
+{"example":589,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"foo bar","title":"title"}]}]}}
 {"example":590,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"![[foo]]"}]},{"_tag":"Paragraph","content":[{"_tag":"Text","value":"[[foo]]: /url \"title\""}]}]}}
-{"example":591,"section":"Images","error":"Unsupported markdown node \"imageReference\" (line 1). Reference-style images are not supported. Use an inline image (`![alt](url)`)."}
-{"example":592,"section":"Images","error":"Unsupported markdown node \"definition\" (line 3). Reference-style link definitions are not supported. Use inline links (`[text](url)`)."}
-{"example":593,"section":"Images","error":"Unsupported markdown node \"linkReference\" (line 1). Reference-style links are not supported. Use an inline link (`[text](url)`)."}
+{"example":591,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Image","url":"/url","alt":"Foo","title":"title"}]}]}}
+{"example":592,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"![foo]"}]}]}}
+{"example":593,"section":"Images","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Text","value":"!"},{"_tag":"Link","url":"/url","title":"title","content":[{"_tag":"Text","value":"foo"}]}]}]}}
 {"example":594,"section":"Autolinks","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"http://foo.bar.baz","title":null,"content":[{"_tag":"Text","value":"http://foo.bar.baz"}]}]}]}}
 {"example":595,"section":"Autolinks","document":{"blocks":[{"_tag":"Paragraph","content":[{"_tag":"Link","url":"https://foo.bar.baz/test?q=hello&id=22&boolean","title":null,"content":[{"_tag":"Text","value":"https://foo.bar.baz/test?q=hello&id=22&boolean"}]}]}]}}
 {"example":596,"section":"Autolinks","error":"Unsupported URL scheme in \"irc://foo.bar:2233/baz\" (line 1). Link and image URLs may be relative, or use the http:, https:, mailto:, or tel: schemes."}
