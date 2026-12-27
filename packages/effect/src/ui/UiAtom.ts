@@ -107,7 +107,8 @@ export interface Writable<in out Name extends string, in out R, in out W> extend
  *
  * `name` names the provider in the log and in `Story`'s `shared` step, and
  * prefixes the Commands `${name}.set` and `${name}.refresh`. `schema`
- * encodes the value in a reader's `Update`. Without one, and always for the
+ * encodes the value in `SharedBound`, `SharedChanged` and a reader's `Update`.
+ * The log records each change even without `onChange`. Without a schema, and always for the
  * `set` args (an Atom may take a different type from the one it reads),
  * values are encoded as `MessageLog.structural` does.
  *

@@ -23,7 +23,7 @@
  * | `count_entries` | entries by entry and message `_tag` |
  * | `get_entry` | one entry's Wire frame |
  * | `get_chain` | the causal chain of an entry |
- * | `get_state` | an instance's Model, props and query results, now or at an entry |
+ * | `get_state` | an instance's Model, props, shared reads and query results, now or at an entry |
  * | `diff_state` | what an entry changed in its instance's Model |
  * | `show_entry` | paints the page as it was at an entry |
  * | `resume` | shows the live page again |

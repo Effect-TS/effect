@@ -1,5 +1,6 @@
 import type * as BrowserHost from "effect/ui/html/BrowserHost"
 import * as MessageLog from "effect/ui/MessageLog"
+import { Shared } from "./shared.ts"
 
 type Entry = MessageLog.Entry | MessageLog.WireEntry
 
@@ -8,6 +9,7 @@ export interface Held {
   readonly model: unknown
   readonly props: unknown
   readonly queries: unknown
+  readonly shared?: unknown
   readonly unmounted?: number | undefined
 }
 
@@ -48,7 +50,7 @@ const merge = (queries: unknown, name: string, result: unknown) =>
 const apply = (
   states: Map<number, Held>,
   entry: Entry,
-  keepUnmounted: boolean
+  reads?: Shared
 ) => {
   switch (entry._tag) {
     case "Waiting":
@@ -80,8 +82,8 @@ const apply = (
     }
     case "Unmounted": {
       const held = states.get(entry.instance)
-      if (keepUnmounted && held !== undefined) {
-        states.set(entry.instance, { ...held, unmounted: entry.seq })
+      if (reads !== undefined && held !== undefined) {
+        states.set(entry.instance, { ...held, shared: reads.get(entry.instance), unmounted: entry.seq })
       } else states.delete(entry.instance)
       return
     }
@@ -105,6 +107,9 @@ const keyOf = (entry: Entry): string | undefined => {
       return "state"
     case "PropsChanged":
       return "props"
+    case "SharedChanged":
+    case "SharedBound":
+      return "shared"
     case "QueryChanged":
       return "query:" + entry.name
   }
@@ -136,6 +141,7 @@ const carryQueries = (
 
 const makeSession = (size: number) => {
   const base = new Map<number, Held>()
+  const shared = new Shared()
   const entries = new Map<number, Entry>()
   const shown = new Set<number>()
   const causes = new Map<number, Entry>()
@@ -163,11 +169,19 @@ const makeSession = (size: number) => {
         if (entry === oldest) kept.delete(key)
       }
     }
-    apply(base, oldest, false)
+    apply(base, oldest)
+    shared.apply(oldest)
     while (gaps.length > 0 && gaps[0]![1] < floor) gaps.shift()
   }
   const exclude = (entry: Entry & { readonly instance: number }) => {
     let kept = coalesced.get(entry.instance)
+    if (entry._tag === "SharedReleased") {
+      const change = kept?.get("shared")
+      if (change !== undefined) entries.delete(change.seq)
+      coalesced.delete(entry.instance)
+      if (entry.instance <= settled || shared.hasSource(entry.instance)) entries.set(entry.seq, entry)
+      return
+    }
     if (entry._tag === "Unmounted") {
       // An instance that came and went between shown entries leaves no trace,
       // but for a mount a shown entry caused or one Clear folded into `base`.
@@ -175,7 +189,7 @@ const makeSession = (size: number) => {
         const mount = kept?.get("mount")
         if (kept !== undefined) {
           for (const replaced of kept.values()) {
-            if (replaced !== mount) entries.delete(replaced.seq)
+            if (replaced !== mount && replaced !== kept.get("initial")) entries.delete(replaced.seq)
           }
         }
         coalesced.delete(entry.instance)
@@ -189,7 +203,8 @@ const makeSession = (size: number) => {
     const causal = (entry._tag === "Mounted" || entry._tag === "Waiting") &&
       entry.causedBy !== undefined && entry.causedBy <= shownSeq &&
       !painting.has(entry.path)
-    const key = causal ? "mount" : keyOf(entry)
+    const initial = entry._tag === "SharedBound" && kept?.has("mount") && !kept.has("initial")
+    const key = causal ? "mount" : initial ? "initial" : keyOf(entry)
     if (key === undefined) return
     if (causal) painting.add(entry.path)
     if (kept === undefined) coalesced.set(entry.instance, kept = new Map())
@@ -203,11 +218,13 @@ const makeSession = (size: number) => {
   }
   const fold = (seq: number) => {
     const states = new Map(base)
+    const reads = new Shared(shared)
     for (const entry of entries.values()) {
       if (entry.seq > seq) break
-      apply(states, entry, true)
+      apply(states, entry, reads)
+      reads.apply(entry)
     }
-    return states
+    return { states, reads }
   }
   return {
     record: (entry: Entry) => {
@@ -252,11 +269,15 @@ const makeSession = (size: number) => {
         ? "skipped" as const
         : "excluded" as const,
     at: (seq: number): State => {
-      const states = fold(seq)
+      const { states, reads } = fold(seq)
+      const awaiting = new Map<string, number>()
       const byPath = new Map<string, BrowserHost.Recorded>()
       for (const instance of Array.from(states.keys()).sort((a, b) => a - b)) {
         const { path, unmounted, ...recorded } = states.get(instance)!
         if (unmounted === undefined) {
+          const shared = reads.get(instance)
+          if (shared === undefined) awaiting.set(path, instance)
+          else recorded.shared = shared
           byPath.set(path, recorded as BrowserHost.Recorded)
         }
       }
@@ -272,6 +293,7 @@ const makeSession = (size: number) => {
               entry.causedBy !== undefined && entry.causedBy <= seq &&
               !byPath.has(entry.path) && !isDirty(dirty, entry.path)
             ) {
+              awaiting.set(entry.path, entry.instance)
               byPath.set(entry.path, {
                 props: entry.props,
                 model: entry.model,
@@ -279,6 +301,14 @@ const makeSession = (size: number) => {
               } as BrowserHost.Recorded)
             }
             break
+          case "SharedBound": {
+            // Mounted precedes the initial binding, including mounts painted for their cause.
+            if (awaiting.get(entry.path) === entry.instance && !isDirty(dirty, entry.path)) {
+              awaiting.delete(entry.path)
+              byPath.set(entry.path, { ...byPath.get(entry.path)!, shared: entry.shared } as BrowserHost.Recorded)
+            }
+            break
+          }
           case "Update":
           case "PropsChanged":
           case "QueryChanged":
@@ -289,8 +319,21 @@ const makeSession = (size: number) => {
       }
       return (path) => byPath.get(path)
     },
-    instanceAt: (seq: number, instance: number): Held | "outside" | undefined =>
-      seq < floor ? "outside" : fold(seq).get(instance)
+    instanceAt: (seq: number, instance: number): Held | "outside" | undefined => {
+      if (seq < floor) return "outside"
+      const { states, reads } = fold(seq)
+      const held = states.get(instance)
+      if (held === undefined || held.unmounted !== undefined) return held
+      const selected = entries.get(seq)
+      if (selected?._tag === "Mounted" && selected.instance === instance) {
+        for (const entry of entries.values()) {
+          if (entry.seq <= seq || !("instance" in entry) || entry.instance !== instance) continue
+          if (entry._tag === "SharedBound") return { ...held, shared: entry.shared }
+          if (entry._tag === "Unmounted" || entry._tag === "Update") break
+        }
+      }
+      return { ...held, shared: reads.get(instance) }
+    }
   }
 }
 

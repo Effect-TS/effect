@@ -1041,8 +1041,8 @@ export interface Outcome<Model, Events> {
 }
 
 /**
- * The result of `fromLog`: the state the replay reached (the Model, props and
- * query results), how many messages it re-ran, and the first divergence, if
+ * The result of `fromLog` includes the Model, props, query results and shared
+ * reads reached, how many messages it re-ran, and the first divergence, if
  * any. On a divergence, the state is the one the diverging message was sent
  * to: the Model before it, and the props and results its `update` read.
  *
@@ -1063,6 +1063,8 @@ export interface Replay<
   readonly props: Props
   /** The query results, beside the Model. Opaque: `queries` opens them. */
   readonly results: Component.Results | undefined
+  /** The latest shared values by local read name, when recorded. */
+  readonly shared: Component.SharedRecord | undefined
   /** The queries' results, by name, as `h.queries` opens them for the Model, props and results reached. */
   readonly queries: () => Queries
   readonly replayed: number
@@ -1088,7 +1090,8 @@ export interface Replay<
  * entry's or an `Update` entry's recorded props and results. Each later
  * `PropsChanged` entry sets the props and each `QueryChanged` entry writes
  * its result, so props from the parent and loads that settled after the last
- * message are in the result too.
+ * message are in the result too. `SharedBound` and `SharedChanged` entries
+ * also track external reads before the first message and after the last.
  *
  * A path that mounted more than once is replayed instance by instance, each
  * from its own entries, and the result is the state of the last one.

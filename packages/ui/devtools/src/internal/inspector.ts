@@ -3,6 +3,7 @@ import type * as Schema from "effect/Schema"
 import * as MessageLog from "effect/ui/MessageLog"
 import type * as Inspector from "../Inspector.ts"
 import { isRun, nameOf, reasonTone } from "./read.ts"
+import { Shared } from "./shared.ts"
 
 type Entry = MessageLog.WireEntry
 type InstanceEntry = Exclude<
@@ -165,6 +166,7 @@ const makeSession = (
   isExcluded: IsExcluded | undefined
 ) => {
   const entries = new Map<number, Entry>()
+  const shared = new Shared()
   const hidden = new Set<number>()
   const coalesced = new Map<number, Entry>()
   const instances = new Map<number, InstanceState>()
@@ -543,7 +545,7 @@ const makeSession = (
       refresh(owner)
     }
     ended.delete(seq)
-    if (entry._tag === "SessionStarted" || entry._tag === "FetchStarted") return
+    if (!("instance" in entry) || entry._tag === "SharedChanged" || entry._tag === "SharedReleased") return
     const inst = instances.get(entry.instance)!
     inst.buffered--
     if (seq === inst.lastActive) {
@@ -585,7 +587,11 @@ const makeSession = (
       const inst = instances.get(instance)
       return inst === undefined ? undefined : summarize(inst)
     },
-    state: (instance) => instances.get(instance)?.latest,
+    state: (instance) => {
+      const latest = instances.get(instance)?.latest
+      const values = shared.get(instance) as Schema.Json | undefined
+      return values === undefined || latest === undefined ? latest : { ...latest, shared: values }
+    },
     active: () => Array.from(active, summarize).sort((a, b) => (b.latest ?? -1) - (a.latest ?? -1)),
     children: (instance) =>
       Array.from(
@@ -628,6 +634,7 @@ const makeSession = (
     ingest: (entry: Entry) => {
       if (entry.seq <= last) return
       last = entry.seq
+      shared.apply(entry)
       let transient = false
       if ("instance" in entry) newest = Math.max(newest, entry.instance)
       if (
@@ -636,13 +643,15 @@ const makeSession = (
       ) {
         const instance = entry.instance
         hidden.add(entry.seq)
+        // A reader's binding is independent of its last Model.
+        const slot = entry._tag === "SharedBound" ? -instance - 1 : instance
         const state = entry._tag === "Update" || entry._tag === "Mounted" ||
-          entry._tag === "Waiting"
-        const gone = entry._tag === "Unmounted"
+          entry._tag === "Waiting" || entry._tag === "SharedChanged" || entry._tag === "SharedBound"
+        const gone = entry._tag === "Unmounted" || entry._tag === "SharedReleased"
         const fleeting = gone && instance > settled
         // Only the latest state counts, and an instance that came and went
         // between shown entries leaves no trace.
-        const replaced = state || fleeting ? coalesced.get(instance) : undefined
+        const replaced = state || fleeting ? coalesced.get(slot) : undefined
         if (replaced !== undefined) {
           const inst = instances.get(instance)
           if (inst?.state === replaced.seq) {
@@ -650,8 +659,15 @@ const makeSession = (
           }
           evict(replaced.seq, replaced, false)
         }
-        if (state) coalesced.set(instance, entry)
-        else if (fleeting) coalesced.delete(instance)
+        if (state) coalesced.set(slot, entry)
+        else if (fleeting) {
+          coalesced.delete(instance)
+          const binding = coalesced.get(-instance - 1)
+          if (binding !== undefined) {
+            evict(binding.seq, binding, false)
+            coalesced.delete(-instance - 1)
+          }
+        }
         // Keep other unmounts, and run ends a held entry started, without a
         // slot so a late viewer replays them. The rest only update records.
         transient = fleeting || !(state || gone)
@@ -665,7 +681,9 @@ const makeSession = (
         link(entry.seq, "causedBy", entry.causedBy)
       }
       if (entry._tag === "SessionStarted") app = entry.app
-      else if (entry._tag !== "FetchStarted") track(entry)
+      else if (entry._tag !== "FetchStarted" && entry._tag !== "SharedChanged" && entry._tag !== "SharedReleased") {
+        track(entry)
+      }
       if (transient && !endsHeld(entry.seq)) return evict(entry.seq, entry)
       for (const [seq, oldest] of entries) {
         if (entries.size - hidden.size <= size) break

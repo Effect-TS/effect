@@ -9,15 +9,19 @@ type Inst = Kernel.Instance
 
 /** @internal */
 export interface Providing extends Kernel.Provided {
+  source?: Component.SharedKey.Any | undefined
   value: unknown
   readonly readers: Set<Inst>
   seq: number | undefined | void
   round: boolean
 }
 
-interface Reading {
+/** @internal */
+export interface Reading {
   readonly providers: Map<Component.SharedKey.Any, Inst>
   readonly seen: Map<Inst, unknown>
+  /** Immutable until a rebind. Updates can reuse the same source numbers. */
+  sources?: Readonly<Record<string, number>> | undefined
 }
 
 interface Shared {
@@ -151,10 +155,21 @@ const absent = (inst: Inst, key: Component.SharedKey.Any): string => {
       other.path
 }
 
+const detach = (inst: Inst, provider: Inst): boolean => {
+  const providing = provider.providing as Providing
+  return providing.readers.delete(inst) && providing.readers.size === 0 &&
+    providing.source !== undefined && providing.seq !== undefined
+}
+
+const released = (provider: Inst) => provider.tree.log?.(provider, { _tag: "SharedReleased" })
+
 const bindAll = (inst: Inst): boolean => {
+  let bound = false
+  let releases: Array<Inst> | undefined
   const reading = inst.reading as Reading
   for (const read of readsOf(definitionOf(inst))) {
     const key = read.key
+    if (key["~provider"] !== undefined && inst.tree.host.inert) continue
     const was = reading.providers.get(key)
     const provider = key["~provider"]?.(inst) ?? nearest(inst, key)
     if (provider === was && (provider !== undefined || read.optional)) continue
@@ -162,11 +177,12 @@ const bindAll = (inst: Inst): boolean => {
     if (was !== undefined) {
       reading.providers.delete(key)
       reading.seen.delete(was)
-      ;(was.providing as Providing).readers.delete(inst)
+      if (detach(inst, was)) (releases ??= []).push(was)
       if (read.report !== undefined) due(was)
     }
     if (provider === undefined) {
       if (read.optional) continue
+      releases?.forEach(released)
       fail(
         inst,
         "shared",
@@ -178,10 +194,17 @@ const bindAll = (inst: Inst): boolean => {
       return false
     }
     const providing = provider.providing as Providing
+    if (key["~provider"] !== undefined && inst.tree.origin !== undefined) {
+      providing.source = key
+      bound = true
+    }
     reading.providers.set(key, provider)
     providing.readers.add(inst)
     if (read.onChange !== undefined) reading.seen.set(provider, providing.value)
   }
+  if (bound) inst.tree.log?.(inst, { _tag: "SharedBound" })
+  // Keep the previous source available until the reader has its new baseline.
+  releases?.forEach(released)
   return true
 }
 
@@ -204,6 +227,20 @@ export const first = (inst: Inst): void => {
     if (!bindAll(inst)) return leave(inst)
     sharedOf(inst.tree).readers.add(inst)
     inst.look = (provider) => (reading.providers.get(keyOf(provider))?.providing as Providing | undefined)?.value
+    if (inst.tree.host.inert) {
+      const live = inst.look
+      inst.look = (provider) => {
+        const key = keyOf(provider)
+        if (key["~provider"] === undefined) return live(provider)
+        const name = reads.find((read) => read.key === key)!.name
+        if (inst.recordedShared !== undefined && Object.hasOwn(inst.recordedShared, name)) {
+          return inst.recordedShared[name]
+        }
+        const peek = key["~peek"]?.(inst.tree.context!, definition, inst.model, inst.props)
+        if (peek === undefined) throw new Error(inst.path + " has no recorded value or provider for " + key.name)
+        return peek.value
+      }
+    }
   }
   if (definition.shares !== undefined) {
     const saved = inst.providing
@@ -245,7 +282,7 @@ const leave = (inst: Inst): void => {
   const reading = inst.reading as Reading | undefined
   if (reading !== undefined) {
     for (const provider of reading.providers.values()) {
-      ;(provider.providing as Providing).readers.delete(inst)
+      if (detach(inst, provider)) released(provider)
     }
   }
   const shared = sharedOf(inst.tree)
@@ -288,7 +325,9 @@ const refreshValue = (inst: Inst, seq: number | undefined | void): boolean => {
   }
   if (sharedEqual(providing.value, value)) return true
   providing.value = value
-  providing.seq = seq
+  providing.seq = providing.source === undefined
+    ? seq
+    : inst.tree.log?.(inst, { _tag: "SharedChanged", value })
   let listened = false
   for (const reader of providing.readers) {
     if (reader.closed) continue
@@ -388,12 +427,16 @@ const round = (provider: Inst): void => {
       fail(reader, "shared", error, read.name)
     }
     if (message !== undefined && !reader.closed) {
-      Kernel.send(reader, message, {
-        _tag: "Shared",
-        name: read.name,
-        path: provider.path,
-        seq
-      })
+      const deliver = () =>
+        Kernel.send(reader, message, {
+          _tag: "Shared",
+          name: read.name,
+          path: provider.path,
+          seq
+        })
+      if (providing.source !== undefined && typeof seq === "number" && reader.tree.under !== undefined) {
+        reader.tree.under(seq, deliver)
+      } else deliver()
     }
     if (provider.closed) return
   }

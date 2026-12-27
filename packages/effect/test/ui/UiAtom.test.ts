@@ -1,8 +1,9 @@
 import { assert, it } from "@effect/vitest"
-import { Deferred, Effect, Layer, Schema } from "effect"
+import { Deferred, Effect, Layer, Redacted, Schema } from "effect"
 import { Atom, AtomRegistry } from "effect/reactivity"
 import { Component, MessageLog, UiAtom, UiSchema } from "effect/ui"
-import { Locator, Story, TestHost } from "effect/ui/testing"
+import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
+import { defect } from "./utils/scoped.ts"
 
 const countAtom = Atom.make(0).pipe(Atom.keepAlive)
 const Count = UiAtom.share(countAtom, { name: "Count", schema: Schema.Number })
@@ -37,6 +38,114 @@ const Counter = Component.define({
 })
 
 const listeners = (registry: AtomRegistry.AtomRegistry) => registry.getNodes().get(countAtom)?.listeners.size ?? 0
+
+const Reader = Component.define({
+  name: "Reader",
+  model: Schema.Null,
+  message: Message,
+  events: Message,
+  reads: { count: Count }
+}).make({
+  init: () => null,
+  update: {
+    Clicked: ($) => $.run(Count.set($.reads.count + 1)),
+    Changed: ($, event) => $.emit(event)
+  },
+  view: (h) => h.el("p", String(h.reads.count))
+})
+
+it.effect("silent shared steps redraw without acknowledging outputs or pending writes", () =>
+  Effect.gen(function*() {
+    const scene = yield* Scene.make(Reader, {})
+    for (const count of [0, 1, 2]) {
+      scene.shared(Count, count)
+      assert.strictEqual(Locator.textOf(scene.root), String(count))
+    }
+    const event = Message.Changed({ count: 2 })
+    const outputs = Story.start(Reader, {}).shared(Count, 2).send(event)
+    outputs.shared(Count, 2)
+    assert.throws(() => outputs.shared(Count, 3), /was emitted/)
+    outputs.emitted(event).shared(Count, 3)
+    const error = yield* defect(Effect.gen(function*() {
+      const story = yield* Story.make(Reader, {})
+      story.shared(Count, 0).send(Message.Clicked()).shared(Count, 1).shared(Count, 2).expectExact(Count.set(1))
+    }))
+    assert.match(error, /Story.make:.*\n.*Count.set.*is pending/)
+  }))
+
+it.effect("a batched write delivers one change for a thousand readers", () =>
+  Effect.gen(function*() {
+    const List = Component.define({ name: "List", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("div", Array.from({ length: 1000 }, (_, key) => Reader(h, { key: String(key) })))
+    })
+    const registry = yield* AtomRegistry.AtomRegistry
+    const root = yield* TestHost.mount(List, {})
+    const before = root.log().length
+    Atom.batch(() => {
+      registry.set(countAtom, 1)
+      registry.set(countAtom, 2)
+    })
+    yield* TestHost.settle
+    assert.strictEqual(root.text(), "2".repeat(1000))
+    assert.deepStrictEqual(root.log().slice(before).map((entry) => entry._tag), ["SharedChanged"])
+  }).pipe(Effect.provide(TestHost.layer()), Effect.provide(AtomRegistry.layer)))
+
+it.effect("wire bindings and changes protect shared values and reject placeholder replay", () =>
+  Effect.gen(function*() {
+    const secret = Atom.make(Redacted.make("private"))
+    const text = Atom.make("short")
+    const App = Component.define({
+      name: "App",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: {
+        token: UiAtom.share(secret, { name: "Secret", schema: Schema.Redacted(Schema.String) }),
+        text: UiAtom.share(text, { name: "Text", schema: Schema.String })
+      }
+    }).make({ init: () => null, update: ($) => $.model, view: (h) => h.text(h.reads.text) })
+    const registry = yield* AtomRegistry.AtomRegistry
+    const root = yield* TestHost.mount(App, {})
+    registry.set(secret, Redacted.make("secret"))
+    registry.set(text, "x".repeat(1000))
+    yield* TestHost.settle
+    const wire = root.log().map(MessageLog.makeEncoder({ maxEntryBytes: 100 }).encode)
+    assert.deepStrictEqual(wire.find((e) => e._tag === "SharedBound")?.shared, {
+      token: { "~redacted": true },
+      text: "short"
+    })
+    const changes = wire.filter((e) => e._tag === "SharedChanged")
+    assert.deepStrictEqual(changes[0].value, { "~redacted": true })
+    assert.isTrue(MessageLog.isPlaceholder(changes[1].value))
+    assert.throws(() => Story.fromLog(App, wire), /~redacted placeholder/)
+  }).pipe(Effect.provide(TestHost.layer()), Effect.provide(AtomRegistry.layer)))
+
+it.effect("a shared Atom records each value a reader displays without onChange", () =>
+  Effect.gen(function*() {
+    const registry = yield* AtomRegistry.AtomRegistry
+    const root = yield* TestHost.mount(Reader, {})
+    assert.strictEqual(root.text(), "0")
+    for (const count of [1, 2]) {
+      registry.set(countAtom, count)
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), String(count))
+    }
+    const log = root.log()
+    assert.deepStrictEqual(
+      log.map((entry) => entry._tag).filter((tag) => tag !== "SessionStarted"),
+      ["Mounted", "SharedBound", "SharedChanged", "SharedChanged"]
+    )
+    const decode = Schema.decodeUnknownSync(MessageLog.Wire)
+    const wire = log.map(MessageLog.makeEncoder().encode).map((entry) => decode(JSON.parse(JSON.stringify(entry))))
+    for (const entries of [log, wire]) {
+      for (const count of [0, 1, 2]) {
+        const replay = Story.fromLog(Reader, entries.slice(0, count + 3))
+        assert.isUndefined(replay.divergence)
+        assert.strictEqual(replay.shared?.count, count)
+      }
+    }
+  }).pipe(Effect.provide(TestHost.layer()), Effect.provide(AtomRegistry.layer)))
 
 it.effect("an Atom shared with UiAtom.share is read and written in the reader's registry", () =>
   Effect.gen(function*() {
@@ -82,8 +191,22 @@ it.effect("an Atom shared with UiAtom.share is read and written in the reader's 
       assert.strictEqual(root.text(), "a:9:9;b:2:2;")
       assert.deepStrictEqual([listeners(outer), listeners(inner)], [1, 1])
 
-      // Each reader's `Update` records the value it read, so a replay needs no registry.
       const log = root.log()
+      const start = log.findIndex((entry) => entry._tag === "CommandStarted")
+      assert.deepStrictEqual(log.slice(start, start + 3).map((entry) => entry._tag), [
+        "CommandStarted",
+        "SharedChanged",
+        "CommandEnded"
+      ])
+      const updates = log.filter((entry) => entry._tag === "Update")
+      assert.deepStrictEqual(updates.map((entry) => entry.source._tag), ["DomEvent", "Shared", "Shared"])
+      const changes = log.filter((entry) => entry._tag === "SharedChanged")
+      assert.deepStrictEqual(
+        updates.slice(1).map((entry) => entry.source._tag === "Shared" && entry.source.seq),
+        changes.map((entry) => entry.seq)
+      )
+      assert.deepStrictEqual(updates.slice(1).map((entry) => entry.causedBy), changes.map((entry) => entry.seq))
+      assert.notStrictEqual(changes[0].instance, changes[1].instance)
       for (const entries of [log, log.map(MessageLog.makeEncoder().encode)]) {
         const replay = Story.fromLog(Counter, entries, {
           path: "/App/Counter[a]"
@@ -300,6 +423,27 @@ const TodoView = Component.define({
 const memberListeners = (registry: AtomRegistry.AtomRegistry) =>
   ["a", "b", "c", "d"].map((id) => registry.getNodes().get(todoAtom(id))?.listeners.size ?? 0)
 
+it.effect("a released member binds afresh even when its value equals the last member's", () =>
+  Effect.gen(function*() {
+    const registry = yield* AtomRegistry.AtomRegistry
+    const root = yield* TestHost.mount(TodoView, { id: "a" })
+    const value = { title: "same", done: true }
+    registry.set(todoAtom("a"), value)
+    registry.set(todoAtom("a"), { ...value })
+    registry.set(todoAtom("b"), value)
+    root.setProps({ id: "b" })
+    yield* TestHost.settle
+    registry.set(todoAtom("a"), { title: "fresh", done: false })
+    root.setProps({ id: "a" })
+    yield* TestHost.settle
+    const log = root.log()
+    const bindings = log.filter((e) => e._tag === "SharedBound")
+    assert.strictEqual(new Set(bindings.map((e) => e.sources.todo)).size, 3)
+    assert.lengthOf(log.filter((e) => e._tag === "SharedChanged"), 1)
+    assert.strictEqual(log.find((e) => e._tag === "SharedReleased")?.instance, bindings[0].sources.todo)
+    assert.deepStrictEqual(Story.fromLog(TodoView, log).shared?.todo, { title: "fresh", done: false })
+  }).pipe(Effect.provide(TestHost.layer()), Effect.provide(AtomRegistry.layer)))
+
 it.effect("a reader of UiAtom.family moves to the member its props or Model pick, without remounting", () =>
   Effect.gen(function*() {
     const AppMessage = UiSchema.TaggedEnum({ Moved: {} })
@@ -358,6 +502,9 @@ it.effect("a reader of UiAtom.family moves to the member its props or Model pick
         })
         assert.isUndefined(replay.divergence)
         assert.deepStrictEqual(replay.model, { pinned: "d", toggles: 2 })
+        assert.deepStrictEqual(replay.shared?.todo, { title: "d", done: true })
+        const last = entries.map((entry) => entry._tag).lastIndexOf("Update")
+        assert.deepStrictEqual(Story.fromLog(TodoView, entries.slice(last)).shared, replay.shared)
       }
     }).pipe(
       Effect.scoped,

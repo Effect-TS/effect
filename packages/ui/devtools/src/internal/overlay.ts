@@ -1690,6 +1690,11 @@ const Details = (
       Tree(h, state.props, propChanges)
     ]
   }
+  const shared = entry._tag === "SharedChanged" ?
+    entry.value === undefined ? {} : { [entry.path]: entry.value }
+    : entry._tag === "SharedBound" || entry._tag === "Update"
+    ? entry.shared
+    : undefined
   const sections: ReadonlyArray<Section> = [
     ...(state === undefined ? [] : [{
       value: "model",
@@ -1739,6 +1744,14 @@ const Details = (
       : state === undefined
       ? []
       : [{ value: "props", label: "Props", body: Props }]),
+    ...(shared === undefined ? [] : [{
+      value: "shared",
+      label: "Shared",
+      body: () =>
+        entry._tag === "SharedChanged" && entry.value === undefined
+          ? [h.p.class("note").children(entry.path + " is undefined")]
+          : [Tree(h, shared, [])]
+    }]),
     ...(Read.isIssuing(entry)
       ? [{
         value: "commands",
@@ -1796,7 +1809,14 @@ const Details = (
     ...(info === undefined ? [] : [{
       value: "lifecycle",
       label: "Lifecycle",
-      body: () => [Lifecycle(h, session, info)]
+      body: () => {
+        const current = session.state(info.instance)?.shared
+        return current === undefined ? [Lifecycle(h, session, info)] : [
+          Lifecycle(h, session, info),
+          h.p.class("note").children("Current shared reads"),
+          Tree(h, current, [])
+        ]
+      }
     }]),
     {
       value: "raw",

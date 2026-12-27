@@ -26,7 +26,10 @@ export type Filter = "messages" | "commands" | "all"
 const updateTags: ReadonlySet<string> = new Set([
   "Update",
   "Failed",
-  "QueryChanged"
+  "QueryChanged",
+  "SharedBound",
+  "SharedChanged",
+  "SharedReleased"
 ])
 const commandTags: ReadonlySet<string> = new Set([
   "CommandStarted",
@@ -144,6 +147,7 @@ export const tagOf = (value: unknown): string | undefined =>
     : undefined
 
 export const nameOf = (path: string): string => {
+  if (!path.startsWith("/")) return path
   const boundary = path.lastIndexOf("]/")
   if (boundary !== -1) return path.slice(boundary + 2)
   const bracket = path.indexOf("[")
@@ -166,6 +170,14 @@ export const labelOf = (entry: Entry): Label => {
       return { text: "SessionStarted", detail: entry.app }
     case "FetchStarted":
       return { text: "FetchStarted", detail: entry.query }
+    case "SharedBound":
+      return {
+        text: entry._tag,
+        detail: Object.entries(entry.sources).map(([name, id]) => name + " #" + id).join(", ")
+      }
+    case "SharedChanged":
+    case "SharedReleased":
+      return { text: entry._tag, detail: "#" + entry.instance }
     case "QueryChanged":
       return { text: "QueryChanged", detail: entry.name }
     case "Failed":

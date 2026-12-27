@@ -2,7 +2,8 @@
 import { DevTools } from "@effect/ui-devtools"
 import { afterEach, assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
-import { Command, Component, Feature, MessageLog, UiSchema } from "effect/ui"
+import { Atom, AtomRegistry } from "effect/reactivity"
+import { Command, Component, Feature, MessageLog, UiAtom, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { type Capture, play } from "./fixtures/TwoEditors.ts"
@@ -225,6 +226,60 @@ describe("DevTools overlay", { concurrent: false }, () => {
     localStorage.clear()
     sessionStorage.clear()
   })
+
+  it.live("time travel paints each recorded Atom value without subscribing the copy", () =>
+    Effect.gen(function*() {
+      const count = Atom.make(0)
+      const registry = AtomRegistry.make()
+      const Reader = Html.component({
+        name: "Reader",
+        model: Schema.Null,
+        message: Schema.Never,
+        reads: { count: UiAtom.share(count, { name: "Count", schema: Schema.Number }) }
+      }).make({ init: () => null, update: ($) => $.model, view: (h) => h.output(String(h.reads.count)) })
+      const app = document.body.appendChild(document.createElement("div"))
+      yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
+      // The inert copy doesn't build this Layer and has no registry to read.
+      const Message = UiSchema.TaggedEnum({ Opened: {} })
+      const Live = Html.component({
+        name: "Live",
+        model: Schema.Boolean,
+        message: Message
+      }).make({
+        init: () => false,
+        update: () => true,
+        view: (h, open) => open ? Reader(h, { key: "reader" }) : h.button.on("click", Message.Opened()).children("Open")
+      }).pipe(Component.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry)))
+      const services = yield* Layer.build(DevTools.layer({ size: 5 }))
+      yield* BrowserHost.mountEffect(Live, {}, app).pipe(Effect.provide(services))
+      yield* settle
+      yield* click(app.querySelector("button")!)
+      assert.strictEqual(app.querySelector("output")?.textContent, "0")
+      for (const value of [1, 2, 3]) {
+        registry.set(count, value)
+        yield* settle
+      }
+      const root = overlay()
+      yield* open(root)
+      yield* click(oldest(root, /Mounted$/))
+      yield* click(HtmlLocator.getByRole(root, "button", { name: "Time travel" }))
+      const shown = () => app.nextElementSibling?.querySelector("output")?.textContent
+      assert.strictEqual(shown(), "0")
+      yield* click(oldest(root, /SharedBound/))
+      assert.strictEqual(shown(), "0")
+      assert.match(text(root.querySelector(".details")), /count.*0/)
+      for (const value of [1, 2]) {
+        yield* click(entry(root, /SharedChanged/)[3 - value]!)
+        assert.strictEqual(shown(), String(value))
+        assert.strictEqual(registry.getNodes().get(count)?.listeners.size, 1)
+      }
+      // The reader's mount and binding have both left the buffer.
+      registry.set(count, 4)
+      registry.set(count, 5)
+      yield* settle
+      yield* click(oldest(root, /SharedChanged/))
+      assert.strictEqual(shown(), "1")
+    }).pipe(Effect.scoped))
 
   it.live("aligns exclusion across encodeKeys, disables paint on excluded links, and keeps evicted baselines", () =>
     Effect.gen(function*() {

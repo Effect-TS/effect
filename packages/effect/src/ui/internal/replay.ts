@@ -48,6 +48,11 @@ export const viewOf = (
     props: replay.props,
     model: replay.model,
     results: replay.results,
+    shared: replay.shared === undefined ? undefined : new Map(
+      sharedReads.readsOf(reached.component.definition)
+        .filter((read) => Object.hasOwn(replay.shared!, read.name))
+        .map((read) => [read.key, replay.shared![read.name]])
+    ),
     pending: [],
     emitted: [],
     sent: [],
@@ -80,6 +85,8 @@ const ownTags: ReadonlySet<string> = new Set([
   "Update",
   "Mounted",
   "QueryChanged",
+  "SharedBound",
+  "Unmounted",
   "PropsChanged",
   "CommandEnded",
   "CommandInterrupted",
@@ -136,15 +143,9 @@ export const replayLog = <
   options?: { readonly path?: string | undefined }
 ): Replay<Model, Msg, Events, any, any> => {
   // The entries that carry an instance's state, each with its component.
-  type Stateful =
-    | MessageLog.Update
-    | MessageLog.Mounted
-    | MessageLog.QueryChanged
-    | MessageLog.PropsChanged
-    | Extract<
-      MessageLog.Wire,
-      { _tag: "Update" | "Mounted" | "QueryChanged" | "PropsChanged" }
-    >
+  type Stateful = Extract<MessageLog.Entry | MessageLog.Wire, {
+    _tag: "Update" | "Mounted" | "QueryChanged" | "PropsChanged" | "SharedBound" | "SharedChanged" | "Unmounted"
+  }>
   const stateful = entries.filter((entry): entry is Stateful =>
     entry._tag === "Update" || entry._tag === "Mounted" ||
     entry._tag === "QueryChanged" ||
@@ -164,7 +165,7 @@ export const replayLog = <
   }
   const all = entries.filter((entry): entry is Stateful | Layer | Ended =>
     "path" in entry &&
-    (isLayer(entry) || entry.path === path && ownTags.has(entry._tag))
+    (isLayer(entry) || entry._tag === "SharedChanged" || entry.path === path && ownTags.has(entry._tag))
   )
   // The replay starts at the first Model. Props and query results written before it are in that Update's record, or
   // belong to an earlier mount.
@@ -227,38 +228,43 @@ export const replayLog = <
   }
   const reads = sharedReads.readsOf(component.definition)
   // Defer the error until a query reads a value missing from the log.
-  const unlogged = reads.length === 0 ? undefined : sharedReads.lazyValues(
-    component.definition.name,
-    reads,
-    (provider) => {
-      const read = reads.find((read) => read.provider === provider)!
-      throw new Error(
-        `${label}: ${component.definition.name} reads the shared state of ${read.key.name}, which the log holds only from its first Update`
-      )
-    }
-  )
-  const sharedOf = (
-    wire: Extract<MessageLog.Wire, { _tag: "Update" }>
-  ): Component.SharedRecord | undefined => {
-    const encoded = wire.shared as
-      | { readonly [name: string]: unknown }
-      | undefined
-    if (encoded === undefined) return undefined
-    const placeholder = findPlaceholder(encoded)
+  const readsAt = (shared: Component.SharedRecord | undefined) =>
+    reads.length === 0 ? undefined : sharedReads.lazyValues(
+      component.definition.name,
+      reads,
+      (provider) => {
+        const read = reads.find((read) => read.provider === provider)!
+        if (shared !== undefined && Object.hasOwn(shared, read.name)) return shared[read.name]
+        throw new Error(
+          `${label}: ${component.definition.name} reads the shared state of ${read.key.name}, which the log holds only from its first Update`
+        )
+      }
+    )
+  const checkShared = (wire: { readonly seq: number }, value: unknown) => {
+    const placeholder = findPlaceholder(value)
     if (placeholder !== undefined) {
       throw new Error(
         `${label}: entry #${wire.seq} (${path}) has a shared value that can't be decoded, because it was logged as a ${placeholder} placeholder`
       )
     }
+  }
+  const decodeRead = (entry: { readonly seq: number }, read: sharedReads.Read, value: unknown) => {
+    const schema = read.key.sharesSchema
+    return value === undefined || schema === undefined
+      ? value
+      : decodeWith(entry, `shared "${read.name}"`, schema, value)
+  }
+  const sharedOf = (
+    wire: Extract<MessageLog.Wire, { _tag: "Update" | "SharedBound" }>
+  ): Component.SharedRecord | undefined => {
+    const encoded = wire.shared as Component.SharedRecord | undefined
+    if (encoded === undefined) return undefined
+    checkShared(wire, encoded)
     const out: { [name: string]: unknown } = {}
     for (const read of reads) {
-      const value = Object.hasOwn(encoded, read.name)
-        ? encoded[read.name]
-        : undefined
-      const schema = read.key.sharesSchema
-      out[read.name] = value === undefined || schema === undefined
-        ? value
-        : decodeWith(wire, `shared "${read.name}"`, schema, value)
+      if (wire._tag === "SharedBound" && !Object.hasOwn(wire.sources, read.name)) continue
+      const value = Object.hasOwn(encoded, read.name) ? encoded[read.name] : undefined
+      out[read.name] = decodeRead(wire, read, value)
     }
     return out
   }
@@ -346,7 +352,7 @@ export const replayLog = <
     model: Model
     props: unknown
     results: Component.Results | undefined
-    // Shared values are logged only on the reader's Updates.
+    sources: MessageLog.Update["sources"]
     shared: Component.SharedRecord | undefined
     // The provider whose Layer entries the instance's feature slots read, from its latest entry that says.
     boundary: number | undefined
@@ -373,7 +379,8 @@ export const replayLog = <
       model: initial.model,
       props: initial.props,
       results: initial.results,
-      shared: undefined,
+      sources: entry._tag === "Update" ? entry.sources : undefined,
+      shared: initial.shared,
       boundary: entry.boundary,
       runs: new Map()
     }
@@ -393,8 +400,9 @@ export const replayLog = <
       model: reached.model,
       props: reached.props,
       results: reached.results,
+      shared: reached.shared,
       queries: () =>
-        bound?.context(reached.model, reached.props, reached.results, reached.shared ?? unlogged).queries ??
+        bound?.context(reached.model, reached.props, reached.results, readsAt(reached.shared)).queries ??
           {},
       replayed,
       divergence
@@ -416,7 +424,36 @@ export const replayLog = <
       layers.set(entry.instance, entry)
       continue
     }
+    if (entry._tag === "Unmounted") {
+      states.delete(entry.instance)
+      continue
+    }
+    if (entry._tag === "SharedChanged") {
+      for (const state of states.values()) {
+        if (state.sources === undefined) continue
+        for (const read of reads) {
+          if (state.sources[read.name] !== entry.instance) continue
+          let value = entry.value
+          if (typeof entry.component === "string") {
+            checkShared(entry, value)
+            value = decodeRead(entry, read, value)
+          }
+          state.shared = { ...state.shared, [read.name]: value }
+        }
+      }
+      continue
+    }
     const state = states.get(entry.instance)
+    if (entry._tag === "SharedBound") {
+      if (state !== undefined) {
+        state.sources = entry.sources
+        const shared = typeof entry.component === "string"
+          ? sharedOf(entry as Extract<MessageLog.Wire, { _tag: "SharedBound" }>)
+          : entry.shared as Component.SharedRecord
+        state.shared = { ...state.shared, ...shared }
+      }
+      continue
+    }
     if (
       entry._tag === "CommandEnded" || entry._tag === "CommandInterrupted" ||
       entry._tag === "CommandDropped"
@@ -452,6 +489,7 @@ export const replayLog = <
     state.props = recorded.props
     state.boundary = entry.boundary
     if (recorded.results !== undefined) state.results = recorded.results
+    state.sources = entry.sources
     if (recorded.shared !== undefined) state.shared = recorded.shared
     const next = component.update(
       state.model,
