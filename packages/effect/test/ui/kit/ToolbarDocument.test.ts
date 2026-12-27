@@ -451,4 +451,16 @@ describe("Toolbar in a document", { concurrent: false }, () => {
         assert.deepStrictEqual(tabStops(), [id])
       }
     }).pipe(Effect.scoped))
+
+  it.effect("an arrow key does not take focus back after focus has already moved outside", () =>
+    Effect.gen(function*() {
+      yield* mount()
+      byId("bold").focus()
+      yield* tick
+      key(byId("bold"), "ArrowRight")
+      byId("before").focus()
+      assert.strictEqual(document.activeElement, byId("before"))
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("before"))
+    }).pipe(Effect.scoped))
 })

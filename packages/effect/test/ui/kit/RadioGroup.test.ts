@@ -90,7 +90,7 @@ const expectFocus = (
       (command.args as { readonly ref: { readonly key: string } }).ref.key
   })
   assert.deepStrictEqual(targets, [
-    "HtmlCommand.focus RadioGroupRadio[" + value + "]"
+    "Kit.focusWithin RadioGroupRadio[" + value + "]"
   ])
 }
 

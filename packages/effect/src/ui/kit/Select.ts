@@ -235,6 +235,7 @@ import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./i
 import {
   focusedOf,
   focusFinal,
+  focusStaysWithin,
   focusWith,
   isElement,
   isHTMLElement,
@@ -1271,7 +1272,9 @@ const watch = (
         dragged = false
         opening()
       } else if (next.open && next.active !== previous.active) {
-        focusActive(next.scroll, next.scroll)
+        if (focusStaysWithin(node, inside)) {
+          focusActive(next.scroll, next.scroll)
+        }
       }
       transition.follow(previous, next)
     }

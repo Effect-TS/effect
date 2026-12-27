@@ -260,4 +260,29 @@ describe("RadioGroup in a document", { concurrent: false }, () => {
       yield* tick
       assert.isNull(dot("ssd").getAttribute("data-ending-style"))
     }).pipe(Effect.scoped))
+
+  it.effect("an arrow key does not take focus back after focus has already moved outside", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      yield* BrowserHost.mountEffect(Host, {}, app)
+      yield* tick
+
+      const ssd = app.querySelector<HTMLButtonElement>("[data-value=\"ssd\"]")!
+      const nvme = app.querySelector<HTMLButtonElement>("[data-value=\"nvme\"]")!
+      const outside = app.querySelector<HTMLButtonElement>("[data-set=\"tape\"]")!
+
+      ssd.focus()
+      ssd.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true
+        })
+      )
+      outside.focus()
+      assert.strictEqual(document.activeElement, outside)
+      yield* tick
+      assert.strictEqual(document.activeElement, outside)
+      assert.strictEqual(nvme.getAttribute("aria-checked"), "true")
+    }).pipe(Effect.scoped))
 })

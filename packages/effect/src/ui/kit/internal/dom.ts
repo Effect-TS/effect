@@ -11,6 +11,22 @@ export const rootOf = (node: Element): Document | ShadowRoot =>
 export const focusedOf = (node: Element): Element | null =>
   rootOf(node).activeElement ?? node.ownerDocument.activeElement
 
+// True when focusing `target` will not take focus away from an element outside
+// the component: focus is already inside `within`, or was lost to the document
+// (for example, because a focused element unmounted). Non-DOM elements (such as
+// `TestHtmlHost`) have no `ownerDocument` and always proceed.
+export const focusStaysWithin = (
+  target: globalThis.Element,
+  within: (focused: Element) => boolean
+): boolean => {
+  if (!isElement(target)) return true
+  const focused = focusedOf(target)
+  return focused === null ||
+    focused === target.ownerDocument.body ||
+    focused === target.ownerDocument.documentElement ||
+    within(focused)
+}
+
 // Listens in `node`'s tree and every tree above it, since outside a shadow
 // root its events target the host. Each dispatch reaches `handler` once,
 // with the target seen by the innermost tree.

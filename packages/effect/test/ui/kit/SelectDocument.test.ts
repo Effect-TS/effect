@@ -842,4 +842,22 @@ describe("Select in a document", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(document.activeElement, byId("trigger"))
     }).pipe(Effect.scoped))
+
+  it.effect("an arrow key in the open list does not take focus back after focus has already moved outside", () =>
+    Effect.gen(function*() {
+      for (const refuseFocusOut of [false, true]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* mountPage({ refuseFocusOut })
+          keydown(byId("trigger"), "ArrowDown")
+          yield* tick
+          assert.strictEqual(document.activeElement, item("light"))
+
+          keydown(item("light"), "ArrowDown")
+          byId("after").focus()
+          assert.strictEqual(document.activeElement, byId("after"))
+          yield* tick
+          assert.strictEqual(document.activeElement, byId("after"), String(refuseFocusOut))
+        }))
+      }
+    }))
 })

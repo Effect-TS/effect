@@ -352,4 +352,18 @@ describe("Calendar in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement?.id, "2027-01-02")
       assert.strictEqual(byId("picked").textContent, "2026-11-24 2026-11-30")
     }).pipe(Effect.scoped))
+
+  it.effect("an arrow key on a day does not take focus back after focus has already moved outside", () =>
+    Effect.gen(function*() {
+      yield* BrowserHost.mountEffect(Page, {}, yield* container)
+      yield* tick
+
+      byId("2026-12-15").focus()
+      yield* tick
+      keydown("2026-12-15", "ArrowRight")
+      byId("jump").focus()
+      assert.strictEqual(document.activeElement, byId("jump"))
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("jump"))
+    }).pipe(Effect.scoped))
 })
