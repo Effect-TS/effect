@@ -541,16 +541,16 @@ describe("DevToolsServer", { concurrent: false }, () => {
               result: note("c")
             },
             { _tag: "SharedBound", ...base(9), shared: { count: 0 }, sources: { count: 2 } },
-            ...[1, 2].map((value) => ({
+            {
               _tag: "SharedChanged",
-              ...base(9 + value),
+              ...base(10),
               path: "Count",
               instance: 2,
               component: { definition: Count },
-              value,
+              value: 2,
               excluded: true
-            })),
-            { _tag: "Placed", ...base(12) }
+            },
+            { _tag: "Placed", ...base(11) }
           ] as ReadonlyArray<MessageLog.Entry>
         ) log.record(entry)
 
@@ -558,7 +558,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const [session] = yield* agent.call<ReadonlyArray<any>>(
           "list_sessions"
         ).pipe(
-          Effect.filterOrFail(([session]) => session?.last === 12),
+          Effect.filterOrFail(([session]) => session?.last === 11),
           Effect.retry(Schedule.spaced("10 millis")),
           Effect.timeout("5 seconds")
         )

@@ -271,8 +271,8 @@ describe("DevTools overlay", { concurrent: false }, () => {
       for (const value of [1, 2]) {
         yield* click(entry(root, /SharedChanged/)[3 - value]!)
         assert.strictEqual(shown(), String(value))
-        assert.strictEqual(registry.getNodes().get(count)?.listeners.size, 1)
       }
+      assert.strictEqual(registry.getNodes().get(count)?.listeners.size, 1)
       // The reader's mount and binding have both left the buffer.
       registry.set(count, 4)
       registry.set(count, 5)

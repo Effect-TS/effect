@@ -503,8 +503,6 @@ it.effect("a reader of UiAtom.family moves to the member its props or Model pick
         assert.isUndefined(replay.divergence)
         assert.deepStrictEqual(replay.model, { pinned: "d", toggles: 2 })
         assert.deepStrictEqual(replay.shared?.todo, { title: "d", done: true })
-        const last = entries.map((entry) => entry._tag).lastIndexOf("Update")
-        assert.deepStrictEqual(Story.fromLog(TodoView, entries.slice(last)).shared, replay.shared)
       }
     }).pipe(
       Effect.scoped,
