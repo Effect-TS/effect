@@ -38,6 +38,7 @@ import { TestClock } from "effect/testing"
 import * as fc from "fast-check"
 import { assertCauseFail, assertFailure } from "./utils/assert.ts"
 import { chunkCoordination } from "./utils/chunkCoordination.ts"
+import { collectGarbage } from "./utils/gc.ts"
 
 describe("Stream", () => {
   describe("callback", () => {
@@ -6725,6 +6726,58 @@ describe("Stream", () => {
         ], { concurrency: "unbounded" })
 
         assert.deepStrictEqual(result, [1])
+      }))
+  })
+
+  describe("changesWithEffect", () => {
+    it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+      "does not retain skipped elements before the next emit",
+      () =>
+        Effect.gen(function*() {
+          const references: Array<WeakRef<{ readonly id: number }>> = []
+          const control = new WeakRef({})
+          let retainedIds: Array<number> | undefined
+
+          const result = yield* Stream.range(0, 10).pipe(
+            Stream.rechunk(1),
+            Stream.map((id) => ({ id })),
+            Stream.changesWithEffect((current, last) =>
+              Effect.gen(function*() {
+                if (current.id < 10) {
+                  references.push(new WeakRef(current))
+                  return true
+                }
+                yield* collectGarbage
+                assert.isUndefined(control.deref())
+                retainedIds = references.flatMap((reference) => {
+                  const value = reference.deref()
+                  return value === undefined ? [] : [value.id]
+                })
+                return current.id === last.id
+              })
+            ),
+            Stream.runCollect
+          )
+
+          assert.deepStrictEqual(result, [{ id: 0 }, { id: 10 }])
+          assert.strictEqual(references.length, 9)
+          assert.deepStrictEqual(retainedIds, [])
+        })
+    )
+
+    it.effect("can be interrupted while skipping elements from a synchronous pull", () =>
+      Effect.gen(function*() {
+        let calls = 0
+        const fiber = yield* Stream.fromPull(Effect.succeed(Effect.succeed(Array.of(1)))).pipe(
+          // Stop skipping eventually, so that a loop that never yields fails instead of hanging.
+          Stream.changesWithEffect(() => Effect.succeed(++calls < 10_000)),
+          Stream.take(2),
+          Stream.runDrain,
+          Effect.forkChild
+        )
+        yield* Effect.yieldNow
+        yield* Fiber.interrupt(fiber)
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
       }))
   })
 })
