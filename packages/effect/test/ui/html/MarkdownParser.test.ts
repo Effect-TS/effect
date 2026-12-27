@@ -3,6 +3,7 @@ import { deepStrictEqual } from "@effect/vitest/utils"
 import { DateTime, Effect, Option, Result, Schema } from "effect"
 import { Yaml } from "effect/encoding"
 import { Markdown, MarkdownParser } from "effect/ui/html"
+import * as fc from "fast-check"
 
 const { parseMarkdownLenient } = MarkdownParser
 
@@ -1126,5 +1127,140 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     expect(Markdown.decodeDocument(JSON.parse(JSON.stringify(Markdown.encodeDocument(document))))).toStrictEqual(
       document
     )
+  })
+})
+
+describe("positions", () => {
+  const children = (node: Markdown.Block | Markdown.ListItem): ReadonlyArray<Markdown.Block | Markdown.ListItem> =>
+    node._tag === "List" ? node.items : "blocks" in node ? node.blocks : []
+
+  const located = (source: string, options?: MarkdownParser.Options) => {
+    const visit = (node: Markdown.Block | Markdown.ListItem): Array<readonly [string, string]> => {
+      assert.isDefined(node.position)
+      const { end, start } = node.position
+      return [[node._tag, source.slice(start.offset, end.offset)], ...children(node).flatMap(visit)]
+    }
+    return parseMarkdownLenient(source, { ...options, positions: true }).document.blocks.flatMap(visit)
+  }
+
+  it("locates blocks and list items at every level", () => {
+    assert.deepStrictEqual(located("  # A  \n\n```ts\na\n```\n\n    b\n\n***\n\n- [x] c\n  <!-- d\n  e -->"), [
+      ["Heading", "# A"],
+      ["CodeBlock", "```ts\na\n```"],
+      ["CodeBlock", "    b"],
+      ["ThematicBreak", "***"],
+      ["List", "- [x] c\n  <!-- d\n  e -->"],
+      ["ListItem", "- [x] c\n  <!-- d\n  e -->"],
+      ["Paragraph", "c"]
+    ])
+
+    const quoted = "> - a\n>\n> [u]: /u\n> | b |\n> | - |\n> | c |\n>\n> [^f]: n\n> d\n> ---\n> [v]: /v\n> e\nf"
+    assert.deepStrictEqual(located(quoted), [
+      ["Blockquote", quoted],
+      ["List", "- a"],
+      ["ListItem", "- a"],
+      ["Paragraph", "a"],
+      ["Table", "| b |\n> | - |\n> | c |"],
+      ["Paragraph", "[^f]: n"],
+      ["Heading", "d\n> ---"],
+      ["Paragraph", "e\nf"]
+    ])
+
+    const island = ":::A[b]\nc\n:::"
+    assert.deepStrictEqual(located(`[^g]: h\n[w]: /w\n\n${island}`), [
+      ["Paragraph", "[^g]: h"],
+      ["Island", island],
+      ["Paragraph", "b"],
+      ["Paragraph", "c"]
+    ])
+    assert.deepStrictEqual(located(island, { islands: {} }), [
+      ["Paragraph", ":::A[b]"],
+      ["Paragraph", "c"],
+      ["Paragraph", ":::"]
+    ])
+  })
+
+  it("counts from the start of the input, including a byte order mark and frontmatter", () => {
+    const source = "\uFEFF---\r\ntitle: Hi\r\n---\r\n\r\n# A\r\rb\r\nc\r\n"
+    const document = parseMarkdown(source, {
+      frontmatter: Schema.Struct({ title: Schema.String }),
+      positions: true
+    })
+
+    assert.deepStrictEqual(document.blocks.map((block) => block.position), [
+      { start: { line: 5, offset: 24 }, end: { line: 5, offset: 27 } },
+      { start: { line: 7, offset: 29 }, end: { line: 8, offset: 33 } }
+    ])
+  })
+
+  it("covers the text of each block, without changing the document", () => {
+    // Each `w` becomes a distinct word, so the words of a block show which source it came from.
+    const line = fc.tuple(
+      fc.array(fc.constantFrom("> ", ">", "- ", "1. ", "- [x] ", "  ", "    ", "\t"), { maxLength: 3 }),
+      fc.constantFrom(
+        "",
+        "w",
+        "w  ",
+        "# w",
+        "---",
+        "===",
+        "```w",
+        "```",
+        "<!-- w",
+        "w -->",
+        "<br>",
+        "[x] w",
+        "[u]: /u",
+        "[^f]: w",
+        "| w |",
+        "| - |",
+        "::A",
+        "::A[w]",
+        ":::A[w]",
+        ":::A[]",
+        ":::",
+        ":::A{w"
+      ),
+      fc.constantFrom("\n", "\r\n", "\r")
+    ).map(([prefixes, text, end]) => prefixes.join("") + text + end)
+    const words = (text: string) => text.match(/w\d+/g) ?? []
+
+    fc.assert(fc.property(fc.array(line, { maxLength: 12 }), fc.boolean(), (sourceLines, closed) => {
+      let word = 0
+      const source = sourceLines.join("").replaceAll("w", () => `w${word++}`)
+      const options = closed ? { islands: {} } : {}
+      const { document, problems } = parseMarkdownLenient(source, { ...options, positions: true })
+      const visible = new Set(words(JSON.stringify(document)))
+
+      const check = (nodes: ReadonlyArray<Markdown.Block | Markdown.ListItem>, from: number, to: number) => {
+        for (const node of nodes) {
+          assert.isDefined(node.position)
+          const { end, start } = node.position
+          assert.isTrue(from <= start.offset && start.offset <= end.offset && end.offset <= to)
+          // Only the paragraph of an empty island label, as in `:::A[]`, covers no text.
+          assert.isTrue(start.offset < end.offset || (node._tag === "Paragraph" && node.content.length === 0))
+          for (const { line, offset } of [start, end]) {
+            assert.strictEqual(line, source.slice(0, offset).split(/\r\n|\n|\r/).length)
+          }
+          assert.deepStrictEqual(
+            words(source.slice(start.offset, end.offset)).filter((word) => visible.has(word)),
+            words(JSON.stringify(node))
+          )
+          check(children(node), start.offset, end.offset)
+          from = end.offset
+        }
+      }
+      check(document.blocks, 0, source.length)
+
+      const encoded = Markdown.encodeDocument(document)
+      assert.deepStrictEqual(Markdown.decodeDocument(encoded), document)
+      const withoutPositions = JSON.parse(
+        JSON.stringify(encoded, (key, value) => key === "position" ? undefined : value)
+      )
+      assert.deepStrictEqual(
+        { document: Markdown.decodeDocument(withoutPositions), problems },
+        (({ document, problems }) => ({ document, problems }))(parseMarkdownLenient(source, options))
+      )
+    }))
   })
 })
