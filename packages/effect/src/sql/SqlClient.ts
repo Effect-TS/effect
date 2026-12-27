@@ -87,6 +87,11 @@ export interface Base extends Constructor {
    * savepoint, a caller that recovers from the helper's failure commits its
    * partial writes.
    *
+   * If the connection is lost while the effect's failure is rolled back, the
+   * database ends the transaction itself. The effect's own failure is then kept
+   * and the rollback's logged at `References.UnhandledLogLevel`. A rollback
+   * that fails while the transaction may still be open is a defect.
+   *
    * Inside the transaction, `Reactivity.invalidate` and `Reactivity.mutation`
    * invalidate once the outermost transaction commits, and not at all if it
    * rolls back.
@@ -389,7 +394,8 @@ export declare namespace SqlClient {
      * or the error that ended it, such as a lost connection. Rollback and
      * savepoint cleanup are then skipped, and statements and nested
      * transactions in the transaction fail with that error, or a generic one,
-     * instead of running outside it.
+     * instead of running outside it. It is read again when cleanup fails, which
+     * is only a defect while the transaction is still open.
      */
     readonly isTransaction?: ((conn: Connection.Connection) => boolean | SqlError) | undefined
     readonly savepoint?: ((name: string) => string) | undefined
@@ -463,6 +469,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const withTransaction = makeWithTransaction({
     transactionService,
     spanAttributes: options.spanAttributes,
+    isTransaction,
     acquireConnection: (restore) => restore(transactionAcquirer!),
     // Unlike the client's own, a provided statement isn't fixed, so it isn't prepared.
     begin: options.begin ??
@@ -641,6 +648,12 @@ const failuresToDefects = <E>(cause: Cause.Cause<E>): Cause.Cause<never> =>
       : reason
   ))
 
+const logCleanupError = (error: SqlError): Effect.Effect<void> =>
+  Effect.ignore(Effect.fail(error), {
+    log: "Unhandled",
+    message: "SqlClient: rollback failed after the transaction had already ended"
+  })
+
 /**
  * Callbacks registered with `afterCommit` in one transaction level. A
  * committed savepoint hands its callbacks to its parent, and the outermost
@@ -795,6 +808,14 @@ export const makeWithTransaction = <I, S>(options: {
   readonly onCommitFailure?: ((conn: NoInfer<S>) => Effect.Effect<void, SqlError>) | undefined
   readonly rollback: (conn: NoInfer<S>) => Effect.Effect<void, SqlError>
   readonly rollbackSavepoint: (conn: NoInfer<S>, id: number) => Effect.Effect<void, SqlError>
+  /**
+   * Returns `true` while a transaction is open. Read when a rollback or a
+   * savepoint release fails: that is a defect while the transaction is open, or
+   * when this is omitted. Otherwise the database already ended the transaction,
+   * so a failed rollback is logged and keeps the failure that caused it, and a
+   * failed release after success is a typed failure.
+   */
+  readonly isTransaction?: ((conn: NoInfer<S>) => boolean | SqlError) | undefined
 }) => {
   const transactionSemaphore = Context.Service<Semaphore.Semaphore>(
     `effect/sql/SqlClient/TransactionSemaphore/${transactionSemaphoreIdCounter++}`
@@ -806,6 +827,17 @@ export const makeWithTransaction = <I, S>(options: {
       afterCommit(Effect.sync(() => reactivity.invalidateUnsafe(keys)))
     return { ...reactivity, invalidate, mutation: (keys, effect) => Effect.tap(effect, invalidate(keys)) }
   }
+  // Typed recovery must not hide a transaction that may still be open.
+  const orDieIfOpen = (
+    conn: S,
+    cleanup: Effect.Effect<void, SqlError>,
+    onEnded: (error: SqlError) => Effect.Effect<void, SqlError>
+  ) =>
+    Effect.catch(
+      cleanup,
+      (error) =>
+        options.isTransaction === undefined || options.isTransaction(conn) === true ? Effect.die(error) : onEnded(error)
+    )
   return <R, E, A>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError, R> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.useSpan(
@@ -854,7 +886,8 @@ export const makeWithTransaction = <I, S>(options: {
               open: true
             }
             let committed = false
-            const rollback = (conn: S) => Effect.orDie(control("ROLLBACK", options.rollback(conn)))
+            const rollback = (conn: S) =>
+              orDieIfOpen(conn, control("ROLLBACK", options.rollback(conn)), logCleanupError)
             const start = (conn: S) =>
               id === 0
                 // Only a `begin` that uses `restore` can be interrupted.
@@ -912,13 +945,25 @@ export const makeWithTransaction = <I, S>(options: {
                           }
                         } else {
                           effect = id > 0
-                            ? Effect.orDie(control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id)))
+                            ? orDieIfOpen(
+                              conn,
+                              control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id)),
+                              logCleanupError
+                            )
                             : rollback(conn)
                         }
                         if (id > 0 && options.releaseSavepoint) {
-                          const release = Effect.orDie(control("RELEASE SAVEPOINT", options.releaseSavepoint(conn, id)))
-                          // An ancestor can end while the savepoint rollback is in flight.
-                          effect = Effect.flatMap(effect, () => hasEnded(buffer.parent) ? Effect.void : release)
+                          const releaseSavepoint = options.releaseSavepoint
+                          // The connection can be lost, or an ancestor can end, while the
+                          // savepoint rollback is in flight.
+                          effect = Effect.flatMap(effect, () =>
+                            hasEnded(buffer.parent)
+                              ? Effect.void
+                              : orDieIfOpen(
+                                conn,
+                                control("RELEASE SAVEPOINT", releaseSavepoint(conn, id)),
+                                Exit.isSuccess(exit) ? Effect.fail : logCleanupError
+                              ))
                         }
                         return Effect.flatMap(effect, () => {
                           committed = Exit.isSuccess(exit)

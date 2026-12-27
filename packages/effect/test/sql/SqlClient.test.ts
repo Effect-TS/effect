@@ -59,6 +59,8 @@ const makeHarness = (options: {
   readonly commit?: (() => Effect.Effect<void, SqlError.SqlError>) | undefined
   readonly onCommitFailure?: (() => Effect.Effect<void, SqlError.SqlError>) | undefined
   readonly savepoint?: SqlError.SqlError | undefined
+  readonly rollback?: SqlError.SqlError | undefined
+  readonly isTransaction?: (() => boolean | SqlError.SqlError) | undefined
   readonly rollbackSavepoint?: SqlError.SqlError | undefined
   readonly releaseSavepoint?: true | SqlError.SqlError | undefined
 } = {}) => {
@@ -118,7 +120,9 @@ const makeHarness = (options: {
       () => Effect.andThen(record("onCommitFailure"), onCommitFailure),
     rollback: () =>
       Effect.flatMap(record("rollback"), () =>
-        transactionActive
+        options.rollback !== undefined
+          ? Effect.fail(options.rollback)
+          : transactionActive
           ? Effect.sync(() => {
             transactionActive = false
           })
@@ -135,7 +139,8 @@ const makeHarness = (options: {
     releaseSavepoint: release === undefined ?
       undefined :
       (_conn, id) =>
-        Effect.flatMap(record(`releaseSavepoint(${id})`), () => release === true ? Effect.void : Effect.fail(release))
+        Effect.flatMap(record(`releaseSavepoint(${id})`), () => release === true ? Effect.void : Effect.fail(release)),
+    isTransaction: options.isTransaction
   })
 
   /** The level of the transaction the caller is in, 0 for a top-level one. */
@@ -770,6 +775,59 @@ describe("SqlClient", () => {
           "rollback",
           "closeConnection"
         ])
+      }))
+
+    describe("cleanup that fails because the connection was lost", () => {
+      const lost = sqlError("connection lost")
+
+      it.effect.each(
+        [
+          ["ROLLBACK", false],
+          ["ROLLBACK TO SAVEPOINT", true]
+        ] as const
+      )("keeps the body's failure and logs the one from %s", ([control, nested]) =>
+        Effect.gen(function*() {
+          const logged: Array<unknown> = []
+          const logger = Logger.make<unknown, void>(({ cause }) => {
+            logged.push(Cause.squash(cause))
+          })
+          const run = Effect.fnUntraced(function*(body: Effect.Effect<never, string>) {
+            const { withTransaction } = makeHarness({
+              rollback: nested ? undefined : lost,
+              rollbackSavepoint: lost,
+              isTransaction: () => lost
+            })
+            const { spans, tracer } = recording()
+            const transaction = withTransaction(nested ? withTransaction(body) : body)
+            const exit = yield* Effect.exit(traced(transaction, tracer, true))
+            const span = spans.find((span) => span.name === control)
+            assert.isTrue(span?.status._tag === "Ended")
+            if (span?.status._tag === "Ended") assert.deepStrictEqual(span.status.exit, Exit.fail(lost))
+            return exit
+          }, Effect.provide(Logger.layer([logger])))
+
+          assert.deepStrictEqual(yield* run(Effect.fail("boom")), Exit.fail("boom"))
+          assert.deepStrictEqual(yield* run(Effect.die("defect")), Exit.die("defect"))
+          const interrupted = yield* run(Effect.interrupt)
+          assert.isTrue(Exit.isFailure(interrupted) && Cause.hasInterruptsOnly(interrupted.cause))
+          assert.deepStrictEqual(logged, [lost, lost, lost])
+        }))
+
+      it.effect("fails with the error from RELEASE SAVEPOINT after the body succeeds", () =>
+        Effect.gen(function*() {
+          const { withTransaction } = makeHarness({ releaseSavepoint: lost, isTransaction: () => lost })
+          assertTypedFailure(yield* Effect.exit(withTransaction(withTransaction(Effect.void))), lost)
+        }))
+    })
+
+    it.effect("keeps a failed rollback as a defect while the transaction is open", () =>
+      Effect.gen(function*() {
+        const rollback = sqlError("cannot roll back")
+        const { withTransaction } = makeHarness({ rollback, isTransaction: () => true })
+        assert.deepStrictEqual(
+          yield* Effect.exit(withTransaction(Effect.fail("boom"))),
+          Exit.failCause(Cause.combine(Cause.die("boom"), Cause.die(rollback)))
+        )
       }))
 
     it.effect("passes the BeginTransaction statement to begin", () =>
