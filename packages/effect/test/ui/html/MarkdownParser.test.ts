@@ -1066,6 +1066,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
           _tag: "List",
           isOrdered: false,
           startNumber: Option.none(),
+          isLoose: false,
           items: [{ _tag: "ListItem", checked: Option.none(), blocks: nested }]
         }]
       }
@@ -1094,6 +1095,30 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       expectProse(":a{".repeat(n / 3))
       expectProse("x ::a{".repeat(n / 6) + "\"}")
     })
+  })
+
+  it("marks tight and loose lists per CommonMark", () => {
+    const asList = (block: Markdown.Block): Markdown.List => {
+      if (block._tag !== "List") {
+        assert.fail(`Expected List, got ${block._tag}`)
+      }
+      return block
+    }
+    const isLoose = (source: string) => asList(parseMarkdown(source).blocks[0]).isLoose
+
+    assert.strictEqual(isLoose("- a\n- b"), false)
+    assert.strictEqual(isLoose("- a\n\n- b"), true)
+    assert.strictEqual(isLoose("- a\n- b\n\n  c\n- d"), true)
+    assert.strictEqual(isLoose("- a\n- b\n\n  [ref]: /url\n- d"), true)
+    assert.strictEqual(isLoose("- a\n- ```\n  b\n\n\n  ```\n- c"), false)
+    assert.strictEqual(isLoose("* a\n  > b\n  >\n* c"), false)
+    assert.strictEqual(isLoose("* a\n*\n\n* c"), true)
+    assert.strictEqual(isLoose("1. ```\n   foo\n   ```\n\n   bar"), true)
+    assert.strictEqual(isLoose("-     foo\n\n  bar"), true)
+
+    const nested = asList(parseMarkdown("- a\n  - b\n\n    c\n- d").blocks[0])
+    assert.strictEqual(nested.isLoose, false)
+    assert.strictEqual(asList(nested.items[0].blocks[1]).isLoose, true)
   })
 
   it("keeps nesting past 100 levels as text, reports its line, and round-trips the document", () => {

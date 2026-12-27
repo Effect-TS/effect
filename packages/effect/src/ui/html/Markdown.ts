@@ -345,7 +345,8 @@ export interface ListItem {
 
 /**
  * A bullet or ordered list. `startNumber` is an ordered list's first
- * number.
+ * number. `isLoose` is `true` when a blank line separates two of its items
+ * or two blocks directly inside an item, and `false` for a tight list.
  *
  * @stability experimental
  * @category models
@@ -355,6 +356,7 @@ export interface List {
   readonly _tag: "List"
   readonly isOrdered: boolean
   readonly startNumber: Option.Option<number>
+  readonly isLoose?: boolean
   readonly items: readonly [ListItem, ...Array<ListItem>]
   readonly position?: Position
 }
@@ -554,6 +556,7 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
     Schema.TaggedStruct("List", {
       isOrdered: Schema.Boolean,
       startNumber: Schema.OptionFromNullOr(Schema.Number),
+      isLoose: Schema.optionalKey(Schema.Boolean),
       items: Schema.NonEmptyArray(
         Schema.TaggedStruct("ListItem", {
           checked: Schema.OptionFromNullOr(Schema.Boolean),
@@ -736,7 +739,8 @@ export interface Views<Msg, R = never> {
   readonly ListItem: (
     h: Html.H<Msg>,
     listItem: ListItem,
-    blocks: ReadonlyArray<View.Content<Msg, R>>
+    blocks: ReadonlyArray<View.Content<Msg, R>>,
+    isLoose?: boolean
   ) => View.Content<Msg, R>
   readonly Blockquote: (
     h: Html.H<Msg>,
@@ -1103,12 +1107,27 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
         return views.Paragraph(h, node, inlines(node.content))
       case "CodeBlock":
         return views.CodeBlock(h, node, nextOccurrence("CodeBlock"))
-      case "List":
+      case "List": {
+        const isLoose = node.isLoose !== false
         return views.List(
           h,
           node,
-          node.items.map((item) => views.ListItem(h, item, blocks(item.blocks)))
+          node.items.map((item) =>
+            views.ListItem(
+              h,
+              item,
+              isLoose
+                ? blocks(item.blocks)
+                : item.blocks.flatMap((child) =>
+                  child._tag === "Paragraph"
+                    ? inlines(child.content).map((part) => typeof part === "string" ? h.text(part) : part)
+                    : block(child) ?? []
+                ),
+              isLoose
+            )
+          )
         )
+      }
       case "Blockquote":
         return views.Blockquote(h, node, blocks(node.blocks))
       case "ThematicBreak":
