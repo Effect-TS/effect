@@ -664,6 +664,12 @@ describe("Combobox", () => {
         name: "fruit"
       }
       const scene = yield* shown(props, chipsStandIn)
+      const expectFocus = (key: string) => {
+        const { command } = scene.current.pending[0]!
+        assert.strictEqual(command.name, "FocusWithin")
+        assert.strictEqual((command.args as { ref: { key: string } }).ref.key, key)
+        scene.resolve(command, undefined as never)
+      }
       scene.expectMount(chipsTracked(scene))
       assert.deepInclude(scene.get(list).attrs, {
         "aria-multiselectable": "true"
@@ -713,7 +719,7 @@ describe("Combobox", () => {
         "keydown",
         key("ArrowLeft", { selectionStart: 0, selectionEnd: 0 })
       ).expectDefaultPrevented()
-      scene.resolve(HtmlCommand.Focus, { found: true })
+      expectFocus("ComboboxChip[grape]")
       scene.fire(
         input,
         "keydown",
@@ -724,7 +730,7 @@ describe("Combobox", () => {
       scene.fire(item("remove-apple"), "click", pointer("mouse")).emitted(
         picked(["grape"], "chip-remove-press")
       )
-      scene.resolve(HtmlCommand.Focus, { found: true })
+      expectFocus("ComboboxInput")
       scene.props({
         ...base,
         multiple: true,

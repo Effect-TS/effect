@@ -2,7 +2,8 @@ import * as DateTime from "../../../DateTime.ts"
 import * as Schema from "../../../Schema.ts"
 import * as Command from "../../Command.ts"
 import * as Html from "../../html/Html.ts"
-import * as HtmlCommand from "../../html/HtmlCommand.ts"
+import * as Renderer from "../../Renderer.ts"
+import { FocusWithin } from "./focus.ts"
 import { cached, formatNumber, type Locale } from "./number.ts"
 
 export const CalendarDate = Schema.Union([
@@ -75,6 +76,7 @@ type CalendarGridPhase =
   & Pick<CalendarGridModel, "focusedDay" | "focused" | "pendingFocus">
   & { readonly shouldFocus: boolean }
 
+export const CalendarRootRef = Renderer.ref("CalendarRoot")
 export const CalendarDayRef = Html.ref("CalendarDay", "button")
 
 const dayMillis = 86_400_000
@@ -187,7 +189,7 @@ export const canStepMonth = (
     : max === null || DateTime.isLessThan(monthEnd, max)
 
 export const focusDay = (date: DateTime.Utc) =>
-  HtmlCommand.Focus.make({ ref: CalendarDayRef.at(dateKey(date)) }).pipe(
+  FocusWithin.make({ ref: CalendarDayRef.at(dateKey(date)), within: CalendarRootRef }).pipe(
     Command.asNoop
   )
 
