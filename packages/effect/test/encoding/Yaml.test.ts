@@ -890,6 +890,18 @@ items:
       )
     })
 
+    it.each([
+      "a: &x\n  b: &x 1\nc: *x",
+      "{a: &x {b: &x 1}, c: *x}",
+      "{a: !!map &x {b: &x 1}, c: *x}"
+    ])("resolves aliases to the most recent anchor in %s", (source) => {
+      assert.deepStrictEqual(parse(source), { a: { b: 1 }, c: 1 })
+    })
+
+    it("rejects a recursive alias even when an earlier node used the same anchor", () => {
+      assert.match(failureMessage("a: &x 1\nb: &x [*x]"), /Unknown alias/)
+    })
+
     it("resolves anchors defined inside flow collections", () => {
       assert.deepStrictEqual(
         parse("mapping: {a: &value 1, b: *value}\nsequence: [&item one, *item, &empty, *empty]\nalias: *value\n"),

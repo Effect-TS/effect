@@ -27,11 +27,9 @@
  * (U+00A0) are kept as content. Numbers use JavaScript number semantics, so
  * integers beyond `Number.MAX_SAFE_INTEGER` lose precision.
  *
- * Known limits: reusing an anchor name inside its own node leaves the outer
- * binding when that node completes. In `a: &x` / `  b: &x 1` / `c: *x`, `c`
- * is `{ b: 1 }`, not the YAML 1.2.2 result `1`. Properties on separate lines
- * can also exhaust the runtime stack below 1000 levels, failing with an
- * `EncodingError`.
+ * Aliases refer to the most recent preceding anchor with the same name.
+ * Properties on separate lines can exhaust the runtime stack below 1000
+ * levels, failing with an `EncodingError`.
  *
  * Printing turns JSON-like values into block-style YAML that `parse` reads
  * back unchanged. Comments and source formatting are not retained.
@@ -532,6 +530,12 @@ const parseKey = (input: string): string => {
   return value === null || value === undefined ? "" : String(value)
 }
 
+// YAML 1.2.2 §7.1: an anchor shadows its previous binding as soon as it starts.
+// Only publish the completed value if a nested node has not reused the name.
+const finishAnchor = (anchors: Map<string, unknown>, name: string, value: unknown): void => {
+  if (!anchors.has(name)) anchors.set(name, value)
+}
+
 // Ends an anchor or alias name inside a flow collection.
 const isFlowNameEnd = (code: number): boolean => isSeparationCode(code) || isFlowIndicatorCode(code)
 
@@ -619,8 +623,9 @@ class FlowParser {
       this.skipWhitespace()
       if (this.peek() === "&") this.fail("Multiple anchors on one node")
       if (this.peek() === "*") this.fail("An alias cannot have an anchor")
+      this.anchors.delete(name)
       const value = this.peek() === "!" ? this.parseTaggedValue(true) : this.parseValue()
-      this.anchors.set(name, value)
+      finishAnchor(this.anchors, name, value)
       return value
     }
     if (character === "!") return this.parseTaggedValue(false)
@@ -646,10 +651,11 @@ class FlowParser {
     if (this.peek() === "&") this.fail("Multiple anchors on one node")
     if (this.peek() === "!") this.fail("Multiple tags on one node")
     if (this.peek() === "*") this.fail("An alias cannot have a tag")
+    if (anchor !== undefined) this.anchors.delete(anchor)
     this.plainText = undefined
     const node = this.parseValue()
     const value = resolveTag(tag, node, this.plainText, fail)
-    if (anchor !== undefined) this.anchors.set(anchor, value)
+    if (anchor !== undefined) finishAnchor(this.anchors, anchor, value)
     return value
   }
 
@@ -1225,13 +1231,13 @@ class YamlParser {
         return this.parseNodeValue(next.text, parentIndent, allowIndentless, { anchor, tag })
       }
     }
+    if (anchor !== undefined) this.anchors.delete(anchor)
     if (tag !== undefined) this.plainText = undefined
     const node = empty
       ? this.parseBlockValue(parentIndent, allowIndentless)
       : this.parseValue(rest, parentIndent, allowIndentless)
     const value = tag === undefined ? node : resolveTag(tag, node, this.plainText, fail)
-    // Recorded once the whole node, with its tag, is resolved.
-    if (anchor !== undefined) this.anchors.set(anchor, value)
+    if (anchor !== undefined) finishAnchor(this.anchors, anchor, value)
     return value
   }
 
