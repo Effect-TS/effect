@@ -1263,6 +1263,67 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.isUndefined(router.location().mask)
     }))
 
+  it.effect("uses a scroller element instead of the window to save, reset and restore scroll", () =>
+    Effect.gen(function*() {
+      const scroller = document.createElement("main")
+      document.body.appendChild(scroller)
+      yield* Effect.addFinalizer(() => Effect.sync(() => scroller.remove()))
+      scroller.scrollTo = ((x: number, y: number) => {
+        scroller.scrollLeft = x
+        scroller.scrollTop = y
+      }) as typeof scroller.scrollTo
+
+      const { app } = yield* start("/", { scroller: () => scroller })
+      window.scrollTo(0, 123)
+      scroller.scrollTop = 1200
+      expect(clickReporting(link(app, "Person 1"))).toBe(true)
+      yield* tick
+      expect(window.scrollY).toBe(123)
+      expect(scroller.scrollTop).toBe(0)
+
+      scroller.scrollTop = 300
+      window.history.back()
+      yield* tick
+      expect(window.location.pathname).toBe("/")
+      expect(scroller.scrollTop).toBe(1200)
+    }).pipe(Effect.scoped))
+
+  it.effect("listens to the scroller element's scroll events while loading web fonts", () =>
+    Effect.gen(function*() {
+      const scroller = document.createElement("main")
+      document.body.appendChild(scroller)
+      yield* Effect.addFinalizer(() => Effect.sync(() => scroller.remove()))
+      let maxY = 1972
+      scroller.scrollTo = ((x: number, y: number) => {
+        scroller.scrollLeft = x
+        scroller.scrollTop = Math.min(y, maxY)
+      }) as typeof scroller.scrollTo
+      let resolve!: () => void
+      const fonts = { status: "loading", ready: new Promise<void>((f) => (resolve = f)) }
+      Object.defineProperty(document, "fonts", { configurable: true, value: fonts })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          delete (document as { fonts?: unknown }).fonts
+        })
+      )
+
+      const { app } = yield* start("/", { scroller: () => scroller })
+      scroller.scrollTop = 2000
+      expect(clickReporting(link(app, "Person 1"))).toBe(true)
+      yield* tick
+      window.history.back()
+      yield* tick
+      expect(scroller.scrollTop).toBe(1972)
+      scroller.scrollTop = 500
+      scroller.dispatchEvent(new Event("scroll"))
+      scroller.scrollTop = 1972
+      maxY = Infinity
+      fonts.status = "loaded"
+      resolve()
+      yield* tick
+      expect(scroller.scrollTop).toBe(1972)
+    }).pipe(Effect.scoped))
+
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
     Effect.gen(function*() {
       const reload = yield* reloader
