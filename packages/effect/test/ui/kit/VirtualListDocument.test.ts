@@ -35,7 +35,7 @@ const layout = (
     Effect.sync(() => {
       const original = Element.prototype.getBoundingClientRect
       const windowScrollTo = window.scrollTo
-      const height = page ? window.innerHeight : 100
+      let height = page ? window.innerHeight : 100
       let stored = 0
       let hidden = false
       let after = trailing
@@ -66,7 +66,7 @@ const layout = (
         ))
       Element.prototype.getBoundingClientRect = function(this: Element) {
         if (hidden) return rect(0, 0, 0)
-        if (this.classList.contains("viewport")) return rect(0, 100)
+        if (this.classList.contains("viewport")) return rect(0, height)
         if (this.classList.contains("list")) {
           return rect(listTop - top(), listHeight())
         }
@@ -115,6 +115,7 @@ const layout = (
         relayout,
         hide: (value: boolean) => void (hidden = value),
         setTrailing: (value: number) => void (after = value),
+        setHeight: (value: number) => void (height = value),
         scrollTop: top,
         original,
         windowScrollTo
@@ -211,6 +212,7 @@ const sideways = (rtl: boolean) =>
         relayout,
         hide: (value: boolean) => void (hidden = value),
         setTrailing: (_value: number) => {},
+        setHeight: (_value: number) => {},
         scrollTop: start,
         original,
         windowScrollTo
@@ -1492,6 +1494,166 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           yield* tick
           assert.strictEqual(scrollTop(), 40 * itemSize - 100 + after)
           assert.strictEqual(events.at(-1)?.atEnd, true)
+        }))
+      }
+    }))
+
+  /** A user 300px above the end of 40 items, item 37 of them 420px tall. */
+  const scrolledAway = Effect.fnUntraced(function*(behavior: "instant" | "smooth" = "instant") {
+    const { notify } = yield* browserResizeObservers
+    const tall = { index: 37, size: 420 }
+    const steps = yield* Steps([
+      { count: 40, overscan: 40, followEnd: { threshold: 10, behavior } },
+      {
+        count: 40,
+        overscan: 40,
+        followEnd: { threshold: 10, behavior },
+        scrollTo: { target: VirtualListScrollTarget.End() }
+      }
+    ], { tall })
+    const viewport = document.querySelector<HTMLElement>(".viewport")!
+    const limit = () => viewport.scrollHeight - viewport.clientHeight
+    const resize = Effect.fnUntraced(function*(size: number) {
+      tall.size = size
+      steps.relayout()
+      notify(steps.item(37))
+      yield* tick
+    })
+    steps.scrollTo(limit())
+    yield* tick
+    const away = Effect.gen(function*() {
+      steps.scrollTo(limit() - 300)
+      yield* tick
+    })
+    return { ...steps, viewport, limit, resize, away, notify, tall, atEnd: () => steps.events.at(-1)?.atEnd }
+  })
+
+  it.effect("doesn't follow the end or report atEnd when shrinking content brings it to a user who scrolled away", () =>
+    Effect.gen(function*() {
+      const { atEnd, away, limit, next, resize, scrollTop } = yield* scrolledAway()
+      yield* away
+      yield* resize(20)
+      assert.strictEqual(scrollTop(), limit())
+      assert.strictEqual(atEnd(), false)
+      const kept = scrollTop()
+      yield* resize(420)
+      assert.strictEqual(scrollTop(), kept)
+      assert.strictEqual(atEnd(), false)
+
+      yield* resize(20)
+      yield* next
+      assert.strictEqual(atEnd(), true)
+      yield* resize(420)
+      assert.strictEqual(scrollTop(), limit())
+    }))
+
+  it.effect("follows the end again once a user it was brought to scrolls to it", () =>
+    Effect.gen(function*() {
+      const { settle } = yield* frames
+      const { atEnd, away, limit, resize, scrollTo, scrollTop } = yield* scrolledAway()
+      yield* away
+      yield* resize(20)
+      yield* resize(220)
+      yield* settle
+      scrollTo(limit())
+      yield* tick
+      assert.strictEqual(atEnd(), true)
+      yield* resize(420)
+      assert.strictEqual(scrollTop(), limit())
+    }))
+
+  it.effect("follows the end a growing viewport reaches, also after rows shrank and regrew", () =>
+    Effect.gen(function*() {
+      for (const short of [false, true]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { atEnd, away, limit, notify, relayout, resize, scrollTop, setHeight, viewport } = yield* scrolledAway()
+          yield* away
+          if (short) {
+            yield* resize(20)
+            yield* resize(420)
+          }
+          setHeight(600)
+          relayout()
+          notify(viewport)
+          yield* tick
+          assert.strictEqual(scrollTop(), limit())
+          assert.strictEqual(atEnd(), true)
+          yield* resize(620)
+          assert.strictEqual(scrollTop(), limit())
+        }))
+      }
+    }))
+
+  it.effect("follows the end a viewport reaches by growing in steps", () =>
+    Effect.gen(function*() {
+      const { atEnd, away, limit, notify, relayout, resize, scrollTop, setHeight, viewport } = yield* scrolledAway()
+      yield* away
+      yield* resize(20)
+      yield* resize(120)
+      for (const height of [195, 250]) {
+        setHeight(height)
+        relayout()
+        notify(viewport)
+        yield* tick
+      }
+      assert.strictEqual(atEnd(), true)
+      yield* resize(420)
+      assert.strictEqual(scrollTop(), limit())
+    }))
+
+  it.effect("doesn't follow the end when content shrinks far more than the viewport grows", () =>
+    Effect.gen(function*() {
+      const { atEnd, away, limit, relayout, resize, scrollTop, setHeight } = yield* scrolledAway()
+      yield* away
+      setHeight(150)
+      yield* resize(140)
+      relayout()
+      yield* tick
+      assert.strictEqual(scrollTop(), limit())
+      assert.strictEqual(atEnd(), false)
+      const kept = scrollTop()
+      yield* resize(420)
+      assert.strictEqual(scrollTop(), kept)
+    }))
+
+  it.effect("doesn't take hiding a scrolled list for shrinking content", () =>
+    Effect.gen(function*() {
+      const { atEnd, away, hide, limit, relayout, resize, scrollTop } = yield* scrolledAway()
+      yield* away
+      const kept = scrollTop()
+      hide(true)
+      relayout()
+      yield* tick
+      hide(false)
+      relayout()
+      yield* tick
+      assert.strictEqual(scrollTop(), kept)
+      // The end comes within the threshold without a clamp.
+      yield* resize(125)
+      assert.strictEqual(limit() - scrollTop(), 5)
+      assert.strictEqual(atEnd(), true)
+    }))
+
+  it.effect("keeps following the end through a clamp in the middle of a glide", () =>
+    Effect.gen(function*() {
+      const { settle } = yield* frames
+      // The glide's next step sees the clamp before the resize is reported, or after.
+      for (const first of ["step", "resize"] as const) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { atEnd, limit, resize, scrollTop, tall } = yield* scrolledAway("smooth")
+          yield* settle
+          yield* resize(620)
+          if (first === "step") {
+            tall.size = 20
+            yield* settle
+          }
+          yield* resize(20)
+          yield* settle
+          assert.strictEqual(scrollTop(), limit())
+          yield* resize(420)
+          yield* settle
+          assert.strictEqual(scrollTop(), limit())
+          assert.strictEqual(atEnd(), true)
         }))
       }
     }))

@@ -120,6 +120,10 @@
  * `contentAlignment: "end"` places a list shorter than its viewport at the
  * bottom, as a chat does. These options preserve element order.
  *
+ * If content shrinks until its end reaches a user who scrolled away from it,
+ * `followEnd` doesn't follow the end again, and `atEnd` stays false, until they
+ * scroll or a `scrollTo` is requested.
+ *
  * A browser that scrolls off the main thread, as Safari and Firefox do, can
  * show the rows past the rendered ones before the list renders again. So
  * after each scroll the list also renders ahead in the direction it moved, as
@@ -389,6 +393,8 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * `viewport` part's scroll limit, or the list's end with `scrollContainer`
  * or page scrolling. `atEnd` uses the `followEnd` threshold as its tolerance,
  * or 1px by default. It stays true past the end or during an end-following glide.
+ * With `followEnd`, it stays false when shrinking content brings the end to a
+ * user who had scrolled away, until they scroll.
  *
  * `offset` measures how far the viewport's top is past the first item's top,
  * in the units of an `Offset` scroll target. `height` is the viewport's
@@ -542,6 +548,11 @@ const TrackVirtualList = Mount.makeStream(
         let pinned: Virtualizer.ScrollRequest | null = null
         let seen = 0
         let range = 0
+        let view = 0
+        // What put the viewport where it is: the list, by a follow or a request, or
+        // the user's scroll. "clamped": the user had scrolled away from the end, and
+        // shrinking content brought it to them. They haven't gone back to it.
+        let placedBy: "list" | "user" | "clamped" = "list"
         let probe: ReturnType<typeof limitProbe> | null = null
         let focused: {
           readonly item: Element
@@ -648,6 +659,7 @@ const TrackVirtualList = Mount.makeStream(
           if (hidden()) return
           seen = scrollTop()
           range = extent()
+          view = box().height
           probe?.arm(range)
         }
         // Shrinking content or a growing viewport clamps scrollTop near the
@@ -659,8 +671,16 @@ const TrackVirtualList = Mount.makeStream(
         }
         // Record a clamp so subsequent scrolls count as movement.
         const moved = () => {
-          const user = !Virtualizer.same(scrollTop(), seen) && !clamped()
-          if (!user) look()
+          const shifted = !Virtualizer.same(scrollTop(), seen)
+          const user = shifted && !clamped()
+          if (!user) {
+            // A viewport that grew by all there was below it shows the end by itself.
+            if (
+              shifted && placedBy === "user" && args.threshold !== null && gap > args.threshold &&
+              range - seen > box().height - view + 1
+            ) placedBy = "clamped"
+            look()
+          }
           return user
         }
         const interrupted = () => {
@@ -669,6 +689,7 @@ const TrackVirtualList = Mount.makeStream(
           if (user) {
             halt()
             pinned = null
+            placedBy = "user"
             if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
           }
           return user
@@ -770,9 +791,10 @@ const TrackVirtualList = Mount.makeStream(
           const start = glide === 0 ? offset : length - height
           const atStart = start <= Virtualizer.edgeThreshold
           const distance = ownViewport === null ? length - offset - height : toEnd()
-          gap = Math.min(gap, distance)
-          const atEnd = glide !== 0 ||
-            distance <= (args.threshold ?? Virtualizer.edgeThreshold)
+          if (placedBy === "clamped" && args.threshold !== null && distance > args.threshold) placedBy = "user"
+          if (placedBy !== "clamped") gap = Math.min(gap, distance)
+          const atEnd = placedBy !== "clamped" && (glide !== 0 ||
+            distance <= (args.threshold ?? Virtualizer.edgeThreshold))
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
@@ -1194,6 +1216,7 @@ const TrackVirtualList = Mount.makeStream(
             ) {
               follow()
               gap = Infinity
+              placedBy = "list"
             } else {
               halt()
               // Keep the anchor through a clamp, unless at the end, but never undo a scroll.
@@ -1214,6 +1237,7 @@ const TrackVirtualList = Mount.makeStream(
         ) => {
           const view = box()
           gap = Infinity
+          placedBy = "list"
           if (index !== null) {
             const target = scrollTo.target
             const item = itemsOf().find((item) =>
