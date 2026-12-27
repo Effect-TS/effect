@@ -307,6 +307,22 @@ describe("Context", () => {
       [D.key, 4],
       [E.key, 5]
     ])
+
+    // Too many combined overlays to share the base, so it is copied once
+    const shallow = Context.makeUnsafe<never>(base, { maxDepth: 2 })
+    base.copies = 0
+    const overflow = Context.merge(
+      shallow.pipe(Context.add(A, 10), Context.add(C, 3)),
+      shallow.pipe(Context.add(D, 4), Context.add(E, 5))
+    )
+    strictEqual(base.copies, 1)
+    deepStrictEqual([...overflow.mapUnsafe], [...baseEntries, [C.key, 3], [D.key, 4], [E.key, 5]])
+  })
+
+  it("merge returns the left-hand side when the right-hand side is its empty parent", () => {
+    const parent = Context.makeUnsafe<never>(new Map())
+    const left = Context.add(parent, A, 1)
+    strictEqual(Context.merge(left, parent), left)
   })
 
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
