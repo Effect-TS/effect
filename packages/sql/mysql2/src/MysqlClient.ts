@@ -469,6 +469,7 @@ export const make = (
             Effect.onError(() => Effect.sync(() => destroy((conn as ConnectionImpl).conn))),
             Effect.asVoid
           ),
+        closeConnection: (conn) => destroy((conn as ConnectionImpl).conn),
         releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
         compiler,
         spanAttributes,

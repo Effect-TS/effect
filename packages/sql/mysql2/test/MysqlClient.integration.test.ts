@@ -4,6 +4,7 @@ import { Cause, Effect, Exit, Fiber, Latch, Layer, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Scheduler from "effect/Scheduler"
 import { SqlClient } from "effect/sql"
+import * as TestClock from "effect/testing/TestClock"
 import * as Mysql from "mysql2"
 import { EventEmitter } from "node:events"
 import { Readable } from "node:stream"
@@ -237,6 +238,30 @@ describe("MysqlClient", () => {
             : Cause.hasInterruptsOnly(exit.cause))
         )
         assert.deepStrictEqual(log, ["BEGIN", "kill 7", ...cleanup, "release"])
+      }))
+
+    it.effect("destroys a connection that never answers COMMIT after an interrupt", () =>
+      Effect.gen(function*() {
+        const log: Array<string> = []
+        const committing = Latch.makeUnsafe()
+        mockPool(log, new EventEmitter(), {
+          query(sql, callback) {
+            log.push(sql)
+            if (sql === "COMMIT") committing.openUnsafe()
+            else callback(null, [])
+          },
+          release: () => log.push("release")
+        })
+
+        yield* withMockClient(Effect.gen(function*() {
+          const sql = yield* MysqlClient.MysqlClient
+          const transaction = yield* Effect.forkChild(sql.withTransaction(Effect.void))
+          yield* committing.await
+          yield* Effect.forkChild(Fiber.interrupt(transaction), { startImmediately: true })
+          yield* TestClock.adjust("5 seconds")
+          yield* Fiber.await(transaction)
+        }))
+        assert.deepStrictEqual(log, ["BEGIN", "COMMIT", "connection destroyed", "release"])
       }))
   })
 })
