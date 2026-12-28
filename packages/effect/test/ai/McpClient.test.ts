@@ -728,6 +728,22 @@ describe("McpClient", () => {
         assert.isTrue(sent.some(({ message }) => message?.id === "ping-1" && "result" in message))
       }))
 
+    it.effect("should complete a request when the server refuses the reply to its ping", () =>
+      Effect.gen(function*() {
+        const { client, sent } = yield* scriptedHttp((message) =>
+          message.method === "tools/list"
+            ? sseResponse([
+              { jsonrpc: "2.0", id: "ping-1", method: "ping" },
+              { jsonrpc: "2.0", id: message.id, result: { tools: [] } }
+            ])
+            : scriptedReply(McpProtocol.v2025_11_25, message), {
+          protocol: McpProtocol.v2025_11_25,
+          accept: (message) => new Response(null, { status: message?.id === "ping-1" ? 400 : 202 })
+        })
+        assert.deepStrictEqual(yield* client.listTools(), [])
+        assert.isTrue(sent.some(({ message }) => message?.id === "ping-1"))
+      }))
+
     // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#receiving-messages
     it.effect("should skip modern progress notifications before the final SSE response", () =>
       Effect.gen(function*() {
@@ -931,12 +947,15 @@ const scriptedReply = (
     )
 
 // Connects through the public HTTP transport, recording every request. Requests
-// are answered by `reply`; notifications, responses and DELETE are accepted.
+// are answered by `reply`; notifications, responses, GET and DELETE by `accept`, or accepted.
 const scriptedHttp = Effect.fnUntraced(function*(
   reply: (message: McpSchema.JsonRpcRequest, request: HttpClientRequest.HttpClientRequest) => Response,
   options: {
     readonly protocol?: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion> | undefined
     readonly filterStatusOk?: boolean | undefined
+    readonly accept?:
+      | ((message: McpSchema.JsonRpcMessage | undefined, request: HttpClientRequest.HttpClientRequest) => Response)
+      | undefined
     readonly discoveryLimits?: Parameters<typeof McpClient.make>[0]["discoveryLimits"]
     readonly extensions?: { readonly skills?: boolean | undefined; readonly ui?: boolean | undefined } | undefined
   } = {}
@@ -955,7 +974,7 @@ const scriptedHttp = Effect.fnUntraced(function*(
         request,
         message !== undefined && isRequest(message)
           ? reply(message, request)
-          : new Response(null, { status: 202 })
+          : options.accept?.(message, request) ?? new Response(null, { status: 202 })
       )
     })
   )
