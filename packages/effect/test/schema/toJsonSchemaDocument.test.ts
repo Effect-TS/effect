@@ -2983,6 +2983,23 @@ describe("toJsonSchemaDocument", () => {
         )
       })
 
+      it("ByteSize", () => {
+        assertJsonSchemaDocument(
+          Schema.Struct({
+            a: Schema.optionalKey(Schema.ByteSize)
+          }),
+          {
+            schema: {
+              "type": "object",
+              "properties": {
+                "a": { "type": "string", "pattern": "^-?\\d+$" }
+              },
+              "additionalProperties": false
+            }
+          }
+        )
+      })
+
       it("String & annotate", () => {
         assertJsonSchemaDocument(
           Schema.Struct({
