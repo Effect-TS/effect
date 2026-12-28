@@ -1,9 +1,23 @@
 import { assert, describe, it } from "@effect/vitest"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as TestConsole from "effect/testing/TestConsole"
 
 describe("TestConsole", () => {
+  it.live("rejects a live console", () =>
+    Effect.gen(function*() {
+      const exit = yield* Effect.exit(
+        TestConsole.testConsoleWith(() => Effect.void).pipe(
+          Effect.provideService(Console.Console, Console.Console.defaultValue())
+        )
+      )
+      assert.deepStrictEqual(
+        exit,
+        Exit.die(new Error("TestConsole: the current Console is not a TestConsole, as when running live"))
+      )
+    }))
+
   for (
     const [method, write, read] of [
       ["warn", Console.warn, TestConsole.warnLines],

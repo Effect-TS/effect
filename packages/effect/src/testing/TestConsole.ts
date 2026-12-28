@@ -209,7 +209,7 @@ export declare namespace TestConsole {
  * @category constructors
  * @since 4.0.0
  */
-export const make = Effect.gen(function*() {
+export const make = Effect.sync(() => {
   const entries: Array<TestConsole.Entry> = []
 
   function createEntryUnsafe(method: TestConsole.Method) {
@@ -258,6 +258,11 @@ export const make = Effect.gen(function*() {
  *
  * Use to access the provided test console service inside an effect.
  *
+ * **Details**
+ *
+ * It dies when the current `Console` is not a test console, as when running
+ * live. The accessors below read it the same way.
+ *
  * **Example** (Accessing the test console service)
  *
  * ```ts import.meta.vitest
@@ -289,7 +294,11 @@ export const make = Effect.gen(function*() {
  * @since 4.0.0
  */
 export const testConsoleWith = <A, E, R>(f: (console: TestConsole) => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Console.consoleWith((console) => f(console as TestConsole))
+  Console.consoleWith((console) =>
+    "logLines" in console && Effect.isEffect(console.logLines)
+      ? f(console as TestConsole)
+      : Effect.die(new Error("TestConsole: the current Console is not a TestConsole, as when running live"))
+  )
 
 /**
  * Creates a `Layer` which constructs a `TestConsole`.
