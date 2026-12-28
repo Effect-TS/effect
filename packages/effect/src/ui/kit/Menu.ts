@@ -266,6 +266,7 @@ import * as Stream from "../../Stream.ts"
 import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
+import { buttonActivation, withDisabledButtonHandler } from "../internal/buttonActivation.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
@@ -786,7 +787,8 @@ const MenuMessage = UiSchema.TaggedEnum({
   PressedBarKey: { key: Schema.String, trigger: Schema.String },
   FocusedBarTrigger: {
     key: Schema.String,
-    triggerId: Schema.NullOr(Schema.String)
+    triggerId: Schema.NullOr(Schema.String),
+    triggerDisabled: Schema.Boolean
   },
   ChangedMenubar: { menubar: MenubarShared },
   ChangedProvider: { rtl: Schema.NullOr(Schema.Boolean) }
@@ -2389,12 +2391,13 @@ const pressable = <B extends Handles<any>>(
     .on(
       "mousedown",
       ({ button, pointerType }: Html.PointerPayload) =>
-        button === 0 && pointerType !== "touch" ? press(pointerType) : undefined
+        button === 0 && pointerType !== "touch" ? press(pointerType) : undefined,
+      buttonActivation
     )
     .on("click", ({ pointerType }: Html.PointerPayload) =>
       pointerType === "" || pointerType === "touch"
         ? click(pointerType)
-        : undefined)
+        : undefined, buttonActivation)
 
 /**
  * The options of one `trigger` part besides its `element`, over the
@@ -3074,7 +3077,7 @@ export const Menu = Html.component({
           MenubarKey,
           MenubarMessage.Navigated({ from: trigger, key, open: $.props.open })
         ),
-    FocusedBarTrigger: ($, { key, triggerId }) => {
+    FocusedBarTrigger: ($, { key, triggerId, triggerDisabled }) => {
       const bar = barOf($)
       if (bar === undefined) return $.model
       const reason = bar.opening === key
@@ -3084,7 +3087,7 @@ export const Menu = Html.component({
         : null
       const stays = reason === null ||
         ($.props.open && opensFor($.model, $.props, key, triggerId)) ||
-        disabledOf($)
+        triggerDisabled || disabledOf($)
       return (stays
         ? $
         : open($.model, $, reason, "keyboard", key, triggerId, { group: true }))
@@ -3204,7 +3207,8 @@ export const Menu = Html.component({
             delay: options.delay ?? props.delay ?? MenuTriggerHoverDefault,
             closeDelay: options.closeDelay ?? props.closeDelay ?? 0
           }),
-        MenuMessage.LeftTrigger()
+        MenuMessage.LeftTrigger(),
+        buttonActivation
       )
 
     const triggerKey = (
@@ -3268,6 +3272,8 @@ export const Menu = Html.component({
             [triggerAttribute]: ""
           })
         if (options.disabled === true) return item
+        const keyMessage = ({ alt, composing, ctrl, key: pressed, meta }: Html.KeyPayload) =>
+          composing || alt || ctrl || meta ? undefined : triggerKey(pressed, key, triggerId)
         const own = pressable(
           item,
           (pointerType) => MenuMessage.PressedTrigger({ key, triggerId, pointerType })
@@ -3276,13 +3282,11 @@ export const Menu = Html.component({
           .on("blur", MenuMessage.BlurredTrigger())
           .on(
             "keydown",
-            ({ alt, composing, ctrl, key: pressed, meta }) =>
-              composing || alt || ctrl || meta
-                ? undefined
-                : triggerKey(pressed, key, triggerId),
-            {
-              preventDefault: true
-            }
+            keyMessage,
+            withDisabledButtonHandler((event: Html.KeyPayload) => {
+              const message = keyMessage(event)
+              return message?._tag === "PressedBarKey" ? message : undefined
+            }, { preventDefault: true })
           )
         if (bar === undefined) {
           return options.openOnHover ?? hover
@@ -3290,7 +3294,11 @@ export const Menu = Html.component({
             : own
         }
         return hoverOpens(
-          own.on("focus", MenuMessage.FocusedBarTrigger({ key, triggerId })),
+          own.on(
+            "focus",
+            MenuMessage.FocusedBarTrigger({ key, triggerId, triggerDisabled: false }),
+            withDisabledButtonHandler(MenuMessage.FocusedBarTrigger({ key, triggerId, triggerDisabled: true }))
+          ),
           key,
           triggerId,
           options

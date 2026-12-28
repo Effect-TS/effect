@@ -101,7 +101,7 @@ import { flag } from "./internal/attributes.ts"
  * - `focusableWhenDisabled`: a disabled button stays in the tab order, with
  *   `aria-disabled` in place of the native `disabled`, so focus stays on it
  *   while it is busy. Once mounted, it cancels its clicks, so a submit
- *   button doesn't submit.
+ *   button doesn't submit. Presses on a composed popup trigger don't open it.
  * - `type`: the native button type, `"button"` by default, so the button
  *   only submits or resets a form when it says so.
  *

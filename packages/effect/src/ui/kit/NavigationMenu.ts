@@ -176,6 +176,7 @@ import * as Stream from "../../Stream.ts"
 import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
+import { buttonActivation } from "../internal/buttonActivation.ts"
 import * as Mount from "../Mount.ts"
 import * as Renderer from "../Renderer.ts"
 import * as UiSchema from "../UiSchema.ts"
@@ -818,9 +819,10 @@ export const NavigationMenu = Html.component({
         return disabled ? button : onHover(
           button
             .ref(Trigger.at(item))
-            .on("click", NavigationMenuMessage.PressedTrigger({ value: item })),
+            .on("click", NavigationMenuMessage.PressedTrigger({ value: item }), buttonActivation),
           NavigationMenuMessage.EnteredTrigger({ value: item }),
-          NavigationMenuMessage.LeftTrigger()
+          NavigationMenuMessage.LeftTrigger(),
+          buttonActivation
         )
       }
     )

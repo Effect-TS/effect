@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
-import { DirectionProvider, Menu, Menubar, type MenuItem } from "effect/ui/kit"
+import { Button, DirectionProvider, Menu, Menubar, type MenuItem } from "effect/ui/kit"
 import { byId, container, mouse, popovers, tick } from "./utils/document.ts"
 
 const geometry = Effect.acquireRelease(
@@ -47,6 +47,7 @@ const Config = Schema.Struct({
   orientation: Schema.Literals(["horizontal", "vertical"]),
   disabled: Schema.Boolean,
   fileDisabled: Schema.Boolean,
+  editFocusableDisabled: Schema.optionalKey(Schema.Boolean),
   independent: Schema.Boolean,
   rtl: Schema.Boolean,
   initial: Schema.Array(Schema.String),
@@ -95,6 +96,12 @@ const Page = Html.component({
     ChangedModal: ($, { modal }) => ({ ...$.model, modal })
   },
   view: (h, model) => {
+    const trigger = (name: string) => {
+      const element = h.button.attrs({ id: name, role: "button", tabindex: "5" })
+      return name === "edit" && h.props.editFocusableDisabled
+        ? Button(h, { element, props: { disabled: true, focusableWhenDisabled: true } })
+        : element
+    }
     const onEmit = (menu: string) => ({
       RequestedOpen: ({ reason }: { readonly reason: string }) => Message.RequestedOpen({ menu, reason }),
       RequestedClose: ({ reason }: { readonly reason: string }) => Message.RequestedClose({ menu, reason }),
@@ -131,13 +138,7 @@ const Page = Html.component({
                 onEmit: onEmit(name),
                 view: (menu) =>
                   h.div(
-                    menu.trigger({
-                      element: h.button.attrs({
-                        id: name,
-                        role: "button",
-                        tabindex: "5"
-                      })
-                    }).children(
+                    menu.trigger({ element: trigger(name) }).children(
                       name
                     ),
                     name === "view" && h.props.twin
@@ -533,6 +534,28 @@ describe("Menubar in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(log(), [
         "file RequestedOpen trigger-press",
         "edit RequestedOpen trigger-focus"
+      ])
+    }))
+
+  it.effect("a focusable disabled trigger supports menubar navigation without opening on focus", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ editFocusableDisabled: true })
+      const edit = byId("edit")
+      assert.strictEqual(edit.getAttribute("aria-disabled"), "true")
+      edit.focus()
+      keydown(edit, "ArrowRight")
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("view"))
+
+      mousedown(byId("file"))
+      yield* tick
+      assert.isTrue(shown("file-positioner"))
+      edit.focus()
+      yield* tick
+      assert.strictEqual(document.activeElement, edit)
+      assert.isFalse(shown("edit-positioner"))
+      assert.deepStrictEqual(log().filter((event) => event.includes("RequestedOpen")), [
+        "file RequestedOpen trigger-press"
       ])
     }))
 

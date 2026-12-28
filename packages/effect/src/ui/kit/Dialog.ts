@@ -271,6 +271,7 @@ import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
+import { buttonActivation } from "../internal/buttonActivation.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
@@ -1571,7 +1572,8 @@ export const Dialog = Html.component({
           : button
             .on(
               "click",
-              ({ pointerType }) => DialogMessage.ClickedTrigger({ triggerId, key, pointerType })
+              ({ pointerType }) => DialogMessage.ClickedTrigger({ triggerId, key, pointerType }),
+              buttonActivation
             )
             .on("blur", DialogMessage.BlurredTrigger())
       }
