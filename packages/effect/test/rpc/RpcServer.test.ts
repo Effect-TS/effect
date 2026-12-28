@@ -31,6 +31,9 @@ import { Rpc, RpcClient, RpcGroup, RpcMiddleware, RpcSchema, RpcSerialization, R
 import * as RpcMessage from "effect/rpc/RpcMessage"
 import { Socket, SocketServer } from "effect/socket"
 import * as TestClock from "effect/testing/TestClock"
+import { execFile } from "node:child_process"
+import * as Module from "node:module"
+import { promisify } from "node:util"
 
 // NDJSON with a 4 byte limit that cannot encode the `Defect` for a rejected frame.
 const rejectsDefects: RpcSerialization.RpcSerialization["Service"] = {
@@ -99,6 +102,36 @@ const producedWithoutReadingFramedBody = Effect.fnUntraced(function*(
 })
 
 describe("RpcServer", () => {
+  it.skipIf(
+    process.versions.bun !== undefined || process.versions.deno !== undefined || Module.registerHooks === undefined
+  )(
+    "loads RpcServer without the HTTP router or multipart parser",
+    async () => {
+      const entry = new URL("../../src/rpc/RpcServer.ts", import.meta.url)
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        "--input-type=module",
+        "-e",
+        `
+            import * as Module from "node:module"
+            const files = new Set()
+            Module.registerHooks({
+              load(url, context, next) {
+                if (url.includes("/src/http/")) files.add(url.split("/").at(-1))
+                return next(url, context)
+              }
+            })
+            await import(${JSON.stringify(entry.href)})
+            console.log(JSON.stringify([...files]))
+          `
+      ], { timeout: 30_000 })
+      const modules = JSON.parse(stdout)
+      for (const module of ["HttpRouter.ts", "HttpServerRequest.ts", "Multipart.ts"]) {
+        assert.notInclude(modules, module)
+      }
+    },
+    35_000
+  )
+
   for (
     const [name, serialization] of [
       ["ndjson", RpcSerialization.layerNdjson],
