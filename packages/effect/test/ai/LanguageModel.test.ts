@@ -1549,8 +1549,59 @@ describe("LanguageModel", () => {
         strictEqual(error.reason._tag, "StructuredOutputError")
         if (error.reason._tag === "StructuredOutputError") {
           strictEqual(error.reason.responseText, "{\"count\":\"oops\"}")
+          strictEqual(error.reason.usage, undefined)
         }
       }))
+
+    it.effect.each(
+      [
+        { text: "{\"count\":", finishReason: "length", promptTokens: 1200, completionTokens: 800, totalTokens: 2000 },
+        { text: "{\"count\":\"oops\"}", finishReason: "stop", promptTokens: 0, completionTokens: 8, totalTokens: 8 },
+        {
+          text: undefined,
+          finishReason: "content-filter",
+          promptTokens: 14,
+          completionTokens: undefined,
+          totalTokens: undefined
+        },
+        {
+          text: "{\"count\":",
+          finishReason: "length",
+          promptTokens: Number.MAX_SAFE_INTEGER,
+          completionTokens: 1,
+          totalTokens: undefined
+        }
+      ] as const
+    )(
+      "includes finish information in a structured-output failure after $finishReason",
+      (test) =>
+        Effect.gen(function*() {
+          const parts: Array<Response.PartEncoded> = [{
+            type: "finish",
+            reason: test.finishReason,
+            usage: {
+              inputTokens: { total: test.promptTokens },
+              outputTokens: { total: test.completionTokens }
+            }
+          }]
+          if (test.text !== undefined) {
+            parts.unshift({ type: "text", text: test.text })
+          }
+          const error = yield* LanguageModel.generateObject({
+            prompt: "Count the items",
+            schema: Schema.Struct({ count: Schema.Number })
+          }).pipe(TestUtils.withLanguageModel({ generateText: parts }), Effect.flip)
+
+          if (error.reason._tag !== "StructuredOutputError") {
+            throw new Error(`Expected StructuredOutputError, got ${error.reason._tag}`)
+          }
+          strictEqual(error.reason.responseText, test.text ?? "")
+          strictEqual(error.reason.usage?.promptTokens, test.promptTokens)
+          strictEqual(error.reason.usage?.completionTokens, test.completionTokens)
+          strictEqual(error.reason.usage?.totalTokens, test.totalTokens)
+          strictEqual(error.reason.finishReason, test.finishReason)
+        })
+    )
 
     it.effect("allowEmpty treats whitespace-only text as empty", () =>
       Effect.gen(function*() {

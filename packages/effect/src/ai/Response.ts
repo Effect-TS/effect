@@ -18,6 +18,7 @@ import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import * as AiError from "./AiError.ts"
+import { FinishReason as FinishReasonSchema } from "./internal/finishReason.ts"
 import * as Prompt from "./Prompt.ts"
 import * as Tool from "./Tool.ts"
 import type * as Toolkit from "./Toolkit.ts"
@@ -2410,25 +2411,7 @@ export const ResponseMetadataPart: Schema.Struct<{
  * @category models
  * @since 4.0.0
  */
-export const FinishReason: Schema.Literals<[
-  "stop",
-  "length",
-  "content-filter",
-  "tool-calls",
-  "error",
-  "pause",
-  "other",
-  "unknown"
-]> = Schema.Literals([
-  "stop",
-  "length",
-  "content-filter",
-  "tool-calls",
-  "error",
-  "pause",
-  "other",
-  "unknown"
-])
+export const FinishReason: typeof FinishReasonSchema = FinishReasonSchema
 
 /**
  * Type of the reason why a model stopped generating a response.
