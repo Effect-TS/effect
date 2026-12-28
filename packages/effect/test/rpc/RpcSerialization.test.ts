@@ -964,6 +964,17 @@ describe("RpcSerialization", () => {
         assert.deepStrictEqual(Schema.decodeSync(serialization.codecFor(Reader))(encoded), { value: "ok" })
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary())))
 
+    it.effect("separate layers share codecFor identity only for the same payload format", () =>
+      Effect.gen(function*() {
+        const codec = (fingerprintPayloads: boolean) =>
+          Effect.map(RpcSerialization.RpcSerialization, (serialization) => serialization.codecFor).pipe(
+            Effect.provide(RpcSerialization.layerSchemaBinary({ fingerprintPayloads }))
+          )
+        const first = yield* codec(true)
+        assert.strictEqual(first, yield* codec(true))
+        assert.notStrictEqual(first, yield* codec(false))
+      }))
+
     it.effect("layerSchemaBinary fingerprints payloads when enabled", () =>
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
