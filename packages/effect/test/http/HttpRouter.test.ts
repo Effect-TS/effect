@@ -57,6 +57,30 @@ describe("HttpRouter", () => {
       }))
   }
 
+  it("answers HEAD like GET when a catch-all route also matches", async () => {
+    const explicit = HttpRouter.route("HEAD", "/health", HttpServerResponse.empty({ status: 204 }))
+    const { dispose, handler } = HttpRouter.toWebHandler(
+      Layer.mergeAll(
+        HttpRouter.add("GET", "/users/:id", HttpServerResponse.text("user")),
+        HttpRouter.add("*", "/users/me", HttpServerResponse.empty({ status: 401 })),
+        HttpRouter.add("GET", "/health", HttpServerResponse.text("ok")),
+        HttpRouter.addAll([explicit]),
+        HttpRouter.add("*", "/*", HttpServerResponse.empty({ status: 404 }))
+      ),
+      { disableLogger: true }
+    )
+    const status = async (path: string) =>
+      (await handler(new Request(`http://localhost${path}`, { method: "HEAD" }))).status
+
+    try {
+      assert.strictEqual(await status("/users/1"), 200)
+      assert.strictEqual(await status("/users/me"), 401)
+      assert.strictEqual(await status("/health"), 204)
+    } finally {
+      await dispose()
+    }
+  })
+
   it.effect("records redacted params in server spans and logs", () =>
     Effect.gen(function*() {
       const spans: Array<Tracer.NativeSpan> = []
