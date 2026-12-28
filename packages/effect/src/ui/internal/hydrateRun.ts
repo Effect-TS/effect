@@ -192,6 +192,8 @@ export const make = (
     (deferred.size === 0 || !deferred.has(path)) &&
     Object.hasOwn(state, path)
   const setEvents = host.setEvents
+  // Track queued handlers only until adoption. Later Layer builds can be abandoned.
+  let pending: Set<Kernel.Env> | undefined = new Set()
   const inert = new WeakMap<
     Kernel.Env,
     Map<unknown, [Kernel.Rec, boolean | undefined]>
@@ -201,16 +203,29 @@ export const make = (
     if (queued === undefined) {
       const wanted = queued = new Map()
       inert.set(env, wanted)
+      pending?.add(env)
       env.waiting.push(() => {
         inert.delete(env)
+        pending?.delete(env)
         for (const [node, [rec, first]] of wanted) {
           if (rec.inst.closed) continue
           setEvents(node, rec, first)
         }
         adoption?.live?.(env)
+        settled()
       })
     }
     return queued
+  }
+  const listens = (): boolean => {
+    if (pending === undefined) return true
+    for (const env of pending) {
+      for (const [rec] of inert.get(env)!.values()) {
+        if (!rec.inst.closed && rec.inst.env === env && !Kernel.away(rec.inst)) return false
+      }
+    }
+    pending = undefined
+    return true
   }
   const adoption = openAdoption?.(watch)
   let active = adoption?.root
@@ -470,7 +485,7 @@ export const make = (
       finish()
     },
     close: () => shipped.cancelPending(true),
-    settled: () => !pass && held.size === 0
+    settled: () => !pass && held.size === 0 && listens()
   }
 }
 
@@ -678,8 +693,7 @@ export const hydrating = (
         input.cache()?.closeWindow()
       }
       const checkAdopted = () => {
-        if (adoptedDone || !started || !hydration.settled()) return
-        if (!waits.parked(hydration)) return
+        if (adoptedDone || !started || !waits.parked(hydration) || !hydration.settled()) return
         adoptedDone = true
         if (firstHeld > 0 || adoptionHead === undefined) {
           adoptionHead = headOf!()
@@ -705,6 +719,7 @@ export const hydrating = (
         hasQuery: state["~query"] !== undefined,
         record: (inst, draft) => {
           const next = waits.step(inst, draft, hydration)
+          if (draft._tag === "Unmounted" || draft._tag === "LayerPending" || draft._tag === "LayerReady") checkAdopted()
           return next === undefined ? { done: true, seq: waits.seq } : next
         },
         commit: () => waits.commit(),
