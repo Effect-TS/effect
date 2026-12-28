@@ -1116,15 +1116,7 @@ export const Number = (options: NumberOptions): Prompt<number> => {
     incrementBy: 1,
     decrementBy: 1,
     precision: 2,
-    validate: (n) => {
-      if (n < opts.min) {
-        return Effect.fail(`${n} must be greater than or equal to ${opts.min}`)
-      }
-      if (n > opts.max) {
-        return Effect.fail(`${n} must be less than or equal to ${opts.max}`)
-      }
-      return Effect.succeed(n)
-    },
+    validate: Effect.succeed,
     ...options
   }
   const initialValue = options.default === undefined ? "" : `${opts.default}`
@@ -1170,15 +1162,7 @@ export const Int = (options: IntOptions): Prompt<number> => {
     max: globalThis.Number.POSITIVE_INFINITY,
     incrementBy: 1,
     decrementBy: 1,
-    validate: (n) => {
-      if (n < opts.min) {
-        return Effect.fail(`${n} must be greater than or equal to ${opts.min}`)
-      }
-      if (n > opts.max) {
-        return Effect.fail(`${n} must be less than or equal to ${opts.max}`)
-      }
-      return Effect.succeed(n)
-    },
+    validate: Effect.succeed,
     ...options
   }
   const initialValue = options.default === undefined ? "" : `${opts.default}`
@@ -3129,6 +3113,16 @@ const defaultFloatProcessor = (input: string, state: NumberState) => {
   }
 }
 
+const validateNumber = (value: number, options: IntOptionsReq): Effect.Effect<number, string> => {
+  if (value < options.min) {
+    return Effect.fail(`${value} must be greater than or equal to ${options.min}`)
+  }
+  if (value > options.max) {
+    return Effect.fail(`${value} must be less than or equal to ${options.max}`)
+  }
+  return options.validate(value)
+}
+
 const handleRenderInteger = (options: IntOptionsReq) => {
   return (state: NumberState, action: Action<NumberState, number>) => {
     return Action.$match(action, {
@@ -3183,7 +3177,7 @@ const handleProcessInteger = (options: IntOptionsReq) => {
             }
           }))
         } else {
-          return Effect.match(options.validate(parsed), {
+          return Effect.match(validateNumber(parsed, options), {
             onFailure: (error) =>
               Action.NextFrame({
                 state: {
@@ -3259,7 +3253,7 @@ const handleProcessFloat = (options: NumberOptionsReq) => {
           return Effect.flatMap(
             Effect.sync(() => EffectNumber.round(parsed, options.precision)),
             (rounded) =>
-              Effect.match(options.validate(rounded), {
+              Effect.match(validateNumber(rounded, options), {
                 onFailure: (error) =>
                   Action.NextFrame({
                     state: {
