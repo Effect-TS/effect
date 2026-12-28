@@ -243,4 +243,40 @@ describe("McpTest", () => {
         }
       }])
     }))
+
+  it.effect("reportProgress sends notifications/progress when a progressToken is present and no-ops without one", () =>
+    Effect.gen(function*() {
+      const ProgressTools = Toolkit.make(
+        Tool.make("Work", { success: Schema.String, dependencies: [McpSchema.McpRequestContext] })
+      )
+      const registrations = McpServer.toolkit(ProgressTools).pipe(
+        Layer.provide(ProgressTools.toLayer(Effect.gen(function*() {
+          const server = yield* McpServer.McpServer
+          return {
+            Work: Effect.fnUntraced(function*() {
+              yield* McpServer.reportProgress({ progress: 1, total: 2, message: "halfway" })
+              yield* McpServer.reportProgress({ progress: NaN })
+              yield* McpServer.reportProgress({ progress: 2, total: Infinity, message: "done" })
+              return "ok"
+            }, Effect.provideService(McpServer.McpServer, server))
+          }
+        })))
+      )
+      const client = yield* McpTest.makeClient(registrations, { protocols: [McpProtocol.v2025_11_25] })
+
+      const withoutToken = yield* client.callTool({ name: "Work" })
+      assert.deepStrictEqual(withoutToken.content, [{ type: "text", text: "ok" }])
+      assert.strictEqual(yield* Queue.size(client.notifications), 0)
+
+      const withToken = yield* client.callTool({ name: "Work", _meta: { progressToken: 0 } })
+      assert.deepStrictEqual(withToken.content, [{ type: "text", text: "ok" }])
+      const first = yield* Queue.take(client.notifications)
+      const second = yield* Queue.take(client.notifications)
+      assert.strictEqual(first.method, "notifications/progress")
+      assert.deepInclude(first.payload, { progressToken: 0, progress: 1, total: 2, message: "halfway" })
+      assert.strictEqual(second.method, "notifications/progress")
+      assert.deepInclude(second.payload, { progressToken: 0, progress: 2, message: "done" })
+      assert.notProperty(second.payload, "total")
+      assert.strictEqual(yield* Queue.size(client.notifications), 0)
+    }))
 })
