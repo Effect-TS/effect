@@ -12,7 +12,7 @@
 import * as Cache from "../Cache.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
-import type { Exit } from "../Exit.ts"
+import * as Exit from "../Exit.ts"
 import { constant, identity } from "../Function.ts"
 import type * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
@@ -93,12 +93,15 @@ export const make: <
     Effect.fnUntraced(function*(key: K) {
       const exit = yield* (store.get(key).pipe(
         Effect.catchTag("SchemaError", () => Effect.undefined)
-      ) as Effect.Effect<Exit<Persistable.Success<K>, Persistable.Error<K>> | undefined>)
+      ) as Effect.Effect<Exit.Exit<Persistable.Success<K>, Persistable.Error<K>> | undefined>)
       if (exit) {
         return yield* exit
       }
       const result = yield* Effect.exit(Effect.suspend(() => lookup(key)))
-      yield* (store.set(key, result) as Effect.Effect<void>)
+      // An interrupt says nothing about the key, so it is not persisted
+      if (!Exit.hasInterrupts(result)) {
+        yield* (store.set(key, result) as Effect.Effect<void>)
+      }
       return yield* result
     }),
     {
