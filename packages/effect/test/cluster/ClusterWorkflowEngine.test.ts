@@ -25,7 +25,7 @@ import {
   EntityAddress,
   EntityId,
   EntityType,
-  type Message,
+  Message,
   MessageStorage,
   Runner,
   RunnerAddress,
@@ -4040,6 +4040,60 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
         assert.strictEqual(runs, 2)
         assert.deepStrictEqual(attempts, [1, 2, 3])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("replays an activity interrupted by a client abort while a sibling awaits a deferred", () =>
+    Effect.gen(function*() {
+      const gate = DurableDeferred.make("LateClientAbort/Gate", { success: Schema.String })
+      const workflow = Workflow.make("LateClientAbort", {
+        payload: {},
+        success: Schema.Array(Schema.String),
+        idempotencyKey: () => "one"
+      }).annotate(Workflow.SuspendOnFailure, true)
+      const parked = yield* Latch.make()
+      let runs = 0
+      const first = Activity.make({
+        name: "step",
+        success: Schema.String,
+        execute: Effect.suspend(() => ++runs === 1 ? Effect.never : Effect.succeed("done"))
+      })
+      const second = Activity.make({
+        name: "wait",
+        success: Schema.String,
+        execute: DurableDeferred.await(gate).pipe(Effect.onInterrupt(() => parked.open))
+      })
+      const layer = workflow.toLayer(() => Effect.all([first, second], { concurrency: "unbounded" })).pipe(
+        Layer.provideMerge(makeTestWorkflowEngine())
+      )
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const storage = yield* MessageStorage.MessageStorage
+        const executionId = yield* workflow.execute({}, { discard: true })
+        yield* pollStorageUntil(() => runs === 1 && parked.isOpen(), "activities must start")
+        const entityId = EntityId.make(executionId)
+        const address = EntityAddress.make({
+          entityType: EntityType.make(`Workflow/${workflow._tag}`),
+          entityId,
+          shardId: sharding.getShardId(entityId, "default")
+        })
+        const requestId = yield* storage.requestIdForPrimaryKey({ address, tag: "activity", id: "step/1" })
+        assert(Option.isSome(requestId))
+        yield* storage.saveEnvelope(Message.OutgoingEnvelope.interrupt({
+          id: yield* sharding.getSnowflake,
+          requestId: requestId.value,
+          address
+        }))
+        yield* pollUntil(workflow, executionId, "Suspended")
+        assert.strictEqual(runs, 2)
+        yield* DurableDeferred.succeed(gate, {
+          token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
+          value: "gate"
+        })
+        assert.deepStrictEqual(
+          yield* pollUntil(workflow, executionId, "Complete"),
+          new Workflow.Complete({ exit: Exit.succeed(["done", "gate"]) })
+        )
       }).pipe(Effect.provide(layer))
     }))
 
