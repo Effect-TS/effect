@@ -175,6 +175,7 @@ export const Message = UiSchema.TaggedEnum({
     composing: Schema.Boolean
   },
   PressedInputKey: { key: Schema.String, chips: Schema.Boolean },
+  PressedPopupEscape: {},
   ReleasedInputKey: { key: Schema.String },
   FocusedInput: {},
   BlurredInput: {},
@@ -1207,7 +1208,8 @@ const TrackComboboxChips = Mount.makeStream(
       // Set by `dir` or a provider; else the chips' CSS as the key lands.
       rtl: Schema.NullOr(Schema.Boolean),
       css: Schema.Boolean,
-      locked: Schema.Boolean
+      locked: Schema.Boolean,
+      open: Schema.Boolean
     }
   },
   (node: HTMLElement, args, changes) =>
@@ -1220,8 +1222,9 @@ const TrackComboboxChips = Mount.makeStream(
       const input = () => byAttribute(node.ownerDocument, "data-combobox-input", current.owner)
       const onKeyDown = (event: KeyboardEvent) => {
         const chip = event.target
+        const escape = event.key === "Escape" && current.open
         if (
-          event.defaultPrevented || current.locked || event.isComposing ||
+          event.defaultPrevented || (current.locked && !escape) || event.isComposing ||
           event.altKey || event.ctrlKey || event.metaKey ||
           !isHTMLElement(chip) ||
           !chip.hasAttribute("data-combobox-chip")
@@ -1229,6 +1232,11 @@ const TrackComboboxChips = Mount.makeStream(
         const all = chips()
         const index = all.indexOf(chip)
         if (index === -1) return
+        if (escape) {
+          event.preventDefault()
+          send(Message.PressedPopupEscape())
+          return
+        }
         const move = (target: HTMLElement | undefined) => (target ?? input())?.focus()
         const [previous, next] = (current.rtl ?? isRtl(node))
           ? ["ArrowRight", "ArrowLeft"]
@@ -1342,6 +1350,7 @@ export const make = <P, E, V extends string = string>(
     },
     ChangedInput: ($, { composing, inputType, value }) => edit($, s($), value, inputType, composing),
     PressedInputKey: ($, { chips, key }) => pressInputKey($, s($), key, chips),
+    PressedPopupEscape: ($) => dismiss($, s($), "escape-key", "keyboard"),
     ReleasedInputKey: ($, { key }) =>
       key === "Enter"
         ? dismiss($, s($), "none", "keyboard")
@@ -1790,6 +1799,8 @@ export const make = <P, E, V extends string = string>(
           (event) =>
             event.composing || event.alt || event.ctrl || event.meta
               ? undefined
+              : event.key === "Escape" && open
+              ? Message.PressedPopupEscape()
               : event.key === "ArrowDown" || event.key === "ArrowUp" ||
                   (inPopup && selectable && !multiple && !open && !readOnly &&
                     Typeahead.isPrintable(event) &&
@@ -1875,7 +1886,8 @@ export const make = <P, E, V extends string = string>(
             owner,
             rtl: css ? null : chipsRtl,
             css,
-            locked: disabled || readOnly
+            locked: disabled || readOnly,
+            open
           })
         )
     })
@@ -1982,7 +1994,7 @@ export const make = <P, E, V extends string = string>(
           "keydown",
           ({ composing, key }) =>
             key === "Escape" && open && !composing
-              ? Message.PressedInputKey({ key, chips: chipsDrawn })
+              ? Message.PressedPopupEscape()
               : undefined,
           { preventDefault: true }
         )
