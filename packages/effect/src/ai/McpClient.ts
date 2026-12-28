@@ -20,6 +20,7 @@ import * as Effect from "../Effect.ts"
 import * as Base64 from "../encoding/Base64.ts"
 import * as Sse from "../encoding/Sse.ts"
 import * as Equal from "../Equal.ts"
+import * as Exit from "../Exit.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import type * as HttpClientResponse from "../http/HttpClientResponse.ts"
@@ -1314,17 +1315,27 @@ export const http: (options: {
       return yield* fail(new TransportError({ description: "MCP response ended before the terminal response" }))
     })
 
-    yield* Effect.addFinalizer(Effect.fnUntraced(function*() {
+    // Tells the server without holding up an interruption when it does not answer.
+    const inBackground = <A, E>(effect: Effect.Effect<A, E>) =>
+      effect.pipe(
+        Effect.timeoutOption(CLOSE_TIMEOUT),
+        Effect.ignore,
+        Effect.forkDetach({ startImmediately: true }),
+        Effect.asVoid
+      )
+
+    yield* Effect.addFinalizer(Effect.fnUntraced(function*(exit) {
       failed ??= fail(new ClosedError({ description: "MCP HTTP transport closed" }))
       yield* Deferred.fail(closed, failed)
       if (session === undefined || failed.reason._tag !== "ClosedError" || failed.reason.sessionExpired) return
       // Explicitly terminate a legacy session.
       // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#session-management
-      yield* client.execute(HttpClientRequest.delete(options.url).pipe(HttpClientRequest.setHeaders(headers()))).pipe(
-        Effect.scoped,
-        Effect.timeoutOption(CLOSE_TIMEOUT),
-        Effect.ignore
-      )
+      const terminate = client.execute(
+        HttpClientRequest.delete(options.url).pipe(HttpClientRequest.setHeaders(headers()))
+      ).pipe(Effect.scoped)
+      yield* Exit.hasInterrupts(exit)
+        ? inBackground(terminate)
+        : terminate.pipe(Effect.timeoutOption(CLOSE_TIMEOUT), Effect.ignore)
     }))
 
     return {
@@ -1346,7 +1357,7 @@ export const http: (options: {
           Effect.onInterrupt(() =>
             modern || message.method === "initialize"
               ? Effect.void
-              : notify(cancelled(message.id)).pipe(Effect.timeoutOption(CLOSE_TIMEOUT), Effect.ignore)
+              : inBackground(Effect.scoped(send(cancelled(message.id))))
           )
         )
     }
