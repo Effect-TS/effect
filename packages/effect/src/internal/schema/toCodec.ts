@@ -31,11 +31,18 @@ function makeCodecDerivation(
     const derived = deriveBody(SchemaAST.getContextOwner(ast))
     if (derived === null) return ast
     const out = SchemaAST.replaceContext(derived, ast.context)
-    return ast.context === undefined ?
-      out :
-      SchemaAST.replaceContextLastLink(out, withoutConstructorDefault(ast.context))
+    return ast.context === undefined ? out : replaceEncodedContext(out, ast.context)
   }, options)
   return recur
+}
+
+function replaceEncodedContext(ast: SchemaAST.AST, context: SchemaAST.Context): SchemaAST.AST {
+  const encodedContext = withoutConstructorDefault(context)
+  return SchemaAST.applyToLastLink((ast) => {
+    const out = SchemaAST.replaceContext(ast, encodedContext)
+    // The target can have its own encoding, which must be optional too.
+    return context.isOptional && out.encoding ? SchemaAST.optionalKey(out) : out
+  })(ast)
 }
 
 function withoutConstructorDefault(context: SchemaAST.Context): SchemaAST.Context {
@@ -136,7 +143,7 @@ export function toCodecIso<S extends PublicSchema.Constraint>(
 const toCodecIsoAST = memoize((ast: SchemaAST.AST): SchemaAST.AST => {
   const out = toCodecIsoASTStep(ast, toCodecIsoAST)
   return out !== ast && ast.context !== undefined ?
-    SchemaAST.replaceContextLastLink(out, withoutConstructorDefault(ast.context)) :
+    replaceEncodedContext(out, ast.context) :
     out
 })
 

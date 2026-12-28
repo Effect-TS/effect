@@ -4534,11 +4534,7 @@ export function applyToLastLink(f: (ast: AST) => AST) {
 
 /** @internal */
 export function replaceContextLastLink<A extends AST>(ast: A, context: Context): A {
-  return applyToLastLink((ast) => {
-    const out = replaceContext(ast, context)
-    // The target can have its own encoding, which must be optional too.
-    return context.isOptional && out.encoding ? optionalKey(out) : out
-  })(ast)
+  return applyToLastLink((ast) => replaceContext(ast, context))(ast)
 }
 
 /** @internal */
