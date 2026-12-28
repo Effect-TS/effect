@@ -27,6 +27,21 @@ const exitError = new WorkerError({
 })
 
 describe("Worker", () => {
+  it.effect("rejects malformed frames before and after readiness without delivering a message", () =>
+    Effect.gen(function*() {
+      for (const ready of [false, true]) {
+        for (const frame of [null, [2], [0, "extra"], [1]]) {
+          const platform = makePlatform(({ emit }) => {
+            if (ready) emit([0])
+            emit(frame)
+          })
+          const worker = yield* platform.spawn(0)
+          const error = yield* Effect.flip(worker.run(() => Effect.die("unexpected message")))
+          assert.strictEqual(error.reason._tag, "WorkerReceiveError")
+        }
+      }
+    }).pipe(Effect.provide(spawnerLayer)))
+
   it.effect("run fails when the worker exits before the ready message", () =>
     Effect.gen(function*() {
       const platform = makePlatform(({ deferred }) => {
