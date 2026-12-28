@@ -1598,6 +1598,8 @@ export const settle = (
   const outer = slot
   const from = born.length
   slot = at
+  // A lazy load can settle outside a flush. Start its Commands after the child is mounted.
+  owner.tree.entered++
   try {
     if (
       owner.env.ctx === undefined &&
@@ -1633,6 +1635,7 @@ export const settle = (
   } finally {
     born.length = from
     slot = outer
+    leave(owner.tree)
   }
 }
 

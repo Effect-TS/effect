@@ -134,6 +134,30 @@ describe("shared state", () => {
       assert.strictEqual(root.text(), "false/false")
     })))
 
+  it.effect("a lazy child reads its provider when an init Command replies synchronously", () =>
+    provideHost(Effect.gen(function*() {
+      const Ready = Command.make("Ready", {}, () => Effect.succeed("ready"))
+      const Reader = Component.define({
+        name: "Reader",
+        model: Schema.String,
+        message: Schema.String,
+        reads: { tips: TipsProvider }
+      }).make({
+        init: ($) => $.set("").run(Ready.make()),
+        update: ($) => $.reads.tips.label,
+        view: (h, label) => h.text(label)
+      })
+      const Lazy = Component.lazy("Lazy", () => Promise.resolve(Reader))
+      const Page = Component.define({ name: "Page", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => TipsProvider(h, { props: { label: "Save" }, view: () => Lazy(h, {}) })
+      })
+      const root = yield* TestHost.mount(Page, {})
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Save")
+    })))
+
   it.effect("a reader reads its provider's value, and its send reaches the provider as a logged update", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})
