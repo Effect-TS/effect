@@ -51,6 +51,8 @@ export type Generation<A> = Computation<Attempt<A>>
 
 /** @internal */
 export interface GenerationRandom {
+  readonly markCommand?: () => void
+  readonly position?: () => number
   readonly nextUint32: () => number
   readonly nextDoubleUnsafe: () => number
   readonly clone: () => GenerationRandom

@@ -9,13 +9,13 @@ import type {
   Passed,
   PropertyError,
   PropertyFailure,
-  Replay,
   ReturnedFalse,
   SampleError,
   SampleOptions,
   SchemaOptions,
   unfold as unfoldArbitrary
 } from "../../Arbitrary.ts"
+import * as Cause from "../../Cause.ts"
 import * as Effect from "../../Effect.ts"
 import * as Fiber from "../../Fiber.ts"
 import * as Option from "../../Option.ts"
@@ -30,7 +30,10 @@ import * as Semaphore from "../../Semaphore.ts"
 import { done } from "../core.ts"
 import * as InternalRecord from "../record.ts"
 import * as Arrays from "./array.ts"
+import * as Choices from "./choices.ts"
+import type { Draw, Guidance } from "./guidance.ts"
 import * as Model from "./model.ts"
+import * as Recipe from "./replay.ts"
 import * as Compiler from "./schema.ts"
 
 /** @internal */
@@ -42,14 +45,35 @@ export const configureGlobal = (options: GlobalOptions) => {
   globalOptions = { check: { ...options.check }, sample: { ...options.sample } }
 }
 
-type FailureTag = PropertyFailure<unknown>["_tag"]
+// A model can distinguish failures more precisely than PropertyError. Keep the
+// existing replay format for ordinary properties. Only the token needs the key.
+const failureKeys = new WeakMap<object, string>()
 
-interface ReplayData {
-  readonly seed: string | number
-  readonly attempt: number
-  readonly size: number
-  readonly path: ReadonlyArray<number>
-  readonly failureTag: FailureTag
+/** @internal */
+export function registerFailureKey(failure: object, key: string): void {
+  failureKeys.set(failure, key)
+}
+
+/** @internal */
+export const hasFailureKey = (error: unknown): error is object =>
+  typeof error === "object" && error !== null && failureKeys.has(error)
+
+function failureTag(outcome: PropertyFailure<unknown>): string {
+  if (outcome._tag !== "PropertyError") return outcome._tag
+  const error = outcome.error
+  // TestProperty preserves the whole cause, while checkEffect sees the typed error.
+  if (Cause.isCause(error)) {
+    // A failed release must not shrink a command failure into a cleanup-only error.
+    for (const reason of error.reasons) {
+      if (reason._tag === "Interrupt") continue
+      // Finalization can promote a typed failure to a defect.
+      const failed = reason._tag === "Fail" ? reason.error : reason.defect
+      if (typeof failed !== "object" || failed === null) continue
+      const key = failureKeys.get(failed)
+      if (key !== undefined) return error.reasons.length === 1 ? key : JSON.stringify([key, "cleanup"])
+    }
+  }
+  return typeof error === "object" && error !== null ? failureKeys.get(error) ?? outcome._tag : outcome._tag
 }
 
 const ArbitraryProto = {
@@ -65,26 +89,18 @@ function make<A>(generator: Model.Generator<A>): Arbitrary<A> {
   })
 }
 
-function makeReplay(data: ReplayData): Replay {
-  return JSON.stringify([
-    typeof data.seed === "number" ? 0 : 1,
-    globalThis.String(data.seed),
-    data.attempt,
-    data.size,
-    data.path,
-    data.failureTag
-  ])
-}
-
-function replayData(replay: Replay): ReplayData {
-  const encoded = JSON.parse(replay) as [0 | 1, string, number, number, ReadonlyArray<number>, FailureTag]
-  return {
-    seed: encoded[0] === 0 ? globalThis.Number(encoded[1]) : encoded[1],
-    attempt: encoded[2],
-    size: encoded[3],
-    path: encoded[4],
-    failureTag: encoded[5]
-  }
+// Each enabled command gets equal weight regardless of its argument cost.
+/** @internal */
+export function chooseAvailable<A>(choices: ReadonlyArray<Arbitrary<A>>): Arbitrary<A> | undefined {
+  if (choices.length === 0) return undefined
+  return make(Model.makeGenerator(0, (state) => {
+    state.random.markCommand?.()
+    const generator = choices[Model.randomIndex(state, choices.length)].gen
+    return generator.generate({
+      ...state,
+      budget: { remaining: generator.minCost + state.size }
+    })
+  }))
 }
 
 function natural(value: number | undefined, fallback: number, label: string): number {
@@ -191,7 +207,7 @@ function makeAttemptRandom(seed: SeedState, attempt: number): Model.GenerationRa
 
 const generateAttempt = <A>(
   generator: Model.Generator<A>,
-  seed: SeedState,
+  random: Model.GenerationRandom,
   attempt: number,
   size: number,
   shrinks: boolean,
@@ -209,9 +225,28 @@ const generateAttempt = <A>(
     // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/check/property/IRawProperty.ts#L92-L95
     biasFactor,
     nullPrototype: (attempt + 1) % (biasFactor * 4) === 0,
-    random: makeAttemptRandom(seed, attempt),
+    random,
     budget: { remaining: generator.minCost + size }
   })
+}
+
+// Only a campaign or a recipe can override the independent per-attempt stream.
+const recordedAttempt = <A>(
+  generator: Model.Generator<A>,
+  draw: Draw,
+  recording?: Choices.Recording,
+  diagnostics?: Array<GenerationDiagnostic>,
+  seed = hashSeed(draw.seed)
+) => {
+  const random = makeAttemptRandom(seed, draw.attempt)
+  return generateAttempt(
+    generator,
+    draw.choices || recording ? Choices.playback(random, draw.choices, recording) : random,
+    draw.attempt,
+    draw.size,
+    true,
+    diagnostics
+  )
 }
 
 const resolveMasterSeed = (seed: string | number | undefined): Effect.Effect<string | number> =>
@@ -614,7 +649,15 @@ export const sampleEffect = Effect.fnUntraced(function*<A>(self: Arbitrary<A>, o
   let attemptIndex = 0
   let attemptsSinceYield = 0
   while (values.length < count) {
-    const generated = generateAttempt(self.gen, seedState, attemptIndex++, size, false, diagnostics)
+    const generated = generateAttempt(
+      self.gen,
+      makeAttemptRandom(seedState, attemptIndex),
+      attemptIndex,
+      size,
+      false,
+      diagnostics
+    )
+    attemptIndex++
     const attempt = Model.isAttempt(generated) ? generated : yield* generated
     if (attempt._tag === "Generated") {
       values.push(attempt.value)
@@ -654,19 +697,51 @@ const evaluateProperty = <A, E, R>(
 const pullNext = <A>(pull: Model.ShrinkPull<Model.Attempt<A>>): Effect.Effect<Model.Attempt<A> | undefined> =>
   Effect.catchCause(pull, Model.onTypedFailure(() => Effect.succeed(undefined)))
 
+export type Phase = "Search" | "Shrink" | "Root" | "Intermediate" | "Terminal"
+
+/** @internal */
+export interface ShrinkObserver {
+  /** Some errors (such as exhausted exploration budgets) are not counterexamples. */
+  shouldShrink?: (error: unknown) => boolean
+  attempts: number
+  replayRoot?: "Generated" | "Discarded"
+  replayed: number
+  readonly record?: (
+    outcome: "Discarded" | "Skipped" | "Passed" | "DifferentFailure" | "Accepted",
+    input?: unknown
+  ) => void
+}
+
+export type Evaluation<E> = typeof passedProperty | PropertyFailure<E>
+
+// Normalize once at the API boundary. Only the testing evaluator needs
+// traversal coordinates, and they never reach the public property callback.
+export type Evaluator<A, E, R> = (
+  value: A,
+  seed: string | number,
+  attempt: number,
+  phase: Phase
+) => Effect.Effect<Evaluation<E>, never, R>
+
 const shrink = Effect.fnUntraced(function*<A, E, R>(
   initial: Model.Sample<A>,
   initialFailure: PropertyFailure<E>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
-  maximum: number
+  evaluate: (value: A) => Effect.Effect<Evaluation<E>, never, R>,
+  maximum: number,
+  observer?: ShrinkObserver
 ) {
   // The first-failing-child traversal and its sibling-index path follow fast-check v4.9.0's counterexample-path model
   // (MIT).
   // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/check/runner/RunnerIterator.ts
   // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/check/runner/utils/PathWalker.ts
+  if (initialFailure._tag === "PropertyError" && observer?.shouldShrink?.(initialFailure.error) === false) {
+    return { current: initial, failure: initialFailure, shrinks: 0, path: [], pulls: 0 }
+  }
+  const target = failureTag(initialFailure)
   let current = initial
   let failure = initialFailure
   let inspected = 0
+  let pulls = 0
   const path: Array<number> = []
   while (inspected < maximum) {
     let index = 0
@@ -676,12 +751,22 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
       const candidate = yield* pullNext(current.shrinks)
       if (candidate === undefined) break
       inspected++
-      const attempt = candidate
-      if (attempt._tag === "Discarded") continue
-      const outcome = yield* evaluateProperty(property, attempt.value)
-      if (outcome._tag === initialFailure._tag) {
-        found = attempt
+      if (observer) observer.attempts = inspected
+      if (candidate._tag === "Discarded") {
+        observer?.record?.("Discarded")
+        continue
+      }
+      const outcome = yield* evaluate(candidate.value)
+      const accepted = outcome._tag !== "Passed" && failureTag(outcome) === target &&
+        (outcome._tag !== "PropertyError" || observer?.shouldShrink?.(outcome.error) !== false)
+      observer?.record?.(
+        accepted ? "Accepted" : outcome._tag === "Passed" ? "Passed" : "DifferentFailure",
+        candidate.value
+      )
+      if (accepted) {
+        found = candidate
         failure = outcome
+        pulls = inspected
         path.push(index)
         break
       }
@@ -690,36 +775,61 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
     if (found === undefined) break
     current = found
   }
-  return { current, failure, shrinks: path.length, path }
+  return { current, failure, shrinks: path.length, path, pulls }
 })
 
-const followReplay = Effect.fnUntraced(function*<A, E, R>(
+// Exact replay checks each ancestor. A saved regression only needs the
+// terminal value, even when the original failure has since been fixed.
+const followPath = Effect.fnUntraced(function*<A, R>(
   initial: Model.Sample<A>,
-  initialFailure: PropertyFailure<E>,
   path: ReadonlyArray<number>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E, R>
+  accept?: (value: A, terminal: boolean) => Effect.Effect<boolean | "Stop", never, R>,
+  observer?: ShrinkObserver
 ) {
   let current = initial
-  let failure = initialFailure
-  for (const targetIndex of path) {
+  let remaining = Recipe.maxPulls
+  for (const [depth, targetIndex] of path.entries()) {
     if (current.shrinks === undefined) return { _tag: "ReplayMismatch", reason: "ShrinkPathUnavailable" } as const
     let selected: Model.Sample<A> | undefined
     let index = 0
     while (index <= targetIndex) {
+      if (--remaining < 0) return { _tag: "ReplayMismatch", reason: "ReplayLimit" } as const
       const candidate = yield* pullNext(current.shrinks)
       if (candidate === undefined) return { _tag: "ReplayMismatch", reason: "ShrinkPathUnavailable" } as const
-      if (candidate._tag === "Discarded") continue
+      if (observer) observer.attempts++
+      if (candidate._tag === "Discarded") {
+        observer?.record?.("Discarded")
+        continue
+      }
       if (index === targetIndex) selected = candidate
+      else observer?.record?.("Skipped", candidate.value)
       index++
     }
-    const outcome = yield* evaluateProperty(property, selected!.value)
-    if (outcome._tag !== initialFailure._tag) {
-      return { _tag: "ReplayMismatch", reason: "ShrinkPassed" } as const
-    }
     current = selected!
-    failure = outcome
+    if (accept) {
+      const decision = yield* accept(current.value, depth + 1 === path.length)
+      if (decision === "Stop") break
+      if (!decision) return { _tag: "ReplayMismatch", reason: "ShrinkPassed" } as const
+    }
   }
-  return { _tag: "Replayed", current, failure } as const
+  return { _tag: "Replayed", current } as const
+})
+
+const replayRoot = Effect.fnUntraced(function*<A>(self: Arbitrary<A>, recipe: string, observer?: ShrinkObserver) {
+  const data = Recipe.decode(recipe)
+  if (typeof data === "string") return { _tag: "ReplayMismatch", reason: data } as const
+  const generated = recordedAttempt(self.gen, data)
+  const attempt = Model.isAttempt(generated) ? generated : yield* generated
+  if (observer) observer.replayRoot = attempt._tag
+  if (attempt._tag === "Discarded") return { _tag: "ReplayMismatch", reason: "AttemptDiscarded" } as const
+  return { _tag: "Root", attempt, data } as const
+})
+
+/** @internal */
+export const regenerate = Effect.fnUntraced(function*<A>(self: Arbitrary<A>, recipe: string) {
+  const root = yield* replayRoot(self, recipe)
+  if (root._tag === "ReplayMismatch") return root
+  return yield* followPath<A, never>(root.attempt, root.data.path)
 })
 
 interface SearchOptions {
@@ -747,8 +857,8 @@ type SearchResult<A, E> = Passed | Exhausted | Found<A, E>
 
 const largerRetryInterval = 4
 
-// Both search strategies generate attempts in the same order, independently of property evaluation timing.
-const makeSearch = <A>(self: Arbitrary<A>, options: SearchOptions) => {
+// Ordinary sequential and concurrent checks draw in the same order. Only sequential campaigns use feedback.
+const makeSearch = <A>(self: Arbitrary<A>, options: SearchOptions, guide?: Guidance) => {
   const seed = hashSeed(options.seed)
   const lastRunIndex = options.runs - 1
   const diagnostics: Array<GenerationDiagnostic> = []
@@ -756,11 +866,19 @@ const makeSearch = <A>(self: Arbitrary<A>, options: SearchOptions) => {
   let discards = 0
   let swapBackAt = -1
   let smallestAcceptedSize = 0
-  return Effect.gen(function*(): Effect.fn.Return<SearchCase<A> | Exhausted> {
+  let attemptsSinceYield = 0
+  return function*(): Effect.fn.Return<SearchCase<A> | Exhausted | Passed> {
     const scheduledSize = runs === lastRunIndex ? options.size : Math.round(runs * options.size / lastRunIndex)
     let size = scheduledSize
     let largerRetrySize = 1
     while (true) {
+      // Both generation and a successful predicate can be fully synchronous.
+      // Bound consecutive attempts even when the iterator never yields an Effect.
+      if (attemptsSinceYield >= options.maxOpsBeforeYield) {
+        attemptsSinceYield = 0
+        yield* Effect.yieldNow
+      }
+      attemptsSinceYield++
       let index = runs + discards
       if (index === swapBackAt) {
         // Use the displaced candidate even if an earlier attempt already succeeded.
@@ -770,8 +888,33 @@ const makeSearch = <A>(self: Arbitrary<A>, options: SearchOptions) => {
         index += mix32(seed.first ^ index) % largerRetryInterval
         swapBackAt = index
       }
-      const generated = generateAttempt(self.gen, seed, index, size, true, diagnostics)
-      const sample = Model.isAttempt(generated) ? generated : yield* generated
+      let sample: Model.Attempt<A>
+      if (guide === undefined) {
+        const generated = generateAttempt(self.gen, makeAttemptRandom(seed, index), index, size, true, diagnostics)
+        sample = Model.isAttempt(generated) ? generated : yield* generated
+      } else {
+        if (guide.expired()) {
+          guide.timed = true
+          return runs > 0 ?
+            { _tag: "Passed", runs, discards } :
+            { _tag: "Exhausted", runs, discards, seed: options.seed, diagnostics: diagnostics.slice() }
+        }
+        // Keep mutation decisions independent of the generator's own stream.
+        const draw = guide.begin(
+          { seed: options.seed, attempt: index, size },
+          makeAttemptRandom(seed, index + 0x100000000)
+        )
+        const generated = recordedAttempt(
+          self.gen,
+          draw,
+          guide.recording,
+          diagnostics,
+          draw.seed === options.seed ? seed : undefined
+        )
+        sample = Model.isAttempt(generated) ? generated : yield* generated
+        guide.generated(sample)
+        if (guide.stale) return { _tag: "Exhausted", runs, discards, seed: options.seed, diagnostics: [] }
+      }
       if (sample._tag === "Generated") {
         if (runs === 0 || size < smallestAcceptedSize) smallestAcceptedSize = size
         return { sample, attempt: index, size, runs: ++runs, discards }
@@ -786,47 +929,58 @@ const makeSearch = <A>(self: Arbitrary<A>, options: SearchOptions) => {
       } else {
         size = Math.max(scheduledSize, smallestAcceptedSize)
       }
-      if (options.maxOpsBeforeYield <= 1 || discards % options.maxOpsBeforeYield === 0) yield* Effect.yieldNow
     }
-  })
+  }
 }
 
 const searchSequential = Effect.fnUntraced(function*<A, E, R>(
-  next: Effect.Effect<SearchCase<A> | Exhausted>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
-  runs: number
+  next: () => Effect.fn.Return<SearchCase<A> | Exhausted | Passed>,
+  evaluate: Evaluator<A, E, R>,
+  runs: number,
+  seed: string | number,
+  guide?: Guidance
 ): Effect.fn.Return<SearchResult<A, E>, never, R> {
   while (true) {
-    const current = yield* next
+    const current = yield* next()
     if ("_tag" in current) return current
-    const outcome = yield* evaluateProperty(property, current.sample.value)
+    const outcome = yield* evaluate(
+      current.sample.value,
+      guide?.current?.seed ?? seed,
+      guide?.current?.attempt ?? current.attempt,
+      "Search"
+    )
+    guide?.finish(outcome._tag === "Passed")
     if (outcome._tag !== "Passed") return { ...current, _tag: "Found", failure: outcome }
     if (current.runs === runs) return { _tag: "Passed", runs, discards: current.discards }
   }
 })
 
 const searchConcurrent = Effect.fnUntraced(function*<A, E, R>(
-  next: Effect.Effect<SearchCase<A> | Exhausted>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
+  next: () => Effect.fn.Return<SearchCase<A> | Exhausted | Passed>,
+  evaluate: Evaluator<A, E, R>,
   runs: number,
-  concurrency: number
+  concurrency: number,
+  seed: string | number
 ): Effect.fn.Return<SearchResult<A, E>, never, R> {
   interface Pending extends SearchCase<A> {
     readonly fiber: Fiber.Fiber<typeof passedProperty | PropertyFailure<E>>
   }
-  const queue = yield* Queue.make<Pending | Exhausted>()
+  const queue = yield* Queue.make<Pending | Exhausted | Passed>()
   const window = yield* Semaphore.make(concurrency)
   const scope = yield* Scope.make("parallel")
   const produce = Effect.gen(function*() {
     for (let index = 0; index < runs; index++) {
       // Hold each permit until its result is consumed, bounding both work and buffered results.
       yield* window.take(1)
-      const current = yield* next
+      const current = yield* next()
       if ("_tag" in current) {
         yield* Queue.offer(queue, current)
         return
       }
-      const fiber = yield* Effect.forkIn(Effect.suspend(() => evaluateProperty(property, current.sample.value)), scope)
+      const fiber = yield* Effect.forkIn(
+        Effect.suspend(() => evaluate(current.sample.value, seed, current.attempt, "Search")),
+        scope
+      )
       yield* Queue.offer(queue, { ...current, fiber })
     }
   }).pipe(
@@ -853,37 +1007,69 @@ const searchConcurrent = Effect.fnUntraced(function*<A, E, R>(
 })
 
 /** @internal */
-export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
+export const checkEffect = <A, E, R>(
   self: Arbitrary<A>,
   property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
   options?: CheckOptions
+) => checkEvaluated(self, (value) => evaluateProperty(property, value), options)
+
+/** @internal */
+export const checkEvaluated = Effect.fnUntraced(function*<A, E, R>(
+  self: Arbitrary<A>,
+  evaluate: Evaluator<A, E, R>,
+  options?: CheckOptions,
+  observer?: ShrinkObserver,
+  guide?: Guidance
 ): Effect.fn.Return<CheckResult<A, E>, never, R> {
   const replay = options?.replay
   if (replay !== undefined) {
-    const data = replayData(replay)
-    const generated = generateAttempt(self.gen, hashSeed(data.seed), data.attempt, data.size, true)
-    const attempt = Model.isAttempt(generated) ? generated : yield* generated
-    if (attempt._tag === "Discarded") return { _tag: "ReplayMismatch", reason: "AttemptDiscarded" }
-    const outcome = yield* evaluateProperty(property, attempt.value)
+    if (replay === null) return { _tag: "ReplayMismatch", reason: "InvalidReplay" }
+    const root = yield* replayRoot(self, replay, observer)
+    if (root._tag === "ReplayMismatch") return root
+    const { attempt, data } = root
+    const outcome = yield* evaluate(attempt.value, data.seed, data.attempt, data.path.length ? "Root" : "Terminal")
     if (outcome._tag === "Passed") return { _tag: "ReplayMismatch", reason: "PropertyPassed" }
-    if (outcome._tag !== data.failureTag) return { _tag: "ReplayMismatch", reason: "ShrinkPassed" }
-    const replayed = yield* followReplay(attempt, outcome, data.path, property)
+    // Infrastructure failures terminate traversal immediately. Return the
+    // original error so the testing layer can report its stage and cause.
+    const stop = outcome._tag === "PropertyError" && observer?.shouldShrink?.(outcome.error) === false
+    if (!stop && failureTag(outcome) !== data.failureTag) return { _tag: "ReplayMismatch", reason: "ShrinkPassed" }
+    let failure = outcome
+    const replayed = yield* followPath(
+      attempt,
+      stop ? [] : data.path,
+      (value, terminal) =>
+        Effect.map(evaluate(value, data.seed, data.attempt, terminal ? "Terminal" : "Intermediate"), (next) => {
+          if (next._tag === "PropertyError" && observer?.shouldShrink?.(next.error) === false) {
+            failure = next
+            return "Stop" as const
+          }
+          if (next._tag === "Passed" || failureTag(next) !== data.failureTag) {
+            observer?.record?.(next._tag === "Passed" ? "Passed" : "DifferentFailure", value)
+            return false
+          }
+          failure = next
+          if (observer) observer.replayed++
+          observer?.record?.("Accepted", value)
+          return true
+        }),
+      observer
+    )
     if (replayed._tag === "ReplayMismatch") return replayed
     return {
       _tag: "Falsified",
       initialInput: attempt.value,
       shrunkInput: replayed.current.value,
-      failure: replayed.failure,
+      failure,
       runs: 1,
       discards: 0,
-      shrinks: data.path.length,
+      shrinks: observer?.replayed ?? data.path.length,
       replay
     }
   }
 
   const defaults = globalOptions.check
   const runsTarget = positive(options?.runs ?? defaults?.runs, 100, "runs")
-  const concurrency = positive(options?.concurrency ?? defaults?.concurrency, 1, "concurrency")
+  const concurrency = guide ? 1 : positive(options?.concurrency ?? defaults?.concurrency, 1, "concurrency")
   const size = natural(options?.size ?? defaults?.size, 10, "size")
   const maxDiscards = natural(
     options?.maxDiscards ?? defaults?.maxDiscards,
@@ -894,12 +1080,19 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
   const seedOption = options?.seed ?? defaults?.seed
   const maxOpsBeforeYield = yield* Scheduler.MaxOpsBeforeYield
   const seed = yield* resolveMasterSeed(seedOption)
-  const next = makeSearch(self, { runs: runsTarget, size, maxDiscards, seed, maxOpsBeforeYield })
+  const next = makeSearch(self, { runs: runsTarget, size, maxDiscards, seed, maxOpsBeforeYield }, guide)
   const result = yield* concurrency === 1
-    ? searchSequential(next, property, runsTarget)
-    : searchConcurrent(next, property, runsTarget, concurrency)
+    ? searchSequential(next, evaluate, runsTarget, seed, guide)
+    : searchConcurrent(next, evaluate, runsTarget, concurrency, seed)
   if (result._tag !== "Found") return result
-  const minimized = yield* shrink(result.sample, result.failure, property, maxShrinks)
+  const draw = guide?.current ?? { seed, attempt: result.attempt, size: result.size }
+  const minimized = yield* shrink(
+    result.sample,
+    result.failure,
+    (value) => evaluate(value, draw.seed, draw.attempt, "Shrink"),
+    maxShrinks,
+    observer
+  )
   return {
     _tag: "Falsified",
     initialInput: result.sample.value,
@@ -908,12 +1101,10 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
     runs: result.runs,
     discards: result.discards,
     shrinks: minimized.shrinks,
-    replay: makeReplay({
-      seed,
-      attempt: result.attempt,
-      size: result.size,
+    replay: minimized.pulls > Recipe.maxPulls ? null : Recipe.tryEncode({
+      ...draw,
       path: minimized.path,
-      failureTag: result.failure._tag
+      failureTag: failureTag(result.failure)
     })
   }
 })

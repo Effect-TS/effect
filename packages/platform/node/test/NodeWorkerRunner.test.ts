@@ -11,11 +11,51 @@ import { TestClock } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
 import { WorkerError } from "effect/workers/WorkerError"
 import * as ChildProcess from "node:child_process"
+import { once } from "node:events"
 import { Worker as NativeWorker } from "node:worker_threads"
 
 const fixture = new URL("./fixtures/worker-runner.ts", import.meta.url)
 const runMainFixture = new URL("./fixtures/worker-runner-main.ts", import.meta.url)
 const unresponsive = `require("node:worker_threads").parentPort.postMessage([0]); setInterval(() => {}, 1000)`
+
+const unresponsiveChild = Effect.gen(function*() {
+  const child = ChildProcess.spawn(process.execPath, ["-e", "process.send([0]); setInterval(() => {}, 1000)"], {
+    stdio: ["ignore", "ignore", "ignore", "ipc"]
+  })
+  const kill = child.kill.bind(child)
+  yield* Effect.addFinalizer(() => Effect.sync(() => kill("SIGKILL")))
+  const scope = yield* Scope.fork(yield* Effect.scope)
+  const ready = yield* Deferred.make<void>()
+  yield* Worker.WorkerPlatform.use((platform) => platform.spawn(0)).pipe(
+    Effect.flatMap((worker) => worker.run(() => Effect.void, { onSpawn: Deferred.succeed(ready, undefined) })),
+    Effect.provide(NodeWorker.layer(() => child)),
+    Effect.provideService(Worker.CloseTimeout, Duration.millis(50)),
+    Effect.forkIn(scope)
+  )
+  yield* Deferred.await(ready)
+  return { child, scope }
+})
+
+const runChild = Effect.fnUntraced(function*(script: string, disconnected = false) {
+  const child = ChildProcess.spawn(process.execPath, ["-e", script], {
+    stdio: ["ignore", "ignore", "ignore", "ipc"]
+  })
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+    })
+  )
+  if (disconnected) yield* Effect.promise(() => once(child, "disconnect"))
+  const error = yield* Worker.WorkerPlatform.use((platform) => platform.spawn(0)).pipe(
+    Effect.flatMap((worker) => worker.run(() => Effect.void)),
+    Effect.provide(NodeWorker.layer(() => child)),
+    Effect.provideService(Worker.CloseTimeout, Duration.seconds(1)),
+    Effect.flip,
+    Effect.timeout("4 seconds")
+  )
+  assert.strictEqual(error.reason._tag, "WorkerReceiveError")
+  return { child, message: error.message }
+})
 
 describe("NodeWorkerRunner", () => {
   it.live("sendUnsafe preserves reply payloads", () =>
@@ -65,6 +105,83 @@ describe("NodeWorkerRunner", () => {
       yield* Fiber.join(closing)
       assert.strictEqual(terminated, 1)
     }))
+
+  it.live("waits for a child process to exit after forcing it to stop", () =>
+    Effect.gen(function*() {
+      const { child, scope } = yield* unresponsiveChild
+      yield* Scope.close(scope, Exit.void)
+      assert.isTrue(child.killed)
+      assert.isTrue(child.signalCode !== null || child.exitCode !== null)
+    }), { timeout: 20_000 })
+
+  it.effect("bounds the wait when a child accepts the signal but never reports exit", () =>
+    Effect.gen(function*() {
+      const { child, scope } = yield* unresponsiveChild
+      let signalled = false
+      child.kill = () => {
+        signalled = true
+        return true
+      }
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+      yield* TestClock.adjust(Duration.millis(50))
+      assert.isTrue(signalled)
+      assert.isUndefined(closing.pollUnsafe())
+      yield* TestClock.adjust(Duration.seconds(1))
+      yield* Fiber.join(closing)
+    }))
+
+  it.live("releases the worker scope when the parent port has no close method", () =>
+    Effect.gen(function*() {
+      const native = new NativeWorker(
+        new URL(
+          "data:text/javascript," + encodeURIComponent(`
+        import { parentPort } from "node:worker_threads"
+        Object.defineProperty(parentPort, "close", { value: undefined })
+        await import(${JSON.stringify(fixture.href)})
+        parentPort.postMessage("released")
+      `)
+        )
+      )
+      yield* Effect.addFinalizer(() => Effect.promise(() => native.terminate()))
+      yield* Effect.promise(() => once(native, "message"))
+      const released = once(native, "message")
+      native.postMessage([1])
+      assert.deepStrictEqual(yield* Effect.promise(() => released), ["released"])
+    }), { timeout: 20_000 })
+
+  it.live("allows a disconnected child to finish cleanup within CloseTimeout", () =>
+    Effect.gen(function*() {
+      const { child, message } = yield* runChild(`
+        process.send([0], () => {
+          process.disconnect()
+          setTimeout(() => process.exit(0), 350)
+        })
+      `)
+      assert.strictEqual(child.exitCode, 0)
+      assert.include(message, "IPC channel disconnected")
+    }))
+
+  it.live("retires a child that disconnected before the spawner returned", () =>
+    Effect.gen(function*() {
+      const { child, message } = yield* runChild("process.disconnect(); setInterval(() => {}, 1000)", true)
+      assert.include(message, "IPC channel disconnected")
+      assert.isTrue(child.killed)
+    }), { timeout: 10_000 })
+
+  it.live("reports the exit code when a crash closes IPC first", () =>
+    Effect.gen(function*() {
+      const { message } = yield* runChild("process.exit(42)")
+      assert.include(message, "exited with code: 42")
+    }))
+
+  it.live.skipIf(process.platform === "win32")(
+    "reports the signal when a child is terminated externally",
+    () =>
+      Effect.gen(function*() {
+        const { message } = yield* runChild("process.kill(process.pid, \"SIGTERM\")")
+        assert.include(message, "SIGTERM")
+      })
+  )
 
   it.live("a child process worker ends when its parent is gone", () =>
     Effect.gen(function*() {

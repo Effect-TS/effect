@@ -73,6 +73,14 @@ describe("FiberDiagnostics", () => {
       )
     }))
 
+  it.effect("can track live fibers without retaining their defects", () =>
+    Effect.gen(function*() {
+      const diagnostics = yield* FiberDiagnostics.make({ trackDefects: false })
+      yield* Effect.exit(Effect.withSupervisor(Effect.die("lost"), diagnostics))
+      assert.isAbove((yield* FiberDiagnostics.stats(diagnostics)).started, 0)
+      assert.deepStrictEqual(yield* FiberDiagnostics.unjoinedDefects(diagnostics), [])
+    }))
+
   it.effect("settle waits for a fiber that is still finishing", () =>
     Effect.gen(function*() {
       const diagnostics = FiberDiagnostics.makeUnsafe()

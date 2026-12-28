@@ -255,7 +255,7 @@ interface LiveRecord {
 interface FiberDiagnosticsImpl extends FiberDiagnostics {
   // in start order
   readonly live: Map<AnyFiber, LiveRecord>
-  readonly defects: Array<UnjoinedDefect>
+  readonly defects: Array<UnjoinedDefect> | undefined
   started: number
   changes: number
 }
@@ -300,7 +300,9 @@ const Proto = {
   onEnd(this: FiberDiagnosticsImpl, fiber: AnyFiber, exit: Exit.Exit<unknown, unknown>) {
     if (!this.live.delete(fiber)) return
     this.changes++
-    if (exit._tag === "Success" || !Cause.hasDies(exit.cause) || isAwaited(this.live, fiber)) return
+    if (
+      this.defects === undefined || exit._tag === "Success" || !Cause.hasDies(exit.cause) || isAwaited(this.live, fiber)
+    ) return
     if (this.defects.length === maxDefects) this.defects.shift()
     this.defects.push({ fiberId: fiber.id, cause: exit.cause })
   },
@@ -328,14 +330,19 @@ const Proto = {
  * Use when no Effect runs yet, for example to install it around `main`.
  * Inside an Effect, use {@link make}.
  *
+ * **Details**
+ *
+ * Set `trackDefects` to `false` when only live fibers and counts are needed.
+ * In that mode completed defects are not retained and `unjoinedDefects` returns an empty array.
+ *
  * @stability experimental
  * @category constructors
  * @since 4.2.1
  */
-export const makeUnsafe = (): FiberDiagnostics => {
+export const makeUnsafe = (options?: { readonly trackDefects?: boolean | undefined }): FiberDiagnostics => {
   const self = Object.create(Proto)
   self.live = new Map()
-  self.defects = []
+  self.defects = options?.trackDefects === false ? undefined : []
   self.started = 0
   self.changes = 0
   return self
@@ -343,6 +350,11 @@ export const makeUnsafe = (): FiberDiagnostics => {
 
 /**
  * Creates a {@link FiberDiagnostics}, to install like any Supervisor.
+ *
+ * **Details**
+ *
+ * Set `trackDefects` to `false` when only live fibers and counts are needed.
+ * In that mode completed defects are not retained and `unjoinedDefects` returns an empty array.
  *
  * **Example** (Finding the fibers a region left running)
  *
@@ -363,7 +375,8 @@ export const makeUnsafe = (): FiberDiagnostics => {
  * @category constructors
  * @since 4.2.1
  */
-export const make = (): Effect.Effect<FiberDiagnostics> => Effect.sync(makeUnsafe)
+export const make = (options?: { readonly trackDefects?: boolean | undefined }): Effect.Effect<FiberDiagnostics> =>
+  Effect.sync(() => makeUnsafe(options))
 
 // -------------------------------------------------------------------------------------
 // getters
@@ -471,6 +484,7 @@ export const unjoinedDefectsUnsafe: {
   options?: { readonly except?: Cause.Cause<unknown> | undefined }
 ): ReadonlyArray<UnjoinedDefect> => {
   const defects = impl(self).defects
+  if (defects === undefined) return []
   if (options?.except === undefined) return defects.slice()
   const held = new Set<unknown>()
   for (const reason of options.except.reasons) if (Cause.isDieReason(reason)) held.add(reason.defect)

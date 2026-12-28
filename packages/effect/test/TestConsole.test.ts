@@ -4,6 +4,14 @@ import * as Effect from "effect/Effect"
 import * as TestConsole from "effect/testing/TestConsole"
 
 describe("TestConsole", () => {
+  it.live("rejects a live console", () =>
+    Effect.gen(function*() {
+      const exit = yield* Effect.exit(
+        TestConsole.logLines.pipe(Effect.provideService(Console.Console, Console.Console.defaultValue()))
+      )
+      assert.strictEqual(exit._tag, "Failure")
+    }))
+
   for (
     const [method, write, read] of [
       ["warn", Console.warn, TestConsole.warnLines],

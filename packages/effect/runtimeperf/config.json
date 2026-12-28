@@ -12,6 +12,103 @@
   },
   "suites": [
     {
+      "name": "testing",
+      "fixtures": [
+        {
+          "file": "testing/property.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "family": "property-check",
+            "astTags": [
+              "Number"
+            ],
+            "path": "valid",
+            "size": 100
+          },
+          "cases": [
+            {
+              "name": "property-ambient",
+              "export": "ambient",
+              "scenario": "property-ambient",
+              "operation": "check"
+            },
+            {
+              "name": "property-isolated",
+              "export": "isolated",
+              "scenario": "property-isolated",
+              "operation": "check"
+            },
+            {
+              "name": "property-draw",
+              "export": "draw",
+              "scenario": "property-draw",
+              "operation": "check"
+            }
+          ]
+        },
+        {
+          "file": "testing/workerEvents.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "family": "worker-events",
+            "astTags": [
+              "Arrays",
+              "Union",
+              "Objects"
+            ],
+            "path": "valid",
+            "size": 64
+          },
+          "cases": [
+            {
+              "name": "decode-discovered",
+              "export": "decodeDiscovered",
+              "scenario": "worker-discovered-decode",
+              "operation": "decode"
+            },
+            {
+              "name": "encode-discovered",
+              "export": "encodeDiscovered",
+              "scenario": "worker-discovered-encode",
+              "operation": "encode"
+            },
+            {
+              "name": "decode-passed",
+              "export": "decodePassed",
+              "scenario": "worker-passed-decode",
+              "operation": "decode"
+            },
+            {
+              "name": "decode-mixed",
+              "export": "decodeMixed",
+              "scenario": "worker-mixed-decode",
+              "operation": "decode"
+            },
+            {
+              "name": "decode-split",
+              "export": "decodeSplit",
+              "scenario": "worker-split-decode",
+              "operation": "decode"
+            },
+            {
+              "name": "encode-split",
+              "export": "encodeSplit",
+              "scenario": "worker-split-encode",
+              "operation": "encode"
+            },
+            {
+              "name": "encode-passed",
+              "export": "encodePassed",
+              "scenario": "worker-passed-encode",
+              "operation": "encode"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "arbitrary-scaling",
       "fixtures": [
         {

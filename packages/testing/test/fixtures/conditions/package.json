@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#which": {
+      "etest-fixture": "./chosen.ts",
+      "default": "./default.ts"
+    }
+  }
+}

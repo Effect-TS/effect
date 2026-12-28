@@ -799,6 +799,11 @@ const defaultSchemaBinaryMaxFrameSize = 16 * 1024 * 1024
 const schemaBinaryTextEncoder = new TextEncoder()
 const emptyBytes = new Uint8Array(0)
 
+// One function per codec, so every build of a serialization has the same
+// `codecFor`, and comparing two tells whether they are the same codec
+const codecForSchemaBinaryFingerprinted: CodecFor = (schema) =>
+  SchemaBinary.toCodecDirect(schema, { fingerprint: true })
+
 const makeSchemaBinary = (options?: {
   readonly maxFrameSize?: number | "unbounded" | undefined
   readonly fingerprintPayloads?: boolean | undefined
@@ -807,7 +812,7 @@ const makeSchemaBinary = (options?: {
     ? undefined
     : options?.maxFrameSize ?? defaultSchemaBinaryMaxFrameSize
   const codecFor: CodecFor = options?.fingerprintPayloads === true
-    ? (schema) => SchemaBinary.toCodecDirect(schema, { fingerprint: true })
+    ? codecForSchemaBinaryFingerprinted
     : SchemaBinary.toCodecDirect
   const envelopeOptions = { fingerprint: true, maxFrameSize } as const
   // Match NDJSON's size error, so transports handle both alike.

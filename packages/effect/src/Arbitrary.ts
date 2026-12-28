@@ -263,6 +263,7 @@ export type Replay = string
  *
  * When `replay` is present, its recorded seed, attempt, size, and shrink path control the run. The `runs`, `size`,
  * `maxDiscards`, `maxShrinks`, `seed`, and `concurrency` options are ignored. Replay stays sequential.
+ * Passing `null` from a failure without a token returns an `InvalidReplay` mismatch without starting a fresh check.
  *
  * @stability unstable
  * @category models
@@ -275,7 +276,7 @@ export interface CheckOptions {
   readonly maxDiscards?: number | undefined
   readonly maxShrinks?: number | undefined
   readonly seed?: string | number | undefined
-  readonly replay?: Replay | undefined
+  readonly replay?: Replay | null | undefined
 }
 
 /**
@@ -365,6 +366,10 @@ export interface Passed {
  * `runs` counts main property evaluations through the falsifying evaluation. It excludes evaluations performed while
  * shrinking. A replay reports one run.
  *
+ * `replay` is null when the seed is non-finite or the failure cannot fit in a replay recipe. Recipes allow up to
+ * 64 KiB of UTF-8, size 100,000, 1,024 guided choices, 4,096 path entries and 100,000 pulls through the last
+ * accepted shrink, including discarded candidates. The failure and both inputs remain available even when replay is unavailable.
+ *
  * @stability unstable
  * @category models
  * @since 4.0.0
@@ -377,7 +382,7 @@ export interface Falsified<out A, out E> {
   readonly runs: number
   readonly discards: number
   readonly shrinks: number
-  readonly replay: Replay
+  readonly replay: Replay | null
 }
 
 /**
@@ -407,6 +412,7 @@ export interface Exhausted {
  *
  * **Details**
  *
+ * - `InvalidReplay`, `UnsupportedVersion` and `ReplayLimit` reject malformed, incompatible or oversized recipes.
  * - `PropertyPassed` means that the regenerated root passed.
  * - `ShrinkPassed` means that the root switched failure class, or that a recorded shrink either passed or switched
  *   failure class.
@@ -417,7 +423,14 @@ export interface Exhausted {
  */
 export interface ReplayMismatch {
   readonly _tag: "ReplayMismatch"
-  readonly reason: "AttemptDiscarded" | "PropertyPassed" | "ShrinkPathUnavailable" | "ShrinkPassed"
+  readonly reason:
+    | "AttemptDiscarded"
+    | "PropertyPassed"
+    | "ShrinkPathUnavailable"
+    | "ShrinkPassed"
+    | "InvalidReplay"
+    | "UnsupportedVersion"
+    | "ReplayLimit"
 }
 
 /**
@@ -460,7 +473,7 @@ export function formatCheckFailure<A, E>(result: CheckResult<A, E>): string | un
                 : Formatter.format(result.failure.error, { space: 2 })
             }`
         }\n` +
-        `Replay: ${result.replay}`
+        (result.replay === null ? "Replay unavailable" : `Replay: ${result.replay}`)
     case "Exhausted":
       return `Property exhausted after ${result.runs} run(s) and ${result.discards} discard(s)\n` +
         `Seed: ${Formatter.format(result.seed, { space: 2 })}` +

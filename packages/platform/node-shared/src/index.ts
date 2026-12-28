@@ -3,7 +3,7 @@
  * @since 4.0.0
  */
 
-// @barrel: Auto-generated exports. Do not edit manually.
+// @barrel(!(NodeTestWorker).ts): Auto-generated exports. Do not edit manually.
 
 /**
  * @stability experimental

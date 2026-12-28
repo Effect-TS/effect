@@ -12,9 +12,11 @@
     "./packages/*/typetest/**/*.ts",
     "./packages/*/benchmark/**/*.ts",
     "./packages/**/test/**/*.ts",
+    "./packages/testing/test/**/*.tsx",
     "./packages/**/test/**/*.json",
     "./packages/**/typetest/**/*.ts",
-    "./packages/**/benchmark/**/*.ts"
+    "./packages/**/benchmark/**/*.ts",
+    "./packages/effect/scripts/**/*.ts" // The runner of the `*.etest.ts` files (`pnpm test-etest`)
   ],
   "exclude": [
     "**/node_modules/**",
@@ -145,6 +147,8 @@
       "@effect/graphql-generator/*": ["./packages/tools/graphql-generator/src/*.ts"],
       "@effect/oxc": ["./packages/tools/oxc/src/index.ts"],
       "@effect/oxc/*": ["./packages/tools/oxc/src/*.ts"],
+      "@effect/testing": ["./packages/testing/src/index.ts"],
+      "@effect/testing/*": ["./packages/testing/src/*.ts"],
       "@effect/tools-utils": ["./packages/tools/utils/src/index.ts"],
       "@effect/tools-utils/*": ["./packages/tools/utils/src/*.ts"],
       "@effect/vitest": ["./packages/vitest/src/index.ts"],

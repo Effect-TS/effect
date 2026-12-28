@@ -4,6 +4,20 @@ import { Arbitrary, Deferred, Effect, Schema } from "effect"
 describe("Arbitrary.configureGlobal", { concurrent: false }, () => {
   afterEach(() => Arbitrary.configureGlobal({}))
 
+  it.effect("applies replay bounds to global defaults and respects local overrides", () =>
+    Effect.gen(function*() {
+      Arbitrary.configureGlobal({ check: { size: 100001, runs: 1 } })
+      const gen = Arbitrary.Constant(1)
+      const global = yield* Arbitrary.checkEffect(gen, () => false)
+      const local = yield* Arbitrary.checkEffect(gen, () => false, { size: 1 })
+      assert.strictEqual(global._tag, "Falsified")
+      assert.strictEqual(local._tag, "Falsified")
+      if (global._tag === "Falsified" && local._tag === "Falsified") {
+        assert.isNull(global.replay)
+        assert.isString(local.replay)
+      }
+    }))
+
   it.effect("uses the configured concurrency and lets explicit options override it", () =>
     Effect.gen(function*() {
       const ready = yield* Deferred.make<void>()

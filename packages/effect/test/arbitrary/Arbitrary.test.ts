@@ -4104,6 +4104,19 @@ describe("Arbitrary", { concurrent: false }, () => {
         assert.sameDeepMembers(candidates(), expected)
       }))
 
+    it.effect("can interrupt a check while a synchronous predicate keeps passing", () =>
+      Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const check = Arbitrary.checkEffect(Arbitrary.Constant(null), () => {
+          Deferred.doneUnsafe(started, Effect.void)
+          return true
+        }, { seed: 1, runs: 10_000 })
+        const fiber = yield* Effect.forkChild(Effect.provideService(check, Scheduler.MaxOpsBeforeYield, 16))
+        yield* Deferred.await(started)
+        yield* Fiber.interrupt(fiber)
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+      }))
+
     it.effect("can interrupt a check while a synchronous filter keeps rejecting inputs", () =>
       Effect.gen(function*() {
         const started = yield* Deferred.make<void>()

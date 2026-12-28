@@ -23,9 +23,10 @@ import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import { constant, constTrue, constVoid, identity } from "../Function.ts"
 import * as Headers from "../http/Headers.ts"
-import * as HttpRouter from "../http/HttpRouter.ts"
-import * as HttpServerRequest from "../http/HttpServerRequest.ts"
+import type * as HttpRouter from "../http/HttpRouter.ts"
+import type * as HttpServerRequest from "../http/HttpServerRequest.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
+import * as ServerServices from "../http/internal/serverServices.ts"
 import { reportCauseUnsafe } from "../internal/effect.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
@@ -1408,7 +1409,7 @@ export const makeProtocolWithHttpEffectWebsocket: (options?: {
     never,
     Scope.Scope | HttpServerRequest.HttpServerRequest
   > = Effect.gen(function*() {
-    const request = yield* HttpServerRequest.HttpServerRequest
+    const request = yield* ServerServices.HttpServerRequest
     const socket = yield* Effect.orDie(request.upgrade)
     yield* onSocket(socket, Object.entries(request.headers))
     return HttpServerResponse.empty()
@@ -1439,7 +1440,7 @@ export const makeProtocolWebsocket: (options: {
   RpcSerialization.RpcSerialization | HttpRouter.HttpRouter
 > = Effect.fnUntraced(function*(options) {
   const { httpEffect, protocol } = yield* makeProtocolWithHttpEffectWebsocket(options)
-  const router = yield* HttpRouter.HttpRouter
+  const router = yield* ServerServices.HttpRouter
   yield* router.add("GET", options.path, httpEffect)
   return protocol
 })
@@ -1520,7 +1521,7 @@ export const makeProtocolWithHttpEffect: (
     Scope.Scope | HttpServerRequest.HttpServerRequest
   > = Effect.gen(function*() {
     const fiber = Fiber.getCurrent()!
-    const request = Context.getUnsafe(fiber.context, HttpServerRequest.HttpServerRequest)
+    const request = Context.getUnsafe(fiber.context, ServerServices.HttpServerRequest)
     const scope = Context.getUnsafe(fiber.context, Scope.Scope)
     const requestHeaders = Object.entries(request.headers)
     const data = yield* Effect.orDie<string | Uint8Array, any, never>(
@@ -1675,7 +1676,7 @@ export const makeProtocolHttp: (options: {
   RpcSerialization.RpcSerialization | HttpRouter.HttpRouter
 > = Effect.fnUntraced(function*(options) {
   const { httpEffect, protocol } = yield* makeProtocolWithHttpEffect(options)
-  const router = yield* HttpRouter.HttpRouter
+  const router = yield* ServerServices.HttpRouter
   yield* router.add("POST", options.path, httpEffect)
   return protocol
 })

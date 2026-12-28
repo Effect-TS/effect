@@ -4953,6 +4953,35 @@ export const clientCapabilities: Effect.Effect<
 > = McpRequestContext.useSync((_) => _.clientCapabilities)
 
 /**
+ * Reports progress for the current MCP request when the client supplied a
+ * `progressToken` in `McpRequestContext.requestMetadata`. Does nothing when
+ * there is no progress token or when `progress` is not finite.
+ *
+ * @stability unstable
+ * @category notifications
+ * @since 4.3.0
+ */
+export const reportProgress = (options: {
+  readonly progress: number
+  readonly total?: number | undefined
+  readonly message?: string | undefined
+}): Effect.Effect<void, never, McpServer | McpRequestContext> =>
+  Effect.gen(function*() {
+    if (!Number.isFinite(options.progress)) return
+    const { requestMetadata } = yield* McpRequestContext
+    const progressToken = requestMetadata?.progressToken
+    if (typeof progressToken !== "string" && typeof progressToken !== "number") return
+    yield* Effect.ignore(
+      (yield* McpServer).notifications["notifications/progress"]({
+        progressToken,
+        progress: options.progress,
+        ...(options.total !== undefined && Number.isFinite(options.total) ? { total: options.total } : {}),
+        ...(options.message === undefined ? {} : { message: options.message })
+      })
+    )
+  })
+
+/**
  * Decodes an `Mcp-Name` header, including base64-wrapped values.
  * Returns `undefined` for malformed values.
  *

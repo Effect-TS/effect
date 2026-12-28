@@ -36,6 +36,7 @@ import { hasBody } from "./HttpMethod.ts"
 import { HttpServerError, type RequestError, RequestParseError } from "./HttpServerError.ts"
 import * as bodyInternal from "./internal/httpBody.ts"
 import * as lazyStream from "./internal/lazyStream.ts"
+import * as ServerServices from "./internal/serverServices.ts"
 import * as internalUrlParams from "./internal/urlParams.ts"
 import * as Multipart from "./Multipart.ts"
 import * as UrlParams from "./UrlParams.ts"
@@ -146,9 +147,7 @@ export interface HttpServerRequest extends HttpIncomingMessage.HttpIncomingMessa
  * @category services
  * @since 4.0.0
  */
-export const HttpServerRequest: Context.Service<HttpServerRequest, HttpServerRequest> = Context.Service(
-  "effect/http/HttpServerRequest"
-)
+export const HttpServerRequest: Context.Service<HttpServerRequest, HttpServerRequest> = ServerServices.HttpServerRequest
 
 /**
  * Service that contains decoded URL query parameters for the current request.

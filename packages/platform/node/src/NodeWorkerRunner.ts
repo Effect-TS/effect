@@ -90,7 +90,8 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
               }
             } else {
               if (parentPort) {
-                parentPort.close()
+                // Deno implements parentPort without close. The close latch still releases the worker scope.
+                parentPort.close?.()
               } else {
                 process.channel?.unref()
               }

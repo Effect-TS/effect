@@ -284,6 +284,11 @@ jobs:
         run: ${{ matrix.command }}
         env:
           EFFECT_UI_TEST_FLUSH: ${{ matrix.flush }}
+      - name: Run native Effect test suites
+        if: matrix.runtime == 'Node'
+        run: pnpm test-etest --workers processes --max-workers 3
+        env:
+          NODE_ENV: test
       - name: Test with PostgreSQL lifecycle capture
         if: matrix.pg-lifecycle
         shell: bash

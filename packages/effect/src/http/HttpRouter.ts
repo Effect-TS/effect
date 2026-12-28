@@ -35,6 +35,7 @@ import * as HttpServerRequest from "./HttpServerRequest.ts"
 import * as HttpServerResponse from "./HttpServerResponse.ts"
 import * as RedactedPath from "./internal/redactedPath.ts"
 import { CurrentRequestState } from "./internal/requestState.ts"
+import * as ServerServices from "./internal/serverServices.ts"
 
 const TypeId = "~effect/http/HttpRouter"
 
@@ -112,9 +113,7 @@ export interface HttpRouter {
  * @category services
  * @since 4.0.0
  */
-export const HttpRouter: Context.Service<HttpRouter, HttpRouter> = Context.Service<HttpRouter>(
-  "effect/http/HttpRouter"
-)
+export const HttpRouter: Context.Service<HttpRouter, HttpRouter> = ServerServices.HttpRouter
 
 /**
  * Constructs an empty `HttpRouter` service.

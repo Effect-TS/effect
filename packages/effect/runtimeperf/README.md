@@ -224,6 +224,18 @@ another filter narrows them. For example:
 }
 ```
 
+The `testing` suite measures the private worker JSON codec on 64-event
+responses. It checks compact passes in both directions and decoding when
+annotated starts are interleaved. Use `pnpm runtimeperf-compare testing`
+against a revision that already supports compact responses.
+
+Use `pnpm runtimeperf-compare testing --family property-check` to compare
+100 integer cases per check. The ambient and isolated cases run identical
+Effect bodies without random draws. The isolated case installs TestRandom
+as the runner does. The draw case also reads one random integer per trial
+and validates the resulting checksum. Compare that case only across
+revisions that isolate each trial’s random stream.
+
 The `schema` suite is Effect-only and retains targeted diagnostics for scaling,
 template literals, unions, records, transformations, optional properties,
 adapters, recursion and cold paths. The `schema-benchmarks` suite contains the

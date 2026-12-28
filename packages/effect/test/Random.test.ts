@@ -230,6 +230,23 @@ describe("Random", () => {
   })
 
   describe("withSeed", () => {
+    it.effect("keeps seeded draws stable across the first generator block", () =>
+      Effect.gen(function*() {
+        // Pinned before changing the generator's 32-bit addition. Each draw
+        // consumes two words, so draws 128 and 129 straddle a refill.
+        for (
+          const [seed, expected] of [
+            [123, [4148997396585309, 3428860031555219, -2827863081071527]],
+            [-123.75, [337393740693681, 4538362756851727, 1592302625286895]],
+            [Number.MAX_SAFE_INTEGER, [3830485064651451, 1714267654798821, 3727027436588857]],
+            ["effect 🎲", [5057710032765073, -5357428861025965, 8479307901124783]]
+          ] satisfies ReadonlyArray<readonly [string | number, ReadonlyArray<number>]>
+        ) {
+          const values = yield* Random.withSeed(Effect.replicateEffect(Random.nextInt, 129), seed)
+          assert.deepStrictEqual([values[0], values[127], values[128]], expected)
+        }
+      }))
+
     it.effect("restarts the sequence on each evaluation of a reused effect", () =>
       Effect.gen(function*() {
         const seeded = Effect.all([Random.next, Random.next]).pipe(Random.withSeed("my-seed"))

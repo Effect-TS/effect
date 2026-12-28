@@ -51,6 +51,7 @@
     { "path": "packages/tools/npm-promote" },
     { "path": "packages/tools/oxc" },
     { "path": "packages/tools/utils" },
+    { "path": "packages/testing" },
     { "path": "packages/ui/create" },
     { "path": "packages/ui/devtools" },
     { "path": "packages/ui/native" },

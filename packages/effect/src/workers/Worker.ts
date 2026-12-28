@@ -19,7 +19,7 @@ import * as FiberSet from "../FiberSet.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Scope from "../Scope.ts"
-import { WorkerError, WorkerSendError } from "./WorkerError.ts"
+import { WorkerError, WorkerReceiveError, WorkerSendError } from "./WorkerError.ts"
 
 /**
  * Service that spawns effect `Worker` instances for numeric worker ids using
@@ -239,6 +239,17 @@ export const makePlatform = <W>() =>
                   port,
                   scope,
                   emit(data: PlatformMessage) {
+                    if (
+                      !Array.isArray(data) ||
+                      !(data[0] === 0 && data.length === 1 || data[0] === 1 && data.length === 2)
+                    ) {
+                      run(
+                        Effect.fail(
+                          new WorkerError({ reason: new WorkerReceiveError({ message: "Invalid worker frame" }) })
+                        )
+                      )
+                      return
+                    }
                     if (data[0] === 0) {
                       if (opts?.onSpawn) {
                         run(Effect.ensuring(opts.onSpawn, ready.open))

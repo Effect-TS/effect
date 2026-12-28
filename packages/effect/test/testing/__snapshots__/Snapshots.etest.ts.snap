@@ -1,0 +1,25 @@
+# effect/testing snapshots v1
+
+# TestSnapshot › live snapshots › named baselines › alpha
+  first entry
+# ---
+
+# TestSnapshot › live snapshots › named baselines › beta
+  {
+    "ok": true,
+    "count": 2
+  }
+# ---
+
+# TestSnapshot › live snapshots › schema baseline
+  {
+    "name": "effect/testing",
+    "version": 1,
+    "createdAt": "2026-01-02T03:04:05.000Z"
+  }
+# ---
+
+# TestSnapshot › live snapshots › string baseline
+  effect/testing
+  snapshot baseline
+# ---
