@@ -371,7 +371,7 @@ const lock = (document: Document): (() => void) | undefined => {
   if (/hidden|clip/.test(view.getComputedStyle(scroller).overflowY)) {
     return undefined
   }
-  const gutter = htmlStyle.scrollbarGutter.includes("both-edges")
+  const gutter = htmlStyle.scrollbarGutter?.includes("both-edges")
     ? "stable both-edges"
     : "stable"
   const scrollbar = view.innerWidth - html.clientWidth > 0
