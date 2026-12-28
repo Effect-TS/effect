@@ -2578,10 +2578,14 @@ describe("LanguageModel", () => {
               Prompt.userMessage({ content: [Prompt.textPart({ text: "summarize this chat" })] })
             ]
 
-            const options = toolkitCase === "empty" ? { prompt, toolkit: Toolkit.empty } : { prompt }
-            yield* (method === "generateText"
-              ? LanguageModel.generateText(options)
-              : LanguageModel.streamText(options).pipe(Stream.runDrain)).pipe(
+            const run = toolkitCase === "empty"
+              ? (method === "generateText"
+                ? LanguageModel.generateText({ prompt, toolkit: Toolkit.empty })
+                : LanguageModel.streamText({ prompt, toolkit: Toolkit.empty }).pipe(Stream.runDrain))
+              : (method === "generateText"
+                ? LanguageModel.generateText({ prompt })
+                : LanguageModel.streamText({ prompt }).pipe(Stream.runDrain))
+            yield* run.pipe(
                 TestUtils.withLanguageModel({
                   generateText: (opts) => {
                     capturedPrompt = opts.prompt
