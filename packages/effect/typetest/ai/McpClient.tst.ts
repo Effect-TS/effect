@@ -53,6 +53,26 @@ describe("McpClient", () => {
     >()
   })
 
+  it("should accept a custom transport with a single protocol adapter", () => {
+    expect<{
+      readonly "~effect/ai/McpClient/Transport": "~effect/ai/McpClient/Transport"
+      readonly protocol: typeof McpProtocol.v2025_11_25
+      readonly request: (message: McpSchema.JsonRpcRequest) => Effect.Effect<McpSchema.JsonRpcResponse, McpClientError>
+      readonly notify: (message: McpSchema.JsonRpcNotification) => Effect.Effect<void, McpClientError>
+      readonly isCallable: () => boolean
+    }>().type.toBeAssignableTo<McpClient.Transport>()
+  })
+
+  it("should accept one protocol adapter or a non-empty list", () => {
+    type Protocol = Parameters<typeof McpClient.layerHttp>[0]["protocol"]
+    expect<typeof McpProtocol.v2025_11_25>().type.toBeAssignableTo<Protocol>()
+    expect<readonly [typeof McpProtocol.v2026_07_28, typeof McpProtocol.v2025_11_25]>().type.toBeAssignableTo<
+      Protocol
+    >()
+    expect<readonly []>().type.not.toBeAssignableTo<Protocol>()
+    expect<readonly [typeof McpProtocol.v2024_11_05]>().type.not.toBeAssignableTo<Protocol>()
+  })
+
   it("should take the client identity as flat options", () => {
     type Options = Parameters<typeof McpClient.make>[0]
     expect<{ name: string; version: string }>().type.toBeAssignableTo<Options>()
