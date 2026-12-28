@@ -875,6 +875,41 @@ describe("OpenAiLanguageModel", () => {
             Effect.provide(makeTestLayer({ body: { output: [makeWebSearchCall(), makeTextOutput("Answer")] } }))
           ))
 
+        it.effect.each([
+          { mode: "stateless", tool: OpenAiTool.WebSearch({}), config: { store: false }, items: [makeWebSearchCall()] },
+          { mode: "default", tool: OpenAiTool.WebSearchPreview({}), config: {}, items: [makeWebSearchCall()] },
+          {
+            mode: "conversation",
+            tool: OpenAiTool.WebSearch({}),
+            config: { conversation: "conv_123" },
+            items: []
+          }
+        ])(
+          "replays web search response parts in $mode mode",
+          ({ config, items, tool }) =>
+            Effect.gen(function*() {
+              const options = {
+                toolkit: Toolkit.make(tool),
+                disableToolCallResolution: true
+              } as const
+              const first = yield* LanguageModel.generateText({ ...options, prompt: "Search" })
+
+              yield* LanguageModel.generateText({
+                ...options,
+                prompt: Prompt.concat(Prompt.fromResponseParts(first.content), Prompt.make("Continue"))
+              })
+
+              const body = yield* getRequestBody((yield* MockHttpClient.requests)[1])
+              assert.deepStrictEqual(body.input, [
+                ...items,
+                { role: "user", content: [{ type: "input_text", text: "Continue" }] }
+              ])
+            }).pipe(
+              Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini", config)),
+              Effect.provide(makeTestLayer({ body: { output: [makeWebSearchCall()] } }))
+            )
+        )
+
         it.effect.each([false, true])(
           "replays Chat after image generation with store=%s",
           (store) =>
