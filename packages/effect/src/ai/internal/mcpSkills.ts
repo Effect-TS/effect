@@ -292,9 +292,34 @@ const isSkillName = (name: string): boolean => name.length <= 64 && /^[a-z0-9]+(
 
 const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/
 
+const MAX_FRONTMATTER_LENGTH = 256 * 1024
+
+// Parsed YAML aliases share one value, but JSON writes each out, so nested
+// aliases can turn a few hundred bytes of YAML into gigabytes. Counts nodes and
+// characters with every alias expanded, and stops at the limit.
+const expandsBeyond = (value: unknown, limit: number): boolean => {
+  const pending: Array<unknown> = [value]
+  let length = 0
+  while (pending.length > 0) {
+    const next = pending.pop()
+    length += typeof next === "string" ? next.length + 1 : 1
+    if (Array.isArray(next)) {
+      for (const item of next) pending.push(item)
+    } else if (Predicate.isObject(next)) {
+      for (const [key, item] of Object.entries(next)) {
+        length += key.length
+        pending.push(item)
+      }
+    }
+    if (length > limit) return true
+  }
+  return false
+}
+
 /**
  * The YAML frontmatter of a `SKILL.md`, or `undefined` when the file does not
- * begin with a frontmatter block holding a YAML mapping.
+ * begin with a frontmatter block holding a YAML mapping, or when its aliases
+ * expand beyond `MAX_FRONTMATTER_LENGTH`.
  *
  * @internal
  */
@@ -303,6 +328,7 @@ export const parseFrontmatter = (markdown: string): Record<string, unknown> | un
   if (block === undefined) return undefined
   const parsed = Yaml.parse(block)
   if (Result.isFailure(parsed) || !Predicate.isObject(parsed.success)) return undefined
+  if (expandsBeyond(parsed.success, MAX_FRONTMATTER_LENGTH)) return undefined
   try {
     // The frontmatter is listed as JSON, so keep only what JSON carries:
     // `.inf` and `.nan` become `null`.
