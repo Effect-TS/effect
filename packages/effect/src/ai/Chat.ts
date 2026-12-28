@@ -16,6 +16,7 @@ import * as Chunk from "../Chunk.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Exit from "../Exit.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import { BackingPersistence, PersistenceError } from "../persistence/Persistence.ts"
@@ -29,7 +30,7 @@ import * as AiError from "./AiError.ts"
 import * as IdGenerator from "./IdGenerator.ts"
 import * as LanguageModel from "./LanguageModel.ts"
 import * as Prompt from "./Prompt.ts"
-import type * as Response from "./Response.ts"
+import * as Response from "./Response.ts"
 import type * as Tool from "./Tool.ts"
 
 /**
@@ -466,6 +467,35 @@ const shouldContinue = (round: ReadonlyArray<Response.AnyPart>): boolean => {
   return unanswered.size === 0 && round.some((part) => part.type === "tool-call")
 }
 
+// A failed or interrupted round can hold local tool calls that will never be
+// answered, which providers reject on the next request
+const closeUnanswered = (round: ReadonlyArray<Response.AnyPart>): ReadonlyArray<Response.AnyPart> => {
+  const answered = new Set(round.flatMap((part) =>
+    part.type === "tool-result" && !part.preliminary ?
+      [part.id]
+      : part.type === "tool-approval-request" ?
+      [part.toolCallId]
+      : []
+  ))
+  const result = { type: "execution-interrupted", reason: "Tool call execution did not complete" }
+  return [
+    ...round,
+    ...round.flatMap((part) =>
+      part.type === "tool-call" && !part.providerExecuted && !answered.has(part.id)
+        ? [Response.makePart("tool-result", {
+          id: part.id,
+          name: part.name,
+          isFailure: true,
+          result,
+          encodedResult: result,
+          preliminary: false,
+          providerExecuted: false
+        })]
+        : []
+    )
+  ]
+}
+
 const makeUnsafe = (history: Ref.Ref<Prompt.Prompt>) => {
   const semaphore = Semaphore.makeUnsafe(1)
 
@@ -543,14 +573,19 @@ const makeUnsafe = (history: Ref.Ref<Prompt.Prompt>) => {
             })
           ),
           () => Stream.toChannel(runRound(1)),
-          () =>
-            Effect.andThen(
+          (_, exit) => {
+            const round = Array.from(parts)
+            return Effect.andThen(
               Ref.set(
                 history,
-                Prompt.concat(completed, Prompt.fromResponseParts(Array.from(parts)))
+                Prompt.concat(
+                  completed,
+                  Prompt.fromResponseParts(Exit.isFailure(exit) ? closeUnanswered(round) : round)
+                )
               ),
               semaphore.release(1)
             )
+          }
         )).pipe(
           Stream.withSpan("Chat.streamText", {
             captureStackTrace: false
