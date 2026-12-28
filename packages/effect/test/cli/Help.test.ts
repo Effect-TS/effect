@@ -54,6 +54,7 @@ describe("CliOutput.displayWidth", { concurrent: false }, () => {
     const segmenter = vi.spyOn(Intl, "Segmenter")
     try {
       const { displayWidth } = await import("effect/cli/CliOutput")
+      assert.strictEqual(displayWidth("file"), 4)
       assert.strictEqual(segmenter.mock.calls.length, 0)
       displayWidth("ファイル")
       assert.strictEqual(segmenter.mock.calls.length, 1)
