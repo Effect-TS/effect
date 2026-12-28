@@ -682,22 +682,24 @@ export const fail = (
   if (from !== undefined) orphans(from)
   const at = inst.at
   if (old !== undefined) {
-    const host = tree.host
-    const first = nodeOf(old)
-    const parentNode = host.parentOf(first)
-    if (parentNode != null) wake(tree)
-    const fallback = stand(inst, cause, parentNode)
-    if (parentNode != null) {
-      tree.flushes?.writing()
-      place(host, parentNode, fallback, first)
-      unplace(host, parentNode, old)
-    }
-    if (at === undefined) inst.rendered = fallback
-    else {
-      inst.rendered = undefined
-      at.kids = [fallback]
-      if (dev) tree.schedule(() => recheck(inst.parent!))
-    }
+    enter(tree, () => {
+      const host = tree.host
+      const first = nodeOf(old)
+      const parentNode = host.parentOf(first)
+      if (parentNode != null) wake(tree)
+      const fallback = stand(inst, cause, parentNode)
+      if (parentNode != null) {
+        tree.flushes?.writing()
+        place(host, parentNode, fallback, first)
+        unplace(host, parentNode, old)
+      }
+      if (at === undefined) inst.rendered = fallback
+      else {
+        inst.rendered = undefined
+        at.kids = [fallback]
+        if (dev) tree.schedule(() => recheck(inst.parent!))
+      }
+    })
   }
   const view = at?.v as View.Child<any, any> | undefined
   const onFailure = view?.onFailure

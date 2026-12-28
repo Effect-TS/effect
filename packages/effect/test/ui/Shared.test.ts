@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Queue, Schema, Stream } from "effect"
+import { Cause, Deferred, Effect, Layer, Queue, Schema, Stream } from "effect"
 import { Command, Component, MessageLog, Subscription, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
@@ -134,29 +134,60 @@ describe("shared state", () => {
       assert.strictEqual(root.text(), "false/false")
     })))
 
-  it.effect("a lazy child reads its provider when an init Command replies synchronously", () =>
+  const Ready = Command.make("Ready", {}, () => Effect.succeed("ready"))
+  const Reader = Component.define({
+    name: "Reader",
+    model: Schema.String,
+    message: Schema.String,
+    reads: { tips: TipsProvider }
+  }).make({
+    init: ($) => $.set("").run(Ready.make()),
+    update: ($) => $.reads.tips.label,
+    view: (h, label) => h.text(label)
+  })
+
+  const checkFirstReply = (
+    view: (h: View.Helper<never, unknown>) => View.Content<never, Component.Shared<"TipsProvider">>
+  ) =>
     provideHost(Effect.gen(function*() {
-      const Ready = Command.make("Ready", {}, () => Effect.succeed("ready"))
-      const Reader = Component.define({
-        name: "Reader",
-        model: Schema.String,
-        message: Schema.String,
-        reads: { tips: TipsProvider }
-      }).make({
-        init: ($) => $.set("").run(Ready.make()),
-        update: ($) => $.reads.tips.label,
-        view: (h, label) => h.text(label)
-      })
-      const Lazy = Component.lazy("Lazy", () => Promise.resolve(Reader))
       const Page = Component.define({ name: "Page", model: Schema.Null, message: Schema.Never }).make({
         init: () => null,
         update: ($) => $.model,
-        view: (h) => TipsProvider(h, { props: { label: "Save" }, view: () => Lazy(h, {}) })
+        view: (h) => TipsProvider(h, { props: { label: "Save" }, view: () => view(h) })
       })
       const root = yield* TestHost.mount(Page, {})
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Save")
-    })))
+    }))
+
+  it.effect("a lazy child reads its provider on the first Command reply", () => {
+    const Lazy = Component.lazy("Lazy", () => Promise.resolve(Reader))
+    return checkFirstReply((h) => Lazy(h, {}))
+  })
+
+  it.effect("a bound lazy child reads its provider on the first Command reply", () => {
+    const Lazy = Component.lazy("Lazy", () => Promise.resolve(Reader))
+    const Owner = Component.define({
+      name: "Owner",
+      model: Schema.Null,
+      message: Schema.Never,
+      children: () => ({ reader: Component.child(Lazy, { key: "r" }) })
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("div", h.children.reader())
+    })
+    return checkFirstReply((h) => Owner(h, {}))
+  })
+
+  it.effect("a Layer failure's fallback reads its provider on the first Command reply", () => {
+    const Waiting = Component.define({ name: "Waiting", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.text("waiting")
+    }).pipe(Component.provide(Layer.effectDiscard(Effect.andThen(Effect.yieldNow, Effect.die("failed")))))
+    return checkFirstReply((h) => Waiting(h, { fallback: () => Reader(h, {}) }))
+  })
 
   it.effect("a child mounted while rendering an ancestor reads its provider on the first Command reply", () =>
     Effect.gen(function*() {
@@ -166,17 +197,6 @@ describe("shared state", () => {
         update: ($) => $.model,
         subscriptions: () => [Subscription.make("feed", Stream.fromQueue(feed))],
         view: (h) => h.text("")
-      })
-      const Ready = Command.make("Ready", {}, () => Effect.succeed("ready"))
-      const Reader = Component.define({
-        name: "Reader",
-        model: Schema.String,
-        message: Schema.String,
-        reads: { tips: TipsProvider }
-      }).make({
-        init: ($) => $.set("").run(Ready.make()),
-        update: ($) => $.reads.tips.label,
-        view: (h, label) => h.text(label)
       })
       const Page = Component.define({ name: "Page", model: Schema.Boolean, message: Schema.Boolean }).make({
         init: () => false,

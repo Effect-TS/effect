@@ -228,19 +228,20 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
   let component = view.component as any
   let env = owner.env
   const tree = owner.tree
-  const again = () => {
-    entry.waiting = false
-    if (owner.closed || state.entries.get(segment(view)) !== entry) return
-    run(owner, state.record)
-    const placed = entry.placed
-    // A second wait, such as state decoding after a module loads, must keep the server nodes.
-    if (entry.waiting) return
-    // Unplaced children also wake the tree so server rendering can detect completion.
-    if (entry.inst !== undefined || placed === undefined) return Kernel.wake(tree)
-    // Replace held server nodes with a fresh failure fallback.
-    entry.holds = false
-    show(owner, placed, false)
-  }
+  const again = () =>
+    Kernel.enter(tree, () => {
+      entry.waiting = false
+      if (owner.closed || state.entries.get(segment(view)) !== entry) return
+      run(owner, state.record)
+      const placed = entry.placed
+      // A second wait, such as state decoding after a module loads, must keep the server nodes.
+      if (entry.waiting) return
+      // Unplaced children also wake the tree so server rendering can detect completion.
+      if (entry.inst !== undefined || placed === undefined) return Kernel.wake(tree)
+      // Replace held server nodes with a fresh failure fallback.
+      entry.holds = false
+      show(owner, placed, false)
+    })
   const resumed = () => {
     entry.unwatch = undefined
     again()
