@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Option, Predicate, Ref, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Option, Predicate, Ref, Schema, Stream } from "effect"
 import { Chat, IdGenerator, type LanguageModel, Prompt, type Response, Tool, Toolkit } from "effect/ai"
 import { KeyValueStore, Persistence } from "effect/persistence"
 import { TestClock } from "effect/testing"
@@ -52,6 +52,25 @@ const PersistenceLayer = Layer.provideMerge(
   Chat.layerPersisted({ storeId: "chat" }),
   Persistence.layerBackingMemory
 )
+
+// Delays the first save after a chat is created, like a busy database
+const SlowFirstSave = Layer.effect(
+  Persistence.BackingPersistence,
+  Effect.map(Persistence.BackingPersistence, (backing) =>
+    Persistence.BackingPersistence.of({
+      make: (storeId) =>
+        Effect.map(backing.make(storeId), (store) => {
+          let writes = 0
+          return {
+            ...store,
+            set: (key, value, ttl) =>
+              Effect.suspend(() => Effect.sleep(++writes === 2 ? "100 millis" : 0)).pipe(
+                Effect.andThen(store.set(key, value, ttl))
+              )
+          }
+        })
+    }))
+).pipe(Layer.provide(Persistence.layerBackingMemory))
 
 describe("Chat", () => {
   it.effect("generateObject with allowEmpty preserves tool calls and results in history", () =>
@@ -539,6 +558,33 @@ describe("Chat", () => {
 
       assert.deepStrictEqual(storedHistory, expectedHistory)
     }).pipe(withConstantIdGenerator("msg_abc123"), Effect.provide(PersistenceLayer)))
+
+  it.effect("should not lose messages when concurrent requests save out of order", () =>
+    Effect.gen(function*() {
+      const persistence = yield* Chat.Persistence
+      const chat = yield* persistence.getOrCreate("3")
+
+      const fiber = yield* Effect.all(
+        [chat.generateText({ prompt: "first" }), Stream.runDrain(chat.streamText({ prompt: "second" }))],
+        { concurrency: "unbounded" }
+      ).pipe(
+        TestUtils.withLanguageModel({
+          generateText: [{ type: "text", text: "answer" }],
+          streamText: [
+            { type: "text-start", id: "1" },
+            { type: "text-delta", id: "1", delta: "answer" },
+            { type: "text-end", id: "1" }
+          ]
+        }),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("1 second")
+      yield* Fiber.join(fiber)
+
+      const stored = yield* Ref.get((yield* persistence.get("3")).history)
+      assert.deepStrictEqual(stored, yield* Ref.get(chat.history))
+      assert.strictEqual(stored.content.length, 4)
+    }).pipe(Effect.provide(Layer.provide(Chat.layerPersisted({ storeId: "chat" }), SlowFirstSave))))
 
   it.effect("should raise an error when retrieving a chat that does not exist", () =>
     Effect.gen(function*() {
