@@ -480,6 +480,17 @@ describe("McpClient", () => {
       assert.notStrictEqual(requests[0].id, requests[1].id)
     }))
 
+  // Clients should take an absent or negative ttlMs for 0.
+  // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching#time-to-live-ttl-field
+  it.effect("should connect when discovery has no valid cache hints", () =>
+    Effect.gen(function*() {
+      const { cacheScope: _, ttlMs: __, ...bare } = discoverResult
+      for (const result of [bare, { ...bare, ttlMs: -1, cacheScope: "private" }]) {
+        const { client } = yield* scriptedHttp((message) => jsonRpcResult(message, result))
+        assert.deepStrictEqual(client.serverInfo, serverInfo)
+      }
+    }))
+
   // Annotated arguments are mirrored into headers only when present as own JSON properties.
   // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#custom-headers-from-tool-parameters
   it.effect("should mirror own annotated tool arguments into HTTP headers", () =>
