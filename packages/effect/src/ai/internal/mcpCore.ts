@@ -201,7 +201,10 @@ export interface ToolSourceRegistration {
   readonly list: (invocation: McpInvocation) => Effect.Effect<ReadonlyArray<McpSchema.Tool>, RequestRejected>
   readonly handle: (
     call: typeof McpSchema.CallTool.payloadSchema.Type,
-    invocation: McpInvocation
+    invocation: McpInvocation,
+    // Runs with the tool's definition, for sources that can give it, after
+    // request-level visibility accepts the tool and before its handler.
+    beforeHandle: ((tool: McpSchema.Tool) => Effect.Effect<void, RequestRejected>) | undefined
   ) => Effect.Effect<OperationOutcome<McpSchema.CallToolResult>, ToolError>
 }
 
@@ -623,7 +626,9 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
         const registration = registrations.get(call.name)
         if (registration === undefined) {
           const source = toolSource(call.name)
-          return source === undefined ? new ToolNotFound({ name: call.name }) : source.handle(call, invocation)
+          return source === undefined
+            ? new ToolNotFound({ name: call.name })
+            : source.handle(call, invocation, beforeHandle)
         }
         if (!registration.isVisible(invocation.protocol)) {
           return new ToolNotFound({ name: call.name })

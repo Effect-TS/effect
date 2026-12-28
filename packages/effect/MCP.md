@@ -338,7 +338,11 @@ const Upstream = McpServer.toolSource({
 - Fail `call` with `Cause.NoSuchElementError` to return unknown-tool (`-32602`) without falling
   through to later sources. Middleware sees that failure as an error with code `-32602`, as it
   does for a hidden tool.
-- Argument validation and `2026-07-28` parameter-header checks are skipped for sourced tools.
+- Arguments of sourced tools are not validated against their input schema.
+- Add `find: (name) => Effect<Tool>` when tools have `x-mcp-header` annotations. It runs before `call`
+  on `2026-07-28` HTTP requests, so that `Mcp-Param-*` headers are compared with the arguments as they
+  are for registered tools. Without it that check is skipped. It reports an unknown tool the way `call`
+  does, and its other failures are JSON-RPC errors.
 
 ## Request-level dependencies
 
