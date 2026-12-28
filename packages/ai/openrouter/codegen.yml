@@ -25,6 +25,8 @@ patches:
   - '[{"op":"remove","path":"/paths/~1workspaces~1{id}/delete/parameters/1/schema/enum"},{"op":"replace","path":"/paths/~1workspaces~1{id}/delete/parameters/1/schema/example","value":false}]'
   # Extend the closed Alignment object without intersecting incompatible closed property sets.
   - '[{"op":"replace","path":"/components/schemas/OpenResponsesErrorMetadata/properties/alignment","value":{"type":"object","description":"Beta. The result of the alignment plugin for this request; the shape may change.","properties":{"calls":{"type":"array","items":{"$ref":"#/components/schemas/AlignmentCallRecord"}},"rejected":{"$ref":"#/components/schemas/AlignmentRejected"}},"required":["calls"],"additionalProperties":false}}]'
+  # Reasoning formats are an open set; remove the closed enum so formats added upstream decode.
+  - '[{"op":"remove","path":"/components/schemas/ReasoningFormat/enum"}]'
   # Use JSON for transcriptions to preserve structured provider.options.
   - '[{"op":"remove","path":"/paths/~1audio~1transcriptions/post/requestBody/content/multipart~1form-data"}]'
   # Flatten Responses streaming event allOf wrappers to keep generated schemas referential

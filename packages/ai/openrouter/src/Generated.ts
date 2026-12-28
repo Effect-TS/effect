@@ -4724,34 +4724,12 @@ export type FinishReason = "stop" | "length" | "tool_calls" | "content_filter" |
 export const FinishReason = Schema.Literals(["stop", "length", "tool_calls", "content_filter", "function_call"])
   .annotate({ "examples": ["stop"], "identifier": "FinishReason" })
 
-export type ReasoningFormat =
-  | "unknown"
-  | "openai-responses-v1"
-  | "azure-openai-responses-v1"
-  | "bedrock-openai-responses-v1"
-  | "bedrock-xai-responses-v1"
-  | "xai-responses-v1"
-  | "meta-responses-v1"
-  | "openrouter-stealth-v1"
-  | "anthropic-claude-v1"
-  | "google-gemini-v1"
-  | null
+export type ReasoningFormat = string | null
 
-export const ReasoningFormat = Schema.Union([
-  Schema.Literals([
-    "unknown",
-    "openai-responses-v1",
-    "azure-openai-responses-v1",
-    "bedrock-openai-responses-v1",
-    "bedrock-xai-responses-v1",
-    "xai-responses-v1",
-    "meta-responses-v1",
-    "openrouter-stealth-v1",
-    "anthropic-claude-v1",
-    "google-gemini-v1"
-  ]),
-  Schema.Null
-]).annotate({ "examples": ["unknown"], "identifier": "ReasoningFormat" })
+export const ReasoningFormat = Schema.Union([Schema.String, Schema.Null]).annotate({
+  "examples": ["unknown"],
+  "identifier": "ReasoningFormat"
+})
 
 export type ReasoningDetailSummary = {
   readonly "format"?: ReasoningFormat
