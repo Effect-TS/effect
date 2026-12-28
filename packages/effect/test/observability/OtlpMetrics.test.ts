@@ -517,6 +517,23 @@ describe("OtlpMetrics", () => {
       assert.deepStrictEqual([point?.startTimeUnixNano, point?.timeUnixNano], ["5", "1000000000"])
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
+  it.effect("keeps metrics of different types that share a name apart", () =>
+    Effect.gen(function*() {
+      for (const route of ["/users", "/orders"]) {
+        yield* Metric.update(Metric.counter("requests", { attributes: { route } }), 1)
+        yield* Metric.update(Metric.gauge("requests", { attributes: { route } }), 5)
+      }
+      const metrics = yield* OtlpMetrics.snapshot({ startTime: 0n })
+      assert.deepStrictEqual(
+        metrics.map(({ gauge, name, sum }) => [
+          name,
+          sum?.dataPoints.map((point) => point.asDouble),
+          gauge?.dataPoints.map((point) => point.asDouble)
+        ]),
+        [["requests", [1, 1], undefined], ["requests", undefined, [5, 5]]]
+      )
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
   it.effect("maps unit attributes to UCUM", () =>
     Effect.gen(function*() {
       yield* Metric.update(Metric.timer("unit_timer_test", { boundaries: [10, 100] }), Duration.millis(5))

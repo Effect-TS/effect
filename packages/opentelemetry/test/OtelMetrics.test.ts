@@ -3,7 +3,7 @@ import * as OtelMetrics from "@effect/opentelemetry/OtelMetrics"
 import { assert, describe, it } from "@effect/vitest"
 import { ValueType } from "@opentelemetry/api"
 import { resourceFromAttributes } from "@opentelemetry/resources"
-import { MetricReader } from "@opentelemetry/sdk-metrics"
+import { DataPointType, MetricReader } from "@opentelemetry/sdk-metrics"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -520,5 +520,24 @@ describe("Metrics", () => {
       yield* Metric.update(histogram, 500)
       const value = findMetric(yield* Effect.promise(() => producer.collect()), "latency").dataPoints[0].value
       assert.deepStrictEqual(value.buckets, { boundaries: [10, 50, 100], counts: [0, 1, 1, 1] })
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
+  it.effect("keeps metrics of different types that share a name apart", () =>
+    Effect.gen(function*() {
+      const services = yield* Effect.context<never>()
+      const producer = new internal.MetricProducerImpl(resourceFromAttributes({}), services)
+      for (const route of ["/users", "/orders"]) {
+        yield* Metric.update(Metric.counter("requests", { attributes: { route } }), 1)
+        yield* Metric.update(Metric.gauge("requests", { attributes: { route } }), 5)
+      }
+      const { resourceMetrics } = yield* Effect.promise(() => producer.collect())
+      assert.deepStrictEqual(
+        resourceMetrics.scopeMetrics[0].metrics.map(({ dataPointType, dataPoints, descriptor }) => [
+          descriptor.name,
+          dataPointType,
+          dataPoints.map((point) => point.value)
+        ]),
+        [["requests", DataPointType.SUM, [1, 1]], ["requests", DataPointType.GAUGE, [5, 5]]]
+      )
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 })
