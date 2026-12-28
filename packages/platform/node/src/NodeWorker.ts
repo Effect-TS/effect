@@ -25,7 +25,8 @@ import type * as WorkerThreads from "node:worker_threads"
  * Provides the Node `WorkerPlatform` for `worker_threads` workers and child
  * process workers, wiring messages, errors, and exits into Effect workers and
  * terminating the worker if it has not exited within `Worker.CloseTimeout`
- * after being asked to close.
+ * after being asked to close. After sending `SIGKILL` to a child process,
+ * shutdown waits up to one additional second for its exit event.
  *
  * @stability unstable
  * @category layers
@@ -34,46 +35,60 @@ import type * as WorkerThreads from "node:worker_threads"
 export const layerPlatform: Layer.Layer<Worker.WorkerPlatform> = Layer.succeed(Worker.WorkerPlatform)(
   Worker.makePlatform<WorkerThreads.Worker | ChildProcess.ChildProcess>()({
     setup({ scope, worker }) {
-      const exitDeferred = Deferred.makeUnsafe<void, WorkerError>()
-      const thing = "postMessage" in worker ?
-        {
-          postMessage(msg: any, t?: any) {
-            worker.postMessage(msg, t)
-          },
-          kill: () => worker.terminate(),
-          worker
-        } :
-        {
-          postMessage(msg: any, _?: any) {
-            worker.send(msg)
-          },
-          kill: () => worker.kill("SIGKILL"),
-          worker
+      return Effect.gen(function*() {
+        const exited = Deferred.makeUnsafe<void>()
+        const closeTimeout = yield* Worker.CloseTimeout
+        let forced = false
+        const port = "postMessage" in worker ?
+          {
+            postMessage: worker.postMessage.bind(worker),
+            requestClose: () => worker.postMessage([1]),
+            kill: () => Effect.asVoid(Effect.promise(() => worker.terminate()))
+          } :
+          {
+            postMessage(message: any) {
+              if (!worker.connected) throw new Error("The worker IPC channel disconnected")
+              worker.send(message)
+            },
+            requestClose() {
+              if (!worker.connected) return
+              // Flush the last frame before disconnecting the host's end of IPC.
+              worker.send([1], () => {
+                if (worker.connected) worker.disconnect()
+              })
+            },
+            kill: () => {
+              forced = worker.kill("SIGKILL")
+              return forced
+                ? Deferred.await(exited).pipe(Effect.timeoutOption("1 second"), Effect.asVoid)
+                : Effect.void
+            }
+          }
+        const onExit = () => Deferred.doneUnsafe(exited, Exit.void)
+        worker.once("exit", onExit)
+        if (
+          !("postMessage" in worker) &&
+          (worker.pid === undefined || worker.exitCode != null || worker.signalCode != null)
+        ) {
+          onExit()
         }
-      worker.on("exit", () => {
-        Deferred.doneUnsafe(exitDeferred, Exit.void)
-      })
-      // Unspawned child processes have no pid and never emit `exit`.
-      if (!("postMessage" in worker) && worker.pid === undefined) {
-        Deferred.doneUnsafe(exitDeferred, Exit.void)
-      }
-      return Effect.flatMap(Worker.CloseTimeout, (closeTimeout) =>
-        Effect.as(
-          Scope.addFinalizer(
-            scope,
+        // A disconnect can race scope finalization. Share the same shutdown
+        // deadline and forced-exit wait, including when the request is interrupted.
+        const close = Effect.uninterruptible(
+          yield* Effect.cached(
             Effect.suspend(() => {
-              if (Deferred.isDoneUnsafe(exitDeferred)) {
-                return Effect.void
-              }
-              thing.postMessage([1])
-              return Deferred.await(exitDeferred)
+              if (Deferred.isDoneUnsafe(exited)) return Effect.void
+              port.requestClose()
+              return Deferred.await(exited)
             }).pipe(
               Effect.timeout(closeTimeout),
-              Effect.catchCause(() => Effect.promise(() => Promise.resolve(thing.kill())))
+              Effect.catchCause(() => port.kill())
             )
-          ),
-          thing
-        ))
+          )
+        )
+        yield* Scope.addFinalizer(scope, close)
+        return { worker, postMessage: port.postMessage, close, wasForced: () => forced }
+      })
     },
     listen({ deferred, emit, port }) {
       port.worker.on("message", (message) => {
@@ -101,16 +116,33 @@ export const layerPlatform: Layer.Layer<Worker.WorkerPlatform> = Layer.succeed(W
           })
         )
       })
-      port.worker.on("exit", (code) => {
-        Deferred.doneUnsafe(
-          deferred,
-          new WorkerError({
-            reason: new WorkerReceiveError({
-              message: "The worker has exited with code: " + code
-            })
+      const worker = port.worker
+      const exitError = (code: number | null, signal?: string | null) =>
+        new WorkerError({
+          reason: new WorkerReceiveError({
+            message: signal ? "The worker exited with signal: " + signal : "The worker has exited with code: " + code
           })
-        )
-      })
+        })
+      if ("postMessage" in worker) {
+        worker.once("exit", (code) => Deferred.doneUnsafe(deferred, exitError(code)))
+        return Effect.void
+      }
+      worker.once("exit", (code, signal) => Deferred.doneUnsafe(deferred, exitError(code, signal)))
+      if (worker.pid !== undefined) {
+        // Node can close IPC before delivering the exit status of a crash.
+        const disconnected = () =>
+          Deferred.doneUnsafe(
+            deferred,
+            Effect.andThen(port.close, () =>
+              !port.wasForced() && (worker.signalCode != null || (worker.exitCode != null && worker.exitCode !== 0))
+                ? exitError(worker.exitCode, worker.signalCode)
+                : new WorkerError({
+                  reason: new WorkerReceiveError({ message: "The worker IPC channel disconnected" })
+                }))
+          )
+        worker.once("disconnect", disconnected)
+        if (!worker.connected) disconnected()
+      }
       return Effect.void
     }
   })
