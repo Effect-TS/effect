@@ -2586,17 +2586,17 @@ describe("LanguageModel", () => {
                 ? LanguageModel.generateText({ prompt })
                 : LanguageModel.streamText({ prompt }).pipe(Stream.runDrain))
             yield* run.pipe(
-                TestUtils.withLanguageModel({
-                  generateText: (opts) => {
-                    capturedPrompt = opts.prompt
-                    return Effect.succeed([finishPart])
-                  },
-                  streamText: (opts) => {
-                    capturedPrompt = opts.prompt
-                    return [finishPart]
-                  }
-                })
-              )
+              TestUtils.withLanguageModel({
+                generateText: (opts) => {
+                  capturedPrompt = opts.prompt
+                  return Effect.succeed([finishPart])
+                },
+                streamText: (opts) => {
+                  capturedPrompt = opts.prompt
+                  return [finishPart]
+                }
+              })
+            )
 
             assertDefined(capturedPrompt)
             const parts = capturedPrompt.content.flatMap<Prompt.AssistantMessagePart | Prompt.ToolMessagePart>((
