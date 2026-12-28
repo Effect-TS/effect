@@ -3342,7 +3342,7 @@ const getUsage = (usage: OpenAiSchema.ResponseUsage | null | undefined): Respons
 
   return {
     inputTokens: {
-      uncached: inputTokens - cachedTokens,
+      uncached: inputTokens - cachedTokens - (cacheWriteTokens ?? 0),
       total: inputTokens,
       cacheRead: cachedTokens,
       cacheWrite: cacheWriteTokens
