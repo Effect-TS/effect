@@ -2545,6 +2545,67 @@ describe("LanguageModel", () => {
         }))
     }
 
+    for (const method of ["generateText", "streamText"] as const) {
+      for (const toolkitCase of ["undefined", "empty"] as const) {
+        it.effect(`${method} strips already-resolved approvals when toolkit is ${toolkitCase}`, () =>
+          Effect.gen(function*() {
+            let capturedPrompt: LanguageModel.ProviderOptions["prompt"] | undefined
+            const prompt: Array<Prompt.Message> = [
+              Prompt.userMessage({ content: [Prompt.textPart({ text: "delete it" })] }),
+              Prompt.assistantMessage({
+                content: [
+                  Prompt.toolCallPart({
+                    id: "c1",
+                    name: "Delete",
+                    params: {},
+                    providerExecuted: false
+                  }),
+                  Prompt.toolApprovalRequestPart({ approvalId: "a1", toolCallId: "c1" })
+                ]
+              }),
+              Prompt.toolMessage({
+                content: [
+                  Prompt.toolApprovalResponsePart({ approvalId: "a1", approved: true }),
+                  Prompt.toolResultPart({
+                    id: "c1",
+                    name: "Delete",
+                    result: "done",
+                    isFailure: false,
+                    providerExecuted: false
+                  })
+                ]
+              }),
+              Prompt.userMessage({ content: [Prompt.textPart({ text: "summarize this chat" })] })
+            ]
+
+            const options = toolkitCase === "empty" ? { prompt, toolkit: Toolkit.empty } : { prompt }
+            yield* (method === "generateText"
+              ? LanguageModel.generateText(options)
+              : LanguageModel.streamText(options).pipe(Stream.runDrain)).pipe(
+                TestUtils.withLanguageModel({
+                  generateText: (opts) => {
+                    capturedPrompt = opts.prompt
+                    return Effect.succeed([finishPart])
+                  },
+                  streamText: (opts) => {
+                    capturedPrompt = opts.prompt
+                    return [finishPart]
+                  }
+                })
+              )
+
+            assertDefined(capturedPrompt)
+            const parts = capturedPrompt.content.flatMap<Prompt.AssistantMessagePart | Prompt.ToolMessagePart>((
+              message
+            ) => message.role === "assistant" || message.role === "tool" ? message.content : [])
+            deepStrictEqual(parts.filter((part) => part.type === "tool-approval-request"), [])
+            deepStrictEqual(parts.filter((part) => part.type === "tool-approval-response"), [])
+            deepStrictEqual(parts.filter((part) => part.type === "tool-call").map((part) => part.id), ["c1"])
+            deepStrictEqual(parts.filter((part) => part.type === "tool-result").map((part) => part.id), ["c1"])
+          }))
+      }
+    }
+
     it.effect("emits tool-approval-request when tool has needsApproval: true", () =>
       Effect.gen(function*() {
         const parts: Array<Response.StreamPart<Toolkit.Tools<typeof ApprovalToolkit>, "opaque">> = []
