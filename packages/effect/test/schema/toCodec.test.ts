@@ -2359,6 +2359,17 @@ Expected "Infinity" | "-Infinity" | "NaN"`
           await decoding.succeed({}, {})
         })
 
+        it("optionalKey(Redacted(Number))", async () => {
+          const schema = Schema.Struct({
+            a: Schema.optionalKey(Schema.Redacted(Schema.Number))
+          })
+          const asserts = new TestSchema.Asserts(Schema.toCodecStringTree(schema))
+
+          const encoding = asserts.encoding()
+          await encoding.succeed({ a: Redacted.make(1) }, { a: "1" })
+          await encoding.succeed({}, {})
+        })
+
         it("optional(Date)", async () => {
           const schema = Schema.Struct({
             a: Schema.optional(Schema.Date)
