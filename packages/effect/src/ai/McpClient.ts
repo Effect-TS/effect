@@ -1288,7 +1288,8 @@ export const http: (options: {
           const events: Array<string> = []
           const parser = Sse.makeParser((event) => {
             // Resumption is unsupported, so retry directives and event IDs are ignored.
-            if (event._tag === "Event" && event.data !== "") events.push(event.data)
+            // Other event types, such as heartbeats, carry no MCP messages.
+            if (event._tag === "Event" && event.event === "message" && event.data !== "") events.push(event.data)
           }, { maxEventSize: maxBytes })
           const message = yield* response.stream.pipe(
             Stream.decodeText(),

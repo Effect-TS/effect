@@ -742,6 +742,21 @@ describe("McpClient", () => {
         assert.deepStrictEqual(yield* client.listTools(), [])
       }))
 
+    // Servers and gateways send events of their own to keep a connection open.
+    it.effect("should skip SSE events of a type other than message", () =>
+      Effect.gen(function*() {
+        const { client } = yield* scriptedHttp((message) =>
+          message.method === "tools/list"
+            ? new Response(
+              "event: heartbeat\ndata: keepalive\n\nevent: message\ndata: " +
+                `${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { ...discoverResult, tools: [] } })}\n\n`,
+              { headers: { "content-type": "text/event-stream" } }
+            )
+            : scriptedReply(McpProtocol.v2026_07_28, message)
+        )
+        assert.deepStrictEqual(yield* client.listTools(), [])
+      }))
+
     it.effect("should preserve HTTP status and JSON-RPC error details when the client filters status codes", () =>
       Effect.gen(function*() {
         const { client } = yield* scriptedHttp((message) =>
