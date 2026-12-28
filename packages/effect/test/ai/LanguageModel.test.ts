@@ -2545,6 +2545,37 @@ describe("LanguageModel", () => {
         }))
     }
 
+    for (const approved of [true, false]) {
+      it.effect(`leaves provider-executed approvals to the provider (approved: ${approved})`, () =>
+        Effect.gen(function*() {
+          let types: Array<string> = []
+          const prompt = Prompt.make([
+            {
+              role: "assistant",
+              content: [
+                { type: "tool-call", id: "c1", name: "HostedTool", params: {}, providerExecuted: true },
+                { type: "tool-approval-request", approvalId: "a1", toolCallId: "c1" }
+              ]
+            },
+            { role: "tool", content: [{ type: "tool-approval-response", approvalId: "a1", approved }] }
+          ])
+
+          yield* LanguageModel.generateText({ prompt, toolkit: ApprovalToolkit }).pipe(
+            TestUtils.withLanguageModel({
+              generateText: (options) => {
+                types = options.prompt.content.flatMap((message) =>
+                  message.role === "system" ? [] : message.content.map((part) => part.type)
+                )
+                return []
+              }
+            }),
+            Effect.provide(ApprovalToolkitLayer)
+          )
+
+          deepStrictEqual(types, ["tool-call", "tool-approval-request", "tool-approval-response"])
+        }))
+    }
+
     it.effect("emits tool-approval-request when tool has needsApproval: true", () =>
       Effect.gen(function*() {
         const parts: Array<Response.StreamPart<Toolkit.Tools<typeof ApprovalToolkit>, "opaque">> = []
