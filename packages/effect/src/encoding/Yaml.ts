@@ -1315,9 +1315,8 @@ class YamlParser {
       const blankLines = this.skipBlankLines()
       const next = this.lineAt(this.index)
       if (next === undefined || next.indent <= parentIndent) break
-      this.rejectTabIndent(next)
-      // Quotes in plain continuations are literal.
-      const content = next.raw.slice(next.indent)
+      // Quotes in plain continuations are literal. A tab here follows the indentation, so it separates.
+      const content = trimWhiteStart(next.raw)
       const comment = content.search(/(?:^|[ \t])#/)
       const text = trimWhiteEnd(comment === -1 ? content : content.slice(0, comment))
       if (text.length === 0) break
@@ -1353,9 +1352,9 @@ class YamlParser {
       }
       const next = this.lineAt(this.index++)
       if (next === undefined) throw new SyntaxError("Unterminated quoted YAML scalar")
-      this.rejectTabIndent(next)
-      if (!isSeparationOnly(next.raw) && next.indent <= parentIndent) {
-        this.fail(next, "Invalid quoted scalar indentation")
+      if (next.indent <= parentIndent) {
+        this.rejectTabIndent(next)
+        if (!isSeparationOnly(next.raw)) this.fail(next, "Invalid quoted scalar indentation")
       }
       line = trimWhiteStart(next.raw)
     }
