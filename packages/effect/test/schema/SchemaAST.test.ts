@@ -176,6 +176,21 @@ describe("SchemaAST", () => {
       strictEqual(SchemaAST.getLastEncoding(source).context, undefined)
     })
 
+    it("applies key annotations to both sides of a transformation", () => {
+      const source = Schema.NumberFromString.ast
+      const annotated = SchemaAST.annotateKey(source, { description: "Amount" })
+
+      deepStrictEqual(annotated.context?.annotations, { description: "Amount" })
+      deepStrictEqual(SchemaAST.getLastEncoding(annotated).context?.annotations, { description: "Amount" })
+      strictEqual(source.context, undefined)
+      strictEqual(SchemaAST.getLastEncoding(source).context, undefined)
+
+      const document = Schema.toJsonSchemaDocument(
+        Schema.Struct({ amount: Schema.NumberFromString.annotateKey({ description: "Amount" }) })
+      )
+      assert.include(JSON.stringify(document.schema.properties), `"description":"Amount"`)
+    })
+
     it("makes the encoded key optional when the decoded key is already optional", () => {
       const source = SchemaAST.replaceContext(Schema.NumberFromString.ast, new SchemaAST.Context(true, false))
       const optional = SchemaAST.optionalKey(source)
