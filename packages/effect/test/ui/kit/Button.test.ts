@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Button, Dialog, Menu, Select } from "effect/ui/kit"
+import { Button, Combobox, Dialog, Menu, Select } from "effect/ui/kit"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 
 const CardMessage = UiSchema.TaggedEnum({ PressedSave: {}, ClickedCard: {} })
@@ -73,6 +73,11 @@ const PopupButtons = Html.component({
         props: { open: true, items: [{ value: "light", label: "Light" }] },
         onEmit: (event) => event._tag === "RequestedClose" ? PopupMessage.Closed() : undefined,
         view: (select) => select.trigger(Button(h, { props })).children("Select")
+      }),
+      Combobox(h, {
+        props: { open: true, inputValue: "", value: null, items: [{ value: "light", label: "Light" }] },
+        onEmit: (event) => event._tag === "RequestedClose" ? PopupMessage.Closed() : undefined,
+        view: (combobox) => Button(h, { element: combobox.trigger(h.button), props }).children("Combobox")
       })
     )
   }
@@ -106,6 +111,11 @@ describe("Button", () => {
       Locator.fire(root.get(select), "keydown", { key: "Escape" })
       yield* TestHost.settle
       assert.strictEqual(root.model()?.closes, 1)
+      const combobox = Locator.text("Combobox", { exact: true })
+      assert.strictEqual(root.get(combobox).attrs?.["aria-disabled"], "true")
+      Locator.fire(root.get(combobox), "keydown", { key: "Escape" })
+      yield* TestHost.settle
+      assert.strictEqual(root.model()?.closes, 2)
 
       root.setProps({ disabled: false })
       yield* TestHost.settle
