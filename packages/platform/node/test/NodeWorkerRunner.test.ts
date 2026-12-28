@@ -11,6 +11,7 @@ import { TestClock } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
 import { WorkerError } from "effect/workers/WorkerError"
 import * as ChildProcess from "node:child_process"
+import { once } from "node:events"
 import { Worker as NativeWorker } from "node:worker_threads"
 
 const fixture = new URL("./fixtures/worker-runner.ts", import.meta.url)
@@ -37,6 +38,25 @@ describe("NodeWorkerRunner", () => {
         assert.deepStrictEqual(yield* Queue.take(replies), { value: 42 })
       })
     ), { timeout: 20_000 })
+
+  it.live("releases the worker scope when the parent port has no close method", () =>
+    Effect.gen(function*() {
+      const native = new NativeWorker(
+        new URL(
+          "data:text/javascript," + encodeURIComponent(`
+        import { parentPort } from "node:worker_threads"
+        Object.defineProperty(parentPort, "close", { value: undefined })
+        await import(${JSON.stringify(fixture.href)})
+        parentPort.postMessage("released")
+      `)
+        )
+      )
+      yield* Effect.addFinalizer(() => Effect.promise(() => native.terminate()))
+      yield* Effect.promise(() => once(native, "message"))
+      const released = once(native, "message")
+      native.postMessage([1])
+      assert.deepStrictEqual(yield* Effect.promise(() => released), ["released"])
+    }), { timeout: 20_000 })
 
   it.effect("terminates an unresponsive worker at CloseTimeout", () =>
     Effect.gen(function*() {
