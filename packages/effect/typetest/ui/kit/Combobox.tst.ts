@@ -62,7 +62,7 @@ describe("Combobox", () => {
       view: (h) =>
         Combobox(h, {
           key: "c",
-          props: { open: false, inputValue: "", items },
+          props: { open: false, inputValue: "", items, autoHighlight: "always", keepHighlight: true },
           view: (combobox) => {
             expect(combobox.input(h.input)).type.toBe<Input>()
             expect(combobox.trigger(h.button.on("click", Msg.Clicked()))).type
