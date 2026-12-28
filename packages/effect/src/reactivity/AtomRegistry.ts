@@ -346,6 +346,9 @@ export const mount: {
 
 const constImmediate = { immediate: true }
 
+// setTimeout fires a longer delay (about 24.8 days) after 1 ms
+const MAX_TIMER_MILLIS = 2 ** 31 - 1
+
 const invoke = (f: () => void): void => {
   f()
 }
@@ -410,7 +413,7 @@ class RegistryImpl implements AtomRegistry {
 
   readonly nodes = new Map<Atom.Atom<any> | string, NodeImpl<any>>()
   readonly preloadedSerializable = new Map<string, unknown>()
-  readonly timeoutBuckets = new Map<number, readonly [nodes: Set<NodeImpl<any>>, handle: number]>()
+  readonly timeoutBuckets = new Map<number, [nodes: Set<NodeImpl<any>>, handle: number]>()
   readonly nodeTimeoutBucket = new Map<NodeImpl<any>, number>()
   disposed = false
 
@@ -608,9 +611,7 @@ class RegistryImpl implements AtomRegistry {
 
     let entry = this.timeoutBuckets.get(bucket)
     if (entry === undefined) {
-      const handle = setTimeout(() => this.sweepBucket(bucket), bucket - Date.now()) as any
-      handle.unref?.()
-      entry = [new Set<NodeImpl<any>>(), handle]
+      entry = [new Set<NodeImpl<any>>(), this.scheduleSweep(bucket)]
       this.timeoutBuckets.set(bucket, entry)
     }
     entry[0].add(node)
@@ -629,6 +630,19 @@ class RegistryImpl implements AtomRegistry {
       clearTimeout(handle)
       this.timeoutBuckets.delete(bucket)
     }
+  }
+
+  scheduleSweep(bucket: number): number {
+    const delay = bucket - Date.now()
+    const handle = setTimeout(() => {
+      if (delay > MAX_TIMER_MILLIS) {
+        this.timeoutBuckets.get(bucket)![1] = this.scheduleSweep(bucket)
+      } else {
+        this.sweepBucket(bucket)
+      }
+    }, Math.min(delay, MAX_TIMER_MILLIS)) as any
+    handle.unref?.()
+    return handle
   }
 
   #currentSweepTTL: number | null = null
