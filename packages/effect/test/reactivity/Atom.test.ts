@@ -1873,7 +1873,7 @@ describe("Atom", { concurrent: false }, () => {
     await Effect.runPromise(Effect.yieldNow)
 
     await vitest.advanceTimersByTimeAsync(29 * day)
-    assert.strictEqual(r.getNodes().get(atom)?._value, 1)
+    assert.strictEqual(r.getNodes().get(atom)?.value(), 1)
 
     await vitest.advanceTimersByTimeAsync(2 * day)
     assert.strictEqual(r.getNodes().has(atom), false)
