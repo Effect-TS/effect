@@ -2545,6 +2545,50 @@ describe("LanguageModel", () => {
         }))
     }
 
+    for (const method of ["generateText", "streamText"] as const) {
+      it.effect(`strips resolved approvals without a toolkit (${method})`, () =>
+        Effect.gen(function*() {
+          let types: Array<string> = []
+          const capture = (options: LanguageModel.ProviderOptions) => {
+            types = options.prompt.content.flatMap((message) =>
+              message.role === "system" ? [] : message.content.map((part) => part.type)
+            )
+            return []
+          }
+          const prompt = Prompt.make([
+            {
+              role: "assistant",
+              content: [
+                { type: "tool-call", id: "c1", name: "ApprovalTool", params: {}, providerExecuted: false },
+                { type: "tool-approval-request", approvalId: "a1", toolCallId: "c1" }
+              ]
+            },
+            { role: "tool", content: [{ type: "tool-approval-response", approvalId: "a1", approved: true }] },
+            {
+              role: "tool",
+              content: [
+                {
+                  type: "tool-result",
+                  id: "c1",
+                  name: "ApprovalTool",
+                  isFailure: false,
+                  result: "done",
+                  providerExecuted: false
+                }
+              ]
+            }
+          ])
+
+          yield* (method === "generateText"
+            ? LanguageModel.generateText({ prompt })
+            : Stream.runDrain(LanguageModel.streamText({ prompt }))).pipe(
+              TestUtils.withLanguageModel({ generateText: capture, streamText: capture })
+            )
+
+          deepStrictEqual(types, ["tool-call", "tool-result"])
+        }))
+    }
+
     it.effect("emits tool-approval-request when tool has needsApproval: true", () =>
       Effect.gen(function*() {
         const parts: Array<Response.StreamPart<Toolkit.Tools<typeof ApprovalToolkit>, "opaque">> = []
