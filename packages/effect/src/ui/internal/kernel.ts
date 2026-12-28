@@ -960,6 +960,7 @@ export const renderAbove = (inst: Instance): void => {
   if (top < 0) return
   const outer = receiving
   receiving = inst
+  inst.tree.entered++
   try {
     // Rendering one can make those below it dirty, so each is checked at its turn.
     for (let index = top; index >= 0; index--) {
@@ -970,6 +971,7 @@ export const renderAbove = (inst: Instance): void => {
     }
   } finally {
     receiving = outer
+    leave(inst.tree)
   }
 }
 

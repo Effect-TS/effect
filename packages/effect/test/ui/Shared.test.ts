@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Schema } from "effect"
-import { Command, Component, MessageLog, UiSchema, type View } from "effect/ui"
+import { Cause, Deferred, Effect, Queue, Schema, Stream } from "effect"
+import { Command, Component, MessageLog, Subscription, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
 import { defect } from "./utils/scoped.ts"
@@ -157,6 +157,44 @@ describe("shared state", () => {
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Save")
     })))
+
+  it.effect("a child mounted while rendering an ancestor reads its provider on the first Command reply", () =>
+    Effect.gen(function*() {
+      const feed = yield* Queue.unbounded<string>()
+      const Receiver = Component.define({ name: "Receiver", model: Schema.Null, message: Schema.String }).make({
+        init: () => null,
+        update: ($) => $.model,
+        subscriptions: () => [Subscription.make("feed", Stream.fromQueue(feed))],
+        view: (h) => h.text("")
+      })
+      const Ready = Command.make("Ready", {}, () => Effect.succeed("ready"))
+      const Reader = Component.define({
+        name: "Reader",
+        model: Schema.String,
+        message: Schema.String,
+        reads: { tips: TipsProvider }
+      }).make({
+        init: ($) => $.set("").run(Ready.make()),
+        update: ($) => $.reads.tips.label,
+        view: (h, label) => h.text(label)
+      })
+      const Page = Component.define({ name: "Page", model: Schema.Boolean, message: Schema.Boolean }).make({
+        init: () => false,
+        update: (_, show) => show,
+        view: (h, show) =>
+          TipsProvider(h, {
+            props: { label: "Save" },
+            view: () => h.el("div", Receiver(h, { key: "r" }), show && Reader(h, { key: "s" }))
+          })
+      })
+      const root = yield* TestHost.mount(Page, {})
+      yield* TestHost.settle
+      Queue.offerUnsafe(feed, "go")
+      root.send(true)
+      yield* Effect.yieldNow
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Save")
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer({ flush: "last" }))))
 
   it.effect("a reader reads its provider's value, and its send reaches the provider as a logged update", () =>
     provideHost(Effect.gen(function*() {
