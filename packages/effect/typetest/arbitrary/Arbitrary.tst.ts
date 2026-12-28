@@ -41,6 +41,12 @@ describe("Arbitrary", () => {
     >()
   })
 
+  it("requires narrowing before storing a replay token", () => {
+    const result = hole<Arbitrary.Falsified<number, never>>()
+    expect(result.replay).type.toBe<Arbitrary.Replay | null>()
+    if (result.replay !== null) expect(result.replay).type.toBe<string>()
+  })
+
   it("checkEffect preserves property errors and requirements", () => {
     const arbitrary = Arbitrary.schema(Schema.String)
     const property = hole<(value: string) => Effect.Effect<boolean, "error", "service">>()

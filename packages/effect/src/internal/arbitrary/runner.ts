@@ -9,7 +9,6 @@ import type {
   Passed,
   PropertyError,
   PropertyFailure,
-  Replay,
   ReturnedFalse,
   SampleError,
   SampleOptions,
@@ -31,6 +30,7 @@ import { done } from "../core.ts"
 import * as InternalRecord from "../record.ts"
 import * as Arrays from "./array.ts"
 import * as Model from "./model.ts"
+import * as Recipe from "./replay.ts"
 import * as Compiler from "./schema.ts"
 
 /** @internal */
@@ -40,16 +40,6 @@ let globalOptions: GlobalOptions = {}
 
 export const configureGlobal = (options: GlobalOptions) => {
   globalOptions = { check: { ...options.check }, sample: { ...options.sample } }
-}
-
-type FailureTag = PropertyFailure<unknown>["_tag"]
-
-interface ReplayData {
-  readonly seed: string | number
-  readonly attempt: number
-  readonly size: number
-  readonly path: ReadonlyArray<number>
-  readonly failureTag: FailureTag
 }
 
 const ArbitraryProto = {
@@ -63,28 +53,6 @@ function make<A>(generator: Model.Generator<A>): Arbitrary<A> {
   return Object.create(ArbitraryProto, {
     gen: { value: generator }
   })
-}
-
-function makeReplay(data: ReplayData): Replay {
-  return JSON.stringify([
-    typeof data.seed === "number" ? 0 : 1,
-    globalThis.String(data.seed),
-    data.attempt,
-    data.size,
-    data.path,
-    data.failureTag
-  ])
-}
-
-function replayData(replay: Replay): ReplayData {
-  const encoded = JSON.parse(replay) as [0 | 1, string, number, number, ReadonlyArray<number>, FailureTag]
-  return {
-    seed: encoded[0] === 0 ? globalThis.Number(encoded[1]) : encoded[1],
-    attempt: encoded[2],
-    size: encoded[3],
-    path: encoded[4],
-    failureTag: encoded[5]
-  }
 }
 
 function natural(value: number | undefined, fallback: number, label: string): number {
@@ -667,6 +635,7 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
   let current = initial
   let failure = initialFailure
   let inspected = 0
+  let pulls = 0
   const path: Array<number> = []
   while (inspected < maximum) {
     let index = 0
@@ -682,6 +651,7 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
       if (outcome._tag === initialFailure._tag) {
         found = attempt
         failure = outcome
+        pulls = inspected
         path.push(index)
         break
       }
@@ -690,7 +660,7 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
     if (found === undefined) break
     current = found
   }
-  return { current, failure, shrinks: path.length, path }
+  return { current, failure, shrinks: path.length, path, pulls }
 })
 
 const followReplay = Effect.fnUntraced(function*<A, E, R>(
@@ -701,11 +671,14 @@ const followReplay = Effect.fnUntraced(function*<A, E, R>(
 ) {
   let current = initial
   let failure = initialFailure
+  let remaining = Recipe.maxPulls
   for (const targetIndex of path) {
     if (current.shrinks === undefined) return { _tag: "ReplayMismatch", reason: "ShrinkPathUnavailable" } as const
     let selected: Model.Sample<A> | undefined
     let index = 0
     while (index <= targetIndex) {
+      // Discards consume work without advancing the recorded sibling index.
+      if (--remaining < 0) return { _tag: "ReplayMismatch", reason: "ReplayLimit" } as const
       const candidate = yield* pullNext(current.shrinks)
       if (candidate === undefined) return { _tag: "ReplayMismatch", reason: "ShrinkPathUnavailable" } as const
       if (candidate._tag === "Discarded") continue
@@ -860,7 +833,9 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
 ): Effect.fn.Return<CheckResult<A, E>, never, R> {
   const replay = options?.replay
   if (replay !== undefined) {
-    const data = replayData(replay)
+    if (replay === null) return { _tag: "ReplayMismatch", reason: "InvalidReplay" }
+    const data = Recipe.decode(replay)
+    if (typeof data === "string") return { _tag: "ReplayMismatch", reason: data }
     const generated = generateAttempt(self.gen, hashSeed(data.seed), data.attempt, data.size, true)
     const attempt = Model.isAttempt(generated) ? generated : yield* generated
     if (attempt._tag === "Discarded") return { _tag: "ReplayMismatch", reason: "AttemptDiscarded" }
@@ -908,7 +883,7 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
     runs: result.runs,
     discards: result.discards,
     shrinks: minimized.shrinks,
-    replay: makeReplay({
+    replay: minimized.pulls > Recipe.maxPulls ? null : Recipe.tryEncode({
       seed,
       attempt: result.attempt,
       size: result.size,

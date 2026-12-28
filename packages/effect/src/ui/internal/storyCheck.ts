@@ -368,7 +368,9 @@ const report = (
 ): string =>
   `Story.check: ${failure.reason}, after ${result.runs} run(s) and ${result.shrinks} shrink(s):\n\n${
     failure.lines.join("\n  ")
-  }\n\n  ${rules.describe(failure, failure.state)}\n\nReplay it with { replay: ${JSON.stringify(result.replay)} }`
+  }\n\n  ${rules.describe(failure, failure.state)}\n\n${
+    result.replay === null ? "Replay unavailable" : `Replay it with { replay: ${JSON.stringify(result.replay)} }`
+  }`
 
 /**
  * Runs generated scripts on the cursors `start` makes, and dies with the shrunk failing script.

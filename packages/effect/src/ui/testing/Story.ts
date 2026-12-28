@@ -540,7 +540,7 @@ export interface CheckOptions<
 
 /**
  * Returns an Effect that runs generated stories for a component and props.
- * A failing story is shrunk and reported as a defect with a replay token.
+ * A failing story is shrunk and reported as a defect with a replay token when available.
  *
  * **Details**
  *
@@ -572,7 +572,7 @@ export interface CheckOptions<
  * `update` call, so `transition` never sees the initial Model.
  *
  * The failure report includes Story steps, the Model, pending Commands and a
- * `replay` token. Shrinking removes steps and shrinks messages generated from
+ * `replay` token when available. Shrinking removes steps and shrinks messages generated from
  * a Schema or Arbitrary. Command and query results, and messages generated
  * by a function, are sampled by seed; their values do not shrink.
  *

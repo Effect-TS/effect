@@ -94,7 +94,7 @@ console.log(examples)
 
 The same generator, seed, size, and Effect version produce the same sequence. A fixed seed is therefore useful in
 documentation and while investigating a problem. Ordinary tests usually do not need one: after a failure, Effect
-returns a **replay token**, a string that can reproduce both the failing input and the simplification steps that
+usually returns a **replay token**, a string that can reproduce both the failing input and the simplification steps that
 followed.
 
 ## Combining Generated Values
@@ -730,9 +730,9 @@ This check belongs in `step` because shrinking can replay a retained decision in
 
 ## Replaying a Failure
 
-Every `Falsified` result contains a `replay` token. It is a string produced by Effect and is not meant to be edited. The
-token records enough information to generate the same initial input and repeat the simplification steps that led to the
-reported counterexample:
+A `Falsified` result keeps the initial and simplified inputs even when it cannot provide a replay token.
+When available, `replay` is an opaque string that reproduces the initial input and the simplification steps.
+Check for `null` before storing the token or replaying a failure.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -745,7 +745,7 @@ const program = Effect.gen(function*() {
     seed: "integer-bound"
   })
 
-  if (first._tag === "Falsified") {
+  if (first._tag === "Falsified" && first.replay !== null) {
     const replayed = yield* Arbitrary.checkEffect(
       arbitrary,
       (value) => value < 10,
@@ -762,7 +762,13 @@ Store the token in logs or failure output when you want to reproduce a failure l
 unstable, a token created by one Effect release may not work with another. For a permanent regression test, copy the
 final failing input into an ordinary example-based test.
 
-When `replay` is present, its recorded settings replace `runs`, `size`, `maxDiscards`, `maxShrinks`, and `seed`.
+Replay requires a finite numeric seed or a string seed. The token can use up to 64 KiB of UTF-8, a size of
+100,000, and 4,096 shrink steps. Following the path can take up to 100,000 pulls, including discarded candidates.
+If a failure exceeds these limits, `replay` is `null`.
+
+A token overrides `runs`, `size`, `maxDiscards`, `maxShrinks`, `seed`, and `concurrency`. Explicitly passing `null`
+or malformed data returns `ReplayMismatch` with reason `InvalidReplay`. Unsupported versions produce
+`UnsupportedVersion`, and exceeding a replay limit produces `ReplayLimit`.
 
 Effect returns `ReplayMismatch` when the Schema, property, or generator has changed enough that the token no longer
 leads to the same kind of failure. The token does not store the exact final input or exact Effect error, so replay may
@@ -1055,7 +1061,7 @@ Generators from other property-testing libraries are not supported. Use Effect A
 composition than a Schema alone can provide.
 
 `@effect/vitest` turns `Falsified`, `Exhausted`, and `ReplayMismatch` results into test failures. The failure message
-includes the simplified failing input and replay token. Diagnostic values use `Formatter.format`, so strings remain quoted and
+includes the simplified failing input and the replay token when available. Diagnostic values use `Formatter.format`, so strings remain quoted and
 escaped, collections such as `Map` and `Set` retain their structure, and application values can provide a custom
 `toString`.
 

@@ -255,8 +255,8 @@ export class Asserts<S extends Schema.Constraint> {
    *
    * **Details**
    *
-   * The native Schema arbitrary generates values matching the schema's `Type`. The assertion fails with the minimized
-   * shrunk input and replay token if any generated value does not round-trip.
+   * The native Schema arbitrary generates values matching the schema's `Type`. If a value fails to round-trip,
+   * the assertion reports the shrunk input and a replay token when available.
    *
    * Uses {@link Schema.toEquivalence}, including custom equivalence annotations,
    * to compare each decoded value with the original.
@@ -294,7 +294,7 @@ export class Asserts<S extends Schema.Constraint> {
    * Uses {@link Schema.toEquivalence}, including custom equivalence annotations,
    * to compare each decoded value with the original.
    *
-   * Assertion mismatches are defects containing the shrunk input and replay token.
+   * Assertion mismatches are defects containing the shrunk input and a replay token when available.
    * Schema defects and interruption propagate without becoming assertion failures.
    *
    * **Example** (Composing round-trip assertions)
