@@ -2556,7 +2556,7 @@ const handleFileRender = (options: FileOptionsReq) => {
 }
 
 const processFileCursorUp = (state: FileState) => {
-  if (state.files.length === 0) {
+  if (state.files.length === 0 || showConfirmation(state.confirm)) {
     return Effect.succeed(Action.Beep())
   }
   const cursor = state.cursor - 1
@@ -2566,7 +2566,7 @@ const processFileCursorUp = (state: FileState) => {
 }
 
 const processFileCursorDown = (state: FileState) => {
-  if (state.files.length === 0) {
+  if (state.files.length === 0 || showConfirmation(state.confirm)) {
     return Effect.succeed(Action.Beep())
   }
   return Effect.succeed(Action.NextFrame({
@@ -2609,7 +2609,8 @@ const processSelection = Effect.fnUntraced(function*(state: FileState, options: 
     // a directory, we must confirm:
     //  - If the selected directory has any files
     //  - Confirm whether or not the user wants to traverse those files
-    if (options.type === "directory" || options.type === "either") {
+    // Enter at the confirmation accepts its default and traverses the directory
+    if (!showConfirmation(state.confirm) && (options.type === "directory" || options.type === "either")) {
       return filesWithoutParent.length === 0
         // Directory is empty so it's safe to select it
         ? Action.Submit({ value: resolvedPath })

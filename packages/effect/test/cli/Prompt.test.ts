@@ -1136,6 +1136,56 @@ describe("Prompt.File", () => {
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/alpha.txt")
     }).pipe(Effect.provide(FilePromptLayer)))
+
+  const DirectoryPromptLayer = Layer.mergeAll(
+    FileSystem.layerNoop({
+      exists: () => Effect.succeed(true),
+      readDirectory: (directory) =>
+        Effect.succeed(
+          directory === "/workspace"
+            ? ["docs", "src"]
+            : directory === "/workspace/docs"
+            ? ["guides"]
+            : []
+        ),
+      stat: () => Effect.succeed({ type: "Directory" } as any)
+    }),
+    PathLayer,
+    TestTerminal.layer()
+  )
+
+  it.effect("accepts the default of the traverse confirmation on enter", () =>
+    Effect.gen(function*() {
+      const prompt = Prompt.File({
+        type: "directory",
+        startingPath: "/workspace"
+      })
+
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(prompt)
+      assert.strictEqual(result, "/workspace/docs/guides")
+    }).pipe(Effect.provide(DirectoryPromptLayer)))
+
+  it.effect.each(["up", "down"])("ignores %s at the traverse confirmation", (key) =>
+    Effect.gen(function*() {
+      const prompt = Prompt.File({
+        type: "directory",
+        startingPath: "/workspace"
+      })
+
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey(key)
+      yield* TestTerminal.inputKey("n")
+
+      const result = yield* Prompt.run(prompt)
+      assert.strictEqual(result, "/workspace/docs")
+    }).pipe(Effect.provide(DirectoryPromptLayer)))
 })
 
 describe("Prompt.MultiSelect", () => {
