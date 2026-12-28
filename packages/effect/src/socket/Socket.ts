@@ -24,6 +24,7 @@ import * as Layer from "../Layer.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import type * as Redacted from "../Redacted.ts"
+import * as Scheduler from "../Scheduler.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
@@ -1232,7 +1233,11 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
         upgrade: SocketUpgradeError.unsupported
       }
     }).pipe(
-      Effect.updateContext((input: Context.Context<Scope.Scope>) => Context.merge(acquireContext, input))
+      Effect.updateContext((input: Context.Context<Scope.Scope>) =>
+        // A yield between making the socket and listening to it could miss its
+        // open event or first messages.
+        Context.add(Context.merge(acquireContext, input), Scheduler.PreventSchedulerYield, true)
+      )
     ) as Socket["reader"]
     const reader: Socket["reader"] = disableReconnects
       ? Effect.suspend(() =>
