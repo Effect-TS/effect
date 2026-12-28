@@ -13,7 +13,6 @@
  */
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
-import * as Predicate from "../Predicate.ts"
 import type * as AiError from "./AiError.ts"
 import * as Prompt from "./Prompt.ts"
 
@@ -167,24 +166,21 @@ const truncate = (
   self: Prompt.Prompt,
   tokenize: (input: Prompt.Prompt) => Effect.Effect<Array<number>, AiError.AiError>,
   maxTokens: number
-): Effect.Effect<Prompt.Prompt, AiError.AiError> =>
-  Effect.suspend(() => {
-    let inputMessages = self.content
-    let outputMessages: Array<Prompt.Message> = []
-    const loop: Effect.Effect<Prompt.Prompt, AiError.AiError> = Effect.suspend(() => {
-      const message = inputMessages[inputMessages.length - 1]
-      if (Predicate.isUndefined(message)) {
-        return Effect.succeed(Prompt.fromMessages(outputMessages))
-      }
-      inputMessages = inputMessages.slice(0, inputMessages.length - 1)
-      const candidate = [message, ...outputMessages]
-      return Effect.flatMap(tokenize(Prompt.fromMessages(candidate)), (tokens) => {
-        if (tokens.length > maxTokens) {
-          return Effect.succeed(Prompt.fromMessages(outputMessages))
-        }
-        outputMessages = candidate
-        return loop
-      })
-    })
-    return loop
-  })
+): Effect.Effect<Prompt.Prompt, AiError.AiError> => {
+  // System messages are always kept, together with the messages from `start`
+  const from = (start: number) =>
+    Prompt.fromMessages(self.content.filter((message, index) => index >= start || message.role === "system"))
+  // `best` is the longest fitting prompt that does not begin with a tool result,
+  // since that result would be missing its tool call
+  const loop = (start: number, best: Prompt.Prompt): Effect.Effect<Prompt.Prompt, AiError.AiError> => {
+    if (start < 0) {
+      return Effect.succeed(best)
+    }
+    const candidate = from(start)
+    return Effect.flatMap(tokenize(candidate), (tokens) =>
+      tokens.length > maxTokens
+        ? Effect.succeed(best)
+        : loop(start - 1, self.content[start].role === "tool" ? best : candidate))
+  }
+  return Effect.suspend(() => loop(self.content.length - 1, from(self.content.length)))
+}
