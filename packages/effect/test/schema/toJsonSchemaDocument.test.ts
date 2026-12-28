@@ -2963,6 +2963,88 @@ describe("toJsonSchemaDocument", () => {
           }
         )
       })
+
+      it("transformed field & annotateKey", () => {
+        const Trimmed = Schema.String.pipe(
+          Schema.decodeTo(Schema.String, {
+            decode: SchemaGetter.trim(),
+            encode: SchemaGetter.passthrough()
+          })
+        )
+        const Chained = Schema.NumberFromString.pipe(
+          Schema.decodeTo(Schema.Number, {
+            decode: SchemaGetter.transform((n) => n + 1),
+            encode: SchemaGetter.transform((n) => n - 1)
+          })
+        )
+
+        assertJsonSchemaDocument(
+          Schema.Struct({
+            trimmed: Trimmed.annotateKey({ description: "on a transformed field" }),
+            amount: Schema.NumberFromString.annotateKey({ description: "numeric string" }),
+            chained: Chained.annotateKey({ description: "chained transform" }),
+            optFirst: Schema.optionalKey(Trimmed).annotateKey({ description: "optional then annotated" }),
+            optSecond: Schema.optionalKey(Trimmed.annotateKey({ description: "annotated then optional" })),
+            encodedNumber: Schema.Number.pipe(
+              Schema.decodeTo(Schema.String, {
+                decode: SchemaGetter.transform(String),
+                encode: SchemaGetter.transform(Number)
+              })
+            ).annotateKey({ description: "encoded number" })
+          }),
+          {
+            schema: {
+              "type": "object",
+              "properties": {
+                "trimmed": {
+                  "type": "string",
+                  "allOf": [{ "description": "on a transformed field" }]
+                },
+                "amount": {
+                  "type": "string",
+                  "allOf": [{ "description": "numeric string" }]
+                },
+                "chained": {
+                  "type": "string",
+                  "allOf": [{ "description": "chained transform" }]
+                },
+                "optFirst": {
+                  "type": "string",
+                  "allOf": [{ "description": "optional then annotated" }]
+                },
+                "optSecond": {
+                  "type": "string",
+                  "allOf": [{ "description": "annotated then optional" }]
+                },
+                "encodedNumber": {
+                  "anyOf": [
+                    { "type": "number" },
+                    { "type": "string", "enum": ["Infinity", "-Infinity", "NaN"] }
+                  ],
+                  "allOf": [{ "description": "encoded number" }]
+                }
+              },
+              "required": ["trimmed", "amount", "chained", "encodedNumber"],
+              "additionalProperties": false
+            }
+          }
+        )
+
+        assertJsonSchemaDocument(
+          Schema.Tuple([Trimmed.annotateKey({ description: "tuple element" })]),
+          {
+            schema: {
+              "type": "array",
+              "prefixItems": [{
+                "type": "string",
+                "allOf": [{ "description": "tuple element" }]
+              }],
+              "minItems": 1,
+              "maxItems": 1
+            }
+          }
+        )
+      })
     })
 
     describe("optionalKey", () => {
