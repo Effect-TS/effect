@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import * as Clock from "effect/Clock"
 import * as Console from "effect/Console"
+import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -52,6 +53,48 @@ describe("TestClock", () => {
   })
 
   describe("warnings", { concurrent: false }, () => {
+    for (const cleanup of ["adjust", "close"] as const) {
+      it.live(
+        cleanup === "adjust"
+          ? "an adjustment created before the first sleep cancels its warning when run"
+          : "closing the clock scope interrupts a pending warning before returning",
+        () =>
+          Effect.gen(function*() {
+            const started = yield* Deferred.make<void>()
+            let cancelled = false
+            const live = yield* Clock.Clock
+            const sleeper = yield* Effect.scoped(Effect.gen(function*() {
+              const clock = yield* TestClock.make().pipe(
+                Effect.provideService(Clock.Clock, {
+                  ...live,
+                  sleep: () =>
+                    Deferred.succeed(started, undefined).pipe(
+                      Effect.andThen(Effect.never),
+                      Effect.onInterrupt(() =>
+                        Effect.sync(() => {
+                          cancelled = true
+                        })
+                      )
+                    )
+                })
+              )
+              const adjust = clock.adjust("1 second")
+              const child = yield* Effect.forkChild(clock.sleep(Duration.minutes(1)))
+              yield* Deferred.await(started)
+              assert.isFalse(cancelled)
+              if (cleanup === "adjust") {
+                yield* adjust
+                assert.isTrue(cancelled)
+              }
+              return child
+            }))
+            assert.isTrue(cancelled)
+            assert.isUndefined(sleeper.pollUnsafe())
+            yield* Fiber.interrupt(sleeper)
+          })
+      )
+    }
+
     for (const warning of ["not advancing the test clock", "still running without suspending"] as const) {
       it.live(`warnings bypass TestConsole - ${warning}`, () =>
         Effect.gen(function*() {
@@ -251,6 +294,23 @@ describe("TestClock", () => {
       yield* testClock.adjust(Duration.nanos(nanos))
       assert.strictEqual(testClock.monotonicTimeNanosUnsafe(), nanos)
       assert.strictEqual(testClock.currentTimeNanosUnsafe(), nanos)
+    }))
+
+  it.effect("reusing an adjustment observes new sleepers and preserves the exact delta", () =>
+    Effect.gen(function*() {
+      const clock = yield* TestClock.testClockWith(Effect.succeed)
+      const step = Duration.nanos(1_000_001n)
+      const adjust = clock.adjust(step)
+      for (const n of [1n, 2n]) {
+        const sleeper = yield* Effect.forkChild(clock.sleep(Duration.millis(1)))
+        yield* adjust
+        assert.strictEqual(sleeper.pollUnsafe()?._tag, "Success")
+        assert.strictEqual(clock.currentTimeNanosUnsafe(), n * 1_000_001n)
+        assert.strictEqual(clock.monotonicTimeNanosUnsafe(), n * 1_000_001n)
+      }
+      yield* clock.adjust(Duration.nanos(-5n))
+      assert.strictEqual(clock.currentTimeNanosUnsafe(), 1_999_997n)
+      assert.strictEqual(clock.monotonicTimeNanosUnsafe(), 2_000_002n)
     }))
 
   it.effect("adjust - keeps nanosecond access total after infinite durations", () =>

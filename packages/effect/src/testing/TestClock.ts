@@ -301,8 +301,8 @@ class TestClockImpl implements TestClock {
   readonly scheduler: TrackingScheduler
   // Sorted by descending timestamp, so `pop` wakes the earliest sleep first
   readonly sleeps: Array<SleepEntry> = []
-  readonly warningSemaphore = Semaphore.makeUnsafe(1)
-  readonly runSemaphore = Semaphore.makeUnsafe(1)
+  private warningSemaphore: Semaphore.Semaphore | undefined
+  private runSemaphore: Semaphore.Semaphore | undefined
   currentTimestamp = 0
   currentWallNanos = BigInt(0)
   currentMonotonicNanos = BigInt(0)
@@ -376,54 +376,66 @@ class TestClockImpl implements TestClock {
     const duration = Duration.fromInputUnsafe(input)
     const millis = Duration.toMillis(duration)
     const nanos = Number.isFinite(millis) ? Duration.toNanosUnsafe(duration) : undefined
-    return Effect.andThen(this.warningDone, this.run((timestamp) => timestamp + millis, nanos))
+    return Effect.andThen(Effect.suspend(this.warningDone), this.run((timestamp) => timestamp + millis, nanos))
   }
 
   readonly setTime = (timestamp: number): Effect.Effect<void> =>
-    Effect.andThen(this.warningDone, this.run(() => timestamp))
+    Effect.andThen(Effect.suspend(this.warningDone), this.run(() => timestamp))
 
   /**
    * Forks a fiber that will display a warning message if a test is using time
    * but is not advancing the `TestClock`.
    */
-  readonly warningStart: Effect.Effect<void> = this.warningSemaphore.withPermits(1)(
-    Effect.suspend(() => {
-      if (this.warningState._tag !== "Start") return Effect.void
-      return Effect.logWarning(warningMessage).pipe(
-        Effect.provideService(Console.Console, this.liveConsole),
-        Effect.delay(this.config.warningDelay),
-        this.withLive,
-        // Child fibers are interruptible by default; preserve the caller's mask.
-        Effect.forkChild,
-        // A test's Supervisor must not see the warning timer as a pending wait
-        Effect.provideService(Supervisor.Supervisor, undefined),
-        Effect.flatMap((fiber) =>
-          Effect.sync(() => {
-            this.warningState = WarningState.Pending({ fiber })
-          })
+  private get warningStart(): Effect.Effect<void> {
+    if (this.warningState._tag === "Done") return Effect.void
+    const semaphore = this.warningSemaphore ??= Semaphore.makeUnsafe(1)
+    return semaphore.withPermit(
+      Effect.suspend(() => {
+        if (this.warningState._tag !== "Start") return Effect.void
+        return Effect.logWarning(warningMessage).pipe(
+          Effect.provideService(Console.Console, this.liveConsole),
+          Effect.delay(this.config.warningDelay),
+          this.withLive,
+          // Child fibers are interruptible by default; preserve the caller's mask.
+          Effect.forkChild,
+          // A test's Supervisor must not see the warning timer as a pending wait
+          Effect.provideService(Supervisor.Supervisor, undefined),
+          Effect.flatMap((fiber) =>
+            Effect.sync(() => {
+              this.warningState = WarningState.Pending({ fiber })
+            })
+          )
         )
-      )
-    })
-  )
+      })
+    )
+  }
 
   /**
    * Cancels the warning message that is displayed if a test is using time but
    * is not advancing the `TestClock`.
    */
-  readonly warningDone: Effect.Effect<void> = this.warningSemaphore.withPermits(1)(
-    Effect.suspend(() => {
-      const state = this.warningState
-      if (state._tag === "Pending") {
-        return Fiber.interrupt(state.fiber).pipe(
-          Effect.andThen(Effect.sync(() => {
-            this.warningState = WarningState.Done()
-          }))
-        )
-      }
+  readonly warningDone = (): Effect.Effect<void> => {
+    // Until the first positive sleep there is no concurrent warning to cancel.
+    // Check at execution time, since an adjustment can precede a sleep.
+    if (this.warningSemaphore === undefined) {
       this.warningState = WarningState.Done()
       return Effect.void
-    })
-  )
+    }
+    return this.warningSemaphore.withPermit(
+      Effect.suspend(() => {
+        const state = this.warningState
+        if (state._tag === "Pending") {
+          return Fiber.interrupt(state.fiber).pipe(
+            Effect.andThen(Effect.sync(() => {
+              this.warningState = WarningState.Done()
+            }))
+          )
+        }
+        this.warningState = WarningState.Done()
+        return Effect.void
+      })
+    )
+  }
 
   runTracked(tracker: WakeTracker, f: () => void): void {
     const previous = this.currentTracker
@@ -469,7 +481,8 @@ class TestClockImpl implements TestClock {
   }
 
   run(step: (currentTimestamp: number) => number, adjustmentNanos?: bigint): Effect.Effect<void> {
-    return this.runSemaphore.withPermits(1)(runBody.call(this, step, adjustmentNanos))
+    const semaphore = this.runSemaphore ??= Semaphore.makeUnsafe(1)
+    return semaphore.withPermit(runBody.call(this, step, adjustmentNanos))
   }
 
   // Hides the internal state, which is circular and holds bigints. Own fields,
@@ -482,12 +495,16 @@ function testClockToJSON(this: TestClockImpl): unknown {
   return { _id: "TestClock", currentTimeMillis: this.currentTimeMillisUnsafe() }
 }
 
+// Each evaluation still starts a fresh child and waits for its yield.
+// A previously forked sleeper can register before we read the queue.
+const awaitScheduled = Effect.flatMap(Effect.forkChild(Effect.yieldNow), Fiber.await)
+
 const runBody = Effect.fnUntraced(function*(
   this: TestClockImpl,
   step: (currentTimestamp: number) => number,
   adjustmentNanos?: bigint
 ) {
-  yield* Fiber.await(yield* Effect.forkChild(Effect.yieldNow))
+  yield* awaitScheduled
   const initialWallNanos = this.currentWallNanos
   const initialMonotonicNanos = this.currentMonotonicNanos
   const endTimestamp = step(this.currentTimestamp)
@@ -498,13 +515,15 @@ const runBody = Effect.fnUntraced(function*(
     this.advanceTo(entry.timestamp)
     yield* this.wake(entry.latch)
   }
-  this.advanceTo(endTimestamp)
-  if (adjustmentNanos !== undefined && Number.isFinite(endTimestamp)) {
-    this.currentWallNanos = initialWallNanos + adjustmentNanos
-    if (adjustmentNanos > BigInt(0)) {
-      this.currentMonotonicNanos = initialMonotonicNanos + adjustmentNanos
-    }
+  if (adjustmentNanos === undefined || !Number.isFinite(endTimestamp)) {
+    this.advanceTo(endTimestamp)
+    return
   }
+  // An adjustment already has the exact delta. Converting the final
+  // millisecond timestamp back to nanos would round and then overwrite it.
+  this.currentTimestamp = endTimestamp
+  this.currentWallNanos = initialWallNanos + adjustmentNanos
+  if (adjustmentNanos > BigInt(0)) this.currentMonotonicNanos = initialMonotonicNanos + adjustmentNanos
 })
 
 class TrackingScheduler implements Scheduler.Scheduler {
@@ -548,7 +567,7 @@ const makeWithScheduler = Effect.fnUntraced(function*(
   options?: TestClock.Options
 ) {
   const testClock = new TestClockImpl(options, yield* Effect.context<never>())
-  yield* Effect.addFinalizer(() => testClock.warningDone)
+  yield* Effect.addFinalizer(testClock.warningDone)
   liveClocks.set(testClock, testClock.liveClock)
   return [testClock, testClock.scheduler] as const
 })
