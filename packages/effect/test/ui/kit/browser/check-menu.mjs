@@ -114,6 +114,20 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     initial
   )
 
+  for (const closeParent of [false, true]) {
+    const focus = await focusRings(page, url + "menu.html?filter" + (closeParent ? "&closeParentOnEsc" : ""), [
+      () => page.locator("#menu").press("ArrowUp"),
+      () => page.keyboard.press("ArrowRight"),
+      () => page.getByRole("searchbox").press("Escape")
+    ])
+    const open = await page.locator("[data-menu-popup][data-open]").count()
+    expect(
+      open === (closeParent ? 0 : 1) && focus.at(-1)?.[0] === (closeParent ? "#menu" : "More"),
+      "Escape in a submenu filter respects closeParentOnEsc=" + closeParent,
+      { open, focus }
+    )
+  }
+
   await page.goto(url + "menu.html?check")
   await page.locator("#menu").click()
   await page.getByRole("menuitem", { name: "More" }).click()

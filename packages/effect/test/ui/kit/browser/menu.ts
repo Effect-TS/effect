@@ -63,7 +63,13 @@ const Page = Html.component({
               menu.popup(h.div.class("popup")).children(
                 ...items.map(({ label, value }) => menu.item({ element: h.div, value }).children(label)),
                 Menu(h, {
-                  props: { open: model.more, items: more, parentItem: "more" },
+                  props: {
+                    open: model.more,
+                    items: more,
+                    parentItem: "more",
+                    query: search.has("filter") ? "" : undefined,
+                    closeParentOnEsc: search.has("closeParentOnEsc")
+                  },
                   onEmit: {
                     ...toggle("more"),
                     Picked: ({ value }) => Message.Picked({ value }),
@@ -76,6 +82,7 @@ const Page = Html.component({
                       menu.item({ element: submenu.submenuTrigger(h.div), value: "more" }).children("More"),
                       submenu.positioner(h.div).children(
                         submenu.popup(h.div.class("popup")).children(
+                          search.has("filter") ? submenu.input(h.input) : null,
                           ...more.map(({ label, value }) => submenu.item({ element: h.div, value }).children(label))
                         )
                       )

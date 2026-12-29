@@ -1783,8 +1783,6 @@ const watch = (
       }
       const field = input()
       if (field === null || event.target !== field || event.isComposing) return
-      // The input's handler takes every key, so its Escape is cancelled here for the document listener to skip.
-      if (event.key === "Escape" && !chord) return event.preventDefault()
       const item = current.active === null
         ? null
         : document.getElementById(current.active)
@@ -3736,7 +3734,15 @@ export const Menu = Html.component({
         )
     )
 
-    const input = p.part("input", (b) => {
+    const inputKey = (escape: boolean) => ({ alt, composing, ctrl, key, meta, shift }: Html.KeyPayload) =>
+      composing || alt || ctrl || meta || (key === "Escape") !== escape
+        ? undefined
+        : MenuMessage.PressedInputKey({ key, modified: shift })
+
+    // Cancel Escape before sending the message. The submenu can close before
+    // the positioner sees the key, leaving it for the document to handle again.
+    const inputEscape = p.part("input", (b) => b.on("keydown", inputKey(true), { preventDefault: open }))
+    const input = p.part(inputEscape, (b) => {
       inputDrawn = true
       const query = props.query ?? ""
       return b
@@ -3762,10 +3768,7 @@ export const Menu = Html.component({
         .value(query)
         .disabled(disabled)
         .on("input", ({ value }) => MenuMessage.ChangedInput({ value }))
-        .on("keydown", ({ alt, composing, ctrl, key, meta, shift }) =>
-          composing || alt || ctrl || meta
-            ? undefined
-            : MenuMessage.PressedInputKey({ key, modified: shift }))
+        .on("keydown", inputKey(false))
         .on("mousedown", MenuMessage.PressedInput())
         .on("focus", MenuMessage.FocusedInput())
         .on("blur", MenuMessage.BlurredInput())
