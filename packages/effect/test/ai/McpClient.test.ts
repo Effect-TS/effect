@@ -1343,6 +1343,36 @@ describe("McpClient skills", () => {
       }
     }))
 
+  // JSON writes every alias out, so nested aliases multiply: here to 9^6 items from under 300 bytes.
+  it.effect("should reject a SKILL.md whose YAML aliases expand without bound", () =>
+    Effect.gen(function*() {
+      const nineOf = (item: string) => `[${Array(9).fill(item).join(",")}]`
+      const nested = (levels: number) =>
+        Array.from({ length: levels }, (_, i) => `x${i}: &x${i} ${nineOf(i === 0 ? "0" : `*x${i - 1}`)}`)
+      const expanded = (levels: number): Record<string, unknown> => {
+        const fields: Record<string, unknown> = {}
+        let item: unknown = 0
+        for (let i = 0; i < levels; i++) fields[`x${i}`] = item = Array(9).fill(item)
+        return fields
+      }
+      for (const [levels, ok] of [[2, true], [6, false]] as const) {
+        const skill = McpSchema.Skill.make({
+          uri: "skill://refunds/SKILL.md",
+          frontmatter: { name: "refunds", description: "Process refunds", ...expanded(levels) } as any,
+          resources: "dynamic"
+        })
+        const text = ["---", "name: refunds", "description: Process refunds", ...nested(levels), "---", ""].join("\n")
+        const { client } = yield* scriptedSkills({
+          "resources/read": () => ({ contents: [{ uri: skill.uri, text }] })
+        })
+        const result = yield* client.readSkillResource({ skill, uri: skill.uri }).pipe(Effect.result)
+        assert.strictEqual(
+          result._tag === "Success" ? "Success" : result.failure.reason._tag,
+          ok ? "Success" : "ValidationError"
+        )
+      }
+    }))
+
   // Frontmatter is data: keys that look like Effect's equality protocols must compare as plain strings.
   it.effect("should read a SKILL.md whose matching frontmatter has protocol-looking keys", () =>
     Effect.gen(function*() {
