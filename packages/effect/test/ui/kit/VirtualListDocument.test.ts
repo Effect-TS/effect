@@ -1388,6 +1388,44 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("moves the visible rows only by the scroll when a row above resizes in the same frame", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const order of ["scroll", "resize"] as const) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 18, size: 20 }
+          const { item, relayout, scrollTo } = yield* Steps([{ count: 100 }], { tall })
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(400)
+          yield* tick
+          yield* tick
+          assert.strictEqual(item(20).getBoundingClientRect().top, 0)
+
+          const deliver = () => {
+            if (order === "scroll") {
+              relayout()
+              notify(item(18))
+            } else {
+              notify(item(18))
+              relayout()
+            }
+          }
+
+          tall.size = 220
+          viewport.scrollTop -= 10
+          deliver()
+          yield* tick
+          assert.closeTo(item(20).getBoundingClientRect().top, 10, 0.01)
+
+          tall.size = 20
+          viewport.scrollTop += 10
+          deliver()
+          yield* tick
+          assert.closeTo(item(20).getBoundingClientRect().top, 0, 0.01)
+        }))
+      }
+    }))
+
   it.effect("keeps the visible row in place when a row above shrinks and clamps the scroll", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
