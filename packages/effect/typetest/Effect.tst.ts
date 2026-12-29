@@ -1134,6 +1134,180 @@ describe("Effect.fn", () => {
   })
 })
 
+describe("Effect.fn defaulted parameters", () => {
+  it("infers inline generator parameters from their initializers", () => {
+    type Expected = (s?: string) => Effect.Effect<string>
+    expect(
+      Effect.fn("span")(function*(s = "") {
+        expect(s).type.toBe<string>()
+        return s.toUpperCase()
+      })
+    ).type.toBe<Expected>()
+    expect(Effect.fn(function*(s = "") {
+      return s.toUpperCase()
+    })).type.toBe<Expected>()
+    expect(Effect.fnUntraced(function*(s = "") {
+      return s.toUpperCase()
+    })).type.toBe<Expected>()
+    expect(Effect.fnUntracedEager(function*(s = "") {
+      return s.toUpperCase()
+    })).type.toBe<Expected>()
+  })
+
+  it("infers inline function parameters from their initializers", () => {
+    type Expected = (s?: string) => Effect.Effect<string>
+    expect(Effect.fn("span")((s = "") => Effect.succeed(s.toUpperCase()))).type.toBe<Expected>()
+    expect(Effect.fn(function(s = "") {
+      return Effect.succeed(s.toUpperCase())
+    })).type.toBe<Expected>()
+  })
+
+  it("alongside annotated and optional parameters", () => {
+    const fn = Effect.fnUntraced(function*(n: number, s = "", options = { trim: true }, b?: boolean) {
+      return [n, s, options.trim, b] as const
+    })
+    expect(fn).type.toBe<
+      (
+        n: number,
+        s?: string,
+        options?: { trim: boolean },
+        b?: boolean
+      ) => Effect.Effect<readonly [number, string, boolean, boolean | undefined]>
+    >()
+  })
+
+  it("with this and self", () => {
+    const withThis = Effect.fn("span")(function*(this: { readonly value: number }, s = "") {
+      return [this.value, s] as const
+    })
+    expect(withThis).type.toBe<
+      (this: { readonly value: number }, s?: string) => Effect.Effect<readonly [number, string]>
+    >()
+    const withSelf = Effect.fn("span")({ self: { value: 1 } }, function*(s = "") {
+      return [this.value, s] as const
+    })
+    expect(withSelf).type.toBe<(s?: string) => Effect.Effect<readonly [number, string]>>()
+  })
+
+  it("alongside annotated rest parameters", () => {
+    const fn = Effect.fnUntraced(function*(s = "", ...rest: Array<number>) {
+      return [s, rest] as const
+    })
+    expect(fn).type.toBe<(s?: string, ...rest: Array<number>) => Effect.Effect<readonly [string, Array<number>]>>()
+    expect(fn).type.toBeCallableWith()
+    expect(fn).type.toBeCallableWith("a", 1, 2)
+    expect(fn).type.not.toBeCallableWith(1)
+    expect(fn).type.not.toBeCallableWith("a", "b")
+  })
+
+  it("checks caller arguments", () => {
+    const traced = Effect.fn("span")(function*(s = "") {
+      return s
+    })
+    expect(traced).type.toBeCallableWith()
+    expect(traced).type.toBeCallableWith("a")
+    expect(traced).type.not.toBeCallableWith(42)
+
+    const untraced = Effect.fnUntraced(function*(n: number, s = "") {
+      return s.repeat(n)
+    })
+    expect(untraced).type.toBeCallableWith(1)
+    expect(untraced).type.toBeCallableWith(1, "a")
+    expect(untraced).type.not.toBeCallableWith()
+    expect(untraced).type.not.toBeCallableWith(1, 42)
+
+    const eager = Effect.fnUntracedEager(function*(s = "") {
+      return s
+    })
+    expect(eager).type.toBeCallableWith()
+    expect(eager).type.not.toBeCallableWith(42)
+  })
+
+  // Callers cannot omit `s` in these cases because pipe arguments also infer `Args`, which drops
+  // the optionality of annotated parameters as well.
+  it("with pipe arguments", () => {
+    const traced = Effect.fn("span")(
+      function*(s = "") {
+        expect(s).type.toBe<string>()
+        return s.length
+      },
+      (effect, s) => {
+        expect(effect).type.toBe<Effect.Effect<number>>()
+        expect(s).type.toBe<string | undefined>()
+        return effect
+      }
+    )
+    expect(traced).type.toBeCallableWith("a")
+    expect(traced).type.not.toBeCallableWith(42)
+
+    const untraced = Effect.fnUntraced(
+      function*(n: number, s = "") {
+        expect(s).type.toBe<string>()
+        return s.repeat(n)
+      },
+      Effect.map((x) => {
+        expect(x).type.toBe<string>()
+        return x.length
+      }),
+      Effect.orDie,
+      (effect, n, s) => {
+        expect(effect).type.toBe<Effect.Effect<number>>()
+        expect(n).type.toBe<number>()
+        expect(s).type.toBe<string | undefined>()
+        return effect
+      }
+    )
+    expect(untraced).type.toBeCallableWith(1, "a")
+    expect(untraced).type.not.toBeCallableWith(1, 42)
+  })
+
+  it("prefers the contextual parameter type", () => {
+    const fn: (s: "a" | "b") => Effect.Effect<"a" | "b"> = Effect.fnUntraced(function*(s = "a") {
+      expect(s).type.toBe<"a" | "b">()
+      return s
+    })
+    expect(fn).type.toBeCallableWith("a")
+  })
+})
+
+describe("Effect.fn explicit type arguments", () => {
+  it("with one pipe argument", () => {
+    const untraced = Effect.fnUntraced<never, string, [string], number>(function*(s: string) {
+      return s
+    }, () => 1)
+    expect(untraced).type.toBe<(s: string) => number>()
+
+    const traced = Effect.fn("span")<never, string, [string], number>(function*(s: string) {
+      return s
+    }, () => 1)
+    expect(traced).type.toBe<(s: string) => number>()
+  })
+
+  it("with several pipe arguments", () => {
+    const fn = Effect.fnUntraced<never, string, [string], number, boolean, bigint>(
+      function*(s: string) {
+        return s
+      },
+      () => 1,
+      (n) => n > 0,
+      (b) => b ? 1n : 0n
+    )
+    expect(fn).type.toBe<(s: string) => bigint>()
+  })
+
+  it("with self", () => {
+    type Self = { readonly value: number }
+    const fn = Effect.fnUntraced<Self, never, number, [number], string>(
+      { self: { value: 1 } },
+      function*(n: number) {
+        return this.value + n
+      },
+      () => "a"
+    )
+    expect(fn).type.toBe<(n: number) => string>()
+  })
+})
+
 describe("Effect.partition", () => {
   it("data-first", () => {
     const result = Effect.partition(
