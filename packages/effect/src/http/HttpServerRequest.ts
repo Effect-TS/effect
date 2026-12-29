@@ -605,7 +605,7 @@ class ServerRequestImpl extends Inspectable.Class implements HttpServerRequest {
   get json(): Effect.Effect<Schema.Json, HttpServerError> {
     return Effect.flatMap(this.text, (text) =>
       Effect.try({
-        try: () => JSON.parse(text) as Schema.Json,
+        try: () => (text === "" ? null : JSON.parse(text)) as Schema.Json,
         catch: (cause) =>
           new HttpServerError({
             reason: new RequestParseError({
