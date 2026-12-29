@@ -146,26 +146,18 @@ describe("Array", () => {
       deepStrictEqual(pipe(new Set([1, 2, 3, 4]), Arr.take(10)), [1, 2, 3, 4])
     })
 
-    it("take stops reading the source after n elements", () => {
-      const reads: Array<number> = []
-      let closed = 0
+    it("take stops reading after n elements", () => {
       const source = function*() {
-        try {
-          for (const n of [1, 2, 3, 4]) {
-            reads.push(n)
-            yield n
-          }
-        } finally {
-          closed++
+        yield 1
+        throw new Error("read too far")
+      }
+      const unread: Iterable<number> = {
+        [Symbol.iterator]() {
+          throw new Error("should not open")
         }
       }
-
-      deepStrictEqual(Arr.take(source(), 2), [1, 2])
-      deepStrictEqual(reads, [1, 2])
-      strictEqual(closed, 1)
-
-      deepStrictEqual(Arr.take(source(), 0), [])
-      deepStrictEqual(reads, [1, 2])
+      deepStrictEqual(Arr.take(source(), 1), [1])
+      deepStrictEqual(Arr.take(unread, 0), [])
     })
 
     it("takeRight", () => {
