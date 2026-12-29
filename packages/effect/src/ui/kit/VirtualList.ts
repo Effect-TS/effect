@@ -526,6 +526,7 @@ const TrackVirtualList = Mount.makeStream(
           readonly id: string
           readonly top: number
           readonly placed: number
+          readonly native: boolean
         } | null = null
         // Closest measured distance to the end since the last scroll or follow.
         // Infinity prevents following before a visible report measures the gap.
@@ -576,21 +577,32 @@ const TrackVirtualList = Mount.makeStream(
 
         // Positions run along the scroll axis, from the right edge in RTL.
         let flip = 1
-        const startOf = (rect: DOMRectReadOnly) => args.horizontal ? flip > 0 ? rect.left : -rect.right : rect.top
-        const sizeOf = (rect: DOMRectReadOnly) => args.horizontal ? rect.width : rect.height
+        // CSS zoom and transforms scale rects but not scroll offsets, so rects are divided by this.
+        let scale = 1
+        const startOf = (rect: DOMRectReadOnly) =>
+          (args.horizontal ? flip > 0 ? rect.left : -rect.right : rect.top) / scale
+        const sizeOf = (rect: DOMRectReadOnly) => (args.horizontal ? rect.width : rect.height) / scale
         const endOf = (rect: DOMRectReadOnly) => startOf(rect) + sizeOf(rect)
         const clientSize = (element: Element) => args.horizontal ? element.clientWidth : element.clientHeight
         const scrollRoom = (element: Element) =>
           (args.horizontal ? element.scrollWidth : element.scrollHeight) -
           clientSize(element)
+        // `offsetHeight` is rounded, so a difference below 1px isn't a scale.
+        const rescale = () => {
+          scale = 1
+          if (viewport === null) return
+          const size = args.horizontal ? viewport.offsetWidth : viewport.offsetHeight
+          const shown = sizeOf(viewport.getBoundingClientRect())
+          if (size > 0 && shown > 0 && Math.abs(shown - size) >= 1) scale = shown / size
+        }
         // Where the content box of `element` starts.
         const innerStart = (element: Element) => {
           const rect = element.getBoundingClientRect()
           return !args.horizontal
-            ? rect.top + element.clientTop
+            ? startOf(rect) + element.clientTop
             : flip > 0
-            ? rect.left + element.clientLeft
-            : -(rect.left + element.clientLeft + element.clientWidth)
+            ? startOf(rect) + element.clientLeft
+            : endOf(rect) - element.clientLeft - element.clientWidth
         }
 
         const listTop = () => innerStart(list) - (list === viewport ? scrollTop() : 0)
@@ -610,6 +622,9 @@ const TrackVirtualList = Mount.makeStream(
             height
           }
         }
+
+        // A sticky row stays put as the list scrolls, so it can't tell where the list is.
+        const sticky = (item: HTMLElement) => window.getComputedStyle(item).position === "sticky"
 
         const box = () =>
           viewport === null
@@ -681,25 +696,33 @@ const TrackVirtualList = Mount.makeStream(
 
         const placement = (top: number) => listTop() - top
 
+        // Without a `viewport` part, the browser anchors to content in view after the list.
+        const nativeAnchor = () => ownViewport === null && toEnd() < -0.5
+
         const capture = () => {
           anchor = null
           if (hidden()) return
           const top = box().top
           const placed = placement(top)
+          const native = nativeAnchor()
+          let edge = top + 0.5
           // Above the list on the page, keep the scroll offset rather than follow a row.
           if (viewport === null && placed > 0.5) return
           for (const item of itemsOf()) {
             const rect = placedAt(item)
             // With an absolute layout, a row that grew covers the next ones until they move.
             if (anchor !== null && !(args.absolute && rect.top <= top + 0.5)) return
-            anchor = rect.bottom > top + 0.5 ? { id: identity(item), top: rect.top - top, placed } : null
+            if (rect.bottom <= edge) anchor = null
+            // The first row to show starts or continues below a sticky one.
+            else if (sticky(item)) edge = rect.bottom + 0.5
+            else anchor = { id: identity(item), top: rect.top - top, placed, native }
           }
         }
 
         const keepAnchor = (clamp = false, scrolled = 0) => {
           if (anchor === null || hidden()) return false
-          // The browser anchors to content in view after the list, and has moved the scroll already.
-          if (scrolled !== 0 && ownViewport === null && toEnd() < -0.5) return false
+          // The browser may have corrected the scroll already, before that content left the view.
+          if (scrolled !== 0 && (anchor.native || nativeAnchor())) return false
           const { id, placed, top } = anchor
           const item = itemsOf().find((item) => identity(item) === id)
           if (item === undefined) return false
@@ -709,6 +732,8 @@ const TrackVirtualList = Mount.makeStream(
           const delta = rect.top - view - target
           // A clamp stops at the end, so only undoing a real scroll would move forward.
           if (clamp && delta >= 0.5) return false
+          // Scroll offsets can be rounded, and correcting that would cut a wheel or momentum scroll short.
+          if (scrolled !== 0 && Math.abs(delta) <= 1) return false
           const to = scrollTop() + delta
           scrollBy(delta)
           const nextPlaced = placement(view)
@@ -717,7 +742,7 @@ const TrackVirtualList = Mount.makeStream(
             (viewport === null && nextPlaced > 0.5)
           ) return false
           // Keep the fractional target so whole-pixel rounding can't accumulate.
-          anchor = { id, top: target, placed: nextPlaced }
+          anchor = { id, top: target, placed: nextPlaced, native: nativeAnchor() }
           return true
         }
 
@@ -729,7 +754,7 @@ const TrackVirtualList = Mount.makeStream(
             // In a row gap, keep the next item with a negative offset. Farther away
             // the viewport may be over items that aren't rendered.
             if (top > start + args.gap + 0.5) return null
-            if (rect.bottom - zero > start) {
+            if (rect.bottom - zero > start && !sticky(item)) {
               return { ...refOf(item), offset: start - top }
             }
           }
@@ -1027,6 +1052,7 @@ const TrackVirtualList = Mount.makeStream(
         const step = (now: number) => {
           glide = 0
           if (moved()) return onScroll()
+          rescale()
           const delta = toEnd()
           const by = Math.max(
             1,
@@ -1064,6 +1090,7 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
+          rescale()
           // Already-seen scrolls, clamps and input-free shifts (e.g. a regrown clamp) go through sync.
           if (
             scrollTop() === seen || clamped() ||
@@ -1135,6 +1162,7 @@ const TrackVirtualList = Mount.makeStream(
           } else if (ownViewport !== prevOwn) {
             watchOutside()
           }
+          rescale()
           observeOnly(
             framed,
             new Set(viewport === null || viewport === list ? [] : [viewport])
