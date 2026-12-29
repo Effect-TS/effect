@@ -629,6 +629,8 @@ const redactQuery = (query: string, redactedNames: ReadonlyArray<string | RegExp
   }).join("&")
 
 const decodeQueryKey = (key: string): string => {
+  // URL parsers drop tabs and newlines, so `si\tg` is sent as `sig`
+  key = key.replace(/[\t\n\r]/g, "")
   if (!key.includes("%") && !key.includes("+")) return key
   try {
     return decodeURIComponent(key.replace(/\+/g, " "))
