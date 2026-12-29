@@ -51,11 +51,14 @@ const isQuoted = (value: string): boolean =>
   ((value.startsWith("\"") && value.endsWith("\"")) ||
     (value.startsWith("'") && value.endsWith("'")))
 
-const unquote = (input: string | undefined): string => {
+const unquote = (input: string | undefined, parseJson = true): string => {
   let value = (input ?? "").trim()
   if (isQuoted(value)) {
     if (value[0] === "'") {
       value = value.slice(1, -1)
+      if (!parseJson) {
+        return value
+      }
     }
     try {
       return JSON.parse(value)
@@ -112,7 +115,7 @@ export const parse = (input: string): Record<string, unknown> => {
 
     const sectionMatch = sectionPattern.exec(line)
     if (sectionMatch !== null) {
-      const section = unquote(sectionMatch[1])
+      const section = unquote(sectionMatch[1], false)
       if (section === "__proto__") {
         current = Object.create(null)
       } else {
@@ -129,7 +132,7 @@ export const parse = (input: string): Record<string, unknown> => {
       continue
     }
 
-    const rawKey = unquote(propertyMatch[1])
+    const rawKey = unquote(propertyMatch[1], false)
     const array = rawKey.length > 2 && rawKey.endsWith("[]")
     const key = array ? rawKey.slice(0, -2) : rawKey
     if (key === "__proto__") {

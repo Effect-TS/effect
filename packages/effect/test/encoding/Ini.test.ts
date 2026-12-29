@@ -83,4 +83,37 @@ k=v
       }
     )
   })
+
+  it("keeps single-quoted keys and section names literal while preserving value decoding", () => {
+    assert.deepStrictEqual(
+      Ini.parse(`
+'null'=value
+'[1,2]'=list
+'{"a":1}'=obj
+obj='{"a":1}'
+port='8080'
+flag=true
+disabled=false
+empty=null
+escaped="line1\\nline2"
+
+['null']
+k=v
+
+[obj.child]
+b=2
+`),
+      {
+        null: { k: "v" },
+        "[1,2]": "list",
+        "{\"a\":1}": "obj",
+        obj: { a: 1, child: { b: "2" } },
+        port: 8080,
+        flag: true,
+        disabled: false,
+        empty: null,
+        escaped: "line1\nline2"
+      }
+    )
+  })
 })
