@@ -1267,7 +1267,8 @@ export const http: (options: {
     ) {
       const match = Effect.fnUntraced(function*(message: McpSchema.JsonRpcMessage) {
         if (isRequest(message)) {
-          yield* notify(replyToServer(message))
+          // A server that refuses the reply can still complete the request.
+          yield* notify(replyToServer(message)).pipe(Effect.ignore)
           return undefined
         }
         if (!isResponse(message)) return undefined
