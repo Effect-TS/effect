@@ -536,6 +536,7 @@ export const Calendar = Html.component({
         return $.model
       }
       return $.evolve({
+        ...($.model.focused ? {} : shownOf($.props)),
         focusedDay: date,
         focused: true,
         pendingFocus: null,
