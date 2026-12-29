@@ -43,7 +43,7 @@ const TOUCH_MEDIA_QUERY = "(hover: none) and (pointer: coarse)"
 
 const SearchLayout = Schema.Literals(["Landing", "Search"])
 
-const Visible = Schema.Struct({ first: Schema.Number, last: Schema.Number })
+const Visible = Schema.Struct({ first: Schema.Finite, last: Schema.Finite })
 
 const Popup = Schema.Literals([
   "Cart",
@@ -81,7 +81,7 @@ export const AppModel = Schema.Struct({
   query: Schema.String,
   layout: SearchLayout,
   visible: Visible,
-  pages: Schema.Array(Schema.Number),
+  pages: Schema.Array(Schema.Finite),
   catalog: Schema.Boolean,
   tldFilter: TldFilter,
   availability: AvailabilityFilter,
@@ -142,7 +142,7 @@ const withVisiblePages = (model: AppModel): AppModel => {
     index <= last;
     index++
   ) {
-    pages.add(pageOfTld(listings[index]!.tld))
+    pages.add(pageOfTld(listings[index].tld))
   }
   return pages.size === model.pages.length
     ? model
@@ -863,7 +863,7 @@ const ResultsList = AppDef.fragment((
               )
           ).children(
             virtualList.items.map((index) => {
-              const listing = results[index]!
+              const listing = results[index]
               return virtualList.item({
                 element: h.li
                   .key(listing.name)

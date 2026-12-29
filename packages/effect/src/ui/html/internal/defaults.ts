@@ -574,6 +574,7 @@ export const keyPayload = (
   meta: details?.meta === true,
   composing: details?.composing === true,
   repeat: details?.repeat === true,
+  pressedElsewhere: details?.pressedElsewhere === true,
   editable: details?.editable ?? isEditable(path),
   selectionStart: details?.selectionStart ?? null,
   selectionEnd: details?.selectionEnd ?? null

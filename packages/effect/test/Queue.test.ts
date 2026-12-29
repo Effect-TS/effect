@@ -1008,6 +1008,37 @@ describe("Queue", () => {
       assert.strictEqual(next, 2)
     }))
 
+  it.effect("zero-capacity waiting takers receive pending offers", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(0)
+      yield* Effect.forkChild(Queue.takeAll(queue), { startImmediately: true })
+      const taker = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
+      yield* Effect.forkChild(Queue.offerAll(queue, [1, 2, 3]), { startImmediately: true })
+      yield* Effect.yieldNow
+
+      assert.deepStrictEqual(taker.pollUnsafe(), Exit.succeed(3))
+    }))
+
+  it.effect("a resumed producer does not offer ahead of a pending offer", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(2)
+      yield* Queue.offerAll(queue, [1, 2])
+      yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 3), Queue.offer(queue, 5)), { startImmediately: true })
+      yield* Effect.forkChild(Queue.offer(queue, 4), { startImmediately: true })
+      yield* Queue.takeAll(queue)
+
+      assert.deepStrictEqual(yield* Queue.takeAll(queue), [3, 4])
+    }))
+
+  it.effect("zero-capacity peek views a pending offer", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(0)
+      yield* Effect.forkChild(Queue.offer(queue, 1), { startImmediately: true })
+      const peeked = yield* Effect.forkChild(Queue.peek(queue), { startImmediately: true })
+
+      assert.deepStrictEqual(peeked.pollUnsafe(), Exit.succeed(1))
+    }))
+
   it.effect("clear preserves a defect merged with Done", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.unbounded<number, Cause.Done>()

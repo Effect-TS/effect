@@ -16,9 +16,11 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Effectable from "effect/Effectable"
 import * as Fiber from "effect/Fiber"
+import { constVoid } from "effect/Function"
 import * as Layer from "effect/Layer"
 import * as MutableRef from "effect/MutableRef"
 import * as Reactivity from "effect/reactivity/Reactivity"
+import * as Scheduler from "effect/Scheduler"
 import * as Semaphore from "effect/Semaphore"
 import * as IndexedDb from "./IndexedDb.ts"
 import * as IndexedDbQueryBuilder from "./IndexedDbQueryBuilder.ts"
@@ -297,6 +299,14 @@ export type AnySchema = IndexedDbSchema<
 /**
  * Creates the initial `IndexedDbSchema` from a version and an initialization migration run during database upgrade.
  *
+ * **Gotchas**
+ *
+ * The browser commits the upgrade as soon as a migration waits for anything
+ * other than its own queries, such as `Effect.sleep` or a network request.
+ * Fibers of a migration resume in microtasks to keep the upgrade open, so
+ * polling with `Effect.yieldNow` blocks the page. Wait for a fiber or a
+ * `Deferred` instead.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -488,14 +498,28 @@ const layer = <DatabaseName extends string>(
             ),
             Effect.provideService(IndexedDbQueryBuilder.IndexedDbTransaction, transaction)
           )
-          fiber = runForkWith(effect)
+          // The transaction commits once control returns to the event loop with no
+          // pending requests, so fibers have to resume in microtasks. Fibers that
+          // outlive the migration go back to the previous scheduler.
+          let migrating = true
+          const dispatcher = Context.get(context, Scheduler.Scheduler).makeDispatcher()
+          const scheduler = new Scheduler.MixedScheduler("async", (f) => {
+            if (migrating) queueMicrotask(f)
+            else dispatcher.scheduleTask(f, 0)
+            return constVoid
+          })
+          fiber = runForkWith(effect, { scheduler })
           fiber.addObserver((exit) => {
+            migrating = false
             if (exit._tag === "Failure") {
-              transaction.abort()
+              try {
+                transaction.abort()
+              } catch {
+                // The transaction has already finished
+              }
               resume(exit)
             }
           })
-          fiber.currentDispatcher.flush()
         }
 
         request.onsuccess = (event) => {

@@ -246,11 +246,11 @@ describe("HtmlScene", () => {
         `compositionend {"value":"Ada"}`,
         `change {"value":"Ada","checked":false,"files":[],"composing":false,"inputType":"","selectionStart":null,"selectionEnd":null}`,
         `change {"value":"Ada","checked":false,"files":[],"composing":false,"inputType":"insertReplacementText","selectionStart":null,"selectionEnd":null}`,
-        `keydown {"key":"a","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"editable":true,"selectionStart":null,"selectionEnd":null}`,
-        `keydown {"key":"∑","code":"KeyW","shift":false,"ctrl":false,"alt":true,"meta":false,"composing":true,"repeat":true,"editable":false,"selectionStart":1,"selectionEnd":3}`,
-        `keydown {"key":" ","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"editable":false,"selectionStart":null,"selectionEnd":null}`,
-        `keydown {"key":"g","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"editable":true,"selectionStart":null,"selectionEnd":null}`,
-        `keydown {"key":"g","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"editable":false,"selectionStart":null,"selectionEnd":null}`
+        `keydown {"key":"a","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"pressedElsewhere":false,"editable":true,"selectionStart":null,"selectionEnd":null}`,
+        `keydown {"key":"∑","code":"KeyW","shift":false,"ctrl":false,"alt":true,"meta":false,"composing":true,"repeat":true,"pressedElsewhere":false,"editable":false,"selectionStart":1,"selectionEnd":3}`,
+        `keydown {"key":" ","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"pressedElsewhere":false,"editable":false,"selectionStart":null,"selectionEnd":null}`,
+        `keydown {"key":"g","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"pressedElsewhere":false,"editable":true,"selectionStart":null,"selectionEnd":null}`,
+        `keydown {"key":"g","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"pressedElsewhere":false,"editable":false,"selectionStart":null,"selectionEnd":null}`
       ]
     )
   })

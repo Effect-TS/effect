@@ -168,19 +168,30 @@ function mapMembers<Members extends ReadonlyArray<Schema.Constraint>, To extends
   const members = f(this.members)
   return makeUnion(
     SchemaAST.union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : undefined),
-    members
+    { members }
   )
 }
 
 /** @internal */
 export const makeUnion: <Members extends ReadonlyArray<Schema.Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
-  members: Members
-) => Schema.Union<Members> = makeBuilder((self, members) => {
-  self.members = members
+  input: { readonly members: Members }
+) => Schema.Union<Members> = makeBuilder((self, input) => {
+  Object.assign(self, input)
   self.mapMembers = mapMembers
-  return members
+  return input
 })
+
+/**
+ * Adds fields to a union in place, and to its input so that rebuilding restores them.
+ *
+ * @internal
+ */
+export function extendUnion(self: any, fields: object): any {
+  // The fields are derived from the current members, so keep those even when a subclass overrides them.
+  self[RebuildInput] = { ...self[RebuildInput], members: self.members, ...fields }
+  return Object.assign(self, fields)
+}
 
 /** @internal */
 export const makeDecodeTo: <To extends Schema.Constraint, From extends Schema.Constraint, RD, RE>(
