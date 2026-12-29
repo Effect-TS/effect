@@ -612,6 +612,41 @@ describe("Combobox", () => {
       scene.fire(input, "keydown", key("Escape")).expectIgnored()
     }))
 
+  it.effect("autoHighlight falls back to the first item when new items drop the highlighted one", () =>
+    Effect.gen(function*() {
+      const props: ComboboxProps = {
+        ...base,
+        open: true,
+        filter: "none",
+        autoHighlight: true,
+        items: fruits.slice(0, 2)
+      }
+      const scene = yield* shown(props)
+      assert.isNull(partsOf(scene).highlighted)
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("apple", 0))
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("apricot", 1))
+      scene.props({ ...props, items: [fruits[0]!, fruits[2]!] })
+      assert.strictEqual(partsOf(scene).highlighted, "apple")
+      assert.strictEqual(
+        scene.get(input).attrs?.["aria-activedescendant"],
+        scene.get(item("apple")).attrs?.id
+      )
+      assert.strictEqual(scene.get(item("apple")).attrs?.["data-highlighted"], "")
+      scene.fire(input, "keydown", key("Enter")).emitted(
+        picked("apple"),
+        edited("Apple", "item-press"),
+        dismissed("item-press")
+      ).expectDefaultPrevented()
+      scene.props({
+        ...props,
+        open: false,
+        value: "apple",
+        inputValue: "Apple",
+        items: [fruits[2]!]
+      })
+      assert.isNull(partsOf(scene).highlighted)
+    }))
+
   it.effect("freezes the filter during exit, restores the selected label on dismiss, and deselects when cleared", () =>
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(Combobox, base, standIn)
