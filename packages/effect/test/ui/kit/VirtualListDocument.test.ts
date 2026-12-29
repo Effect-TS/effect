@@ -1426,6 +1426,55 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("moves absolute rows only by the scroll when a row above grows in the same frame", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const tall = { index: 18, size: 20 }
+      const { item, relayout, scrollTo, scrollTop } = yield* Steps([{ count: 100, layout: "absolute" }], { tall })
+      const topOf = (index: number) =>
+        Number(/translateY\((-?[\d.]+)px\)/.exec(item(index).style.transform)![1]) - scrollTop()
+      scrollTo(400)
+      yield* tick
+      yield* tick
+      assert.strictEqual(topOf(20), 0)
+
+      tall.size = 220
+      scrollTo(390)
+      notify(item(18))
+      yield* tick
+      yield* tick
+      relayout()
+      yield* tick
+      assert.closeTo(topOf(20), 10, 0.01)
+    }))
+
+  it.effect("doesn't correct growth twice when the browser anchors to content after the list", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const order of ["scroll", "resize"] as const) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const tall = { index: 73, size: 20 }
+          const { item, relayout, scrollTo, scrollTop } = yield* Steps([{ count: 100 }], {
+            page: true,
+            trailing: 300,
+            tall
+          })
+          scrollTo(1500)
+          yield* tick
+          yield* tick
+          const before = item(80).getBoundingClientRect().top
+
+          tall.size = 220
+          document.documentElement.scrollTop = scrollTop() + 200
+          if (order === "scroll") relayout()
+          notify(item(73))
+          if (order === "resize") relayout()
+          yield* tick
+          assert.closeTo(item(80).getBoundingClientRect().top, before, 0.01)
+        }))
+      }
+    }))
+
   it.effect("keeps the visible row in place when a row above shrinks and clamps the scroll", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers

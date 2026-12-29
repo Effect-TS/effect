@@ -679,7 +679,7 @@ const TrackVirtualList = Mount.makeStream(
           return endOf(list.getBoundingClientRect()) - top - height
         }
 
-        const placement = (top: number) => list === viewport ? 0 : listTop() - top
+        const placement = (top: number) => listTop() - top
 
         const capture = () => {
           anchor = null
@@ -690,20 +690,21 @@ const TrackVirtualList = Mount.makeStream(
           if (viewport === null && placed > 0.5) return
           for (const item of itemsOf()) {
             const rect = placedAt(item)
-            if (rect.bottom > top + 0.5) {
-              anchor = { id: identity(item), top: rect.top - top, placed }
-              return
-            }
+            // With an absolute layout, a row that grew covers the next ones until they move.
+            if (anchor !== null && !(args.absolute && rect.top <= top + 0.5)) return
+            anchor = rect.bottom > top + 0.5 ? { id: identity(item), top: rect.top - top, placed } : null
           }
         }
 
-        const keepAnchor = (clamp = false) => {
+        const keepAnchor = (clamp = false, scrolled = 0) => {
           if (anchor === null || hidden()) return false
+          // The browser anchors to content in view after the list, and has moved the scroll already.
+          if (scrolled !== 0 && ownViewport === null && toEnd() < -0.5) return false
           const { id, placed, top } = anchor
           const item = itemsOf().find((item) => identity(item) === id)
           if (item === undefined) return false
           const view = box().top
-          const target = top + (placed < -0.5 ? 0 : placement(view) - placed)
+          const target = top + (placed < -0.5 ? -scrolled : placement(view) - placed)
           const rect = placedAt(item)
           const delta = rect.top - view - target
           // A clamp stops at the end, so only undoing a real scroll would move forward.
@@ -712,7 +713,7 @@ const TrackVirtualList = Mount.makeStream(
           scrollBy(delta)
           const nextPlaced = placement(view)
           if (
-            Math.abs(scrollTop() - to) > 1 || target + rect.height <= 0.5 ||
+            scrolled !== 0 || Math.abs(scrollTop() - to) > 1 || target + rect.height <= 0.5 ||
             (viewport === null && nextPlaced > 0.5)
           ) return false
           // Keep the fractional target so whole-pixel rounding can't accumulate.
@@ -1071,7 +1072,10 @@ const TrackVirtualList = Mount.makeStream(
             sync()
             return startScroll()
           }
+          // Correct what grew or shrank since the last capture, but not the scroll.
+          const scrolled = scrollTop() - seen
           interrupted()
+          keepAnchor(false, scrolled)
           startScroll()
           capture()
           gap = Infinity
@@ -1197,7 +1201,7 @@ const TrackVirtualList = Mount.makeStream(
             } else {
               halt()
               // Keep the anchor through a clamp, unless at the end, but never undo a scroll.
-              kept = (back === 0 || (clamp && !ended)) && keepAnchor(clamp)
+              kept = !(clamp && ended) && keepAnchor(clamp, clamp ? 0 : -back)
               // Measure the gap again, so rounding doesn't count as the end moving away.
               if (kept && clamp && toEnd() <= gap + 1.5) gap = Infinity
             }
