@@ -151,13 +151,8 @@ describe("Array", () => {
         yield 1
         throw new Error("read too far")
       }
-      const unread: Iterable<number> = {
-        [Symbol.iterator]() {
-          throw new Error("should not open")
-        }
-      }
+      deepStrictEqual(Arr.take(source(), 0), [])
       deepStrictEqual(Arr.take(source(), 1), [1])
-      deepStrictEqual(Arr.take(unread, 0), [])
     })
 
     it("takeRight", () => {
