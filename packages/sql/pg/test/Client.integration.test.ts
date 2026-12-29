@@ -125,6 +125,18 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       assert.deepStrictEqual(yield* sql`SELECT ${["a", PgTypes.text("b")]} AS items`, [{ items: ["a", "b"] }])
     }))
 
+  it.effect("binds a list of numbers as the widest numeric array type its elements need", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(yield* sql`SELECT ${[9, 7.5]}::numeric[]::text[] AS prices`, [{ prices: ["9", "7.5"] }])
+      assert.deepStrictEqual(yield* sql`SELECT ${[1, 3_000_000_000]}::text[] AS ids`, [{ ids: ["1", "3000000000"] }])
+      assert.deepStrictEqual(yield* sql`SELECT ${[1, 2n]}::text[] AS ids`, [{ ids: ["1", "2"] }])
+      assert.deepStrictEqual(
+        yield* sql`SELECT 3000000000::bigint = ANY(${[1, 3_000_000_000]}) AS matches`,
+        [{ matches: true }]
+      )
+    }))
+
   it.effect("array helper", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient

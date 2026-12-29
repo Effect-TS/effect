@@ -1237,10 +1237,20 @@ const arrayLiteral = (values: ReadonlyArray<unknown>): string => {
   return literal + "}"
 }
 
+// Numbers in one array bind as the narrowest of these types that holds every
+// element, as a scalar number binds as the narrowest type that holds it.
+const numericRank: Record<number, number> = {
+  [PgTypes.OID.int4]: 1,
+  [PgTypes.OID.int8]: 2,
+  [PgTypes.OID.float8]: 3
+}
+
 const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined): PgTypes.Parameter => {
   if (!Array.isArray(value)) return inferScalar(value)
   let elementOid: number | undefined
   let strings = false
+  let bigints = false
+  let widened = false
   const values: Array<unknown> = new Array(value.length)
   for (let index = 0; index < value.length; index++) {
     const element = value[index]
@@ -1256,9 +1266,16 @@ const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined):
       if (parameter.value !== null) strings = true
       continue
     }
+    if (typeof element === "bigint") bigints = true
     if (elementOid === undefined) elementOid = parameter.oid
     else if (elementOid !== parameter.oid) {
-      throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
+      const rank = numericRank[parameter.oid]
+      const current = numericRank[elementOid]
+      if (rank === undefined || current === undefined) {
+        throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
+      }
+      widened = true
+      if (rank > current) elementOid = parameter.oid
     }
   }
   if (elementOid === undefined) {
@@ -1268,6 +1285,21 @@ const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined):
   // Next to typed elements, plain strings bind as `text`.
   if (strings && elementOid !== PgTypes.OID.text) {
     throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
+  }
+  if (widened) {
+    if (elementOid === PgTypes.OID.float8) {
+      // A bigint has no exact float8 form, so it does not widen.
+      if (bigints) {
+        throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
+      }
+      for (let index = 0; index < values.length; index++) {
+        if (typeof values[index] === "bigint") values[index] = Number(values[index])
+      }
+    } else {
+      for (let index = 0; index < values.length; index++) {
+        if (typeof values[index] === "number") values[index] = BigInt(values[index] as number)
+      }
+    }
   }
   const arrayOid = PgTypes.arrayOidFor(elementOid, registry)
   if (arrayOid === undefined) {
