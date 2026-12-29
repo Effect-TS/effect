@@ -1,6 +1,9 @@
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { deepStrictEqual } from "@effect/vitest/utils"
 import { ConfigProvider, Effect, FileSystem, Layer, Path, PlatformError, Result } from "effect"
+import { execFileSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
+import { Script } from "node:vm"
 
 const notFound = (method: string): PlatformError.PlatformError =>
   PlatformError.systemError({
@@ -316,6 +319,17 @@ describe("ConfigProvider", () => {
   })
 
   describe("fromEnv", () => {
+    it.skipIf(!process.versions.bun)("bundles Config as a classic script when Bun inlines import.meta.env", () => {
+      const bundle = execFileSync(process.execPath, [
+        "build",
+        fileURLToPath(new URL("../src/Config.ts", import.meta.url)),
+        "--format=iife",
+        "--define",
+        "import.meta.env={}"
+      ], { encoding: "utf8" })
+      assert.doesNotThrow(() => new Script(bundle))
+    })
+
     it.effect("snapshots implicit env when the first lookup runs and shares it with derived providers", () =>
       Effect.gen(function*() {
         const prefix = "EFFECTCONFIGPROVIDERSNAPSHOT"
