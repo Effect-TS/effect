@@ -40,7 +40,7 @@ import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity as identity_ } from "./Function.ts"
 import * as Count from "./internal/count.ts"
 import {
-  causeRejectErrors,
+  catchFilterHandler,
   ClockRef,
   endSpan,
   findRecoverableError,
@@ -5397,28 +5397,7 @@ export const catchFilter: {
   InErr & InErr1 & InErr2,
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
-> =>
-  catchCause(
-    self,
-    (cause): Channel<
-      OutElem1 | OutElem2,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      const error = findRecoverableError(cause)
-      if (Result.isFailure(error)) return failCause(error.failure) as any
-      const result = filter(error.success)
-      return Result.isSuccess(result)
-        ? f(result.success)
-        : orElse
-        ? orElse(result.failure)
-        : failCause(causeRejectErrors(cause, error.success, filter, result)) as any
-    }
-  ))
+> => catchCause(self, catchFilterHandler(failCause, filter, f, orElse) as any) as any)
 
 /**
  * Recovers from tagged channel errors whose `_tag` matches one or more tags.
@@ -5779,12 +5758,12 @@ export const catchReason: {
 > =>
   catchIf(
     self,
-    ((error: any) =>
-      isTagged(error, errorTag) &&
-      hasProperty(error, "reason") &&
-      (orElse !== undefined || isTagged(error.reason, reasonTag))) as any,
-    (error: any): Channel<any, any, any, any, any, any, any> =>
-      isTagged(error.reason, reasonTag) ? f(error.reason as any, error) : orElse!(error.reason, error)
+    ((e: any) =>
+      isTagged(e, errorTag) &&
+      hasProperty(e, "reason") &&
+      (orElse !== undefined || isTagged(e.reason, reasonTag))) as any,
+    (e: any): Channel<any, any, any, any, any, any, any> =>
+      isTagged(e.reason, reasonTag) ? f(e.reason as any, e) : orElse!(e.reason, e)
   ) as any)
 
 /**
@@ -5951,20 +5930,16 @@ export const catchReasons: {
     }[keyof Cases]
   >
 } = dual((args) => isChannel(args[0]), (self, errorTag, cases, orElse) => {
-  let keys: Set<string>
-  const hasCase = (tag: string) => (keys ??= new Set(Object.keys(cases))).has(tag)
+  const keys = new Set(Object.keys(cases))
   return catchIf(
     self,
-    ((error: any) =>
-      isTagged(error, errorTag) &&
-      hasProperty(error, "reason") &&
-      hasProperty(error.reason, "_tag") &&
-      String.isString(error.reason._tag) &&
-      (orElse !== undefined || hasCase(error.reason._tag))) as any,
-    (error: any) => {
-      const reason = error.reason
-      return hasCase(reason._tag) ? (cases as any)[reason._tag](reason, error) : orElse!(reason, error)
-    }
+    ((e: any) =>
+      isTagged(e, errorTag) &&
+      hasProperty(e, "reason") &&
+      hasProperty(e.reason, "_tag") &&
+      String.isString(e.reason._tag) &&
+      (orElse !== undefined || keys.has(e.reason._tag))) as any,
+    (e: any) => keys.has(e.reason._tag) ? (cases as any)[e.reason._tag](e.reason, e) : orElse!(e.reason, e)
   ) as any
 })
 
