@@ -830,7 +830,7 @@ describe("HtmlScene", () => {
       assert.isTrue(Equal.equals(Row.at("b"), decoded))
       assert.isTrue(Schema.toEquivalence(Renderer.Ref)(Row.at("b"), decoded))
 
-      const Track = Mount.make("Track", { args: { ref: Renderer.Ref } }, () => Effect.void)
+      const Track = Mount.make("Track", { args: { ref: Renderer.Ref } }, () => Effect.succeed("mounted"))
       const List = Html.component({
         name: "List",
         model: Schema.Number,
