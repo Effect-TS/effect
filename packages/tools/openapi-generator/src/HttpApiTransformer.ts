@@ -642,7 +642,25 @@ const renderSecurityScheme = (securityScheme: ParsedOpenApiSecurityScheme): Code
 
 const toOperationKey = (operation: ParsedOperation): string => `${operation.method}:${operation.path}`
 
-const toHttpApiPath = (path: string): string => path.replace(/{([^}]+)}/g, ":$1")
+/** @internal */
+export const pathParameterAliases = (path: string): ReadonlyMap<string, string> => {
+  // HttpApi reads only word characters after a colon. Reserve valid names first,
+  // regardless of the order in which the spec declares its parameters.
+  const names = new Set(Array.from(path.matchAll(/{([^}]+)}/g), (match) => match[1]))
+  const allocate = makeNameAllocator(names)
+  const aliases = new Map<string, string>()
+  for (const name of names) {
+    if (!/^\w+$/.test(name)) {
+      aliases.set(name, allocate(Utils.camelize(name) || "param"))
+    }
+  }
+  return aliases
+}
+
+const toHttpApiPath = (path: string): string => {
+  const aliases = pathParameterAliases(path)
+  return path.replace(/{([^}]+)}/g, (_, name: string) => `:${aliases.get(name) ?? name}`)
+}
 
 const toStatus = (status: string): number | undefined => {
   if (!/^\d{3}$/.test(status)) {
@@ -666,8 +684,8 @@ const ensureIdentifier = (value: string, fallback: string): string => {
   return sanitized.length > 0 ? sanitized : fallback
 }
 
-const makeNameAllocator = () => {
-  const used = new Set<string>()
+const makeNameAllocator = (reserved?: Iterable<string>) => {
+  const used = new Set(reserved)
   return (base: string) => {
     let candidate = base
     let index = 2
