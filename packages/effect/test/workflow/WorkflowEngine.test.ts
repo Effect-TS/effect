@@ -1928,4 +1928,43 @@ describe("WorkflowEngine", () => {
       const result = yield* workflow.execute({ id: "a" }).pipe(Effect.provide(layer))
       assert.strictEqual(result, "Die,Die")
     }))
+
+  for (const closesFirst of ["later", "earlier"] as const) {
+    it.effect(`layerMemory resumes a suspended run after the ${closesFirst} registration closes`, () =>
+      Effect.gen(function*() {
+        const gate = DurableDeferred.make("WorkflowEngine/ReregisteredGate")
+        const workflow = Workflow.make("WorkflowEngine/Reregistered", {
+          payload: {},
+          success: Schema.String,
+          idempotencyKey: () => "one"
+        })
+        const register = Effect.fnUntraced(function*(name: string) {
+          const scope = yield* Scope.fork(yield* Effect.scope)
+          yield* Layer.buildWithScope(workflow.toLayer(() => Effect.as(DurableDeferred.await(gate), name)), scope)
+          return scope
+        })
+        const earlier = yield* register("earlier")
+        const executionId = yield* workflow.execute({}, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        const later = yield* register("later")
+        yield* Scope.close(closesFirst === "later" ? later : earlier, Exit.void)
+        yield* DurableDeferred.succeed(gate, {
+          token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
+          value: void 0
+        })
+        assert.strictEqual(yield* workflow.execute({}), closesFirst === "later" ? "earlier" : "later")
+      }).pipe(Effect.provide(WorkflowEngine.layerMemory)))
+  }
+
+  it.effect("layerMemory executes with an open registration after a later one closes", () =>
+    Effect.gen(function*() {
+      const workflow = Workflow.make("WorkflowEngine/OpenRegistration", {
+        payload: {},
+        success: Schema.String,
+        idempotencyKey: () => "one"
+      })
+      yield* Layer.build(workflow.toLayer(() => Effect.succeed("earlier")))
+      yield* Effect.scoped(Layer.build(workflow.toLayer(() => Effect.succeed("later"))))
+      assert.strictEqual(yield* workflow.execute({}), "earlier")
+    }).pipe(Effect.provide(WorkflowEngine.layerMemory)))
 })
