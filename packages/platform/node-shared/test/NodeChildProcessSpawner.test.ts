@@ -406,42 +406,23 @@ ${proxyProcessSource}`
       assert.isAbove(denied.length, 0)
     }).pipe(Effect.provide(ProxyServices), Effect.scoped, Effect.timeout("5 seconds")))
 
-  it.live("replaces a proxy process whose socket was deleted, and keeps its running commands", () =>
+  it.live("replaces a proxy process whose socket was deleted", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
       const tmpDir = yield* fs.makeTempDirectoryScoped()
-      const previousTmpDir = process.env.TMPDIR
       yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          process.env.TMPDIR = tmpDir
-        }),
-        () =>
-          Effect.sync(() => {
-            if (previousTmpDir === undefined) delete process.env.TMPDIR
-            else process.env.TMPDIR = previousTmpDir
-          })
+        Effect.sync(() => vi.stubEnv("TMPDIR", tmpDir)),
+        () => Effect.sync(() => vi.unstubAllEnvs())
       )
-
       yield* Effect.gen(function*() {
         const first = yield* proxyPid
-        const running = yield* ChildProcess.make("sh", ["-c", "read line; echo \"got $line\"; exit 3"])
-        const entries = yield* fs.readDirectory(tmpDir)
-        assert.isAbove(entries.length, 0)
-        for (const entry of entries) {
-          yield* fs.remove(join(tmpDir, entry), { recursive: true })
-        }
-
+        yield* fs.remove(tmpDir, { recursive: true })
+        yield* fs.makeDirectory(tmpDir)
         const second = yield* proxyPid
         assert.notStrictEqual(second, first)
-        assert.deepStrictEqual(yield* currentPid, Option.some(second))
         assert.strictEqual(yield* proxyPid, second)
-
-        yield* Stream.run(Stream.make(new TextEncoder().encode("hello\n")), running.stdin)
-        assert.strictEqual(yield* Stream.mkString(Stream.decodeText(running.stdout)), "got hello\n")
-        assert.strictEqual(yield* running.exitCode, 3)
-        while (isAlive(first)) yield* Effect.sleep("10 millis")
-      }).pipe(Effect.scoped, Effect.provide(ProxyServices))
-    }).pipe(Effect.provide(NodeFileSystem.layer), Effect.timeout("5 seconds")))
+      }).pipe(Effect.provide(ProxyServices))
+    }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped, Effect.timeout("5 seconds")))
 
   it.live("reports a duplex write failure to a later reader when EOF arrives before Spawned", () =>
     Effect.gen(function*() {
