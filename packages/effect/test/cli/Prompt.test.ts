@@ -458,6 +458,29 @@ describe("Prompt.String", () => {
       assert.strictEqual(result, "Jane Doe")
     }).pipe(Effect.provide(TestLayer)))
 
+  it.effect("deletes a whole surrogate pair on backspace", () =>
+    Effect.gen(function*() {
+      yield* TestTerminal.inputText("a😀")
+      yield* TestTerminal.inputKey("backspace")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.String({ message: "Name" }))
+      assert.strictEqual(result, "a")
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("moves the cursor over a whole surrogate pair", () =>
+    Effect.gen(function*() {
+      yield* TestTerminal.inputText("😀𝒳")
+      yield* TestTerminal.inputKey("left")
+      yield* TestTerminal.inputKey("left")
+      yield* TestTerminal.inputKey("right")
+      yield* TestTerminal.inputText("a")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.String({ message: "Name" }))
+      assert.strictEqual(result, "😀a𝒳")
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("does not insert characters for unsupported ctrl key combinations", () =>
     Effect.gen(function*() {
       const prompt = Prompt.String({

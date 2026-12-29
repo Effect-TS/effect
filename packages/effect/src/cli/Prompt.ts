@@ -3845,13 +3845,17 @@ const renderTextSubmission = Effect.fnUntraced(function*(state: TextState, optio
   return promptMsg + "\n"
 })
 
+const charLengthBefore = (value: string, index: number): number =>
+  index >= 2 && value.codePointAt(index - 2)! > 0xffff ? 2 : 1
+const charLengthAt = (value: string, index: number): number => value.codePointAt(index)! > 0xffff ? 2 : 1
+
 const processTextBackspace = (state: TextState) => {
   if (state.cursor <= 0) {
     return Effect.succeed(Action.Beep())
   }
-  const beforeCursor = state.value.slice(0, state.cursor - 1)
+  const cursor = state.cursor - charLengthBefore(state.value, state.cursor)
+  const beforeCursor = state.value.slice(0, cursor)
   const afterCursor = state.value.slice(state.cursor)
-  const cursor = state.cursor - 1
   const value = `${beforeCursor}${afterCursor}`
   return Effect.succeed(
     Action.NextFrame({
@@ -3871,7 +3875,7 @@ const processTextCursorLeft = (state: TextState) => {
   if (state.cursor <= 0) {
     return Effect.succeed(Action.Beep())
   }
-  const cursor = state.cursor - 1
+  const cursor = state.cursor - charLengthBefore(state.value, state.cursor)
   return Effect.succeed(
     Action.NextFrame({
       state: { ...state, cursor, error: Option.none() }
@@ -3883,7 +3887,7 @@ const processTextCursorRight = (state: TextState) => {
   if (state.cursor >= state.value.length) {
     return Effect.succeed(Action.Beep())
   }
-  const cursor = Math.min(state.cursor + 1, state.value.length)
+  const cursor = Math.min(state.cursor + charLengthAt(state.value, state.cursor), state.value.length)
   return Effect.succeed(
     Action.NextFrame({
       state: { ...state, cursor, error: Option.none() }
