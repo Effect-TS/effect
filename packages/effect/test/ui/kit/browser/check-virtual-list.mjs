@@ -34,6 +34,20 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
     }
   }
 
+  const apply = (steps) =>
+    page.evaluate((steps) => {
+      const element = document.querySelector(".viewport")
+      const horizontal = document.querySelector(".horizontal") !== null
+      const sign = document.querySelector("[dir=rtl]") === null ? 1 : -1
+      for (const { scroll, ...sizes } of steps) {
+        for (const [name, size] of Object.entries(sizes)) {
+          document.documentElement.style.setProperty(name, size + "px")
+        }
+        if (scroll !== undefined) element[horizontal ? "scrollLeft" : "scrollTop"] = sign * scroll
+        void element.scrollTop
+      }
+    }, steps)
+
   const check = async (what, steps, kept) => {
     await page.evaluate(() => {
       for (const name of ["--tall", "--viewport", "--footer"]) {
@@ -46,18 +60,7 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
     const start = await state()
     expect(start.limit > 0 && isAt(start), what + ": starts at the end", start)
 
-    await page.evaluate((steps) => {
-      const element = document.querySelector(".viewport")
-      const horizontal = document.querySelector(".horizontal") !== null
-      const sign = document.querySelector("[dir=rtl]") === null ? 1 : -1
-      for (const { scroll, ...sizes } of steps) {
-        for (const [name, size] of Object.entries(sizes)) {
-          document.documentElement.style.setProperty(name, size + "px")
-        }
-        if (scroll !== undefined) element[horizontal ? "scrollLeft" : "scrollTop"] = sign * scroll
-        void element.scrollTop
-      }
-    }, steps)
+    await apply(steps)
     await settle()
     expect(isAt(await state(), kept), what, await state())
 
@@ -72,6 +75,14 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
   await check("viewport partly shrinks back", [viewport(160), viewport(130)])
   await check("script scrolls as content shrinks", [scroll(180), tall(261)], 180)
   await check("script scrolls as content shrinks and a footer grows", [{ ...tall(237), "--footer": 24 }, scroll(237)], 237)
+
+  // The list hears of each of these.
+  await load()
+  for (const step of [scroll(100), tall(60), tall(261)]) {
+    await apply([step])
+    await settle()
+  }
+  expect(isAt(await state(), 60), "content shrinks past a user who scrolled away and regrows", await state())
 
   await load("?dialog")
   await check("content partly regrows in a modal dialog", [tall(237), tall(261)])
