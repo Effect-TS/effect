@@ -54,6 +54,7 @@ describe("Client", () => {
           const insert = sql`INSERT INTO sessions ${sql.insert({ expires_at, user: "ada" })}`
           assert.instanceOf(yield* Effect.flip(insert), SqlError)
           assert.instanceOf(yield* Effect.flip(insert.values), SqlError)
+          assert.instanceOf(yield* insert.stream.pipe(Stream.runDrain, Effect.flip), SqlError)
         }
 
         assert.deepStrictEqual(yield* sql`SELECT * FROM sessions`, [])
@@ -109,7 +110,7 @@ describe("Client", () => {
 
       const select = sql<{ ID: number }>`SELECT id FROM test WHERE id >= ${1}`
       const rows = yield* select.stream.pipe(
-        Stream.tap(({ ID }) => ID === 1 ? Effect.asVoid(select) : Effect.void),
+        Stream.tap(({ ID }) => ID === 1 ? select : Effect.void),
         Stream.runCollect,
         sql.withTransaction
       )
@@ -117,28 +118,19 @@ describe("Client", () => {
       assert.deepStrictEqual(rows[0], { ID: 1 })
 
       const drop = sql`DROP TABLE test`
-      yield* sql`SELECT id FROM test`.stream.pipe(
+      yield* select.stream.pipe(
         Stream.tap(() => Effect.flip(drop)),
         Stream.runHead,
         sql.withTransaction
       )
       yield* drop
-    }).pipe(Effect.provide(Reactivity.layer)))
 
-  it.effect.skipIf(!isBun)("maps stream errors to SqlError", () =>
-    Effect.gen(function*() {
-      const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))
-      const sql = yield* SqliteClient.make({ filename: ":memory:" })
-      for (
-        const statement of [
-          sql`SELECT ${new Date(0)} AS a, ${1} AS b`,
-          sql`SELECT json(v) FROM (SELECT '1' AS v UNION ALL SELECT '{')`
-        ]
-      ) {
-        const error = yield* statement.stream.pipe(Stream.runCollect, Effect.flip)
-        assert.instanceOf(error, SqlError)
-        assert.strictEqual(error.reason.operation, "execute")
-      }
+      const error = yield* sql`SELECT json(v) FROM (SELECT '1' AS v UNION ALL SELECT '{')`.stream.pipe(
+        Stream.runDrain,
+        Effect.flip
+      )
+      assert.instanceOf(error, SqlError)
+      assert.strictEqual(error.reason.operation, "execute")
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect.skipIf(!isBun)("exports inside transactions", () =>
