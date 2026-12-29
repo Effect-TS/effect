@@ -48,6 +48,7 @@ const sent = (tag: string, fields: object = {}) => ({ _tag: tag, ...fields }) as
 const release = (fields: object) =>
   sent("ReleasedSwipe", {
     direction: "down",
+    caught: 0,
     deltaX: 0,
     deltaY: 0,
     velocityX: 0,
@@ -210,6 +211,30 @@ describe("Drawer", () => {
         .props({ open: true, disableSwipeDismissal: true })
         .expectMount(tracked(scene))
         .mounted(tracked(scene), flickDown)
+    }))
+
+  it.effect("a release counts from where the popup was caught, and only a push toward its edge dismisses", () =>
+    Effect.gen(function*() {
+      const props = { open: true, snapPoints: [0.25, 0.5, 1] }
+      const sequential = { ...props, snapToSequentialPoints: true }
+      const flick = { velocityY: 1, releaseVelocityY: 1 }
+      const cases = [
+        [{ open: true }, { caught: 150, deltaY: 5 }, []],
+        [{ open: true }, { caught: 90, deltaY: 20 }, [swiped]],
+        [props, { caught: 150, direction: "up", deltaY: -20, height: 800 }, []],
+        [props, { caught: 150, deltaY: 20, height: 800 }, [swiped]],
+        // A flick stops at the snap point ahead of it.
+        [{ ...sequential, snapPoint: 1 }, { caught: 250, deltaY: 30, height: 800, ...flick }, [snapped(0.5)]]
+      ] as const
+      for (const [props, fields, emitted] of cases) {
+        const scene = yield* Scene.make(Drawer, props, standIn)
+        scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
+          .mounted(tracked(scene), measured)
+          .expectMount(tracked(scene))
+          .mounted(tracked(scene), release(fields))
+        assert.deepStrictEqual(scene.current.emitted, emitted)
+        for (const event of emitted) scene.emitted(event)
+      }
     }))
 
   it.effect("snapTrigger moves to the next snap point and wraps, and snapStatus is a live region", () =>

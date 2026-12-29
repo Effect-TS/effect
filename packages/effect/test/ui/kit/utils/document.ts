@@ -420,3 +420,37 @@ export const visualViewport = Effect.acquireRelease(
       delete (window as { innerHeight?: unknown }).innerHeight
     })
 )
+
+/**
+ * Simulates a running CSS transition on `element`, which happy-dom can't
+ * interpolate. It shows `x` and `y` px from rest until `transition` is frozen
+ * to `none`, and then where the custom properties of its swipe put it.
+ */
+export const transitioning = (
+  element: HTMLElement,
+  { x = 0, y = 0, movement = "--drawer-swipe-movement" }: {
+    readonly x?: number
+    readonly y?: number
+    readonly movement?: string
+  }
+) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const original = element.getBoundingClientRect
+      const px = (name: string) => Number.parseFloat(element.style.getPropertyValue(name)) || 0
+      let running = true
+      element.getBoundingClientRect = () => {
+        if (element.style.transition === "none") running = false
+        return new DOMRect(
+          400 + (running ? x : px(movement + "-x")),
+          400 + (running ? y : px(movement + "-y")),
+          element.offsetWidth,
+          element.offsetHeight
+        )
+      }
+      return () => {
+        element.getBoundingClientRect = original
+      }
+    }),
+    (restore) => Effect.sync(restore)
+  )
