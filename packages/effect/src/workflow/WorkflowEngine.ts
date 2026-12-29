@@ -743,21 +743,23 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
   Effect.gen(function*() {
     const scope = yield* Effect.scope
 
-    const workflows = new Map<string, {
-      readonly workflow: Workflow.Any
+    type Registration = {
       readonly execute: (
         payload: object,
         executionId: string
       ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
       readonly scope: Scope.Scope
-    }>()
+    }
+    // Newest first. A workflow can be registered again while an earlier
+    // registration is still open.
+    const registrations = new Map<string, ReadonlyArray<Registration>>()
+    const isOpen = (registration: Registration) => registration.scope.state._tag !== "Closed"
+    const findOpen = (name: string) => registrations.get(name)?.find(isOpen)
 
     type ExecutionState = {
       readonly payload: object
-      readonly execute: (
-        payload: object,
-        executionId: string
-      ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
+      // The handler and the scope its runs are forked into.
+      registration: Registration
       readonly parents: Set<string>
       instance: WorkflowInstance["Service"]
       interrupted: boolean
@@ -787,7 +789,11 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
       Fiber.runIn(forkUnsafe(Fiber.getCurrent()!, effect, false, true), scope)
 
     const startRun = (state: ExecutionState): void => {
-      const entry = workflows.get(state.instance.workflow._tag)!
+      // The handler's services die with its registration, so a run can only move
+      // to another registration as a whole.
+      if (!isOpen(state.registration)) {
+        state.registration = findOpen(state.instance.workflow._tag) ?? state.registration
+      }
       // A run that ended without suspending (e.g. a defect) closed the
       // execution scope. Forking from it would close the new run's scope
       // immediately, so a resumed execution starts a fresh one.
@@ -802,7 +808,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
       })
       state.instance = instance
       state.fiber = fork(
-        state.execute(state.payload, state.instance.executionId).pipe(
+        state.registration.execute(state.payload, state.instance.executionId).pipe(
           Effect.onExit((exit) => {
             // Safe interrupts take effect only when the run would suspend;
             // unsafe interrupts must also survive a replay that completes normally.
@@ -852,7 +858,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
             )
           })
         ),
-        entry.scope
+        state.registration.scope
       )
     }
 
@@ -886,24 +892,21 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
 
     const engine = makeUnsafe({
       register: Effect.fnUntraced(function*(workflow, execute) {
-        workflows.set(workflow._tag, {
-          workflow,
-          execute,
-          scope: yield* Effect.scope
-        })
+        const scope = yield* Effect.scope
+        const open = registrations.get(workflow._tag)?.filter(isOpen) ?? []
+        registrations.set(workflow._tag, [{ execute, scope }, ...open])
       }),
       execute: Effect.fnUntraced(function*(workflow, options) {
-        const entry = workflows.get(workflow._tag)
-        if (!entry) {
-          return yield* Effect.orDie(Effect.fail(`Workflow ${workflow._tag} is not registered`))
-        }
-
         const parentId = options.detached ? undefined : options.parent?.executionId
         let state = executions.get(options.executionId)
         if (!state) {
+          const registration = findOpen(workflow._tag)
+          if (!registration) {
+            return yield* Effect.orDie(Effect.fail(`Workflow ${workflow._tag} is not registered`))
+          }
           state = {
             payload: options.payload,
-            execute: entry.execute,
+            registration,
             instance: WorkflowInstance.initial(workflow, options.executionId),
             interrupted: false,
             interruptedUnsafe: false,
