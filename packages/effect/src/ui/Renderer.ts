@@ -25,6 +25,8 @@ import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Equal from "../Equal.ts"
+import * as Hash from "../Hash.ts"
 import * as Layer from "../Layer.ts"
 import type * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
@@ -526,7 +528,7 @@ export const layer = <Node>(host: Host<Node>): Layer.Layer<Renderer> => Layer.su
  * @category models
  * @since 4.2.0
  */
-export interface Ref<in out Node> {
+export interface Ref<in out Node> extends Equal.Equal {
   readonly name: string
   /** The name plus any `at` keys: what the element stores. */
   readonly key: string
@@ -544,11 +546,24 @@ export interface Ref<in out Node> {
  */
 export const ref = <Node = unknown>(name: string): Ref<Node> => refAt(name, name)
 
-const refAt = <Node>(name: string, key: string): Ref<Node> => ({
-  name,
-  key,
-  at: (row) => refAt(name, `${key}[${row}]`)
-})
+const refEquals = (self: Ref<any>, that: unknown): boolean => isRef(that) && self.key === that.key
+
+const RefProto = {
+  [Equal.symbol](this: Ref<any>, that: unknown): boolean {
+    return refEquals(this, that)
+  },
+  [Hash.symbol](this: Ref<any>): number {
+    return Hash.string(this.key)
+  }
+}
+
+const refAt = <Node>(name: string, key: string): Ref<Node> => {
+  const ref = Object.create(RefProto)
+  ref.name = name
+  ref.key = key
+  ref.at = (row: string | number) => refAt(name, `${key}[${row}]`)
+  return ref
+}
 
 const isRef = (u: unknown): u is Ref<any> =>
   Predicate.hasProperty(u, "name") && typeof u.name === "string" &&
@@ -576,7 +591,7 @@ const isRef = (u: unknown): u is Ref<any> =>
  */
 export const Ref: Schema.decodeTo<Schema.declare<Ref<any>>, Schema.String> = Schema.String.pipe(
   Schema.decodeTo(
-    Schema.declare(isRef, { expected: "Renderer.Ref" }),
+    Schema.declare(isRef, { expected: "Renderer.Ref", toEquivalence: () => refEquals }),
     SchemaTransformation.transform({
       decode: (key: string): Ref<any> => {
         const at = key.indexOf("[")
