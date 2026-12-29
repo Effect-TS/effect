@@ -21,6 +21,7 @@ enableGlobalVirtualStore: false
 fetchTimeout: 180000
 
 allowBuilds:
+  '@nativescript/core': false
   core-js: false
   cpu-features: false
   dprint: false
