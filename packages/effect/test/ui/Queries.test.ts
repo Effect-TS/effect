@@ -1188,8 +1188,7 @@ describe("a query under a Layer that fails", { concurrent: false }, () => {
     }).make({
       init: () => ({}),
       update: {},
-      view: (h) =>
-        Provided(h, { fallback: ({ cause }) => h.p(messageOf(cause)) })
+      view: (h) => Provided(h, { fallback: ({ cause }) => h.p(messageOf(cause)) })
     })
     return TestHost.mount(App, {}).pipe(
       Effect.flatMap((root) =>
