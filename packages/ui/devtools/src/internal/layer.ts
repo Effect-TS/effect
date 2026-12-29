@@ -56,6 +56,8 @@ export interface Options {
   readonly fields?: ReadonlyArray<string> | undefined
   /** `false` mounts no overlay iframe. The log, roots, WebMCP and server stay. */
   readonly panel?: boolean | undefined
+  /** Existing `Inspector` to feed with Wire frames instead of creating an internal one. */
+  readonly inspector?: Inspector.Inspector | undefined
 }
 
 const corners: { readonly [P in Position]: string } = {
@@ -163,7 +165,7 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
       const modelContext = options.webMcp === false
         ? undefined
         : WebMcp.modelContext()
-      const inspector = InspectorInternal.make({ size })
+      const inspector = options.inspector ?? InspectorInternal.make({ size })
       const history = History.make(size)
       const wireHistory = modelContext && History.make(size)
       const roots = new Map<string, BrowserHost.Controllable>()

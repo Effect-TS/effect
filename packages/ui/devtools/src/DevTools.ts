@@ -143,6 +143,11 @@ export type WebMcpOptions = internal.WebMcpOptions
  * `webMcp: { dispatch: true }`. Pass `webMcp: false` to disable WebMCP
  * registration.
  *
+ * Pass `panel: false` to keep the log, `Inspector`, `Controllables`, WebMCP
+ * and server active without mounting the overlay iframe. Pass `inspector` to
+ * feed an `Inspector` created with `Inspector.make` instead of an internal
+ * one, for synchronous read-only Wire inspection (its own `size` applies).
+ *
  * Browser only: building the Layer needs `document`.
  *
  * @stability experimental
@@ -156,6 +161,8 @@ export const layer = (options?: {
   readonly server?: string | undefined
   readonly webMcp?: boolean | WebMcpOptions | undefined
   readonly fields?: ReadonlyArray<string> | undefined
+  readonly panel?: boolean | undefined
+  readonly inspector?: Inspector.Inspector | undefined
 }): Layer.Layer<never> => internal.make(options ?? {})
 
 /** @internal */

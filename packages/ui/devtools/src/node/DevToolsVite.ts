@@ -45,6 +45,7 @@ export interface OverlayOptions {
   readonly position?: DevTools.Position | undefined
   readonly exclude?: ReadonlyArray<string | Inspector.Exclusion> | undefined
   readonly webMcp?: boolean | DevTools.WebMcpOptions | undefined
+  readonly panel?: boolean | undefined
 }
 
 /**
@@ -249,7 +250,9 @@ const devToolsClient = (
   [
     "import { DevTools } from \"@effect/ui-devtools\";",
     workbench !== undefined
-      ? `DevTools.attach({ ...${JSON.stringify(options)}, panel: ${bare(workbench)} });`
+      ? `DevTools.attach({ ...${JSON.stringify(options)}, panel: ${
+        options.panel === false ? "false" : bare(workbench)
+      } });`
       : `DevTools.attach(${JSON.stringify(options)});`,
     ""
   ].join("\n")
