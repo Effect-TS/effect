@@ -401,6 +401,20 @@ describe("HtmlLocator", () => {
         .toBeDefined()
     })
 
+    it("a button input's value property wins over its attribute", () => {
+      const button = (value: unknown): Locator.Node => ({
+        tag: "input",
+        attrs: { type: "submit", value: "Old" },
+        props: { value }
+      })
+      expect(
+        ["New", 5, "", undefined].map((value) => {
+          const node = button(value)
+          return HtmlLocator.nameOf(node, node)
+        })
+      ).toEqual(["New", "5", "Submit", "Old"])
+    })
+
     it("a global RegExp name matches the same on every query", () => {
       const tree = el("div", {}, el("button", {}, text("Save")))
       const save = HtmlLocator.role("button", { name: /Save/g })
