@@ -34,13 +34,20 @@ const normalizeConstraint = (constraint: unknown): string => {
   return normalized.length === 0 ? "unknown" : normalized
 }
 
+const connectionErrorCodes = new Set([
+  "53300", // too_many_connections
+  "57P01", // admin_shutdown
+  "57P02", // crash_shutdown
+  "57P03" // cannot_connect_now
+])
+
 export const classifySqlState = (
   code: string | undefined,
   constraint: unknown,
   props: ErrorProps
 ): SqlErrorReason => {
   if (code !== undefined) {
-    if (code.startsWith("08")) {
+    if (code.startsWith("08") || connectionErrorCodes.has(code)) {
       return new ConnectionError(props)
     }
     if (code.startsWith("28")) {

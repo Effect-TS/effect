@@ -139,6 +139,60 @@ describe("PgPool failed startup", () => {
       assert.strictEqual(error.reason._tag, "AuthenticationError")
       assert.strictEqual(attempts, 2)
     })))
+
+  it.effect.each([
+    { code: "57P03", message: "the database system is starting up" },
+    { code: "53300", message: "sorry, too many clients already" }
+  ])(
+    "connectRetrySchedule retries startup refusal $code as a retryable ConnectionError",
+    ({ code, message }) =>
+      Effect.gen(function*() {
+        const refusal = backendMessage("E", Buffer.from(`SFATAL\0C${code}\0M${message}\0\0`))
+        const makeStream = (refuseCount: number) => {
+          let attempts = 0
+          return {
+            attempts: () => attempts,
+            stream: () => {
+              const attempt = ++attempts
+              let startup = true
+              const socket = new Duplex({
+                read() {},
+                write(_chunk: Buffer, _encoding, callback) {
+                  if (startup) {
+                    startup = false
+                    queueMicrotask(() => socket.push(attempt <= refuseCount ? refusal : ready))
+                  }
+                  callback()
+                }
+              })
+              return socket
+            }
+          }
+        }
+
+        const recovering = makeStream(2)
+        const recoveringPool = yield* PgPool.make({
+          username: "test",
+          maxConnections: 1,
+          connectRetrySchedule: Schedule.recurs(5),
+          stream: recovering.stream
+        })
+        yield* recoveringPool.get
+        assert.strictEqual(recovering.attempts(), 3)
+
+        const exhausted = makeStream(Number.POSITIVE_INFINITY)
+        const exhaustedPool = yield* PgPool.make({
+          username: "test",
+          maxConnections: 1,
+          connectRetrySchedule: Schedule.recurs(1),
+          stream: exhausted.stream
+        })
+        const error = yield* Effect.flip(exhaustedPool.get)
+        assert.strictEqual(exhausted.attempts(), 2)
+        assert.strictEqual(error.reason._tag, "ConnectionError")
+        assert.isTrue(error.isRetryable)
+      })
+  )
 })
 
 describe("PgPool acquireTimeout", () => {
