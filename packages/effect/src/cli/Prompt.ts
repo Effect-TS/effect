@@ -999,14 +999,15 @@ export const Date = (options: DateOptions): Prompt<globalThis.Date> => {
   }
   const dateParts = makeDateParts(opts.dateMask, opts.initial, opts.locales)
   const initialCursorPosition = dateParts.findIndex((part) => !part.isToken())
-  const initialState: DateState = {
+  // Computed on each run, because a previous run may have edited `initial`.
+  const initialState = Effect.sync((): DateState => ({
     dateParts,
     typed: "",
     cursor: initialCursorPosition,
     value: opts.initial,
     day: opts.initial.getDate(),
     error: Option.none()
-  }
+  }))
   return Custom(initialState, {
     render: handleDateRender(opts),
     process: handleDateProcess(opts),

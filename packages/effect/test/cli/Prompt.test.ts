@@ -199,6 +199,21 @@ describe("Prompt.Date", () => {
 
       assert.deepStrictEqual(result, new Date(2024, 1, 5, 12))
     }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("uses the updated day when the prompt runs again", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 0, 1, 12)
+      const prompt = Prompt.Date({ message: "When", initial, dateMask: "MM-DD" })
+      yield* TestTerminal.inputKey("tab")
+      yield* TestTerminal.inputText("5\n")
+      yield* Prompt.run(prompt)
+      yield* TestTerminal.inputKey("up")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(prompt)
+
+      assert.deepStrictEqual(result, new Date(2024, 1, 5, 12))
+    }).pipe(Effect.provide(TestLayer)))
 })
 
 describe("Prompt.succeed", () => {
