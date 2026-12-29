@@ -350,7 +350,8 @@ const highlightedOf = <V extends string>(
   return active !== undefined
     ? active.value
     : model.autoFirst ||
-        (props.autoHighlight === "always" && navigableOf(props))
+        (navigableOf(props) &&
+          (props.autoHighlight === "always" || (props.autoHighlight === true && model.active !== null)))
     ? shown[0]?.value ?? null
     : null
 }

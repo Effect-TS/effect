@@ -399,8 +399,9 @@ export type AutocompleteMode = typeof AutocompleteMode.Type
  * - `limit`: the most items drawn. All of them when left out.
  * - `autoHighlight`: typing highlights the first match, so Enter picks
  *   it, and opening with the arrow keys highlights the first or last item.
- *   `"always"` also highlights the first item whenever the list shows.
- *   False when left out.
+ *   When new items drop the highlighted one, the first is highlighted
+ *   instead. `"always"` also highlights the first item whenever the list
+ *   shows. False when left out.
  * - `keepHighlight`: the highlight stays when the pointer leaves the
  *   list. False when left out.
  * - `highlightItemOnHover`: moving the pointer highlights the item it's over.
