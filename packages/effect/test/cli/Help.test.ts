@@ -575,6 +575,17 @@ describe("Command help output", () => {
       `)
     }).pipe(Effect.provide(TestLayer)))
 
+  it.effect("separates ungrouped subcommands from examples with a blank line", () =>
+    Effect.gen(function*() {
+      const command = Command.make("app").pipe(
+        Command.withExamples([{ command: "app build" }]),
+        Command.withSubcommands([Command.make("build")])
+      )
+      yield* Command.runWith(command, { version: "1.0.0" })(["--help"])
+      const output = (yield* TestConsole.logLines).join("\n")
+      expect(output).toContain("  build\n\nEXAMPLES\n  app build")
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("renders file command positional arguments", () =>
     Effect.gen(function*() {
       const helpText = yield* runCommand(["copy", "--help"])

@@ -885,9 +885,7 @@ const formatHelpDocImpl = (doc: HelpDoc, colors: ColorFunctions, options: HelpOp
         })),
         20
       ))
-      if (doc.subcommands.length > 1) {
-        sections.push("")
-      }
+      sections.push("")
     }
 
     for (const group of doc.subcommands) {
