@@ -227,7 +227,7 @@ export const Model = Schema.Struct({
   typeahead: Typeahead.State,
   placement: Schema.NullOr(Positioning.Placement),
   completion: Schema.NullOr(
-    Schema.Struct({ label: Schema.String, from: Schema.String })
+    Schema.Struct({ value: Schema.String, from: Schema.String })
   ),
   // The CSS `direction` of the list or its positioner, and of the chips.
   rtl: Schema.Boolean,
@@ -280,13 +280,6 @@ const completesOf = (props: AnySettings): boolean =>
   (props.mode === "inline" || props.mode === "both") && props.readOnly !== true
 
 const nonEmptyOf = (props: AnySettings): boolean => selectableOf(props) ? filledOf(props) : props.inputValue !== ""
-
-const displayedOf = (model: Model, props: AnySettings): string =>
-  model.completion !== null && model.completion.from === props.inputValue &&
-    completesOf(props) &&
-    navigableOf(props)
-    ? model.completion.label
-    : props.inputValue
 
 const itemOf = <V extends string>(
   props: Settings<unknown, V>,
@@ -356,6 +349,16 @@ const highlightedOf = <V extends string>(
     : null
 }
 
+const displayedOf = (
+  { completion }: Model,
+  props: AnySettings,
+  shown: ReadonlyArray<Item>
+): string =>
+  (completion !== null && completion.from === props.inputValue &&
+      completesOf(props) && navigableOf(props)
+    ? shown.find((item) => item.value === completion.value)?.label
+    : undefined) ?? props.inputValue
+
 const rowsOf = (
   items: ReadonlyArray<Item>
 ): ReadonlyArray<ReadonlyArray<number>> => {
@@ -423,14 +426,11 @@ const highlight = <E, V extends string>(
   byKey = false,
   before = highlightedOf(step.model, props, shown)
 ): Step<E> => {
-  const label = reason !== "keyboard" || value === null || !completesOf(props)
-    ? undefined
-    : shown.find((item) => item.value === value)?.label
   const completion = reason === "pointer"
     ? step.model.completion
-    : label === undefined
+    : reason !== "keyboard" || value === null || !completesOf(props)
     ? null
-    : { label, from: props.inputValue }
+    : { value, from: props.inputValue }
   const next = step.evolve({
     active: value,
     activeByKey: byKey,
@@ -1509,8 +1509,8 @@ export const make = <P, E, V extends string = string>(
     const filled = nonEmptyOf(props)
     const placeholding = selectable && !filled
     const nativeField = !selectable && !inPopup
-    const displayed = displayedOf(model, props)
     const items = shownOf(model, props)
+    const displayed = displayedOf(model, props, items)
     const listEmpty = items.length === 0
     const highlighted = navigable || model.mounted
       ? highlightedOf(model, props, items)

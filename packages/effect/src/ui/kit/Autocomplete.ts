@@ -60,11 +60,12 @@
  * `mode` sets how the text and the list relate. With `"list"` the text
  * filters the items. With `"both"` it filters them too, and the arrow keys
  * show the highlighted item's label in the input until the user types,
- * picks or closes the popup; `value` keeps the typed text, which is what
- * filters. `"inline"` shows the label the same way without filtering, and
- * `"none"` neither filters nor shows it. When the typed text starts the
- * label, the rest is selected so the next key replaces it. Input types
- * that can't select text, such as `"email"`, keep the typed text.
+ * picks or closes the popup, or new items drop that item; `value` keeps
+ * the typed text, which is what filters. `"inline"` shows the label the
+ * same way without filtering, and `"none"` neither filters nor shows it.
+ * When the typed text starts the label, the rest is selected so the next
+ * key replaces it. Input types that can't select text, such as `"email"`,
+ * keep the typed text.
  *
  * With `inline`, the list is drawn without a popup, as in a command
  * palette: it's always expanded, and the arrow keys move through it while
