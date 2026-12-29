@@ -4097,6 +4097,7 @@ describe("Effect", () => {
       const isA = (e: ErrorA | ErrorB): e is ErrorA => e._tag === "A"
       const filterA = null as unknown as Filter.Filter<ErrorA | ErrorB, ErrorA, ErrorB>
 
+      // @effect-diagnostics missingEffectError:off
       // @ts-expect-error ErrorB is not handled
       const viaCatchTags: Effect.Effect<"x", never> = Effect.catchTags(program, { A: handler })
       // @ts-expect-error ErrorB is not handled
