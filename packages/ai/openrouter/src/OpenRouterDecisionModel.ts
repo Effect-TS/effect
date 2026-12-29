@@ -67,6 +67,8 @@ export const model = (
  * Creates a decision service that validates full choice and score distributions.
  * Missing distributions yield `"NoDistribution"` with `decideSettled` or
  * `AiError.InvalidOutputError` with `decide`.
+ * For refused questions, `decideSettled` reports `"Refused"` and `decide` fails
+ * with `AiError.ContentPolicyError` naming the questions.
  * Score indices map to criteria labels. Reported `cost` and the serving
  * provider are returned under `metadata.openrouter`.
  * Probabilities arrive rounded to two decimals, so small sum drift is rescaled.
@@ -116,6 +118,10 @@ export const make = Effect.fnUntraced(function*(options: {
       const [response] = yield* client.createDecisions({ ...yield* config, model: options.model, state, questions })
       const answers: Record<string, DecisionModel.ProviderAnswer> = Object.create(null)
       for (const [key, answer] of Object.entries(response.answers)) {
+        if (answer.type === "refusal") {
+          answers[key] = { _tag: "Refusal" }
+          continue
+        }
         if (answer.type === "noul") {
           answers[key] = { _tag: "Probability", probability: answer.noul }
           continue
