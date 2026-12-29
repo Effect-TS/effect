@@ -2545,6 +2545,130 @@ describe("LanguageModel", () => {
         }))
     }
 
+    it.effect("keeps approval-gated tool calls paired with results across intervening messages", () =>
+      Effect.gen(function*() {
+        const prompts: Array<ReadonlyArray<string>> = []
+        let calls = 0
+        const toolCallId = "call-pending-1"
+        const approvalId = "approval-pending-1"
+        const toolDef = ApprovalToolkit.toLayer({
+          ApprovalTool: () =>
+            Effect.sync(() => {
+              calls += 1
+              return { result: "approved-once" }
+            })
+        })
+
+        const capturePrompt = (prompt: LanguageModel.ProviderOptions["prompt"]) => {
+          prompts.push(
+            prompt.content.map((m) =>
+              `${m.role}[${m.content.map((p) => p.type).join(",")}]`
+            )
+          )
+        }
+
+        const pendingPrompt: Array<Prompt.Message> = [
+          Prompt.userMessage({ content: [Prompt.makePart("text", { text: "run it" })] }),
+          Prompt.assistantMessage({
+            content: [
+              Prompt.makePart("tool-call", {
+                id: toolCallId,
+                name: "ApprovalTool",
+                params: { action: "delete" },
+                providerExecuted: false
+              }),
+              Prompt.makePart("tool-approval-request", { approvalId, toolCallId })
+            ]
+          }),
+          Prompt.userMessage({ content: [Prompt.makePart("text", { text: "still waiting?" })] })
+        ]
+
+        yield* LanguageModel.generateText({
+          prompt: pendingPrompt,
+          toolkit: ApprovalToolkit
+        }).pipe(
+          TestUtils.withLanguageModel({
+            generateText: (options) =>
+              Effect.sync(() => {
+                capturePrompt(options.prompt)
+                return [{ type: "text" as const, text: "waiting" }]
+              })
+          }),
+          Effect.provide(toolDef)
+        )
+
+        deepStrictEqual(prompts[0], [
+          "user[text]",
+          "assistant[tool-call,tool-approval-request]",
+          "tool[tool-result]",
+          "user[text]"
+        ])
+        strictEqual(calls, 0)
+
+        const approvedPrompt: Array<Prompt.Message> = [
+          ...pendingPrompt,
+          Prompt.assistantMessage({ content: [Prompt.makePart("text", { text: "waiting" })] }),
+          Prompt.toolMessage({
+            content: [Prompt.makePart("tool-approval-response", { approvalId, approved: true })]
+          })
+        ]
+
+        yield* LanguageModel.generateText({
+          prompt: approvedPrompt,
+          toolkit: ApprovalToolkit
+        }).pipe(
+          TestUtils.withLanguageModel({
+            generateText: (options) =>
+              Effect.sync(() => {
+                capturePrompt(options.prompt)
+                return [{ type: "text" as const, text: "done" }]
+              })
+          }),
+          Effect.provide(toolDef)
+        )
+
+        deepStrictEqual(prompts[1], [
+          "user[text]",
+          "assistant[tool-call]",
+          "tool[tool-result]",
+          "user[text]",
+          "assistant[text]"
+        ])
+        strictEqual(calls, 1)
+
+        // Denial leaves the dispatch count unchanged and still aligns the denial result.
+        const deniedPrompt: Array<Prompt.Message> = [
+          ...pendingPrompt,
+          Prompt.assistantMessage({ content: [Prompt.makePart("text", { text: "waiting" })] }),
+          Prompt.toolMessage({
+            content: [Prompt.makePart("tool-approval-response", { approvalId, approved: false, reason: "no" })]
+          })
+        ]
+
+        yield* LanguageModel.generateText({
+          prompt: deniedPrompt,
+          toolkit: ApprovalToolkit
+        }).pipe(
+          TestUtils.withLanguageModel({
+            generateText: (options) =>
+              Effect.sync(() => {
+                capturePrompt(options.prompt)
+                return [{ type: "text" as const, text: "cancelled" }]
+              })
+          }),
+          Effect.provide(toolDef)
+        )
+
+        deepStrictEqual(prompts[2], [
+          "user[text]",
+          "assistant[tool-call]",
+          "tool[tool-result]",
+          "user[text]",
+          "assistant[text]"
+        ])
+        strictEqual(calls, 1)
+      }))
+
     it.effect("emits tool-approval-request when tool has needsApproval: true", () =>
       Effect.gen(function*() {
         const parts: Array<Response.StreamPart<Toolkit.Tools<typeof ApprovalToolkit>, "opaque">> = []
