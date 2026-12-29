@@ -334,6 +334,22 @@ describe("Autocomplete", () => {
       assert.strictEqual(shownText(scene), "ap")
     }))
 
+  it.effect("new items that drop the previewed one restore the typed text, so Enter picks the highlighted item", () =>
+    Effect.gen(function*() {
+      const props = { ...base, open: true, value: "ap", mode: "both" as const, autoHighlight: true }
+      const scene = yield* shown(props)
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("apple", 0))
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("apricot", 1))
+      assert.strictEqual(shownText(scene), "Apricot")
+      scene.props({ ...props, items: [fruits[0]!, fruits[4]!] })
+      assert.strictEqual(shownText(scene), "ap")
+      assert.strictEqual(partsOf(scene).highlighted, "apple")
+      scene.fire(input, "keydown", key("Enter")).emitted(
+        updated("Apple", "item-press"),
+        dismissed("item-press")
+      ).expectDefaultPrevented()
+    }))
+
   it.effect("with inputInPopup, the trigger shows the picked label and one hidden input holds the form value", () =>
     Effect.gen(function*() {
       const props = {
