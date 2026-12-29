@@ -13,6 +13,7 @@ import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/do
 const PosterMessage = UiSchema.TaggedEnum({
   ClickedPost: { dismissible: Schema.optional(Schema.Boolean) },
   ClickedDrop: {},
+  ClickedExtend: {},
   CompletedUpload: {}
 })
 
@@ -41,6 +42,7 @@ const Poster = Html.component({
           id: "t1",
           type: "success"
         }),
+      ClickedExtend: ($) => $.send(ToastProvider, { _tag: "RequestedUpdate", id: "t" + $.model, timeout: 1500 }),
       ClickedDrop: ($) => $.send(ToastProvider, { _tag: "RequestedClose", id: "t" + $.model })
     },
     view: (h) =>
@@ -54,6 +56,8 @@ const Poster = Html.component({
           PosterMessage.CompletedUpload()
         )
           .children("Complete"),
+        h.button.attr("id", "extend").on("click", PosterMessage.ClickedExtend())
+          .children("Extend"),
         h.button.attr("id", "drop").on("click", PosterMessage.ClickedDrop())
           .children("Drop")
       )
@@ -203,7 +207,7 @@ const pageState = Effect.acquireRelease(
 )
 
 describe("ToastProvider", { concurrent: false }, () => {
-  it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
+  it.effect("a loading toast stays until completed, and each hover preserves the remaining time unless the timeout is updated", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
@@ -222,19 +226,31 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(Locator.textOf(root.get(urgent)), "Toast")
       assert.strictEqual(dismissed(), "")
       fire("complete")
-      yield* wait(999)
+      yield* wait(400)
       const viewport = Locator.attr("role", "region")
       Locator.fire(root.get(viewport), "pointerenter")
       yield* wait(2000)
       assert.strictEqual(dismissed(), "")
       Locator.fire(root.get(viewport), "pointerleave")
-      yield* wait(999)
+      fire("post")
+      yield* wait(300)
+      Locator.fire(root.get(viewport), "pointerenter")
+      fire("complete") // Updating t1 without a timeout keeps its remaining 300 ms.
+      fire("extend") // Giving t2 a new timeout starts it at 1500 ms on resume.
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "")
+      Locator.fire(root.get(viewport), "pointerleave")
+      yield* wait(299)
       assert.strictEqual(dismissed(), "")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t1")
+      yield* wait(1199)
+      assert.strictEqual(dismissed(), "t1")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t2")
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("the timers pause while the window doesn't have focus or the page is hidden, and restart in full when it's back", () =>
+  it.effect("timers resume with their remaining time when the window regains focus or the page becomes visible", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
@@ -252,7 +268,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(2000)
       assert.strictEqual(dismissed(), "")
       yield* TestGlobalEvents.fire("window", "focus")
-      yield* wait(999)
+      yield* wait(499)
       assert.strictEqual(dismissed(), "")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t1")
@@ -264,7 +280,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(2000)
       assert.strictEqual(dismissed(), "t1")
       yield* TestHost.setVisible(true)
-      yield* wait(999)
+      yield* wait(499)
       assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
@@ -340,7 +356,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       document.dispatchEvent(new Event("visibilitychange"))
       page.focused = true
       yield* tick
-      yield* wait(999)
+      yield* wait(499)
       assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
