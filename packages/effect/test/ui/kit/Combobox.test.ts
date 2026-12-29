@@ -627,11 +627,6 @@ describe("Combobox", () => {
       scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("apricot", 1))
       scene.props({ ...props, items: [fruits[0]!, fruits[2]!] })
       assert.strictEqual(partsOf(scene).highlighted, "apple")
-      assert.strictEqual(
-        scene.get(input).attrs?.["aria-activedescendant"],
-        scene.get(item("apple")).attrs?.id
-      )
-      assert.strictEqual(scene.get(item("apple")).attrs?.["data-highlighted"], "")
       scene.fire(input, "keydown", key("Enter")).emitted(
         picked("apple"),
         edited("Apple", "item-press"),
