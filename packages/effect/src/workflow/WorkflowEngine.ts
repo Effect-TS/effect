@@ -743,21 +743,23 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
   Effect.gen(function*() {
     const scope = yield* Effect.scope
 
-    const workflows = new Map<string, {
-      readonly workflow: Workflow.Any
+    type Registration = {
       readonly execute: (
         payload: object,
         executionId: string
       ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
       readonly scope: Scope.Scope
-    }>()
+    }
+    // Newest first. A workflow can be registered again while an earlier
+    // registration is still open.
+    const registrations = new Map<string, ReadonlyArray<Registration>>()
+    const isOpen = (registration: Registration) => registration.scope.state._tag !== "Closed"
+    const findOpen = (name: string) => registrations.get(name)?.find(isOpen)
 
     type ExecutionState = {
       readonly payload: object
-      readonly execute: (
-        payload: object,
-        executionId: string
-      ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
+      // The handler and the scope its runs are forked into.
+      registration: Registration
       readonly parents: Set<string>
       instance: WorkflowInstance["Service"]
       interrupted: boolean
@@ -783,11 +785,18 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
 
     // Forks without yielding, so an execution is never visible without its run
     // and an interrupted caller cannot drop a queued wake.
-    const fork = <A, E>(effect: Effect.Effect<A, E>, scope: Scope.Scope): Fiber.Fiber<A, E> =>
-      Fiber.runIn(forkUnsafe(Fiber.getCurrent()!, effect, false, true), scope)
+    const fork = <A, E>(
+      effect: Effect.Effect<A, E>,
+      scope: Scope.Scope,
+      uninterruptible = false
+    ): Fiber.Fiber<A, E> => Fiber.runIn(forkUnsafe(Fiber.getCurrent()!, effect, false, true, uninterruptible), scope)
 
     const startRun = (state: ExecutionState): void => {
-      const entry = workflows.get(state.instance.workflow._tag)!
+      // The handler's services die with its registration, so a run can only move
+      // to another registration as a whole.
+      if (!isOpen(state.registration)) {
+        state.registration = findOpen(state.instance.workflow._tag) ?? state.registration
+      }
       // A run that ended without suspending (e.g. a defect) closed the
       // execution scope. Forking from it would close the new run's scope
       // immediately, so a resumed execution starts a fresh one.
@@ -801,8 +810,12 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         scope: reuseOrForkScope(state.instance.scope, executionScope)
       })
       state.instance = instance
+      const registration = state.registration
       state.fiber = fork(
-        state.execute(state.payload, state.instance.executionId).pipe(
+        Effect.suspend(() =>
+          // The registration can close between the fork and the start of the run.
+          isOpen(registration) ? registration.execute(state.payload, instance.executionId) : Effect.interrupt
+        ).pipe(
           Effect.onExit((exit) => {
             // Safe interrupts take effect only when the run would suspend;
             // unsafe interrupts must also survive a replay that completes normally.
@@ -813,6 +826,16 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
                 !instance.abandoned &&
                 !(Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure) && Exit.isFailure(exit)))
             ) {
+              // The registration closed under this run. Replay it on another one
+              // instead of failing callers that do not own the closed one.
+              if (
+                !state.interrupted && !instance.suspended &&
+                Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) &&
+                !isOpen(registration) && findOpen(instance.workflow._tag)
+              ) {
+                instance.abandoned = true
+                return resume(instance.executionId, "automatic")
+              }
               return Effect.void
             }
             instance.interrupted = true
@@ -852,7 +875,10 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
             )
           })
         ),
-        entry.scope
+        registration.scope,
+        // `intoResult` makes the body interruptible. An interrupt before the start
+        // must still run the hooks above.
+        true
       )
     }
 
@@ -886,24 +912,21 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
 
     const engine = makeUnsafe({
       register: Effect.fnUntraced(function*(workflow, execute) {
-        workflows.set(workflow._tag, {
-          workflow,
-          execute,
-          scope: yield* Effect.scope
-        })
+        const scope = yield* Effect.scope
+        const open = registrations.get(workflow._tag)?.filter(isOpen) ?? []
+        registrations.set(workflow._tag, [{ execute, scope }, ...open])
       }),
       execute: Effect.fnUntraced(function*(workflow, options) {
-        const entry = workflows.get(workflow._tag)
-        if (!entry) {
-          return yield* Effect.orDie(Effect.fail(`Workflow ${workflow._tag} is not registered`))
-        }
-
         const parentId = options.detached ? undefined : options.parent?.executionId
         let state = executions.get(options.executionId)
         if (!state) {
+          const registration = findOpen(workflow._tag)
+          if (!registration) {
+            return yield* Effect.orDie(Effect.fail(`Workflow ${workflow._tag} is not registered`))
+          }
           state = {
             payload: options.payload,
-            execute: entry.execute,
+            registration,
             instance: WorkflowInstance.initial(workflow, options.executionId),
             interrupted: false,
             interruptedUnsafe: false,
@@ -922,8 +945,8 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         // Capture together so a wake that swaps in a replay cannot desync them.
         const instance = state.instance
         const exit = yield* Fiber.await(state.fiber)
-        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && instance.suspended) {
-          // A completion preempted the run; the caller retries into the replay.
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && (instance.suspended || instance.abandoned)) {
+          // The run was preempted; the caller retries into the replay.
           return new Workflow.Suspended({}) as any
         }
         return (yield* exit) as any
