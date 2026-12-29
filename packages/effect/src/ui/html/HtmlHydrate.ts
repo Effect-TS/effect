@@ -975,14 +975,15 @@ export const hydrateEffect = <
  * server's key from `state` automatically.
  *
  * Each instance adopts its server Model and replays `init` only to recover
- * its Commands, so the events `init` emits are dropped; server Commands the
- * Model already has the result of are skipped, and those that missed the
- * budget run now. An instance with `onPropsChange` whose props differ from the
- * server's gets its message before its first render. `onMount` fires on
- * adoption. Where an instance's view stops matching the server's nodes, the
- * nodes before stay adopted and the rest is built fresh, and an instance the
- * server deferred is built fresh. An instance whose state decodes only
- * asynchronously keeps the server's nodes until it has.
+ * its Commands, so the events `init` emits are dropped. No Command runs on
+ * the server, so all of `init`'s Commands run on the client, even when the
+ * Model already holds their result. They start once the instance has adopted
+ * and any Layer it has is ready. An instance with `onPropsChange` whose props
+ * differ from the server's gets its message before its first render. `onMount`
+ * fires on adoption. Where an instance's view stops matching the server's
+ * nodes, the nodes before stay adopted and the rest is built fresh, and an
+ * instance the server deferred is built fresh. An instance whose state decodes
+ * only asynchronously keeps the server's nodes until it has.
  *
  * Custom elements can be defined before hydrating. A defined custom element
  * and its descendants keep attributes the view doesn't write; attributes the
