@@ -1308,6 +1308,34 @@ describe("SqlMessageStorage", () => {
           expect(result._tag).toEqual("Duplicate")
         }))
 
+      it.effect("saveRequest fails when a request with another primary key has its id", () =>
+        Effect.gen(function*() {
+          yield* truncate
+
+          const sql = yield* SqlClient.SqlClient
+          const storage = yield* MessageStorage.MessageStorage
+          const stored = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
+          })
+          yield* storage.saveRequest(stored)
+
+          const request = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 2 })
+          })
+          const error = yield* storage.saveRequest(
+            new Message.OutgoingRequest({
+              ...request,
+              envelope: { ...request.envelope, requestId: stored.envelope.requestId }
+            })
+          ).pipe(Effect.flip)
+          expect(error._tag).toEqual("PersistenceError")
+
+          const rows = yield* sql<{ message_id: string }>`SELECT message_id FROM cluster_messages`
+          expect(rows.map((row) => row.message_id)).toEqual([Envelope.primaryKey(stored.envelope)])
+        }))
+
       it.effect("hashes primary keys longer than the message_id column", () =>
         Effect.gen(function*() {
           yield* truncate

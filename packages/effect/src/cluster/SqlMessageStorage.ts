@@ -434,7 +434,10 @@ export const makeEncodedStorage: (options?: {
     // SQLite has a single writer, so no delete can run between read and insert
     orElse: () => (row, message_id) =>
       selectByMessageId(message_id).pipe(
-        Effect.tap(sql`INSERT OR IGNORE INTO ${messagesTableSql} ${sql.insert(row)}`),
+        Effect.tap(sql`
+          INSERT INTO ${messagesTableSql} ${sql.insert(row)}
+          ON CONFLICT (message_id) DO NOTHING
+        `),
         sql.withTransaction,
         Effect.retry({ times: 3 })
       )
