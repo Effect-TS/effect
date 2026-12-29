@@ -140,6 +140,51 @@ describe("OpenRouterClient", () => {
         }
       }
     }))))
+
+  for (
+    const [name, metadata, reason] of [
+      ["exhausted credits", { limit_source: "openrouter_credits" }, "QuotaExhaustedError"],
+      ["an exhausted key limit", { limit_source: "openrouter_key_limit" }, "QuotaExhaustedError"],
+      [
+        "an exhausted in-flight budget",
+        { limit_source: "openrouter_in_flight_budget", reason: "in_flight_budget_exhausted" },
+        "UnknownError"
+      ],
+      [
+        "a request larger than the budget",
+        { limit_source: "openrouter_credits", reason: "weight_exceeds_budget" },
+        "UnknownError"
+      ],
+      ["an unspecified limit", null, "UnknownError"]
+    ] as const
+  ) {
+    it.effect(`maps a 402 for ${name} to ${reason}`, () =>
+      Effect.gen(function*() {
+        const client = yield* OpenRouterClient.OpenRouterClient
+        const payload = {
+          model: "openai/gpt-4o-mini",
+          messages: [{ role: "user", content: "hello" }]
+        } as const
+
+        const errors = [
+          yield* client.createChatCompletion(payload).pipe(Effect.flip),
+          yield* client.createChatCompletionStream(payload).pipe(Effect.flip)
+        ]
+
+        for (const error of errors) {
+          assert.isFalse(error.isRetryable)
+          assert.deepInclude(error.reason, {
+            _tag: reason,
+            metadata: { openrouter: { errorCode: 402, errorType: null, requestId: "req_openrouter" } }
+          })
+        }
+      }).pipe(Effect.provide(makeTestLayer({
+        _tag: "Json",
+        status: 402,
+        body: { error: { code: 402, message: "Payment required", metadata } },
+        headers: { "x-request-id": "req_openrouter" }
+      }))))
+  }
 })
 
 type MockResponse =

@@ -25,7 +25,8 @@ export const OpenRouterErrorBody = Schema.Struct({
   error: Schema.Struct({
     message: Schema.String,
     type: Schema.optional(Schema.NullOr(Schema.String)),
-    code: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite])))
+    code: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
+    metadata: Schema.optional(Schema.Unknown)
   })
 })
 
@@ -34,6 +35,7 @@ export type OpenRouterClientErrorBody = {
   readonly error: {
     readonly code: string | number | null
     readonly message: string
+    readonly metadata?: unknown
     readonly param?: string | null
     readonly type?: string | null
   }
@@ -91,6 +93,7 @@ export const mapClientError = dual<
       url: request.url,
       headers,
       message: cause.error.message,
+      errorMetadata: cause.error.metadata,
       metadata,
       http
     })
@@ -175,6 +178,7 @@ const mapStatusCodeError = Effect.fnUntraced(function*(
     url: request.url,
     headers,
     message: Option.isSome(decoded) ? decoded.value.error.message : undefined,
+    errorMetadata: Option.isSome(decoded) ? decoded.value.error.metadata : undefined,
     http: buildHttpContext({ response, body }),
     metadata: {
       errorCode: Option.isSome(decoded) ? decoded.value.error.code ?? null : null,
@@ -235,8 +239,25 @@ export const buildHttpContext = (params: {
 // HTTP Status Code
 // =============================================================================
 
+// OpenRouter also answers 402 while in-flight requests settle and when a single
+// request is too large, neither of which means that the quota is exhausted.
+const isQuotaExhausted = (errorMetadata: unknown): boolean =>
+  Predicate.hasProperty(errorMetadata, "limit_source") &&
+  (errorMetadata.limit_source === "openrouter_credits" || errorMetadata.limit_source === "openrouter_key_limit") &&
+  !(Predicate.hasProperty(errorMetadata, "reason") && errorMetadata.reason === "weight_exceeds_budget")
+
 /** @internal */
-export const mapStatusCodeToReason = ({ status, method, url, headers, message, metadata, http, now }: {
+export const mapStatusCodeToReason = ({
+  status,
+  method,
+  url,
+  headers,
+  message,
+  errorMetadata,
+  metadata,
+  http,
+  now
+}: {
   readonly status: number
   /** Current time in epoch milliseconds, used to measure a Retry-After date. */
   readonly now: number
@@ -244,6 +265,7 @@ export const mapStatusCodeToReason = ({ status, method, url, headers, message, m
   readonly url: string
   readonly headers: Record<string, string>
   readonly message: string | undefined
+  readonly errorMetadata?: unknown
   readonly metadata: OpenRouterErrorMetadata
   readonly http: typeof AiError.HttpContext.Type
 }): AiError.AiErrorReason => {
@@ -269,6 +291,18 @@ export const mapStatusCodeToReason = ({ status, method, url, headers, message, m
       return new AiError.AuthenticationError({
         kind: "InvalidKey",
         description: errorDescription,
+        metadata: { openrouter: metadata },
+        http
+      })
+    case 402:
+      if (isQuotaExhausted(errorMetadata)) {
+        return new AiError.QuotaExhaustedError({
+          metadata: { openrouter: metadata },
+          http
+        })
+      }
+      return new AiError.UnknownError({
+        description: message,
         metadata: { openrouter: metadata },
         http
       })
