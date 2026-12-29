@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { assertExitFailure, assertFailure, assertTrue } from "@effect/vitest/utils"
-import { Cause, Data, Deferred, pipe, Ref } from "effect"
+import { Cause, Context, Data, Deferred, pipe, Ref } from "effect"
 import * as Arr from "effect/Array"
 import * as Channel from "effect/Channel"
 import * as Chunk from "effect/Chunk"
@@ -1055,6 +1055,55 @@ describe("Channel", () => {
             Effect.exit
           )
           assert.isTrue(Exit.isSuccess(exit), name)
+        }
+      }))
+
+    it.effect("unmatched handlers preserve annotations, interrupts and other errors", () =>
+      Effect.gen(function*() {
+        class OtherError extends Data.TaggedError("OtherError") {}
+        class ReasonError extends Data.TaggedError("ReasonError")<{ readonly reason: MixedError | OtherError }> {}
+        class UnusedError extends Data.TaggedError("UnusedError")<{ readonly reason: MixedError }> {}
+        const expectedCause = Cause.combine(
+          Cause.annotate(
+            Cause.fail(new ReasonError({ reason: error })),
+            Context.make(Cause.StackTrace, { name: "query", stack: () => undefined, parent: undefined })
+          ),
+          Cause.fromReasons<ReasonError | OtherError>([
+            Cause.makeInterruptReason(1),
+            Cause.makeFailReason(new OtherError())
+          ])
+        )
+        const base = Channel.failCause(expectedCause)
+        const self: Channel.Channel<never, ReasonError | OtherError | UnusedError, never> = Channel.failCause(
+          Cause.combine(expectedCause, Cause.fail(new UnusedError({ reason: error })))
+        )
+        const expected = Exit.failCause(expectedCause)
+        const skipped: Record<string, Channel.Channel<unknown, unknown, unknown>> = {
+          catchTag: Channel.catchTag(self, "UnusedError", () => recovered),
+          catchIf: Channel.catchIf(self, (e) => e._tag === "UnusedError", () => recovered),
+          catchFilter: Channel.catchFilter(
+            self,
+            (e) => e._tag === "UnusedError" ? Result.succeed(e) : Result.fail(e),
+            () => recovered
+          ),
+          catchReason: Channel.catchReason(base, "ReasonError", "OtherError", () => recovered),
+          "catchReason orElse": Channel.catchReason(
+            self,
+            "UnusedError",
+            "MixedError",
+            () => recovered,
+            () => recovered
+          ),
+          catchReasons: Channel.catchReasons(base, "ReasonError", { OtherError: () => recovered }),
+          "catchReasons orElse": Channel.catchReasons(
+            self,
+            "UnusedError",
+            { MixedError: () => recovered },
+            () => recovered
+          )
+        }
+        for (const [name, channel] of Object.entries(skipped)) {
+          assert.deepStrictEqual(yield* Effect.exit(Channel.runDrain(channel)), expected, name)
         }
       }))
 
