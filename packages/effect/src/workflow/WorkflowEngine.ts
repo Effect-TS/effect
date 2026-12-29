@@ -785,8 +785,11 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
 
     // Forks without yielding, so an execution is never visible without its run
     // and an interrupted caller cannot drop a queued wake.
-    const fork = <A, E>(effect: Effect.Effect<A, E>, scope: Scope.Scope): Fiber.Fiber<A, E> =>
-      Fiber.runIn(forkUnsafe(Fiber.getCurrent()!, effect, false, true), scope)
+    const fork = <A, E>(
+      effect: Effect.Effect<A, E>,
+      scope: Scope.Scope,
+      uninterruptible = false
+    ): Fiber.Fiber<A, E> => Fiber.runIn(forkUnsafe(Fiber.getCurrent()!, effect, false, true, uninterruptible), scope)
 
     const startRun = (state: ExecutionState): void => {
       // The handler's services die with its registration, so a run can only move
@@ -807,8 +810,12 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         scope: reuseOrForkScope(state.instance.scope, executionScope)
       })
       state.instance = instance
+      const registration = state.registration
       state.fiber = fork(
-        state.registration.execute(state.payload, state.instance.executionId).pipe(
+        Effect.suspend(() =>
+          // The registration can close between the fork and the start of the run.
+          isOpen(registration) ? registration.execute(state.payload, instance.executionId) : Effect.interrupt
+        ).pipe(
           Effect.onExit((exit) => {
             // Safe interrupts take effect only when the run would suspend;
             // unsafe interrupts must also survive a replay that completes normally.
@@ -819,6 +826,16 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
                 !instance.abandoned &&
                 !(Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure) && Exit.isFailure(exit)))
             ) {
+              // The registration closed under this run. Replay it on another one
+              // instead of failing callers that do not own the closed one.
+              if (
+                !state.interrupted && !instance.suspended &&
+                Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) &&
+                !isOpen(registration) && findOpen(instance.workflow._tag)
+              ) {
+                instance.abandoned = true
+                return resume(instance.executionId, "automatic")
+              }
               return Effect.void
             }
             instance.interrupted = true
@@ -858,7 +875,10 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
             )
           })
         ),
-        state.registration.scope
+        registration.scope,
+        // `intoResult` makes the body interruptible. An interrupt before the start
+        // must still run the hooks above.
+        true
       )
     }
 
@@ -925,8 +945,8 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         // Capture together so a wake that swaps in a replay cannot desync them.
         const instance = state.instance
         const exit = yield* Fiber.await(state.fiber)
-        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && instance.suspended) {
-          // A completion preempted the run; the caller retries into the replay.
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && (instance.suspended || instance.abandoned)) {
+          // The run was preempted; the caller retries into the replay.
           return new Workflow.Suspended({}) as any
         }
         return (yield* exit) as any

@@ -1987,6 +1987,39 @@ describe("WorkflowEngine", () => {
       }).pipe(Effect.provide(WorkflowEngine.layerMemory)))
   }
 
+  for (const started of [true, false]) {
+    it.effect(`layerMemory replays ${started ? "a started" : "an unstarted"} run when its registration closes`, () =>
+      Effect.gen(function*() {
+        const running = yield* Latch.make()
+        const finalized: Array<string> = []
+        const workflow = Workflow.make("WorkflowEngine/ReplayRegistration", {
+          payload: {},
+          success: Schema.String,
+          idempotencyKey: () => "one"
+        })
+        const register = (name: string, body: Effect.Effect<void>) =>
+          Layer.build(workflow.toLayer(Effect.fnUntraced(function*() {
+            yield* Workflow.addFinalizer(() => Effect.sync(() => finalized.push(name)))
+            yield* body
+            return name
+          })))
+        yield* register("earlier", Effect.void)
+        const later = yield* Scope.make()
+        yield* register("later", started ? Effect.andThen(running.open, Effect.never) : Effect.void).pipe(
+          Scope.provide(later)
+        )
+        // Unlike `workflow.execute`, this forks the run without yielding first.
+        const engine = yield* WorkflowEngine.WorkflowEngine
+        const caller = yield* Effect.forkChild(engine.execute(workflow, { executionId: "one", payload: {} }), {
+          startImmediately: true
+        })
+        if (started) yield* running.await
+        yield* Scope.close(later, Exit.void)
+        assert.strictEqual(yield* Fiber.join(caller), "earlier")
+        assert.deepStrictEqual(finalized, ["earlier"])
+      }).pipe(Effect.provide(WorkflowEngine.layerMemory)))
+  }
+
   it.effect("layerMemory executes with an open registration after a later one closes", () =>
     Effect.gen(function*() {
       const workflow = Workflow.make("WorkflowEngine/OpenRegistration", {
