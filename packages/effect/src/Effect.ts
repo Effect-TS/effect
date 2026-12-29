@@ -4348,16 +4348,16 @@ export declare namespace Retry {
       : E)
     | (O extends { schedule: Schedule<infer _O, infer _I, infer E, infer _R> } ? E
       : never)
-    | (O extends { while: (...args: Array<any>) => Effect<infer _A, infer E, infer _R> } ? E
+    | (O extends { while: (error: E) => Effect<infer _A, infer E2, infer _R> } ? E2
       : never)
-    | (O extends { until: (...args: Array<any>) => Effect<infer _A, infer E, infer _R> } ? E
+    | (O extends { until: (error: E) => Effect<infer _A, infer E2, infer _R> } ? E2
       : never),
     | R
     | (O extends { schedule: Schedule<infer _O, infer _I, infer _E1, infer R> } ? R
       : never)
-    | (O extends { while: (...args: Array<any>) => Effect<infer _A, infer _E, infer R> } ? R
+    | (O extends { while: (error: E) => Effect<infer _A, infer _E, infer R> } ? R
       : never)
-    | (O extends { until: (...args: Array<any>) => Effect<infer _A, infer _E, infer R> } ? R
+    | (O extends { until: (error: E) => Effect<infer _A, infer _E, infer R> } ? R
       : never)
   > extends infer Z ? Z
     : never
@@ -8197,19 +8197,19 @@ export declare namespace Repeat {
     | E
     | (O extends { schedule: Schedule<infer _Out, infer _I, infer E, infer _R> } ? E
       : never)
-    | (O extends { while: (...args: Array<any>) => Effect<infer _A, infer E, infer _R> } ? E
+    | (O extends { while: (_: A) => Effect<infer _A, infer E, infer _R> } ? E
       : never)
-    | (O extends { until: (...args: Array<any>) => Effect<infer _A, infer E, infer _R> } ? E
+    | (O extends { until: (_: A) => Effect<infer _A, infer E, infer _R> } ? E
       : never),
     | R
     | (O extends { schedule: Schedule<infer _O, infer _I, infer _E, infer R> } ? R
       : never)
     | (O extends {
-      while: (...args: Array<any>) => Effect<infer _A, infer _E, infer R>
+      while: (_: A) => Effect<infer _A, infer _E, infer R>
     } ? R
       : never)
     | (O extends {
-      until: (...args: Array<any>) => Effect<infer _A, infer _E, infer R>
+      until: (_: A) => Effect<infer _A, infer _E, infer R>
     } ? R
       : never)
   > extends infer Z ? Z
