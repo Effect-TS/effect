@@ -272,6 +272,33 @@ describe("AnthropicClient", () => {
       }
     }))))
 
+  it.effect("skips SSE retry directives", () =>
+    Effect.gen(function*() {
+      const client = yield* AnthropicClient.AnthropicClient
+      const [, stream] = yield* client.createMessageStream({
+        payload: {
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 1,
+          messages: [{ role: "user", content: "hello" }]
+        }
+      })
+      const events = yield* Stream.runCollect(stream)
+
+      assert.deepStrictEqual(
+        events.flatMap((event) =>
+          event.type === "content_block_delta" && event.delta.type === "text_delta" ? [event.delta.text] : []
+        ),
+        ["Hello"]
+      )
+    }).pipe(Effect.provide(makeTestLayer({
+      _tag: "Sse",
+      prelude: "retry: 3000\n\n",
+      events: [
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello" } },
+        { type: "message_stop" }
+      ]
+    }))))
+
   it.effect("decodes refusal stop details without fallback keys", () => {
     const stopDetails = { type: "refusal", category: "cyber", explanation: "Refused for cyber harm." } as const
     return Effect.gen(function*() {
@@ -313,6 +340,8 @@ type MockResponse =
   | {
     readonly _tag: "Sse"
     readonly events: ReadonlyArray<Schema.Json>
+    /** Sent before the events, in a network chunk of its own. */
+    readonly prelude?: string | undefined
     readonly status?: number | undefined
     readonly headers?: Record<string, string> | undefined
   }
@@ -360,6 +389,17 @@ const makeTestLayer = (
     Layer.provide(Layer.succeed(MockAnthropicResponse, { response }))
   )
 
+const toChunkedBody = (chunks: ReadonlyArray<string>): ReadableStream<Uint8Array> =>
+  new ReadableStream({
+    start(controller) {
+      const encoder = new TextEncoder()
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk))
+      }
+      controller.close()
+    }
+  })
+
 const makeResponse = (
   request: HttpClientRequest.HttpClientRequest,
   response: MockResponse
@@ -373,7 +413,7 @@ const makeResponse = (
 
   return HttpClientResponse.fromWeb(
     request,
-    new Response(body, {
+    new Response(response._tag === "Sse" && response.prelude ? toChunkedBody([response.prelude, body]) : body, {
       status: response.status ?? 200,
       headers: {
         "content-type": contentType,

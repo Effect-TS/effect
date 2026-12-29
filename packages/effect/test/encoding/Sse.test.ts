@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Stream } from "effect"
+import { Duration, Effect, Stream } from "effect"
 import * as Sse from "effect/encoding/Sse"
 import * as Schema from "effect/Schema"
 
@@ -186,6 +186,13 @@ describe("Sse", () => {
     assert.deepStrictEqual(events, [])
   })
 
+  it("skips retry directives with ignoreRetry", () => {
+    const events: Array<Sse.AnyEvent> = []
+    const parser = Sse.makeParser((event) => events.push(event), { ignoreRetry: true })
+    assert.isUndefined(parser.feed("data: 1\n\nretry: 3000\n\nretry: 5000\ndata: 2\n\n"))
+    assert.deepStrictEqual(events.map((event) => event._tag === "Event" ? event.data : event._tag), ["1", "2"])
+  })
+
   it("Event preserves string payloads", () => {
     const decode = Schema.decodeUnknownSync(Sse.Event)
     const encode = Schema.encodeSync(Sse.Event)
@@ -240,6 +247,56 @@ describe("Sse", () => {
           type: "ok"
         }
       }])
+    }))
+
+  it.effect("decode fails with Retry on a retry directive by default", () =>
+    Effect.gen(function*() {
+      const data: Array<string> = []
+      const error = yield* Stream.fromIterable(["data: first\n\n", "retry: 3000\n\n", "data: second\n\n"], {
+        chunkSize: 1
+      }).pipe(
+        Stream.pipeThroughChannel(Sse.decode()),
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            data.push(event.data)
+          })
+        ),
+        Effect.flip
+      )
+
+      assert.deepStrictEqual(data, ["first"])
+      assert.instanceOf(error, Sse.Retry)
+      assert.strictEqual(Duration.toMillis(error.duration), 3000)
+    }))
+
+  it.effect("decode skips retry directives with ignoreRetry", () =>
+    Effect.gen(function*() {
+      const input = ["data: 1\n\n", "retry: 3000\n\n", "data: 2\n\nretry: 3000\ndata: 3\n\n"]
+      for (const chunks of [input, [input.join("")]]) {
+        const events = yield* Stream.fromIterable(chunks, { chunkSize: 1 }).pipe(
+          Stream.pipeThroughChannel(Sse.decode({ ignoreRetry: true })),
+          Stream.runCollect
+        )
+
+        assert.deepStrictEqual(events.map((event) => event.data), ["1", "2", "3"])
+      }
+    }))
+
+  it.effect("decodeSchema and decodeDataSchema skip retry directives with ignoreRetry", () =>
+    Effect.gen(function*() {
+      const input = Stream.make("retry: 3000\n\n", "data: 1\n\n")
+      const Data = Schema.fromJsonString(Schema.Number)
+      const events = yield* input.pipe(
+        Stream.pipeThroughChannel(Sse.decodeSchema(Schema.Struct({ data: Data }), { ignoreRetry: true })),
+        Stream.runCollect
+      )
+      const dataEvents = yield* input.pipe(
+        Stream.pipeThroughChannel(Sse.decodeDataSchema(Schema.Number, { ignoreRetry: true })),
+        Stream.runCollect
+      )
+
+      assert.deepStrictEqual(events.map((event) => event.data), [1])
+      assert.deepStrictEqual(dataEvents.map((event) => event.data), [1])
     }))
 
   it.effect("fails when an unterminated line exceeds maxEventSize", () =>

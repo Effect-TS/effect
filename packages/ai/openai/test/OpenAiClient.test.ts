@@ -923,6 +923,34 @@ describe("OpenAiClient", () => {
         ]
       }))))
 
+    it.effect("skips SSE retry directives", () =>
+      Effect.gen(function*() {
+        const client = yield* OpenAiClient.OpenAiClient
+        const [, stream] = yield* client.createResponseStream({
+          model: "gpt-4o",
+          input: "test"
+        })
+
+        const events = yield* Stream.runCollect(stream)
+
+        assert.deepStrictEqual(events.map((event) => event.type), ["response.created", "response.completed"])
+      }).pipe(Effect.provide(makeTestLayer(undefined, {
+        _tag: "Sse",
+        prelude: "retry: 3000\n\n",
+        events: [
+          {
+            type: "response.created",
+            sequence_number: 1,
+            response: makeResponseBody({ id: "resp_stream", status: "in_progress" })
+          },
+          {
+            type: "response.completed",
+            sequence_number: 2,
+            response: makeResponseBody({ id: "resp_stream" })
+          }
+        ]
+      }))))
+
     it.effect("accepts response stream events without sequence numbers", () =>
       Effect.gen(function*() {
         const client = yield* OpenAiClient.OpenAiClient
@@ -1285,6 +1313,8 @@ type MockResponse =
   | {
     readonly _tag: "Sse"
     readonly events: ReadonlyArray<typeof OpenAiSchema.ResponseStreamEvent.Encoded>
+    /** Sent before the events, in a network chunk of its own. */
+    readonly prelude?: string | undefined
     readonly trailer?: string | undefined
     readonly keepOpen?: boolean | undefined
     readonly status?: number | undefined
@@ -1397,6 +1427,17 @@ function makeResponseBody(
   }
 }
 
+const toChunkedBody = (chunks: ReadonlyArray<string>): ReadableStream<Uint8Array> =>
+  new ReadableStream({
+    start(controller) {
+      const encoder = new TextEncoder()
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk))
+      }
+      controller.close()
+    }
+  })
+
 const makeResponse = (
   request: HttpClientRequest.HttpClientRequest,
   response: MockResponse
@@ -1410,7 +1451,7 @@ const makeResponse = (
 
   const httpResponse = HttpClientResponse.fromWeb(
     request,
-    new Response(body, {
+    new Response(response._tag === "Sse" && response.prelude ? toChunkedBody([response.prelude, body]) : body, {
       status: response.status ?? 200,
       headers: {
         "content-type": contentType,

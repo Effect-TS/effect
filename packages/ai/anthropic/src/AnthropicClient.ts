@@ -345,12 +345,12 @@ export const make = Effect.fnUntraced(
     ): [HttpClientResponse.HttpClientResponse, Stream.Stream<MessageStreamEvent, AiError.AiError>] => {
       const stream = response.stream.pipe(
         Stream.decodeText,
-        Stream.pipeThroughChannel(Sse.decodeDataSchema(MessageEvent)),
+        Stream.pipeThroughChannel(Sse.decodeDataSchema(MessageEvent, { ignoreRetry: true })),
         Stream.takeUntil((event) => event.data.type === "message_stop"),
         Stream.map((event) => event.data),
         Stream.filter((event): event is MessageStreamEvent => event.type !== "ping"),
         Stream.catchTags({
-          // TODO: handle SSE retries
+          // Unreachable: `ignoreRetry` skips retry directives
           Retry: (error) => Stream.die(error),
           SseError: (error) => Stream.fail(Errors.mapSseError(error, "createMessageStream")),
           HttpClientError: (error) => Stream.fromEffect(Errors.mapHttpClientError(error, "createMessageStream")),
