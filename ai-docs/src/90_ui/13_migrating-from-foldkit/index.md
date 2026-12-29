@@ -96,11 +96,25 @@ rows. Conditional children lose local state when removed.
 
 **Actions**
 
-1. From a directory outside the reference, run
-   `pnpm create effect-ui new-app --yes` with a new directory name. The
-   [starter](https://github.com/Effect-TS/effect/tree/38468f4939c7ef5fe46650b133e13c4e2aa5fe18/packages/ui/create)
-   installs dependencies. Enter `new-app`, record the resolved Effect version,
-   and move your notes here as `MIGRATION-NOTES.md`.
+1. Start in an empty directory outside the reference and any pnpm workspace.
+   Use Git, Node.js 26 and pnpm. Check `pnpm view create-effect-ui@latest bin`.
+   If it lists a `create-effect-ui` executable, run
+   `pnpm create effect-ui new-app --yes`. Version `0.0.0` has no executable
+   and fails with `ERR_PNPM_DLX_NO_BIN`. In that case build the
+   [pinned starter](https://github.com/Effect-TS/effect/tree/38468f4939c7ef5fe46650b133e13c4e2aa5fe18/packages/ui/create)
+   locally and run it from the parent directory.
+
+   ```sh
+   git init effect-preview
+   git -C effect-preview fetch --depth=1 https://github.com/Effect-TS/effect.git 38468f4939c7ef5fe46650b133e13c4e2aa5fe18
+   git -C effect-preview checkout --detach FETCH_HEAD
+   pnpm --dir effect-preview install --frozen-lockfile
+   pnpm --dir effect-preview --filter create-effect-ui build
+   node effect-preview/packages/ui/create/dist/bin.js new-app --yes --package-manager pnpm
+   ```
+
+   Both paths install the app's dependencies. Enter `new-app`, record the
+   resolved Effect version and move your notes here as `MIGRATION-NOTES.md`.
 2. Keep the new manifest and lockfile. Verify `strict` and
    `exactOptionalPropertyTypes`. Set up domain Schemas, services, shared
    components, feature pages and routes using the
