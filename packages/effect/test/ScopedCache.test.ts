@@ -688,6 +688,60 @@ describe("ScopedCache", () => {
           assert.strictEqual(sizeAfter, 2)
         }))
 
+      it.effect("set on an existing key makes it the most recently used", () =>
+        Effect.gen(function*() {
+          const cache = yield* ScopedCache.make({
+            capacity: 2,
+            lookup: (key: string) => Effect.succeed(key)
+          })
+
+          yield* ScopedCache.set(cache, "a", "a1")
+          yield* ScopedCache.set(cache, "b", "b1")
+          yield* ScopedCache.set(cache, "a", "a2")
+          yield* ScopedCache.set(cache, "c", "c1")
+
+          assert.isTrue(yield* ScopedCache.has(cache, "a"))
+          assert.isFalse(yield* ScopedCache.has(cache, "b"))
+          assert.deepStrictEqual(yield* ScopedCache.getSuccess(cache, "a"), Option.some("a2"))
+        }))
+
+      it.effect("refresh makes the key the most recently used", () =>
+        Effect.gen(function*() {
+          let lookups = 0
+          const cache = yield* ScopedCache.make({
+            capacity: 2,
+            lookup: (key: string) => Effect.sync(() => `${key}${++lookups}`)
+          })
+
+          assert.strictEqual(yield* ScopedCache.get(cache, "a"), "a1")
+          assert.strictEqual(yield* ScopedCache.get(cache, "b"), "b2")
+          assert.strictEqual(yield* ScopedCache.refresh(cache, "a"), "a3")
+          assert.strictEqual(yield* ScopedCache.get(cache, "c"), "c4")
+          assert.strictEqual(lookups, 4)
+
+          assert.isTrue(yield* ScopedCache.has(cache, "a"))
+          assert.isFalse(yield* ScopedCache.has(cache, "b"))
+          // "a" is still cached, so this read does not run the lookup again.
+          assert.strictEqual(yield* ScopedCache.get(cache, "a"), "a3")
+          assert.strictEqual(lookups, 4)
+        }))
+
+      it.effect("get makes the key the most recently used", () =>
+        Effect.gen(function*() {
+          const cache = yield* ScopedCache.make({
+            capacity: 2,
+            lookup: (key: string) => Effect.succeed(key)
+          })
+
+          yield* ScopedCache.get(cache, "a")
+          yield* ScopedCache.get(cache, "b")
+          yield* ScopedCache.get(cache, "a")
+          yield* ScopedCache.get(cache, "c")
+
+          assert.isTrue(yield* ScopedCache.has(cache, "a"))
+          assert.isFalse(yield* ScopedCache.has(cache, "b"))
+        }))
+
       it.effect("resource cleanup when overwriting existing entry", () =>
         Effect.gen(function*() {
           const { cache, cleanupTracker } = yield* makeManagedResourceCache(10)

@@ -493,7 +493,7 @@ const runLookup = <Key, A, E, R>(
         entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
       }
       if (existing) {
-        MutableHashMap.set(self.map, key, entry)
+        setMostRecent(self.map, key, entry)
         checkCapacity(self)
       }
     }
@@ -562,6 +562,18 @@ const hasExpired = <A, E>(entry: Entry<A, E>, fiber: Fiber.Fiber<unknown, unknow
     return false
   }
   return fiber.getRef(effect.ClockRef).currentTimeMillisUnsafe() >= entry.expiresAt
+}
+
+// MutableHashMap keeps a key at its first position when it is set again, so an
+// entry that replaces or refreshes an existing key is removed first to make the
+// key the most recently used.
+const setMostRecent = <K, A, E>(
+  map: MutableHashMap.MutableHashMap<K, Entry<A, E>>,
+  key: K,
+  entry: Entry<A, E>
+): void => {
+  MutableHashMap.remove(map, key)
+  MutableHashMap.set(map, key, entry)
 }
 
 const checkCapacity = <K, A, E, R>(self: Cache<K, A, E, R>) => {
@@ -703,8 +715,7 @@ const getImpl = <Key, A, E, R>(
     MutableHashMap.remove(self.map, key)
     return undefined
   } else if (isRead) {
-    MutableHashMap.remove(self.map, key)
-    MutableHashMap.set(self.map, key, oentry.value)
+    setMostRecent(self.map, key, oentry.value)
   }
   return oentry.value
 }
@@ -870,7 +881,7 @@ export const set: {
       entry.expiresAt = Duration.isFinite(ttl)
         ? fiber.getRef(effect.ClockRef).currentTimeMillisUnsafe() + Duration.toMillis(ttl)
         : undefined
-      MutableHashMap.set(self.map, key, entry)
+      setMostRecent(self.map, key, entry)
       checkCapacity(self)
       return effect.void
     })
