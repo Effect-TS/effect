@@ -429,13 +429,15 @@ export const makeEncodedStorage: (options?: {
           (rows) => rows.length > 0
         )
       ),
+    // Not RETURNING id, as libSQL throws on integers above 2^53 by default, after
+    // the row is stored.
     orElse: () =>
       insertUnlessExists((row) =>
         Effect.map(
           sql`
             INSERT INTO ${messagesTableSql} ${sql.insert(row)}
             ON CONFLICT (message_id) DO NOTHING
-            RETURNING id
+            RETURNING 1 AS inserted
           `,
           (rows) => rows.length > 0
         )

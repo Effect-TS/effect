@@ -1823,11 +1823,17 @@ const NumberSqliteLayer = Layer.effect(
   Effect.gen(function*() {
     const sqlite = yield* SqliteClient.make({ filename: ":memory:" })
     const connection = yield* sqlite.reserve
-    // Model drivers such as Durable Objects that return INTEGERs as numbers, even with SafeIntegers.
-    const roundRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
+    // Model drivers that return INTEGERs as numbers, even with SafeIntegers. Durable Objects rounds
+    // unsafe values and libSQL throws a RangeError, so throw to catch any query that reads one.
+    const toNumber = (value: bigint) => {
+      const number = Number(value)
+      if (!Number.isSafeInteger(number)) throw new RangeError(`Received unsafe integer ${value}`)
+      return number
+    }
+    const numberRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
       rows.map((row) =>
         Object.fromEntries(
-          Object.entries(row).map(([key, value]) => [key, typeof value === "bigint" ? Number(value) : value])
+          Object.entries(row).map(([key, value]) => [key, typeof value === "bigint" ? toNumber(value) : value])
         )
       )
     return yield* SqlClient.make({
@@ -1836,8 +1842,8 @@ const NumberSqliteLayer = Layer.effect(
       spanAttributes: [],
       acquirer: Effect.succeed({
         ...connection,
-        execute: (...args) => connection.execute(...args).pipe(Effect.map(roundRows)),
-        executeUnprepared: (...args) => connection.executeUnprepared(...args).pipe(Effect.map(roundRows))
+        execute: (...args) => connection.execute(...args).pipe(Effect.map(numberRows)),
+        executeUnprepared: (...args) => connection.executeUnprepared(...args).pipe(Effect.map(numberRows))
       })
     })
   })
