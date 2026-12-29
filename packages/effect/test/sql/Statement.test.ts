@@ -142,6 +142,36 @@ describe("Statement", () => {
     )
   })
 
+  it("rewrites empty sql.in after quoted or block-commented --", () => {
+    const pg = Statement.make(
+      Effect.void as any,
+      Statement.makeCompiler({
+        dialect: "pg",
+        placeholder: (index) => `$${index}`,
+        onIdentifier: Statement.defaultEscape("\""),
+        onRecordUpdate: () => ["", []],
+        onCustom: () => ["", []]
+      }),
+      [],
+      undefined
+    )
+    const sqlite = Statement.make(Effect.void as any, Statement.makeCompilerSqlite(), [], undefined)
+
+    assert.strictEqual(
+      pg`SELECT $$--$$ WHERE '--' <> '' AND id IN ${pg.in([])}`.compile()[0],
+      "SELECT $$--$$ WHERE '--' <> '' AND id = ANY('{}')"
+    )
+    assert.strictEqual(
+      sqlite`SELECT "a--b" /* -- */ WHERE id NOT IN ${sqlite.in([])}`.compile()[0],
+      "SELECT \"a--b\" /* -- */ WHERE id NOT IN (SELECT NULL WHERE 1=0)"
+    )
+    // the newline ends the comment, so it must not be removed
+    assert.strictEqual(
+      pg`SELECT $$it's$$ -- don't check in\r\n${pg.in([])} AS x`.compile()[0],
+      "SELECT $$it's$$ -- don't check in\r\n() AS x"
+    )
+  })
+
   it.effect("reads propagation overrides when executing existing statements and streams", () =>
     Effect.gen(function*() {
       let expected = "none"
