@@ -4091,6 +4091,26 @@ describe("Effect", () => {
         assert.strictEqual(yield* effect, 3)
       }))
 
+    it("data-first catch helpers preserve unhandled errors under a declared return type", () => {
+      const program: Effect.Effect<"x", ErrorA | ErrorB> = Effect.succeed("x" as const)
+      const handler = () => Effect.succeed("x" as const)
+      const isA = (e: ErrorA | ErrorB): e is ErrorA => e._tag === "A"
+      const filterA = null as unknown as Filter.Filter<ErrorA | ErrorB, ErrorA, ErrorB>
+
+      // @ts-expect-error ErrorB is not handled
+      const viaCatchTags: Effect.Effect<"x", never> = Effect.catchTags(program, { A: handler })
+      // @ts-expect-error ErrorB is not handled
+      const viaCatchTag: Effect.Effect<"x", never> = Effect.catchTag(program, "A", handler)
+      // @ts-expect-error ErrorB is not handled
+      const viaCatchIf: Effect.Effect<"x", never> = Effect.catchIf(program, isA, handler)
+      // @ts-expect-error ErrorB is not handled
+      const viaCatchFilter: Effect.Effect<"x", never> = Effect.catchFilter(program, filterA, handler)
+
+      // Explicit orElse still discharges the remaining error channel cleanly.
+      const withOrElse: Effect.Effect<"x", never> = Effect.catchTags(program, { A: handler }, handler)
+      assert.ok(viaCatchTags && viaCatchTag && viaCatchIf && viaCatchFilter && withOrElse)
+    })
+
     it.effect("tapErrorTag", () =>
       Effect.gen(function*() {
         let error: ErrorA | ErrorB | ErrorC = new ErrorA()

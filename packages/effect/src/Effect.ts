@@ -2939,10 +2939,10 @@ export const catchTag: {
   ): <A, R>(
     self: Effect<A, E, R>
   ) => Effect<
-    A | A1 | Exclude<A2, unassigned>,
+    A | A1 | Exclude<NoInfer<A2>, unassigned>,
     | E1
     | E2
-    | (A2 extends unassigned ? ExcludeTag<E, K extends Arr.NonEmptyReadonlyArray<string> ? K[number] : K> : never),
+    | (NoInfer<A2> extends unassigned ? ExcludeTag<E, K extends Arr.NonEmptyReadonlyArray<string> ? K[number] : K> : never),
     R | R1 | R2
   >
   <
@@ -2965,10 +2965,10 @@ export const catchTag: {
       | ((e: ExcludeTag<E, K extends Arr.NonEmptyReadonlyArray<string> ? K[number] : K>) => Effect<A2, E2, R2>)
       | undefined
   ): Effect<
-    A | A1 | Exclude<A2, unassigned>,
+    A | A1 | Exclude<NoInfer<A2>, unassigned>,
     | E1
     | E2
-    | (A2 extends unassigned ? ExcludeTag<E, K extends Arr.NonEmptyReadonlyArray<string> ? K[number] : K> : never),
+    | (NoInfer<A2> extends unassigned ? ExcludeTag<E, K extends Arr.NonEmptyReadonlyArray<string> ? K[number] : K> : never),
     R | R1 | R2
   >
 } = internal.catchTag
@@ -3043,12 +3043,12 @@ export const catchTags: {
     self: Effect<A, E, R>
   ) => Effect<
     | A
-    | Exclude<A2, unassigned>
+    | Exclude<NoInfer<A2>, unassigned>
     | {
       [K in keyof Cases]: Cases[K] extends (...args: Array<any>) => Effect<infer A, any, any> ? A : never
     }[keyof Cases],
     | E2
-    | (A2 extends unassigned ? Exclude<E, { _tag: keyof Cases }> : never)
+    | (NoInfer<A2> extends unassigned ? Exclude<E, { _tag: keyof Cases }> : never)
     | {
       [K in keyof Cases]: Cases[K] extends (...args: Array<any>) => Effect<any, infer E, any> ? E : never
     }[keyof Cases],
@@ -3074,12 +3074,12 @@ export const catchTags: {
     orElse?: ((e: Exclude<E, { _tag: keyof Cases }>) => Effect<A2, E2, R2>) | undefined
   ): Effect<
     | A
-    | Exclude<A2, unassigned>
+    | Exclude<NoInfer<A2>, unassigned>
     | {
       [K in keyof Cases]: Cases[K] extends (...args: Array<any>) => Effect<infer A, any, any> ? A : never
     }[keyof Cases],
     | E2
-    | (A2 extends unassigned ? Exclude<E, { _tag: keyof Cases }> : never)
+    | (NoInfer<A2> extends unassigned ? Exclude<E, { _tag: keyof Cases }> : never)
     | {
       [K in keyof Cases]: Cases[K] extends (...args: Array<any>) => Effect<any, infer E, any> ? E : never
     }[keyof Cases],
@@ -3174,8 +3174,8 @@ export const catchReason: {
   ): <A, R>(
     self: Effect<A, E, R>
   ) => Effect<
-    A | A2 | Exclude<A3, unassigned>,
-    ExcludeTag<E, K> | E2 | E3 | (A3 extends unassigned ? ExtractTag<E, K> : never),
+    A | A2 | Exclude<NoInfer<A3>, unassigned>,
+    ExcludeTag<E, K> | E2 | E3 | (NoInfer<A3> extends unassigned ? ExtractTag<E, K> : never),
     R | R2 | R3
   >
   <
@@ -3199,8 +3199,8 @@ export const catchReason: {
       | ((reasons: ExcludeReason<ExtractTag<E, K>, RK>, error: OmitReason<ExtractTag<E, K>, RK>) => Effect<A3, E3, R3>)
       | undefined
   ): Effect<
-    A | A2 | Exclude<A3, unassigned>,
-    ExcludeTag<E, K> | E2 | E3 | (A3 extends unassigned ? ExtractTag<E, K> : never),
+    A | A2 | Exclude<NoInfer<A3>, unassigned>,
+    ExcludeTag<E, K> | E2 | E3 | (NoInfer<A3> extends unassigned ? ExtractTag<E, K> : never),
     R | R2 | R3
   >
 } = internal.catchReason
@@ -3658,26 +3658,26 @@ export const catchIf: {
     orElse?: ((e: Exclude<E, EB>) => Effect<A3, E3, R3>) | undefined
   ): <A, R>(
     self: Effect<A, E, R>
-  ) => Effect<A | A2 | Exclude<A3, unassigned>, E2 | E3 | (A3 extends unassigned ? Exclude<E, EB> : never), R | R2 | R3>
+  ) => Effect<A | A2 | Exclude<NoInfer<A3>, unassigned>, E2 | E3 | (NoInfer<A3> extends unassigned ? Exclude<E, EB> : never), R | R2 | R3>
   <E, A2, E2, R2, A3 = unassigned, E3 = never, R3 = never>(
     predicate: Predicate.Predicate<NoInfer<E>>,
     f: (e: NoInfer<E>) => Effect<A2, E2, R2>,
     orElse?: ((e: NoInfer<E>) => Effect<A3, E3, R3>) | undefined
   ): <A, R>(
     self: Effect<A, E, R>
-  ) => Effect<A | A2 | Exclude<A3, unassigned>, E2 | E3 | (A3 extends unassigned ? E : never), R | R2 | R3>
+  ) => Effect<A | A2 | Exclude<NoInfer<A3>, unassigned>, E2 | E3 | (NoInfer<A3> extends unassigned ? E : never), R | R2 | R3>
   <A, E, R, EB extends E, A2, E2, R2, A3 = unassigned, E3 = never, R3 = never>(
     self: Effect<A, E, R>,
     refinement: Predicate.Refinement<NoInfer<E>, EB>,
     f: (e: EB) => Effect<A2, E2, R2>,
     orElse?: ((e: Exclude<E, EB>) => Effect<A3, E3, R3>) | undefined
-  ): Effect<A | A2 | Exclude<A3, unassigned>, E2 | E3 | (A3 extends unassigned ? Exclude<E, EB> : never), R | R2 | R3>
+  ): Effect<A | A2 | Exclude<NoInfer<A3>, unassigned>, E2 | E3 | (NoInfer<A3> extends unassigned ? Exclude<E, EB> : never), R | R2 | R3>
   <A, E, R, A2, E2, R2, A3 = unassigned, E3 = never, R3 = never>(
     self: Effect<A, E, R>,
     predicate: Predicate.Predicate<E>,
     f: (e: E) => Effect<A2, E2, R2>,
     orElse?: ((e: E) => Effect<A3, E3, R3>) | undefined
-  ): Effect<A | A2 | Exclude<A3, unassigned>, E2 | E3 | (A3 extends unassigned ? E : never), R | R2 | R3>
+  ): Effect<A | A2 | Exclude<NoInfer<A3>, unassigned>, E2 | E3 | (NoInfer<A3> extends unassigned ? E : never), R | R2 | R3>
 } = internal.catchIf
 
 /**
@@ -3723,13 +3723,13 @@ export const catchFilter: {
     orElse?: ((e: X) => Effect<A3, E3, R3>) | undefined
   ): <A, R>(
     self: Effect<A, E, R>
-  ) => Effect<A | A2 | Exclude<A3, unassigned>, E2 | E3 | (A3 extends unassigned ? X : never), R | R2 | R3>
+  ) => Effect<A | A2 | Exclude<NoInfer<A3>, unassigned>, E2 | E3 | (NoInfer<A3> extends unassigned ? X : never), R | R2 | R3>
   <A, E, R, EB, A2, E2, R2, X, A3 = unassigned, E3 = never, R3 = never>(
     self: Effect<A, E, R>,
     filter: Filter.Filter<NoInfer<E>, EB, X>,
     f: (e: EB) => Effect<A2, E2, R2>,
     orElse?: ((e: X) => Effect<A3, E3, R3>) | undefined
-  ): Effect<A | A2 | Exclude<A3, unassigned>, E2 | E3 | (A3 extends unassigned ? X : never), R | R2 | R3>
+  ): Effect<A | A2 | Exclude<NoInfer<A3>, unassigned>, E2 | E3 | (NoInfer<A3> extends unassigned ? X : never), R | R2 | R3>
 } = internal.catchFilter
 
 /**
