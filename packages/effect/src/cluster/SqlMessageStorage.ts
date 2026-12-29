@@ -364,8 +364,7 @@ export const makeEncodedStorage: (options?: {
   // Runs an insert that reports whether it stored the row, returning the
   // existing row with the same message_id when it did not
   const insertUnlessExists = (
-    insert: (row: MessageRow, message_id: string) => Effect.Effect<boolean, SqlError>,
-    lock?: Fragment
+    insert: (row: MessageRow, message_id: string) => Effect.Effect<boolean, SqlError>
   ) =>
   (row: MessageRow, message_id: string): Effect.Effect<ReadonlyArray<Row>, SqlError> => {
     // deleteProcessed can delete the existing row before it is read, so insert
@@ -374,7 +373,7 @@ export const makeEncodedStorage: (options?: {
       Effect.flatMap(
         insert(row, message_id),
         (inserted) =>
-          inserted ? Effect.succeed([]) : Effect.flatMap(selectByMessageId(message_id, lock), (rows) => {
+          inserted ? Effect.succeed([]) : Effect.flatMap(selectByMessageId(message_id), (rows) => {
             if (rows.length > 0) return Effect.succeed(rows)
             if (attempt < maxInsertAttempts) return loop(attempt + 1)
             return Effect.fail(
@@ -395,28 +394,27 @@ export const makeEncodedStorage: (options?: {
     row: MessageRow,
     message_id: string
   ) => Effect.Effect<ReadonlyArray<Row>, SqlError> = sql.onDialectOrElse({
-    pg: () =>
-      insertUnlessExists((row) =>
-        Effect.map(
-          sql`
-            INSERT INTO ${messagesTableSql} ${sql.insert(row)}
-            ON CONFLICT (message_id) DO NOTHING
-            RETURNING id
-          `,
-          (rows) => rows.length > 0
+    // Not INSERT IGNORE, which also ignores a taken id and truncates values that
+    // are too long. MySQL may report either key when both are taken, so look for
+    // the message_id whichever one failed.
+    mysql: () => (row, message_id) => {
+      // At MySQL's default REPEATABLE READ, a plain SELECT reads the
+      // transaction's snapshot and misses a row committed after it began.
+      const lock = sql.literal("LOCK IN SHARE MODE")
+      const loop = (attempt: number): Effect.Effect<ReadonlyArray<Row>, SqlError> =>
+        sql`INSERT INTO ${messagesTableSql} ${sql.insert(row)}`.pipe(
+          Effect.as<ReadonlyArray<Row>>([]),
+          Effect.catchIf(
+            (error) => error.reason._tag === "UniqueViolation",
+            (error) =>
+              Effect.flatMap(selectByMessageId(message_id, lock), (rows) => {
+                if (rows.length > 0) return Effect.succeed(rows)
+                return attempt < maxInsertAttempts ? loop(attempt + 1) : Effect.fail(error)
+              })
+          )
         )
-      ),
-    mysql: () =>
-      insertUnlessExists(
-        (row) =>
-          Effect.map(
-            sql`INSERT IGNORE INTO ${messagesTableSql} ${sql.insert(row)}`.raw,
-            (result: any) => result.affectedRows > 0
-          ),
-        // At MySQL's default REPEATABLE READ, a plain SELECT reads the
-        // transaction's snapshot and misses a row committed after it began.
-        sql.literal("LOCK IN SHARE MODE")
-      ),
+      return loop(1)
+    },
     mssql: () =>
       insertUnlessExists((row, message_id) =>
         Effect.map(
@@ -431,12 +429,16 @@ export const makeEncodedStorage: (options?: {
           (rows) => rows.length > 0
         )
       ),
-    // SQLite has a single writer, so no delete can run between read and insert
-    orElse: () => (row, message_id) =>
-      selectByMessageId(message_id).pipe(
-        Effect.tap(sql`INSERT OR IGNORE INTO ${messagesTableSql} ${sql.insert(row)}`),
-        sql.withTransaction,
-        Effect.retry({ times: 3 })
+    orElse: () =>
+      insertUnlessExists((row) =>
+        Effect.map(
+          sql`
+            INSERT INTO ${messagesTableSql} ${sql.insert(row)}
+            ON CONFLICT (message_id) DO NOTHING
+            RETURNING id
+          `,
+          (rows) => rows.length > 0
+        )
       )
   })
 
