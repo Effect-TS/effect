@@ -1,4 +1,5 @@
 import { Context, Schema } from "effect"
+import { HttpStatus } from "effect/http"
 import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api"
 import type { User } from "../domain/User.ts"
 
@@ -10,7 +11,7 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
     message: Schema.String
   },
   // You can define error status codes directly on the error class
-  { httpApiStatus: 401 }
+  { httpApiStatus: HttpStatus.fromLiteral("Unauthorized") }
 ) {}
 
 export class Authorization extends HttpApiMiddleware.Service<Authorization, {

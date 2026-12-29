@@ -83,7 +83,9 @@ export class UsersApiGroup extends HttpApiGroup.make("users")
     }),
     HttpApiEndpoint.get("me", "/me", {
       success: User.json,
-      error: UserNotFound.pipe(HttpApiSchema.status(404))
+      // `HttpApiSchema.status` also accepts a status name, which reads more
+      // clearly than the raw number.
+      error: UserNotFound.pipe(HttpApiSchema.status("NotFound"))
     })
   )
   // You can apply middleware to entire groups, which is useful for things like
