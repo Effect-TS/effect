@@ -1018,6 +1018,75 @@ describe("WorkflowEngine", () => {
       assert(Exit.hasInterrupts(exit))
     }))
 
+  describe("layerMemory with several registrations of one workflow", () => {
+    const gate = DurableDeferred.make("WorkflowEngine/RegistrationsGate")
+    const Registered = Workflow.make("WorkflowEngine/Registrations", {
+      payload: { id: Schema.String, wait: Schema.Boolean },
+      success: Schema.String,
+      idempotencyKey: ({ id }) => id
+    })
+    // Registers the workflow until the returned scope closes.
+    const register = Effect.fnUntraced(function*(name: string) {
+      const scope = yield* Scope.fork(yield* Effect.scope)
+      yield* Layer.buildWithScope(
+        Registered.toLayer(({ wait }) => Effect.as(wait ? DurableDeferred.await(gate) : Effect.void, name)),
+        scope
+      )
+      return scope
+    })
+    const startSuspended = Effect.gen(function*() {
+      const payload = { id: "suspended", wait: true }
+      const executionId = yield* Registered.executionId(payload)
+      const fiber = yield* Effect.forkChild(Registered.execute(payload))
+      let polled = yield* Registered.poll(executionId)
+      while (Option.isNone(polled)) {
+        yield* Effect.yieldNow
+        polled = yield* Registered.poll(executionId)
+      }
+      assert.strictEqual(polled.value._tag, "Suspended")
+      return { executionId, fiber }
+    })
+    const openGate = Effect.fnUntraced(function*(executionId: string) {
+      yield* DurableDeferred.succeed(gate, {
+        token: DurableDeferred.tokenFromExecutionId(gate, { workflow: Registered, executionId }),
+        value: undefined
+      })
+      yield* TestClock.adjust("1 minute")
+    })
+
+    it.effect("keeps a suspended run in its own registration when a later one closes", () =>
+      Effect.gen(function*() {
+        yield* register("first")
+        const { executionId, fiber } = yield* startSuspended
+        const second = yield* register("second")
+        yield* Scope.close(second, Exit.void)
+
+        yield* openGate(executionId)
+        assert.strictEqual(yield* Fiber.join(fiber), "first")
+      }).pipe(Effect.provide(WorkflowEngine.layerMemory)))
+
+    it.effect("starts new executions in an earlier registration when a later one closes", () =>
+      Effect.gen(function*() {
+        yield* register("first")
+        const second = yield* register("second")
+        assert.strictEqual(yield* Registered.execute({ id: "one", wait: false }), "second")
+
+        yield* Scope.close(second, Exit.void)
+        assert.strictEqual(yield* Registered.execute({ id: "two", wait: false }), "first")
+      }).pipe(Effect.provide(WorkflowEngine.layerMemory)))
+
+    it.effect("moves a suspended run to an open registration when its own closes", () =>
+      Effect.gen(function*() {
+        const first = yield* register("first")
+        const { executionId, fiber } = yield* startSuspended
+        yield* register("second")
+        yield* Scope.close(first, Exit.void)
+
+        yield* openGate(executionId)
+        assert.strictEqual(yield* Fiber.join(fiber), "second")
+      }).pipe(Effect.provide(WorkflowEngine.layerMemory)))
+  })
+
   it.effect("layerMemory runs compensations when the engine is shut down", () =>
     Effect.gen(function*() {
       const ready = Latch.makeUnsafe()

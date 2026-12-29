@@ -743,21 +743,28 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
   Effect.gen(function*() {
     const scope = yield* Effect.scope
 
-    const workflows = new Map<string, {
-      readonly workflow: Workflow.Any
+    type Registration = {
       readonly execute: (
         payload: object,
         executionId: string
       ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
       readonly scope: Scope.Scope
-    }>()
+    }
+    // Registrations of each workflow name, newest first. Several can be open at
+    // once, such as when the workflow's layer is provided to each execution.
+    const workflows = new Map<string, Array<Registration>>()
+
+    const isOpen = (registration: Registration) => registration.scope.state._tag !== "Closed"
+
+    // Falls back to a closed registration, whose scope interrupts the run.
+    const currentRegistration = (name: string): Registration | undefined => {
+      const registrations = workflows.get(name)
+      return registrations?.find(isOpen) ?? registrations?.[0]
+    }
 
     type ExecutionState = {
       readonly payload: object
-      readonly execute: (
-        payload: object,
-        executionId: string
-      ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
+      registration: Registration
       readonly parents: Set<string>
       instance: WorkflowInstance["Service"]
       interrupted: boolean
@@ -811,7 +818,11 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         return
       }
 
-      const entry = workflows.get(state.instance.workflow._tag)!
+      // Runs stay with one registration, and move to another only once it closed.
+      if (!isOpen(state.registration)) {
+        state.registration = currentRegistration(state.instance.workflow._tag)!
+      }
+      const registration = state.registration
       // A run that ended without suspending (e.g. a defect) closed the
       // execution scope. Forking from it would close the new run's scope
       // immediately, so a resumed execution starts a fresh one.
@@ -825,7 +836,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         scope: reuseOrForkScope(state.instance.scope, executionScope)
       })
       state.instance = instance
-      state.fiber = yield* state.execute(state.payload, state.instance.executionId).pipe(
+      state.fiber = yield* registration.execute(state.payload, state.instance.executionId).pipe(
         Effect.onExit((exit) => {
           // Safe interrupts take effect only when the run would suspend;
           // unsafe interrupts must also survive a replay that completes normally.
@@ -874,7 +885,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
             Effect.ensuring(Effect.withFiber(wakeParents))
           )
         }),
-        Effect.forkIn(entry.scope)
+        Effect.forkIn(registration.scope)
       )
     }, runSetup.withPermits(1))
 
@@ -884,15 +895,13 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
 
     const engine = makeUnsafe({
       register: Effect.fnUntraced(function*(workflow, execute) {
-        workflows.set(workflow._tag, {
-          workflow,
-          execute,
-          scope: yield* Effect.scope
-        })
+        const registration: Registration = { execute, scope: yield* Effect.scope }
+        const registrations = workflows.get(workflow._tag) ?? []
+        workflows.set(workflow._tag, [registration, ...registrations.filter(isOpen)])
       }),
       execute: Effect.fnUntraced(function*(workflow, options) {
-        const entry = workflows.get(workflow._tag)
-        if (!entry) {
+        const registration = currentRegistration(workflow._tag)
+        if (!registration) {
           return yield* Effect.orDie(Effect.fail(`Workflow ${workflow._tag} is not registered`))
         }
 
@@ -901,7 +910,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         if (!state) {
           state = {
             payload: options.payload,
-            execute: entry.execute,
+            registration,
             instance: WorkflowInstance.initial(workflow, options.executionId),
             interrupted: false,
             interruptedUnsafe: false,
