@@ -686,8 +686,8 @@ const TrackVirtualList = Mount.makeStream(
           if (hidden()) return
           const top = box().top
           const placed = placement(top)
-          // Above the list on the page, keep the scroll offset rather than follow a row.
-          if (viewport === null && placed > 0.5) return
+          // Above the list, keep the scroll offset instead of following a row.
+          if (ownViewport === null && placed > 0.5) return
           for (const item of itemsOf()) {
             const rect = placedAt(item)
             if (rect.bottom > top + 0.5) {
@@ -713,7 +713,7 @@ const TrackVirtualList = Mount.makeStream(
           const nextPlaced = placement(view)
           if (
             Math.abs(scrollTop() - to) > 1 || target + rect.height <= 0.5 ||
-            (viewport === null && nextPlaced > 0.5)
+            (ownViewport === null && nextPlaced > 0.5)
           ) return false
           // Keep the fractional target so whole-pixel rounding can't accumulate.
           anchor = { id, top: target, placed: nextPlaced }
@@ -747,8 +747,8 @@ const TrackVirtualList = Mount.makeStream(
           }
         }
 
-        const above = () => viewport === null && placement(box().top) > 0.5
-        // The list's start stands in while the list is below the top of the page.
+        const above = () => ownViewport === null && placement(box().top) > 0.5
+        // The list's start stands in while the list is below the top of the scroller.
         const anchorOf = (start: number) => above() ? { index: 0, key: null, offset: start } : anchorAt(start)
 
         const sendMetrics = (next: Tracked) => {

@@ -731,6 +731,23 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(withHeader.scrollTop(), 10 * itemSize)
     }))
 
+  it.effect("keeps a scrollContainer above the list when keyed rows are prepended", () =>
+    Effect.gen(function*() {
+      const keys = Array.from({ length: 100 }, (_, i) => "k" + i)
+      const scrollContainer = { selector: ".viewport" }
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        { keys, scrollContainer },
+        { keys: ["a", "b", ...keys], scrollContainer },
+        { keys: ["c", "a", "b", ...keys], scrollContainer }
+      ], { ownViewport: true, listTop: 40 })
+      yield* next
+      assert.strictEqual(scrollTop(), 0)
+      scrollTo(60)
+      yield* tick
+      yield* next
+      assert.strictEqual(scrollTop(), 60 + itemSize)
+    }))
+
   it.effect("preserves page position above the list and anchors by key within it", () =>
     Effect.gen(function*() {
       const keys = Array.from({ length: 200 }, (_, i) => "k" + i)
