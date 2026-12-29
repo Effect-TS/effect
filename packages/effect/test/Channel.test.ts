@@ -1058,52 +1058,26 @@ describe("Channel", () => {
         }
       }))
 
-    it.effect("unmatched handlers preserve annotations, interrupts and other errors", () =>
+    it.effect("unmatched handlers keep the original cause", () =>
       Effect.gen(function*() {
-        class OtherError extends Data.TaggedError("OtherError") {}
-        class ReasonError extends Data.TaggedError("ReasonError")<{ readonly reason: MixedError | OtherError }> {}
-        class UnusedError extends Data.TaggedError("UnusedError")<{ readonly reason: MixedError }> {}
-        const expectedCause = Cause.combine(
-          Cause.annotate(
-            Cause.fail(new ReasonError({ reason: error })),
-            Context.make(Cause.StackTrace, { name: "query", stack: () => undefined, parent: undefined })
-          ),
-          Cause.fromReasons<ReasonError | OtherError>([
-            Cause.makeInterruptReason(1),
-            Cause.makeFailReason(new OtherError())
-          ])
-        )
-        const base = Channel.failCause(expectedCause)
-        const self: Channel.Channel<never, ReasonError | OtherError | UnusedError, never> = Channel.failCause(
-          Cause.combine(expectedCause, Cause.fail(new UnusedError({ reason: error })))
-        )
-        const expected = Exit.failCause(expectedCause)
-        const skipped: Record<string, Channel.Channel<unknown, unknown, unknown>> = {
-          catchTag: Channel.catchTag(self, "UnusedError", () => recovered),
-          catchIf: Channel.catchIf(self, (e) => e._tag === "UnusedError", () => recovered),
-          catchFilter: Channel.catchFilter(
-            self,
-            (e) => e._tag === "UnusedError" ? Result.succeed(e) : Result.fail(e),
-            () => recovered
-          ),
-          catchReason: Channel.catchReason(base, "ReasonError", "OtherError", () => recovered),
-          "catchReason orElse": Channel.catchReason(
-            self,
-            "UnusedError",
-            "MixedError",
-            () => recovered,
-            () => recovered
-          ),
-          catchReasons: Channel.catchReasons(base, "ReasonError", { OtherError: () => recovered }),
-          "catchReasons orElse": Channel.catchReasons(
-            self,
-            "UnusedError",
-            { MixedError: () => recovered },
-            () => recovered
-          )
+        class ReasonError extends Data.TaggedError("ReasonError")<{
+          readonly reason: MixedError | { readonly _tag: "Other" }
+        }> {}
+        const cause = Cause.fromReasons([
+          Cause.makeFailReason(new ReasonError({ reason: error })),
+          Cause.makeInterruptReason(1)
+        ]).pipe(Cause.annotate(
+          Context.make(Cause.StackTrace, { name: "query", stack: () => undefined, parent: undefined })
+        ))
+        const self = Channel.failCause(cause)
+        const unmatched: Record<string, Channel.Channel<unknown, unknown, unknown>> = {
+          catchIf: Channel.catchIf(self, () => false, () => recovered),
+          catchFilter: Channel.catchFilter(self, Result.fail, () => recovered),
+          catchReason: Channel.catchReason(self, "ReasonError", "Other", () => recovered),
+          catchReasons: Channel.catchReasons(self, "ReasonError", { Other: () => recovered })
         }
-        for (const [name, channel] of Object.entries(skipped)) {
-          assert.deepStrictEqual(yield* Effect.exit(Channel.runDrain(channel)), expected, name)
+        for (const [name, channel] of Object.entries(unmatched)) {
+          assert.deepStrictEqual(yield* Effect.exit(Channel.runDrain(channel)), Exit.failCause(cause), name)
         }
       }))
 

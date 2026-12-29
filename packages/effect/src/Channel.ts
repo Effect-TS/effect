@@ -5929,19 +5929,17 @@ export const catchReasons: {
         (...args: Array<any>) => Channel<any, any, any, any, any, any, infer Env1> ? Env1 : never
     }[keyof Cases]
   >
-} = dual((args) => isChannel(args[0]), (self, errorTag, cases, orElse) => {
-  const keys = new Set(Object.keys(cases))
-  return catchIf(
+} = dual((args) => isChannel(args[0]), (self, errorTag, cases, orElse) =>
+  catchIf(
     self,
     ((e: any) =>
       isTagged(e, errorTag) &&
       hasProperty(e, "reason") &&
       hasProperty(e.reason, "_tag") &&
       String.isString(e.reason._tag) &&
-      (orElse !== undefined || keys.has(e.reason._tag))) as any,
-    (e: any) => keys.has(e.reason._tag) ? (cases as any)[e.reason._tag](e.reason, e) : orElse!(e.reason, e)
-  ) as any
-})
+      (orElse !== undefined || Object.hasOwn(cases, e.reason._tag))) as any,
+    (e: any) => Object.hasOwn(cases, e.reason._tag) ? (cases as any)[e.reason._tag](e.reason, e) : orElse!(e.reason, e)
+  ) as any)
 
 /**
  * Promotes nested reason errors into the channel error, replacing the parent error.
