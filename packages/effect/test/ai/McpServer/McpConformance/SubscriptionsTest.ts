@@ -178,6 +178,12 @@ const makeTrackingClock = Effect.gen(function*() {
 export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConformanceLayer) =>
   it.layer(layer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
     describe("Subscriptions", () => {
+      const provideRequestContext = Effect.provideService(McpSchema.McpRequestContext, {
+        clientId: 1,
+        protocolVersion: protocol.protocolVersion,
+        clientCapabilities: new McpSchema.ClientCapabilities({})
+      })
+
       // SEP-2575 replaces unsolicited list-change notifications and resources/subscribe with subscriptions/listen.
       // https://modelcontextprotocol.io/seps/2575-stateless-mcp
       // https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions
@@ -334,7 +340,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           const listener = yield* handlers["subscriptions/listen"](
             { notifications: { toolsListChanged: true }, _meta: httpMetadata(protocol) },
             { client: new Rpc.ServerClient(1), requestId: RequestId("blocked-acknowledgment") }
-          ).pipe(Effect.scoped, Effect.forkScoped)
+          ).pipe(provideRequestContext, Effect.scoped, Effect.forkScoped)
 
           yield* Deferred.await(acknowledgmentStarted)
           yield* PubSub.publish(events, {
@@ -391,7 +397,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           const listener = yield* handlers["subscriptions/listen"](
             { notifications: { toolsListChanged: true }, _meta: httpMetadata(protocol) },
             { client: new Rpc.ServerClient(1), requestId: RequestId("blocked-listener") }
-          ).pipe(Effect.scoped, Effect.forkScoped)
+          ).pipe(provideRequestContext, Effect.scoped, Effect.forkScoped)
 
           yield* Deferred.await(waitingForEvent)
           yield* Fiber.interrupt(listener)
@@ -491,6 +497,116 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           assert.strictEqual(resourcesChanged.method, "notifications/resources/list_changed")
           assert.strictEqual(subscriptionIdOf(resourcesChanged), id)
 
+          yield* request.cancel()
+        }))
+
+      it.effect("filters resource subscriptions using the caller's visibility and rechecks updates", () =>
+        Effect.gen(function*() {
+          const state = { allowed: false, reads: 0 }
+          class SubscriptionAccess extends Context.Service<SubscriptionAccess, boolean>()("test/SubscriptionAccess") {}
+          const Access = McpServer.visibility(() => SubscriptionAccess)
+          const Auth = McpServer.middleware<{ provides: SubscriptionAccess }>()((effect, { requestContext }) =>
+            Effect.provideService(
+              effect,
+              SubscriptionAccess,
+              state.allowed && requestContext.protocolVersion === protocol.protocolVersion
+            )
+          )
+          const secret = Layer.mergeAll(
+            McpServer.resource({
+              uri: "test://secret",
+              name: "secret",
+              content: Effect.sync(() => {
+                state.reads++
+                return "secret"
+              })
+            }),
+            McpServer.resource`private://${Schema.String}`({
+              name: "private",
+              content: () =>
+                Effect.sync(() => {
+                  state.reads++
+                  return "private"
+                })
+            })
+          ).pipe(Layer.provide(Access.combine(Auth).layer))
+          const registrations = Layer.mergeAll(
+            subscriptionRegistrations,
+            McpServer.resource`test://${Schema.String}`({ name: "public", content: () => Effect.succeed("public") }),
+            secret
+          )
+          const fixture = yield* makeMcpStdioHarness(protocol, [protocol], registrations)
+          yield* fixture.initialize()
+          const uris = ["test://secret", "private://document", "file:///sentinel"]
+          const denied = yield* listen(fixture, "denied", { resourceSubscriptions: uris })
+          assertAcknowledged(yield* fixture.takeMessage, denied.id, { resourceSubscriptions: ["file:///sentinel"] })
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "test://secret" })
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "private://document" })
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
+          assert.strictEqual(paramsOf(yield* fixture.takeMessage).uri, "file:///sentinel")
+          yield* denied.cancel()
+
+          state.allowed = true
+          const allowed = yield* listen(fixture, "allowed", { resourceSubscriptions: uris })
+          assertAcknowledged(yield* fixture.takeMessage, allowed.id, { resourceSubscriptions: uris })
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "test://secret" })
+          assert.strictEqual(paramsOf(yield* fixture.takeMessage).uri, "test://secret")
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "private://document" })
+          assert.strictEqual(paramsOf(yield* fixture.takeMessage).uri, "private://document")
+          state.allowed = false
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "test://secret" })
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "private://document" })
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
+          assert.strictEqual(paramsOf(yield* fixture.takeMessage).uri, "file:///sentinel")
+          assert.strictEqual(state.reads, 0)
+          yield* allowed.cancel()
+        }))
+
+      it.effect("uses an enabled template when the exact resource is disabled for the client", () =>
+        Effect.gen(function*() {
+          const template = McpServer.resource`test://${Schema.String}`({
+            name: "public",
+            content: () => Effect.succeed("public")
+          })
+          const fixture = yield* makeMcpStdioHarness(protocol, [protocol], template)
+          const uri = "test://document"
+          for (const target of [uri, "other://disabled"]) {
+            yield* fixture.server.addResource({
+              ...makeResource(target),
+              annotations: Context.make(McpSchema.EnabledWhen, () => false)
+            })
+          }
+          yield* fixture.initialize()
+          const request = yield* listen(fixture, "fallback", { resourceSubscriptions: [uri, "other://disabled"] })
+          assertAcknowledged(yield* fixture.takeMessage, request.id, { resourceSubscriptions: [uri] })
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri })
+          assert.strictEqual(paramsOf(yield* fixture.takeMessage).uri, uri)
+          yield* request.cancel()
+        }))
+
+      it.effect("does not queue updates while subscription visibility is pending", () =>
+        Effect.gen(function*() {
+          const checking = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<boolean>()
+          const access = McpServer.visibility(() =>
+            Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          )
+          const uri = "test://pending"
+          const resource = McpServer.resource({ uri, name: "pending", content: Effect.succeed("ok") }).pipe(
+            Layer.provide(access.layer)
+          )
+          const fixture = yield* makeMcpStdioHarness(protocol, [protocol], resource)
+          yield* fixture.initialize()
+          const notifications = { resourceSubscriptions: [uri, "file:///sentinel"] }
+          const request = yield* listen(fixture, "pending", notifications)
+          yield* Deferred.await(checking)
+          for (let i = 0; i < 65; i++) {
+            yield* fixture.server.notifications["notifications/resources/updated"]({ uri })
+          }
+          yield* Deferred.succeed(release, true)
+          assertAcknowledged(yield* fixture.takeMessage, request.id, notifications)
+          yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
+          assert.strictEqual(paramsOf(yield* fixture.takeMessage).uri, "file:///sentinel")
           yield* request.cancel()
         }))
 

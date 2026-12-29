@@ -3850,6 +3850,13 @@ describe("McpServer", () => {
   })
 
   describe("resource subscriptions", () => {
+    const provideRequestContext = (clientId: number) =>
+      Effect.provideService(McpSchema.McpRequestContext, {
+        clientId,
+        protocolVersion: McpSchema2026.protocolVersion,
+        clientCapabilities: new McpSchema.ClientCapabilities({})
+      })
+
     // Releasing the upstream listener on overflow is this server's memory-bound policy,
     // not an MCP conformance requirement. Transport writes may stay blocked indefinitely.
     for (const blockedWrite of ["acknowledgment", "cancellation"] as const) {
@@ -3894,7 +3901,7 @@ describe("McpServer", () => {
               }
             },
             { client: new Rpc.ServerClient(1), requestId: RequestId("blocked-write") }
-          ).pipe(Effect.scoped, Effect.forkScoped)
+          ).pipe(provideRequestContext(1), Effect.scoped, Effect.forkScoped)
           yield* Deferred.await(acknowledgmentStarted)
 
           for (let index = 0; index <= 65; index++) {
@@ -3969,7 +3976,7 @@ describe("McpServer", () => {
               }
             },
             { client: new Rpc.ServerClient(clientId), requestId: RequestId(requestId) }
-          ).pipe(Effect.scoped, Effect.forkScoped)
+          ).pipe(provideRequestContext(clientId), Effect.scoped, Effect.forkScoped)
 
         yield* listen(1, "slow-subscription")
         yield* Deferred.await(slowAcknowledged)

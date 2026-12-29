@@ -268,6 +268,7 @@ export interface Resources {
   readonly listTemplates: (
     invocation: McpInvocation
   ) => Effect.Effect<ReadonlyArray<McpSchema.ResourceTemplate>, RequestRejected>
+  readonly canSubscribe: (uri: string, invocation: McpInvocation) => Effect.Effect<boolean, RequestRejected>
   readonly read: (
     uri: string,
     invocation: McpInvocation
@@ -658,6 +659,23 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
       }),
     list: (invocation) => filterList(resourceRegistrations, invocation),
     listTemplates: (invocation) => filterList(resourceTemplateRegistrations, invocation),
+    canSubscribe: (uri, invocation) =>
+      Effect.suspend(() => {
+        const resource = resourceRegistrations.find((entry) => entry.descriptor.uri === uri)
+        if (resource?.isVisible(invocation.protocol)) {
+          return resource.visible?.(invocation) ?? Effect.succeed(true)
+        }
+        let registered = resource !== undefined
+        for (const template of resourceTemplateRegistrations) {
+          if (template.match(uri) === undefined) continue
+          registered = true
+          if (template.isVisible(invocation.protocol)) {
+            return template.visible?.(invocation) ?? Effect.succeed(true)
+          }
+        }
+        // Keep subscriptions to unregistered URIs, but exclude disabled registrations.
+        return Effect.succeed(!registered)
+      }),
     read: Effect.fnUntraced(function*(uri, invocation) {
       const resource = resourceRegistrations.find((entry) => entry.descriptor.uri === uri)
       if (resource !== undefined && resource.isVisible(invocation.protocol)) {
