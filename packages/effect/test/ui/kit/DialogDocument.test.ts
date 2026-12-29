@@ -947,6 +947,41 @@ describe("Dialog in a document", { concurrent: false }, () => {
       for (const element of embedded) assert.isFalse(element.inert)
     }))
 
+  it.effect("a modal leaves alone a focused prompt that takes `inert` off itself, and still hides it", () =>
+    Effect.gen(function*() {
+      // A touch can focus a closed root's frame without the page seeing it.
+      const unseen = (event: Event) => event.target === prompt && event.stopImmediatePropagation()
+      yield* Effect.acquireRelease(
+        Effect.sync(() => window.addEventListener("focusin", unseen, true)),
+        () => Effect.sync(() => window.removeEventListener("focusin", unseen, true))
+      )
+      const prompt = yield* container
+      prompt.tabIndex = 0
+      let removed = 0
+      const observer = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          new MutationObserver(() => {
+            // Gives in at last, so a failure ends.
+            if (removed === 50 || !prompt.hasAttribute("inert")) return
+            removed++
+            prompt.removeAttribute("inert")
+          })
+        ),
+        (observer) => Effect.sync(() => observer.disconnect())
+      )
+      observer.observe(prompt, { attributeFilter: ["inert"] })
+      yield* mountPage({})
+      for (let i = 0; i < 2; i++) {
+        prompt.focus()
+        window.dispatchEvent(new Event("blur"))
+        yield* tick
+        yield* tick
+      }
+      assert.strictEqual(removed, 1)
+      assert.isFalse(prompt.hasAttribute("inert"))
+      assert.strictEqual(prompt.getAttribute("aria-hidden"), "true")
+    }))
+
   it.effect("a modal in a shadow root leaves a field slotted into its popup usable", () =>
     Effect.gen(function*() {
       yield* popovers
