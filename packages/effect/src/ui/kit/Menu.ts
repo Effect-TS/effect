@@ -3164,6 +3164,10 @@ export const Menu = Html.component({
     const items = new Map(
       props.items.map((item) => [item.value, item] as const)
     )
+    const shownSubmenuItem = (value: string): boolean => {
+      const item = items.get(value)
+      return item !== undefined && (matches === null || visible.has(item))
+    }
     const itemOf = (value: string): MenuItem => {
       const item = items.get(value)
       if (item === undefined) {
@@ -3719,7 +3723,7 @@ export const Menu = Html.component({
             .forward((node) =>
               node.attr(
                 "hidden",
-                flag(matches !== null && !hasShownItem(View.build(node, [])))
+                flag(matches !== null && !hasShownItem(View.build(node, []), shownSubmenuItem))
               )
             )
       )
@@ -3854,9 +3858,16 @@ export const Menu = Html.component({
   }
 })
 
-const hasShownItem = (node: View.Element<any, any>): boolean =>
+const hasShownItem = (
+  node: View.Element<any, any>,
+  shownSubmenuItem: (parentItem: string) => boolean
+): boolean =>
   node.children.some((child) =>
-    child._tag === "Element" &&
-    ((child.attrs.role?.startsWith("menuitem") === true &&
-      child.attrs.hidden === undefined) || hasShownItem(child))
+    child._tag === "Child"
+      // A submenu draws its trigger row itself, so the parent's filter decides it.
+      ? typeof (child.props as { parentItem?: unknown } | null)?.parentItem === "string" &&
+        shownSubmenuItem((child.props as { parentItem: string }).parentItem)
+      : child._tag === "Element" &&
+        ((child.attrs.role?.startsWith("menuitem") === true &&
+          child.attrs.hidden === undefined) || hasShownItem(child, shownSubmenuItem))
   )
