@@ -15,6 +15,7 @@ type Button = Html.Element<
   "button"
 >
 type Div = Html.Element<Msg, never, Html.EventsOf<"div">, HTMLDivElement, "div">
+type Span = Html.Element<Msg, never, Html.EventsOf<"span">, HTMLSpanElement, "span">
 type Anchor = Html.Element<
   Msg,
   never,
@@ -62,7 +63,7 @@ describe("Tooltip", () => {
     })
   })
 
-  it("the trigger takes a button or a link, and the other parts only a div", () => {
+  it("the trigger takes a button, a link, a span or a div, and the other parts only a div", () => {
     Html.component({
       name: "App",
       model: Schema.Null,
@@ -76,7 +77,9 @@ describe("Tooltip", () => {
           props: { open: false },
           view: (tooltip) => {
             expect(tooltip.trigger(h.a)).type.toBe<Anchor>()
-            expect(tooltip.trigger).type.not.toBeCallableWith(h.span)
+            expect(tooltip.trigger(h.span)).type.toBe<Span>()
+            expect(tooltip.trigger(h.div)).type.toBe<Div>()
+            expect(tooltip.trigger).type.not.toBeCallableWith(h.input)
             expect(tooltip.positioner).type.not.toBeCallableWith(h.span)
             expect(tooltip.popup).type.not.toBeCallableWith(h.span)
             expect(tooltip.arrow).type.not.toBeCallableWith(h.span)
