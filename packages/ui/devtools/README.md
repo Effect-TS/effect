@@ -24,7 +24,7 @@ The plugin runs only during `vite dev`; it adds no overlay to builds, previews o
 - `overlay`: defaults to `true`. Pass `false` to disable it, or an object with the `position`, `exclude` and `webMcp` options accepted by `DevTools.layer`.
 - `hot`: defaults to `true`. Compatible component edits redraw in place. Other edits reload the page, restoring each root's Model and query results if they still decode. Pass `false` to disable it.
 - `dispatch`: defaults to `false`. Pass `true` to let agents send messages with the [MCP server](#the-mcp-server)'s `dispatch` tool.
-- `port`, `size`, `keep` and `fields`: passed to `DevToolsServer`. The overlay also uses `size` and `fields`.
+- `port`, `size`, `keep` and `fields`: passed to `DevToolsServer`. The overlay also uses `size` and `fields`. With `port: 0`, the server listens on a free port and the plugin logs its URL.
 
 Without Vite, or with `overlay: false`, provide `DevTools.layer`. It provides the app's `MessageLog` and mounts the overlay for the Layer's lifetime. Put it in an entry module loaded only in development, such as `main.dev.ts`:
 

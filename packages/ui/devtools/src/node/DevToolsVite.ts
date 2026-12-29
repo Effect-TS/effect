@@ -25,7 +25,6 @@
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
-import * as Layer from "effect/Layer"
 import * as Predicate from "effect/Predicate"
 import type * as Http from "node:http"
 import type * as DevTools from "../DevTools.ts"
@@ -291,6 +290,8 @@ const reasonOf = (error: unknown): string =>
  * there, takes the server's requests and shows the same fields. If the port
  * is taken, the plugin warns and omits the tag. Vite continues without the
  * DevTools server, avoiding an automatic connection to another project's server.
+ * With `port: 0` the server listens on a free port, which can change when Vite
+ * restarts. The tag and the URLs the plugin logs have that port.
  *
  * Unless `overlay: false` is passed, the plugin injects a small client module
  * that attaches the DevTools inspector overlay automatically for roots mounted
@@ -318,7 +319,6 @@ const reasonOf = (error: unknown): string =>
  * @since 4.2.0
  */
 export const plugin = (options?: Options): Plugin => {
-  const url = DevToolsServer.url(options)
   const size = Math.max(1, options?.size ?? 1_000)
   const fields = options?.fields
   const hot = options?.hot !== false
@@ -328,7 +328,8 @@ export const plugin = (options?: Options): Plugin => {
     : {}
   const workbench = options?.workbench
   let base = "/"
-  let bound = Promise.resolve(false)
+  // The URL the running server listens on, or `undefined` without one.
+  let bound = Promise.resolve<string | undefined>(undefined)
   let partial = false
   return {
     name: "effect-ui-devtools",
@@ -398,22 +399,24 @@ export const plugin = (options?: Options): Plugin => {
       ws.listen = () => {
         listen.call(ws)
         if (fiber !== undefined) return
-        let settle: (ok: boolean) => void = () => {}
+        let settle: (url: string | undefined) => void = () => {}
         bound = new Promise((resolve) => settle = resolve)
-        fiber = Layer.build(DevToolsServer.layer(options)).pipe(
-          Effect.andThen(Effect.sync(() => {
-            settle(true)
-            logger.info("Effect UI DevTools: " + url)
-            logger.info("Effect UI DevTools MCP server: " + url + "/mcp")
-          })),
+        fiber = DevToolsServer.start(options).pipe(
+          Effect.andThen((url) =>
+            Effect.sync(() => {
+              settle(url)
+              logger.info("Effect UI DevTools: " + url)
+              logger.info("Effect UI DevTools MCP server: " + url + "/mcp")
+            })
+          ),
           Effect.andThen(Effect.never),
           Effect.scoped,
           Effect.catchCause((cause) =>
             Effect.sync(() => {
-              settle(false)
+              settle(undefined)
               if (Cause.hasInterruptsOnly(cause)) return
               logger.warn(
-                "Effect UI DevTools could not start on " + url + ": " +
+                "Effect UI DevTools could not start on " + DevToolsServer.url(options) + ": " +
                   reasonOf(Cause.squash(cause)) +
                   ". Give DevToolsVite.plugin another port."
               )
@@ -430,7 +433,8 @@ export const plugin = (options?: Options): Plugin => {
     },
     transformIndexHtml: async () => {
       const tags: Array<HtmlTag> = []
-      if (await bound) {
+      const url = await bound
+      if (url !== undefined) {
         tags.push({
           tag: "meta",
           attrs: {
