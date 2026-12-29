@@ -222,8 +222,10 @@ class Proxy implements ProxiedProcessOwner {
   constructor(options: Options) {
     this.options = options
     try {
-      this.directory = Fs.mkdtempSync(Path.join(Os.tmpdir(), "effect-proxy-"))
-      const socketPath = Path.join(this.directory, "socket")
+      const directory = Fs.mkdtempSync(Path.join(Os.tmpdir(), "effect-proxy-"))
+      // Absolute, since the application can change its working directory
+      this.directory = Path.resolve(directory)
+      const socketPath = Path.join(directory, "socket")
       if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
         throw new Error(
           `The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`
@@ -260,6 +262,11 @@ class Proxy implements ProxiedProcessOwner {
     } catch (error) {
       globalThis.process.nextTick(() => this.end(error as Error))
     }
+  }
+
+  /** Whether something else, such as a temporary directory cleanup, deleted the socket piped stdio connects to. */
+  get socketDeleted(): boolean {
+    return this.ready && this.directory !== undefined && !Fs.existsSync(Path.join(this.directory, "socket"))
   }
 
   /**
@@ -502,8 +509,9 @@ const toStartError = (options: Options) => (error: NodeJS.ErrnoException): Platf
 }
 
 /**
- * Starts a proxy process. Another one is started on demand after it exits, or
- * after the application changes its credentials.
+ * Starts a proxy process. Another one is started on demand after it exits,
+ * after the application changes its credentials, or after its socket is
+ * deleted.
  *
  * @internal
  */
@@ -515,9 +523,9 @@ export const make = (options: Options) => {
   const get = () => {
     if (current.exited) {
       current = new Proxy(options)
-    } else if (current.credentials !== credentials()) {
-      // The application changed its credentials, so its commands must not
-      // run with the old ones
+    } else if (current.credentials !== credentials() || current.socketDeleted) {
+      // New commands must not run with old credentials, and cannot connect
+      // their piped stdio to a deleted socket
       const previous = current
       current = new Proxy(options)
       retired.add(previous)
