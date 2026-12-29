@@ -210,7 +210,13 @@ const Page = Html.component({
                     combobox.chip({
                       element: h.div.attr("data-testid", "chip-" + value),
                       value
-                    }).children(label)
+                    }).children(
+                      label,
+                      combobox.chipRemove({
+                        element: h.button.attr("data-testid", "remove-" + value),
+                        value
+                      })
+                    )
                   ),
                   input
                 )
@@ -783,31 +789,37 @@ describe("Combobox in a document", { concurrent: false }, () => {
       }).pipe(Effect.scoped)
   )
 
-  it.effect("Escape on a selected chip closes the combobox before the dialog and retains focus", () =>
-    Effect.gen(function*() {
-      const { log, root } = yield* mountPage({ dialog: true, multiple: true })
-      root.send(Message.Picked({ value: ["apple"] }))
-      yield* tick
-      input().focus()
-      keydown(input(), "ArrowDown")
-      yield* tick
-      assert.isTrue(shown())
-      input().setSelectionRange(0, 0)
-      keydown(input(), "ArrowLeft")
-      yield* tick
-      const chip = item("chip-apple")
-      assert.strictEqual(document.activeElement, chip)
+  it.effect.each(["chip", "remove button"])(
+    "Escape on a selected %s closes the combobox before the dialog and retains focus",
+    (part) =>
+      Effect.gen(function*() {
+        const { log, root } = yield* mountPage({ dialog: true, multiple: true })
+        root.send(Message.Picked({ value: ["apple"] }))
+        yield* tick
+        input().focus()
+        keydown(input(), "ArrowDown")
+        yield* tick
+        assert.isTrue(shown())
+        input().setSelectionRange(0, 0)
+        keydown(input(), "ArrowLeft")
+        yield* tick
+        const chip = item("chip-apple")
+        assert.strictEqual(document.activeElement, chip)
+        const target = part === "chip" ? chip : item("remove-apple")
+        if (target !== chip) target.focus()
+        assert.strictEqual(document.activeElement, target)
 
-      assert.isTrue(keydown(chip, "Escape").defaultPrevented)
-      yield* tick
-      assert.isFalse(shown())
-      assert.strictEqual(document.activeElement, chip)
-      assert.deepStrictEqual(log(), ["Picked apple", "RequestedOpen list-navigation", "RequestedClose escape-key"])
+        assert.isTrue(keydown(target, "Escape").defaultPrevented)
+        yield* tick
+        assert.isFalse(shown())
+        assert.strictEqual(document.activeElement, target)
+        assert.deepStrictEqual(log(), ["Picked apple", "RequestedOpen list-navigation", "RequestedClose escape-key"])
 
-      keydown(chip, "Escape")
-      yield* tick
-      assert.strictEqual(log().at(-1), "RequestedCloseDialog escape-key")
-    }).pipe(Effect.scoped))
+        keydown(target, "Escape")
+        yield* tick
+        assert.strictEqual(log().at(-1), "RequestedCloseDialog escape-key")
+      }).pipe(Effect.scoped)
+  )
 
   it.effect("in a modal dialog, a press outside closes only the combobox", () =>
     Effect.gen(function*() {

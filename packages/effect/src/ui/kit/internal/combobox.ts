@@ -1226,17 +1226,22 @@ const TrackComboboxChips = Mount.makeStream(
         if (
           event.defaultPrevented || (current.locked && !escape) || event.isComposing ||
           event.altKey || event.ctrlKey || event.metaKey ||
-          !isHTMLElement(chip) ||
-          !chip.hasAttribute("data-combobox-chip")
+          !isHTMLElement(chip)
         ) return
-        const all = chips()
-        const index = all.indexOf(chip)
-        if (index === -1) return
         if (escape) {
+          const selectedChip = chip.closest("[data-combobox-chip], [data-combobox-chips]")
+          if (
+            !selectedChip?.hasAttribute("data-combobox-chip") ||
+            selectedChip.closest("[data-combobox-chips]") !== node
+          ) return
           event.preventDefault()
           send(Message.PressedPopupEscape())
           return
         }
+        if (!chip.hasAttribute("data-combobox-chip")) return
+        const all = chips()
+        const index = all.indexOf(chip)
+        if (index === -1) return
         const move = (target: HTMLElement | undefined) => (target ?? input())?.focus()
         const [previous, next] = (current.rtl ?? isRtl(node))
           ? ["ArrowRight", "ArrowLeft"]
