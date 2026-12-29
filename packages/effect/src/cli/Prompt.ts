@@ -2180,27 +2180,18 @@ class Day extends DatePart {
   }
 }
 
-// Moves `date` to `month` of `year` and keeps the day of the month, except in
-// a shorter month, where it takes the last day. `Date` would roll Jan 31 into
-// Mar 3 instead.
-const setYearAndMonth = (date: globalThis.Date, year: number, month: number): void => {
-  const lastDay = new globalThis.Date(date.getTime())
-  lastDay.setFullYear(year, month + 1, 0)
-  date.setFullYear(year, month, Math.min(date.getDate(), lastDay.getDate()))
-}
-
 class Month extends DatePart {
   increment(): void {
-    setYearAndMonth(this.date, this.date.getFullYear(), this.date.getMonth() + 1)
+    this.date.setMonth(this.date.getMonth() + 1)
   }
 
   decrement(): void {
-    setYearAndMonth(this.date, this.date.getFullYear(), this.date.getMonth() - 1)
+    this.date.setMonth(this.date.getMonth() - 1)
   }
 
   setValue(value: string): void {
     const month = globalThis.Number.parseInt(value.slice(-2)) - 1
-    setYearAndMonth(this.date, this.date.getFullYear(), month < 0 ? 0 : month)
+    this.date.setMonth(month < 0 ? 0 : month)
   }
 
   override toString() {
@@ -2220,15 +2211,15 @@ class Month extends DatePart {
 
 class Year extends DatePart {
   increment(): void {
-    setYearAndMonth(this.date, this.date.getFullYear() + 1, this.date.getMonth())
+    this.date.setFullYear(this.date.getFullYear() + 1)
   }
 
   decrement(): void {
-    setYearAndMonth(this.date, this.date.getFullYear() - 1, this.date.getMonth())
+    this.date.setFullYear(this.date.getFullYear() - 1)
   }
 
   setValue(value: string): void {
-    setYearAndMonth(this.date, globalThis.Number.parseInt(value.slice(-4)), this.date.getMonth())
+    this.date.setFullYear(globalThis.Number.parseInt(value.slice(-4)))
   }
 
   override toString() {
