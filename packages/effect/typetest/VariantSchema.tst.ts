@@ -93,6 +93,67 @@ describe("VariantSchema", () => {
     >()
   })
 
+  it("extracts nested Union fields per variant in Struct and Class", () => {
+    const Variants = VariantSchema.make({
+      variants: ["read", "create"],
+      defaultVariant: "read"
+    })
+    const Pending = Variants.Struct({
+      status: Schema.Literal("pending"),
+      createdAt: Variants.Field({ read: Schema.Number, create: Schema.Literal("SERVER_TIMESTAMP") })
+    })
+    const Done = Variants.Struct({
+      status: Schema.Literal("done")
+    })
+    const State = Variants.Union([Pending, Done])
+    const Job = Variants.Struct({ state: State })
+    const read = Variants.extract(Job, "read")
+    const create = Variants.extract(Job, "create")
+
+    expect(create.fields.state).type.toBe<typeof State.create>()
+    expect<Schema.Schema.Type<typeof read>>().type.toBe<{
+      readonly state:
+        | { readonly status: "pending"; readonly createdAt: number }
+        | { readonly status: "done" }
+    }>()
+    expect<Schema.Schema.Type<typeof create>>().type.toBe<{
+      readonly state:
+        | { readonly status: "pending"; readonly createdAt: "SERVER_TIMESTAMP" }
+        | { readonly status: "done" }
+    }>()
+
+    class PendingClass extends Variants.Class<PendingClass>("PendingClass")({
+      status: Schema.Literal("pending"),
+      createdAt: Variants.Field({ read: Schema.Number, create: Schema.Literal("SERVER_TIMESTAMP") })
+    }) {}
+    class DoneClass extends Variants.Class<DoneClass>("DoneClass")({
+      status: Schema.Literal("done")
+    }) {}
+    const ClassState = Variants.Union([PendingClass, DoneClass])
+    class JobClass extends Variants.Class<JobClass>("JobClass")({
+      state: ClassState
+    }) {}
+
+    expect<Schema.Schema.Type<typeof JobClass>["state"]>().type.toBe<PendingClass | DoneClass>()
+    expect(JobClass.create.fields.state).type.toBe<typeof ClassState.create>()
+    expect<Schema.Schema.Type<typeof JobClass.create>>().type.toBe<{
+      readonly state:
+        | { readonly status: "pending"; readonly createdAt: "SERVER_TIMESTAMP" }
+        | { readonly status: "done" }
+    }>()
+    expect<Schema.Schema.Type<typeof JobClass.read>>().type.toBe<{
+      readonly state:
+        | { readonly status: "pending"; readonly createdAt: number }
+        | { readonly status: "done" }
+    }>()
+
+    const StructWithClassUnion = Variants.Struct({ state: ClassState })
+    const readStructWithClass = Variants.extract(StructWithClassUnion, "read")
+    expect<Schema.Schema.Type<typeof readStructWithClass>>().type.toBe<{
+      readonly state: PendingClass | DoneClass
+    }>()
+  })
+
   it("Class preserves constructor and variant schema types", () => {
     const Test = VariantSchema.make({
       variants: ["a", "b"],
@@ -157,5 +218,26 @@ describe("Model", () => {
     expect<Schema.Struct.MakeIn<typeof insert.fields>>().type.toBe<
       { readonly createdAt?: DateTime.Utc & Brand.Brand<"Override"> | undefined }
     >()
+  })
+
+  it("extracts nested Model.Union fields per variant in Model.Class", () => {
+    class Pending extends Model.Class<Pending>("Pending")({
+      status: Schema.Literal("pending"),
+      id: Model.GeneratedByDb(Schema.Number)
+    }) {}
+    class Done extends Model.Class<Done>("Done")({
+      status: Schema.Literal("done")
+    }) {}
+    const State = Model.Union([Pending, Done])
+    class Job extends Model.Class<Job>("Job")({
+      id: Model.GeneratedByDb(Schema.Number),
+      state: State
+    }) {}
+
+    expect<Schema.Schema.Type<typeof Job>["state"]>().type.toBe<Pending | Done>()
+    expect(Job.insert.fields.state).type.toBe<typeof State.insert>()
+    expect<Schema.Schema.Type<typeof Job.insert>>().type.toBe<{
+      readonly state: { readonly status: "pending" } | { readonly status: "done" }
+    }>()
   })
 })
