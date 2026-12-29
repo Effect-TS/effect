@@ -110,7 +110,7 @@ describe("Client", () => {
 
       const select = sql<{ ID: number }>`SELECT id FROM test WHERE id >= ${1}`
       const rows = yield* select.stream.pipe(
-        Stream.tap(({ ID }) => ID === 1 ? select : Effect.void),
+        Stream.tap(() => select),
         Stream.runCollect,
         sql.withTransaction
       )
