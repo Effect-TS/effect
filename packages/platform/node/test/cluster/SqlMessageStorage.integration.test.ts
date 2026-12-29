@@ -21,7 +21,7 @@ import {
 } from "effect/cluster"
 import { Reactivity } from "effect/reactivity"
 import { Rpc } from "effect/rpc"
-import { SqlClient, Statement } from "effect/sql"
+import { SqlClient, SqlError, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { MssqlContainer } from "../fixtures/mssql-utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
@@ -594,6 +594,32 @@ describe("SqlMessageStorage", () => {
             }).pipe(TestClock.withLive),
           { timeout: 30_000 }
         )
+
+        it.effect("fails and stores nothing when a keyed request payload exceeds the column limit", () =>
+          Effect.gen(function*() {
+            yield* truncate
+
+            const storage = yield* MessageStorage.MessageStorage
+            const id = "x".repeat(70_000)
+            const request = yield* makeRequest({
+              rpc: LongKeyRpc,
+              payload: LongKeyRpc.payloadSchema.make({ id })
+            })
+            const error = yield* Effect.flip(storage.saveRequest(request))
+            assert.strictEqual(error._tag, "PersistenceError")
+            assert.deepStrictEqual(
+              yield* storage.requestIdForPrimaryKey({
+                address: request.envelope.address,
+                tag: request.envelope.tag,
+                id
+              }),
+              Option.none()
+            )
+            assert.deepStrictEqual(
+              yield* storage.unprocessedMessages([request.envelope.address.shardId]),
+              []
+            )
+          }))
       }
 
       if (label === "mssql") {
@@ -1306,6 +1332,69 @@ describe("SqlMessageStorage", () => {
             })
           )
           expect(result._tag).toEqual("Duplicate")
+        }))
+
+      it.effect("fails when a keyed request collides on an existing request id", () =>
+        Effect.gen(function*() {
+          yield* truncate
+
+          const storage = yield* MessageStorage.MessageStorage
+          const first = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
+          })
+          assert.strictEqual((yield* storage.saveRequest(first))._tag, "Success")
+
+          const colliding = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 2 }),
+            requestId: first.envelope.requestId
+          })
+          const error = yield* Effect.flip(storage.saveRequest(colliding))
+          assert.strictEqual(error._tag, "PersistenceError")
+          assert(SqlError.isSqlError(error.cause))
+          assert(
+            error.cause.reason._tag === "UniqueViolation" || error.cause.reason._tag === "ConstraintError",
+            `expected unique/constraint violation, got ${error.cause.reason._tag}: ${error.cause.message}`
+          )
+
+          assert.deepStrictEqual(
+            yield* storage.requestIdForPrimaryKey({
+              address: first.envelope.address,
+              tag: first.envelope.tag,
+              id: "1"
+            }),
+            Option.some(first.envelope.requestId)
+          )
+          assert.deepStrictEqual(
+            yield* storage.requestIdForPrimaryKey({
+              address: colliding.envelope.address,
+              tag: colliding.envelope.tag,
+              id: "2"
+            }),
+            Option.none()
+          )
+          const messages = yield* storage.unprocessedMessages([first.envelope.address.shardId])
+          assert.strictEqual(messages.length, 1)
+          assert(messages[0].envelope._tag === "Request")
+          assert.strictEqual(messages[0].envelope.requestId, first.envelope.requestId)
+          assert.deepStrictEqual(messages[0].envelope.payload, first.envelope.payload)
+        }))
+
+      it.effect("returns Duplicate when saving the same keyed request id and primary key", () =>
+        Effect.gen(function*() {
+          yield* truncate
+
+          const storage = yield* MessageStorage.MessageStorage
+          const request = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 123 })
+          })
+          assert.strictEqual((yield* storage.saveRequest(request))._tag, "Success")
+
+          const duplicate = yield* storage.saveRequest(request)
+          assert(duplicate._tag === "Duplicate")
+          assert.strictEqual(duplicate.originalId, request.envelope.requestId)
         }))
 
       it.effect("hashes primary keys longer than the message_id column", () =>
