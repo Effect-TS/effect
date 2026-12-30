@@ -608,14 +608,14 @@ describe("Client", { concurrent: false }, () => {
       assert.deepStrictEqual(yield* backup`SELECT * FROM test`, [{ id: 1 }])
     }).pipe(Effect.provide(Reactivity.layer)))
 
-  it.effect("fails backups that SQLite refuses inside a write transaction", () =>
+  it.effect("fails backups inside a write transaction", () =>
     Effect.gen(function*() {
       const sql = yield* makeClient
       yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
 
       const error = yield* sql.withTransaction(sql.backup(sql.config.filename + ".backup")).pipe(Effect.flip)
       assert.instanceOf(error, SqlError)
-      assert.strictEqual(error.reason.operation, "backup")
+      assert.strictEqual(error.reason.message, "Cannot back up inside a write transaction")
       assert.deepStrictEqual(yield* sql`SELECT * FROM test`, [])
     }))
 

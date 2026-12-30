@@ -30,7 +30,7 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Client from "effect/sql/SqlClient"
 import type { Connection } from "effect/sql/SqlConnection"
-import { classifySqliteError, SqlError } from "effect/sql/SqlError"
+import { classifySqliteError, SqlError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
 import { backup as backupDatabase, DatabaseSync } from "node:sqlite"
@@ -353,12 +353,14 @@ export const make = (
     })
 
     // A transaction already holds the semaphore, so its own connection has to be used.
-    const withConnection = <A>(f: (connection: SqliteConnection) => Effect.Effect<A, SqlError>) =>
+    const withConnection = <A>(
+      f: (connection: SqliteConnection, inTransaction: boolean) => Effect.Effect<A, SqlError>
+    ) =>
       Effect.withFiber<A, SqlError>((fiber) => {
         const transaction = Context.getOrUndefined(fiber.context, client.transactionService)
         return transaction !== undefined
-          ? Effect.andThen(Client.activeTransactionConnection(transaction), f(connection))
-          : Effect.scoped(Effect.flatMap(acquirer, f))
+          ? Effect.andThen(Client.activeTransactionConnection(transaction), f(connection, true))
+          : Effect.scoped(Effect.flatMap(acquirer, (_) => f(_, false)))
       })
 
     const client: SqliteClient & Client.SqlClient = Object.assign(
@@ -381,7 +383,21 @@ export const make = (
       {
         [TypeId]: TypeId as TypeId,
         config: options,
-        backup: (destination: string) => withConnection((_) => _.backup(destination)),
+        // SQLite refuses to copy from a connection that holds the write lock, and Deno retries that forever.
+        backup: (destination: string) =>
+          withConnection((_, inTransaction) =>
+            inTransaction && options.readonly !== true
+              ? Effect.fail(
+                new SqlError({
+                  reason: new UnknownError({
+                    cause: undefined,
+                    message: "Cannot back up inside a write transaction",
+                    operation: "backup"
+                  })
+                })
+              )
+              : _.backup(destination)
+          ),
         loadExtension: (path: string) => withConnection((_) => _.loadExtension(path))
       }
     )
