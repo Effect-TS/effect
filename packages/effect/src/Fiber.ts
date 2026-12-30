@@ -86,6 +86,17 @@ export interface Fiber<out A, out E = never> extends Pipeable {
   setContext(context: Context.Context<never>): void
   readonly cache: Fiber.Cache
   readonly currentDispatcher: SchedulerDispatcher
+  /**
+   * Registers a callback for the fiber's exit and returns a function that
+   * removes it. The callback runs synchronously when the fiber exits, or
+   * immediately if it already has.
+   *
+   * **Gotchas**
+   *
+   * An error thrown by the callback does not affect the fiber, its other
+   * observers or the caller. It is rethrown in a microtask as an uncaught error,
+   * which terminates a Node.js process by default.
+   */
   readonly addObserver: (cb: (exit: Exit<A, E>) => void) => () => void
   /**
    * Requests interruption without waiting for the fiber to finish. Optional

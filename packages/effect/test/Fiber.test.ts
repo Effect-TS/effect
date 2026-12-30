@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, onTestFinished, vi } from "@effect/vitest"
 import {
   Cause,
   Context,
@@ -221,6 +221,33 @@ describe("Fiber", () => {
     fiber.interruptUnsafe()
 
     assert.deepStrictEqual(observed, [1, 2])
+  })
+
+  it("reports a throwing observer without skipping later ones", () => {
+    const queueMicrotask = vi.spyOn(globalThis, "queueMicrotask").mockImplementation(constVoid)
+    onTestFinished(() => queueMicrotask.mockRestore())
+    const error = new Error("observer")
+    const throws = () => {
+      throw error
+    }
+    const fiber = Effect.runFork(Effect.never)
+    const observed: Array<Exit.Exit<never>> = []
+    fiber.addObserver(throws)
+    fiber.addObserver((exit) => {
+      observed.push(exit)
+    })
+    const awaiter = Effect.runFork(Fiber.await(fiber))
+
+    fiber.interruptUnsafe()
+    fiber.addObserver(throws)
+
+    const exit = Exit.interrupt()
+    assert.deepStrictEqual(observed, [exit])
+    assert.deepStrictEqual(awaiter.pollUnsafe(), Exit.succeed(exit))
+    assert.strictEqual(queueMicrotask.mock.calls.length, 2)
+    for (const [report] of queueMicrotask.mock.calls) {
+      assert.throws(report, error)
+    }
   })
 
   it("stops notifying an observer once it is removed", () => {
