@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Cause, Effect, Exit } from "effect"
 import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { VirtualList, VirtualListEvents, type VirtualListProps } from "effect/ui/kit"
@@ -725,6 +725,25 @@ describe("VirtualList", () => {
           Scene.make(VirtualList, base, { elements: Html, view: render })
         )
         assert.strictEqual(exit._tag, "Failure")
+      }
+    }))
+
+  it.effect("rejects the viewport and list parts on one element", () =>
+    Effect.gen(function*() {
+      const cases: ReadonlyArray<
+        (virtualList: Parts, h: H) => View.Content<never>
+      > = [
+        (virtualList, h) => virtualList.viewport(virtualList.list(h.ul)),
+        (virtualList, h) => virtualList.list(virtualList.viewport(h.ul))
+      ]
+      for (const render of cases) {
+        const exit = yield* Effect.exit(
+          Scene.make(VirtualList, base, { elements: Html, view: render })
+        )
+        assert.include(
+          Exit.isFailure(exit) ? (Cause.squash(exit.cause) as Error).message : "rendered",
+          "viewport"
+        )
       }
     }))
 })

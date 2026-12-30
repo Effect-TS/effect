@@ -12,15 +12,17 @@
  *
  * | Part | Element |
  * | :-- | :-- |
- * | `viewport` | `<div>`, `<ul>` or `<ol>`: the element that scrolls. Leave it out and the list scrolls with `scrollContainer` or the page |
+ * | `viewport` | `<div>`, `<ul>` or `<ol>`: the element that scrolls, around `list`. Leave it out and the list scrolls with `scrollContainer` or the page |
  * | `table` | `<table>`, for a list that is a `<tbody>`, or a `<div>` with `role="grid"` or `role="table"`: `aria-rowcount` |
  * | `list` | `<div>`, `<ul>`, `<ol>` or `<tbody>`, `role="list"` unless another role is set or it's a `<tbody>` |
  * | `item` | `<div>`, `<li>` or `<tr>`, `role="listitem"` unless another role is set or it's a `<tr>` |
  *
  * `item` takes `{ element, index }`. Draw one for each index in `items`, in
  * order, as children of `list`, and key each element by the item's own id.
- * `viewport` and `list` may be one element. Only a `<tbody>` list adds
- * markup: empty `<tr>` rows that stand in for the rows left out.
+ * `viewport` goes around `list`, on an element of its own: the list is as long
+ * as all its items, so it can't also be the box they scroll in. Only a
+ * `<tbody>` list adds markup: empty `<tr>` rows that stand in for the rows
+ * left out.
  *
  * **Data attributes**
  *
@@ -478,7 +480,7 @@ const limitProbe = (list: HTMLElement, viewport: HTMLElement | null, horizontal:
   const element = append(
     list.closest("dialog,[popover]") ?? (root === document ? document.documentElement : root),
     `position:fixed;left:0;top:0;transform:scale(0);writing-mode:horizontal-tb;visibility:hidden;width:${
-      sizeOf(list === viewport ? null : list, "10000000px")
+      sizeOf(list, "10000000px")
     };height:${sizeOf(viewport, "0px")}`
   )
   element.setAttribute("aria-hidden", "true")
@@ -605,7 +607,6 @@ const TrackVirtualList = Mount.makeStream(
             : endOf(rect) - element.clientLeft - element.clientWidth
         }
 
-        const listTop = () => innerStart(list) - (list === viewport ? scrollTop() : 0)
         const placedAt = (item: HTMLElement) => {
           const rect = item.getBoundingClientRect()
           const shift = args.absolute
@@ -613,7 +614,7 @@ const TrackVirtualList = Mount.makeStream(
             : null
           const top = shift === null
             ? startOf(rect)
-            : listTop() + Number(shift[1])
+            : innerStart(list) + Number(shift[1])
           const height = sizeOf(rect)
           return {
             top,
@@ -641,7 +642,7 @@ const TrackVirtualList = Mount.makeStream(
             : viewport === null
             ? window.scrollY
             : viewport.scrollTop
-        const origin = () => listTop() + args.inset
+        const origin = () => innerStart(list) + args.inset
         const scrollBy = (delta: number) => {
           if (Math.abs(delta) < 0.5) return
           const to = scrollTop() + delta
@@ -694,7 +695,7 @@ const TrackVirtualList = Mount.makeStream(
           return endOf(list.getBoundingClientRect()) - top - height
         }
 
-        const placement = (top: number) => listTop() - top
+        const placement = (top: number) => innerStart(list) - top
 
         // Without a `viewport` part, the browser anchors to content in view after the list.
         const nativeAnchor = () => ownViewport === null && toEnd() < -0.5
@@ -767,9 +768,7 @@ const TrackVirtualList = Mount.makeStream(
           return {
             offset: top - zero,
             height,
-            length: list === viewport
-              ? scrollRoom(list) + clientSize(list) - args.inset
-              : endOf(list.getBoundingClientRect()) - zero
+            length: endOf(list.getBoundingClientRect()) - zero
           }
         }
 
@@ -946,21 +945,19 @@ const TrackVirtualList = Mount.makeStream(
         const watchOutside = () => {
           const ancestors: Array<Element> = []
           const siblings = new Set<Element>()
-          if (viewport !== list) {
-            const owner = viewport ?? document.documentElement
-            for (
-              let child: Element = list;
-              child !== owner && child.parentElement !== null;
-              child = child.parentElement
-            ) {
-              ancestors.push(child.parentElement)
-              for (const sibling of child.parentElement.children) {
-                if (sibling === child) {
-                  if (ownViewport === null) break
-                  continue
-                }
-                siblings.add(sibling)
+          const owner = viewport ?? document.documentElement
+          for (
+            let child: Element = list;
+            child !== owner && child.parentElement !== null;
+            child = child.parentElement
+          ) {
+            ancestors.push(child.parentElement)
+            for (const sibling of child.parentElement.children) {
+              if (sibling === child) {
+                if (ownViewport === null) break
+                continue
               }
+              siblings.add(sibling)
             }
           }
           observeOnly(watched, siblings, { box: "border-box" })
@@ -1163,10 +1160,7 @@ const TrackVirtualList = Mount.makeStream(
             watchOutside()
           }
           rescale()
-          observeOnly(
-            framed,
-            new Set(viewport === null || viewport === list ? [] : [viewport])
-          )
+          observeOnly(framed, new Set(viewport === null ? [] : [viewport]))
           observeOnly(observed, new Set(args.measure ? itemsOf() : []), {
             box: "border-box"
           })
@@ -1570,6 +1564,10 @@ export const VirtualList = Html.component({
               props.followEnd.behavior === "smooth"
           }))
           .forward((node) => {
+            // The list's padding would stretch the viewport to the whole list.
+            if (node.elementAttrs[viewportAttr] !== undefined) {
+              throw new Error("VirtualList: `viewport` and `list` can't be one element")
+            }
             if (table) {
               const built = View.build(
                 ownStyle(anchor("list") + "overflow-anchor:none")(node),
