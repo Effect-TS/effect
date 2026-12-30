@@ -1080,8 +1080,11 @@ const prepareMessages = Effect.fnUntraced(
                 }
 
                 if (part.providerExecuted) {
+                  const hasInlineWebSearch = !hasConversation &&
+                    (part.name === "OpenAiWebSearch" || part.name === "OpenAiWebSearchPreview") &&
+                    Predicate.hasProperty(result?.result, "status")
                   if (
-                    config.store !== true && options.incrementalFallback !== true
+                    !hasInlineWebSearch && config.store !== true && options.incrementalFallback !== true
                   ) {
                     break
                   }
