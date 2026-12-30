@@ -1,4 +1,4 @@
-import { focusedOf, listenTrees } from "./dom.ts"
+import { elementOf, focusedOf, listenTrees } from "./dom.ts"
 import { onScrollbar } from "./interaction.ts"
 import { claimPress, joinLight, stackOf } from "./layers.ts"
 import { inKept } from "./topLayer.ts"
@@ -7,6 +7,8 @@ export interface Outside {
   readonly open: () => boolean
   readonly anyButton?: (() => boolean) | undefined
   readonly inside: (target: Node) => boolean
+  // A press on its label isn't outside: the click the label forwards closes the popup.
+  readonly trigger?: (() => HTMLElement | null) | undefined
   readonly pressed: (pointerType: string) => void
   readonly focused?: ((target: Node) => void) | undefined
   // Focus left the inside region, even without a focusin event.
@@ -31,9 +33,15 @@ export const listenOutside = (
     cancelled: () => {},
     light: true
   }, signal)
+  const onLabel = (target: Node) =>
+    Array.from((outside.trigger?.() as HTMLButtonElement | null | undefined)?.labels ?? [])
+      .some((label) => label.contains(target))
+  // The press that opens the popup can precede this listener.
+  let ownPress = true
   let touchPress = false
   const onPointerDown = (event: PointerEvent) => {
     touchPress = false
+    ownPress = isInside(event.target as Node | null)
     if (!isOutside(event)) return
     // Also a press that doesn't close the popup, such as one on a toast: the
     // focus it moves can, and mustn't close the dialog as well.
@@ -41,12 +49,17 @@ export const listenOutside = (
     const target = event.target as Node
     if (
       (event.button !== 0 && outside.anyButton?.() !== true) ||
-      !event.isPrimary || inKept(target)
+      !event.isPrimary || inKept(target) || onLabel(target)
     ) return
     if (event.pointerType === "touch") touchPress = true
     else if (!onScrollbar(target, event)) outside.pressed(event.pointerType)
   }
   const onClick = (event: MouseEvent) => {
+    if (ownPress) {
+      // A label around the popup and its trigger would forward the click to the trigger.
+      const label = elementOf(event.target)?.closest("a,button,input,select,summary,textarea,label")
+      if (label?.localName === "label" && label.contains(node)) event.preventDefault()
+    }
     if (!touchPress) return
     touchPress = false
     if (isOutside(event)) outside.pressed("touch")

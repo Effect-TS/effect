@@ -137,4 +137,44 @@ await run("select", async ({ browser, expect, failures, url }) => {
       edge
     )
   }
+
+  // The browser forwards a label's click to the trigger without a mousedown.
+  await page.goto(url + "select.html?label")
+  const labelled = async (press) => {
+    await press()
+    await page.waitForTimeout(100)
+    return page.evaluate(() => ({
+      expanded: document.getElementById("trigger").getAttribute("aria-expanded"),
+      ...globalThis.counts
+    }))
+  }
+  const label = () => page.locator("label").click()
+  const once = await labelled(label)
+  expect(
+    once.expanded === "true" && once.opened === 1 && once.closed === 0 && once.submitted === 0,
+    "A label click opens the popup once and doesn't submit the form",
+    once
+  )
+  const twice = await labelled(label)
+  expect(
+    twice.expanded === "false" && twice.opened === 1 && twice.closed === 1,
+    "A label click on an open popup closes it once and doesn't reopen it",
+    twice
+  )
+  const again = await labelled(label)
+  const outside = await labelled(() => page.mouse.click(700, 500))
+  expect(
+    again.expanded === "true" && outside.expanded === "false",
+    "A press elsewhere dismisses a popup opened by its label",
+    { again, outside }
+  )
+
+  await page.goto(url + "select.html?wrap")
+  await labelled(() => page.locator("#trigger").click())
+  const picked = await labelled(() => banana().click())
+  expect(
+    picked.expanded === "false" && picked.opened === 1,
+    "A pick in a popup inside the trigger's label doesn't reopen it",
+    picked
+  )
 }, { root: import.meta.dirname })

@@ -245,7 +245,7 @@ import {
   rootOf
 } from "./internal/dom.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valueSchema, valuesOf } from "./internal/formInputs.ts"
-import { methodOf, onHover } from "./internal/interaction.ts"
+import { clicks, methodOf, onHover } from "./internal/interaction.ts"
 import { grouped, valued } from "./internal/list.ts"
 import { holdLayer, nextLayerOrder } from "./internal/modal.ts"
 import { listenOutside, releasedOutside } from "./internal/outside.ts"
@@ -641,14 +641,14 @@ const dismiss = <V extends string>(
     }).emit(
       SelectEvents.RequestedClose({ reason })
     )
-    : model
+    : $.set(model)
 
 const toggle = <V extends string>(
   $: SelectUpdate<V>,
   method: SelectInteraction
 ) =>
   $.props.disabled === true
-    ? $.model
+    ? $
     : $.props.open
     ? dismiss($.model, $, "trigger-press", method)
     : open($, "trigger-press", method)
@@ -1284,6 +1284,7 @@ const watch = (
         listenOutside(node, signal, {
           open: () => current.open,
           inside,
+          trigger,
           pressed: (pointerType) => send(SelectMessage.PressedOutside({ pointerType })),
           focused: () => send(SelectMessage.FocusedOutside())
         })
@@ -1453,7 +1454,7 @@ export const makeSelect = <V extends string>(
             activeByKey: false,
             pressing: false
           }),
-      ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
+      ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)).evolve({ pressing: false }),
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
         if (props.disabled === true) return $.model
@@ -1699,9 +1700,9 @@ export const makeSelect = <V extends string>(
               : undefined)
           .on("mouseup", SelectMessage.ReleasedTrigger())
           .on("blur", SelectMessage.BlurredTrigger())
-          .on("click", ({ pointerType }) =>
-            pointerType === "" || pointerType === "touch"
-              ? SelectMessage.ClickedTrigger({ pointerType })
+          .on("click", (event) =>
+            clicks(event)
+              ? SelectMessage.ClickedTrigger({ pointerType: event.pointerType })
               : undefined)
           .on(
             "keydown",

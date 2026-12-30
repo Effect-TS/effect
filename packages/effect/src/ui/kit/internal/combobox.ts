@@ -30,7 +30,7 @@ import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direct
 import { byAttribute, elementOf, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
 import { textFilter } from "./filter.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
-import { methodOf, onHover, watchPointerMoves } from "./interaction.ts"
+import { clicks, methodOf, onHover, watchPointerMoves } from "./interaction.ts"
 import { grouped, valued } from "./list.ts"
 import { holdLayer, nextLayerOrder } from "./modal.ts"
 import { listenOutside, releasedOutside } from "./outside.ts"
@@ -1086,6 +1086,7 @@ const watch = (
         listenOutside(node, signal, {
           open: () => current.open,
           inside,
+          trigger: () => find("data-combobox-trigger"),
           pressed: (pointerType) => send(Message.PressedOutside({ pointerType })),
           focused: focusedOutside,
           left: focusedOutside
@@ -1372,7 +1373,7 @@ export const make = <P, E, V extends string = string>(
       )
     },
     ReleasedTrigger: ($) => $.evolve({ pressing: false }),
-    ClickedTrigger: ($, { pointerType }) => toggle($, s($), methodOf(pointerType)),
+    ClickedTrigger: ($, { pointerType }) => toggle($, s($), methodOf(pointerType)).evolve({ pressing: false }),
     PressedTriggerKey: ($, { key }) => {
       const props = s($)
       if (props.disabled === true) return $.model
@@ -1781,9 +1782,9 @@ export const make = <P, E, V extends string = string>(
         .on("mouseup", Message.ReleasedTrigger())
         .on(
           "click",
-          ({ pointerType }) =>
-            pointerType === "" || pointerType === "touch"
-              ? Message.ClickedTrigger({ pointerType })
+          (event) =>
+            clicks(event)
+              ? Message.ClickedTrigger({ pointerType: event.pointerType })
               : undefined
         )
         .on(

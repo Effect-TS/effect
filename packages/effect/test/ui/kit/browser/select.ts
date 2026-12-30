@@ -9,6 +9,16 @@ const items = [
   { value: "cherry", label: "Cherry" }
 ]
 
+const search = new URLSearchParams(location.search)
+
+// With ?label, the page counts what the trigger's native label sets off.
+const counts = { opened: 0, closed: 0, submitted: 0 }
+Object.assign(globalThis, { counts })
+addEventListener("submit", (event) => {
+  event.preventDefault()
+  counts.submitted++
+})
+
 const Message = UiSchema.TaggedEnum({
   RequestedOpen: {},
   Opened: {},
@@ -32,23 +42,27 @@ const Page = Html.component({
       props: {
         open: model.open,
         items,
-        id: "trigger"
+        id: "trigger",
+        modal: !search.has("label")
       },
       onEmit: {
-        RequestedOpen: () => Message.RequestedOpen(),
-        RequestedClose: () => Message.RequestedClose(),
+        RequestedOpen: () => {
+          counts.opened++
+          return Message.RequestedOpen()
+        },
+        RequestedClose: () => {
+          counts.closed++
+          return Message.RequestedClose()
+        },
         // With ?dialog, a pick opens a dialog on the page outside the shadow root.
         Picked: () => {
           document.getElementById("pick")?.click()
         },
         Settled: () => undefined
       },
-      view: (select) =>
-        h.div(
-          h.input.attr("id", "field"),
+      view: (select) => {
+        const control = [
           select.trigger(h.button).children(select.value(h.span)),
-          h.button.attr("id", "open").on("click", Message.Opened())
-            .children("Open"),
           select.positioner(h.div).children(
             select.popup(h.div.class("popup")).children(
               ...items.map(({ label, value }) =>
@@ -58,7 +72,15 @@ const Page = Html.component({
               )
             )
           )
+        ]
+        return h.form(
+          h.input.attr("id", "field"),
+          search.has("label") && h.label.attr("for", "trigger").children("Label"),
+          ...(search.has("wrap") ? [h.label("Label", ...control)] : control),
+          h.button.attrs({ id: "open", type: "button" }).on("click", Message.Opened())
+            .children("Open")
         )
+      }
     })
 })
 
@@ -108,7 +130,6 @@ const ScrollPage = Html.component({
     })
 })
 
-const search = new URLSearchParams(location.search)
 const root = document.getElementById("root")!
 
 const DialogMessage = UiSchema.TaggedEnum({ Toggled: { open: Schema.Boolean } })

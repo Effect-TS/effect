@@ -17,9 +17,24 @@ const Message = UiSchema.TaggedEnum({
   Picked: { value: Schema.NullOr(Schema.String) },
   Highlighted: { value: Schema.NullOr(Schema.String) }
 })
+
+// With ?label, the page counts what the trigger's native label sets off.
+const counts = { opened: 0, closed: 0, submitted: 0 }
+Object.assign(globalThis, { counts })
+addEventListener("submit", (event) => {
+  event.preventDefault()
+  counts.submitted++
+})
+
 const toggle = (which: "menu" | "more" | "combobox") => ({
-  RequestedOpen: () => Message.Toggled({ which, open: true }),
-  RequestedClose: () => Message.Toggled({ which, open: false })
+  RequestedOpen: () => {
+    counts.opened++
+    return Message.Toggled({ which, open: true })
+  },
+  RequestedClose: () => {
+    counts.closed++
+    return Message.Toggled({ which, open: false })
+  }
 })
 const ignored = () => undefined
 const search = new URLSearchParams(location.search)
@@ -45,7 +60,11 @@ const Page = Html.component({
   view: (h, model) =>
     h.div(
       Menu(h, {
-        props: { open: model.menu, items: [...items, { value: "more", label: "More" }] },
+        props: {
+          open: model.menu,
+          items: [...items, { value: "more", label: "More" }],
+          modal: !search.has("label")
+        },
         onEmit: {
           ...toggle("menu"),
           // A pick opens a dialog, as an item such as "Rename…" does.
@@ -55,7 +74,8 @@ const Page = Html.component({
           Settled: ignored
         },
         view: (menu) =>
-          h.div(
+          h.form(
+            search.has("label") && h.label.attr("for", "menu").children("Label"),
             menu.trigger({ element: h.button.attr("id", "menu") }).children(
               "Menu"
             ),

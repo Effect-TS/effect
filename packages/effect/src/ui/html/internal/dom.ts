@@ -7,7 +7,7 @@ import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
-import { pointerTypeOf } from "./pointer.ts"
+import { type Press, pressOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
 
@@ -238,7 +238,10 @@ export const makeHost = (
     if (states === undefined) edits.set(node, states = new Map())
     states.set(state.value, state)
   }
-  let lastPointer: Html.PointerType | undefined
+  let press: Press | undefined
+  const notePress = (event: Event) => {
+    press = pressOf(event)
+  }
   // Each `details`' `open` as the host last wrote, checked or saw it toggle.
   const opens = new WeakMap<globalThis.Node, unknown>()
   let restore: Set<globalThis.Node> | undefined
@@ -870,7 +873,7 @@ export const makeHost = (
         if (!target.open) unmodal(target)
       }
     }
-    if (name === "pointerdown") lastPointer = pointerTypeOf(event) || undefined
+    if (name === "pointerdown") notePress(event)
     else if (name === "keydown" || name === "keyup") noteKey(event)
     else if (name === "beforeinput") {
       const state = composed || isComposing(target)
@@ -919,7 +922,7 @@ export const makeHost = (
             event,
             target,
             node as globalThis.Element,
-            lastPointer
+            press
           )
     )
     if (
@@ -940,7 +943,9 @@ export const makeHost = (
     if (listening.has(name)) return
     listening.add(name)
     container.addEventListener(name, listener, true)
-    if (name === "click") listen("pointerdown")
+    // Also hears a press on a label outside the container.
+    if (name === "pointerdown") document.addEventListener(name, notePress, true)
+    else if (name === "click") listen("pointerdown")
     else if (name === "pointermove") {
       listen("pointerdown")
       listen("pointerup")
@@ -1288,6 +1293,7 @@ export const makeHost = (
         container.removeEventListener(name, listener, true)
       }
       listening.clear()
+      document.removeEventListener("pointerdown", notePress, true)
       resetRoot?.removeEventListener("reset", onReset, true)
       container.removeEventListener("reset", onReset, true)
       resetRoot = undefined

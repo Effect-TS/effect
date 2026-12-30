@@ -1,6 +1,6 @@
 import type * as Html from "../Html.ts"
 import { nonTextInputTypes } from "./editable.ts"
-import { modifiers, pointerTypeOf } from "./pointer.ts"
+import { modifiers, pointerTypeOf, type Press as PointerPress } from "./pointer.ts"
 
 const HTML = "http://www.w3.org/1999/xhtml"
 
@@ -229,7 +229,7 @@ export const payloadOf = (
   event: Event,
   target: EventTarget | null,
   element: globalThis.Element,
-  pointer: Html.PointerType | undefined
+  press: PointerPress | undefined
 ): unknown => {
   switch (name) {
     case "click":
@@ -250,11 +250,15 @@ export const payloadOf = (
         y: e.clientY ?? 0,
         ...modifiers(event),
         pointerId: e.pointerId ?? -1,
-        pointerType: pressedWith(name, event, pointer)
+        pointerType: pressedWith(name, event, press?.type)
       }
       if (name === "contextmenu" || name.startsWith("pointer")) return payload
       // A `CustomEvent` of the same name carries any `detail`, and a plain `Event` none.
-      return { ...payload, clickCount: typeof e.detail === "number" ? e.detail : 0 }
+      return {
+        ...payload,
+        clickCount: typeof e.detail === "number" ? e.detail : 0,
+        pressedElsewhere: payload.pointerType !== "" && press?.path.includes(element) === false
+      }
     }
     case "keydown":
     case "keyup": {

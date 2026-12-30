@@ -510,7 +510,7 @@ const pathIn = (
  *
  * @internal
  */
-export const click: Html.ClickPayload = { ...scene.pointer, clickCount: 1 }
+export const click: Html.ClickPayload = { ...scene.pointer, clickCount: 1, pressedElsewhere: false }
 
 /**
  * What a simulated click's `mousedown` and `mouseup` send: `click`, without a

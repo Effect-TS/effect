@@ -72,6 +72,14 @@ export const watchPointerMoves = (
   }, options)
 }
 
+/**
+ * Whether a trigger that opens on `mousedown` acts on this `click`: one from
+ * the keyboard or a touch, or one a `label` forwards. The `mousedown` already
+ * handled any other.
+ */
+export const clicks = ({ pointerType, pressedElsewhere }: Html.ClickPayload): boolean =>
+  pointerType === "" || pointerType === "touch" || pressedElsewhere
+
 export const methodOf = (
   pointerType: string
 ): "mouse" | "touch" | "pen" | "keyboard" =>
