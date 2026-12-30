@@ -68,8 +68,11 @@ export type TypeId = "~@effect/sql-sqlite-node/SqliteClient"
 export interface SqliteClient extends Client.Base {
   readonly [TypeId]: TypeId
   readonly config: SqliteClientConfig
+
   /**
    * Copies the database to `destination`, `rate` pages at a time. Node.js copies 100 pages by default.
+   *
+   * **Gotchas**
    *
    * SQLite starts over when another connection writes between two steps, so the backup of a busy database may never
    * finish. A `rate` of at least the number of pages copies them in one step.
