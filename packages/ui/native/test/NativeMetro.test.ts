@@ -413,4 +413,24 @@ export default require("${target}")
     },
     30_000
   )
+
+  it(
+    "inlines EXPO_PUBLIC_* environment variables into the release pre-bundle",
+    async () => {
+      vi.stubEnv("EXPO_PUBLIC_API_URL", "https://api.example.com")
+      write("src/env.ts", `export default process.env.EXPO_PUBLIC_API_URL\n`)
+      const config = await NativeMetro.withEffectUi(
+        {
+          projectRoot: root,
+          transformer,
+          resolver: { sourceExts: ["ts", "js"] }
+        },
+        { entry: "src/env.ts", platforms: ["android"] }
+      )
+      const android = await readBundle(config, "src/env.ts", "android")
+      assert.include(android, "https://api.example.com")
+      assert.notInclude(android, "process.env.EXPO_PUBLIC_API_URL")
+    },
+    30_000
+  )
 })
