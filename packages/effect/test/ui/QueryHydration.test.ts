@@ -691,6 +691,19 @@ describe("Query history restore", () => {
     )
   }
 
+  it.effect("only a matching invalidation after the snapshot prevents seeding", () => {
+    const { GetUser } = makeUsers()
+    return Effect.gen(function*() {
+      const query = yield* cache
+      const old = snapshotOf(GetUser, "Old")
+      yield* Query.invalidate(Users)
+      assert.isFalse(query.seed(old))
+      const fresh = snapshotOf(GetUser, "Fresh")
+      yield* GetUser.invalidate({ id: "2" })
+      assert.isTrue(query.seed(fresh))
+    }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
+  })
+
   it.effect("a cold entry is seeded stale from a snapshot, and refetches once", () => {
     const { GetUser } = makeUsers("1 minute")
     return Effect.gen(function*() {

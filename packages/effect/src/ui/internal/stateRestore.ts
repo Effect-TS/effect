@@ -17,8 +17,12 @@ import type * as services from "./services.ts"
 import { readersPrefix, restored as release } from "./sharedRun.ts"
 import { type Decoded, decodeHosted, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
 
+// Router copies the snapshot when restoring. The symbol survives that copy but
+// stays out of history.state after a reload with a new cache.
+const revision = Symbol()
+
 /** @internal */
-export type Saved = Record<string, unknown>
+export type Saved = Record<string, unknown> & { [revision]?: number }
 
 interface Held {
   readonly owner: Kernel.Instance
@@ -97,11 +101,13 @@ export const pageAt = (
 /** @internal */
 export const restoreQueries = (
   inst: Kernel.Instance,
-  results: componentQueries.Results | undefined
+  results: componentQueries.Results | undefined,
+  saved?: number
 ): componentQueries.Results | undefined => {
   const bound = queryCore.boundOf(inst.component as unknown as Component.Any)
   if (bound === undefined || results === undefined) return results
   const loaded = queryCore.loaded!
+  const cache = loaded.run.cacheOf(inst)
   const seeds: Array<unknown> = []
   const out: Record<string, unknown> = {}
   for (const entry of bound.entries) {
@@ -110,7 +116,7 @@ export const restoreQueries = (
       const map = loaded.snapshotMapData(snapshot)
       const kept: Array<unknown> = []
       for (const one of map?.entries.values() ?? []) {
-        if (loaded.snapshotData(one)!.patched) continue
+        if (!cache.canRestore(loaded.snapshotData(one)!, saved)) continue
         seeds.push(one)
         kept.push(one)
       }
@@ -120,7 +126,7 @@ export const restoreQueries = (
       continue
     }
     const data = loaded.snapshotData(snapshot)
-    if (data !== undefined && !data.patched) {
+    if (data !== undefined && cache.canRestore(data, saved)) {
       seeds.push(snapshot)
       out[entry.name] = snapshot
     } else out[entry.name] = bound.empty[entry.name]
@@ -359,7 +365,10 @@ export const make = (options: Options): StateRestore => {
     }
   }
   return {
-    snapshot: visit,
+    snapshot: (inst, out) => {
+      out[revision] = queryCore.history.revision
+      visit(inst, out)
+    },
     init: (inst, first, adopted) => {
       const component = inst.component as unknown as Component.Any
       const held = taken.get(inst.path)
@@ -375,7 +384,7 @@ export const make = (options: Options): StateRestore => {
         return first
       }
       restored.add(inst)
-      inst.results = restoreQueries(inst, exit.value.results)
+      inst.results = restoreQueries(inst, exit.value.results, entry()?.[revision])
       if (exit.value.collected !== undefined) {
         inst.providing = { collected: exit.value.collected, held: true }
         owners.push(inst)

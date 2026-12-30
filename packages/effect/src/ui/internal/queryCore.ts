@@ -137,6 +137,9 @@ export const isWatchKey = (key: string): boolean => key.startsWith("~query/")
 // The cache
 // -----------------------------------------------------------------------------
 
+/** Orders history snapshots and invalidations even within one clock tick. */
+export const history = { revision: 0 }
+
 /** @internal */
 export const CacheTypeId = "~effect/ui/Query/Cache"
 

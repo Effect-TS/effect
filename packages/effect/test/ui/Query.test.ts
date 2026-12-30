@@ -51,6 +51,7 @@ const makeUsers = (options: {
   readonly refetchOnVisibility?: boolean
   readonly refetchOnConnectivity?: boolean
   readonly idleTimeToLive?: Duration.Input
+  readonly clearOnInvalidate?: boolean
   readonly refetchInterval?: Query.RefetchInterval<
     { readonly id: string },
     User,
@@ -879,6 +880,24 @@ describe("Query", () => {
         "invalidation restart",
         "get"
       ])
+    }).pipe(provide)
+  })
+
+  it.effect("clearOnInvalidate clears only idle successes and waits for the next watch", () => {
+    const { GetUser, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const watcher = yield* watch(GetUser.changes(args))
+      assert.deepStrictEqual(watcher.seen, ["Ann waiting"])
+      yield* advance(10)
+      yield* watcher.stop
+      yield* Query.invalidate(Users)
+      assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
+      const back = yield* watch(GetUser.changes(args))
+      yield* advance(10)
+      assert.deepStrictEqual(back.seen, ["Ann"])
     }).pipe(provide)
   })
 

@@ -18,19 +18,23 @@ A failed refetch keeps the last Success as `previousSuccess`. To clear it from
 the cache and `QueryPersistence` when access is revoked, use
 `Effect.tapErrorTag("NoAccess", () => Query.clearSuccess)` in the fetcher.
 
-Invalidating a tag refetches watched entries at once. An idle entry keeps its
-last Success and refetches when next used, so going Back to a list after a save
-can show old rows. `Command.afterRefetch` doesn't wait for idle entries.
+Invalidating a tag refetches watched entries immediately. Idle entries keep
+their last Success by default and refetch when next used. Going Back to a list
+after a save can show the old rows until that fetch finishes.
+`Command.afterRefetch` doesn't wait for idle entries.
 
 - If the Command knows the new value, patch the list with `optimistic`, as in
-  [stream writes](./30_stream-writes.ts). The patch also reaches idle entries,
-  so Back shows the new row while the list refetches.
-- Otherwise, use `AsyncResult.matchWithWaiting` to show a placeholder. It
-  hides data during every refetch, so wrap only what would mislead, such as a
-  saved indicator. With `idleTimeToLive: 0`, also set `restore: false` on the
-  component's query, or history can bring back the old result.
-- To keep the current page on screen until the list has loaded, declare the
-  list with `Router.prefetch` and follow the example on `Router.unsettled`.
+  [stream writes](./30_stream-writes.ts). The patch reaches idle entries too,
+  so Back shows the updated row immediately.
+- If only the server knows which rows belong in the list, set
+  `clearOnInvalidate: true` alongside `tags: [Saved]` on the list's
+  `Query.Service`. A Command with `invalidates: () => [Saved]` now clears
+  the idle list. Back shows `AsyncResult.match`'s `onInitial` view until the
+  list loads. Ordinary navigation still reuses the cache, and refreshes due
+  to age, visibility, connectivity or polling keep the last Success visible.
+
+Router skips query results that the current cache invalidated after they
+were saved in history, even if the entries had already expired.
 
 - **[Declaring a component's queries](./10_component-queries.ts)**:
   Query entries with args, `queryMany`, debounce, disabling, `waiting` and
