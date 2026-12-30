@@ -28,9 +28,8 @@ describe("EventLog", () => {
       events: [{ event: "A", payload: { a: "x" } }, { event: "B", payload: { b: 1 } }]
     })).type.toBe<Effect.Effect<[string | number, ...Array<string | number>], EventJournalError>>()
 
-    log.writeMany({
+    expect(log.writeMany).type.not.toBeCallableWith({
       schema,
-      // @ts-expect-error is not assignable to type
       events: [{ event: "A", payload: { b: 1 } }, { event: "B", payload: { a: "x" } }]
     })
   })
