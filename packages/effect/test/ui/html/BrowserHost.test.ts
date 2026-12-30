@@ -1897,7 +1897,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       }).pipe(Effect.scoped))
 
     clicksWhenConnected("x-clicks-on-connect")
-    const LogPage = Component.define({
+    const LogPage = Html.component({
       name: "Page",
       model: Schema.Array(Schema.String),
       message: Schema.String
@@ -2201,6 +2201,22 @@ describe("BrowserHost", { concurrent: false }, () => {
           "pen -1 click 1"
         ])
       }).pipe(Effect.scoped))
+
+    it.effect("mouseup reports a press outside the button even without a click handler", () =>
+      Effect.gen(function*() {
+        const Page = logPage((h) =>
+          h.button.on("mouseup", ({ pressedElsewhere }) => pressedElsewhere ? "outside" : "inside")
+        )
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Page, {}, app)
+        const button = app.querySelector("button")!
+        for (const target of [app, button]) {
+          target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }))
+          button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }))
+        }
+        yield* tick
+        assert.deepStrictEqual(root.model(), ["outside", "inside"])
+      }))
 
     it.effect("a handler a render takes away no longer gets the event: the next element out does", () =>
       Effect.gen(function*() {
@@ -2892,32 +2908,6 @@ describe("BrowserHost", { concurrent: false }, () => {
             "Enter:true",
             "Enter:false"
           ])
-        }).pipe(Effect.scoped))
-
-      it.effect("a mouseup reports pressedElsewhere without a click handler on the page", () =>
-        Effect.gen(function*() {
-          const Released = Html.component({
-            name: "MouseReleasedElsewhere",
-            model: Schema.Array(Schema.Boolean),
-            message: Schema.Boolean
-          }).make({
-            init: (): ReadonlyArray<boolean> => [],
-            update: ($, elsewhere) => [...$.model, elsewhere],
-            view: (h) =>
-              h.div(
-                h.button("Other"),
-                h.button.on("mouseup", ({ pressedElsewhere }) => pressedElsewhere).children("Released")
-              )
-          })
-          const app = yield* container
-          const root = yield* BrowserHost.mountEffect(Released, {}, app)
-          const [other, released] = app.querySelectorAll("button")
-          for (const pressed of [other!, released!]) {
-            pressed.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }))
-            released!.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }))
-          }
-          yield* tick
-          expect(root.model()).toEqual([true, false])
         }).pipe(Effect.scoped))
 
       it.effect("a composing field's value isn't written until compositionend, including inside shadow DOM", () =>

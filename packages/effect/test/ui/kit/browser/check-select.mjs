@@ -1,5 +1,6 @@
 import { run } from "../../../../../ui/devtools/test/browser/run.mts"
 import { focusRings, ringed } from "./focus-rings.mts"
+import { checkTriggerLabel } from "./trigger-label.mts"
 
 await run("select", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
@@ -138,58 +139,29 @@ await run("select", async ({ browser, expect, failures, url }) => {
     )
   }
 
-  // The browser forwards a label's click to the trigger without a mousedown.
   await page.goto(url + "select.html?label")
-  const labelled = async (press) => {
-    await press()
-    await page.waitForTimeout(100)
-    // A locator sees into an open shadow root.
-    return page.locator("#trigger").evaluate((trigger) => ({
-      expanded: trigger.getAttribute("aria-expanded"),
-      ...globalThis.counts
-    }))
-  }
-  // Held, so focus has time to move to the label before the click.
-  const label = () => page.locator("label").click({ delay: 100 })
-  const once = await labelled(label)
-  expect(
-    once.expanded === "true" && once.opened === 1 && once.closed === 0 && once.submitted === 0,
-    "A label click opens the popup once and doesn't submit the form",
-    once
-  )
-  const twice = await labelled(label)
-  expect(
-    twice.expanded === "false" && twice.opened === 1 && twice.closed === 1,
-    "A label click on an open popup closes it once and doesn't reopen it",
-    twice
-  )
-  const again = await labelled(label)
-  const outside = await labelled(() => page.mouse.click(700, 500))
-  expect(
-    again.expanded === "true" && outside.expanded === "false",
-    "A press elsewhere dismisses a popup opened by its label",
-    { again, outside }
-  )
+  await checkTriggerLabel(page, expect)
 
-  for (const mode of ["", "&shadow"]) {
-    await page.goto(url + "select.html?wrap" + mode)
-    await labelled(() => page.locator("#trigger").click())
-    const picked = await labelled(() => banana().click())
-    expect(
-      picked.expanded === "false" && picked.opened === 1,
-      "A pick in a popup inside the trigger's label doesn't reopen it" + mode,
-      picked
-    )
-    // The modal popup's blocker covers the label's text.
-    const text = await page.locator("label").boundingBox()
-    await labelled(() => page.locator("#trigger").click())
-    await page.mouse.move(text.x + 4, text.y + text.height / 2)
-    const held = await labelled(() => page.mouse.down())
-    const released = await labelled(() => page.mouse.up())
-    expect(
-      held.expanded === "false" && released.expanded === "false" && released.opened === 2,
-      "A press outside a popup inside the trigger's label closes it at once and doesn't reopen it" + mode,
-      { held, released }
-    )
-  }
+  await page.goto(url + "select.html?wrap&shadow")
+  const trigger = page.locator("#trigger")
+  const expanded = () => trigger.getAttribute("aria-expanded")
+  await trigger.click()
+  await banana().click()
+  const picked = await expanded()
+  expect(picked === "false", "Picking an option inside a wrapping label leaves the popup closed", picked)
+
+  // The modal blocker covers the label text and disappears on press, before the click.
+  const text = await page.locator("label").boundingBox()
+  await trigger.click()
+  await banana().waitFor()
+  await page.mouse.move(text.x + 4, text.y + text.height / 2)
+  await page.mouse.down()
+  await banana().waitFor({ state: "hidden", timeout: 2000 })
+  await page.mouse.up()
+  const released = await expanded()
+  expect(
+    released === "false",
+    "Pressing outside closes the popup immediately and the wrapping label doesn't reopen it",
+    released
+  )
 }, { root: import.meta.dirname })

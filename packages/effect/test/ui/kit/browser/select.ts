@@ -11,15 +11,8 @@ const items = [
 
 const search = new URLSearchParams(location.search)
 
-// With ?label, the page counts what the trigger's native label sets off.
-const counts = { opened: 0, closed: 0, submitted: 0 }
-Object.assign(globalThis, { counts })
-addEventListener("submit", (event) => {
-  event.preventDefault()
-  counts.submitted++
-})
-
 const Message = UiSchema.TaggedEnum({
+  Submitted: {},
   RequestedOpen: {},
   Opened: {},
   RequestedClose: {}
@@ -28,14 +21,15 @@ const Message = UiSchema.TaggedEnum({
 const Page = Html.component({
   name: "Page",
   props: Schema.Struct({ decline: Schema.Boolean }),
-  model: Schema.Struct({ open: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, events: Schema.Array(Schema.String) }),
   message: Message
 }).make({
-  init: () => ({ open: false }),
+  init: () => ({ open: false, events: [] }),
   update: {
-    RequestedOpen: ($) => ({ open: !$.props.decline }),
-    Opened: () => ({ open: true }),
-    RequestedClose: () => ({ open: false })
+    Submitted: ($) => $.evolve({ events: [...$.model.events, "submit"] }),
+    RequestedOpen: ($) => $.evolve({ open: !$.props.decline, events: [...$.model.events, "open"] }),
+    Opened: ($) => $.evolve({ open: true }),
+    RequestedClose: ($) => $.evolve({ open: false, events: [...$.model.events, "close"] })
   },
   view: (h, model) =>
     Select(h, {
@@ -46,14 +40,8 @@ const Page = Html.component({
         modal: !search.has("label")
       },
       onEmit: {
-        RequestedOpen: () => {
-          counts.opened++
-          return Message.RequestedOpen()
-        },
-        RequestedClose: () => {
-          counts.closed++
-          return Message.RequestedClose()
-        },
+        RequestedOpen: () => Message.RequestedOpen(),
+        RequestedClose: () => Message.RequestedClose(),
         // With ?dialog, a pick opens a dialog on the page outside the shadow root.
         Picked: () => {
           document.getElementById("pick")?.click()
@@ -73,13 +61,15 @@ const Page = Html.component({
             )
           )
         ]
-        return h.form(
-          h.input.attr("id", "field"),
-          search.has("label") && h.label.attrs({ for: "trigger", tabindex: "0" }).children(h.a.children("Label")),
-          ...(search.has("wrap") ? [h.label("Label", ...control)] : control),
-          h.button.attrs({ id: "open", type: "button" }).on("click", Message.Opened())
-            .children("Open")
-        )
+        return h.form.attr("data-events", model.events.join(" "))
+          .on("submit", Message.Submitted(), { preventDefault: true })
+          .children(
+            h.input.attr("id", "field"),
+            search.has("label") && h.label.attrs({ for: "trigger", tabindex: "0" }).children(h.a.children("Label")),
+            ...(search.has("wrap") ? [h.label("Label", ...control)] : control),
+            h.button.attrs({ id: "open", type: "button" }).on("click", Message.Opened())
+              .children("Open")
+          )
       }
     })
 })
@@ -94,6 +84,7 @@ const ScrollPage = Html.component({
 }).make({
   init: () => ({ open: false }),
   update: {
+    Submitted: ($) => $.model,
     RequestedOpen: () => ({ open: true }),
     Opened: () => ({ open: true }),
     RequestedClose: () => ({ open: false })

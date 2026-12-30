@@ -10,6 +10,7 @@ const items = [
 const more = [{ value: "cherry", label: "Cherry" }]
 
 const Message = UiSchema.TaggedEnum({
+  Submitted: {},
   Toggled: {
     which: Schema.Literals(["menu", "more", "combobox"]),
     open: Schema.Boolean
@@ -18,23 +19,9 @@ const Message = UiSchema.TaggedEnum({
   Highlighted: { value: Schema.NullOr(Schema.String) }
 })
 
-// With ?label, the page counts what the trigger's native label sets off.
-const counts = { opened: 0, closed: 0, submitted: 0 }
-Object.assign(globalThis, { counts })
-addEventListener("submit", (event) => {
-  event.preventDefault()
-  counts.submitted++
-})
-
 const toggle = (which: "menu" | "more" | "combobox") => ({
-  RequestedOpen: () => {
-    counts.opened++
-    return Message.Toggled({ which, open: true })
-  },
-  RequestedClose: () => {
-    counts.closed++
-    return Message.Toggled({ which, open: false })
-  }
+  RequestedOpen: () => Message.Toggled({ which, open: true }),
+  RequestedClose: () => Message.Toggled({ which, open: false })
 })
 const ignored = () => undefined
 const search = new URLSearchParams(location.search)
@@ -43,6 +30,7 @@ const Page = Html.component({
   name: "Page",
   props: Schema.Struct({ decline: Schema.Boolean }),
   model: Schema.Struct({
+    events: Schema.Array(Schema.String),
     menu: Schema.Boolean,
     more: Schema.Boolean,
     combobox: Schema.Boolean,
@@ -51,9 +39,11 @@ const Page = Html.component({
   }),
   message: Message
 }).make({
-  init: () => ({ menu: false, more: false, combobox: false, picked: null, highlighted: null }),
+  init: () => ({ events: [], menu: false, more: false, combobox: false, picked: null, highlighted: null }),
   update: {
-    Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline }),
+    Submitted: ($) => $.evolve({ events: [...$.model.events, "submit"] }),
+    Toggled: ($, { open, which }) =>
+      $.evolve({ [which]: open && !$.props.decline, events: [...$.model.events, open ? "open" : "close"] }),
     Picked: ($, { value }) => $.evolve({ picked: value }),
     Highlighted: ($, { value }) => $.evolve({ highlighted: value })
   },
@@ -74,36 +64,38 @@ const Page = Html.component({
           Settled: ignored
         },
         view: (menu) =>
-          h.form(
-            search.has("label") && h.label.attrs({ for: "menu", tabindex: "0" }).children(h.a.children("Label")),
-            menu.trigger({ element: h.button.attr("id", "menu") }).children(
-              "Menu"
-            ),
-            menu.positioner(h.div).children(
-              menu.popup(h.div.class("popup")).children(
-                ...items.map(({ label, value }) => menu.item({ element: h.div, value }).children(label)),
-                Menu(h, {
-                  props: { open: model.more, items: more, parentItem: "more" },
-                  onEmit: {
-                    ...toggle("more"),
-                    Picked: ({ value }) => Message.Picked({ value }),
-                    Highlighted: ignored,
-                    RequestedQuery: ignored,
-                    Settled: ignored
-                  },
-                  view: (submenu) =>
-                    h.div(
-                      menu.item({ element: submenu.submenuTrigger(h.div), value: "more" }).children("More"),
-                      submenu.positioner(h.div).children(
-                        submenu.popup(h.div.class("popup")).children(
-                          ...more.map(({ label, value }) => submenu.item({ element: h.div, value }).children(label))
+          h.form.attr("data-events", model.events.join(" "))
+            .on("submit", Message.Submitted(), { preventDefault: true })
+            .children(
+              search.has("label") && h.label.attrs({ for: "menu", tabindex: "0" }).children(h.a.children("Label")),
+              menu.trigger({ element: h.button.attr("id", "menu") }).children(
+                "Menu"
+              ),
+              menu.positioner(h.div).children(
+                menu.popup(h.div.class("popup")).children(
+                  ...items.map(({ label, value }) => menu.item({ element: h.div, value }).children(label)),
+                  Menu(h, {
+                    props: { open: model.more, items: more, parentItem: "more" },
+                    onEmit: {
+                      ...toggle("more"),
+                      Picked: ({ value }) => Message.Picked({ value }),
+                      Highlighted: ignored,
+                      RequestedQuery: ignored,
+                      Settled: ignored
+                    },
+                    view: (submenu) =>
+                      h.div(
+                        menu.item({ element: submenu.submenuTrigger(h.div), value: "more" }).children("More"),
+                        submenu.positioner(h.div).children(
+                          submenu.popup(h.div.class("popup")).children(
+                            ...more.map(({ label, value }) => submenu.item({ element: h.div, value }).children(label))
+                          )
                         )
                       )
-                    )
-                })
+                  })
+                )
               )
             )
-          )
       }),
       Dialog(h, {
         props: { open: model.picked !== null },
