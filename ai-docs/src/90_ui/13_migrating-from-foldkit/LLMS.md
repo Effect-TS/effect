@@ -25,16 +25,19 @@ For a partial conversion, label each feature separately. The
   `effect` from the lockfile, canary suffix if present, toolchain, deployment
   target and commands that produced the reference build. Both pins expect
   `effect ~4.1.0`. Choose the target version independently.
-- From the reference root, search imports, including barrel exports, tests,
-  tooling and workspace packages. Run both sets of searches. Follow aliases
-  and re-exports to their call sites.
+- From the reference root, list the imports and find the call sites. Include
+  tests, tooling and workspace packages. Run all of these, since a partly
+  converted app uses both styles. Follow aliases and re-exports.
 
 ```sh
-rg -n 'foldkit|@foldkit/' .
-rg -n 'submodel|Got\w+Message|foldChild|reflect\w+|Runtime\.make|execute:' .
-rg -n 'Block\.make|make\w*Binding|Composition|InMessage|makeReceive|Program\.make|EffectsLayer' .
+# Import paths to look up in the API map
+rg -oIN "['\"]@?foldkit[^'\"]*['\"]" . | sort | uniq -c
+# Matches per file: stable constructs, then preview constructs
+rg -c '[Ss]ubmodel|Got\w+Message|foldChild|reflect\w+|Runtime\.make|execute:' .
+rg -c 'Block\.make|make\w*Binding|Composition|InMessage|makeReceive|Program\.make|EffectsLayer' .
 ```
 
+- Classify each import with the [API map](../14_foldkit-api-map/LLMS.md).
 - Trace each entry through routes, redirects, flags, providers and service
   Layers to pages and shared primitives. List effects, subscriptions, mounts,
   ports, persisted formats, server rendering and tests. For each user journey,
@@ -42,8 +45,9 @@ rg -n 'Block\.make|make\w*Binding|Composition|InMessage|makeReceive|Program\.mak
   using test data. Use an existing deployment or an isolated build for this.
 
 **Outputs** — Start plain Markdown notes outside the reference. For each
-feature record its source, files, dependencies, baseline and test. Track gaps
-alongside it with the affected behavior, proposed decision, owner and evidence.
+feature record its source, files, dependencies, baseline and test. Log each
+gap alongside it with the affected journey, evidence, proposed decision or
+fallback, owner and acceptance test.
 
 **Done when** — Every entry point, import and route has a destination or an
 open gap. Another person can reproduce the baseline from the recorded inputs.
@@ -61,20 +65,21 @@ or the preview Composition's `bindings`. Trace every read and write, including
 selectors, startup Commands and reset paths. Give each field and each
 Submodel or Block one owner. Keep pure formatting as a view function.
 
-| Foldkit state or interaction                                   | Owner and data flow in Effect UI                                                                                                                                        | Lifetime                                                           |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Rows containing Counter Models                                 | Parent owns IDs and order. Each `Counter(h, { key: String(id) })` owns its count.                                                                                       | Reorder preserves the count. Removing the child ends its lifetime. |
-| Title draft seeded by `InitArgs`                               | Editor reads `initialTitle` in `init`. Emit a saved title to the parent.                                                                                                | Key by document ID. Change the key to discard the whole draft.     |
-| Parent calls `reflectSelection` or sends `InformedOfSelection` | Parent owns selection. Pass it as a prop and handle a change request via `onEmit`.                                                                                      | A new prop takes effect without remounting.                        |
-| Shared session or theme                                        | Render a provider around its readers, or host an app-wide provider with `Component.provide`.                                                                            | Scope it to the subtree or the app.                                |
-| Search URL and results                                         | Initialize the root route from `Router.props`, follow `Router.subscription` in the root Model and pass search parameters to the page. Key a Query by the search inputs. | Back and reload reconstruct the search from the URL.               |
+| Foldkit state or interaction                                   | Owner and data flow in Effect UI                                                                                                                                       | Lifetime                                                           |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Rows containing Counter Models                                 | Parent owns IDs and order. Each `Counter(h, { key: String(id) })` owns its count.                                                                                      | Reorder preserves the count. Removing the child ends its lifetime. |
+| Title draft seeded by `InitArgs`                               | Editor reads `initialTitle` in `init`. Emit a saved title to the parent.                                                                                               | Key by document ID. Change the key to discard the whole draft.     |
+| Parent calls `reflectSelection` or sends `InformedOfSelection` | Parent owns selection. Pass it as a prop and handle a change request via `onEmit`.                                                                                     | A new prop takes effect without remounting.                        |
+| Shared session or theme                                        | Render [a provider around its readers](../05_state/40_shared-state.ts), or host [an app-wide provider](../05_state/45_app-wide-providers.ts) with `Component.provide`. | Scope it to the subtree or the app.                                |
+| Search URL and results                                         | The root Model follows the route and passes search parameters to the page, as in [the routed app](../08_routing/10_routing.ts). Key a Query by the search inputs.      | Back and reload reconstruct the search from the URL.               |
 
-A parent cannot send private messages to a child. For a preview `Requested*`
-operation, identify the intended result. Lift the value if the parent must
-control it. If a parent previously called a child selector, lift the shared
-input or have the child emit the fact the parent needs. Convert OutMessages
-to child `events`, mapping them to parent messages with `onEmit`. Use a
-remount only when **all** local state and scoped work should reset.
+A parent cannot send private messages to a child. Sort whatever crosses the
+boundary. A value the parent must read or control moves up and returns as a
+prop. A fact the parent reacts to becomes a child event, mapped to a parent
+message with `onEmit`. Change the key only when **all** local state and scoped
+work should reset. The
+[API map](../14_foldkit-api-map/LLMS.md#children-and-state-ownership) applies
+this to each Submodel and Block construct, including `Requested*` messages.
 
 **Outputs** — Draw the component tree. Extend the table in your notes with
 each field's owner, readers, props, events, key and reset condition. See
@@ -87,41 +92,27 @@ and which work stops without inspecting another component's Model.
 
 **Common failures** — One giant root preserves the old coupling. Copying
 controlled props in `init` loses later changes. Index keys move drafts between
-rows. Conditional children lose local state when removed.
+rows. A child the view leaves out loses its state.
+[Bind it](../02_composition/50_bound-children.ts) if it must survive while hidden.
 
 ## 3. Bootstrap the new project
 
 **Actions**
 
 1. Start in an empty directory outside the reference and any pnpm workspace.
-   Use Git, Node.js 26 and pnpm. Check `pnpm view create-effect-ui@latest bin`.
-   If it lists a `create-effect-ui` executable, run
-   `pnpm create effect-ui new-app --yes`. Version `0.0.0` has no executable
-   and fails with `ERR_PNPM_DLX_NO_BIN`. In that case build the
-   [pinned starter](https://github.com/Effect-TS/effect/tree/38468f4939c7ef5fe46650b133e13c4e2aa5fe18/packages/ui/create)
-   locally and run it from the parent directory.
-
-   ```sh
-   git init effect-preview
-   git -C effect-preview fetch --depth=1 https://github.com/Effect-TS/effect.git 38468f4939c7ef5fe46650b133e13c4e2aa5fe18
-   git -C effect-preview checkout --detach FETCH_HEAD
-   pnpm --dir effect-preview install --frozen-lockfile
-   pnpm --dir effect-preview --filter create-effect-ui build
-   node effect-preview/packages/ui/create/dist/bin.js new-app --yes --package-manager pnpm
-   ```
-
-   Both paths install the app's dependencies. Enter `new-app`, record the
-   resolved Effect version and move your notes here as `MIGRATION-NOTES.md`.
-2. Keep the new manifest and lockfile. Verify `strict` and
-   `exactOptionalPropertyTypes`. Set up domain Schemas, services, shared
-   components, feature pages and routes using the
-   [project layout](../02_composition/70_project-structure.ts). Configure
-   environment variables, static assets and hosting rules explicitly.
-3. In the [browser entry](../01_basics/10_entry-module.ts), mount the root
-   with `BrowserHost.mount` and provide platform Layers such as
-   `FetchHttpClient.layer` and, for routed apps, `BrowserRouter.layer`.
-   Provide domain Layers near their consumers. Add test Layers and one smoke
-   test. Run `pnpm dev` on a separate port.
+   Use Git, Node.js 26 and pnpm. Run `pnpm view create-effect-ui@latest bin`.
+   If it lists an executable, run `pnpm create effect-ui new-app --yes`.
+   Otherwise [build the starter from source](#if-the-starter-is-not-published).
+   Both install the app's dependencies. Enter `new-app`, record the resolved
+   Effect version and move your notes here as `MIGRATION-NOTES.md`.
+2. Keep the generated manifest, lockfile and compiler options. Plan folders
+   with the [project layout](../02_composition/70_project-structure.ts).
+   Configure environment variables, static assets and hosting rules explicitly.
+3. Extend the generated `src/main.ts` with platform Layers such as
+   `FetchHttpClient.layer` and, for routed apps, `BrowserRouter.layer`. See
+   [the browser entry](../01_basics/10_entry-module.ts). Provide domain Layers
+   near their consumers. Add test Layers and keep the generated Story test as
+   the first smoke test. Run `pnpm dev` on a separate port.
 4. Configure CI to run `pnpm install --frozen-lockfile`, `pnpm typecheck`,
    `pnpm lint`, `pnpm test` and `pnpm build` on the new project.
 
@@ -135,14 +126,27 @@ directory unavailable. The reference is unchanged.
 Workspace aliases can silently import reference code. An unprovided service
 may surface only when the first Command runs.
 
+### If the starter is not published
+
+The placeholder `create-effect-ui@0.0.0` has no executable and fails with
+`ERR_PNPM_DLX_NO_BIN`. Build the starter from a pinned commit instead:
+
+```sh
+git init effect-preview
+git -C effect-preview fetch --depth=1 https://github.com/Effect-TS/effect.git 38468f4939c7ef5fe46650b133e13c4e2aa5fe18
+git -C effect-preview checkout --detach FETCH_HEAD
+pnpm --dir effect-preview install --frozen-lockfile --filter create-effect-ui...
+pnpm --dir effect-preview --filter create-effect-ui build
+node effect-preview/packages/ui/create/dist/bin.js new-app --yes --package-manager pnpm
+```
+
 ## 4. Port shared primitives, then features
 
 **Actions**
 
 - Bring over domain codecs and services first. Test them against captured
   payloads. Reuse compatible Effect Layers from the preview, replacing
-  Block-specific handlers. Use the [API map](../14_foldkit-api-map/LLMS.md)
-  to classify every dependency and log any missing contract.
+  Block-specific handlers. Follow the API map row for each import.
 - Build shared controls and styling once. Verify focus, labels and controlled
   values in isolation. Then port leaf components, pages, routes and the root.
   Move tests with each feature. Keep `init`, `update` and `view` pure.
@@ -152,7 +156,7 @@ may surface only when the first Command runs.
   to compare one complete journey before starting the next feature.
 
 **Outputs** — Working features with tests, updated ownership decisions and
-a disposition for each gap, including a fallback and owner for missing APIs.
+a decision for each gap.
 
 **Done when** — Each feature runs with its new providers and matches the
 recorded journey or has an explicit difference awaiting review.
