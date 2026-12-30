@@ -296,8 +296,8 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   }
   await touch.close()
 
-  // iOS Safari raises the keyboard only for focus moved while it handles the
-  // press that opens the dialog, so a marked field has focus by then.
+  // A marked field has focus by the end of the press that opens the dialog.
+  // This doesn't check that iOS Safari shows its keyboard.
   const phone = await browser.newPage({ hasTouch: true })
   phone.on("pageerror", (error) => failures.push("page error " + String(error)))
   for (const place of ["", "&inPlace"]) {

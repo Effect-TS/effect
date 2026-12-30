@@ -86,12 +86,15 @@
  * where it is unless `modal: true`, which focuses the popup.
  * If the focused element disappears, focus moves to the popup.
  *
- * To open a dialog and type in it with one tap, such as a search, mark the
- * field: `dialog.initialFocus(h.input)`. It takes focus while the browser
- * still handles the tap or key press, which iOS Safari needs to show its
- * on-screen keyboard. For that, the `update` that handles the press must set
- * `open`, and the field must be drawn and visible in that same render. Other
- * focus moves wait for the next frame.
+ * To focus a field as early as possible, such as in a search dialog, mark it:
+ * `dialog.initialFocus(h.input)`. It takes focus right after the render that
+ * opens the dialog, without waiting for a frame, as long as the field is drawn
+ * and visible in that render. When the `update` that handles a tap sets
+ * `open`, that is normally before the tap's event ends. Other focus moves wait
+ * for the next frame.
+ *
+ * Early focus is meant to let iOS Safari show its on-screen keyboard on the
+ * opening tap, but that hasn't been confirmed on a device.
  *
  * As soon as the close starts, focus moves to the `finalFocus` element,
  * unless the dialog closed because focus left it, or because a press outside
@@ -1059,8 +1062,8 @@ const TrackDialog = Mount.makeStream(
 
       const enters = () => current.open && topmost("focus")
       const inside = () => showsIn(popup(), focusedNow())
-      // iOS Safari raises the keyboard only for focus moved while it handles the
-      // tap, so focus a marked element right after the host commit.
+      // Focus a marked element right after the host commit, inside the opening
+      // event. iOS Safari's keyboard should need that; untested on a device.
       const focusMarked = (ring: boolean | undefined) =>
         queueMicrotask(() => {
           if (enters() && current.initialFocus && !inside()) handOff(marked(), ring)
@@ -1415,8 +1418,8 @@ export const DialogTrigger = <Msg, R = never>(
  * `transitionStatus`, `nested`, `nestedDialogs`, `triggerId`, the `id` of the
  * trigger the dialog is open for or last was, and `openMethod` and
  * `closeMethod`, how the user opened the open dialog and last closed it.
- * The `initialFocus` element takes focus while the press that opens the dialog
- * is handled, so a marked field is ready for typing on the opening tap. Draw
+ * The `initialFocus` element takes focus right after the render that opens the
+ * dialog, if it is visible by then, instead of on the next frame. Draw
  * `initialFocus` on a field only for some ways of opening by branching on
  * `dialog.openMethod`, which is `null` once the dialog closes.
  *
