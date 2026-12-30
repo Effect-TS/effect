@@ -296,6 +296,33 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   }
   await touch.close()
 
+  // iOS Safari raises the keyboard only for focus moved while it handles the
+  // press that opens the dialog, so a marked field has focus by then.
+  const phone = await browser.newPage({ hasTouch: true })
+  phone.on("pageerror", (error) => failures.push("page error " + String(error)))
+  for (const place of ["", "&inPlace"]) {
+    for (const typing of [false, true]) {
+      for (const type of ["click", "keydown"]) {
+        await phone.goto(url + "dialog.html?search&marked" + place)
+        await phone.locator("#open").waitFor()
+        if (typing) await phone.locator("#page").focus()
+        await phone.evaluate((type) => {
+          addEventListener(type, (event) => {
+            if (event.key !== "Control") globalThis.during = document.activeElement.id
+          })
+        }, type)
+        await (type === "click" ? phone.locator("#open").tap() : phone.keyboard.press("Control+k"))
+        const during = await phone.evaluate(() => during)
+        expect(during === "field", "A marked field has focus as the opening event ends", { place, typing, type, during })
+      }
+    }
+  }
+  await phone.goto(url + "dialog.html?search&touch")
+  await phone.locator("#open").tap()
+  const onPopup = await reaches(() => document.activeElement.role === "dialog", undefined, phone)
+  expect(onPopup, "Without a mark, a touch open focuses the popup", onPopup)
+  await phone.close()
+
   // A closed root hides where an event came from, so these need its own tree.
   // Only trap-focus lets the layer above keep focus.
   const aboveInClosedRoot = async () => {

@@ -1,6 +1,6 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { BrowserHost, Html, HtmlKeyboard, HtmlSubscription } from "effect/ui/html"
 import { Dialog, ScrollArea } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
@@ -99,8 +99,56 @@ const shadow = mode === null ? undefined : root.attachShadow({
 })
 Object.assign(globalThis, { shadow })
 
-BrowserHost.mount(
-  Page,
-  {},
-  shadow?.appendChild(document.createElement("div")) ?? root
-).pipe(Layer.launch, Effect.runFork)
+// Opened by a tap or a shortcut, with a field `initialFocus` can mark.
+const Search = Html.component({
+  name: "Search",
+  props: Schema.Struct({}),
+  model: Schema.Boolean,
+  message: Message
+}).make({
+  init: () => false,
+  update: {
+    Opened: () => true,
+    RequestedClose: () => false,
+    MadeModal: ($) => $.model
+  },
+  view: (h, open) =>
+    h.div(
+      h.input.attr("id", "page"),
+      h.button.attr("id", "open").on("click", Message.Opened()).children("Search"),
+      Dialog(h, {
+        props: {
+          open,
+          openMethod: search.has("touch") ? "touch" : undefined,
+          topLayer: !search.has("inPlace")
+        },
+        onEmit: {
+          RequestedOpen: () => undefined,
+          RequestedClose: () => Message.RequestedClose(),
+          Settled: () => undefined
+        },
+        view: (dialog) => {
+          const field = h.input.attr("id", "field")
+          return h.div(
+            dialog.portal(h.div)?.children(
+              dialog.popup(h.div).children(
+                h.button.children("First"),
+                search.has("marked") ? dialog.initialFocus(field) : field
+              )
+            )
+          )
+        }
+      })
+    ),
+  subscriptions: () => [
+    HtmlSubscription.onDocument(
+      "keydown",
+      HtmlKeyboard.shortcuts([{ key: "k", ctrl: true, whileTyping: true, message: Message.Opened() }]),
+      { preventDefault: true }
+    )
+  ]
+})
+
+const into = shadow?.appendChild(document.createElement("div")) ?? root
+const app = search.has("search") ? BrowserHost.mount(Search, {}, into) : BrowserHost.mount(Page, {}, into)
+app.pipe(Layer.launch, Effect.runFork)
