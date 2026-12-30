@@ -497,11 +497,13 @@ const sqliteNumericCodeFromCause = (cause: unknown): number | undefined => {
   if (typeof code === "number") {
     return code
   }
-  if (!Predicate.hasProperty(cause, "errno")) {
-    return undefined
+  if (Predicate.hasProperty(cause, "errno") && typeof cause.errno === "number") {
+    return cause.errno
   }
-  const errno = cause.errno
-  return typeof errno === "number" ? errno : undefined
+  if (Predicate.hasProperty(cause, "errcode") && typeof cause.errcode === "number") {
+    return cause.errcode
+  }
+  return undefined
 }
 
 const matchesSqliteNumericCode = (cause: unknown, expected: number): boolean => {
@@ -509,10 +511,10 @@ const matchesSqliteNumericCode = (cause: unknown, expected: number): boolean => 
   if (code === expected) {
     return true
   }
-  if (!Predicate.hasProperty(cause, "errno")) {
-    return false
+  if (Predicate.hasProperty(cause, "errno") && cause.errno === expected) {
+    return true
   }
-  return cause.errno === expected
+  return Predicate.hasProperty(cause, "errcode") && cause.errcode === expected
 }
 
 const matchesSqliteCode = (code: string, expected: string): boolean =>
@@ -548,7 +550,7 @@ const sqliteUniqueConstraintFromCause = (cause: unknown): string => {
 
 /**
  * Classifies a native SQLite error cause into a `SqlErrorReason` using its
- * `code` or `errno`, with optional message and operation metadata.
+ * `code`, `errno`, or `errcode`, with optional message and operation metadata.
  *
  * @stability unstable
  * @category converting

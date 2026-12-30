@@ -423,18 +423,7 @@ export const layer = (
 const noNamedParams = {}
 
 const classifyError = (cause: unknown, message: string, operation: string) =>
-  classifySqliteError(sqliteCauseWithErrno(cause), { message, operation })
-
-const sqliteCauseWithErrno = (cause: unknown): unknown => {
-  if (typeof cause !== "object" || cause === null || !("errcode" in cause) || "errno" in cause) {
-    return cause
-  }
-  const errcode = (cause as { readonly errcode: unknown }).errcode
-  if (typeof errcode !== "number") {
-    return cause
-  }
-  return Object.assign(cause, { errno: errcode })
-}
+  classifySqliteError(cause, { message, operation })
 
 // Deno's node:sqlite has no `enableLoadExtension`, so `allowExtension` alone
 // controls extension loading there.
