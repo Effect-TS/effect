@@ -710,7 +710,7 @@ export const makeEncodedStorage: (options?: {
             )
             AND m.processed = ${sqlFalse}
             AND (m.last_read IS NULL OR m.last_read < ${tenMinutesAgo})
-            AND (m.deliver_at IS NULL OR m.deliver_at <= ${sql.literal(String(now))})
+            AND (m.deliver_at IS NULL OR m.deliver_at <= ${now})
             ORDER BY m.rowid ASC
             ${filters.limit}
             FOR UPDATE

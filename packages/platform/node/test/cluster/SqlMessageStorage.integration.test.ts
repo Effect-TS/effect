@@ -236,6 +236,43 @@ describe("SqlMessageStorage", () => {
             expect(indexes).toHaveLength(1)
           }))
 
+        it.effect("unprocessedMessages reuses one prepared statement across timestamps", () =>
+          Effect.gen(function*() {
+            yield* truncate
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* SqlMessageStorage.makeEncoded().pipe(Effect.provide(NodeCrypto.layerDigest))
+            const shard = "prep-reuse:1"
+            const base = Date.UTC(2026, 0, 1)
+            yield* sql`
+              INSERT INTO cluster_messages
+                (id, rowid, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, deliver_at)
+              VALUES
+                (1, 1, ${shard}, 'test', '1', 0, 'GetUser', '{}', '{}', FALSE, 1, NULL),
+                (2, 2, ${shard}, 'test', '2', 0, 'GetUser', '{}', '{}', FALSE, 2, ${base + 1000}),
+                (3, 3, ${shard}, 'test', '3', 0, 'GetUser', '{}', '{}', FALSE, 3, ${base + 2000})
+            `
+            yield* sql.withTransaction(
+              Effect.gen(function*() {
+                const atBase = yield* storage.unprocessedMessages([shard], base)
+                const atDue = yield* storage.unprocessedMessages([shard], base + 1000)
+                const beforeNext = yield* storage.unprocessedMessages([shard], base + 1999)
+                const atNext = yield* storage.unprocessedMessages([shard], base + 2000)
+                expect(atBase.map((message) => message.envelope.requestId)).toEqual(["1"])
+                expect(atDue.map((message) => message.envelope.requestId)).toEqual(["2"])
+                expect(beforeNext).toHaveLength(0)
+                expect(atNext.map((message) => message.envelope.requestId)).toEqual(["3"])
+                const prepared = yield* sql<{ readonly statement: string }>`
+                  SELECT statement
+                  FROM pg_prepared_statements
+                  WHERE statement LIKE ${`%${shard}%`}
+                    AND statement LIKE '%SET last_read%'
+                `
+                expect(prepared).toHaveLength(1)
+                expect(prepared[0].statement).toContain("m.deliver_at <= $1")
+              })
+            )
+          }))
+
         it.effect("saveRequest keeps a duplicate whose original is deleted mid-save", () =>
           Effect.gen(function*() {
             yield* truncate
