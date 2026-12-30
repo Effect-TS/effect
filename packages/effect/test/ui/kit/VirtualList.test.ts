@@ -716,8 +716,8 @@ describe("VirtualList", () => {
         ["<span>", (virtualList, h) =>
           virtualList.list(h.div).children(virtualList.item({ element: h.span as never, index: 0 }))],
         ["viewport", (virtualList, h) =>
-          virtualList.viewport(virtualList.list(h.ul))],
-        ["viewport", (virtualList, h) => virtualList.list(virtualList.viewport(h.ul))]
+          virtualList.viewport(virtualList.list(h.div))],
+        ["viewport", (virtualList, h) => virtualList.list(virtualList.viewport(h.div))]
       ]
       for (const [reason, view] of cases) {
         const exit = yield* Effect.exit(Scene.make(VirtualList, base, { elements: Html, view }))

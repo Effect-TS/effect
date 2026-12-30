@@ -12,17 +12,16 @@
  *
  * | Part | Element |
  * | :-- | :-- |
- * | `viewport` | `<div>`, `<ul>` or `<ol>`: the element that scrolls, around `list`. Leave it out and the list scrolls with `scrollContainer` or the page |
+ * | `viewport` | `<div>`: the element that scrolls, around `list`. Leave it out and the list scrolls with `scrollContainer` or the page |
  * | `table` | `<table>`, for a list that is a `<tbody>`, or a `<div>` with `role="grid"` or `role="table"`: `aria-rowcount` |
  * | `list` | `<div>`, `<ul>`, `<ol>` or `<tbody>`, `role="list"` unless another role is set or it's a `<tbody>` |
  * | `item` | `<div>`, `<li>` or `<tr>`, `role="listitem"` unless another role is set or it's a `<tr>` |
  *
  * `item` takes `{ element, index }`. Draw one for each index in `items`, in
  * order, as children of `list`, and key each element by the item's own id.
- * `viewport` goes around `list`, on an element of its own: the list is as long
- * as all its items, so it can't also be the box they scroll in. Only a
- * `<tbody>` list adds markup: empty `<tr>` rows that stand in for the rows
- * left out.
+ * `viewport` and `list` can't be one element: the list is as long as all its
+ * items, so it can't also be the box they scroll in. Only a `<tbody>` list
+ * adds markup: empty `<tr>` rows that stand in for the rows left out.
  *
  * **Data attributes**
  *
@@ -1515,7 +1514,7 @@ export const VirtualList = Html.component({
       atEnd: model.position !== null && model.atEnd,
       scrolling: model.scrolling,
       // Native anchoring on surrounding content can jump to the end before smooth followEnd runs.
-      viewport: p.part(["div", "ul", "ol"], (b) =>
+      viewport: p.part(["div"], (b) =>
         b.attrs({
           [viewportAttr]: id,
           tabindex: model.overflowing ? "0" : "-1"
