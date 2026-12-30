@@ -1702,11 +1702,11 @@ export type Target = Query.Any | EntryTarget | Tag
  *
  * **Gotchas**
  *
- * Invalidation keeps the last Success. If a Command invalidates a tag while
- * a list is unmounted, returning to the list can show the old rows while
- * they refetch. Use `AsyncResult.matchWithWaiting` to show a placeholder
- * during the fetch. The `waiting` flag tracks work in progress, so it can be
- * false on a stale entry before the fetch starts.
+ * An entry keeps its last Success until the refetch settles, so a list that
+ * was unmounted can show old rows when it returns. If a Command knows the new
+ * value, declare an `optimistic` patch, which also reaches unwatched entries.
+ * Otherwise use `AsyncResult.matchWithWaiting` to show a placeholder during
+ * every refetch.
  *
  * @see {@link Cache} for invalidating from a service without requiring `Query.Cache`
  *
