@@ -918,7 +918,7 @@ describe("Cron", () => {
     })
   })
 
-  it("next and prev follow host DST transitions when no time zone is set", () => {
+  it("next, prev and sequence use the input zone or follow host DST when no cron zone is set", () => {
     const previous = process.env.TZ
     try {
       process.env.TZ = "Europe/Berlin"
@@ -929,6 +929,12 @@ describe("Cron", () => {
 
       const tokyo = DateTime.makeZonedUnsafe(new Date("2026-10-20T12:00:00+09:00"), { timeZone: "Asia/Tokyo" })
       deepStrictEqual(next(cron, tokyo), new Date("2026-11-10T09:00:00+09:00"))
+
+      for (const start of [tokyo, { epochMilliseconds: tokyo.epochMilliseconds, timeZoneId: "Asia/Tokyo" }]) {
+        const sequence = Cron.sequence(cron, start)
+        deepStrictEqual(sequence.next().value, new Date("2026-11-10T09:00:00+09:00"))
+        deepStrictEqual(sequence.next().value, new Date("2026-12-10T09:00:00+09:00"))
+      }
     } finally {
       if (previous === undefined) {
         delete process.env.TZ

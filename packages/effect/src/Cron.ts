@@ -867,7 +867,7 @@ const daysInMonth = (date: Date): number =>
  * @since 2.0.0
  */
 export const next = (cron: Cron, now?: DateTime.DateTime.Input): Date => {
-  return stepCron(cron, now, "next")
+  return new Date(searchCron(cron, resolveStart(cron, now), "next"))
 }
 
 /**
@@ -896,18 +896,17 @@ export const next = (cron: Cron, now?: DateTime.DateTime.Input): Date => {
  * @since 3.20.0
  */
 export const prev = (cron: Cron, now?: DateTime.DateTime.Input): Date => {
-  return stepCron(cron, now, "prev")
+  return new Date(searchCron(cron, resolveStart(cron, now), "prev"))
 }
 
-const stepCron = (cron: Cron, now: DateTime.DateTime.Input | undefined, direction: "next" | "prev"): Date => {
+const resolveStart = (cron: Cron, now: DateTime.DateTime.Input | undefined): DateTime.Zoned => {
   const start = now ?? new Date()
   // Use the named host zone when unzoned so offsets update across DST transitions.
   const useHostZone = Option.isNone(cron.tz) && !(dateTime.isDateTime(start) && dateTime.isZoned(start)) &&
     !(typeof start === "object" && "timeZoneId" in start)
-  const zoned = dateTime.makeZonedUnsafe(start, {
+  return dateTime.makeZonedUnsafe(start, {
     timeZone: useHostZone ? dateTime.zoneMakeLocal() : Option.getOrUndefined(cron.tz)
   })
-  return new Date(searchCron(cron, zoned, direction))
 }
 
 const dayMillis = 86_400_000
@@ -1180,8 +1179,11 @@ const scanCalendar = (cron: Cron, wallMillis: number, direction: "next" | "prev"
  * @since 2.0.0
  */
 export const sequence = function*(cron: Cron, now?: DateTime.DateTime.Input): IterableIterator<Date> {
+  let start = resolveStart(cron, now)
   while (true) {
-    yield now = next(cron, now)
+    const millis = searchCron(cron, start, "next")
+    yield new Date(millis)
+    start = dateTime.makeZonedUnsafe(millis, { timeZone: start.zone })
   }
 }
 
