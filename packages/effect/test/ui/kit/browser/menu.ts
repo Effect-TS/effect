@@ -75,7 +75,7 @@ const Page = Html.component({
         },
         view: (menu) =>
           h.form(
-            search.has("label") && h.label.attr("for", "menu").children("Label"),
+            search.has("label") && h.label.attrs({ for: "menu", tabindex: "0" }).children("Label"),
             menu.trigger({ element: h.button.attr("id", "menu") }).children(
               "Menu"
             ),

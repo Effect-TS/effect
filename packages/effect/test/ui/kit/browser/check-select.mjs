@@ -148,7 +148,8 @@ await run("select", async ({ browser, expect, failures, url }) => {
       ...globalThis.counts
     }))
   }
-  const label = () => page.locator("label").click()
+  // Held, so focus has time to move to the label before the click.
+  const label = () => page.locator("label").click({ delay: 100 })
   const once = await labelled(label)
   expect(
     once.expanded === "true" && once.opened === 1 && once.closed === 0 && once.submitted === 0,
@@ -176,5 +177,16 @@ await run("select", async ({ browser, expect, failures, url }) => {
     picked.expanded === "false" && picked.opened === 1,
     "A pick in a popup inside the trigger's label doesn't reopen it",
     picked
+  )
+  // The modal popup's blocker covers the label's text.
+  const text = await page.locator("label").boundingBox()
+  await labelled(() => page.locator("#trigger").click())
+  await page.mouse.move(text.x + 4, text.y + text.height / 2)
+  const held = await labelled(() => page.mouse.down())
+  const released = await labelled(() => page.mouse.up())
+  expect(
+    held.expanded === "false" && released.expanded === "false" && released.opened === 2,
+    "A press outside a popup inside the trigger's label closes it at once and doesn't reopen it",
+    { held, released }
   )
 }, { root: import.meta.dirname })

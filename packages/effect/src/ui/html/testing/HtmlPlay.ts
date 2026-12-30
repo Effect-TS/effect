@@ -355,7 +355,8 @@ const htmlSteps = (
             if (forwarded !== undefined) {
               const control = forwarded.node as TestHost.TestElement
               focused(focus?.move(control))
-              if (!send(control, "click", defaults.click)) apply(forwarded.plan)
+              const at = internal.ancestors(control).find((at) => Object.hasOwn(at.handlers, "click"))
+              if (!send(control, "click", defaults.forwardedClick(at, path))) apply(forwarded.plan)
             }
           }
         }

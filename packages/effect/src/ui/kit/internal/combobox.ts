@@ -1086,7 +1086,6 @@ const watch = (
         listenOutside(node, signal, {
           open: () => current.open,
           inside,
-          trigger: () => find("data-combobox-trigger"),
           pressed: (pointerType) => send(Message.PressedOutside({ pointerType })),
           focused: focusedOutside,
           left: focusedOutside

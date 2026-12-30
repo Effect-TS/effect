@@ -133,7 +133,8 @@ await run("menu", async ({ browser, expect, failures, url }) => {
       ...globalThis.counts
     }))
   }
-  const label = () => page.locator("label").click()
+  // Held, so focus has time to move to the label before the click.
+  const label = () => page.locator("label").click({ delay: 100 })
   const once = await labelled(label)
   expect(
     once.expanded === "true" && once.opened === 1 && once.closed === 0 && once.submitted === 0,

@@ -75,7 +75,7 @@ const Page = Html.component({
         ]
         return h.form(
           h.input.attr("id", "field"),
-          search.has("label") && h.label.attr("for", "trigger").children("Label"),
+          search.has("label") && h.label.attrs({ for: "trigger", tabindex: "0" }).children("Label"),
           ...(search.has("wrap") ? [h.label("Label", ...control)] : control),
           h.button.attrs({ id: "open", type: "button" }).on("click", Message.Opened())
             .children("Open")

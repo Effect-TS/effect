@@ -2146,7 +2146,6 @@ const watch = (
           open,
           anyButton: () => current.context,
           inside,
-          trigger,
           pressed: (pointerType) => send(MenuMessage.PressedOutside({ pointerType })),
           focused: (target) => {
             if (tabbing === undefined && !onSubmenuTrigger(target)) {

@@ -1284,7 +1284,6 @@ const watch = (
         listenOutside(node, signal, {
           open: () => current.open,
           inside,
-          trigger,
           pressed: (pointerType) => send(SelectMessage.PressedOutside({ pointerType })),
           focused: () => send(SelectMessage.FocusedOutside())
         })
