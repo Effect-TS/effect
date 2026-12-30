@@ -352,7 +352,16 @@ export const make = (
       isTransaction: (conn) => conn.isTransaction()
     })
 
-    return Object.assign(
+    // A transaction already holds the semaphore, so its own connection has to be used.
+    const withConnection = <A>(f: (connection: SqliteConnection) => Effect.Effect<A, SqlError>) =>
+      Effect.withFiber<A, SqlError>((fiber) => {
+        const transaction = Context.getOrUndefined(fiber.context, client.transactionService)
+        return transaction !== undefined
+          ? Effect.andThen(Client.activeTransactionConnection(transaction), f(connection))
+          : Effect.scoped(Effect.flatMap(acquirer, f))
+      })
+
+    const client: SqliteClient & Client.SqlClient = Object.assign(
       (yield* Client.make({
         driver: "sqlite-node",
         acquirer,
@@ -372,10 +381,11 @@ export const make = (
       {
         [TypeId]: TypeId as TypeId,
         config: options,
-        backup: (destination: string) => Effect.scoped(Effect.flatMap(acquirer, (_) => _.backup(destination))),
-        loadExtension: (path: string) => Effect.scoped(Effect.flatMap(acquirer, (_) => _.loadExtension(path)))
+        backup: (destination: string) => withConnection((_) => _.backup(destination)),
+        loadExtension: (path: string) => withConnection((_) => _.loadExtension(path))
       }
     )
+    return client
   })
 
 /**
