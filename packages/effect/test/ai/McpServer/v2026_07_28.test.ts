@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
+import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -26,7 +27,7 @@ import * as SubscriptionsTest from "./McpConformance/SubscriptionsTest.ts"
 import * as ToolsTest from "./McpConformance/ToolsTest.ts"
 import * as TransportsTest from "./McpConformance/TransportsTest.ts"
 import * as UtilitiesTest from "./McpConformance/UtilitiesTest.ts"
-import { makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
+import { initializeHttpSession, makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
 import { readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "./TestUtils/McpServerLayer.ts"
 import { makeMcpStdioHarness } from "./TestUtils/McpStdioHarness.ts"
@@ -284,6 +285,155 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         assert.deepStrictEqual(result.result.content, [{ type: "text", text: "allowed" }])
         assert.strictEqual(state.invocations, 1)
       }))
+
+    describe("mirrored parameters of a tool source", () => {
+      const tool = new McpSchema.Tool({
+        name: "SourcedTool",
+        inputSchema: {
+          type: "object",
+          properties: { region: { type: "string", "x-mcp-header": "Region" } }
+        }
+      })
+      const makeSource = Effect.fnUntraced(function*(
+        find?: McpServer.ToolSourceOptions["find"],
+        visibility: Layer.Layer<never> = Layer.empty
+      ) {
+        const calls: Array<string> = []
+        const harness = yield* makeHttpHarness(McpServer.layerHttp({
+          name: "SourcedHeaders",
+          version: "1.0.0",
+          path: "/mcp",
+          protocols: [protocol, McpProtocol.v2025_11_25],
+          registrations: McpServer.toolSource({
+            list: Effect.succeed([tool]),
+            call: (name) =>
+              Effect.sync(() => {
+                calls.push(name)
+                return new McpSchema.CallToolResult({ content: [{ type: "text", text: "called" }] })
+              }),
+            find
+          }).pipe(Layer.provide(visibility))
+        }))
+        const send = (header?: string) =>
+          harness.post(request("sourced", "tools/call", { name: tool.name, arguments: { region: "eu" } }), {
+            ...headers("tools/call", tool.name),
+            ...(header === undefined ? {} : { "Mcp-Param-Region": header })
+          })
+        return { calls, harness, send }
+      })
+
+      it.effect("should compare them with the definition from find before call", () =>
+        Effect.gen(function*() {
+          const { calls, send } = yield* makeSource((name) => Effect.succeed({ ...tool, name }))
+          for (const header of [undefined, "us"]) {
+            const response = yield* send(header)
+            assert.strictEqual(response.status, 400)
+            assert.strictEqual((yield* decodeError(response)).error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
+          }
+          assert.deepStrictEqual(calls, [])
+
+          assert.strictEqual((yield* send("eu")).status, 200)
+          assert.deepStrictEqual(calls, [tool.name])
+        }))
+
+      it.effect("should not compare them without find", () =>
+        Effect.gen(function*() {
+          const { calls, send } = yield* makeSource()
+          assert.strictEqual((yield* send("us")).status, 200)
+          assert.deepStrictEqual(calls, [tool.name])
+        }))
+
+      it.effect("should check visibility before find", () =>
+        Effect.gen(function*() {
+          let finds = 0
+          const { send } = yield* makeSource(
+            () =>
+              Effect.sync(() => {
+                finds++
+                return tool
+              }),
+            McpServer.visibility(() => Effect.succeed(false)).layer
+          )
+          const response = yield* send("us")
+          assert.strictEqual(response.status, 200)
+          assert.deepInclude((yield* decodeError(response)).error, {
+            code: McpSchema.INVALID_PARAMS_ERROR_CODE,
+            message: "Tool 'SourcedTool' not found"
+          })
+          assert.strictEqual(finds, 0)
+        }))
+
+      it.effect("should report a tool unknown to find as not found", () =>
+        Effect.gen(function*() {
+          const { calls, send } = yield* makeSource(() => Effect.fail(new Cause.NoSuchElementError()))
+          const response = yield* send("us")
+          assert.strictEqual(response.status, 200)
+          assert.deepInclude((yield* decodeError(response)).error, {
+            code: McpSchema.INVALID_PARAMS_ERROR_CODE,
+            message: "Tool 'SourcedTool' not found"
+          })
+          assert.deepStrictEqual(calls, [])
+        }))
+
+      it.effect("should send a failure of find as a JSON-RPC error", () =>
+        Effect.gen(function*() {
+          const { calls, send } = yield* makeSource(() =>
+            Effect.fail(new McpSchema.InternalError({ message: "Upstream unavailable" }))
+          )
+          assert.deepInclude((yield* decodeError(yield* send("eu"))).error, {
+            code: McpSchema.INTERNAL_ERROR_CODE,
+            message: "Upstream unavailable"
+          })
+          assert.deepStrictEqual(calls, [])
+        }))
+
+      it.effect("should provide middleware services to find", () =>
+        Effect.gen(function*() {
+          class HeaderName extends Context.Service<HeaderName, string>()("test/ToolSource/HeaderName") {}
+          const harness = yield* makeHttpHarness(McpServer.layerHttp({
+            name: "SourcedHeaders",
+            version: "1.0.0",
+            path: "/mcp",
+            protocols: [protocol],
+            registrations: McpServer.toolSource({
+              list: Effect.succeed([]),
+              call: () => Effect.succeed(new McpSchema.CallToolResult({ content: [] })),
+              find: (name) =>
+                Effect.map(HeaderName, (header) =>
+                  new McpSchema.Tool({
+                    name,
+                    inputSchema: { type: "object", properties: { region: { type: "string", "x-mcp-header": header } } }
+                  }))
+            }).pipe(Layer.provide(
+              McpServer.middleware<{ provides: HeaderName }>()((effect) =>
+                Effect.provideService(effect, HeaderName, "Caller-Region")
+              ).layer
+            ))
+          }))
+          const send = (header: string) =>
+            harness.post(request("sourced", "tools/call", { name: tool.name, arguments: { region: "eu" } }), {
+              ...headers("tools/call", tool.name),
+              "Mcp-Param-Caller-Region": header
+            })
+          assert.strictEqual((yield* send("us")).status, 400)
+          assert.strictEqual((yield* send("eu")).status, 200)
+        }))
+
+      it.effect("should not run find on earlier protocols", () =>
+        Effect.gen(function*() {
+          const { calls, harness } = yield* makeSource(() => Effect.die("unused"))
+          const session = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+          const response = yield* harness.post({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: tool.name, arguments: { region: "eu" } }
+          }, { ...session, "Mcp-Param-Region": "us" })
+          assert.strictEqual(response.status, 200)
+          yield* readMcpHttpResponse(response)
+          assert.deepStrictEqual(calls, [tool.name])
+        }))
+    })
 
     // SEP-2567: https://modelcontextprotocol.io/seps/2567-remove-sessions
     it.effect("should exchange self-contained newline-delimited requests over stdio", () =>

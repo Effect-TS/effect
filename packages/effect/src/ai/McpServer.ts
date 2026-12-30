@@ -1384,14 +1384,24 @@ export class McpServer extends Context.Service<McpServer, {
               Effect.flatMap(Effect.filter((tool) => visible("tools/list", tool.name)(invocation))),
               Effect.map(Arr.map(withAnnotationTitle))
             ),
-          handle: (call, invocation) =>
+          handle: (call, invocation, beforeHandle) =>
             toolOutcome(
               invoke(
-                Effect.catchTag(
-                  Effect.suspend(() => options.call(call.name, call.arguments ?? {})),
-                  "NoSuchElementError",
-                  () => failHidden
-                ),
+                Effect.suspend(() => {
+                  const handler = Effect.catchTag(
+                    Effect.suspend(() => options.call(call.name, call.arguments ?? {})),
+                    "NoSuchElementError",
+                    () => failHidden
+                  )
+                  if (options.find === undefined || beforeHandle === undefined) {
+                    return handler
+                  }
+                  return options.find(call.name).pipe(
+                    Effect.catch((error) => Cause.isNoSuchElementError(error) ? failHidden : rejectWith(error)),
+                    Effect.flatMap(beforeHandle),
+                    Effect.andThen(handler)
+                  )
+                }),
                 invocation,
                 { method: "tools/call", target: call.name, payload: call }
               ),
@@ -4128,8 +4138,8 @@ export const toolkit = <Tools extends Record<string, Tool.Any>, Names extends ke
 ): Layer.Layer<never, never, ToolkitRequirements<Tools>> => Layer.effectDiscard(registerToolkit(toolkit, options))
 
 /**
- * Request-level requirements of a tool source: services read by `list` and
- * `call`, other than `McpRequestContext`, become `McpRequest` markers.
+ * Request-level requirements of a tool source: services read by `list`, `call`
+ * and `find`, other than `McpRequestContext`, become `McpRequest` markers.
  *
  * @stability unstable
  * @category utility types
@@ -4149,12 +4159,18 @@ export type ToolSourceRequirements<R> = RegistrationRequirements<never, R>
  *   failure as an error with code `-32602`, as it does for a hidden tool.
  * - `owns`: selects which unregistered names this source handles (defaults to
  *   all).
+ * - `find`: gives the definition of one tool by name, as `list` would return
+ *   it. On `2026-07-28` HTTP requests it runs before `call`, inside the same
+ *   middleware, so that the `Mcp-Param-*` headers are compared with the
+ *   arguments as they are for registered tools. Without it that check is
+ *   skipped. Fail with `Cause.NoSuchElementError` to report an unknown tool.
+ *   Other failures fail the request as JSON-RPC errors.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export interface ToolSourceOptions<RList = never, RCall = never> {
+export interface ToolSourceOptions<RList = never, RCall = never, RFind = RCall> {
   readonly list: Effect.Effect<ReadonlyArray<McpTool>, McpErrorBase, RList>
   readonly call: (
     name: string,
@@ -4165,6 +4181,9 @@ export interface ToolSourceOptions<RList = never, RCall = never> {
     RCall
   >
   readonly owns?: ((name: string) => boolean) | undefined
+  readonly find?:
+    | ((name: string) => Effect.Effect<McpTool, McpErrorBase | Cause.NoSuchElementError, RFind>)
+    | undefined
 }
 
 /**
@@ -4178,9 +4197,9 @@ export interface ToolSourceOptions<RList = never, RCall = never> {
  *
  * Non-visibility middleware wraps `list` with `target: ""`. Visibility checks
  * then filter each returned tool by name, and the middleware outside a check
- * runs again for each of those tools. Because the server has no input schema
- * at call time, argument and `2026-07-28` parameter-header validation are
- * skipped; the source validates its own inputs.
+ * runs again for each of those tools. Arguments are not validated against the
+ * input schema; the source validates its own inputs. `2026-07-28` parameter
+ * headers are compared with the arguments only when the source has `find`.
  *
  * @see {@link toolSource} for the layer-based registration wrapper
  *
@@ -4188,9 +4207,9 @@ export interface ToolSourceOptions<RList = never, RCall = never> {
  * @category handlers
  * @since 4.2.0
  */
-export const registerToolSource = <RList = never, RCall = never>(
-  options: ToolSourceOptions<RList, RCall>
-): Effect.Effect<void, never, ToolSourceRequirements<RList | RCall>> =>
+export const registerToolSource = <RList = never, RCall = never, RFind = RCall>(
+  options: ToolSourceOptions<RList, RCall, RFind>
+): Effect.Effect<void, never, ToolSourceRequirements<RList | RCall | RFind>> =>
   Effect.gen(function*() {
     const services = yield* Effect.context<never>()
     const registry = yield* McpServer
@@ -4199,6 +4218,8 @@ export const registerToolSource = <RList = never, RCall = never>(
       list: options.list as ToolSourceOptions<any>["list"],
       call: (name, payload) => options.call(name, payload) as ReturnType<ToolSourceOptions<any, any>["call"]>,
       owns: options.owns && ((name) => options.owns!(name)),
+      find: options.find &&
+        ((name) => options.find!(name) as ReturnType<NonNullable<ToolSourceOptions<any, any>["find"]>>),
       services
     })
   })
@@ -4209,8 +4230,9 @@ export const registerToolSource = <RList = never, RCall = never>(
  *
  * **Details**
  *
- * Services read by `list` and `call` are request-level; provide them with MCP
- * middleware and close over construction-time services via `Layer.unwrap`.
+ * Services read by `list`, `call` and `find` are request-level; provide them
+ * with MCP middleware and close over construction-time services via
+ * `Layer.unwrap`.
  *
  * @see {@link registerToolSource} for the Effect-level registration API
  * @see {@link middleware} for providing request-level dependencies
@@ -4219,9 +4241,10 @@ export const registerToolSource = <RList = never, RCall = never>(
  * @category layers
  * @since 4.2.0
  */
-export const toolSource = <RList = never, RCall = never>(
-  options: ToolSourceOptions<RList, RCall>
-): Layer.Layer<never, never, ToolSourceRequirements<RList | RCall>> => Layer.effectDiscard(registerToolSource(options))
+export const toolSource = <RList = never, RCall = never, RFind = RCall>(
+  options: ToolSourceOptions<RList, RCall, RFind>
+): Layer.Layer<never, never, ToolSourceRequirements<RList | RCall | RFind>> =>
+  Layer.effectDiscard(registerToolSource(options))
 
 /**
  * Utility type that validates a completion-handler record against the allowed

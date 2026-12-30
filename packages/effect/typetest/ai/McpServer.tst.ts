@@ -520,6 +520,27 @@ describe("McpServer", () => {
     class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()("CurrentUser") {}
     class AuditLog extends Context.Service<AuditLog, { readonly write: (entry: string) => void }>()("AuditLog") {}
 
+    it("should lift find services to McpRequest requirements", () => {
+      const options = {
+        list: Effect.succeed([] as ReadonlyArray<McpSchema.Tool>),
+        call: Effect.fnUntraced(function*(_name: string) {
+          yield* AuditLog
+          return hole<McpSchema.CallToolResult>()
+        }),
+        find: Effect.fnUntraced(function*(_name: string) {
+          yield* CurrentUser
+          yield* McpSchema.McpRequestContext
+          return hole<McpSchema.Tool>()
+        })
+      }
+      const registered = McpServer.registerToolSource(options)
+      const layer = McpServer.toolSource(options)
+      type Requirements = McpServer.McpServer | Requires<CurrentUser> | Requires<AuditLog>
+
+      expect<Effect.Services<typeof registered>>().type.toBe<Requirements>()
+      expect<Layer.Services<typeof layer>>().type.toBe<Requirements>()
+    })
+
     it("should lift list and call services to McpRequest requirements", () => {
       const options = {
         list: Effect.gen(function*() {
