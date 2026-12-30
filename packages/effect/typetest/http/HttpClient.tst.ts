@@ -10,6 +10,7 @@ declare const breaker: CircuitBreaker.CircuitBreaker
 declare const classified: Effect.Effect<CircuitBreaker.Outcome, never, "Classifier">
 declare const failingClient: HttpClient.HttpClient.With<"error">
 declare const booleanErrorClient: HttpClient.HttpClient.With<boolean>
+declare const infallibleClient: HttpClient.HttpClient.With<never>
 declare const effectfulPredicate: () => Effect.Effect<boolean, "err-1", "dep-1">
 declare const recoverNumber: (error: "error") => Effect.Effect<number>
 declare const responseSchedule: Schedule.Schedule<Duration.Duration, "error" | HttpClientResponse.HttpClientResponse>
@@ -125,6 +126,11 @@ describe("HttpClient", () => {
       expect(HttpClient.retry(booleanErrorClient, { while: effectfulPredicate, until: identity })).type.toBe<
         HttpClient.HttpClient.With<boolean | "err-1", "dep-1">
       >()
+    })
+
+    it("does not widen errors and services when the client never fails", () => {
+      expect(HttpClient.retry(infallibleClient, { while: (e) => e })).type.toBe<HttpClient.HttpClient.With<never>>()
+      expect(HttpClient.retry(infallibleClient, { until: identity })).type.toBe<HttpClient.HttpClient.With<never>>()
     })
   })
 
