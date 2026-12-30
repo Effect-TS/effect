@@ -185,7 +185,10 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         sql`INSERT INTO test (name) VALUES (${"duplicate"})`
       ]).pipe(Effect.flip)
 
-      assert.strictEqual(error.reason._tag, "UnknownError")
+      assert.strictEqual(error.reason._tag, "UniqueViolation")
+      if (error.reason._tag === "UniqueViolation") {
+        assert.strictEqual(error.reason.constraint, "test.name")
+      }
       assert.strictEqual(error.reason.operation, "execute")
       const rows = yield* sql`SELECT * FROM test`
       assert.deepStrictEqual(rows, [])
