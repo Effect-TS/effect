@@ -3896,7 +3896,68 @@ describe("Atom", { concurrent: false }, () => {
         assert.strictEqual(AsyncResult.isAsyncResult(value) ? AsyncResult.getOrThrow(value) : value, "dark")
         r.dispose()
       })
+
+      it(`${mode} mode re-reads KeyValueStore on refresh`, () => {
+        const storage = new Map<string, string>([["theme", JSON.stringify("light")]])
+        let gets = 0
+        const layer = Layer.succeed(
+          KeyValueStore.KeyValueStore,
+          KeyValueStore.makeStringOnly({
+            get: (key) => Effect.sync(() => (gets++, storage.get(key))),
+            set: (key, value) => Effect.sync(() => void storage.set(key, value)),
+            remove: (key) => Effect.sync(() => void storage.delete(key)),
+            clear: Effect.sync(() => storage.clear()),
+            size: Effect.sync(() => storage.size),
+            keys: Effect.sync(() => Array.from(storage.keys()))
+          })
+        )
+        const atom = Atom.kvs({
+          mode,
+          runtime: Atom.runtime(layer),
+          key: "theme",
+          schema: Schema.String,
+          defaultValue: () => "light"
+        })
+        const r = AtomRegistry.make()
+        r.mount(atom)
+        const unwrap = (v: unknown) => AsyncResult.isAsyncResult(v) ? AsyncResult.getOrThrow(v) : v
+        assert.strictEqual(unwrap(r.get(atom)), "light")
+        storage.set("theme", JSON.stringify("dark"))
+        r.refresh(atom)
+        assert.strictEqual(unwrap(r.get(atom)), "dark")
+        assert.strictEqual(gets, 2)
+        r.dispose()
+      })
     }
+
+    it("async mode does not persist defaultValue when reading a missing key", () => {
+      const storage = new Map<string, string>()
+      let sets = 0
+      const layer = Layer.succeed(
+        KeyValueStore.KeyValueStore,
+        KeyValueStore.makeStringOnly({
+          get: (key) => Effect.sync(() => storage.get(key)),
+          set: (key, value) => Effect.sync(() => (sets++, void storage.set(key, value))),
+          remove: (key) => Effect.sync(() => void storage.delete(key)),
+          clear: Effect.sync(() => storage.clear()),
+          size: Effect.sync(() => storage.size),
+          keys: Effect.sync(() => Array.from(storage.keys()))
+        })
+      )
+      const atom = Atom.kvs({
+        mode: "async",
+        runtime: Atom.runtime(layer),
+        key: "panel",
+        schema: Schema.String,
+        defaultValue: () => "collapsed"
+      })
+      const r = AtomRegistry.make()
+      r.mount(atom)
+      assert.strictEqual(AsyncResult.getOrThrow(r.get(atom)), "collapsed")
+      assert.strictEqual(sets, 0)
+      assert.isUndefined(storage.get("panel"))
+      r.dispose()
+    })
   })
 })
 
