@@ -442,6 +442,8 @@ export const make: (options: {
     let result: unknown = response.result
     // Older modern peers may omit the complete discriminator.
     if (modern && isRecord(result) && result.resultType === undefined) result = { ...result, resultType: "complete" }
+    // The client does not cache discovery, so missing or invalid hints must not fail the connection.
+    if (method === "server/discover" && isRecord(result)) result = { ...result, ttlMs: 0, cacheScope: "private" }
     if (method === "tools/list" && isRecord(result) && Array.isArray(result.tools)) {
       result = { ...result, tools: result.tools.filter((tool) => !requiresTasks(tool)) }
     }
