@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
@@ -54,6 +54,7 @@ describe("Client", () => {
           const insert = sql`INSERT INTO sessions ${sql.insert({ expires_at, user: "ada" })}`
           assert.instanceOf(yield* Effect.flip(insert), SqlError)
           assert.instanceOf(yield* Effect.flip(insert.values), SqlError)
+          assert.instanceOf(yield* insert.stream.pipe(Stream.runDrain, Effect.flip), SqlError)
         }
 
         assert.deepStrictEqual(yield* sql`SELECT * FROM sessions`, [])
@@ -96,6 +97,40 @@ describe("Client", () => {
           assert.match(error.reason.cause.message, /database is locked/i)
         })
       )
+    }).pipe(Effect.provide(Reactivity.layer)))
+
+  it.effect.skipIf(!isBun)("streams rows", () =>
+    Effect.gen(function*() {
+      const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))
+      const sql = yield* SqliteClient.make({
+        filename: ":memory:",
+        transformResultNames: (name) => name.toUpperCase()
+      })
+      yield* sql`CREATE TABLE test AS WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 200) SELECT id FROM n`
+
+      const select = sql<{ ID: number }>`SELECT id FROM test WHERE id >= ${1}`
+      const rows = yield* select.stream.pipe(
+        Stream.tap(() => select),
+        Stream.runCollect,
+        sql.withTransaction
+      )
+      assert.strictEqual(rows.length, 200)
+      assert.deepStrictEqual(rows[0], { ID: 1 })
+
+      const drop = sql`DROP TABLE test`
+      yield* select.stream.pipe(
+        Stream.tap(() => Effect.flip(drop)),
+        Stream.runHead,
+        sql.withTransaction
+      )
+      yield* drop
+
+      const error = yield* sql`SELECT json(v) FROM (SELECT '1' AS v UNION ALL SELECT '{')`.stream.pipe(
+        Stream.runDrain,
+        Effect.flip
+      )
+      assert.instanceOf(error, SqlError)
+      assert.strictEqual(error.reason.operation, "execute")
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect.skipIf(!isBun)("exports inside transactions", () =>
