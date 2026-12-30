@@ -602,7 +602,7 @@ describe("Client", { concurrent: false }, () => {
       assert(metadata.totalPages > 0)
       assert.strictEqual(metadata.remainingPages, 0)
 
-      const error = yield* Effect.flip(sql.backup(sql.config.filename + ".backup", { rate: 0 }))
+      const error = yield* Effect.flip(sql.backup(sql.config.filename + ".backup", { rate: 1.5 }))
       assert.instanceOf(error, SqlError)
       assert.strictEqual(error.reason.operation, "backup")
     }))
