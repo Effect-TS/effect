@@ -30,7 +30,19 @@ import * as Stream from "effect/Stream"
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 
 const classifyError = (cause: unknown, message: string, operation: string) =>
-  classifySqliteError(cause, { message, operation })
+  classifySqliteError(sqliteCauseWithErrno(cause), { message, operation })
+
+const sqliteCauseWithErrno = (cause: unknown): unknown => {
+  if (typeof cause !== "object" || cause === null || !("rawCode" in cause)) {
+    return cause
+  }
+  const rawCode = (cause as { readonly rawCode: unknown }).rawCode
+  const errno = "errno" in cause ? (cause as { readonly errno: unknown }).errno : undefined
+  if (typeof rawCode !== "number" || typeof errno === "number") {
+    return cause
+  }
+  return Object.assign(cause, { errno: rawCode })
+}
 
 /**
  * Runtime type identifier used to mark `LibsqlClient` values.
