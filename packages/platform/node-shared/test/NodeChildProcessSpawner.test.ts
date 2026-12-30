@@ -406,6 +406,24 @@ ${proxyProcessSource}`
       assert.isAbove(denied.length, 0)
     }).pipe(Effect.provide(ProxyServices), Effect.scoped, Effect.timeout("5 seconds")))
 
+  it.live("replaces a proxy process whose socket was deleted", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const tmpDir = yield* fs.makeTempDirectoryScoped()
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.stubEnv("TMPDIR", tmpDir)),
+        () => Effect.sync(() => vi.unstubAllEnvs())
+      )
+      yield* Effect.gen(function*() {
+        const first = yield* proxyPid
+        yield* fs.remove(tmpDir, { recursive: true })
+        yield* fs.makeDirectory(tmpDir)
+        const second = yield* proxyPid
+        assert.notStrictEqual(second, first)
+        assert.strictEqual(yield* proxyPid, second)
+      }).pipe(Effect.provide(ProxyServices))
+    }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped, Effect.timeout("5 seconds")))
+
   it.live("reports a duplex write failure to a later reader when EOF arrives before Spawned", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem

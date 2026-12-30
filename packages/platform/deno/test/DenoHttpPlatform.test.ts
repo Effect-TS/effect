@@ -65,7 +65,8 @@ describe("DenoHttpPlatform", () => {
       { name: "returns an empty body at EOF", offset: 4, bytesToRead: undefined, expected: "" },
       { name: "returns an empty body past EOF", offset: 9, bytesToRead: undefined, expected: "" },
       { name: "clamps bytesToRead at EOF", offset: 4, bytesToRead: 10, expected: "" },
-      { name: "clamps bytesToRead past EOF", offset: 9, bytesToRead: 10, expected: "" }
+      { name: "clamps bytesToRead past EOF", offset: 9, bytesToRead: 10, expected: "" },
+      { name: "clamps a negative offset", offset: -6, bytesToRead: undefined, expected: "abcd" }
     ]
   ) {
     it.effect(`fileWebResponse ${name}`, () =>

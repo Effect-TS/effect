@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { assertExitFailure, assertFailure, assertTrue } from "@effect/vitest/utils"
-import { Cause, Data, Deferred, pipe, Ref } from "effect"
+import { Cause, Context, Data, Deferred, pipe, Ref } from "effect"
 import * as Arr from "effect/Array"
 import * as Channel from "effect/Channel"
 import * as Chunk from "effect/Chunk"
@@ -1055,6 +1055,29 @@ describe("Channel", () => {
             Effect.exit
           )
           assert.isTrue(Exit.isSuccess(exit), name)
+        }
+      }))
+
+    it.effect("unmatched handlers keep the original cause", () =>
+      Effect.gen(function*() {
+        class ReasonError extends Data.TaggedError("ReasonError")<{
+          readonly reason: MixedError | { readonly _tag: "Other" }
+        }> {}
+        const cause = Cause.fromReasons([
+          Cause.makeFailReason(new ReasonError({ reason: error })),
+          Cause.makeInterruptReason(1)
+        ]).pipe(Cause.annotate(
+          Context.make(Cause.StackTrace, { name: "query", stack: () => undefined, parent: undefined })
+        ))
+        const self = Channel.failCause(cause)
+        const unmatched: Record<string, Channel.Channel<unknown, unknown, unknown>> = {
+          catchIf: Channel.catchIf(self, () => false, () => recovered),
+          catchFilter: Channel.catchFilter(self, Result.fail, () => recovered),
+          catchReason: Channel.catchReason(self, "ReasonError", "Other", () => recovered),
+          catchReasons: Channel.catchReasons(self, "ReasonError", { Other: () => recovered })
+        }
+        for (const [name, channel] of Object.entries(unmatched)) {
+          assert.deepStrictEqual(yield* Effect.exit(Channel.runDrain(channel)), Exit.failCause(cause), name)
         }
       }))
 
