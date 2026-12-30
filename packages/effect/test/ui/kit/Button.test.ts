@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { TestClock } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Button } from "effect/ui/kit"
-import { Locator, Scene } from "effect/ui/testing"
+import { Button, Combobox, Dialog, Menu, Select } from "effect/ui/kit"
+import { Locator, Scene, TestHost } from "effect/ui/testing"
 
 const CardMessage = UiSchema.TaggedEnum({ PressedSave: {}, ClickedCard: {} })
 
@@ -42,7 +43,89 @@ const clicked = (scene: { get: (l: Locator.Locator) => Locator.Node }) =>
   scene.get(Locator.tag("output")).children?.[0]?.text
 const h = View.makeHelper<typeof CardMessage.Type, {}, Html.Elements>({}, Html)
 
+const PopupMessage = UiSchema.TaggedEnum({ Opened: {}, Closed: {} })
+
+const PopupButtons = Html.component({
+  name: "PopupButtons",
+  props: Schema.Struct({ disabled: Schema.Boolean }),
+  model: Schema.Struct({ opens: Schema.Number, closes: Schema.Number }),
+  message: PopupMessage
+}).make({
+  init: () => ({ opens: 0, closes: 0 }),
+  update: {
+    Opened: ($) => $.evolve({ opens: $.model.opens + 1 }),
+    Closed: ($) => $.evolve({ closes: $.model.closes + 1 })
+  },
+  view: (h) => {
+    const props = { disabled: h.props.disabled, focusableWhenDisabled: true }
+    return h.div(
+      Dialog(h, {
+        props: { open: false },
+        onEmit: (event) => event._tag === "RequestedOpen" ? PopupMessage.Opened() : undefined,
+        view: (dialog) => Button(h, { element: dialog.trigger(h.button), props }).children("Dialog")
+      }),
+      Menu(h, {
+        props: { open: false, items: [{ value: "copy", label: "Copy" }], openOnHover: true, delay: 1 },
+        onEmit: (event) => event._tag === "RequestedOpen" ? PopupMessage.Opened() : undefined,
+        view: (menu) => menu.trigger({ element: Button(h, { props }) }).children("Menu")
+      }),
+      Select(h, {
+        props: { open: true, items: [{ value: "light", label: "Light" }] },
+        onEmit: (event) => event._tag === "RequestedClose" ? PopupMessage.Closed() : undefined,
+        view: (select) => select.trigger(Button(h, { props })).children("Select")
+      }),
+      Combobox(h, {
+        props: { open: true, inputValue: "", value: null, items: [{ value: "light", label: "Light" }] },
+        onEmit: (event) => event._tag === "RequestedClose" ? PopupMessage.Closed() : undefined,
+        view: (combobox) => Button(h, { element: combobox.trigger(h.button), props }).children("Combobox")
+      })
+    )
+  }
+})
+
 describe("Button", () => {
+  it.effect("a focusable disabled button suppresses composed popup activation until re-enabled", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(PopupButtons, { disabled: true })
+      yield* TestHost.settle
+      const dialog = Locator.text("Dialog", { exact: true })
+      const menu = Locator.text("Menu", { exact: true })
+      for (const trigger of [dialog, menu]) {
+        assert.strictEqual(root.get(trigger).attrs?.["aria-disabled"], "true")
+        assert.isUndefined(root.get(trigger).attrs?.disabled)
+      }
+      const activate = () => {
+        Locator.fire(root.get(dialog), "click", { pointerType: "mouse" })
+        Locator.fire(root.get(menu), "mousedown", { button: 0, pointerType: "mouse" })
+        Locator.fire(root.get(menu), "keydown", { key: "ArrowDown" })
+        Locator.fire(root.get(menu), "click", { pointerType: "" })
+        Locator.fire(root.get(menu), "pointerenter", { pointerType: "mouse", isPrimary: true })
+      }
+      activate()
+      yield* TestHost.settle
+      yield* TestClock.adjust("2 millis")
+      yield* TestHost.settle
+      assert.strictEqual(root.model()?.opens, 0)
+
+      const select = Locator.text("Select", { exact: true })
+      Locator.fire(root.get(select), "keydown", { key: "Escape" })
+      yield* TestHost.settle
+      assert.strictEqual(root.model()?.closes, 1)
+      const combobox = Locator.text("Combobox", { exact: true })
+      assert.strictEqual(root.get(combobox).attrs?.["aria-disabled"], "true")
+      Locator.fire(root.get(combobox), "keydown", { key: "Escape" })
+      yield* TestHost.settle
+      assert.strictEqual(root.model()?.closes, 2)
+
+      root.setProps({ disabled: false })
+      yield* TestHost.settle
+      activate()
+      yield* TestHost.settle
+      yield* TestClock.adjust("2 millis")
+      yield* TestHost.settle
+      assert.strictEqual(root.model()?.opens, 5)
+    }).pipe(Effect.provide(TestHost.layer())))
+
   it.effect("no onPress lets the click through, a focusable disabled button cancels it, and once re-enabled onPress sends without cancelling a reset", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Card, {

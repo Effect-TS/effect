@@ -134,6 +134,7 @@ import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Html from "../html/Html.ts"
+import { buttonActivation } from "../internal/buttonActivation.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
@@ -555,7 +556,7 @@ export const Collapsible = Html.component({
           "aria-disabled": undefined
         })
         .disabled(disabled)
-        .on("click", CollapsibleMessage.ClickedTrigger())
+        .on("click", CollapsibleMessage.ClickedTrigger(), buttonActivation)
         .forward((node) => {
           if (!open) return node
           const { built, own } = buildOwn(node)

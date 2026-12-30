@@ -164,6 +164,7 @@ import * as Stream from "../../Stream.ts"
 import * as Struct from "../../Struct.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
+import { buttonActivation } from "../internal/buttonActivation.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
@@ -508,7 +509,7 @@ export const DatePicker = Html.component({
           "data-date-picker-trigger": pickerId
         })
         .disabled(disabled)
-        .on("click", DatePickerMessage.ClickedTrigger())
+        .on("click", DatePickerMessage.ClickedTrigger(), buttonActivation)
         .forward(fallbackLabel("Choose date")))
 
     const positionerStyle = Positioning.positionerStyle(tracked.positionMethod)

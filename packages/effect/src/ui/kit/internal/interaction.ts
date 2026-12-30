@@ -1,5 +1,6 @@
 import * as Schema from "../../../Schema.ts"
 import type * as Html from "../../html/Html.ts"
+import type { EventOptions } from "../../View.ts"
 import { elementOf, isHTMLElement } from "./dom.ts"
 
 export const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number })
@@ -33,9 +34,10 @@ const ignoringTouch = <Msg>(handler: HoverHandler<Msg>) => (payload: Partial<Htm
 export const onHover = <Msg, B extends Hovered<Msg>>(
   builder: B & Hovered<Msg>,
   enter: NoInfer<HoverHandler<Msg>>,
-  leave: NoInfer<HoverHandler<Msg>>
+  leave: NoInfer<HoverHandler<Msg>>,
+  enterOptions?: EventOptions
 ): B =>
-  builder.on("pointerenter", ignoringTouch(enter)).on(
+  builder.on("pointerenter", ignoringTouch(enter), enterOptions).on(
     "pointerleave",
     ignoringTouch(leave)
   )

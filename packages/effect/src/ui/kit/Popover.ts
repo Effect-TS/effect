@@ -268,6 +268,7 @@ import * as Struct from "../../Struct.ts"
 import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
+import { buttonActivation } from "../internal/buttonActivation.ts"
 import * as Mount from "../Mount.ts"
 import * as Renderer from "../Renderer.ts"
 import * as UiSchema from "../UiSchema.ts"
@@ -1080,7 +1081,8 @@ export const Popover = Html.component({
               at: pointOf(payload),
               drawn: true
             }),
-          (payload) => PopoverMessage.LeftTrigger({ triggerId: key, at: pointOf(payload) })
+          (payload) => PopoverMessage.LeftTrigger({ triggerId: key, at: pointOf(payload) }),
+          buttonActivation
         )
       }
     )

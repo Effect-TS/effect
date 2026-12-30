@@ -217,6 +217,7 @@ import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
 import * as HtmlCommand from "../html/HtmlCommand.ts"
+import { buttonActivation, withDisabledButtonHandler } from "../internal/buttonActivation.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
@@ -1673,6 +1674,18 @@ export const makeSelect = <V extends string>(
         return b.attr("id", labelId).on("click", SelectMessage.ClickedLabel())
       })
 
+      const triggerKey = (event: Html.KeyPayload) =>
+        event.composing || event.alt || event.ctrl || event.meta
+          ? undefined
+          : open && event.key === "Escape"
+          ? SelectMessage.PressedPopupKey({ key: event.key })
+          : (arrowsOpen &&
+              (event.key === "ArrowDown" || event.key === "ArrowUp")) ||
+              (Typeahead.isPrintable(event) &&
+                (event.key !== " " || Typeahead.isTyping(model.typeahead)))
+          ? SelectMessage.PressedTriggerKey({ key: event.key })
+          : undefined
+
       const trigger = p.part("button", (b) =>
         b.ref(Trigger)
           .attrs({
@@ -1696,28 +1709,20 @@ export const makeSelect = <V extends string>(
           .on("mousedown", ({ button, pointerType }) =>
             button === 0 && pointerType !== "touch"
               ? SelectMessage.PressedTrigger({ pointerType })
-              : undefined)
+              : undefined, buttonActivation)
           .on("mouseup", SelectMessage.ReleasedTrigger())
           .on("blur", SelectMessage.BlurredTrigger())
           .on("click", ({ pointerType }) =>
             pointerType === "" || pointerType === "touch"
               ? SelectMessage.ClickedTrigger({ pointerType })
-              : undefined)
+              : undefined, buttonActivation)
           .on(
             "keydown",
-            (event) =>
-              event.composing || event.alt || event.ctrl || event.meta
-                ? undefined
-                : open && event.key === "Escape"
-                ? SelectMessage.PressedPopupKey({ key: event.key })
-                : (arrowsOpen &&
-                    (event.key === "ArrowDown" || event.key === "ArrowUp")) ||
-                    (Typeahead.isPrintable(event) &&
-                      (event.key !== " " ||
-                        Typeahead.isTyping(model.typeahead)))
-                ? SelectMessage.PressedTriggerKey({ key: event.key })
-                : undefined,
-            { preventDefault: true }
+            triggerKey,
+            withDisabledButtonHandler((event: Html.KeyPayload) => {
+              const message = triggerKey(event)
+              return message?._tag === "PressedPopupKey" ? message : undefined
+            }, { preventDefault: true })
           )
           .forward((node) => {
             const named = node

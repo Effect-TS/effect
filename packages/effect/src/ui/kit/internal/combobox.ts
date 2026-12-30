@@ -6,6 +6,7 @@ import * as Command from "../../Command.ts"
 import type * as Component from "../../Component.ts"
 import * as Html from "../../html/Html.ts"
 import * as HtmlCommand from "../../html/HtmlCommand.ts"
+import { buttonActivation, withDisabledButtonHandler } from "../../internal/buttonActivation.ts"
 import * as Mount from "../../Mount.ts"
 import * as UiSchema from "../../UiSchema.ts"
 import * as View from "../../View.ts"
@@ -175,6 +176,7 @@ export const Message = UiSchema.TaggedEnum({
     composing: Schema.Boolean
   },
   PressedInputKey: { key: Schema.String, chips: Schema.Boolean },
+  PressedPopupEscape: {},
   ReleasedInputKey: { key: Schema.String },
   FocusedInput: {},
   BlurredInput: {},
@@ -1343,6 +1345,7 @@ export const make = <P, E, V extends string = string>(
     },
     ChangedInput: ($, { composing, inputType, value }) => edit($, s($), value, inputType, composing),
     PressedInputKey: ($, { chips, key }) => pressInputKey($, s($), key, chips),
+    PressedPopupEscape: ($) => dismiss($, s($), "escape-key", "keyboard"),
     ReleasedInputKey: ($, { key }) =>
       key === "Enter"
         ? dismiss($, s($), "none", "keyboard")
@@ -1776,7 +1779,7 @@ export const make = <P, E, V extends string = string>(
             button === 0 && pointerType !== "touch"
               ? Message.PressedTrigger({ pointerType })
               : undefined,
-          { preventDefault: !inPopup }
+          { ...buttonActivation, preventDefault: !inPopup }
         )
         .on("mouseup", Message.ReleasedTrigger())
         .on(
@@ -1784,7 +1787,8 @@ export const make = <P, E, V extends string = string>(
           ({ pointerType }) =>
             pointerType === "" || pointerType === "touch"
               ? Message.ClickedTrigger({ pointerType })
-              : undefined
+              : undefined,
+          buttonActivation
         )
         .on(
           "keydown",
@@ -1797,7 +1801,13 @@ export const make = <P, E, V extends string = string>(
                     (event.key !== " " || Typeahead.isTyping(model.typeahead)))
               ? Message.PressedTriggerKey({ key: event.key })
               : undefined,
-          { preventDefault: true }
+          withDisabledButtonHandler(
+            (event: Html.KeyPayload) =>
+              open && event.key === "Escape" && !event.composing && !event.alt && !event.ctrl && !event.meta
+                ? Message.PressedPopupEscape()
+                : undefined,
+            { preventDefault: true }
+          )
         )
       if (!inPopup) {
         return decorated.attr("tabindex", "-1").forward(

@@ -1,5 +1,6 @@
 import { checkLayers, dev } from "#ui/dev"
 import * as View from "../View.ts"
+import { disabledButtonHandler } from "./buttonActivation.ts"
 import * as Kernel from "./kernel.ts"
 
 interface Layer {
@@ -104,6 +105,9 @@ export const layer = (
     view
   ]
   if (dev) checkLayers(inst, layers)
+  // The finished element has the Button's disabled state in either composition order.
+  const disabledButton = view.tag === "button" &&
+    (view.attrs.disabled !== undefined || view.attrs["aria-disabled"] === "true")
   let handlers: Record<string, Layered> | undefined
   let options: Record<string, Record<string, unknown>> | undefined
   for (const layer of layers) {
@@ -111,13 +115,18 @@ export const layer = (
       ? inst
       : (layer as View.Owned).owner as Kernel.Instance
     for (const event in layer.handlers) {
-      ;((handlers ??= {})[event] ??= new Layered()).layers.push({
+      const eventOptions = layer.eventOptions[event]
+      const layered = ((handlers ??= {})[event] ??= new Layered())
+      const fallback = disabledButton ? disabledButtonHandler(eventOptions) : undefined
+      if (fallback === false) continue
+      layered.layers.push({
         inst: target,
-        handler: layer.handlers[event],
-        options: layer.eventOptions[event] ?? View.noFields
+        handler: fallback === undefined ? layer.handlers[event] : fallback.handler,
+        options: eventOptions ?? View.noFields
       })
     }
     for (const event in layer.eventOptions) {
+      if (disabledButton && disabledButtonHandler(layer.eventOptions[event]) === false) continue
       const merged = (options ??= {})[event] ??= {}
       const option = layer.eventOptions[event] as Record<string, unknown>
       for (const key in option) {
