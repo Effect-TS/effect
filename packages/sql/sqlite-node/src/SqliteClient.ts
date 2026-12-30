@@ -68,7 +68,16 @@ export type TypeId = "~@effect/sql-sqlite-node/SqliteClient"
 export interface SqliteClient extends Client.Base {
   readonly [TypeId]: TypeId
   readonly config: SqliteClientConfig
-  readonly backup: (destination: string) => Effect.Effect<BackupMetadata, SqlError>
+  /**
+   * Copies the database to `destination`, `rate` pages at a time. Node.js copies 100 pages by default.
+   *
+   * SQLite starts over when another connection writes between two steps, so the backup of a busy database may never
+   * finish. A `rate` of at least the number of pages copies them in one step.
+   */
+  readonly backup: (
+    destination: string,
+    options?: { readonly rate?: number | undefined }
+  ) => Effect.Effect<BackupMetadata, SqlError>
   readonly loadExtension: (path: string) => Effect.Effect<void, SqlError>
 
   /** Not supported in sqlite */
@@ -125,7 +134,10 @@ export interface SqliteClientConfig {
 
 interface SqliteConnection extends Connection {
   readonly isTransaction: () => boolean
-  readonly backup: (destination: string) => Effect.Effect<BackupMetadata, SqlError>
+  readonly backup: (
+    destination: string,
+    options?: { readonly rate?: number | undefined }
+  ) => Effect.Effect<BackupMetadata, SqlError>
   readonly loadExtension: (path: string) => Effect.Effect<void, SqlError>
 }
 
@@ -316,12 +328,13 @@ export const make = (
         executeStream(_sql, _params) {
           return Stream.die("executeStream not implemented")
         },
-        backup(destination) {
+        backup(destination, options) {
           return Effect.suspend(() => {
             let totalPages = 0
             return Effect.tryPromise({
               try: () =>
                 backupDatabase(db, destination, {
+                  rate: options?.rate,
                   progress: (progress) => {
                     totalPages = progress.totalPages
                   }
@@ -372,7 +385,8 @@ export const make = (
       {
         [TypeId]: TypeId as TypeId,
         config: options,
-        backup: (destination: string) => Effect.scoped(Effect.flatMap(acquirer, (_) => _.backup(destination))),
+        backup: (destination: string, options?: { readonly rate?: number | undefined }) =>
+          Effect.scoped(Effect.flatMap(acquirer, (_) => _.backup(destination, options))),
         loadExtension: (path: string) => Effect.scoped(Effect.flatMap(acquirer, (_) => _.loadExtension(path)))
       }
     )
