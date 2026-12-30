@@ -30,11 +30,10 @@ const Window = Html.component({
   message: Message
 }).make({
   init: () => ({ count: 0 }),
-  update: ($, message) =>
-    Message.$match(message, {
-      Show: ({ count }) => $.evolve({ count }),
-      Close: () => $.evolve({ count: 0 })
-    }),
+  update: {
+    Show: ($, { count }) => $.evolve({ count }),
+    Close: ($) => $.evolve({ count: 0 })
+  },
   view: (h, model) =>
     h.div.children(
       h.button.on("click", Message.Close()).children("close"),
