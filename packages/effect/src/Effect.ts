@@ -143,9 +143,9 @@ export const TypeId: TypeId = core.EffectTypeId
 export interface Effect<out A, out E = never, out R = never> extends Pipeable, Inspectable {
   readonly [TypeId]: Variance<A, E, R>
   [Symbol.iterator](): EffectIterator<Effect<A, E, R>>
-  [Unify.typeSymbol]?: unknown
-  [Unify.unifySymbol]?: EffectUnify<this>
-  [Unify.ignoreSymbol]?: {}
+  readonly [Unify.typeSymbol]?: unknown
+  readonly [Unify.unifySymbol]?: EffectUnify<this>
+  readonly [Unify.ignoreSymbol]?: {}
 }
 
 /**
@@ -156,7 +156,7 @@ export interface Effect<out A, out E = never, out R = never> extends Pipeable, I
  * @since 2.0.0
  */
 export interface EffectUnify<A extends { [Unify.typeSymbol]?: any }> {
-  Effect?: () => A[Unify.typeSymbol] extends
+  readonly Effect?: () => A[Unify.typeSymbol] extends
     | Effect<infer A0, infer E0, infer R0>
     | infer _ ? Effect<A0, E0, R0>
     : never
@@ -181,9 +181,9 @@ export interface EffectTypeLambda extends TypeLambda {
  * @since 2.0.0
  */
 export interface Variance<A, E, R> {
-  _A: Covariant<A>
-  _E: Covariant<E>
-  _R: Covariant<R>
+  readonly _A: Covariant<A>
+  readonly _E: Covariant<E>
+  readonly _R: Covariant<R>
 }
 
 /**
