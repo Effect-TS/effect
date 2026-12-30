@@ -696,6 +696,41 @@ describe("McpClient", () => {
         ])
       }))
 
+    it.effect("should not wait for the server when an interruption cancels a call and closes the scope", () =>
+      Effect.gen(function*() {
+        const methods: Array<string | undefined> = []
+        const calling = yield* Deferred.make<void>()
+        const http = HttpClient.make((request) =>
+          Effect.gen(function*() {
+            const message = request.body._tag === "Uint8Array"
+              ? JSON.parse(new TextDecoder().decode(request.body.body)) as McpSchema.JsonRpcMessage
+              : undefined
+            const method = methodOf(message) ?? request.method
+            methods.push(method)
+            if (method === "tools/call") yield* Deferred.succeed(calling, undefined)
+            if (method === "tools/call" || method === "notifications/cancelled" || method === "DELETE") {
+              return yield* Effect.never
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              message !== undefined && isRequest(message)
+                ? scriptedReply(McpProtocol.v2025_11_25, message)
+                : new Response(null, { status: 202 })
+            )
+          })
+        )
+        const fiber = yield* Effect.gen(function*() {
+          const transport = yield* McpClient.http({ url: MCP_ENDPOINT, protocol: McpProtocol.v2025_11_25 })
+          const client = yield* McpClient.make(clientInfo).pipe(Effect.provideService(McpClient.Transport, transport))
+          return yield* client.callTool({ tool: slowTool })
+        }).pipe(Effect.scoped, Effect.provideService(HttpClient.HttpClient, http), Effect.forkChild)
+        yield* Deferred.await(calling)
+
+        // The test clock stands still, so waiting for the server would never end.
+        yield* Fiber.interrupt(fiber)
+        assert.deepStrictEqual(methods.slice(-3), ["tools/call", "notifications/cancelled", "DELETE"])
+      }))
+
     it.effect("should fail with sessionExpired when the server no longer recognizes the session", () =>
       Effect.gen(function*() {
         const { client, sent } = yield* scriptedHttp((message) =>
