@@ -23,7 +23,7 @@ import { Reactivity } from "effect/reactivity"
 import { Rpc } from "effect/rpc"
 import { SqlClient, SqlError, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
-import { MssqlContainer } from "../fixtures/mssql-utils.ts"
+import { MssqlDatabase } from "../../../../sql/mssql/test/utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
 import { PgContainer } from "../fixtures/pg-utils.ts"
 import {
@@ -146,7 +146,7 @@ describe("SqlMessageStorage", () => {
   const backends: ReadonlyArray<readonly ["pg" | "mysql" | "mssql" | "sqlite", Layer.Layer<SqlClient.SqlClient>]> = [
     ["pg", Layer.orDie(PgContainer.layerClient)],
     ["mysql", Layer.orDie(MysqlContainer.layerClient)],
-    ["mssql", Layer.orDie(MssqlContainer.layerClient)],
+    ["mssql", Layer.orDie(MssqlDatabase.layerClient)],
     ["sqlite", Layer.orDie(SqliteLayer)]
   ]
   backends.forEach(([label, layer]) => {
