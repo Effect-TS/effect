@@ -14,8 +14,7 @@ const Leaf = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   subscriptions: ($) => [
-    Subscription.make("idle", $.props.id, () =>
-      Stream.never.pipe(Stream.ensuring(Effect.yieldNow)))
+    Subscription.make("idle", $.props.id, () => Stream.never.pipe(Stream.ensuring(Effect.yieldNow)))
   ],
   view: (h) => h.p.children(`leaf ${h.props.id}`)
 })
