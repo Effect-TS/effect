@@ -231,4 +231,37 @@ describe("Pressable", { concurrent: false }, () => {
     assert.strictEqual(root.model(), 2)
     await close()
   })
+
+  it("presses text inside text when native measures the nested text as zeros", async () => {
+    const Link = Native.component({
+      name: "Link",
+      model: Schema.Number,
+      message: Message
+    }).make({
+      init: () => 0,
+      update: { Got: ($) => $.set($.model + 1) },
+      view: (h) =>
+        h.text.children(
+          "Agree to ",
+          h.text.on("press", got("terms")).children("Terms"),
+          "."
+        )
+    })
+    const { close, fabric, find, root, settle } = await FakeFabric.mount(
+      (container) => Renderer.mount(Link, {}, container)
+    )
+    const outer = find((n) => n.name === "RCTParagraph" || n.children.some((c) => typeof c !== "string" && c.name === "RCTVirtualText"))
+    const inner = find(FakeFabric.byText("Terms"))
+    fabric.place(outer, [0, 200, 300, 40])
+    fabric.place(inner, [0, 0, 0, 0])
+    const payload = (down: boolean) => {
+      const touch = { pageX: 120, pageY: 220 }
+      return { touches: down ? [touch] : [], changedTouches: [touch] }
+    }
+    fabric.emit(inner, "topTouchStart", payload(true))
+    fabric.emit(inner, "topTouchEnd", payload(false))
+    await settle()
+    assert.strictEqual(root.model(), 1)
+    await close()
+  })
 })
