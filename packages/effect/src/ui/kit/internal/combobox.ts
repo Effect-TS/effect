@@ -30,7 +30,7 @@ import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direct
 import { byAttribute, elementOf, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
 import { textFilter } from "./filter.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
-import { clicks, methodOf, onHover, watchPointerMoves } from "./interaction.ts"
+import { methodOf, onHover, pressable, watchPointerMoves } from "./interaction.ts"
 import { grouped, valued } from "./list.ts"
 import { holdLayer, nextLayerOrder } from "./modal.ts"
 import { listenOutside, releasedOutside } from "./outside.ts"
@@ -1757,35 +1757,25 @@ export const make = <P, E, V extends string = string>(
     })
 
     const trigger = p.part("button", (b) => {
-      const decorated = inside(control(b))
-        .ref(Trigger)
-        .attrs({
-          type: "button",
-          "data-combobox-trigger": owner,
-          "data-required": flag(required),
-          "data-placeholder": flag(placeholding),
-          "aria-expanded": `${open}`,
-          "aria-haspopup": inPopup ? "dialog" : grid ? "grid" : "listbox",
-          "aria-controls": open ? (inPopup ? popupId : listId) : undefined,
-          "aria-disabled": undefined
-        })
-        .disabled(disabled)
-        .on(
-          "mousedown",
-          ({ button, pointerType }) =>
-            button === 0 && pointerType !== "touch"
-              ? Message.PressedTrigger({ pointerType })
-              : undefined,
-          { preventDefault: !inPopup }
-        )
+      const decorated = pressable(
+        inside(control(b))
+          .ref(Trigger)
+          .attrs({
+            type: "button",
+            "data-combobox-trigger": owner,
+            "data-required": flag(required),
+            "data-placeholder": flag(placeholding),
+            "aria-expanded": `${open}`,
+            "aria-haspopup": inPopup ? "dialog" : grid ? "grid" : "listbox",
+            "aria-controls": open ? (inPopup ? popupId : listId) : undefined,
+            "aria-disabled": undefined
+          })
+          .disabled(disabled),
+        (pointerType) => Message.PressedTrigger({ pointerType }),
+        (pointerType) => Message.ClickedTrigger({ pointerType }),
+        { preventDefault: !inPopup }
+      )
         .on("mouseup", Message.ReleasedTrigger())
-        .on(
-          "click",
-          (event) =>
-            clicks(event)
-              ? Message.ClickedTrigger({ pointerType: event.pointerType })
-              : undefined
-        )
         .on(
           "keydown",
           (event) =>

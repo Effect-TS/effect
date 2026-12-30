@@ -12,7 +12,6 @@ const items = [
 const search = new URLSearchParams(location.search)
 
 const Message = UiSchema.TaggedEnum({
-  Submitted: {},
   RequestedOpen: {},
   Opened: {},
   RequestedClose: {}
@@ -26,7 +25,6 @@ const Page = Html.component({
 }).make({
   init: () => ({ open: false, events: [] }),
   update: {
-    Submitted: ($) => $.evolve({ events: [...$.model.events, "submit"] }),
     RequestedOpen: ($) => $.evolve({ open: !$.props.decline, events: [...$.model.events, "open"] }),
     Opened: ($) => $.evolve({ open: true }),
     RequestedClose: ($) => $.evolve({ open: false, events: [...$.model.events, "close"] })
@@ -62,7 +60,6 @@ const Page = Html.component({
           )
         ]
         return h.form.attr("data-events", model.events.join(" "))
-          .on("submit", Message.Submitted(), { preventDefault: true })
           .children(
             h.input.attr("id", "field"),
             search.has("label") && h.label.attrs({ for: "trigger", tabindex: "0" }).children(h.a.children("Label")),
@@ -84,7 +81,6 @@ const ScrollPage = Html.component({
 }).make({
   init: () => ({ open: false }),
   update: {
-    Submitted: ($) => $.model,
     RequestedOpen: () => ({ open: true }),
     Opened: () => ({ open: true }),
     RequestedClose: () => ({ open: false })

@@ -132,9 +132,7 @@ const send = (
   event: string,
   payload: (at: TestHost.TestElement) => object
 ): boolean | undefined => {
-  const target = (ownEvents.has(event) ? [node] : play.ancestors(node)).find((
-    at
-  ) => Object.hasOwn(at.handlers, event))
+  const target = play.handlerOn(ownEvents.has(event) ? [node] : play.ancestors(node), event)
   return target === undefined ? undefined : target.dispatch?.(
     event,
     target.handlers[event]!,

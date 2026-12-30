@@ -10,7 +10,6 @@ const items = [
 const more = [{ value: "cherry", label: "Cherry" }]
 
 const Message = UiSchema.TaggedEnum({
-  Submitted: {},
   Toggled: {
     which: Schema.Literals(["menu", "more", "combobox"]),
     open: Schema.Boolean
@@ -41,7 +40,6 @@ const Page = Html.component({
 }).make({
   init: () => ({ events: [], menu: false, more: false, combobox: false, picked: null, highlighted: null }),
   update: {
-    Submitted: ($) => $.evolve({ events: [...$.model.events, "submit"] }),
     Toggled: ($, { open, which }) =>
       $.evolve({ [which]: open && !$.props.decline, events: [...$.model.events, open ? "open" : "close"] }),
     Picked: ($, { value }) => $.evolve({ picked: value }),
@@ -65,7 +63,6 @@ const Page = Html.component({
         },
         view: (menu) =>
           h.form.attr("data-events", model.events.join(" "))
-            .on("submit", Message.Submitted(), { preventDefault: true })
             .children(
               search.has("label") && h.label.attrs({ for: "menu", tabindex: "0" }).children(h.a.children("Label")),
               menu.trigger({ element: h.button.attr("id", "menu") }).children(

@@ -16,7 +16,7 @@ export const isHover = (
   { pointerType }: { readonly pointerType?: string | undefined }
 ): boolean => pointerType !== "touch"
 
-type Hovered<Msg> = Html.Element<Msg, any, Html.Events, any, any>
+export type Handles<Msg> = Html.Element<Msg, any, Html.Events, any, any>
 
 type HoverHandler<Msg> =
   | Msg
@@ -30,8 +30,8 @@ const ignoringTouch = <Msg>(handler: HoverHandler<Msg>) => (payload: Partial<Htm
     : handler
 
 /** Sends `enter` and `leave` as a mouse or pen enters and leaves `builder`. */
-export const onHover = <Msg, B extends Hovered<Msg>>(
-  builder: B & Hovered<Msg>,
+export const onHover = <Msg, B extends Handles<Msg>>(
+  builder: B & Handles<Msg>,
   enter: NoInfer<HoverHandler<Msg>>,
   leave: NoInfer<HoverHandler<Msg>>
 ): B =>
@@ -72,13 +72,28 @@ export const watchPointerMoves = (
   }, options)
 }
 
+type MsgOf<B> = B extends Handles<infer Msg> ? Msg : never
+
 /**
- * Whether a trigger that opens on `mousedown` acts on this `click`: one from
- * the keyboard or a touch, or one a `label` forwards. The `mousedown` already
- * handled any other.
+ * Sends `press` for a mouse or pen press, on `mousedown`, and `click` for a
+ * `click` no such press came before: one from the keyboard or a touch, or one
+ * a `label` forwards.
  */
-export const clicks = ({ pointerType, pressedElsewhere }: Html.ClickPayload): boolean =>
-  pointerType === "" || pointerType === "touch" || pressedElsewhere
+export const pressable = <B extends Handles<any>>(
+  builder: B,
+  press: (pointerType: string) => MsgOf<B>,
+  click: (pointerType: string) => MsgOf<B> = press,
+  options?: { readonly preventDefault?: boolean }
+): B =>
+  builder
+    .on(
+      "mousedown",
+      ({ button, pointerType }: Html.PointerPayload) =>
+        button === 0 && pointerType !== "touch" ? press(pointerType) : undefined,
+      options
+    )
+    .on("click", ({ pointerType, pressedElsewhere }: Html.ClickPayload) =>
+      pointerType === "" || pointerType === "touch" || pressedElsewhere ? click(pointerType) : undefined)
 
 export const methodOf = (
   pointerType: string

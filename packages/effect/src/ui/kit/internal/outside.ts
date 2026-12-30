@@ -44,26 +44,25 @@ export const listenOutside = (
   // A label around the popup and its trigger would forward a click in the popup to the trigger.
   const around = node.closest("label")
   const keepClick = (event: MouseEvent) => {
-    if (around !== null && labelAt(event.target) === around) event.preventDefault()
+    if (labelAt(event.target) === around) event.preventDefault()
   }
   // A press on the label of a control inside counts as one on the control, which gets the click.
   const onLabel = (target: Node) => !node.contains(target) && isInside(labelAt(target)?.control ?? null)
   // The press that opens the popup can precede this listener.
-  let ownPress = true
+  let ownPress = around !== null
   let touchPress = false
   const onPointerDown = (event: PointerEvent) => {
     const target = event.target as Node
-    // The blocker is in the node, though a press on it is outside.
-    const inNode = node.contains(target)
     touchPress = false
-    ownPress = inNode || isInside(target)
+    ownPress = around !== null && (node.contains(target) || isInside(target))
     if (!isOutside(event)) return
     // Also a press that doesn't close the popup, such as one on a toast: the
     // focus it moves can, and mustn't close the dialog as well.
     const pressing = claimPress(stack, event)
-    // The popup can unmount before the click, and the document sees a click in
-    // a shadow root on its host, so listen on the label.
-    if (inNode) around?.addEventListener("click", keepClick, { signal: pressing })
+    // The blocker is in the node, though a press on it is outside. The popup
+    // can unmount before the click, and the document sees a click in a shadow
+    // root on its host, so listen on the label.
+    if (ownPress) around?.addEventListener("click", keepClick, { signal: pressing })
     if (
       (event.button !== 0 && outside.anyButton?.() !== true) ||
       !event.isPrimary || inKept(target) || onLabel(target)

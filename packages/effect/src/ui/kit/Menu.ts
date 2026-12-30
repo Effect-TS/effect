@@ -296,7 +296,7 @@ import {
   ringFor
 } from "./internal/dom.ts"
 import { type TextFilter, textFilter } from "./internal/filter.ts"
-import { clicks, isHover, methodOf, onHover, watchPointerMoves } from "./internal/interaction.ts"
+import { type Handles, isHover, methodOf, onHover, pressable, watchPointerMoves } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
 import { grouped, keyed } from "./internal/list.ts"
 import {
@@ -2380,26 +2380,6 @@ const triggerAttrs = <B extends Attributed<B>>(
       "data-menu-trigger": popupId,
       "data-menu-active": flag(active)
     })
-
-type Handles<Msg> = Html.Element<Msg, any, Html.Events, any, any>
-
-type MsgOf<B> = B extends Handles<infer Msg> ? Msg : never
-
-const pressable = <B extends Handles<any>>(
-  builder: B,
-  press: (pointerType: string) => MsgOf<B>,
-  click: (pointerType: string) => MsgOf<B> = press
-): B =>
-  builder
-    .on(
-      "mousedown",
-      ({ button, pointerType }: Html.PointerPayload) =>
-        button === 0 && pointerType !== "touch" ? press(pointerType) : undefined
-    )
-    .on("click", (event: Html.ClickPayload) =>
-      clicks(event)
-        ? click(event.pointerType)
-        : undefined)
 
 /**
  * The options of one `trigger` part besides its `element`, over the

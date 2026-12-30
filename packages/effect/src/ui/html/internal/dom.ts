@@ -74,15 +74,6 @@ export const controlled: ReadonlySet<string> = new Set([
   "popoverOpen"
 ])
 
-// Events whose payload depends on the last `pointerdown`.
-const pressEvents: ReadonlySet<string> = new Set([
-  "click",
-  "dblclick",
-  "contextmenu",
-  "mousedown",
-  "mouseup"
-])
-
 const restoring: ReadonlySet<string> = new Set([
   "input",
   "change",
@@ -952,11 +943,7 @@ export const makeHost = (
     if (listening.has(name)) return
     listening.add(name)
     container.addEventListener(name, listener, true)
-    // Also hears a press on a label outside the container.
-    if (name === "pointerdown") document.addEventListener(name, notePress, true)
-    else if (pressEvents.has(name)) listen("pointerdown")
-    else if (name === "pointermove") {
-      listen("pointerdown")
+    if (name === "pointermove") {
       listen("pointerup")
       listen("pointercancel")
     } else if (name === "keyup") listen("keydown")
@@ -966,6 +953,10 @@ export const makeHost = (
       listen("dragend")
     }
   }
+  // Payloads read the last press. The document also hears one on a label
+  // outside the container.
+  listen("pointerdown")
+  document.addEventListener("pointerdown", notePress, true)
 
   const form = (node: globalThis.Node) => {
     forms.add(node)
