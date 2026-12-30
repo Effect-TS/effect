@@ -130,7 +130,7 @@ service for both at their common owner. Check cancellation by group with
 | both   | `foldkit/experimental/query` `define`                                              | Adaptation | Define `Query.Service` and [read results in the component](../04_data/10_component-queries.ts). Preserve keys, invalidation and refetch rules.                                           |
 | both   | `foldkit/experimental/machine` state transitions                                   | Redesign   | Model states as a tagged union. Branch on state in message handlers, preserve guards and test ignored transitions.                                                                       |
 | both   | `foldkit/experimental/server` `renderToString`, `renderDocument`, `handleRequest`  | Adaptation | Use `HtmlServer.renderToHtml` and [hydrate](../09_server/20_hydration.ts) with matching props. Rebuild request routing and static generation separately.                                 |
-| both   | `foldkit/experimental/server` `injectIntoTemplate`, `EntryResult`                  | Redesign   | Pass the rendered page to `HtmlServer.document(template, page)`. Adapt the shell and host response as described [below](#prerendering-and-hydration).                                    |
+| both   | `foldkit/experimental/server` `injectIntoTemplate`, `EntryResult`                  | Redesign   | Preserve [both response paths](#prerendering-and-hydration). Wrap only rendered pages in the HTML shell. Return complete responses directly.                                             |
 | both   | `foldkit/fieldValidation` `makeRules`, `validateAll`                               | Adaptation | Use `Validation.make`. Store interaction state and derive errors with [validation rules](../06_forms/10_validation.ts).                                                                  |
 | both   | `foldkit/file` `select`, `selectMultiple`, `readAsArrayBuffer`                     | Adaptation | Use [`HtmlFiles.pick`](../06_forms/40_choosing-files.ts) and `HtmlFiles.readAsBytes`. Check cancellation, byte representation and read errors. Keep File objects out of persisted state. |
 | both   | `foldkit/calendar` `CalendarDate` and ISO codecs                                   | Adaptation | Convert date-only values to `DateTime` at the boundary. Verify the calendar day across zones and when writing the original format.                                                       |
@@ -145,12 +145,16 @@ service for both at their common owner. Check cancellation by group with
   `route.search`. Test a change from `?section=home` to `?section=library`
   on the same path. Check printed URLs against canonical links and redirects,
   since a path such as `/testing/scene/` prints as `/testing/scene`.
-- For a search result with a string href, use a link or call
-  `router.navigate(href)` on the `Router.Router` service in a Command.
-  Give navigation one owner. Pushing from an intercepted link's click
-  handler can duplicate history entries. Following a link to the
-  current route reports the location again. A typed push to the same route
-  can be silent. Test closing the dialog in both cases and going Back once.
+- Prefer an anchor for a search result. For programmatic path routing in a
+  browser Command, resolve the href with `new URL(href, document.baseURI)`.
+  For a same-origin app URL, pass `url.pathname + url.search + url.hash` to
+  `router.navigate` on the `Router.Router` service. A query alone can select
+  the wrong path. An absolute HTTP URL triggers a full load. Keep the origin
+  on external links.
+- Pushing from an intercepted link's click handler can duplicate history
+  entries. Following a link to the current route reports the location again.
+  A typed push to the same route can be silent. Test closing the search
+  dialog in both cases and going Back once.
 - Use `rel="external"` for a link that needs a fresh document, even on the
   same origin, such as a playground requiring different isolation headers.
   Check scroll and focus separately. `data-scroll="false"` preserves scroll
@@ -159,6 +163,12 @@ service for both at their common owner. Check cancellation by group with
 
 ### Prerendering and hydration
 
+- Preserve both branches of Foldkit's `EntryResult`. For `Responded`, return
+  the complete `Response` directly. Test a redirect with automatic following
+  disabled and check its status and `Location` header. For `Rendered`, build
+  the page with `HtmlServer.renderToHtml`, wrap it with
+  `HtmlServer.document(template, page)` and carry the original status and
+  headers into the HTTP response.
 - For path routing pass `pathname + search` to `Router.static` as `url`.
   An absolute URL can match the catch-all. Assert the page heading and
   status for a known deep link and an unknown path.
