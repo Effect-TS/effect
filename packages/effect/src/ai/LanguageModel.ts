@@ -2798,9 +2798,12 @@ const resolveStructuredOutput = Effect.fnUntraced(function*<
   allowEmpty: boolean
 ) {
   const texts: Array<string> = []
+  let finish: Response.FinishPart | undefined
   for (const part of response) {
     if (part.type === "text") {
       texts.push(part.text)
+    } else if (part.type === "finish" && finish === undefined) {
+      finish = part
     }
   }
 
@@ -2810,24 +2813,37 @@ const resolveStructuredOutput = Effect.fnUntraced(function*<
     return Option.none()
   }
 
-  if (text.length === 0) {
-    return yield* AiError.make({
+  const outputError = (description: string) => {
+    const promptTokens = finish?.usage.inputTokens.total
+    const completionTokens = finish?.usage.outputTokens.total
+    const total = promptTokens === undefined || completionTokens === undefined
+      ? undefined
+      : promptTokens + completionTokens
+    const usage = promptTokens === undefined && completionTokens === undefined
+      ? undefined
+      : {
+        promptTokens,
+        completionTokens,
+        totalTokens: Number.isSafeInteger(total) ? total : undefined
+      }
+    return AiError.make({
       module: "LanguageModel",
       method: "generateObject",
       reason: new AiError.StructuredOutputError({
-        description: "No text content in response",
-        responseText: text
+        description,
+        responseText: text,
+        usage,
+        finishReason: finish?.reason
       })
     })
   }
 
+  if (text.length === 0) {
+    return yield* outputError("No text content in response")
+  }
+
   const decode = Schema.decodeEffect(Schema.fromJsonString(schema))
-  const value = yield* Effect.mapError(decode(text), (error) =>
-    AiError.make({
-      module: "LanguageModel",
-      method: "generateObject",
-      reason: AiError.StructuredOutputError.fromSchemaError(error, text)
-    }))
+  const value = yield* Effect.mapError(decode(text), (error) => outputError(error.message))
   return allowEmpty ? Option.some(value) : value
 })
 

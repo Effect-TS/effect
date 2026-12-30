@@ -17,6 +17,7 @@ import * as Effect from "../Effect.ts"
 import type * as HttpClientError from "../http/HttpClientError.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
+import { FinishReason } from "./internal/finishReason.ts"
 
 /**
  * Schema for HTTP responses from an AI provider.
@@ -955,6 +956,8 @@ export class InvalidOutputError extends Schema.Error<InvalidOutputError>(
  * **Details**
  *
  * Structured output errors are retryable since LLM outputs are non-deterministic.
+ * When available, `usage` reports the token counts from the failed generation
+ * and `finishReason` indicates why the model stopped.
  *
  * **Example** (Creating a structured output error)
  *
@@ -980,7 +983,8 @@ export class StructuredOutputError extends Schema.Error<StructuredOutputError>(
   description: Schema.String,
   responseText: Schema.String,
   metadata: providerMetadataWithDefaults<StructuredOutputErrorMetadata>(),
-  usage: Schema.optional(UsageInfo)
+  usage: Schema.optional(UsageInfo),
+  finishReason: Schema.optional(FinishReason)
 }) {
   /**
    * Marks `StructuredOutputError` as a semantic AI error reason for runtime guards.

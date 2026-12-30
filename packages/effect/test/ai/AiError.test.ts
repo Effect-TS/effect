@@ -653,13 +653,17 @@ describe("AiError", () => {
       Effect.gen(function*() {
         const error = new AiError.StructuredOutputError({
           description: "Invalid JSON structure",
-          responseText: "{\"invalid\":}"
+          responseText: "{\"invalid\":}",
+          finishReason: "length",
+          usage: { promptTokens: 1200, completionTokens: 800, totalTokens: 2000 }
         })
         const encoded = yield* Schema.encodeEffect(AiError.StructuredOutputError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.StructuredOutputError)(encoded)
         assert.strictEqual(decoded._tag, "StructuredOutputError")
         assert.strictEqual(decoded.description, "Invalid JSON structure")
         assert.strictEqual(decoded.responseText, "{\"invalid\":}")
+        assert.strictEqual(decoded.finishReason, "length")
+        assert.deepStrictEqual(decoded.usage, { promptTokens: 1200, completionTokens: 800, totalTokens: 2000 })
       }))
 
     it.effect("UnsupportedSchemaError roundtrip", () =>
