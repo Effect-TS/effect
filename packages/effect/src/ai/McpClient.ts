@@ -2,14 +2,15 @@
  * Connects to MCP servers with scoped Effect clients.
  *
  * Clients discover tools, prompts, resources and Agent Skills using the protocol revision
- * selected by their transport. `callTool` returns tool-reported errors as results; supplying a schema
- * turns them into a `ToolError` reason that retains the original result. Transport and
- * protocol failures fail the Effect. Interactive server requests, subscriptions, OAuth
- * and retries are not included.
+ * selected by their transport, or agreed with the server when it lists several. `callTool`
+ * returns tool-reported errors as results; supplying a schema turns them into a `ToolError`
+ * reason that retains the original result. Transport and protocol failures fail the Effect.
+ * Interactive server requests, subscriptions, OAuth and retries are not included.
  *
  * @stability experimental
  * @since 4.0.6
  */
+import type * as Arr from "../Array.ts"
 import * as ByteSize from "../ByteSize.ts"
 import type * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
@@ -324,8 +325,16 @@ export const isMcpClient = (value: unknown): value is McpClient => Predicate.has
  * `crypto.subtle`. With `ui: true` it declares the MCP Apps extension; set it
  * only when the application renders the `ui://` resources that tools link to.
  * `capabilities` declares elicitation, sampling or roots support for `2026-07-28`
- * tool call continuations; earlier revisions reject them with `ConfigurationError`.
+ * tool call continuations; they fail with a `ConfigurationError` unless the transport
+ * lists that revision, and are not declared when an earlier one is agreed.
  * Schema decoding requires the schema's services from the caller.
+ *
+ * A transport made with one protocol adapter connects only with that revision. With a
+ * list, `2026-07-28` is tried first with `server/discover`. A server that shows it is
+ * older is then initialized with the newest earlier revision of the list, and the client
+ * continues with the listed revision it answers, found in `protocolVersion`. Authentication,
+ * server and network failures are not taken for an older server. Over stdio an unanswered
+ * `server/discover` is, after half of `timeout`.
  *
  * @stability experimental
  * @category constructors
@@ -358,9 +367,11 @@ export const make: (options: {
   Scope.Scope | Transport
 > {
   const transport = yield* Transport
-  const protocol = transport.protocol
-  const version = protocol.protocolVersion
-  const modern = version === "2026-07-28"
+  const protocols = transport.negotiation?.protocols ?? [transport.protocol]
+  const modernProtocol = protocols.find(isModern)
+  const legacyProtocols = protocols.filter((protocol) => !isModern(protocol))
+  // Changes only while connecting.
+  let protocol = transport.protocol
   const timeout = options.timeout ?? DEFAULT_TIMEOUT
   const discoveryLimits = yield* resolveDiscoveryLimits(options.discoveryLimits, DEFAULT_DISCOVERY_LIMITS)
   const closed = yield* Deferred.make<never, McpClientError>()
@@ -384,26 +395,23 @@ export const make: (options: {
   const uiEnabled = options.extensions?.ui === true
   const inputCapabilities = normalizeInputCapabilities(options.capabilities)
   // Earlier revisions request input via server-to-client RPCs, which this client does not handle.
-  if (!modern && Object.keys(inputCapabilities).length > 0) {
+  if (modernProtocol === undefined && Object.keys(inputCapabilities).length > 0) {
     return yield* fail(
       new ConfigurationError({ description: "MCP client input capabilities require protocol 2026-07-28" })
     )
   }
-  const clientCapabilities = {
-    ...inputCapabilities,
-    ...(skillsEnabled || uiEnabled
-      ? {
-        extensions: {
-          ...(skillsEnabled ? { [McpSkills.EXTENSION_ID]: {} } : undefined),
-          ...(uiEnabled ? { [McpApps.EXTENSION_ID]: { mimeTypes: [McpApps.RESOURCE_MIME_TYPE] } } : undefined)
-        }
+  const extensionCapabilities = skillsEnabled || uiEnabled
+    ? {
+      extensions: {
+        ...(skillsEnabled ? { [McpSkills.EXTENSION_ID]: {} } : undefined),
+        ...(uiEnabled ? { [McpApps.EXTENSION_ID]: { mimeTypes: [McpApps.RESOURCE_MIME_TYPE] } } : undefined)
       }
-      : {})
-  }
+    }
+    : {}
   const meta = {
-    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
     "io.modelcontextprotocol/clientInfo": clientInfo,
-    "io.modelcontextprotocol/clientCapabilities": clientCapabilities
+    "io.modelcontextprotocol/clientCapabilities": { ...inputCapabilities, ...extensionCapabilities }
   }
 
   const request = Effect.fnUntraced(function*<A>(
@@ -412,6 +420,7 @@ export const make: (options: {
     tool?: McpSchema.Tool,
     onValidated?: (validated: unknown) => void
   ): Effect.fn.Return<A, McpClientError> {
+    const modern = isModern(protocol)
     const rpc = protocol.clientRpcs.requests.get(method) as Rpc.AnyWithProps | undefined
     if (rpc === undefined) {
       return yield* fail(new UnsupportedError({ description: `Unsupported MCP method: ${method}` }))
@@ -473,33 +482,67 @@ export const make: (options: {
     )
   }
 
-  const initialize = Effect.gen(function*() {
-    if (!modern) {
-      return yield* request<InitializeResult>("initialize", {
-        protocolVersion: version,
-        capabilities: clientCapabilities,
-        clientInfo
-      })
+  const select = (selected: Protocol) => {
+    protocol = selected
+    return transport.negotiation?.select(selected) ?? Effect.void
+  }
+
+  const unsupportedVersion = () =>
+    fail(new UnsupportedError({ description: "Server does not support the explicitly selected protocol version" }))
+
+  const initialize = Effect.fnUntraced(function*(offered: Protocol) {
+    yield* select(offered)
+    const result = yield* request<InitializeResult>("initialize", {
+      protocolVersion: offered.protocolVersion,
+      capabilities: extensionCapabilities,
+      clientInfo
+    })
+    const agreed = legacyProtocols.find(({ protocolVersion }) => protocolVersion === result.protocolVersion)
+    if (agreed === undefined) return yield* unsupportedVersion()
+    yield* select(agreed)
+    return result
+  })
+
+  const discoverOnce = request<InitializeResult>("server/discover", {})
+  // Retry once when the server rejects a version that it reports as supported.
+  const discover = discoverOnce.pipe(Effect.catchIf(({ reason }) => {
+    if (reason._tag !== "ProtocolError" && reason._tag !== "HttpError") return false
+    const rejection = Option.getOrUndefined(decodeVersionRejection(reason.data))
+    return reason.code === McpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE &&
+      rejection?.requested === MODERN_VERSION && rejection.supported.includes(MODERN_VERSION)
+  }, () => discoverOnce))
+
+  const [legacyProtocol] = legacyProtocols
+  const listsOlder = (supported: ReadonlyArray<string> | undefined) =>
+    supported !== undefined && !supported.includes(MODERN_VERSION) &&
+    legacyProtocols.some(({ protocolVersion }) => supported.includes(protocolVersion))
+
+  // Discovers a server that may be older, in which case the result is undefined.
+  const probe = (transport.negotiation?.fallbackOnTimeout === true
+    ? discover.pipe(Effect.timeoutOrElse({
+      // Leaves the rest of the deadline to `initialize`.
+      duration: Duration.times(Duration.fromInputUnsafe(timeout), 0.5),
+      orElse: () => Effect.undefined
+    }))
+    : discover).pipe(
+      Effect.catchIf(({ reason }) => isOlderServer(reason, listsOlder), () => Effect.undefined)
+    )
+
+  // https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning#backward-compatibility-with-initialization-based-versions
+  const handshake = Effect.gen(function*() {
+    if (modernProtocol !== undefined) {
+      yield* select(modernProtocol)
+      const result = yield* (legacyProtocol === undefined ? discover : probe)
+      if (result?.supportedVersions?.includes(MODERN_VERSION)) return result
+      if (result !== undefined && !listsOlder(result.supportedVersions)) return yield* unsupportedVersion()
     }
-    const discover = request<InitializeResult>("server/discover", {})
-    // Retry once when the server rejects a version that it reports as supported.
-    return yield* discover.pipe(Effect.catchIf((error) => {
-      const reason = error.reason
-      if (reason._tag !== "ProtocolError" && reason._tag !== "HttpError") return false
-      const rejection = Option.getOrUndefined(decodeVersionRejection(reason.data))
-      return reason.code === McpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE && rejection?.requested === version &&
-        rejection.supported.includes(version)
-    }, () => discover))
+    return yield* initialize(legacyProtocol)
   })
 
   const { capabilities, instructions, serverInfo } = yield* withDeadline(
     Effect.gen(function*() {
-      const result = yield* initialize
-      if (modern ? !result.supportedVersions?.includes(version) : result.protocolVersion !== version) {
-        return yield* fail(
-          new UnsupportedError({ description: "Server does not support the explicitly selected protocol version" })
-        )
-      }
+      const result = yield* handshake
+      const modern = isModern(protocol)
       const identity = modern ? result._meta?.["io.modelcontextprotocol/serverInfo"] : result.serverInfo
       const capabilities = yield* decodeServerCapabilities(result.capabilities)
       const serverInfo = identity === undefined ? undefined : yield* decodeImplementation(identity)
@@ -693,7 +736,7 @@ export const make: (options: {
       if (capabilities.tools === undefined) return { tools: [], cacheHint: undefined }
       let cacheHint: ListCacheHint | undefined
       // The `2026-07-28` decoder already requires `ttlMs` and `cacheScope` on every page.
-      const onPage = modern
+      const onPage = isModern(protocol)
         ? (page: unknown) => {
           const { cacheScope, ttlMs } = page as ListCacheHint
           cacheHint = {
@@ -719,7 +762,7 @@ export const make: (options: {
       },
       _options?: CallOptions
     ) {
-      if (!modern && (params.inputResponses !== undefined || params.requestState !== undefined)) {
+      if (!isModern(protocol) && (params.inputResponses !== undefined || params.requestState !== undefined)) {
         return yield* fail(
           new ConfigurationError({ description: "MCP input continuation requires protocol 2026-07-28" })
         )
@@ -750,7 +793,7 @@ export const make: (options: {
 
   return {
     [TypeId]: TypeId,
-    protocolVersion: version,
+    protocolVersion: protocol.protocolVersion,
     capabilities,
     serverInfo,
     instructions,
@@ -977,7 +1020,17 @@ export const Transport: Context.Service<Transport, Transport> = Context.Service<
  */
 export interface Transport {
   readonly [TransportTypeId]: typeof TransportTypeId
+  /** The only adapter to connect with, or the newest one of `negotiation`. */
   readonly protocol: McpProtocol.ProtocolAdapter<ProtocolVersion>
+  /** Lets the client agree on one of several protocol adapters with the server. */
+  readonly negotiation?: {
+    /** The accepted adapters, newest first. */
+    readonly protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter<ProtocolVersion>>
+    /** Whether a server that leaves `server/discover` unanswered is an older one. */
+    readonly fallbackOnTimeout: boolean
+    /** Sets the adapter that later messages are sent with. */
+    readonly select: (protocol: McpProtocol.ProtocolAdapter<ProtocolVersion>) => Effect.Effect<void>
+  } | undefined
   /** Sends a request and waits for its response. `tool` supplies header routing for tool calls. */
   readonly request: (
     message: McpSchema.JsonRpcRequest,
@@ -992,18 +1045,25 @@ export interface Transport {
 /**
  * Starts a scoped subprocess using newline-delimited JSON-RPC.
  *
+ * **Details**
+ *
+ * `protocol` is the only adapter to connect with, or a list to agree on one with the
+ * server, newest first.
+ *
  * @stability experimental
  * @category constructors
  * @since 4.0.6
  */
 export const stdio: (options: {
   readonly command: ChildProcess.Command
-  readonly protocol: McpProtocol.ProtocolAdapter<ProtocolVersion>
+  readonly protocol:
+    | McpProtocol.ProtocolAdapter<ProtocolVersion>
+    | Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter<ProtocolVersion>>
   readonly maxMessageBytes?: ByteSize.Input | undefined
 }) => Effect.Effect<Transport, McpClientError, ChildProcessSpawner | Scope.Scope> = Effect.fnUntraced(
   function*(options: {
     readonly command: ChildProcess.Command
-    readonly protocol: Protocol
+    readonly protocol: Protocol | Arr.NonEmptyReadonlyArray<Protocol>
     readonly maxMessageBytes?: ByteSize.Input | undefined
   }): Effect.fn.Return<Transport, McpClientError, ChildProcessSpawner | Scope.Scope> {
     const maxBytes = yield* messageLimit(options.maxMessageBytes)
@@ -1101,7 +1161,10 @@ export const stdio: (options: {
 
     return {
       [TransportTypeId]: TransportTypeId,
-      protocol: options.protocol,
+      protocol: isAdapter(options.protocol) ? options.protocol : options.protocol[0],
+      negotiation: isAdapter(options.protocol)
+        ? undefined
+        : { protocols: options.protocol, fallbackOnTimeout: true, select: () => Effect.void },
       isCallable: () => true,
       notify: write,
       request: Effect.fnUntraced(function*(message) {
@@ -1156,7 +1219,9 @@ export const layerStdio: (options: {
   } | undefined
   readonly capabilities?: InputCapabilities | undefined
   readonly command: ChildProcess.Command
-  readonly protocol: McpProtocol.ProtocolAdapter<ProtocolVersion>
+  readonly protocol:
+    | McpProtocol.ProtocolAdapter<ProtocolVersion>
+    | Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter<ProtocolVersion>>
   readonly maxMessageBytes?: ByteSize.Input | undefined
 }) => Layer.Layer<
   McpClient,
@@ -1167,37 +1232,48 @@ export const layerStdio: (options: {
 /**
  * Creates a Streamable HTTP transport with request-owned JSON or SSE responses.
  *
+ * **Details**
+ *
+ * `protocol` is the only adapter to connect with, or a list to agree on one with the
+ * server, newest first.
+ *
  * @stability experimental
  * @category constructors
  * @since 4.0.6
  */
 export const http: (options: {
   readonly url: string | URL
-  readonly protocol: McpProtocol.ProtocolAdapter<ProtocolVersion>
+  readonly protocol:
+    | McpProtocol.ProtocolAdapter<ProtocolVersion>
+    | Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter<ProtocolVersion>>
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly maxMessageBytes?: ByteSize.Input | undefined
 }) => Effect.Effect<Transport, McpClientError, HttpClient.HttpClient | Scope.Scope> = Effect.fnUntraced(
   function*(options: {
     readonly url: string | URL
-    readonly protocol: Protocol
+    readonly protocol: Protocol | Arr.NonEmptyReadonlyArray<Protocol>
     readonly headers?: Readonly<Record<string, string>> | undefined
     readonly maxMessageBytes?: ByteSize.Input | undefined
   }): Effect.fn.Return<Transport, McpClientError, HttpClient.HttpClient | Scope.Scope> {
     const maxBytes = yield* messageLimit(options.maxMessageBytes)
     const client = HttpClient.withScope(yield* HttpClient.HttpClient)
-    const modern = options.protocol.protocolVersion === "2026-07-28"
+    const protocols = isAdapter(options.protocol) ? undefined : options.protocol
+    const initial = isAdapter(options.protocol) ? options.protocol : options.protocol[0]
+    let protocol = initial
     const closed = yield* Deferred.make<never, McpClientError>()
     let failed: McpClientError | undefined
     // Legacy servers may assign a session during initialization.
     let session: string | undefined
 
-    const baseHeaders = {
+    const headers = (message?: McpSchema.JsonRpcMessage): Record<string, string> => ({
       ...options.headers,
       accept: "application/json, text/event-stream",
-      "mcp-protocol-version": options.protocol.protocolVersion
-    }
-    const headers = (): Record<string, string> =>
-      session === undefined ? baseHeaders : { ...baseHeaders, "mcp-session-id": session }
+      // Servers may reject a version they do not know before they can answer with another one.
+      ...(protocols !== undefined && message !== undefined && "method" in message && message.method === "initialize"
+        ? undefined
+        : { "mcp-protocol-version": protocol.protocolVersion }),
+      ...(session === undefined ? undefined : { "mcp-session-id": session })
+    })
 
     const httpError = Effect.fnUntraced(function*(response: HttpClientResponse.HttpClientResponse) {
       // Error bodies may carry a JSON-RPC error without an ID, e.g. an unsupported protocol version.
@@ -1223,9 +1299,10 @@ export const http: (options: {
     // Posts one message and returns the successful response, tracking legacy sessions.
     const send = Effect.fnUntraced(function*(message: McpSchema.JsonRpcMessage, tool?: McpSchema.Tool) {
       if (failed !== undefined) return yield* failed
+      const modern = isModern(protocol)
       const body = yield* encodeMessage(message, maxBytes)
       const request = HttpClientRequest.post(options.url).pipe(
-        HttpClientRequest.setHeaders({ ...headers(), ...(modern ? yield* routingHeaders(message, tool) : {}) }),
+        HttpClientRequest.setHeaders({ ...headers(message), ...(modern ? yield* routingHeaders(message, tool) : {}) }),
         HttpClientRequest.bodyText(body, "application/json")
       )
       const response = yield* client.execute(request).pipe(
@@ -1329,8 +1406,16 @@ export const http: (options: {
 
     return {
       [TransportTypeId]: TransportTypeId,
-      protocol: options.protocol,
-      isCallable: (tool) => !modern || headerParameters(tool) !== undefined,
+      protocol: initial,
+      negotiation: protocols === undefined ? undefined : {
+        protocols,
+        fallbackOnTimeout: false,
+        select: (selected) =>
+          Effect.sync(() => {
+            protocol = selected
+          })
+      },
+      isCallable: (tool) => !isModern(protocol) || headerParameters(tool) !== undefined,
       notify,
       request: (message, tool) =>
         exchange(
@@ -1344,7 +1429,7 @@ export const http: (options: {
         ).pipe(
           // Modern servers treat a closed response stream as cancellation.
           Effect.onInterrupt(() =>
-            modern || message.method === "initialize"
+            isModern(protocol) || message.method === "initialize"
               ? Effect.void
               : notify(cancelled(message.id)).pipe(Effect.timeoutOption(CLOSE_TIMEOUT), Effect.ignore)
           )
@@ -1399,7 +1484,9 @@ export const layerHttp: (options: {
   } | undefined
   readonly capabilities?: InputCapabilities | undefined
   readonly url: string | URL
-  readonly protocol: McpProtocol.ProtocolAdapter<ProtocolVersion>
+  readonly protocol:
+    | McpProtocol.ProtocolAdapter<ProtocolVersion>
+    | Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter<ProtocolVersion>>
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly maxMessageBytes?: ByteSize.Input | undefined
 }) => Layer.Layer<
@@ -1418,11 +1505,17 @@ const DEFAULT_MAX_MESSAGE_BYTES = ByteSize.mebibytes(16)
 const DEFAULT_TIMEOUT = Duration.seconds(60)
 const CLOSE_TIMEOUT = Duration.seconds(5)
 const DEFAULT_DISCOVERY_LIMITS = { maxPages: 100, maxItems: 10_000 }
+const MODERN_VERSION = "2026-07-28"
 const HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
 type Protocol = McpProtocol.ProtocolAdapter<ProtocolVersion>
+
+const isAdapter = (protocol: Protocol | Arr.NonEmptyReadonlyArray<Protocol>): protocol is Protocol =>
+  "protocolVersion" in protocol
+
+const isModern = (protocol: Protocol) => protocol.protocolVersion === MODERN_VERSION
 
 type Options = Parameters<typeof make>[0]
 
@@ -1491,6 +1584,28 @@ const decodeVersionRejection = Schema.decodeUnknownOption(Schema.Struct({
   requested: Schema.String,
   supported: Schema.Array(Schema.String)
 }))
+
+// Error codes that `2026-07-28` adds for a request its server understood but refused:
+// HeaderMismatch and MissingRequiredClientCapability.
+const MODERN_ERROR_CODES: ReadonlySet<number | undefined> = new Set([McpSchema.HEADER_MISMATCH_ERROR_CODE, -32021])
+
+// Whether a failed `server/discover` shows a server that only knows `initialize`.
+// https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#backward-compatibility
+// https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio#backward-compatibility
+const isOlderServer = (
+  reason: McpClientErrorReason,
+  listsOlder: (supported: ReadonlyArray<string> | undefined) => boolean
+): boolean => {
+  // The server answered with something else than a discovery.
+  if (reason._tag === "ValidationError") return true
+  if (reason._tag === "HttpError") {
+    // Authentication and server failures say nothing about the version.
+    if (reason.status < 400 || reason.status >= 500 || reason.status === 401 || reason.status === 403) return false
+  } else if (reason._tag !== "ProtocolError" || reason.code === undefined) return false
+  return reason.code === McpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE
+    ? listsOlder(Option.getOrUndefined(decodeVersionRejection(reason.data))?.supported)
+    : !MODERN_ERROR_CODES.has(reason.code)
+}
 
 const decodeServerCapabilities = Schema.decodeUnknownEffect(McpSchema.ServerCapabilities)
 const decodeImplementation = Schema.decodeUnknownEffect(McpSchema.Implementation)

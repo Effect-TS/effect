@@ -14,6 +14,7 @@ import {
 } from "effect/ai"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
+import * as HttpClientError from "effect/http/HttpClientError"
 import type * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import type * as HttpRouter from "effect/http/HttpRouter"
@@ -70,8 +71,10 @@ const serverLayer = Layer.mergeAll(
 
 const protocols = [McpProtocol.v2025_11_25, McpProtocol.v2026_07_28] as const
 
+type Protocols = Parameters<typeof McpClient.http>[0]["protocol"]
+
 const connect = Effect.fnUntraced(function*(
-  protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>,
+  protocol: Protocols,
   server: Layer.Layer<any, any, HttpRouter.HttpRouter> = serverLayer,
   extensions?: { readonly skills?: boolean | undefined; readonly ui?: boolean | undefined },
   capabilities?: McpClient.InputCapabilities
@@ -188,6 +191,219 @@ describe("McpClient", () => {
         )
       }
     }))
+
+  // https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning#backward-compatibility-with-initialization-based-versions
+  describe("protocol negotiation", () => {
+    const { v2025_03_26, v2025_06_18, v2025_11_25, v2026_07_28 } = McpProtocol
+    const negotiated = [v2026_07_28, v2025_11_25, v2025_06_18] as const
+
+    const rejection = (status: number, code: number, data?: unknown) => (message: McpSchema.JsonRpcRequest) =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code, message: "Rejected", data } }), {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+
+    // Answers `initialize` with `version`, whatever the client offers.
+    const olderServer =
+      (discover: (message: McpSchema.JsonRpcRequest) => Response, version = "2025-06-18") =>
+      (message: McpSchema.JsonRpcRequest) =>
+        message.method === "server/discover"
+          ? discover(message)
+          : message.method === "initialize"
+          ? jsonRpcResult(message, { ...initializeResult, protocolVersion: version }, { "mcp-session-id": "session-1" })
+          : jsonRpcResult(message, { tools: [] })
+
+    it.effect("should stay on 2026-07-28 when the server discovers it", () =>
+      Effect.gen(function*() {
+        const { client, sent } = yield* scriptedHttp((message) => scriptedReply(v2026_07_28, message), {
+          protocol: negotiated
+        })
+        assert.strictEqual(client.protocolVersion, "2026-07-28")
+        assert.deepStrictEqual(sent.map(({ message }) => methodOf(message)), ["server/discover"])
+      }))
+
+    it.effect("should continue with the listed version that an older server answers", () =>
+      Effect.gen(function*() {
+        const { client, sent } = yield* scriptedHttp(olderServer(() => new Response(null, { status: 400 })), {
+          protocol: negotiated
+        })
+        yield* client.listTools()
+        assert.strictEqual(client.protocolVersion, "2025-06-18")
+        // No version is agreed while initializing, so the header would name one the server may reject.
+        assert.deepStrictEqual(
+          sent.map(({ message, request }) => [
+            methodOf(message),
+            request.headers["mcp-protocol-version"],
+            request.headers["mcp-session-id"]
+          ]),
+          [
+            ["server/discover", "2026-07-28", undefined],
+            ["initialize", undefined, undefined],
+            ["notifications/initialized", "2025-06-18", "session-1"],
+            ["tools/list", "2025-06-18", "session-1"]
+          ]
+        )
+        const initialize = sent[1].message
+        assert(isRequest(initialize))
+        assert.strictEqual(initialize.params?.protocolVersion, "2025-11-25")
+      }))
+
+    // 2025-03-26 has no structured results, so its codec drops them.
+    it.effect("should use the codecs of the version agreed with McpServer", () =>
+      Effect.gen(function*() {
+        const server = Layer.effectDiscard(Effect.gen(function*() {
+          const server = yield* McpServer.McpServer
+          yield* server.addTool({
+            tool: slowTool,
+            annotations: Context.empty(),
+            handle: () => Effect.succeed(new McpSchema.CallToolResult({ content: [], structuredContent: { total: 1 } }))
+          })
+        })).pipe(Layer.provideMerge(makeServerLayer({ name: "older-server", protocols: [v2025_03_26] })))
+        const client = yield* connect([v2026_07_28, v2025_11_25, v2025_03_26], server)
+        assert.strictEqual(client.protocolVersion, "2025-03-26")
+        const result = yield* client.callTool({ tool: yield* findTool(client, "slow") })
+        assert.isUndefined(result.structuredContent)
+      }))
+
+    it.effect.each(
+      [
+        ["400 with an unrecognized error", rejection(400, -32000)],
+        ["404 without a JSON-RPC error", () => new Response("Not found", { status: 404 })],
+        ["method not found", rejection(200, -32601)],
+        [
+          "version rejection that lists older versions",
+          rejection(400, -32022, {
+            requested: "2026-07-28",
+            supported: ["2025-06-18"]
+          })
+        ],
+        [
+          "discovery that lists older versions",
+          (message: McpSchema.JsonRpcRequest) =>
+            jsonRpcResult(message, { ...discoverResult, supportedVersions: ["2025-06-18"] })
+        ],
+        ["result that is not a discovery", (message: McpSchema.JsonRpcRequest) => jsonRpcResult(message, {})]
+      ] as const
+    )("should fall back to initialize over HTTP on %s", ([, discover]) =>
+      Effect.gen(function*() {
+        const { client } = yield* scriptedHttp(olderServer(discover), { protocol: negotiated })
+        assert.strictEqual(client.protocolVersion, "2025-06-18")
+      }))
+
+    it.effect.each(
+      [
+        [
+          "401",
+          rejection(401, -32022, { requested: "2026-07-28", supported: ["2025-06-18"] }),
+          "HttpError"
+        ],
+        ["403", () => new Response(null, { status: 403 }), "HttpError"],
+        ["503", () => new Response(null, { status: 503 }), "HttpError"],
+        ["a network failure", () => {
+          throw new Error("offline")
+        }, "TransportError"],
+        ["a header mismatch", rejection(400, -32020), "HttpError"],
+        ["a missing client capability", rejection(400, -32021), "HttpError"],
+        [
+          "a version rejection without a listed version",
+          rejection(400, -32022, {
+            requested: "2026-07-28",
+            supported: ["2027-01-01"]
+          }),
+          "HttpError"
+        ]
+      ] as const
+    )("should surface %s instead of falling back", ([, discover, reason]) =>
+      Effect.gen(function*() {
+        const methods: Array<string> = []
+        const error = yield* scriptedHttp((message) => {
+          methods.push(message.method)
+          return olderServer(discover)(message)
+        }, { protocol: negotiated }).pipe(Effect.flip)
+        assert.strictEqual(error.reason._tag, reason)
+        assert.deepStrictEqual(methods, ["server/discover"])
+      }))
+
+    it.effect("should initialize directly when only older versions are listed", () =>
+      Effect.gen(function*() {
+        const { client, sent } = yield* scriptedHttp(olderServer(rejection(200, -32601)), {
+          protocol: [v2025_11_25, v2025_06_18]
+        })
+        assert.strictEqual(client.protocolVersion, "2025-06-18")
+        assert.strictEqual(methodOf(sent[0].message), "initialize")
+      }))
+
+    it.effect("should refuse an answered version that is not selected", () =>
+      Effect.gen(function*() {
+        for (const protocol of [negotiated, v2025_11_25]) {
+          const error = yield* scriptedHttp(olderServer(rejection(200, -32601), "2025-03-26"), { protocol }).pipe(
+            Effect.flip
+          )
+          assert.strictEqual(error.reason._tag, "UnsupportedError")
+        }
+      }))
+
+    it.effect("should declare input capabilities only to a 2026-07-28 server", () =>
+      Effect.gen(function*() {
+        const capabilities = { elicitation: { form: {} } }
+        const { client, sent } = yield* scriptedHttp(olderServer(rejection(200, -32601)), {
+          protocol: negotiated,
+          capabilities
+        })
+        const [discover, initialize] = sent.map(({ message }) => message)
+        assert(isRequest(discover) && isRequest(initialize))
+        assert.deepStrictEqual(discover.params?._meta, {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": clientInfo,
+          "io.modelcontextprotocol/clientCapabilities": capabilities
+        })
+        assert.deepStrictEqual(initialize.params?.capabilities, {})
+        const continued = yield* client.callTool({ tool: slowTool, requestState: "state-1" }).pipe(Effect.flip)
+        assert.strictEqual(continued.reason._tag, "ConfigurationError")
+
+        const refused = yield* scriptedHttp(olderServer(rejection(200, -32601)), {
+          protocol: [v2025_11_25, v2025_06_18],
+          capabilities
+        }).pipe(Effect.flip)
+        assert.strictEqual(refused.reason._tag, "ConfigurationError")
+      }))
+
+    // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio#backward-compatibility
+    for (const silent of [false, true]) {
+      it.effect(`should fall back over stdio when discovery is ${silent ? "ignored" : "rejected"}`, () =>
+        Effect.gen(function*() {
+          const { building, receive, send } = yield* startStdio(negotiated)
+          const discover = yield* receive
+          assert(isRequest(discover) && discover.method === "server/discover")
+          if (silent) {
+            yield* TestClock.adjust("30 seconds")
+            assert.strictEqual(methodOf(yield* receive), "notifications/cancelled")
+          } else {
+            yield* send({ jsonrpc: "2.0", id: discover.id, error: { code: -32602, message: "Not initialized" } })
+          }
+          const initialize = yield* receive
+          assert(isRequest(initialize) && initialize.method === "initialize")
+          yield* send({
+            jsonrpc: "2.0",
+            id: initialize.id,
+            result: { ...initializeResult, protocolVersion: "2025-06-18" }
+          })
+          assert.strictEqual((yield* Fiber.join(building)).protocolVersion, "2025-06-18")
+        }))
+    }
+
+    it.effect("should not take a silent HTTP server for an older one", () =>
+      Effect.gen(function*() {
+        const methods: Array<string> = []
+        const connecting = yield* scriptedHttp((message) => {
+          methods.push(message.method)
+          return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } })
+        }, { protocol: negotiated }).pipe(Effect.flip, Effect.forkChild)
+        yield* TestClock.adjust("60 seconds")
+        assert.strictEqual((yield* Fiber.join(connecting)).reason._tag, "TimeoutError")
+        assert.deepStrictEqual(methods, ["server/discover"])
+      }))
+  })
 
   describe("input continuation", () => {
     const inputRequest = {
@@ -935,7 +1151,8 @@ const scriptedReply = (
 const scriptedHttp = Effect.fnUntraced(function*(
   reply: (message: McpSchema.JsonRpcRequest, request: HttpClientRequest.HttpClientRequest) => Response,
   options: {
-    readonly protocol?: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion> | undefined
+    readonly protocol?: Protocols | undefined
+    readonly capabilities?: McpClient.InputCapabilities | undefined
     readonly filterStatusOk?: boolean | undefined
     readonly discoveryLimits?: Parameters<typeof McpClient.make>[0]["discoveryLimits"]
     readonly extensions?: { readonly skills?: boolean | undefined; readonly ui?: boolean | undefined } | undefined
@@ -946,23 +1163,28 @@ const scriptedHttp = Effect.fnUntraced(function*(
     readonly message: McpSchema.JsonRpcMessage | undefined
   }> = []
   const http = HttpClient.make((request) =>
-    Effect.sync(() => {
-      const message = request.body._tag === "Uint8Array"
-        ? JSON.parse(new TextDecoder().decode(request.body.body)) as McpSchema.JsonRpcMessage
-        : undefined
-      sent.push({ request, message })
-      return HttpClientResponse.fromWeb(
-        request,
-        message !== undefined && isRequest(message)
-          ? reply(message, request)
-          : new Response(null, { status: 202 })
-      )
+    Effect.try({
+      try: () => {
+        const message = request.body._tag === "Uint8Array"
+          ? JSON.parse(new TextDecoder().decode(request.body.body)) as McpSchema.JsonRpcMessage
+          : undefined
+        sent.push({ request, message })
+        return HttpClientResponse.fromWeb(
+          request,
+          message !== undefined && isRequest(message)
+            ? reply(message, request)
+            : new Response(null, { status: 202 })
+        )
+      },
+      catch: (cause) =>
+        new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) })
     })
   )
   const transport = yield* McpClient.http({ url: MCP_ENDPOINT, protocol: options.protocol ?? McpProtocol.v2026_07_28 })
     .pipe(Effect.provideService(HttpClient.HttpClient, options.filterStatusOk ? HttpClient.filterStatusOk(http) : http))
   const client = yield* McpClient.make({
     ...clientInfo,
+    capabilities: options.capabilities,
     discoveryLimits: options.discoveryLimits,
     extensions: options.extensions
   }).pipe(
@@ -971,9 +1193,9 @@ const scriptedHttp = Effect.fnUntraced(function*(
   return { client, sent }
 })
 
-// Connects through `layerStdio` to a controlled process that speaks newline-delimited JSON-RPC.
-const connectStdio = Effect.fnUntraced(function*(
-  protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>,
+// Starts `layerStdio` with a controlled process that speaks newline-delimited JSON-RPC.
+const startStdio = Effect.fnUntraced(function*(
+  protocol: Protocols,
   options?: { readonly maxMessageBytes?: number }
 ) {
   const output = yield* Queue.unbounded<Uint8Array, Cause.Done>()
@@ -1007,14 +1229,23 @@ const connectStdio = Effect.fnUntraced(function*(
     McpClient.layerStdio({ ...clientInfo, ...options, command: ChildProcess.make("test-mcp-server"), protocol }).pipe(
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, spawner))
     )
-  ).pipe(Effect.forkChild)
+  ).pipe(Effect.map(Context.get(McpClient.McpClient)), Effect.forkChild)
 
+  return { building, receive, send, write, exit }
+})
+
+// Completes the handshake of a client started with one adapter.
+const connectStdio = Effect.fnUntraced(function*(
+  protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>,
+  options?: { readonly maxMessageBytes?: number }
+) {
+  const { building, exit, receive, send, write } = yield* startStdio(protocol, options)
   const initial = yield* receive
   assert(isRequest(initial))
   const legacy = protocol.protocolVersion === "2025-11-25"
   assert.strictEqual(initial.method, legacy ? "initialize" : "server/discover")
   yield* send({ jsonrpc: "2.0", id: initial.id, result: legacy ? initializeResult : discoverResult })
-  const client = Context.get(yield* Fiber.join(building), McpClient.McpClient)
+  const client = yield* Fiber.join(building)
   if (legacy) assert.deepStrictEqual(yield* receive, { jsonrpc: "2.0", method: "notifications/initialized" })
 
   return { client, receive, send, write, exit }
