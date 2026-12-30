@@ -569,6 +569,9 @@ const start = (
   const hydrate = options?.hydrate
   const hot = options?.hot
   const record: Kernel.Recorder = (inst, draft) => {
+    // The mount's fallback has no instance number of its own.
+    const owner = inst.tree.fallbackOwner
+    if (inst === owner) inst = owner.root
     if (initCommands !== undefined && draft._tag === "Mounted") {
       draft = { ...draft, commands: initCommands }
       initCommands = undefined
@@ -805,11 +808,13 @@ const start = (
     session,
     container,
     mounts: hostInput.mounts,
-    instance: instance as unknown as Instance,
+    get instance() {
+      return (tree.fallbackOwner ?? instance) as unknown as Instance
+    },
     model: () => instance.failure === undefined ? instance.model : undefined,
     send: (message: unknown) => recording.step(() => mounted.send(message)),
     setProps: (props: unknown) => recording.step(() => mounted.setProps(props)),
-    find: (born: number) => findIn(instance, born, recording.numberOf) as Instance | undefined,
+    find: (born: number) => findIn(tree.fallbackOwner ?? instance, born, recording.numberOf) as Instance | undefined,
     numberOf: recording.numberOf as unknown as Root["numberOf"],
     dispatch: (inst: Instance, message: unknown) =>
       Effect.callback<Dispatched>((resume) => {
@@ -902,7 +907,7 @@ const findInRec = (
   born: number,
   numberOf: (inst: Kernel.Instance) => number | undefined
 ): Kernel.Instance | undefined => {
-  if (rec.v._tag === "Child" && rec.inst.at === rec) {
+  if (rec.v._tag === "Child" && rec.kids === undefined) {
     return findIn(rec.inst, born, numberOf)
   }
   const kids = rec.kids

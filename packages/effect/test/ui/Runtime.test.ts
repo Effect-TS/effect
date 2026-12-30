@@ -29,6 +29,7 @@ import {
   Command,
   Component,
   Feature,
+  Head,
   MessageLog,
   Mount,
   Query,
@@ -992,6 +993,152 @@ describe("Runtime", () => {
           "Failed",
           "Unmounted"
         ])
+      })))
+
+    it.effect("a root fallback handles clicks while the failed root ignores messages", () =>
+      provideHost(Effect.gen(function*() {
+        const root = yield* TestHost.mount(Bomb, {}, {
+          fallback: (_, h) => Counter(h, { key: "counter", props: { initial: 0 } })
+        })
+        click(root, "bomb")
+        assert.strictEqual(root.text(), "-0+")
+        root.send(BombMessage.Explode())
+        click(root, "+")
+        assert.strictEqual((yield* Effect.flip(TestHost.settle))._tag, "RootCrashed")
+        assert.strictEqual(root.text(), "-1+")
+        assert.isUndefined(root.model())
+        assert.deepStrictEqual(tags(root, "/Bomb"), ["Mounted", "Failed", "Unmounted"])
+        assert.deepStrictEqual(tags(root, "/Bomb/Counter[counter]"), ["Mounted", "Update"])
+        const update = root.log().find((entry) => entry._tag === "Update")!
+        assert.strictEqual(root.instance(update.instance)?.path, "/Bomb/Counter[counter]")
+      })))
+
+    for (const phase of ["init", "view"] as const) {
+      it.effect(`a root fallback handles clicks when the first ${phase} fails`, () =>
+        provideHost(Effect.gen(function*() {
+          const crash = (): never => {
+            throw new Error(phase)
+          }
+          const Broken = Html.component({ name: "Broken", model: Schema.Number, message: Schema.Null }).make({
+            init: phase === "init" ? crash : () => 0,
+            update: ($) => $.model,
+            view: crash
+          })
+          const root = yield* TestHost.mount(Broken, {}, {
+            fallback: (_, h) => Counter(h, { props: { initial: 0 } })
+          })
+          click(root, "+")
+          assert.strictEqual((yield* Effect.flip(TestHost.settle))._tag, "RootCrashed")
+          assert.strictEqual(root.text(), "-1+")
+          assert.property(root.head(), "meta")
+          assert.strictEqual(root.log().find((entry) => entry._tag === "Failed")?.in, phase)
+        })))
+    }
+
+    it.effect("a feature in a root fallback uses the mount's services and receives its init Command's result", () =>
+      provideHost(Effect.gen(function*() {
+        class Recovery extends Feature.Service<Recovery>()("Recovery", { props: Schema.Struct({}) }) {}
+        const Load = Command.make("Load", {}, () => Effect.succeed("ready"))
+        const Panel = Component.define({ name: "Panel", model: Schema.String, message: Schema.String }).make({
+          init: ($) => $.set("starting").run(Load.make()),
+          update: (_, message) => {
+            if (message === "crash") throw new Error("boom")
+            return message
+          },
+          head: ({ model }) => [Head.title(model)],
+          view: (h, text) => h.text(text)
+        })
+        const Pending = Component.provide(Panel, Layer.effectDiscard(Effect.never))
+        const root = yield* TestHost.mount(Pending, {}, {
+          fallback: (_, h) => Recovery.render(h, { fallback: () => h.text("unavailable") })
+        }).pipe(Effect.provide(Recovery.toLayer(Panel)))
+        root.send("crash")
+        yield* Effect.flip(TestHost.settle)
+        assert.strictEqual(root.text(), "ready")
+        assert.strictEqual(root.head().title, "ready")
+        assert.include(tags(root, "/Panel/Recovery[]"), "CommandEnded")
+      })))
+
+    it.effect("closing a root fallback detaches its mount and interrupts its lazy child's Command", () =>
+      Effect.gen(function*() {
+        const events: Array<string> = []
+        const Watch = Mount.make("Watch", {}, () =>
+          Effect.gen(function*() {
+            events.push("start")
+            yield* Effect.addFinalizer(() => Effect.sync(() => events.push("stop")))
+            return yield* Effect.never
+          }))
+        const LazyRow = Component.lazy("LazyRow", () => Promise.resolve(Row))
+        const root = yield* Effect.scoped(Effect.gen(function*() {
+          const root = yield* TestHost.mount(Bomb, {}, {
+            fallback: (_, h) =>
+              h.el("ul").onMount(Watch()).children(
+                LazyRow(h, { props: { id: "a" }, fallback: () => h.text("loading") })
+              )
+          })
+          click(root, "bomb")
+          assert.strictEqual(root.text(), "loading")
+          yield* Effect.flip(TestHost.settle)
+          assert.strictEqual(root.text(), "a:0")
+          assert.deepStrictEqual(events, ["start"])
+          assert.deepStrictEqual(tags(root, "/Bomb/LazyRow[]"), ["Mounted", "CommandStarted"])
+          return root
+        }))
+        assert.deepStrictEqual(events, ["start", "stop"])
+        assert.deepStrictEqual(root.container.children, [])
+        const mounted = root.log().find((entry) => entry._tag === "Mounted")!
+        assert.strictEqual(root.log().find((entry) => entry._tag === "MountStarted")?.instance, mounted.instance)
+        assert.deepStrictEqual(tags(root, "/Bomb/LazyRow[]").slice(-2), ["Unmounted", "CommandInterrupted"])
+        assert.deepStrictEqual(root.log().filter((entry) => entry._tag === "Unmounted").map((entry) => entry.path), [
+          "/Bomb",
+          "/Bomb/LazyRow[]"
+        ])
+      }).pipe(
+        Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
+        provideHost
+      ))
+
+    it.effect("a child in a root fallback can fail and show its own interactive fallback", () =>
+      provideHost(Effect.gen(function*() {
+        const root = yield* TestHost.mount(Bomb, {}, {
+          fallback: (_, h) => Bomb(h, { key: "again", fallback: () => Counter(h, { props: { initial: 0 } }) })
+        })
+        click(root, "bomb")
+        click(root, "bomb")
+        click(root, "+")
+        assert.strictEqual((yield* Effect.flip(TestHost.settle))._tag, "RootCrashed")
+        assert.strictEqual(root.text(), "-1+")
+        assert.deepStrictEqual(tags(root, "/Bomb/Bomb[again]"), ["Mounted", "Failed", "Unmounted"])
+        const update = root.log().find((entry) => entry._tag === "Update")!
+        assert.strictEqual(root.instance(update.instance)?.path, "/Bomb/Counter[]")
+      })))
+
+    it.effect("an unhandled failure in a root fallback is reported at the child's path", () =>
+      provideHost(Effect.gen(function*() {
+        const root = yield* TestHost.mount(Bomb, {}, { fallback: (_, h) => Bomb(h, { key: "again" }) })
+        click(root, "bomb")
+        click(root, "bomb")
+        assert.strictEqual((yield* Effect.flip(TestHost.settle))._tag, "RootCrashed")
+        const failures = yield* TestHost.expectFailure("/Bomb/Bomb[again]")
+        assert.deepStrictEqual(failures.map((failure) => failure.in), ["update"])
+        assert.strictEqual(root.text(), "")
+      })))
+
+    it.effect("a throwing child fallback does not restart the root fallback", () =>
+      provideHost(Effect.gen(function*() {
+        const root = yield* TestHost.mount(Bomb, {}, {
+          fallback: (_, h) =>
+            Bomb(h, {
+              fallback: () => {
+                throw new Error("fallback broke")
+              }
+            })
+        })
+        click(root, "bomb")
+        click(root, "bomb")
+        assert.strictEqual((yield* Effect.flip(TestHost.settle))._tag, "RootCrashed")
+        assert.strictEqual(root.text(), "")
+        assert.deepStrictEqual(tags(root, "/Bomb"), ["Mounted", "Failed", "Unmounted", "Failed"])
       })))
 
     it.effect("a root fallback that throws is logged as a failure of the root, in fallback", () =>

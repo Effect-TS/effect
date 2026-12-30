@@ -120,6 +120,7 @@ export type HostedProps = (props: any, model: any) => unknown
 /** @internal */
 export interface Runnable {
   readonly definition: { readonly name: string }
+  readonly elements?: View.Vocabulary<any> | undefined
   readonly onPropsChange?: ((props: any, previous: any) => unknown) | undefined
   readonly init: (props: any) => Next
   readonly update: (
@@ -334,6 +335,7 @@ export interface Tree {
   readonly fallback?:
     | ((cause: Cause.Cause<unknown>) => View.Node<any, any>)
     | undefined
+  fallbackOwner?: RootFallback | undefined
   readonly schedule: (task: () => void) => void
   readonly follow?: ((late?: boolean) => <A>(f: () => A) => A) | undefined
   /** Runs `f` as if from a task of its own, so what it logs follows from no current fact. */
@@ -598,23 +600,27 @@ const inFallback = <A>(owner: Instance, f: () => A): A => {
   }
 }
 
-const rootFallback = (
-  inst: Instance,
-  cause: Cause.Cause<unknown>
-): View.Node<any, any> => {
-  const tree = inst.tree
-  try {
-    return tree.fallback?.(cause) ?? emptyText
-  } catch (error) {
-    const failure = Cause.die(error)
-    tree.log?.(inst, {
-      _tag: "Failed",
-      props: inst.props,
-      in: "fallback",
-      cause: failure
-    })
-    tree.report(inst.path, "fallback", failure)
-    return emptyText
+// The mount owns the fallback after the root and its Layer have closed.
+// It draws once at the root's path, without starting another component.
+class RootFallback extends Instance {
+  readonly root: Instance
+  constructor(root: Instance, view: () => View.Node<any, any>) {
+    super(
+      root.tree,
+      {
+        definition: root.component.definition,
+        elements: root.component.elements,
+        init: root.component.init,
+        update: () => undefined,
+        view
+      },
+      undefined,
+      undefined,
+      root.props,
+      root.env.parent ?? root.env
+    )
+    this.root = root
+    this.named = root.path
   }
 }
 
@@ -629,24 +635,24 @@ export const stand = (
   const from = born.length
   slot = inst.under
   try {
-    return parent === undefined
-      ? create(inst, rootFallback(inst, cause), parentNode)
-      : create(
-        parent,
-        fallbackOf(parent, inst.at!.v as View.Child<any, any>, cause),
-        parentNode
-      )
+    if (parent === undefined) {
+      const tree = inst.tree
+      const fallback = tree.fallback
+      if (fallback === undefined || tree.fallbackOwner !== undefined) return create(inst, emptyText)
+      const owner = tree.fallbackOwner = new RootFallback(inst, () => fallback(cause))
+      return paint(owner, parentNode) ?? create(inst, emptyText)
+    }
+    return create(
+      parent,
+      fallbackOf(parent, inst.at!.v as View.Child<any, any>, cause),
+      parentNode
+    )
   } catch (error) {
     orphans(from)
-    // A root's crash is already `RootCrashed`.
-    inst.tree.report(
-      inst.path,
-      "fallback",
-      Cause.die(error),
-      parent !== undefined
-    )
+    inst.tree.report(inst.path, "fallback", Cause.die(error), parent !== undefined)
     return create(inst, emptyText)
   } finally {
+    born.length = from
     slot = outer
   }
 }
@@ -663,6 +669,7 @@ export const fail = (
 ): void => {
   if (inst.closed) return
   const tree = inst.tree
+  if (inst === tree.fallbackOwner) where = "fallback"
   const log = tree.log
   if (log !== undefined) {
     log(inst, {
@@ -692,8 +699,10 @@ export const fail = (
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
     }
-    if (at === undefined) inst.rendered = fallback
-    else {
+    if (at === undefined) {
+      inst.rendered = fallback
+      if (inst === tree.fallbackOwner) tree.fallbackOwner.root.rendered = fallback
+    } else {
       inst.rendered = undefined
       at.kids = [fallback]
       if (dev) tree.schedule(() => recheck(inst.parent!))
@@ -1399,7 +1408,7 @@ export const close = (inst: Instance): void => {
   const by = authorOf(inst)
   if (inst.rendered !== undefined && by.live > 0) release(by, inst.rendered)
   const log = inst.tree.log
-  if (log !== undefined) log(inst, { _tag: "Unmounted" })
+  if (log !== undefined && inst !== inst.tree.fallbackOwner) log(inst, { _tag: "Unmounted" })
   const closers = inst.closers
   if (closers !== undefined) {
     for (let index = closers.length - 1; index >= 0; index--) {
@@ -2339,7 +2348,7 @@ export const mount = (
     close: () => {
       if (tree.closed) return
       tree.closed = true
-      close(instance)
+      close(tree.fallbackOwner ?? instance)
       unplace(host, container, instance.rendered!)
       host.commit?.()
     }
