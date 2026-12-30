@@ -21,7 +21,7 @@ import {
 } from "effect/cluster"
 import { Reactivity } from "effect/reactivity"
 import { Rpc } from "effect/rpc"
-import { SqlClient, Statement } from "effect/sql"
+import { SqlClient, SqlError, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { MssqlContainer } from "../fixtures/mssql-utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
@@ -594,6 +594,19 @@ describe("SqlMessageStorage", () => {
             }).pipe(TestClock.withLive),
           { timeout: 30_000 }
         )
+
+        it.effect("fails when a keyed request payload exceeds the column limit", () =>
+          Effect.gen(function*() {
+            yield* truncate
+
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest({
+              rpc: LongKeyRpc,
+              payload: LongKeyRpc.payloadSchema.make({ id: "x".repeat(70_000) })
+            })
+            const error = yield* Effect.flip(storage.saveRequest(request))
+            assert.strictEqual(error._tag, "PersistenceError")
+          }))
       }
 
       if (label === "mssql") {
@@ -1308,6 +1321,47 @@ describe("SqlMessageStorage", () => {
           expect(result._tag).toEqual("Duplicate")
         }))
 
+      it.effect("fails when a keyed request collides on an existing request id", () =>
+        Effect.gen(function*() {
+          yield* truncate
+
+          const storage = yield* MessageStorage.MessageStorage
+          const first = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
+          })
+          assert.strictEqual((yield* storage.saveRequest(first))._tag, "Success")
+
+          const colliding = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 2 }),
+            requestId: first.envelope.requestId
+          })
+          const error = yield* Effect.flip(storage.saveRequest(colliding))
+          assert.strictEqual(error._tag, "PersistenceError")
+          assert(SqlError.isSqlError(error.cause))
+          assert(
+            error.cause.reason._tag === "UniqueViolation" || error.cause.reason._tag === "ConstraintError",
+            `expected unique/constraint violation, got ${error.cause.reason._tag}: ${error.cause.message}`
+          )
+        }))
+
+      it.effect("returns Duplicate when saving the same keyed request id and primary key", () =>
+        Effect.gen(function*() {
+          yield* truncate
+
+          const storage = yield* MessageStorage.MessageStorage
+          const request = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 123 })
+          })
+          assert.strictEqual((yield* storage.saveRequest(request))._tag, "Success")
+
+          const duplicate = yield* storage.saveRequest(request)
+          assert(duplicate._tag === "Duplicate")
+          assert.strictEqual(duplicate.originalId, request.envelope.requestId)
+        }))
+
       it.effect("hashes primary keys longer than the message_id column", () =>
         Effect.gen(function*() {
           yield* truncate
@@ -1734,11 +1788,17 @@ const NumberSqliteLayer = Layer.effect(
   Effect.gen(function*() {
     const sqlite = yield* SqliteClient.make({ filename: ":memory:" })
     const connection = yield* sqlite.reserve
-    // Model drivers such as Durable Objects that return INTEGERs as numbers, even with SafeIntegers.
-    const roundRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
+    // Model drivers that return INTEGERs as numbers, even with SafeIntegers. Durable Objects rounds
+    // unsafe values and libSQL throws a RangeError, so throw to catch any query that reads one.
+    const toNumber = (value: bigint) => {
+      const number = Number(value)
+      if (!Number.isSafeInteger(number)) throw new RangeError(`Received unsafe integer ${value}`)
+      return number
+    }
+    const numberRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
       rows.map((row) =>
         Object.fromEntries(
-          Object.entries(row).map(([key, value]) => [key, typeof value === "bigint" ? Number(value) : value])
+          Object.entries(row).map(([key, value]) => [key, typeof value === "bigint" ? toNumber(value) : value])
         )
       )
     return yield* SqlClient.make({
@@ -1747,8 +1807,8 @@ const NumberSqliteLayer = Layer.effect(
       spanAttributes: [],
       acquirer: Effect.succeed({
         ...connection,
-        execute: (...args) => connection.execute(...args).pipe(Effect.map(roundRows)),
-        executeUnprepared: (...args) => connection.executeUnprepared(...args).pipe(Effect.map(roundRows))
+        execute: (...args) => connection.execute(...args).pipe(Effect.map(numberRows)),
+        executeUnprepared: (...args) => connection.executeUnprepared(...args).pipe(Effect.map(numberRows))
       })
     })
   })
