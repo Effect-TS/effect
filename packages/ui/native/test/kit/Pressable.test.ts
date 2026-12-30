@@ -250,8 +250,8 @@ describe("Pressable", { concurrent: false }, () => {
     const { close, fabric, find, root, settle } = await FakeFabric.mount(
       (container) => Renderer.mount(Link, {}, container)
     )
-    const outer = find((n) => n.name === "RCTParagraph" || n.children.some((c) => typeof c !== "string" && c.name === "RCTVirtualText"))
-    const inner = find(FakeFabric.byText("Terms"))
+    const outer = find(FakeFabric.byName("RCTText"))
+    const inner = find(FakeFabric.byName("RCTVirtualText"))
     fabric.place(outer, [0, 200, 300, 40])
     fabric.place(inner, [0, 0, 0, 0])
     const payload = (down: boolean) => {
