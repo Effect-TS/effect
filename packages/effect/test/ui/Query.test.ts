@@ -52,6 +52,7 @@ const makeUsers = (options: {
   readonly refetchOnConnectivity?: boolean
   readonly idleTimeToLive?: Duration.Input
   readonly clearOnInvalidate?: boolean
+  readonly persist?: boolean
   readonly refetchInterval?: Query.RefetchInterval<
     { readonly id: string },
     User,
@@ -899,6 +900,41 @@ describe("Query", () => {
       yield* advance(10)
       assert.deepStrictEqual(back.seen, ["Ann"])
     }).pipe(provide)
+  })
+
+  it.effect("clearOnInvalidate keeps an older Command response from repopulating the entry", () => {
+    const { GetUser, provide } = makeUsers({ staleTime: "Infinity", clearOnInvalidate: true })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const cache = Query.internals(yield* Query.Cache)
+      const rename = { command: "Rename", invalidates: [Users] }
+      const older = cache.beginRun(rename)
+      older.start()
+      const newer = cache.beginRun(rename)
+      newer.start()
+      newer.finish({ _tag: "Success", writes: [] })
+      older.finish({ _tag: "Success", writes: [GetUser.set(args, { ...args, name: "Bob" })] })
+      assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
+    }).pipe(provide)
+  })
+
+  it.effect("clearOnInvalidate drops persisted successes after idle collection", () => {
+    const { GetUser } = makeUsers({ staleTime: "Infinity", clearOnInvalidate: true, persist: true, idleTimeToLive: 0 })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const session = yield* persisted(GetUser.layer)
+      yield* Effect.gen(function*() {
+        yield* GetUser.prefetch(args)
+        yield* advance(10)
+        yield* GetUser.invalidate({ id: "2" })
+        assert.strictEqual(show(yield* GetUser.peek(args)), "Ann")
+        yield* Query.invalidate(Users)
+        assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
+      }).pipe(Effect.provide(session))
+      assert.deepStrictEqual(yield* GetUser.peek(args).pipe(Effect.provide(session)), AsyncResult.initial())
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
   it.effect("a tag invalidates every read that lists it", () => {

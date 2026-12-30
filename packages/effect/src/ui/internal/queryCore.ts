@@ -403,6 +403,10 @@ export interface Persistence {
   ) => void
   /** Without delay. By name: a hydrated entry's query may not have registered yet. */
   readonly remove: (query: string, argsKey: string) => void
+  /** Only searches entries saved with `clearOnInvalidate`. */
+  readonly removeWhere: (
+    matches: (query: string, tags: ReadonlyArray<string>, argsKey: string) => boolean
+  ) => void
   readonly flush: () => void
 }
 

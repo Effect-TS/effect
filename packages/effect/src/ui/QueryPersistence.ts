@@ -14,6 +14,8 @@
  *   `get` refetches immediately, and a failed refetch keeps the saved value as
  *   `previousSuccess` (including fetches that fail before hydration adoption).
  * - `Query.clearSuccess` removes the saved entry without the write delay.
+ * - With `clearOnInvalidate: true`, invalidation removes matching idle results
+ *   even after the in-memory entries have expired.
  * - Successes from fetches, stream emissions, Command `writes`, and infinite
  *   query `loadMore`/`reset` are saved. Optimistic patches and Failures are not.
  *   Writes batch for one second while visible. Hiding the app or saving while
@@ -105,6 +107,8 @@ interface Saved {
   readonly timestamp: number
   /** When the Layer saved it, for `maxAge`. */
   readonly savedAt: number
+  /** Present only for `clearOnInvalidate`, so a tag can match before the query registers. */
+  readonly tags?: ReadonlyArray<string> | undefined
 }
 
 const parse = (text: string | undefined): Saved | undefined => {
@@ -170,6 +174,7 @@ export const layerKvs = (options: {
       const clock = yield* Clock.Clock
       const now = clock.currentTimeMillisUnsafe()
       const saved = new Map<string, Saved>()
+      const clearable = new Map<string, readonly [query: string, tags: ReadonlyArray<string>, argsKey: string]>()
       const keys = yield* Effect.orElseSucceed(store.keys, () => [])
       yield* Effect.forEach(
         keys.filter((key) => key.startsWith(start)),
@@ -182,6 +187,15 @@ export const layerKvs = (options: {
                 entry !== undefined && entry.version === options.version &&
                 now - entry.savedAt <= maxAge
               ) {
+                if (Array.isArray(entry.tags)) {
+                  try {
+                    const [, name, argsKey] = JSON.parse(key)
+                    if (typeof name !== "string" || typeof argsKey !== "string") return store.remove(key)
+                    clearable.set(key, [name, entry.tags, argsKey])
+                  } catch {
+                    return store.remove(key)
+                  }
+                }
                 saved.set(key, entry)
                 return Effect.void
               }
@@ -224,10 +238,12 @@ export const layerKvs = (options: {
         Effect.forkScoped
       )
 
-      const drop = (key: string) => {
+      const drop = (key: string, flush = true) => {
         saved.delete(key)
+        clearable.delete(key)
         dirty.set(key, constVoid)
         latch.openUnsafe()
+        if (flush) immediate.openUnsafe()
       }
 
       const persistence: queryCore.Persistence = {
@@ -240,7 +256,7 @@ export const layerKvs = (options: {
               timestamp: entry.timestamp
             })
           } catch {
-            drop(key)
+            drop(key, false)
             return undefined
           }
         },
@@ -253,7 +269,11 @@ export const layerKvs = (options: {
             return report(failed(def.name, "encode"))
           }
           const key = keyOf(def.name, argsKey)
+          const tags = def.clearOnInvalidate ? def.tags : undefined
+          if (tags !== undefined) clearable.set(key, [def.name, tags, argsKey])
+          else clearable.delete(key)
           saved.set(key, {
+            tags,
             version: options.version,
             value,
             timestamp: result.timestamp,
@@ -262,9 +282,11 @@ export const layerKvs = (options: {
           dirty.set(key, () => report(failed(def.name, "write")))
           latch.openUnsafe()
         },
-        remove: (query, argsKey) => {
-          drop(keyOf(query, argsKey))
-          immediate.openUnsafe()
+        remove: (query, argsKey) => drop(keyOf(query, argsKey)),
+        removeWhere: (matches) => {
+          for (const [key, target] of clearable) {
+            if (matches(...target)) drop(key)
+          }
         },
         flush: () => {
           if (dirty.size === 0) return

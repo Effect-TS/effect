@@ -432,9 +432,9 @@ export declare namespace Service {
  *   It overrides the cache's default of 5 minutes.
  * - `refetchInterval` polls an entry while it's watched.
  * - `tags` lists the invalidation tags the query belongs to.
- * - `clearOnInvalidate: true` drops idle entries on invalidation so the next
- *   watch starts at `Initial`. Watched entries, optimistic patches and
- *   routine background refreshes keep their values.
+ * - `clearOnInvalidate: true` drops idle entries and their persisted results
+ *   on invalidation so the next watch starts at `Initial`. Watched entries,
+ *   optimistic patches and routine background refreshes keep their values.
  * - `persist` saves the query's Successes and restores them after a reload,
  *   stale, when the app provides `QueryPersistence.layerKvs`. Without that
  *   Layer it does nothing.
@@ -5659,6 +5659,8 @@ const buildCache = (
     const found = lookup(def, argsKey)
     if (found !== undefined) return found
     saved ??= savedOf(def, argsKey)
+    // An older Command can still answer after the idle entry has gone.
+    const prior = def.clearOnInvalidate && invalidations.size > 0 ? lastInvalidation(def, argsKey) : undefined
     const entry: Entry = {
       def,
       argsKey,
@@ -5689,8 +5691,8 @@ const buildCache = (
       deferredWatcher: undefined,
       shared: undefined,
       born: ++seq,
-      touched: 0,
-      reached: 0,
+      touched: prior?.touched ?? 0,
+      reached: prior?.reached ?? 0,
       hydrated: false,
       cleared: false,
       target: undefined,
@@ -5707,7 +5709,7 @@ const buildCache = (
         def.reactivityKeys(args),
         () => {
           if (disposed) return
-          invalidations.set(drainKey(entry), ++queryCore.history.revision)
+          markInvalid(drainKey(entry), ++queryCore.history.revision, 0)
           invalidateEntry(entry)
         }
       )
@@ -6902,26 +6904,59 @@ const buildCache = (
       else if (target._tag === "Entry") register(defOf(target.query))
     }
   }
-  // History can outlive the entry. Remember the latest invalidation of each target
-  // even when it matched nothing in memory.
-  const invalidations = new Map<string, number>()
+  // Both history and Command responses can outlive an entry. Keep the latest
+  // invalidation per target, including targets that matched no entries in memory.
+  interface Invalidation {
+    revision: number
+    reached: number
+    touched: number
+  }
+  const invalidations = new Map<string, Invalidation>()
+  const markInvalid = (key: string, revision: number, issue: number): void => {
+    invalidations.set(key, {
+      revision,
+      reached: Math.max(issue, invalidations.get(key)?.reached ?? 0),
+      touched: ++seq
+    })
+  }
+  const lastInvalidation = (def: QueryDef, argsKey: string): Invalidation => {
+    const last = { revision: 0, reached: 0, touched: 0 }
+    const check = (key: string) => {
+      const at = invalidations.get(key)
+      if (at === undefined) return
+      last.revision = Math.max(last.revision, at.revision)
+      last.reached = Math.max(last.reached, at.reached)
+      last.touched = Math.max(last.touched, at.touched)
+    }
+    const name = quote(def.name)
+    check(name)
+    check(name + argsKey)
+    for (const tag of def.tags) check("#" + tag)
+    return last
+  }
   const canRestore = (data: SnapshotData, revision = 0): boolean => {
     if (data.patched) return false
     // Seeding may wait for a Layer. Check the same revision again when it is ready.
     const saved = data.revision ??= revision
-    if (invalidations.size === 0 || data.argsKey === undefined) return true
-    const name = quote(data.def.name)
-    const hit = (key: string) => (invalidations.get(key) ?? 0) > saved
-    return !hit(name) && !hit(name + data.argsKey) && !data.def.tags.some((tag) => hit("#" + tag))
+    return invalidations.size === 0 || data.argsKey === undefined ||
+      lastInvalidation(data.def, data.argsKey).revision <= saved
+  }
+  // Live entries handle their own persistence. Remove expired matches before
+  // applying writes, since a fresh write can itself have a zero idle TTL.
+  const clearExpired = (targets: Targets): void => {
+    if (targets.queries.size === 0 && targets.entries.size === 0 && targets.tags.size === 0) return
+    persistence?.removeWhere((name, tags, argsKey) =>
+      targetsHit(targets, name, tags, argsKey) && !index.get(name)?.has(argsKey)
+    )
   }
   /** Target resolution, written over the predicate: every entry it hits. A tag drops every raw entry. */
-  const resolve = (targets: Targets): Set<Entry> => {
+  const resolve = (targets: Targets, issue = 0): Set<Entry> => {
     const at = ++queryCore.history.revision
-    for (const name of targets.queries) invalidations.set(quote(name), at)
+    for (const name of targets.queries) markInvalid(quote(name), at, issue)
     for (const [name, keys] of targets.entries) {
-      for (const key of keys) invalidations.set(quote(name) + key, at)
+      for (const key of keys) markInvalid(quote(name) + key, at, issue)
     }
-    for (const tag of targets.tags) invalidations.set("#" + tag, at)
+    for (const tag of targets.tags) markInvalid("#" + tag, at, issue)
     const out = new Set<Entry>()
     for (const entry of allEntries()) {
       if (targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)) {
@@ -6932,14 +6967,16 @@ const buildCache = (
     late?.drop((query, argsKey) => targetsHit(targets, query, undefined, argsKey))
     return out
   }
+  // Keep the base of an optimistic patch until a fetch confirms it.
+  const shouldClear = (entry: Entry): boolean =>
+    entry.def.clearOnInvalidate === true && entry.patches.length === 0 && idleEligible(entry)
   const invalidateEntry = (
     entry: Entry,
     cause: Trigger = "invalidation",
     parent?: queryCore.SpanContext | undefined
   ): void => {
     entry.touched = ++seq
-    // Keep the base of an optimistic patch until a fetch confirms it.
-    if (entry.def.clearOnInvalidate && cause === "invalidation" && entry.patches.length === 0 && idleEligible(entry)) {
+    if (cause === "invalidation" && shouldClear(entry)) {
       removeSaved(entry)
       return removeEntry(entry)
     }
@@ -6993,7 +7030,9 @@ const buildCache = (
       }
       const span = Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
       const parent = span && queryCore.spanContextOf(span)
-      for (const entry of resolve(compileTargets(targets))) {
+      const compiled = compileTargets(targets)
+      clearExpired(compiled)
+      for (const entry of resolve(compiled)) {
         invalidateEntry(entry, "invalidation", parent)
       }
     })
@@ -7126,6 +7165,11 @@ const buildCache = (
         continue
       }
       const isFresh = entry.touched <= run.startSeq
+      // A stale write could persist and idle out before this run invalidates it.
+      if (!isFresh && shouldClear(entry)) {
+        skipped.add(entry)
+        continue
+      }
       entry.touched = ++seq
       storeWrite(entry, set.value, isFresh, run.span)
       if (isFresh) fresh.add(entry)
@@ -7141,7 +7185,7 @@ const buildCache = (
       : compileTargets(runOptions.invalidates, optimistic)
     // Open streams need explicit invalidation; a patch alone doesn't reopen them.
     const reopened = (): Set<Entry> => {
-      const hit = resolve(targets)
+      const hit = resolve(targets, run.issue)
       if (declared === targets) return hit
       for (const entry of hit) {
         if (
@@ -7304,6 +7348,7 @@ const buildCache = (
         run.done = true
         // A run may outlive the cache.
         if (disposed) return
+        if (exit._tag !== "Stopped") clearExpired(targets)
         if (exit._tag === "Success") {
           for (const entry of run.entries) {
             for (const patch of entry.patches) {
