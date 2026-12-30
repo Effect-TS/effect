@@ -548,6 +548,7 @@ export const ssr = <
           adoptedNow.add(entry.path)
         } else if (entry._tag === "Waiting") {
           waited.set(entry.instance, entry)
+          adoptedNow.add(entry.path)
         } else if (entry._tag === "FetchStarted") fetched.push(entry)
       }
     }])
