@@ -762,6 +762,91 @@ describe("McpClient", () => {
       }))
   })
 
+  // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#resumability-and-redelivery
+  describe("resumption", () => {
+    const sse = (text: string) => new Response(text, { headers: { "content-type": "text/event-stream" } })
+
+    // Lists tools on a server that closes the response stream early and answers each GET with `resumed`.
+    const listResuming = Effect.fnUntraced(function*(
+      first: string,
+      resumed: (id: McpSchema.RequestId, attempt: number) => Response,
+      protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion> = McpProtocol.v2025_11_25
+    ) {
+      let id: McpSchema.RequestId = ""
+      const gets: Array<HttpClientRequest.HttpClientRequest> = []
+      const { client } = yield* scriptedHttp((message) => {
+        if (message.method !== "tools/list") return scriptedReply(protocol, message)
+        id = message.id
+        return sse(first)
+      }, {
+        protocol,
+        accept: (_, request) => {
+          if (request.method !== "GET") return new Response(null, { status: 202 })
+          gets.push(request)
+          return resumed(id, gets.length)
+        }
+      })
+      const fiber = yield* client.listTools().pipe(Effect.result, Effect.forkChild({ startImmediately: true }))
+      return { fiber, gets }
+    })
+    const result = (id: McpSchema.RequestId) =>
+      `id: 3\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result: { tools: [] } })}\n\n`
+
+    it.effect("should resume a legacy stream after retry with its last event ID", () =>
+      Effect.gen(function*() {
+        const { fiber, gets } = yield* listResuming(
+          "id: 1\nretry: 3000\ndata: \n\n",
+          (id, attempt) => sse(attempt === 1 ? "id: 2\ndata: \n\n" : result(id))
+        )
+        yield* TestClock.adjust("2999 millis")
+        assert.strictEqual(gets.length, 0)
+        yield* TestClock.adjust("1 millis")
+        yield* TestClock.adjust("3 seconds")
+        assert.deepStrictEqual((yield* Fiber.join(fiber))._tag, "Success")
+        assert.deepStrictEqual(gets.map(({ headers }) => [headers["last-event-id"], headers["mcp-session-id"]]), [
+          ["1", "session-1"],
+          ["2", "session-1"]
+        ])
+      }))
+
+    it.effect("should give up after two resumptions in a row that bring nothing", () =>
+      Effect.gen(function*() {
+        const { fiber, gets } = yield* listResuming("id: 1\ndata: \n\n", () => sse(""))
+        yield* TestClock.adjust("1 minute")
+        const listed = yield* Fiber.join(fiber)
+        assert(listed._tag === "Failure")
+        assert.strictEqual(listed.failure.reason._tag, "TransportError")
+        assert.strictEqual(gets.length, 2)
+      }))
+
+    it.effect("should fail when the server refuses to resume", () =>
+      Effect.gen(function*() {
+        const { fiber, gets } = yield* listResuming(
+          "id: 1\ndata: \n\n",
+          () => new Response(null, { status: 405 })
+        )
+        yield* TestClock.adjust("1 second")
+        const listed = yield* Fiber.join(fiber)
+        assert(listed._tag === "Failure" && listed.failure.reason._tag === "HttpError")
+        assert.strictEqual(listed.failure.reason.status, 405)
+        assert.strictEqual(gets.length, 1)
+      }))
+
+    it.effect("should not resume a stream without event IDs or a modern stream", () =>
+      Effect.gen(function*() {
+        for (
+          const [first, protocol] of [
+            ["data: \n\n", McpProtocol.v2025_11_25],
+            ["id: 1\ndata: \n\n", McpProtocol.v2026_07_28]
+          ] as const
+        ) {
+          const { fiber, gets } = yield* listResuming(first, (id) => sse(result(id)), protocol)
+          assert.strictEqual((yield* Fiber.join(fiber))._tag, "Failure")
+          assert.strictEqual(gets.length, 0)
+        }
+      }))
+  })
+
   describe("stdio", () => {
     it.effect("should connect over stdio and close the process when the layer scope ends", () =>
       Effect.gen(function*() {
@@ -931,12 +1016,15 @@ const scriptedReply = (
     )
 
 // Connects through the public HTTP transport, recording every request. Requests
-// are answered by `reply`; notifications, responses and DELETE are accepted.
+// are answered by `reply`; notifications, responses, GET and DELETE by `accept`, or accepted.
 const scriptedHttp = Effect.fnUntraced(function*(
   reply: (message: McpSchema.JsonRpcRequest, request: HttpClientRequest.HttpClientRequest) => Response,
   options: {
     readonly protocol?: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion> | undefined
     readonly filterStatusOk?: boolean | undefined
+    readonly accept?:
+      | ((message: McpSchema.JsonRpcMessage | undefined, request: HttpClientRequest.HttpClientRequest) => Response)
+      | undefined
     readonly discoveryLimits?: Parameters<typeof McpClient.make>[0]["discoveryLimits"]
     readonly extensions?: { readonly skills?: boolean | undefined; readonly ui?: boolean | undefined } | undefined
   } = {}
@@ -955,7 +1043,7 @@ const scriptedHttp = Effect.fnUntraced(function*(
         request,
         message !== undefined && isRequest(message)
           ? reply(message, request)
-          : new Response(null, { status: 202 })
+          : options.accept?.(message, request) ?? new Response(null, { status: 202 })
       )
     })
   )

@@ -1220,14 +1220,9 @@ export const http: (options: {
       )
     })
 
-    // Posts one message and returns the successful response, tracking legacy sessions.
-    const send = Effect.fnUntraced(function*(message: McpSchema.JsonRpcMessage, tool?: McpSchema.Tool) {
+    // Returns the successful response, tracking legacy sessions.
+    const execute = Effect.fnUntraced(function*(request: HttpClientRequest.HttpClientRequest) {
       if (failed !== undefined) return yield* failed
-      const body = yield* encodeMessage(message, maxBytes)
-      const request = HttpClientRequest.post(options.url).pipe(
-        HttpClientRequest.setHeaders({ ...headers(), ...(modern ? yield* routingHeaders(message, tool) : {}) }),
-        HttpClientRequest.bodyText(body, "application/json")
-      )
       const response = yield* client.execute(request).pipe(
         // Clients using `filterStatusOk` surface error responses as failures.
         Effect.catch((cause) =>
@@ -1247,6 +1242,18 @@ export const http: (options: {
       return response
     })
 
+    // Posts one message.
+    const send = Effect.fnUntraced(function*(message: McpSchema.JsonRpcMessage, tool?: McpSchema.Tool) {
+      if (failed !== undefined) return yield* failed
+      const body = yield* encodeMessage(message, maxBytes)
+      return yield* execute(
+        HttpClientRequest.post(options.url).pipe(
+          HttpClientRequest.setHeaders({ ...headers(), ...(modern ? yield* routingHeaders(message, tool) : {}) }),
+          HttpClientRequest.bodyText(body, "application/json")
+        )
+      )
+    })
+
     const exchange = <A>(effect: Effect.Effect<A, unknown, Scope.Scope>) =>
       effect.pipe(
         Effect.mapError((cause) =>
@@ -1260,6 +1267,17 @@ export const http: (options: {
 
     const notify = (message: McpSchema.JsonRpcNotification | McpSchema.JsonRpcResponse) =>
       exchange(Effect.asVoid(send(message)))
+
+    const resume = Effect.fnUntraced(function*(lastEventId: string) {
+      const response = yield* execute(
+        HttpClientRequest.get(options.url).pipe(
+          HttpClientRequest.setHeaders({ ...headers(), accept: "text/event-stream", "last-event-id": lastEventId })
+        )
+      )
+      return mediaType(response) === "text/event-stream"
+        ? response
+        : yield* fail(new ProtocolError({ description: "Unsupported MCP response Content-Type" }))
+    })
 
     const readResponse = Effect.fnUntraced(function*(
       response: HttpClientResponse.HttpClientResponse,
@@ -1285,25 +1303,51 @@ export const http: (options: {
           return message
         }
         case "text/event-stream": {
-          const events: Array<string> = []
-          const parser = Sse.makeParser((event) => {
-            // Resumption is unsupported, so retry directives and event IDs are ignored.
-            if (event._tag === "Event" && event.data !== "") events.push(event.data)
-          }, { maxEventSize: maxBytes })
-          const message = yield* response.stream.pipe(
-            Stream.decodeText(),
-            Stream.flatMap((chunk) => {
-              const error = parser.feed(chunk)
-              const parsed = Stream.fromIterable(events.splice(0))
-              // Events before an oversized one can still complete the request.
-              return error === undefined ? parsed : parsed.pipe(
-                Stream.concat(Stream.fail(limitError("MCP SSE event exceeds maxMessageBytes")))
-              )
-            }),
-            Stream.mapEffect((data) => parseMessage(data, maxBytes).pipe(Effect.flatMap(match))),
-            Stream.filter(Predicate.isNotUndefined),
-            Stream.runHead
-          )
+          const resumption = { lastEventId: "", retry: DEFAULT_RETRY, progressed: false }
+          const read = (response: HttpClientResponse.HttpClientResponse) => {
+            const events: Array<string> = []
+            const parser = Sse.makeParser((event) => {
+              if (event._tag === "Retry") {
+                resumption.retry = event.duration
+                return
+              }
+              // `2026-07-28` streams are not resumable.
+              if (!modern) resumption.lastEventId = event.id ?? resumption.lastEventId
+              resumption.progressed = true
+              if (event.data !== "") events.push(event.data)
+            }, { maxEventSize: maxBytes })
+            return response.stream.pipe(
+              Stream.decodeText(),
+              Stream.flatMap((chunk) => {
+                const error = parser.feed(chunk)
+                const parsed = Stream.fromIterable(events.splice(0))
+                // Events before an oversized one can still complete the request.
+                return error === undefined ? parsed : parsed.pipe(
+                  Stream.concat(Stream.fail(limitError("MCP SSE event exceeds maxMessageBytes")))
+                )
+              }),
+              Stream.mapEffect((data) => parseMessage(data, maxBytes).pipe(Effect.flatMap(match))),
+              Stream.filter(Predicate.isNotUndefined),
+              Stream.runHead
+            )
+          }
+
+          // A legacy server may close the connection after an event with an ID and expect the client
+          // to ask for the rest.
+          // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#resumability-and-redelivery
+          const isDisconnect = (cause: unknown) =>
+            resumption.lastEventId !== "" && (!isMcpClientError(cause) || cause.reason._tag === "TransportError")
+          const orDisconnected = Effect.catchIf(isDisconnect, () => Effect.succeedNone)
+
+          let message = yield* read(response).pipe(orDisconnected)
+          let idle = 0
+          while (Option.isNone(message) && resumption.lastEventId !== "") {
+            idle = resumption.progressed ? 0 : idle + 1
+            if (idle >= MAX_IDLE_RESUMPTIONS) break
+            resumption.progressed = false
+            yield* Effect.sleep(resumption.retry)
+            message = yield* resume(resumption.lastEventId).pipe(Effect.flatMap(read), orDisconnected)
+          }
           if (Option.isNone(message)) break
           return message.value
         }
@@ -1417,6 +1461,10 @@ const TransportTypeId = "~effect/ai/McpClient/Transport" as const
 const DEFAULT_MAX_MESSAGE_BYTES = ByteSize.mebibytes(16)
 const DEFAULT_TIMEOUT = Duration.seconds(60)
 const CLOSE_TIMEOUT = Duration.seconds(5)
+// The delay before resuming a stream whose server sent no `retry`, and how many resumptions in a
+// row may bring nothing.
+const DEFAULT_RETRY = Duration.seconds(1)
+const MAX_IDLE_RESUMPTIONS = 2
 const DEFAULT_DISCOVERY_LIMITS = { maxPages: 100, maxItems: 10_000 }
 const HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 const encoder = new TextEncoder()
