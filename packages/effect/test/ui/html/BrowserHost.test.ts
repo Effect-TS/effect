@@ -2894,6 +2894,32 @@ describe("BrowserHost", { concurrent: false }, () => {
           ])
         }).pipe(Effect.scoped))
 
+      it.effect("a mouseup reports pressedElsewhere without a click handler on the page", () =>
+        Effect.gen(function*() {
+          const Released = Html.component({
+            name: "MouseReleasedElsewhere",
+            model: Schema.Array(Schema.Boolean),
+            message: Schema.Boolean
+          }).make({
+            init: (): ReadonlyArray<boolean> => [],
+            update: ($, elsewhere) => [...$.model, elsewhere],
+            view: (h) =>
+              h.div(
+                h.button("Other"),
+                h.button.on("mouseup", ({ pressedElsewhere }) => pressedElsewhere).children("Released")
+              )
+          })
+          const app = yield* container
+          const root = yield* BrowserHost.mountEffect(Released, {}, app)
+          const [other, released] = app.querySelectorAll("button")
+          for (const pressed of [other!, released!]) {
+            pressed.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }))
+            released!.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }))
+          }
+          yield* tick
+          expect(root.model()).toEqual([true, false])
+        }).pipe(Effect.scoped))
+
       it.effect("a composing field's value isn't written until compositionend, including inside shadow DOM", () =>
         Effect.gen(function*() {
           const Typed = UiSchema.TaggedEnum({ Typed: { value: Schema.String } })

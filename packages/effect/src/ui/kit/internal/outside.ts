@@ -14,9 +14,13 @@ export interface Outside {
   readonly left?: (() => void) | undefined
 }
 
+// Interactive content, whose clicks a label around it leaves alone, or a label.
+const interactive =
+  "a[href],audio[controls],button,details,embed,iframe,img[usemap],input,select,textarea,video[controls],label"
+
 // The label that would forward a click on `target` to its control.
 const labelAt = (target: EventTarget | null): HTMLLabelElement | undefined => {
-  const element = elementOf(target)?.closest("a,button,input,select,summary,textarea,label")
+  const element = elementOf(target)?.closest(interactive)
   return element?.localName === "label" ? element as HTMLLabelElement : undefined
 }
 
@@ -56,8 +60,10 @@ export const listenOutside = (
     if (!isOutside(event)) return
     // Also a press that doesn't close the popup, such as one on a toast: the
     // focus it moves can, and mustn't close the dialog as well.
-    // The popup can unmount before the click.
-    claimPress(stack, event, inNode ? keepClick : undefined)
+    const pressing = claimPress(stack, event)
+    // The popup can unmount before the click, and the document sees a click in
+    // a shadow root on its host, so listen on the label.
+    if (inNode) around?.addEventListener("click", keepClick, { signal: pressing })
     if (
       (event.button !== 0 && outside.anyButton?.() !== true) ||
       !event.isPrimary || inKept(target) || onLabel(target)

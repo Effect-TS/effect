@@ -143,8 +143,9 @@ await run("select", async ({ browser, expect, failures, url }) => {
   const labelled = async (press) => {
     await press()
     await page.waitForTimeout(100)
-    return page.evaluate(() => ({
-      expanded: document.getElementById("trigger").getAttribute("aria-expanded"),
+    // A locator sees into an open shadow root.
+    return page.locator("#trigger").evaluate((trigger) => ({
+      expanded: trigger.getAttribute("aria-expanded"),
       ...globalThis.counts
     }))
   }
@@ -170,23 +171,25 @@ await run("select", async ({ browser, expect, failures, url }) => {
     { again, outside }
   )
 
-  await page.goto(url + "select.html?wrap")
-  await labelled(() => page.locator("#trigger").click())
-  const picked = await labelled(() => banana().click())
-  expect(
-    picked.expanded === "false" && picked.opened === 1,
-    "A pick in a popup inside the trigger's label doesn't reopen it",
-    picked
-  )
-  // The modal popup's blocker covers the label's text.
-  const text = await page.locator("label").boundingBox()
-  await labelled(() => page.locator("#trigger").click())
-  await page.mouse.move(text.x + 4, text.y + text.height / 2)
-  const held = await labelled(() => page.mouse.down())
-  const released = await labelled(() => page.mouse.up())
-  expect(
-    held.expanded === "false" && released.expanded === "false" && released.opened === 2,
-    "A press outside a popup inside the trigger's label closes it at once and doesn't reopen it",
-    { held, released }
-  )
+  for (const mode of ["", "&shadow"]) {
+    await page.goto(url + "select.html?wrap" + mode)
+    await labelled(() => page.locator("#trigger").click())
+    const picked = await labelled(() => banana().click())
+    expect(
+      picked.expanded === "false" && picked.opened === 1,
+      "A pick in a popup inside the trigger's label doesn't reopen it" + mode,
+      picked
+    )
+    // The modal popup's blocker covers the label's text.
+    const text = await page.locator("label").boundingBox()
+    await labelled(() => page.locator("#trigger").click())
+    await page.mouse.move(text.x + 4, text.y + text.height / 2)
+    const held = await labelled(() => page.mouse.down())
+    const released = await labelled(() => page.mouse.up())
+    expect(
+      held.expanded === "false" && released.expanded === "false" && released.opened === 2,
+      "A press outside a popup inside the trigger's label closes it at once and doesn't reopen it" + mode,
+      { held, released }
+    )
+  }
 }, { root: import.meta.dirname })

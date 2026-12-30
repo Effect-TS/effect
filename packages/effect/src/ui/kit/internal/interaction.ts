@@ -132,13 +132,14 @@ export const onScrollbar = (
 // to confirm that no click will follow.
 export const lateClick = 400
 
-// Wait briefly after pointerup for the press's click.
+// Wait briefly after pointerup for the press's click. The signal aborts when
+// the wait ends.
 export const onPressClick = (
   document: Document,
   press: PointerEvent,
   clicked: (click: MouseEvent, end: () => void) => void,
   ended?: () => void
-): void => {
+): AbortSignal => {
   const done = new AbortController()
   const options = { capture: true, signal: done.signal }
   const end = () => {
@@ -160,4 +161,5 @@ export const onPressClick = (
   document.addEventListener("pointerup", (next) => {
     if (own(next)) setTimeout(end, lateClick)
   }, options)
+  return done.signal
 }

@@ -74,6 +74,15 @@ export const controlled: ReadonlySet<string> = new Set([
   "popoverOpen"
 ])
 
+// Events whose payload depends on the last `pointerdown`.
+const pressEvents: ReadonlySet<string> = new Set([
+  "click",
+  "dblclick",
+  "contextmenu",
+  "mousedown",
+  "mouseup"
+])
+
 const restoring: ReadonlySet<string> = new Set([
   "input",
   "change",
@@ -945,7 +954,7 @@ export const makeHost = (
     container.addEventListener(name, listener, true)
     // Also hears a press on a label outside the container.
     if (name === "pointerdown") document.addEventListener(name, notePress, true)
-    else if (name === "click") listen("pointerdown")
+    else if (pressEvents.has(name)) listen("pointerdown")
     else if (name === "pointermove") {
       listen("pointerdown")
       listen("pointerup")
