@@ -1654,6 +1654,8 @@ export interface Tag {
  * Use to invalidate several queries together, such as everything that shows a
  * user, without naming each query where the invalidation happens.
  *
+ * @see {@link invalidate} for when tagged entries refetch and what a view can show
+ *
  * @stability experimental
  * @category constructors
  * @since 4.2.0
@@ -1697,6 +1699,14 @@ export type Target = Query.Any | EntryTarget | Tag
  * restarted, and any other entry refetches the next time it's asked for. An
  * entry hit by several targets is invalidated once. On a per-request server
  * cache it does nothing and reports `InvalidateIgnored`.
+ *
+ * **Gotchas**
+ *
+ * Invalidation keeps the last Success. If a Command invalidates a tag while
+ * a list is unmounted, returning to the list can show the old rows while
+ * they refetch. Use `AsyncResult.matchWithWaiting` to show a placeholder
+ * during the fetch. The `waiting` flag tracks work in progress, so it can be
+ * false on a stale entry before the fetch starts.
  *
  * @see {@link Cache} for invalidating from a service without requiring `Query.Cache`
  *

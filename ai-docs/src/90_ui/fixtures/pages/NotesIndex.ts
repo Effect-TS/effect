@@ -27,7 +27,9 @@ export const NotesIndexNoDeps = Html.component({
   }),
   message: NotesIndexMessage,
   // `ListNotes` takes no args, so this query is the same for every instance.
-  queries: { notes: { query: ListNotes, args: () => ({}) } },
+  // If the cache drops the list, Back should load it from scratch instead
+  // of restoring old titles from history. The pinned IDs still restore.
+  queries: { notes: { query: ListNotes, args: () => ({}), restore: false } },
   restore: (model) => UiStruct.evolve(model, { over: false })
 }).make({
   init: () => ({ pinned: [], over: false }),
@@ -47,9 +49,12 @@ export const NotesIndexNoDeps = Html.component({
     HtmlHead.meta({ name: "description", content: "Every note you wrote" })
   ],
   view: (h, model) =>
-    AsyncResult.match(h.queries.notes, {
-      onInitial: () => h.p("Loading notes…"),
-      onFailure: () => h.p("The notes couldn't be loaded."),
+    // After a save, the cached list can still be a Success. Hide its old
+    // titles during the refetch, including when returning with Back.
+    AsyncResult.matchWithWaiting(h.queries.notes, {
+      onWaiting: () => h.p("Loading notes…"),
+      onError: () => h.p("The notes couldn't be loaded."),
+      onDefect: () => h.p("The notes couldn't be loaded."),
       // Links are plain anchors with a printed route. The browser Router
       // intercepts clicks on hrefs the routes parse. `.key` identifies a row.
       onSuccess: ({ value: notes }) =>

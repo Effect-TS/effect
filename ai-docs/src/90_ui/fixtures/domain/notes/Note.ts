@@ -42,6 +42,6 @@ export class NoteSaveError extends Schema.TaggedError<NoteSaveError>()("NoteSave
   reason: Schema.String
 }) {}
 
-// The invalidation tag every query of notes belongs to. A Command that changes
-// a note invalidates the tag, and every query carrying it refetches.
+// A Command that changes a note invalidates this tag. Watched entries
+// refetch at once. Idle entries keep their results until needed again.
 export const NotesTag = Query.Tag("notes")
