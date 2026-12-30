@@ -7,8 +7,9 @@ description: "Build and validate a fresh project from Foldkit 0.x Submodels or t
 alongside it. Use the old source and a running build as the reference until
 cutover. Never swap dependencies in place. This preview leaves
 [Foldkit's support commitment](https://github.com/foldkit/foldkit/issues/1969)
-unchanged. Effect UI is experimental. Use the guides shipped with the version
-you install.
+unchanged. Effect UI is experimental. Record the revision of these two guides
+and the installed Effect version separately. A release can predate the guides.
+Check the installed declarations and run the examples against that version.
 
 Port directly from the version you have. Stable apps skip Blocks. Blocks and
 Layers apps skip both a return to stable and any intermediate canary upgrades.
@@ -40,12 +41,17 @@ rg -c '[Ss]ubmodel|Got\w+Message|foldChild|reflect\w+|Runtime\.make|execute:' .
 rg -c 'Block\.make|make\w*Binding|Composition|InMessage|makeReceive|Program\.make|EffectsLayer' .
 ```
 
-- Classify each import with the [API map](../14_foldkit-api-map/LLMS.md).
+- Separate executable imports from displayed snippets and fixtures. Classify
+  each dependency with the [API map](../14_foldkit-api-map/LLMS.md).
+- Check the workspace root and deployment jobs for redirects, headers,
+  generators and embedded apps. Record how to rebuild each artifact, including
+  search indexes and example previews. Flag copied snapshots in the notes.
 - Trace each entry through routes, redirects, flags, providers and service
   Layers to pages and shared primitives. List effects, subscriptions, mounts,
   ports, persisted formats, server rendering and tests. For each user journey,
   capture the URL, inputs, visible result, screenshots and external writes
-  using test data. Use an existing deployment or an isolated build for this.
+  using test data. Use an existing deployment or an isolated build. Record
+  baseline failures and any workarounds in the isolated copy.
 
 **Outputs** — Start plain Markdown notes outside the reference. For each
 feature record its source, files, dependencies, baseline and test. Log each
@@ -111,6 +117,9 @@ rows. A child the view leaves out loses its state.
 2. Keep the generated manifest, lockfile and compiler options. Plan folders
    with the [project layout](../02_composition/70_project-structure.ts).
    Configure environment variables, static assets and hosting rules explicitly.
+   Check which generated and vendored files the starter lints and formats.
+   Keep DevTools out of production unless the release owner approves exposing
+   the message log and replay controls.
 3. Extend the generated `src/main.ts` with platform Layers such as
    `FetchHttpClient.layer` and, for routed apps, `BrowserRouter.layer`. See
    [the browser entry](../01_basics/10_entry-module.ts). Provide domain Layers
@@ -150,8 +159,10 @@ node effect-preview/packages/ui/create/dist/bin.js new-app --yes --package-manag
 - Bring over domain codecs and services first. Test them against captured
   payloads. Reuse compatible Effect Layers from the preview, replacing
   Block-specific handlers. Follow the API map row for each import.
-- Build shared controls and styling once. Verify focus, labels and controlled
-  values in isolation. Then port leaf components, pages, routes and the root.
+- Build shared controls and styling once. Check the [state attributes](../14_foldkit-api-map/LLMS.md#ui-controls)
+  in the rendered DOM with each control open, selected and disabled as applicable.
+  Verify focus, labels and controlled values in isolation.
+  Then port leaf components, pages, routes and the root.
   Move tests with each feature. Keep `init`, `update` and `view` pure.
 - For each interaction follow the message through the update, Command,
   result or failure and any emitted event. Recheck cancellation on removal.
@@ -174,18 +185,25 @@ runtime. Rebuilding a shared control per page duplicates accessibility bugs.
 
 - Replay the inventory side by side with the same fixtures, browser, viewport
   and theme. Compare screenshots, keyboard order, accessible names, focus and
-  announcements. Include slow, empty, error, retry and interrupted states.
+  announcements. Replay the same pointer and keyboard steps, recording the
+  active element, selection and URL after each. Include slow, empty, error,
+  retry and interrupted states. Test Escape in nested popups in a browser.
+  Check touch focus and the on-screen keyboard on a real phone.
 - Test deep links, redirects, Back, refresh, persisted data and session
   changes. Where applicable compare server HTML and the hydrated first
   interaction. Use [Stories, Scenes and Plays](../10_testing/LLMS.md) to
   isolate differences, then confirm them in the browser.
-- Repeat the CI checks on the release commit. Serve the production build
-  with `pnpm preview`. Inspect chunks for Foldkit dependencies, compare
-  transferred bytes and startup timings under the same conditions, and
-  verify static assets and host rewrites in staging.
+- Repeat CI on the release commit. Use `pnpm preview` for a local smoke test.
+  Serve the production output with the target host rules in staging. Request
+  clean URLs, redirects and a missing page directly. Check status codes,
+  headers, embedded apps and regenerated assets. A 404 in both builds can
+  mean both lack the same build step.
+- Inspect chunks for Foldkit dependencies. Compare transferred bytes and
+  startup timings under the same conditions.
 
 **Outputs** — Attach route-by-route results, screenshots, checks, build
-measurements and the tested commit to the notes. Record accepted differences
+measurements and the tested commit to the notes. List skipped journeys,
+masked screenshot regions and untested platforms. Record accepted differences
 with the decision maker and reason.
 
 **Done when** — All required behavior passes, the build meets agreed budgets

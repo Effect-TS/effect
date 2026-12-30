@@ -32,6 +32,9 @@ from `effect/ui/html`. `Schema`, `Effect`, `Layer` and `DateTime` come from
 | both    | `foldkit/struct` `modifyFields(model, transforms)` on plain fields | Equivalent  | `UiStruct.evolve(model, transforms)` accepts the same field updaters. Inside an update use `$.evolve`. Recheck generic `makeModifyFieldsFor` helpers separately. |
 | both    | `foldkit/update` result, Commands, `withOutMessage`                | Adaptation  | Return the Model for a pure change or chain `$.evolve`, `.run` and `.emit`. Map every result channel.                                                            |
 | both    | `foldkit/html` builders, attributes, document view                 | Adaptation  | `Html.component(...).make` supplies `h`. Chain attributes, `.on` and `.children`. Move title and metadata to `head` with `Head`.                                 |
+| both    | `foldkit/html` `h.InnerHTML`                                       | Unsupported | Render search excerpts as text and `mark` nodes. Treat unknown markup as text. For [Markdown](../09_server/30_markdown.ts) render the parsed document.           |
+| both    | `foldkit/html` `createLazy`, `createKeyedLazy`                     | Adaptation  | Use [`h.lazy`](../04_data/20_stream-queries.ts) with a stable view function and all its inputs. Keep row keys on the elements.                                   |
+| both    | `foldkit/html` `OnClick` with `focusSelector`                      | Redesign    | `HtmlCommand.focus` runs after commit. For focus inside a tap, use a scoped native listener on the trigger. Test the keyboard on a real phone.                   |
 | both    | `foldkit/brand` `brandViewResult`                                  | Unsupported | Drop the Vite-injected vnode stamp. Key distinct component branches explicitly and test remounts.                                                                |
 | stable  | `foldkit/runtime` `makeApplication`, `makeElement`                 | Redesign    | Turn flags into root props. Mount the root in the target element with `BrowserHost.mount`.                                                                       |
 | preview | `foldkit/program` `Program.make({ block, layer })`, `makeElement`  | Redesign    | Mount a root component with props. Supply platform Layers at the entry and feature dependencies at their owners.                                                 |
@@ -99,20 +102,24 @@ as a dictionary. Leave the installed snapshot untouched.
 For paired spellings below the stable form comes first, then the preview
 form. Reuse compatible service Layers. Replace the preview `EffectsLayer`
 registrations with the new definitions and [provide their dependencies](../02_composition/20_providing-layers.ts).
+If a Command writes to a resource that a Subscription reads, provide one
+service for both at their common owner. Check cancellation by group with
+[`Command.interrupt`](../06_forms/40_choosing-files.ts) and read
+`h.isRunning` in the view.
 
-| Source | Foldkit import and use                                                                                                          | Status     | Effect UI target and action                                                                                                                                                                                |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| both   | `foldkit/command` `Command.define` with `execute` / `makeCommand` with handler                                                  | Adaptation | `Command.make` or `Command.Service` with `toLayer`. Issue via `.run`. Map success and typed failure to messages. Check [`Command.interrupt`](../06_forms/40_choosing-files.ts) by group and `h.isRunning`. |
-| both   | `foldkit/subscription` `Subscription.make` with `dependenciesToStream` or `persistentEntry` / `makeSubscriptions` with handlers | Adaptation | Return `Subscription.make` entries from `subscriptions`. Include changing dependencies in the key. Omission closes the Stream's Scope.                                                                     |
-| both   | `foldkit/mount` `define`, `defineStream` with `execute` / `makeMount`, `makeMountStream`                                        | Adaptation | Attach `Mount.make` or [`Mount.makeStream`](../07_browser/10_mounts.ts) via `onMount`. Release widgets when the element leaves.                                                                            |
-| both   | `foldkit/managedResource` `make` with acquire/release / `makeResource`, `makeManagedResources` with handlers                    | Redesign   | Use `Effect.acquireRelease` in a scoped service Layer for component lifetime. For changing dependencies use a keyed Subscription or a keyed child. Test release on replacement.                            |
-| both   | `foldkit/port` `inbound`, `outbound`, `emit`                                                                                    | Redesign   | Wrap the host bridge in a service. Decode incoming payloads and send outbound data with a Command. Test disconnect and cleanup.                                                                            |
-| both   | `foldkit/port` `Port.stream`, `Port.subscriptionEntry` (stable only)                                                            | Redesign   | Read the bridge service's Stream in `Subscription.make` and map each decoded value to a message.                                                                                                           |
-| both   | `foldkit/http` `layer`                                                                                                          | Adaptation | Provide `FetchHttpClient.layer` from `effect/http`. Foldkit disables trace propagation by default. Check CORS and configure `HttpClient.TracerPropagationEnabled` for the intended requests.               |
-| both   | `foldkit/dom` focus, scroll, modal helpers                                                                                      | Adaptation | Use `HtmlCommand.focus`, `HtmlCommand.scrollIntoView` or kit `Dialog`. Check focus after close.                                                                                                            |
-| both   | `foldkit/render` `afterCommit`, `afterPaint`                                                                                    | Redesign   | Use an element mount for node availability or `HtmlCommand.waitForPaint` for frame timing. Test ordering.                                                                                                  |
-| both   | `foldkit/canvas` shapes and `view`                                                                                              | Adaptation | Rebuild with [`Canvas.view`](../07_browser/30_canvas.ts) and its shape types. Verify pixel ratio and pointer coordinates.                                                                                  |
-| both   | `foldkit/customElement` `define`                                                                                                | Adaptation | Consume a tag with [`Html.customElement`](../07_browser/50_custom-elements.ts). To publish an Effect UI component use [`BrowserHost.defineElement`](../07_browser/60_publishing-web-components.ts).        |
+| Source | Foldkit import and use                                                                                                          | Status     | Effect UI target and action                                                                                                                                                                         |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| both   | `foldkit/command` `Command.define` with `execute` / `makeCommand` with handler                                                  | Adaptation | Use `Command.make` for framework services alone. For app services use `Command.Service` with `toLayer`. Issue via `.run` and map success and typed failure to messages.                             |
+| both   | `foldkit/subscription` `Subscription.make` with `dependenciesToStream` or `persistentEntry` / `makeSubscriptions` with handlers | Adaptation | Return `Subscription.make` entries from `subscriptions`. Include changing dependencies in the key. Omission closes the Stream's Scope.                                                              |
+| both   | `foldkit/mount` `define`, `defineStream` with `execute` / `makeMount`, `makeMountStream`                                        | Adaptation | Attach `Mount.make` or [`Mount.makeStream`](../07_browser/10_mounts.ts) via `onMount`. Release widgets when the element leaves.                                                                     |
+| both   | `foldkit/managedResource` `make` with acquire/release / `makeResource`, `makeManagedResources` with handlers                    | Redesign   | Use `Effect.acquireRelease` in a scoped service Layer for component lifetime. For changing dependencies use a keyed Subscription or a keyed child. Test release on replacement.                     |
+| both   | `foldkit/port` `inbound`, `outbound`, `emit`                                                                                    | Redesign   | Wrap the host bridge in a service. Decode incoming payloads and send outbound data with a Command. Test disconnect and cleanup.                                                                     |
+| both   | `foldkit/port` `Port.stream`, `Port.subscriptionEntry` (stable only)                                                            | Redesign   | Read the bridge service's Stream in `Subscription.make` and map each decoded value to a message.                                                                                                    |
+| both   | `foldkit/http` `layer`                                                                                                          | Adaptation | Provide `FetchHttpClient.layer` from `effect/http`. Foldkit disables trace propagation by default. Check CORS and configure `HttpClient.TracerPropagationEnabled` for the intended requests.        |
+| both   | `foldkit/dom` focus, scroll, modal helpers                                                                                      | Adaptation | Use `HtmlCommand.focus`, `HtmlCommand.scrollIntoView` or kit `Dialog`. Check focus after close.                                                                                                     |
+| both   | `foldkit/render` `afterCommit`, `afterPaint`                                                                                    | Redesign   | Use an element mount for node availability or `HtmlCommand.waitForPaint` for frame timing. Test ordering.                                                                                           |
+| both   | `foldkit/canvas` shapes and `view`                                                                                              | Adaptation | Rebuild with [`Canvas.view`](../07_browser/30_canvas.ts) and its shape types. Verify pixel ratio and pointer coordinates.                                                                           |
+| both   | `foldkit/customElement` `define`                                                                                                | Adaptation | Consume a tag with [`Html.customElement`](../07_browser/50_custom-elements.ts). To publish an Effect UI component use [`BrowserHost.defineElement`](../07_browser/60_publishing-web-components.ts). |
 
 ## Data, routing and rendering
 
@@ -122,33 +129,76 @@ registrations with the new definitions and [provide their dependencies](../02_co
 | both   | `foldkit/experimental` namespace                                                   | Adaptation | Follow the three subpaths below. Recheck experimental contracts at the installed versions.                                                                                               |
 | both   | `foldkit/experimental/query` `define`                                              | Adaptation | Define `Query.Service` and [read results in the component](../04_data/10_component-queries.ts). Preserve keys, invalidation and refetch rules.                                           |
 | both   | `foldkit/experimental/machine` state transitions                                   | Redesign   | Model states as a tagged union. Branch on state in message handlers, preserve guards and test ignored transitions.                                                                       |
-| both   | `foldkit/experimental/server` `renderToString`, `renderDocument`, `handleRequest`  | Adaptation | Use `HtmlServer.renderToHtml` or `HtmlServer.document` and [hydrate](../09_server/20_hydration.ts) with matching props. Rebuild request routing and static generation separately.        |
+| both   | `foldkit/experimental/server` `renderToString`, `renderDocument`, `handleRequest`  | Adaptation | Use `HtmlServer.renderToHtml` and [hydrate](../09_server/20_hydration.ts) with matching props. Rebuild request routing and static generation separately.                                 |
+| both   | `foldkit/experimental/server` `injectIntoTemplate`, `EntryResult`                  | Redesign   | Pass the rendered page to `HtmlServer.document(template, page)`. Adapt the shell and host response as described [below](#prerendering-and-hydration).                                    |
 | both   | `foldkit/fieldValidation` `makeRules`, `validateAll`                               | Adaptation | Use `Validation.make`. Store interaction state and derive errors with [validation rules](../06_forms/10_validation.ts).                                                                  |
 | both   | `foldkit/file` `select`, `selectMultiple`, `readAsArrayBuffer`                     | Adaptation | Use [`HtmlFiles.pick`](../06_forms/40_choosing-files.ts) and `HtmlFiles.readAsBytes`. Check cancellation, byte representation and read errors. Keep File objects out of persisted state. |
 | both   | `foldkit/calendar` `CalendarDate` and ISO codecs                                   | Adaptation | Convert date-only values to `DateTime` at the boundary. Verify the calendar day across zones and when writing the original format.                                                       |
 | both   | `foldkit/url` `Url`, `fromString`, `toString`                                      | Adaptation | Use platform `URL` with an explicit base for relative URLs. Use typed routes for internal links. Check encoding and malformed inputs.                                                    |
 | both   | `foldkit/route` `defineRouteUnion`, `param`, `query`, fallback                     | Adaptation | [`Route.make` and `Route.union`](../08_routing/10_routing.ts) describe paths, params and search. End with a catch-all and test parse/print round trips.                                  |
-| both   | `foldkit/navigation` `pushUrl`, `replaceUrl`, `back`, `forward`, `load`            | Adaptation | Use route links, `Router.push`, `Router.replace` and `Router.patchSearch`. Check `Router.Back`, `Router.Forward` and `Router.Load` for history and external navigation.                  |
+| both   | `foldkit/navigation` `pushUrl`, `replaceUrl`, `back`, `forward`, `load`            | Adaptation | Use `Router.push`, `Router.replace` and `Router.patchSearch` for typed routes. See [hrefs](#links-and-history), `Router.Back`, `Router.Forward` and `Router.Load`.                       |
+
+### Links and history
+
+- Declare every query key the app reads in the route's `search` schema.
+  An undeclared key can survive in the address bar but be absent from
+  `route.search`. Test a change from `?section=home` to `?section=library`
+  on the same path. Check printed URLs against canonical links and redirects,
+  since a path such as `/testing/scene/` prints as `/testing/scene`.
+- For a search result with a string href, use a link or call
+  `router.navigate(href)` on the `Router.Router` service in a Command.
+  Give navigation one owner. Pushing from an intercepted link's click
+  handler can duplicate history entries. Following a link to the
+  current route reports the location again. A typed push to the same route
+  can be silent. Test closing the dialog in both cases and going Back once.
+- Use `rel="external"` for a link that needs a fresh document, even on the
+  same origin, such as a playground requiring different isolation headers.
+  Check scroll and focus separately. `data-scroll="false"` preserves scroll
+  on a link. `BrowserRouter.layer` accepts `focus: false` if the app manages
+  focus itself.
+
+### Prerendering and hydration
+
+- For path routing pass `pathname + search` to `Router.static` as `url`.
+  An absolute URL can match the catch-all. Assert the page heading and
+  status for a known deep link and an unknown path.
+- Put `<!--app-html-->` inside the mount element and include `</head>` and
+  `</body>`. Let `HtmlServer.document` insert the head, markup and state.
+  Keep app-owned metadata out of the shell. When assembling HTML yourself,
+  preserve the rendered `data-eui` markers on managed links and meta tags.
+  Check for duplicate canonical links after hydration.
+- Hydration adopts the server Model. Supply matching browser props for data
+  the view reads from props, or seed the Model in `init` for data owned by
+  the component. Verify a prerendered listing survives the first update.
 
 ## UI controls
 
 Look up `@foldkit/ui` namespace members by their subpath below. Targets
 are from `effect/ui/kit` unless specified. Replace the old control's attribute
 groups or embedded Model with the new [parts and event handlers](../11_kit/LLMS.md).
-Keep application CSS and verify semantics against the rendered DOM.
+Update CSS selectors and test locators per part. Inspect the rendered DOM before reusing
+styles. Test both a direct press on a trigger and a click on its associated
+label. In Effect 4.2.2 a mouse click forwarded by a native label can leave
+a Menu or Select closed.
+
+| Foldkit part            | Foldkit selector  | Effect UI part       | Effect UI selector  |
+| ----------------------- | ----------------- | -------------------- | ------------------- |
+| Disclosure trigger      | `[data-open]`     | Collapsible trigger  | `[data-panel-open]` |
+| Selected tab            | `[data-selected]` | Tabs tab             | `[data-active]`     |
+| Current navigation link | `[data-current]`  | NavigationLinks link | `[data-active]`     |
 
 | Source | Foldkit import            | Status     | Target and parity check                                                                                                                                         |
 | ------ | ------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | both   | `@foldkit/ui`             | Adaptation | Import individual controls. Distinguish view functions with callbacks from components with `onEmit`.                                                            |
 | both   | `@foldkit/ui/anchor`      | Redesign   | Use the popup's positioning props or `Positioning.TrackPosition`. Recheck portal placement and clipping.                                                        |
-| both   | `@foldkit/ui/animation`   | Redesign   | Use CSS and kit transition states. For custom exits wait with `HtmlCommand.waitForAnimations` before removal.                                                   |
+| both   | `@foldkit/ui/animation`   | Redesign   | Use CSS and kit transition states. Own custom phases and guard against stale completions from `HtmlCommand.waitForAnimations` on reopen.                        |
 | both   | `@foldkit/ui/button`      | Adaptation | `Button` with `onPress`. Verify submit and disabled behavior.                                                                                                   |
-| both   | `@foldkit/ui/calendar`    | Adaptation | Control `Calendar` value and month via `Picked` and `RequestedMonth`. Supply today explicitly.                                                                  |
+| both   | `@foldkit/ui/calendar`    | Adaptation | Control `Calendar` value and month via `Picked` and `RequestedMonth`. Supply today explicitly. Build separate month and year selection grids if required.       |
 | both   | `@foldkit/ui/checkbox`    | Adaptation | Pass `checked` to `Checkbox` and handle `Toggled`. Verify form submission.                                                                                      |
-| both   | `@foldkit/ui/combobox`    | Adaptation | `Combobox`. Distinguish typed search text, highlighted option and selection.                                                                                    |
-| both   | `@foldkit/ui/datePicker`  | Adaptation | `DatePicker`. Control value, open state and month. Check disabled dates.                                                                                        |
-| both   | `@foldkit/ui/dialog`      | Adaptation | `Dialog`. Exercise Escape, outside press and focus return.                                                                                                      |
-| both   | `@foldkit/ui/disclosure`  | Adaptation | `Collapsible` with `open` and `Toggled`. Check hidden content lifetime.                                                                                         |
+| both   | `@foldkit/ui/combobox`    | Adaptation | `Combobox`. Check typed text, highlight and selection separately. Replay Home or End followed by Enter and Escape inside a dialog.                              |
+| both   | `@foldkit/ui/datePicker`  | Adaptation | `DatePicker` for text entry. For a button-only picker consider `Popover` with `Calendar`. Recheck disabled dates and keyboard focus.                            |
+| both   | `@foldkit/ui/dialog`      | Adaptation | `Dialog`. Mark the intended field with `initialFocus`. Exercise Escape, outside press and focus return in a browser.                                            |
+| both   | `@foldkit/ui/disclosure`  | Adaptation | `Collapsible` with `open` and `Toggled`. Check hidden content lifetime. Implement a partially visible collapsed preview separately.                             |
 | both   | `@foldkit/ui/dragAndDrop` | Redesign   | `SortableList` for one list or `SortableGroup` across lists. See [moving items between lists](#moving-items-between-lists). Test other drop targets separately. |
 | both   | `@foldkit/ui/fieldset`    | Adaptation | `Fieldset`. Supply the legend and check disabled descendants.                                                                                                   |
 | both   | `@foldkit/ui/fileDrop`    | Adaptation | `FileDrop`. Handle `Picked` and `Rejected` for drop and picker paths.                                                                                           |
@@ -166,9 +216,9 @@ Keep application CSS and verify semantics against the rendered DOM.
 | both   | `@foldkit/ui/switch`      | Adaptation | `Switch` with `checked` and `onToggle`. Verify keyboard activation.                                                                                             |
 | both   | `@foldkit/ui/tabs`        | Adaptation | Control `Tabs` with `value` and `Selected`. Check inactive panel state.                                                                                         |
 | both   | `@foldkit/ui/textarea`    | Adaptation | Use `h.textarea.value` and handle `input`. Retain labels and descriptions.                                                                                      |
-| both   | `@foldkit/ui/toast`       | Adaptation | Render [`ToastProvider`](../11_kit/30_toasts.ts) in the shell. Use `Toaster` and `ToasterRelay` for service posts.                                              |
+| both   | `@foldkit/ui/toast`       | Adaptation | Render [`ToastProvider`](../11_kit/30_toasts.ts) in the shell. Use `Toaster` and `ToasterRelay` for service posts. Check roles, announcements and timeout.      |
 | both   | `@foldkit/ui/tooltip`     | Adaptation | `Tooltip` and `TooltipProvider`. Check delay, focus and Escape.                                                                                                 |
-| both   | `@foldkit/ui/virtualList` | Adaptation | `VirtualList`. Test measured heights, stable row IDs and scroll position after prepending.                                                                      |
+| both   | `@foldkit/ui/virtualList` | Adaptation | Wrap `list` in a bounded `viewport`. Spacer padding can expand a shared element. Check height, rendered row count and scroll after prepending.                  |
 
 ### Moving items between lists
 
@@ -210,6 +260,7 @@ shortcut is required.
 | both   | `@foldkit/devtools-mcp`       | Adaptation  | Reconfigure the client for the local Effect UI DevTools MCP server. Check tool names and dispatch settings.                                                              |
 | both   | `@foldkit/node` `serve`       | Redesign    | Build the Node HTTP host separately. See [`layerHttp`](../09_server/10_server-rendering.ts) in `effect/ui/html/HtmlServerHttp` for routed pages.                         |
 | both   | `@foldkit/markdown`           | Adaptation  | Use [`Markdown` and `MarkdownParser`](../09_server/30_markdown.ts). Rebuild custom renderers and interactive islands.                                                    |
+| both   | `@foldkit/markdown/vite`      | Adaptation  | Use `markdown` from `effect/ui/html/MarkdownVite`. Add `effect/ui/html/MarkdownContent` to compiler types. Decode imports with `Markdown.decodeDocument`.                |
 
 ## Compare working examples
 
