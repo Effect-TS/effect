@@ -296,6 +296,13 @@ describe("Sortable in a document", { concurrent: false }, () => {
       assert.isTrue(scroller.scrollLeft > 0)
       assert.strictEqual(scroller.scrollTop, 1000)
 
+      // Scrolling the container while dragging updates the dragged row offset.
+      scroller.scrollLeft = 40
+      scroller.dispatchEvent(new Event("scroll"))
+      assert.strictEqual(tiles[0].style.getPropertyValue("--sortable-drag-x"), "570px")
+      scroller.scrollLeft = 0
+      scroller.dispatchEvent(new Event("scroll"))
+
       // With its last column wrapped onto a second line, the list scrolls up too.
       place(tiles[5], 0, 40, 120, 40)
       frames.shift()?.(0)
