@@ -1077,9 +1077,6 @@ importers:
         specifier: ^8.14.0
         version: 8.14.0
     devDependencies:
-      '@testcontainers/mssqlserver':
-        specifier: ^12.2.2
-        version: 12.2.2(bare-buffer@3.7.1)(supports-color@10.2.2)
       '@testcontainers/mysql':
         specifier: ^12.2.2
         version: 12.2.2(bare-buffer@3.7.1)(supports-color@10.2.2)

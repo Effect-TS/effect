@@ -74,7 +74,6 @@
     "redis": ">=5.1.0 <7.0.0"
   },
   "devDependencies": {
-    "@testcontainers/mssqlserver": "^12.2.2",
     "@testcontainers/mysql": "^12.2.2",
     "@testcontainers/postgresql": "^12.2.2",
     "@testcontainers/redis": "^12.2.2",

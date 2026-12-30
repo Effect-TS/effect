@@ -23,7 +23,7 @@ import { Reactivity } from "effect/reactivity"
 import { Rpc } from "effect/rpc"
 import { SqlClient, SqlError, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
-import { MssqlDatabase } from "../fixtures/mssql-utils.ts"
+import { MssqlDatabase } from "../../../../sql/mssql/test/utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
 import { PgContainer } from "../fixtures/pg-utils.ts"
 import {
