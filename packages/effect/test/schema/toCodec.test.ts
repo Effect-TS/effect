@@ -1,6 +1,7 @@
 import { assert } from "@effect/vitest"
 import {
   Cause,
+  Data,
   DateTime,
   Duration,
   Effect,
@@ -1623,6 +1624,103 @@ describe("Serializers", () => {
           new Error("a", { cause: new Error("b") }),
           { name: "Error", message: "a" }
         )
+      })
+
+      describe("Error properties", () => {
+        class NotFound extends Data.TaggedError("NotFound")<{ readonly id: number }> {}
+        // name, message and every own enumerable property of a decoded Error
+        const describeError = (error: unknown): Record<string, unknown> => {
+          assertTrue(error instanceof Error)
+          return { ...error, name: error.name, message: error.message }
+        }
+
+        it("encodes own properties only when includeProperties is set", () => {
+          const cases: ReadonlyArray<readonly [string, Schema.ErrorOptions | undefined, unknown, Schema.Json]> = [
+            ["tagged error", { includeProperties: true }, new NotFound({ id: 1 }), {
+              name: "NotFound",
+              message: "",
+              _tag: "NotFound",
+              id: 1
+            }],
+            ["option off", undefined, new NotFound({ id: 1 }), { name: "NotFound", message: "" }],
+            ["non-JSON value", { includeProperties: true }, Object.assign(new Error("a"), { amount: 1n }), {
+              name: "Error",
+              message: "a",
+              amount: "1n"
+            }],
+            ["undefined value", { includeProperties: true }, Object.assign(new Error("a"), { b: undefined }), {
+              name: "Error",
+              message: "a"
+            }],
+            ["nested cause", { includeProperties: true }, new Error("a", { cause: new NotFound({ id: 2 }) }), {
+              name: "Error",
+              message: "a",
+              cause: { name: "NotFound", message: "", _tag: "NotFound", id: 2 }
+            }],
+            [
+              "Error value",
+              { includeProperties: true },
+              Object.assign(new Error("a"), { inner: new NotFound({ id: 3 }) }),
+              {
+                name: "Error",
+                message: "a",
+                inner: { name: "NotFound", message: "", _tag: "NotFound", id: 3 }
+              }
+            ]
+          ]
+          for (const [label, options, input, expected] of cases) {
+            for (const schema of [Schema.Defect(options), Schema.ErrorInstance(options)]) {
+              deepStrictEqual(Schema.encodeSync(Schema.toCodecJson(schema))(input as Error), expected, label)
+            }
+          }
+        })
+
+        it("decodes own properties only when includeProperties is set", () => {
+          const cases: ReadonlyArray<readonly [string, Schema.ErrorOptions | undefined, Schema.Json, object]> = [
+            ["tagged error", { includeProperties: true }, { name: "NotFound", message: "", _tag: "NotFound", id: 1 }, {
+              name: "NotFound",
+              message: "",
+              _tag: "NotFound",
+              id: 1
+            }],
+            ["option off", undefined, { name: "NotFound", message: "", _tag: "NotFound", id: 1 }, {
+              name: "NotFound",
+              message: ""
+            }],
+            ["plain JSON error", { includeProperties: true }, { message: "a" }, { name: "Error", message: "a" }],
+            ["JSON value", { includeProperties: true }, { message: "a", meta: { b: [1] } }, {
+              name: "Error",
+              message: "a",
+              meta: { b: [1] }
+            }],
+            ["__proto__ key", { includeProperties: true }, JSON.parse(`{"message":"a","__proto__":{"b":1}}`), {
+              name: "Error",
+              message: "a",
+              ["__proto__"]: { b: 1 }
+            }]
+          ]
+          for (const [label, options, input, expected] of cases) {
+            for (const schema of [Schema.Defect(options), Schema.ErrorInstance(options)]) {
+              const decoded = Schema.decodeSync(Schema.toCodecJson(schema))(input as never)
+              deepStrictEqual(describeError(decoded), expected, label)
+              assertTrue(Object.getPrototypeOf(decoded) === Error.prototype, label)
+            }
+          }
+        })
+
+        it("round-trips a nested cause with properties", () => {
+          const codec = Schema.toCodecJson(Schema.Defect({ includeProperties: true }))
+          const decoded = Schema.decodeSync(codec)(
+            Schema.encodeSync(codec)(new Error("a", { cause: new NotFound({ id: 2 }) }))
+          )
+          deepStrictEqual(describeError(decoded), { name: "Error", message: "a" })
+          deepStrictEqual(describeError((decoded as Error).cause), {
+            name: "NotFound",
+            message: "",
+            _tag: "NotFound",
+            id: 2
+          })
+        })
       })
 
       it("Cause(Option(Finite), Option(String))", async () => {
