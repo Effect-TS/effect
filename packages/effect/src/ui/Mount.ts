@@ -38,7 +38,9 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as Deferred from "../Deferred.ts"
 import * as Effect from "../Effect.ts"
+import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import { dual } from "../Function.ts"
 import * as Pipeable from "../Pipeable.ts"
@@ -530,6 +532,76 @@ export const makeStream = <
     true,
     (node, args, changes, send) => Stream.runForEach(run(node, args, changes), send)
   )
+
+/** @internal */
+export const makeCallback = <const In extends Command.ArgsInput, A, Node>(
+  name: string,
+  options: Options<In, Node> & NoInfer<Given<"args", In, {}>>,
+  run: (
+    node: Node,
+    args: Command.ArgsOf<In>,
+    changes: Stream.Stream<Command.ArgsOf<In>>,
+    emit: (value: A) => void
+  ) => Effect.Effect<void, never, Scope.Scope>
+): Factory<Command.ArgsOf<In>, A, Node, never> =>
+  define(name, options, true, (node, args, changes, send) =>
+    Effect.scoped(Effect.gen(function*() {
+      const context = yield* Effect.context<never>()
+      const failure = Deferred.makeUnsafe<never>()
+      // Send immediately when possible, preserving order if a host suspends.
+      const pending: Array<A> = []
+      let active: Fiber.Fiber<unknown, unknown> | undefined
+      let busy = false
+      let closed = false
+      const drain = () => {
+        if (busy || closed) return
+        busy = true
+        while (!closed && pending.length > 0) {
+          const value = pending.shift()!
+          const fiber = Effect.runForkWith(context)(Effect.withFiber((current) => {
+            active = current
+            return send(value)
+          }))
+          if (closed) {
+            fiber.interruptUnsafe()
+            break
+          }
+          const exit = fiber.pollUnsafe()
+          if (exit === undefined) {
+            fiber.addObserver((exit) => {
+              active = undefined
+              if (closed) return
+              if (Exit.isFailure(exit)) {
+                closed = true
+                Deferred.doneUnsafe(failure, Effect.failCause(exit.cause))
+              } else {
+                busy = false
+                drain()
+              }
+            })
+            return
+          }
+          active = undefined
+          if (Exit.isFailure(exit)) {
+            closed = true
+            Deferred.doneUnsafe(failure, Effect.failCause(exit.cause))
+            break
+          }
+        }
+        busy = false
+      }
+      yield* Effect.addFinalizer(() => {
+        closed = true
+        pending.length = 0
+        return active === undefined ? Effect.void : Fiber.interrupt(active)
+      })
+      yield* run(node, args, changes, (value) => {
+        if (closed) return
+        pending.push(value)
+        drain()
+      })
+      return yield* Deferred.await(failure)
+    })))
 
 const define = (
   name: string,
