@@ -100,13 +100,14 @@ export type ServeOptions<R extends string> =
  *
  * **Gotchas**
  *
- * Inbound buffering is unbounded by default. Bun cannot pause a server
- * WebSocket, so the limit disconnects the peer instead of slowing it down.
- * Directly exposed servers should set `highWaterMark` together with
- * `maxPayloadLength` (Bun's default is 16 MiB per message): the queue holds at
- * most `highWaterMark` bytes plus one message. Even an idle reader can receive
- * a burst before its fiber runs, so size the limit above the largest expected
- * burst, not just steady-state load.
+ * Inbound buffering pauses the socket at 64 KiB by default and resumes when
+ * the reader drains the buffer. Setting `highWaterMark` keeps the explicit
+ * disconnect limit instead (closing with code 1008 when exceeded).
+ * Directly exposed servers should still set `maxPayloadLength` (Bun's default
+ * is 16 MiB per message): the queue holds at most the threshold plus one
+ * message. Even an idle reader can receive a burst before its fiber runs, so
+ * size an explicit limit above the largest expected burst, not just
+ * steady-state load.
  *
  * @stability unstable
  * @category options
@@ -129,7 +130,7 @@ export type WebSocketOptions =
      * The number of inbound bytes that may wait for a reader pull. A message
      * that takes the queue above it closes the socket with code 1008.
      *
-     * @default unbounded
+     * @default pauses reads at 64 KiB until drained
      */
     readonly highWaterMark?: number | undefined
   }
@@ -218,9 +219,7 @@ export const make = Effect.fnUntraced(
           const data = ws.data
           if (data.closeError !== undefined) return
           data.buffer.push(message)
-          if (highWaterMark !== undefined) {
-            data.bufferedBytes += (typeof message === "string" ? Buffer.byteLength(message) : message.byteLength) || 1
-          }
+          data.bufferedBytes += (typeof message === "string" ? Buffer.byteLength(message) : message.byteLength) || 1
           data.onMessage()
           if (highWaterMark !== undefined && data.bufferedBytes > highWaterMark) {
             const error = new Socket.SocketError({
@@ -232,6 +231,12 @@ export const make = Effect.fnUntraced(
             data.closeError = error
             data.onClose(error)
             ws.close(1008, "Inbound message buffer limit exceeded")
+          } else if (
+            highWaterMark === undefined &&
+            data.bufferedBytes >= DEFAULT_WEBSOCKET_HIGH_WATER_MARK &&
+            !ws.isPaused
+          ) {
+            ws.pause()
           }
         },
         close(ws, code, closeReason) {
@@ -745,6 +750,7 @@ class BunServerRequest extends Inspectable.Class implements ServerRequest.HttpSe
             if (typeof chunk === "string") {
               ws.sendText(chunk, chunk.length >= compressionThreshold)
             } else if (Socket.isCloseEvent(chunk)) {
+              if (ws.isPaused) ws.resume()
               ws.close(chunk.code, chunk.reason)
             } else {
               ws.sendBinary(chunk, chunk.byteLength >= compressionThreshold)
@@ -788,6 +794,7 @@ class BunServerRequest extends Inspectable.Class implements ServerRequest.HttpSe
             const chunk = ws.data.buffer
             ws.data.buffer = []
             ws.data.bufferedBytes = 0
+            if (ws.isPaused) ws.resume()
             return chunk as unknown as Arr.NonEmptyReadonlyArray<Uint8Array | string>
           }
           function deliver() {
@@ -828,6 +835,7 @@ class BunServerRequest extends Inspectable.Class implements ServerRequest.HttpSe
                 takeBuffer()
                 ws.data.onMessage = constVoid
                 ws.data.onClose = constVoid
+                if (ws.isPaused) ws.resume()
                 ws.close(closeCode(exit))
                 return Effect.void
               })
@@ -854,6 +862,8 @@ class BunServerRequest extends Inspectable.Class implements ServerRequest.HttpSe
     })
   }
 }
+
+const DEFAULT_WEBSOCKET_HIGH_WATER_MARK = 64 * 1024
 
 const closeCode = (exit: Exit.Exit<unknown, unknown>): number =>
   Exit.isSuccess(exit) ? 1000 : Cause.hasInterruptsOnly(exit.cause) ? 1001 : 1011
