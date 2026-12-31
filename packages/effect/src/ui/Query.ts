@@ -5965,11 +5965,11 @@ const buildCache = (
   }
 
   // -- idle timer -------------------------------------------------------------
-  const cancelIdle = (entry: Entry): void => {
+  // Joining or replacing a fetch pauses eviction without losing the last unsubscribe time.
+  const cancelIdle = (entry: Entry, keepDeadline = (entry.fetch ?? entry.live) !== undefined): void => {
     entry.idleCancel?.()
     entry.idleCancel = undefined
-    // A caller joining an invalidation pauses eviction only until the last caller leaves.
-    if (entry.fetch?.invalidation === undefined) entry.idleDeadline = undefined
+    if (!keepDeadline) entry.idleDeadline = undefined
   }
   const isIdle = (entry: Entry): boolean =>
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
@@ -6199,7 +6199,7 @@ const buildCache = (
     entry.fetch = fetch
     if (entry.def.refetchOnInvalidate && !build.closed) entry.build = build
     entry.cleared = trigger === "invalidation" && entry.result === undefined
-    if (!idleEligible(entry)) cancelIdle(entry)
+    if (!idleEligible(entry)) cancelIdle(entry, restart || invalidation)
     const live = entry.def.live
     let body: () => Effect.Effect<any, any> = live === undefined
       ? () => build.fetcher(entry.args)
@@ -6649,9 +6649,7 @@ const buildCache = (
         watcher.active = false
         entry.watchers.delete(watcher)
         if (entry.watchers.size > 0) return
-        if (isIdle(entry) || entry.fetch?.invalidation !== undefined) {
-          entry.idleDeadline = now() + idleTtl(entry)
-        }
+        entry.idleDeadline = now() + idleTtl(entry)
         stopInterval(entry)
         entry.moreError = undefined
         if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {

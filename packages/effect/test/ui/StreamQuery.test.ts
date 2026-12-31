@@ -299,13 +299,13 @@ describe("Stream queries", () => {
   })
 
   it.effect("an invalidation restarts a reconnecting stream for a joined get, and a get made while its next element notifies waits for the replacement", () => {
-    const { GetNote, provide, streams } = makeNotes()
+    const { GetNote, provide, streams } = makeNotes({ idleTimeToLive: 10 })
     return Effect.gen(function*() {
-      // Unwatched: the replacement opens for the joined get.
+      // The replacement opens for the joined get and keeps the original idle deadline.
       yield* GetNote.prefetch({ id: "1" })
       yield* flush
       streams[0].emit("v1")
-      yield* flush
+      yield* advance(2)
       streams[0].reconnect()
       const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
       yield* flush
@@ -315,6 +315,8 @@ describe("Stream queries", () => {
       streams[1].emit("v2")
       yield* flush
       assert.strictEqual((yield* Fiber.join(got)).title, "v2")
+      yield* advance(8)
+      assert.isTrue(streams[1].closed)
 
       const context = yield* Effect.context<Query.Cache | typeof GetNote.Identifier>()
       const cache = Query.internals(yield* Query.Cache)
