@@ -46,10 +46,12 @@ rules still apply, so `staleTime: 0` starts another refresh on watch.
 Clearing removes persisted results too. Router skips history snapshots
 invalidated since they were saved, even after the cache entry expires.
 
-Provide the query's `toLayer` above the pages that come and go. Its scope
-must still be live when invalidation happens. Closing it cancels its requests
-and the next watcher fetches through its own provider. Use a direct
-`Layer.succeed` fetcher only when it needs no scoped dependencies.
+Provide the query's `toLayer` above the pages that come and go so its scope
+stays live through invalidation. The oldest live provider that read the
+entry runs its idle refetch. If that scope closes, the next provider
+restarts the request after cleanup. With none left, the next watcher
+fetches. Each entry can keep its first direct `Layer.succeed` fetcher until
+eviction, so use one only when it needs no scoped dependencies.
 
 Budget for a request per matching idle argument set, including pages never
 revisited. An infinite query walks from the first page up to the count it

@@ -20,6 +20,7 @@ import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
 import { TestHost, TestQuery } from "effect/ui/testing"
+import { collectGarbage } from "./utils/gc.ts"
 
 const User = Schema.Struct({ id: Schema.String, name: Schema.String })
 type User = typeof User.Type
@@ -941,6 +942,51 @@ describe("Query", () => {
     })
   }
 
+  it.effect("the oldest surviving provider takes over a cleared idle refetch", () => {
+    const { GetUser, db } = makeUsers({ staleTime: "Infinity", clearOnInvalidate: true, refetchOnInvalidate: true })
+    const args = { id: "1" }
+    let calls = 0
+    return Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const first = yield* Layer.buildWithScope(GetUser.layer, scope)
+      yield* GetUser.prefetch(args).pipe(Effect.provideContext(first))
+      yield* advance(10)
+      yield* GetUser.get(args)
+      yield* GetUser.get(args).pipe(Effect.provideService(GetUser, () => Effect.die("newest provider")))
+      yield* GetUser.invalidate()
+      yield* flush
+      assert.strictEqual(db.calls, 2)
+      yield* Scope.close(scope, Exit.void)
+      yield* flush
+      assert.strictEqual(show(yield* GetUser.peek(args)), "fresh1")
+      yield* GetUser.invalidate()
+      yield* flush
+      assert.strictEqual(show(yield* GetUser.peek(args)), "fresh2")
+    }).pipe(Effect.provide(Layer.merge(
+      TestQuery.layer(),
+      GetUser.toLayer(({ id }) => Effect.succeed({ id, name: "fresh" + ++calls }))
+    )))
+  })
+
+  it.effect.skipIf(
+    process.versions.bun !== undefined || process.versions.deno !== undefined
+  )("an idle entry retains only the first direct provider", () => {
+    const { GetUser } = makeUsers({ staleTime: "Infinity", refetchOnInvalidate: true })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const refs: Array<WeakRef<object>> = []
+      yield* Effect.gen(function*() {
+        for (const name of ["first", "second", "third"]) {
+          const fetch = () => Effect.succeed({ ...args, name })
+          refs.push(new WeakRef(fetch))
+          yield* GetUser.get(args).pipe(Effect.provide(Layer.succeed(GetUser, fetch)))
+        }
+      })
+      yield* collectGarbage
+      assert.deepStrictEqual(refs.map((ref) => ref.deref() !== undefined), [true, false, false])
+    }).pipe(Effect.provide(TestQuery.layer()))
+  })
+
   it.effect("a stale prefetch is replaced once per invalidation batch and refreshes again on watch", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true, refetchOnInvalidate: true })
     const args = { id: "1" }
@@ -1491,6 +1537,7 @@ describe("Query", () => {
   it.effect("a fetch cut by its build closing leaves a fresh entry fresh", () => {
     const { GetUser, db } = makeUsers({
       staleTime: "Infinity",
+      refetchOnInvalidate: true,
       refetchInterval: "5 seconds"
     })
     return Effect.gen(function*() {
@@ -1500,7 +1547,8 @@ describe("Query", () => {
         GetUser.changes({ id: "1" }).pipe(Stream.provideContext(build))
       )
       yield* advance(10)
-      // The interval refetches an entry that is fresh by staleTime. Nothing survives the close, so the fetch reverts.
+      // An idle provider can take over an invalidation, but not an interval refresh.
+      yield* GetUser.prefetch({ id: "1" }).pipe(Effect.provideService(GetUser, () => Effect.never))
       yield* advance("5 seconds")
       yield* watcher.stop
       yield* Scope.close(scope, Exit.void)

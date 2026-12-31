@@ -462,10 +462,11 @@ export declare namespace Service {
  *
  * **Gotchas**
  *
- * - For idle refetches, provide the query above pages that unmount. Closing
- *   its `toLayer` scope interrupts its work and leaves the next watcher to
- *   fetch. A direct `Layer.succeed` fetcher must be safe to use without
- *   scoped dependencies.
+ * - For idle refetches, provide the query above pages that unmount. If its
+ *   `toLayer` scope closes during an idle refetch, the oldest remaining
+ *   provider that read the entry takes over. With none left, the next
+ *   watcher fetches. A direct `Layer.succeed` fetcher must be safe to use
+ *   without scoped dependencies.
  * - A broad tag can refetch pages nobody revisits. Use narrow tags or a
  *   shorter `idleTimeToLive`. Invalidation requests don't extend the idle
  *   deadline. Eviction interrupts them.
@@ -3209,8 +3210,6 @@ type Fetcher = (args: any, cursor?: any) => Effect.Effect<any, any>
  */
 interface Build {
   readonly fetcher: Fetcher
-  /** True for a direct provider with no Layer lifecycle to notify the cache. */
-  readonly fake: boolean
   closed: boolean
   readonly listeners: Set<(build: Build) => void>
   /** The fetches running under this build, in any cache, until their cleanup has finished. */
@@ -3225,7 +3224,6 @@ const makeBuild = (fetcher: Fetcher): Build => {
   const wrapped: Fetcher = (args, cursor) => fetcher(args, cursor)
   const build: Build = {
     fetcher: wrapped,
-    fake: false,
     closed: false,
     listeners: new Set(),
     fibers: new Set()
@@ -4420,8 +4418,9 @@ interface Entry {
   /** Pending `get` callers of the stored fetch. */
   readonly waiters: Set<Waiter>
   fetch: FetchRec | undefined
-  /** Open providers that have read the entry, oldest first. The first refetches it while idle. */
-  readonly builds: Set<Build>
+  /** Open providers in read order, up to the first direct provider, which never closes. */
+  builds: Set<Build> | undefined
+  direct: Build | undefined
   /** A stream query's open stream, after its first element. It keeps the entry fresh. */
   live: FetchRec | undefined
   /** Restarts since the last settle. */
@@ -5711,7 +5710,8 @@ const buildCache = (
       watchers: new Set(),
       waiters: new Set(),
       fetch: undefined,
-      builds: new Set(),
+      builds: undefined,
+      direct: undefined,
       live: undefined,
       restarts: 0,
       heldRestart: false,
@@ -5806,28 +5806,32 @@ const buildCache = (
       if (build === undefined) {
         build = {
           fetcher,
-          fake: true,
           closed: false,
           listeners: new Set(),
           fibers: new Set()
         }
         fakeBuilds.set(fetcher, build)
       }
-    } else if (!build.closed && !attached.has(build)) {
-      attached.add(build)
-      build.listeners.add(buildClosed)
-    }
-    if (entry?.def.refetchOnInvalidate && !build.closed) {
-      // Direct providers have no Layer closure to release them. Keep only the
-      // latest fallback so repeated direct reads cannot retain every function.
-      if (build.fake) {
-        for (const existing of entry.builds) {
-          if (existing.fake && existing !== build) entry.builds.delete(existing)
-        }
+      if (entry?.def.refetchOnInvalidate) entry.direct ??= build
+    } else if (!build.closed) {
+      if (!attached.has(build)) {
+        attached.add(build)
+        build.listeners.add(buildClosed)
       }
-      entry.builds.add(build)
+      if (entry?.def.refetchOnInvalidate && !entry.direct) {
+        entry.builds ??= new Set()
+        entry.builds.add(build)
+      }
     }
     return build
+  }
+  const idleBuild = (entry: Entry): Build | undefined => {
+    if (entry.builds) {
+      for (const build of entry.builds) {
+        if (!build.closed) return build
+      }
+    }
+    return entry.direct
   }
   /** The build the cache uses when it asks itself: the earliest live watcher's, then a waiter's. */
   const survivingBuild = (entry: Entry): Build | undefined => {
@@ -6432,8 +6436,8 @@ const buildCache = (
     afterFetch(entry, stored, defect)
   }
   /**
-   * Interrupts the fetch and restarts it under a surviving build or else its own, which is all
-   * a prefetch has. With no open build the entry reverts.
+   * Restarts under a watcher or waiter, then the oldest idle provider for an invalidation.
+   * Otherwise the fetch keeps its own build or reverts if it closed.
    */
   const replaceFetch = (
     entry: Entry,
@@ -6442,12 +6446,12 @@ const buildCache = (
     invalidating = false
   ): void => {
     dropFetch(entry, fetch)
+    const invalidation = invalidating || fetch.invalidation !== undefined
     const build = survivingBuild(entry) ??
-      Array.from(entry.builds).find((build) => !build.closed) ??
+      (invalidation && isIdle(entry) ? idleBuild(entry) : undefined) ??
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
     countRestart(entry)
-    const invalidation = invalidating || fetch.invalidation !== undefined
     const trigger = invalidating && entry.def.refetchOnInvalidate ? "invalidation" : fetch.trigger
     startFetch(entry, trigger, build, true, false, parent, fetch.watcher, invalidation)
   }
@@ -6455,7 +6459,7 @@ const buildCache = (
     attached.delete(build)
     if (disposed) return
     for (const entry of allEntries()) {
-      entry.builds.delete(build)
+      entry.builds?.delete(build)
       const fetch = entry.fetch ?? entry.live
       if (fetch !== undefined && fetch.build === build) {
         replaceFetch(entry, fetch, fetch.parent)
@@ -6996,7 +7000,7 @@ const buildCache = (
     entry.touched = ++queryCore.sequence.last
     const invalidation = cause === "invalidation"
     const idle = invalidation && isIdle(entry)
-    const owner = idle ? entry.builds.values().next().value : undefined
+    const owner = idle ? idleBuild(entry) : undefined
     if (owner && entry.def.list && entry.result !== undefined) {
       // Capture the walk length before clearing. A restart keeps this target.
       entry.target = entry.def.list.ops.heldPages(entry).length
