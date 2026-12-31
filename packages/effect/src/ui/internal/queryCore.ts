@@ -137,8 +137,13 @@ export const isWatchKey = (key: string): boolean => key.startsWith("~query/")
 // The cache
 // -----------------------------------------------------------------------------
 
-/** Orders history snapshots and invalidations even within one clock tick. */
-export const history = { revision: 0 }
+/**
+ * One order for every cache's writes, invalidations, entries and run starts,
+ * and for history snapshots, which outlive a cache.
+ *
+ * @internal
+ */
+export const sequence = { last: 0 }
 
 /** @internal */
 export const CacheTypeId = "~effect/ui/Query/Cache"
@@ -403,7 +408,7 @@ export interface Persistence {
   ) => void
   /** Without delay. By name: a hydrated entry's query may not have registered yet. */
   readonly remove: (query: string, argsKey: string) => void
-  /** Only searches entries saved with `clearOnInvalidate`. */
+  /** Only matches entries saved with `clearOnInvalidate`. */
   readonly removeWhere: (
     matches: (query: string, tags: ReadonlyArray<string>, argsKey: string) => boolean
   ) => void

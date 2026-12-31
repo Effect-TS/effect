@@ -366,7 +366,7 @@ export const make = (options: Options): StateRestore => {
   }
   return {
     snapshot: (inst, out) => {
-      out[revision] = queryCore.history.revision
+      out[revision] = queryCore.sequence.last
       visit(inst, out)
     },
     init: (inst, first, adopted) => {

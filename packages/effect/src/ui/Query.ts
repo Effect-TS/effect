@@ -3611,7 +3611,7 @@ const SnapshotTypeId = "~effect/ui/Query/Snapshot"
  * a message.
  */
 interface SnapshotData {
-  /** In memory only. A decoded history result takes its revision from the page. */
+  /** In memory only: where the history page it was restored from stands in `queryCore.sequence`. */
   revision?: number | undefined
   readonly def: QueryDef
   readonly label: string
@@ -3657,7 +3657,6 @@ export const makeSnapshot = (
   more?: More<any> | undefined
 ): SnapshotImpl =>
   new SnapshotImpl({
-    revision: queryCore.history.revision,
     def,
     label,
     argsKey: entry?.argsKey,
@@ -5522,8 +5521,9 @@ const buildCache = (
   let late: queryCore.Late | undefined
   let lateServer: queryCore.LateServer | undefined
   const sending = new Set<Entry>()
-  // Writes and invalidations, entry creation and run starts share one sequence.
-  let seq = 0
+  // The latest invalidation of each query, entry and tag, by its place in the sequence. It outlives the entries:
+  // a history snapshot or a Command's answer can come back after its entry has gone.
+  const invalidations = new Map<string, number>()
   let issued = 0
   let disposed = false
 
@@ -5659,8 +5659,6 @@ const buildCache = (
     const found = lookup(def, argsKey)
     if (found !== undefined) return found
     saved ??= savedOf(def, argsKey)
-    // An older Command can still answer after the idle entry has gone.
-    const prior = def.clearOnInvalidate && invalidations.size > 0 ? lastInvalidation(def, argsKey) : undefined
     const entry: Entry = {
       def,
       argsKey,
@@ -5690,9 +5688,9 @@ const buildCache = (
       deferredParent: undefined,
       deferredWatcher: undefined,
       shared: undefined,
-      born: ++seq,
-      touched: prior?.touched ?? 0,
-      reached: prior?.reached ?? 0,
+      born: ++queryCore.sequence.last,
+      touched: invalidatedAt(def, argsKey),
+      reached: 0,
       hydrated: false,
       cleared: false,
       target: undefined,
@@ -5709,7 +5707,7 @@ const buildCache = (
         def.reactivityKeys(args),
         () => {
           if (disposed) return
-          markInvalid(drainKey(entry), ++queryCore.history.revision, 0)
+          invalidations.set(drainKey(entry), ++queryCore.sequence.last)
           invalidateEntry(entry)
         }
       )
@@ -6904,59 +6902,33 @@ const buildCache = (
       else if (target._tag === "Entry") register(defOf(target.query))
     }
   }
-  // Both history and Command responses can outlive an entry. Keep the latest
-  // invalidation per target, including targets that matched no entries in memory.
-  interface Invalidation {
-    revision: number
-    reached: number
-    touched: number
-  }
-  const invalidations = new Map<string, Invalidation>()
-  const markInvalid = (key: string, revision: number, issue: number): void => {
-    invalidations.set(key, {
-      revision,
-      reached: Math.max(issue, invalidations.get(key)?.reached ?? 0),
-      touched: ++seq
-    })
-  }
-  const lastInvalidation = (def: QueryDef, argsKey: string): Invalidation => {
-    const last = { revision: 0, reached: 0, touched: 0 }
-    const check = (key: string) => {
-      const at = invalidations.get(key)
-      if (at === undefined) return
-      last.revision = Math.max(last.revision, at.revision)
-      last.reached = Math.max(last.reached, at.reached)
-      last.touched = Math.max(last.touched, at.touched)
-    }
+  const invalidatedAt = (def: QueryDef, argsKey: string): number => {
     const name = quote(def.name)
-    check(name)
-    check(name + argsKey)
-    for (const tag of def.tags) check("#" + tag)
-    return last
+    let at = Math.max(invalidations.get(name) ?? 0, invalidations.get(name + argsKey) ?? 0)
+    for (const tag of def.tags) at = Math.max(at, invalidations.get("#" + tag) ?? 0)
+    return at
   }
   const canRestore = (data: SnapshotData, revision = 0): boolean => {
     if (data.patched) return false
     // Seeding may wait for a Layer. Check the same revision again when it is ready.
     const saved = data.revision ??= revision
-    return invalidations.size === 0 || data.argsKey === undefined ||
-      lastInvalidation(data.def, data.argsKey).revision <= saved
+    return data.argsKey === undefined || invalidatedAt(data.def, data.argsKey) <= saved
   }
   // Live entries handle their own persistence. Remove expired matches before
   // applying writes, since a fresh write can itself have a zero idle TTL.
   const clearExpired = (targets: Targets): void => {
-    if (targets.queries.size === 0 && targets.entries.size === 0 && targets.tags.size === 0) return
     persistence?.removeWhere((name, tags, argsKey) =>
       targetsHit(targets, name, tags, argsKey) && !index.get(name)?.has(argsKey)
     )
   }
   /** Target resolution, written over the predicate: every entry it hits. A tag drops every raw entry. */
-  const resolve = (targets: Targets, issue = 0): Set<Entry> => {
-    const at = ++queryCore.history.revision
-    for (const name of targets.queries) markInvalid(quote(name), at, issue)
+  const resolve = (targets: Targets): Set<Entry> => {
+    const at = ++queryCore.sequence.last
+    for (const name of targets.queries) invalidations.set(quote(name), at)
     for (const [name, keys] of targets.entries) {
-      for (const key of keys) markInvalid(quote(name) + key, at, issue)
+      for (const key of keys) invalidations.set(quote(name) + key, at)
     }
-    for (const tag of targets.tags) markInvalid("#" + tag, at, issue)
+    for (const tag of targets.tags) invalidations.set("#" + tag, at)
     const out = new Set<Entry>()
     for (const entry of allEntries()) {
       if (targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)) {
@@ -6967,20 +6939,17 @@ const buildCache = (
     late?.drop((query, argsKey) => targetsHit(targets, query, undefined, argsKey))
     return out
   }
-  // Keep the base of an optimistic patch until a fetch confirms it.
-  const shouldClear = (entry: Entry): boolean =>
-    entry.def.clearOnInvalidate === true && entry.patches.length === 0 && idleEligible(entry)
   const invalidateEntry = (
     entry: Entry,
     cause: Trigger = "invalidation",
     parent?: queryCore.SpanContext | undefined
   ): void => {
-    entry.touched = ++seq
+    entry.touched = ++queryCore.sequence.last
     if (cause === "invalidation" && entry.def.clearOnInvalidate === true) {
       // Optimistic patches keep their in-memory base until the confirming
       // fetch, but an older persisted Success must not survive this invalidation.
       removeSaved(entry)
-      if (shouldClear(entry)) return removeEntry(entry)
+      if (entry.patches.length === 0 && idleEligible(entry)) return removeEntry(entry)
     }
     // A never-fetched entry is a no-op.
     if (entry.result === undefined && entry.fetch === undefined) return
@@ -7160,7 +7129,7 @@ const buildCache = (
       entry.reached = run.issue
       if (entry.patches.some((patch) => patch.live && patch.run !== run)) {
         // Under another run's live patch it isn't stored, and the entry goes stale.
-        entry.touched = ++seq
+        entry.touched = ++queryCore.sequence.last
         if (entry.result !== undefined) entry.invalidated = true
         holdBack(entry, "invalidation", undefined)
         entry.deferredParent = run.span
@@ -7172,7 +7141,7 @@ const buildCache = (
         skipped.add(entry)
         continue
       }
-      entry.touched = ++seq
+      entry.touched = ++queryCore.sequence.last
       storeWrite(entry, set.value, isFresh, run.span)
       if (isFresh) fresh.add(entry)
     }
@@ -7187,7 +7156,7 @@ const buildCache = (
       : compileTargets(runOptions.invalidates, optimistic)
     // Open streams need explicit invalidation; a patch alone doesn't reopen them.
     const reopened = (): Set<Entry> => {
-      const hit = resolve(targets, run.issue)
+      const hit = resolve(targets)
       if (declared === targets) return hit
       for (const entry of hit) {
         if (
@@ -7246,7 +7215,7 @@ const buildCache = (
       command: runOptions.command,
       issue: ++issued,
       targets,
-      startSeq: seq,
+      startSeq: queryCore.sequence.last,
       started: false,
       done: false,
       span: undefined,
@@ -7341,7 +7310,7 @@ const buildCache = (
       start: (span) => {
         if (run.started || run.done) return
         run.started = true
-        run.startSeq = seq
+        run.startSeq = queryCore.sequence.last
         run.span = span
       },
       isStarted: () => run.started && !run.done,

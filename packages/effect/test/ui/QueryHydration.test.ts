@@ -19,6 +19,7 @@ import { KeyValueStore } from "effect/persistence"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
+import { sequence } from "effect/ui/internal/queryCore"
 import { redactAST } from "effect/ui/internal/schemaRedact"
 import { TestQuery } from "effect/ui/testing"
 
@@ -695,12 +696,13 @@ describe("Query history restore", () => {
     const { GetUser } = makeUsers()
     return Effect.gen(function*() {
       const query = yield* cache
-      const old = snapshotOf(GetUser, "Old")
+      const snapshot = Query.snapshotData(snapshotOf(GetUser, "Ann"))!
+      const before = sequence.last
       yield* Query.invalidate(Users)
-      assert.isFalse(query.seed(old))
-      const fresh = snapshotOf(GetUser, "Fresh")
+      assert.isFalse(query.canRestore({ ...snapshot }, before))
+      const after = sequence.last
       yield* GetUser.invalidate({ id: "2" })
-      assert.isTrue(query.seed(fresh))
+      assert.isTrue(query.canRestore({ ...snapshot }, after))
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
   })
 

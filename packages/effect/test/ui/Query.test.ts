@@ -920,6 +920,27 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
+  it.effect("an older Command response stored after its entry expired is stale", () => {
+    const { GetUser, provide } = makeUsers({ staleTime: "Infinity", idleTimeToLive: 50 })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const cache = Query.internals(yield* Query.Cache)
+      const rename = { command: "Rename", invalidates: [Users] }
+      const older = cache.beginRun(rename)
+      older.start()
+      yield* advance(50)
+      const newer = cache.beginRun(rename)
+      newer.start()
+      newer.finish({ _tag: "Success", writes: [] })
+      older.finish({ _tag: "Success", writes: [GetUser.set(args, { ...args, name: "Bob" })] })
+      const back = yield* watch(GetUser.changes(args))
+      yield* advance(10)
+      assert.deepStrictEqual(back.seen, ["Bob waiting", "Ann"])
+    }).pipe(provide)
+  })
+
   it.effect("clearOnInvalidate drops persisted successes after idle collection", () => {
     const { GetUser } = makeUsers({ staleTime: "Infinity", clearOnInvalidate: true, persist: true, idleTimeToLive: 0 })
     const args = { id: "1" }
