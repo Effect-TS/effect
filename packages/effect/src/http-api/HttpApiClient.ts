@@ -474,168 +474,173 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
       }) as Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
     }
 
+    const makeEndpointFn = (onEndpointOptions: Parameters<Parameters<typeof HttpApi.reflect>[1]["onEndpoint"]>[0]) => {
+      const { group, endpoint, mergedAnnotations } = onEndpointOptions
+      const parseOptions = HttpApi.getSlotParseOptions(mergedAnnotations)
+      const makeUrl = compilePath(endpoint.path, endpoint.params)
+      const upgrade = getUpgradeSuccessSchema(endpoint)
+      const decodeEndpointResponse = makeEndpointDecoder(onEndpointOptions)
+
+      const encodeParams = UndefinedOr.map(
+        endpoint.params,
+        (schema) => Schema.encodeUnknownEffect(schema, parseOptions.params)
+      )
+
+      const payloadSchemas: Array<Schema.Top> = []
+      let streamPayload: StreamPayloadSchema | undefined
+      for (const schema of HttpApiEndpoint.getPayloadSchemas(endpoint)) {
+        if (HttpApiSchema.isStreamUint8Array(schema) || HttpApiSchema.isStreamNdjson(schema)) {
+          streamPayload = schema
+        } else {
+          payloadSchemas.push(schema)
+        }
+      }
+      const streamPayloadEncoder = UndefinedOr.map(streamPayload, (schema) => ({
+        contentType: schema.contentType,
+        encode: makeStreamPayloadEncoder(schema, parseOptions.payload)
+      }))
+      const encodePayload = Arr.isArrayNonEmpty(payloadSchemas) ?
+        Schema.encodeUnknownEffect(
+          HttpMethod.hasBody(endpoint.method)
+            ? getEncodePayloadSchema(payloadSchemas, endpoint.method)
+            : Schema.Union(payloadSchemas),
+          parseOptions.payload
+        ) :
+        undefined
+
+      const encodeHeaders = UndefinedOr.map(
+        endpoint.headers,
+        (schema) => Schema.encodeUnknownEffect(schema, parseOptions.headers)
+      )
+      const encodeQuery = UndefinedOr.map(
+        endpoint.query,
+        (schema) => Schema.encodeUnknownEffect(schema, parseOptions.query)
+      )
+
+      const middlewareKeys = Array.from(onEndpointOptions.middleware, (tag) => `${tag.key}/Client`)
+      const redactedNames = HttpApi.getEndpointRedactedNames(api, group, endpoint)
+      const redactedParams = HttpApi.getEndpointRedactedParams(api, group, endpoint)
+      // Names declared on the API or group may belong to other endpoints.
+      const redactsPath = redactedParams.all ||
+        redactedParams.names.some((name) => endpoint.path.includes(`:${name}`))
+
+      const declaredPath: ClientPath = { template: endpoint.path, path: endpoint.path }
+
+      return Effect.fnUntraced(function*(
+        request: {
+          readonly params: Record<string, string> | undefined
+          readonly query: unknown
+          readonly payload: unknown
+          readonly headers: Record<string, string> | undefined
+          readonly responseMode?: HttpApiEndpoint.ClientResponseMode
+          readonly sseOptions?: Sse.DecodeOptions | undefined
+        } | undefined
+      ) {
+        let httpRequest = HttpClientRequest.make(endpoint.method)(endpoint.path)
+        let clientPath = declaredPath
+
+        if (request !== undefined) {
+          // params
+          if (encodeParams !== undefined) {
+            const params = (yield* encodeParams(request.params)) as Record<string, string>
+            const path = makeUrl(params)
+            httpRequest = HttpClientRequest.setUrl(httpRequest, path)
+            clientPath = redactsPath
+              ? {
+                template: endpoint.path,
+                path,
+                sent: fullPath(path),
+                redacted: fullPath(makeUrl(params, redactedParams.all ? "*" : redactedParams.names))
+              }
+              : { template: endpoint.path, path }
+          }
+
+          // payload
+          if (streamPayloadEncoder !== undefined && Stream.isStream(request.payload)) {
+            const context = yield* Effect.context<never>()
+            httpRequest = HttpClientRequest.setBody(
+              httpRequest,
+              HttpBody.stream(
+                Stream.provideContext(
+                  streamPayloadEncoder.encode(request.payload),
+                  context as Context.Context<unknown>
+                ),
+                streamPayloadEncoder.contentType
+              )
+            )
+          } else if (encodePayload !== undefined) {
+            if (HttpMethod.hasBody(endpoint.method)) {
+              if (request.payload instanceof FormData) {
+                httpRequest = HttpClientRequest.bodyFormData(httpRequest, request.payload)
+              } else {
+                const body = (yield* encodePayload(request.payload)) as HttpBody.HttpBody
+                httpRequest = HttpClientRequest.setBody(httpRequest, body)
+              }
+            } else {
+              const urlParams = (yield* encodePayload(request.payload)) as Record<string, string>
+              httpRequest = HttpClientRequest.appendUrlParams(httpRequest, urlParams)
+            }
+          } else if (streamPayloadEncoder !== undefined) {
+            return yield* new Schema.SchemaError(
+              new SchemaIssue.InvalidValue({ message: "Expected a Stream payload" }, request.payload)
+            )
+          }
+
+          // headers
+          if (encodeHeaders !== undefined) {
+            const headers = (yield* encodeHeaders(request.headers)) as Record<string, string>
+            httpRequest = HttpClientRequest.setHeaders(httpRequest, headers)
+          }
+
+          // query
+          if (encodeQuery !== undefined) {
+            const query = (yield* encodeQuery(request.query)) as Record<string, string>
+            httpRequest = HttpClientRequest.appendUrlParams(httpRequest, query)
+          }
+        }
+
+        if (upgrade !== undefined) {
+          httpRequest = HttpClientRequest.upgrade(httpRequest, upgrade.protocol)
+        }
+
+        const execute = executeMiddleware(
+          group,
+          endpoint,
+          httpRequest,
+          clientPath,
+          middlewareKeys,
+          middlewareKeys.length - 1
+        )
+        const named = redactedNames === undefined ? execute : withRedactedNames(execute, redactedNames)
+        const response = yield* (clientPath.redacted === undefined
+          ? named
+          : Effect.provideService(named, CurrentClientPath, withoutTemplate(clientPath)))
+
+        if (request?.responseMode === "response-only") {
+          return response
+        }
+
+        const decoded = decodeEndpointResponse(response, request?.sseOptions)
+        const value = yield* (options.transformResponse === undefined
+          ? decoded
+          : options.transformResponse(decoded))
+
+        return request?.responseMode === "decoded-and-response" ? [value, response] : value
+      })
+    }
+
     HttpApi.reflect(api, {
       predicate: options?.predicate,
       onGroup(onGroupOptions) {
         options.onGroup?.(onGroupOptions)
       },
       onEndpoint(onEndpointOptions) {
-        const { group, endpoint, mergedAnnotations } = onEndpointOptions
-        const parseOptions = HttpApi.getSlotParseOptions(mergedAnnotations)
-        const makeUrl = compilePath(endpoint.path, endpoint.params)
-        const upgrade = getUpgradeSuccessSchema(endpoint)
-        const decodeEndpointResponse = makeEndpointDecoder(onEndpointOptions)
-
-        const encodeParams = UndefinedOr.map(
-          endpoint.params,
-          (schema) => Schema.encodeUnknownEffect(schema, parseOptions.params)
-        )
-
-        const payloadSchemas: Array<Schema.Top> = []
-        let streamPayload: StreamPayloadSchema | undefined
-        for (const schema of HttpApiEndpoint.getPayloadSchemas(endpoint)) {
-          if (HttpApiSchema.isStreamUint8Array(schema) || HttpApiSchema.isStreamNdjson(schema)) {
-            streamPayload = schema
-          } else {
-            payloadSchemas.push(schema)
-          }
-        }
-        const streamPayloadEncoder = UndefinedOr.map(streamPayload, (schema) => ({
-          contentType: schema.contentType,
-          encode: makeStreamPayloadEncoder(schema, parseOptions.payload)
-        }))
-        const encodePayload = Arr.isArrayNonEmpty(payloadSchemas) ?
-          Schema.encodeUnknownEffect(
-            HttpMethod.hasBody(endpoint.method)
-              ? getEncodePayloadSchema(payloadSchemas, endpoint.method)
-              : Schema.Union(payloadSchemas),
-            parseOptions.payload
-          ) :
-          undefined
-
-        const encodeHeaders = UndefinedOr.map(
-          endpoint.headers,
-          (schema) => Schema.encodeUnknownEffect(schema, parseOptions.headers)
-        )
-        const encodeQuery = UndefinedOr.map(
-          endpoint.query,
-          (schema) => Schema.encodeUnknownEffect(schema, parseOptions.query)
-        )
-
-        const middlewareKeys = Array.from(onEndpointOptions.middleware, (tag) => `${tag.key}/Client`)
-        const redactedNames = HttpApi.getEndpointRedactedNames(api, group, endpoint)
-        const redactedParams = HttpApi.getEndpointRedactedParams(api, group, endpoint)
-        // Names declared on the API or group may belong to other endpoints.
-        const redactsPath = redactedParams.all ||
-          redactedParams.names.some((name) => endpoint.path.includes(`:${name}`))
-
-        const declaredPath: ClientPath = { template: endpoint.path, path: endpoint.path }
-
-        const endpointFn = Effect.fnUntraced(function*(
-          request: {
-            readonly params: Record<string, string> | undefined
-            readonly query: unknown
-            readonly payload: unknown
-            readonly headers: Record<string, string> | undefined
-            readonly responseMode?: HttpApiEndpoint.ClientResponseMode
-            readonly sseOptions?: Sse.DecodeOptions | undefined
-          } | undefined
-        ) {
-          let httpRequest = HttpClientRequest.make(endpoint.method)(endpoint.path)
-          let clientPath = declaredPath
-
-          if (request !== undefined) {
-            // params
-            if (encodeParams !== undefined) {
-              const params = (yield* encodeParams(request.params)) as Record<string, string>
-              const path = makeUrl(params)
-              httpRequest = HttpClientRequest.setUrl(httpRequest, path)
-              clientPath = redactsPath
-                ? {
-                  template: endpoint.path,
-                  path,
-                  sent: fullPath(path),
-                  redacted: fullPath(makeUrl(params, redactedParams.all ? "*" : redactedParams.names))
-                }
-                : { template: endpoint.path, path }
-            }
-
-            // payload
-            if (streamPayloadEncoder !== undefined && Stream.isStream(request.payload)) {
-              const context = yield* Effect.context<never>()
-              httpRequest = HttpClientRequest.setBody(
-                httpRequest,
-                HttpBody.stream(
-                  Stream.provideContext(
-                    streamPayloadEncoder.encode(request.payload),
-                    context as Context.Context<unknown>
-                  ),
-                  streamPayloadEncoder.contentType
-                )
-              )
-            } else if (encodePayload !== undefined) {
-              if (HttpMethod.hasBody(endpoint.method)) {
-                if (request.payload instanceof FormData) {
-                  httpRequest = HttpClientRequest.bodyFormData(httpRequest, request.payload)
-                } else {
-                  const body = (yield* encodePayload(request.payload)) as HttpBody.HttpBody
-                  httpRequest = HttpClientRequest.setBody(httpRequest, body)
-                }
-              } else {
-                const urlParams = (yield* encodePayload(request.payload)) as Record<string, string>
-                httpRequest = HttpClientRequest.appendUrlParams(httpRequest, urlParams)
-              }
-            } else if (streamPayloadEncoder !== undefined) {
-              return yield* new Schema.SchemaError(
-                new SchemaIssue.InvalidValue({ message: "Expected a Stream payload" }, request.payload)
-              )
-            }
-
-            // headers
-            if (encodeHeaders !== undefined) {
-              const headers = (yield* encodeHeaders(request.headers)) as Record<string, string>
-              httpRequest = HttpClientRequest.setHeaders(httpRequest, headers)
-            }
-
-            // query
-            if (encodeQuery !== undefined) {
-              const query = (yield* encodeQuery(request.query)) as Record<string, string>
-              httpRequest = HttpClientRequest.appendUrlParams(httpRequest, query)
-            }
-          }
-
-          if (upgrade !== undefined) {
-            httpRequest = HttpClientRequest.upgrade(httpRequest, upgrade.protocol)
-          }
-
-          const execute = executeMiddleware(
-            group,
-            endpoint,
-            httpRequest,
-            clientPath,
-            middlewareKeys,
-            middlewareKeys.length - 1
-          )
-          const named = redactedNames === undefined ? execute : withRedactedNames(execute, redactedNames)
-          const response = yield* (clientPath.redacted === undefined
-            ? named
-            : Effect.provideService(named, CurrentClientPath, withoutTemplate(clientPath)))
-
-          if (request?.responseMode === "response-only") {
-            return response
-          }
-
-          const decoded = decodeEndpointResponse(response, request?.sseOptions)
-          const value = yield* (options.transformResponse === undefined
-            ? decoded
-            : options.transformResponse(decoded))
-
-          return request?.responseMode === "decoded-and-response" ? [value, response] : value
-        })
-
+        // Compiling the schemas is expensive, and most callers use few of the endpoints.
+        let endpointFn: ReturnType<typeof makeEndpointFn> | undefined
         options.onEndpoint({
           ...onEndpointOptions,
-          endpointFn
+          endpointFn: (request: Parameters<ReturnType<typeof makeEndpointFn>>[0]) =>
+            Effect.suspend(() => (endpointFn ??= makeEndpointFn(onEndpointOptions))(request))
         })
       }
     })
