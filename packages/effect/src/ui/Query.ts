@@ -4464,7 +4464,7 @@ interface Entry {
   reached: number
   /** Hydrated, and nothing has fetched or written it since. Only means something while the window is open. */
   hydrated: boolean
-  /** The previous Success was explicitly cleared. If this fetch fails, a list keeps no pages. */
+  /** The latest fetch ran `clearSuccess`. The server tells the client to drop what it saved. */
   cleared: boolean
   // -- infinite queries only --
   /** The page count a running or owed walk loads to. */
@@ -5236,7 +5236,8 @@ const listOps: ListOps = {
       const error = out.cause === undefined
         ? undefined
         : Cause.findErrorOption(out.cause)
-      if (fetch.append && !entry.cleared) {
+      // With no pages held, a cleared list included, a failure keeps no partial walk.
+      if (fetch.append && held > 0) {
         if (failed === undefined && previous?._tag === "Success") {
           entry.result = AsyncResult.success(out.pages, {
             timestamp: previous.timestamp
@@ -5248,7 +5249,7 @@ const listOps: ListOps = {
           entry.moreError = { error: error.value }
         }
       } else if (
-        failed === undefined || (!entry.cleared && out.failedAt! >= held && out.failedAt! > 0)
+        failed === undefined || (held > 0 && out.failedAt! >= held)
       ) {
         env.store(
           entry,
@@ -5816,10 +5817,8 @@ const buildCache = (
       }
       if (entry?.def.refetchOnInvalidate) entry.direct ??= build
     } else if (!build.closed) {
-      if (!attached.has(build)) {
-        attached.add(build)
-        build.listeners.add(buildClosed)
-      }
+      attached.add(build)
+      build.listeners.add(buildClosed)
       if (entry?.def.refetchOnInvalidate && !entry.direct) {
         entry.builds ??= new Set()
         entry.builds.add(build)
@@ -6217,7 +6216,7 @@ const buildCache = (
       watcher
     }
     entry.fetch = fetch
-    entry.cleared = invalidation && entry.result === undefined
+    entry.cleared = false
     // An ordinary fetch of an entry nobody has watched earns a new idle lifetime, counted from its settle.
     if (!restart && !invalidation && !entry.wasWatched) entry.idleDeadline = undefined
     const live = entry.def.live
@@ -6442,28 +6441,9 @@ const buildCache = (
     resumeAll(entry.waiters, callerExit(exit))
     afterFetch(entry, stored, defect)
   }
-  /** A patch delays the stored fetch, but its command may be queued behind a waiting `get`. */
-  const deferFetch = (entry: Entry, fetch: FetchRec): void => {
-    holdBack(entry, fetch.trigger, fetch.watcher)
-    entry.deferredParent ??= fetch.parent
-    // Restart a list walk from its first page on release. A dropped append stays a held load more.
-    if (entry.def.list !== undefined && !fetch.append) {
-      countRestart(entry)
-      entry.heldRestart = true
-    }
-    if (entry.waiters.size === 0) return
-    const waiters = Array.from(entry.waiters)
-    entry.waiters.clear()
-    const build = waiters.find((waiter) => !waiter.build.closed)?.build
-    if (build === undefined) {
-      for (const waiter of waiters) waiter.resume(Exit.interrupt())
-    } else {
-      startShared(entry, build, waiters, true)
-    }
-  }
   /**
    * Restarts under a watcher or waiter, then the oldest idle provider for an invalidation.
-   * Otherwise the fetch keeps its own build or reverts if it closed.
+   * Otherwise the fetch keeps its own build or reverts if it closed. A live patch holds the restart until its release.
    */
   const replaceFetch = (
     entry: Entry,
@@ -6477,9 +6457,23 @@ const buildCache = (
       (invalidation && isIdle(entry) ? idleBuild(entry) : undefined) ??
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
-    // An open stream can lose its owner while a patch still holds back its replacement.
     if (hasLive(entry)) {
-      deferFetch(entry, fetch)
+      holdBack(entry, fetch.trigger, fetch.watcher)
+      entry.deferredParent ??= fetch.parent
+      // Restart a list walk from its first page on release. A dropped append stays a held load more.
+      if (entry.def.list !== undefined && !fetch.append) {
+        countRestart(entry)
+        entry.heldRestart = true
+      }
+      // The patch's command may be queued behind a waiting `get`, so those get a caller-only fetch.
+      const waiters = Array.from(entry.waiters)
+      const waiting = waiters.find((waiter) => !waiter.build.closed)?.build
+      if (waiting === undefined) {
+        resumeAll(entry.waiters, Exit.interrupt())
+      } else {
+        entry.waiters.clear()
+        startShared(entry, waiting, waiters, true)
+      }
       return emit(entry)
     }
     countRestart(entry)
@@ -7031,22 +7025,20 @@ const buildCache = (
     entry.touched = ++queryCore.sequence.last
     const invalidation = cause === "invalidation"
     const idle = invalidation && isIdle(entry)
-    const owner = idle ? idleBuild(entry) : undefined
-    const keepFetch = idle && entry.fetch !== undefined && entry.def.live === undefined && !entry.fetch.build.closed
-    if ((owner !== undefined || keepFetch) && entry.def.list && entry.result !== undefined) {
-      // Capture the walk length before clearing. A restart keeps this target.
-      entry.target = Math.max(entry.target ?? 0, entry.def.list.ops.heldPages(entry).length)
-    }
+    const running = entry.def.live === undefined ? entry.fetch?.build : undefined
+    // A prefetch in flight restarts under its own build, even without `refetchOnInvalidate`.
+    const owner = idle ? idleBuild(entry) ?? (running?.closed ? undefined : running) : undefined
     if (invalidation) entry.obsolete = true
     if (invalidation && entry.def.clearOnInvalidate === true) {
       // Optimistic patches keep their in-memory base until the confirming
       // fetch, but an older persisted Success must not survive this invalidation.
       removeSaved(entry)
       if (idle && entry.patches.length === 0) {
-        if (owner === undefined && !keepFetch) return removeEntry(entry)
+        if (owner === undefined) return removeEntry(entry)
+        // The next walk still loads as many pages as the list held.
+        if (entry.def.list) entry.target = Math.max(entry.target ?? 0, entry.def.list.ops.heldPages(entry).length)
         entry.result = undefined
         entry.handoff = false
-        entry.cleared = true
       }
     }
     if (entry.result === undefined && entry.fetch === undefined && owner === undefined) return
@@ -7361,14 +7353,9 @@ const buildCache = (
           )
         }
       }
-      // No stored fetch runs on an entry with a live patch. `get` callers waiting on it get a caller-only fetch.
-      const fetch = entry.fetch
-      if (fetch !== undefined) {
-        dropFetch(entry, fetch)
-        deferFetch(entry, fetch)
-      }
-      // A live patch delays eviction. Its release checks the original deadline.
-      emit(entry)
+      // No stored fetch runs under a live patch, which also delays eviction. Its release checks the original deadline.
+      if (entry.fetch !== undefined) replaceFetch(entry, entry.fetch, entry.fetch.parent)
+      else emit(entry)
     }
     let awaited: Await | undefined
     let awaitedEntries: ReadonlyArray<AwaitedEntry> | undefined
