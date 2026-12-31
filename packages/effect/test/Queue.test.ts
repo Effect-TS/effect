@@ -276,6 +276,39 @@ describe("Queue", () => {
       }))
   }
 
+  it.effect.each(["offer", "offerAll"] as const)(
+    "a resumed producer's next %s goes behind the offers still pending",
+    (method) =>
+      Effect.gen(function*() {
+        const queue = yield* Queue.bounded<number>(3)
+        const offer = (n: number): Effect.Effect<unknown> =>
+          method === "offer" ? Queue.offer(queue, n) : Queue.offerAll(queue, [n])
+        yield* Queue.offerAll(queue, [0, 1, 2])
+        const first = yield* Effect.forkChild(Effect.andThen(offer(3), offer(5)), { startImmediately: true })
+        const second = yield* Effect.forkChild(offer(4), { startImmediately: true })
+
+        assert.deepStrictEqual(yield* Queue.takeAll(queue), [0, 1, 2])
+        yield* Fiber.joinAll([first, second])
+        assert.deepStrictEqual(yield* Queue.takeAll(queue), [3, 4, 5])
+      })
+  )
+
+  it.effect("a resumed producer that waits for several messages gets the ones admitted after it", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(4)
+      yield* Queue.offerAll(queue, [0, 0, 0, 0])
+      const batch = yield* Queue.offer(queue, 3).pipe(
+        Effect.andThen(Queue.takeN(queue, 4)),
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Effect.forkChild(Queue.offerAll(queue, [4, 5]), { startImmediately: true })
+      yield* Effect.forkChild(Queue.offer(queue, 6), { startImmediately: true })
+
+      yield* Queue.takeAll(queue)
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow
+      assert.deepStrictEqual(batch.pollUnsafe(), Exit.succeed([3, 4, 5, 6]))
+    }))
+
   it.effect("takeN", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.unbounded<number>()
