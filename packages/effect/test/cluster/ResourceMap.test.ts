@@ -99,6 +99,21 @@ describe("ResourceMap", () => {
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getter)))
     }))
 
+  it.effect("closing the map during a lookup's first run interrupts the lookup", () =>
+    Effect.gen(function*() {
+      const mapScope = yield* Scope.make()
+      let finalized = 0
+      const map = yield* ResourceMap.make((_key: string) =>
+        Effect.gen(function*() {
+          yield* Effect.addFinalizer(() => Effect.sync(() => finalized++))
+          yield* Effect.forkDetach(Scope.close(mapScope, Exit.void), { startImmediately: true })
+          return yield* Effect.never
+        })
+      ).pipe(Scope.provide(mapScope))
+      assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(map.get("key"))))
+      assert.strictEqual(finalized, 1)
+    }))
+
   it.effect("a value visible to getUnsafe survives its only get being interrupted", () =>
     Effect.gen(function*() {
       const orphaned: Array<number> = []

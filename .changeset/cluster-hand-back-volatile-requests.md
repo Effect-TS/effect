@@ -11,3 +11,5 @@ This reverses the documented contract of `ClusterSchema.InterruptOnTermination`,
 - An interrupted non-persisted handler runs again on the next owner, and a stream starts again from the beginning. Make these handlers safe to repeat, as was already needed after `RunnerUnavailable`.
 - Callers that relied on the interrupt to notice a shard move now keep waiting for the next owner. Use `Effect.timeout` to limit the wait.
 - If the caller's own runner is shutting down, the request fails with `EntityNotAssignedToRunner`. Handle that error instead of an interrupt.
+
+A non-persisted request sent with `discard: true` is still not sent again once its entity has accepted it, because no caller is waiting for the reply.

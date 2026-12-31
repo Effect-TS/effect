@@ -134,7 +134,9 @@ export const Uninterruptible = Context.Reference<boolean | "client" | "server">(
  * on their own. Persisted requests resume under the next owner without saving
  * the interruption as a reply. Non-persisted requests are sent to the next
  * owner, where they start from the beginning. If the caller's own runner is
- * shutting down, they fail with `EntityNotAssignedToRunner` instead.
+ * shutting down, they fail with `EntityNotAssignedToRunner` instead. A
+ * non-persisted request sent with `discard: true` is not sent again once its
+ * entity has accepted it, because no caller is waiting for the reply.
  *
  * Server-side `Uninterruptible` takes precedence over this annotation.
  *
