@@ -202,12 +202,7 @@ export const makeEncodedStorage: (options?: {
     setIdleTimeout === undefined ? effect : whenTopLevel(
       Effect.andThen(
         withTracerDisabled(setIdleTimeout),
-        Effect.uninterruptibleMask((restore) =>
-          Effect.flatMap(
-            Effect.forkChild(keepAlive),
-            (fiber) => Effect.ensuring(restore(effect), Fiber.interrupt(fiber))
-          )
-        )
+        Effect.acquireUseRelease(Effect.forkChild(keepAlive), () => effect, Fiber.interrupt)
       ),
       effect
     )
