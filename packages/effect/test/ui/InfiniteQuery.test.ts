@@ -142,7 +142,7 @@ const moreOf = <R extends Query.Query.Any>(
   })
 
 describe("Query lists", () => {
-  it.effect("an idle refetch walks exactly the pages held before clearing, even across a restart", () => {
+  it.effect("a cleared idle list replaces all held pages on restart or none on failure", () => {
     const { ListMessages, db, provide } = makeList({ clearOnInvalidate: true, refetchOnInvalidate: true })
     return Effect.gen(function*() {
       db.delay = 0
@@ -156,16 +156,9 @@ describe("Query lists", () => {
       yield* ListMessages.invalidate()
       yield* advance(20)
       assert.strictEqual(show(yield* ListMessages.peek(room)), "b0,b1")
-    }).pipe(provide)
-  })
 
-  it.effect("clearing a pending refetch after unsubscribe discards partial pages on failure", () => {
-    const { ListMessages, db, provide } = makeList({ clearOnInvalidate: true, refetchOnInvalidate: true })
-    return Effect.gen(function*() {
-      db.delay = 0
-      yield* ListMessages.get(room)
-      yield* ListMessages.loadMore(room)
-      db.delay = 10
+      // Invalidate on both sides of unsubscribe. Only the idle invalidation clears the list.
+      const before = (yield* TestQuery.fetches).length
       db.fail.add(1)
       yield* Effect.scoped(Effect.gen(function*() {
         const next = yield* Stream.toPull(ListMessages.changes(room))
@@ -176,7 +169,7 @@ describe("Query lists", () => {
       assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial waiting")
       yield* advance(20)
       assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial")
-      assert.deepStrictEqual((yield* pagesLog).slice(2), ["invalidation@0", "invalidation@1"])
+      assert.deepStrictEqual((yield* pagesLog).slice(before), ["invalidation@0", "invalidation@1"])
     }).pipe(provide)
   })
 
