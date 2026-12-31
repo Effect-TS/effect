@@ -765,6 +765,7 @@ export const makeEncodedStorage: (options?: {
   type UnprocessedFilters = ReturnType<typeof unprocessedFilters>
 
   const getUnprocessedMessagesForDialect = sql.onDialectOrElse({
+    // One autocommit statement, not a transaction, so it needs no idle timeout.
     pg: () => (shardIds: ReadonlyArray<string>, now: number, filters: UnprocessedFilters) =>
       sql<MessageJoinRow>`
         WITH messages AS (
