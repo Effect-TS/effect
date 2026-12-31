@@ -181,34 +181,24 @@ describe("Inspector", () => {
   })
 
   it("links a query change back to the issuing Command before it starts", () => {
+    const [save] = load("open").updates("Editor[n2]", "ClickedSave")
     const inspector = Inspector.make()
-    const base = { session: "s", path: "/App", instance: 1, component: "App", at: 0 }
-    inspector.ingest([
-      {
-        ...base,
-        _tag: "Update",
-        seq: 1,
-        source: { _tag: "Dispatch" },
-        message: null,
-        props: null,
-        model: null,
-        commands: [{ _tag: "Effect", name: "Hold", group: null, args: null }],
-        events: [],
-        lists: [],
-        sends: []
-      },
-      {
-        ...base,
-        _tag: "QueryChanged",
-        seq: 2,
-        name: "albums",
-        result: [],
-        run: { issued: { seq: 1, index: 0 }, phase: "optimistic" }
-      }
-    ])
+    const seq = save.seq + 1
+    inspector.ingest([save, {
+      _tag: "QueryChanged",
+      session: save.session,
+      path: save.path,
+      instance: save.instance,
+      component: save.component,
+      at: save.at,
+      seq,
+      name: "notes",
+      result: [],
+      run: { issued: { seq: save.seq, index: 0 }, phase: "optimistic" }
+    }])
     const session = inspector.sessions()[0]
-    assert.deepStrictEqual(session.back(2), [{ rel: "issued", seq: 1, index: 0 }])
-    assert.deepStrictEqual(session.forward(1), [{ rel: "issued", seq: 2, index: 0 }])
+    assert.deepStrictEqual(session.back(seq), [{ rel: "issued", seq: save.seq, index: 0 }])
+    assert.deepStrictEqual(session.forward(save.seq), [{ rel: "issued", seq, index: 0 }])
   })
 
   it("keeps each interruption reason, and gives no start to a run the log has none for", () => {

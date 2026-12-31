@@ -18,7 +18,7 @@ import type { Duration } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Query, QueryEntity, QueryPersistence } from "effect/ui"
+import { Query, QueryPersistence } from "effect/ui"
 import { TestHost, TestQuery } from "effect/ui/testing"
 
 const User = Schema.Struct({ id: Schema.String, name: Schema.String })
@@ -1021,115 +1021,6 @@ describe("Query", () => {
         yield* advance(10)
         assert.deepStrictEqual(back.seen, ["Carol"])
       }).pipe(Effect.provide(session))
-    }).pipe(Effect.provide(KeyValueStore.layerMemory))
-  })
-
-  it.effect("record invalidation clears only matching persisted results across reloads", () => {
-    const Person = QueryEntity.make("Person", { schema: User, key: "id" })
-    class Search extends Query.Service<Search>()("users/Search", {
-      args: { name: Schema.String },
-      success: Schema.Array(Person),
-      staleTime: "Infinity",
-      clearOnInvalidate: true,
-      persist: true
-    }) {
-      static readonly layer = this.toLayer(({ name }) => Effect.succeed([{ id: name === "Ann" ? "1" : "2", name }]))
-    }
-    class Detail extends Query.Service<Detail>()("users/Detail", {
-      success: Person,
-      staleTime: "Infinity",
-      persist: true
-    }) {}
-    const ann = { name: "Ann" }
-    const bob = { name: "Bob" }
-    return Effect.gen(function*() {
-      const session = yield* persisted(
-        Layer.merge(Search.layer, Detail.toLayer(() => Effect.succeed({ id: "1", ...ann })))
-      )
-      yield* Effect.all([Search.get(ann), Search.get(bob), Detail.get({})]).pipe(Effect.provide(session))
-      yield* Query.invalidate(QueryEntity.record(Person, "1")).pipe(Effect.provide(session))
-      yield* Effect.gen(function*() {
-        assert.deepStrictEqual(yield* Search.peek(ann), AsyncResult.initial())
-        assert.strictEqual((yield* Search.peek(bob))._tag, "Success")
-        assert.strictEqual((yield* Detail.peek({}))._tag, "Success")
-      }).pipe(Effect.provide(session))
-    }).pipe(Effect.provide(KeyValueStore.layerMemory))
-  })
-
-  it.effect("record invalidation clears persisted data even when hydration supplied a different person", () => {
-    const Person = QueryEntity.make("Person", { schema: User, key: "id" })
-    class Current extends Query.Service<Current>()("Current", {
-      success: Person,
-      staleTime: "Infinity",
-      persist: true,
-      clearOnInvalidate: true
-    }) {}
-    const bob = { id: "2", name: "Bob" }
-    return Effect.gen(function*() {
-      const session = yield* persisted(Current.toLayer(() => Effect.succeed({ id: "1", name: "Ann" })))
-      yield* Current.get({}).pipe(Effect.provide(session))
-      yield* Effect.gen(function*() {
-        const cache = Query.internals(yield* Query.Cache)
-        cache.hydrate({ Current: [["{}", 0, bob, 0]] })
-        cache.closeWindow()
-        assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Current.peek({})), bob)
-        yield* Query.invalidate(QueryEntity.record(Person, "1"))
-        assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Current.peek({})), bob)
-      }).pipe(Effect.provide(session))
-      assert.deepStrictEqual(yield* Current.peek({}).pipe(Effect.provide(session)), AsyncResult.initial())
-    }).pipe(Effect.provide(KeyValueStore.layerMemory))
-  })
-
-  it.effect("writing another record during refetch cannot persist a cleared result again", () => {
-    const Person = QueryEntity.make("Person", { schema: User, key: "id" })
-    class People extends Query.Service<People>()("users/People", {
-      success: Schema.Array(Person),
-      staleTime: "Infinity",
-      persist: true,
-      clearOnInvalidate: true
-    }) {}
-    const people = [{ id: "1", name: "Ann" }, { id: "2", name: "Bob" }]
-    let online = true
-    const fetch = () => online ? Effect.succeed(people) : Effect.never
-    return Effect.gen(function*() {
-      const session = yield* persisted(People.toLayer(fetch))
-      yield* Effect.gen(function*() {
-        yield* People.get({})
-        const cache = Query.internals(yield* Query.Cache)
-        const handle = cache.watch(Query.defOf(People), {}, fetch, () => {})
-        online = false
-        yield* Query.invalidate(QueryEntity.record(Person, "1"))
-        cache.beginRun({ command: "Rename", invalidates: [] }).finish({
-          _tag: "Success",
-          writes: [QueryEntity.set(Person, { id: "2", name: "Robert" })]
-        })
-        handle.unregister()
-      }).pipe(Effect.provide(session))
-      assert.deepStrictEqual(yield* People.peek({}).pipe(Effect.provide(session)), AsyncResult.initial())
-    }).pipe(Effect.provide(KeyValueStore.layerMemory))
-  })
-
-  it.effect("record invalidation clears a persisted success after a failed refresh", () => {
-    const Person = QueryEntity.make("Person", { schema: User, key: "id" })
-    class Detail extends Query.Service<Detail>()("users/Detail", {
-      success: Person,
-      error: Schema.String,
-      staleTime: 0,
-      persist: true,
-      clearOnInvalidate: true
-    }) {}
-    return Effect.gen(function*() {
-      let online = true
-      const session = yield* persisted(
-        Detail.toLayer(() => online ? Effect.succeed({ id: "1", name: "Ann" }) : Effect.fail("offline"))
-      )
-      yield* Effect.gen(function*() {
-        yield* Detail.get({})
-        online = false
-        yield* Effect.flip(Detail.get({}))
-        yield* Query.invalidate(QueryEntity.record(Person, "1"))
-      }).pipe(Effect.provide(session))
-      assert.deepStrictEqual(yield* Detail.peek({}).pipe(Effect.provide(session)), AsyncResult.initial())
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
