@@ -942,16 +942,15 @@ interface Draining {
   send(data: string | Uint8Array<ArrayBuffer>, onSent: (cause?: Error | null) => void): void
 }
 
-// The standard `send` reports nothing, so only the `ws` package, recognised by
-// its `pause` method, can be waited on. Bun's replacement for server side `ws`
-// sockets has no `pause`, and must not wait: it drops pending callbacks when
-// the socket closes.
+// The standard `send` reports nothing. Bun's native client exposes `pause`,
+// but its one-argument `send` ignores callbacks. Only wait on pausable
+// implementations with the callback form of `send` (such as the `ws` package).
 //
 // Once closing, `ws` counts the frames it discards as buffered, and only
 // reports an error when given a callback. Do not wait, so the reader reports
 // the close instead.
 const needsDrain = (ws: WebSocketLike): ws is WebSocketLike & Draining =>
-  isPausable(ws) && ws.readyState === 1 && (ws as any).bufferedAmount > defaultHighWaterMark
+  isPausable(ws) && ws.send.length > 1 && ws.readyState === 1 && (ws as any).bufferedAmount > defaultHighWaterMark
 
 // `ws` sends frames in order, so the callback of this frame reports that the
 // transport has taken everything buffered before it.

@@ -301,6 +301,28 @@ describe("Socket", () => {
         }))
     }
 
+    it.effect("does not wait for a send callback on a pausable standard WebSocket", () =>
+      Effect.gen(function*() {
+        class StandardPausableWebSocket extends PausableTestWebSocket {
+          override send(data?: unknown): void {
+            this.sent.push(data)
+          }
+        }
+        const ws = new StandardPausableWebSocket(Latch.makeUnsafe(false))
+        ws.readyState = 1
+        ws.bufferedAmount = 64 * 1024 + 1
+        const socket = yield* Socket.fromWebSocket(Effect.succeed(ws))
+        yield* socket.reader
+        const { write, writeAll } = yield* socket.writer
+        const written = yield* write("a").pipe(Effect.forkChild({ startImmediately: true }))
+        assert.isDefined(written.pollUnsafe())
+        yield* Fiber.join(written)
+        const batch = yield* writeAll(["b", "c"]).pipe(Effect.forkChild({ startImmediately: true }))
+        assert.isDefined(batch.pollUnsafe())
+        yield* Fiber.join(batch)
+        assert.deepStrictEqual(ws.sent, ["a", "b", "c"])
+      }))
+
     it.effect("waits for a backed up pausable socket to drain", () =>
       Effect.gen(function*() {
         const ws = new PausableTestWebSocket(Latch.makeUnsafe(false))
