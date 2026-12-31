@@ -3,6 +3,7 @@ import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, References } from "effect"
 import { Reactivity } from "effect/reactivity"
+import { SqlClient } from "effect/sql"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
@@ -608,15 +609,20 @@ describe("Client", { concurrent: false }, () => {
       assert.deepStrictEqual(yield* backup`SELECT * FROM test`, [{ id: 1 }])
     }).pipe(Effect.provide(Reactivity.layer)))
 
-  it.effect("fails backups inside a write transaction", () =>
+  it.effect("fails backups inside a transaction of a writable client", () =>
     Effect.gen(function*() {
       const sql = yield* makeClient
       yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
+      const refused = Effect.gen(function*() {
+        const error = yield* Effect.flip(sql.backup(sql.config.filename + ".backup"))
+        assert.instanceOf(error, SqlError)
+        assert.strictEqual(error.reason.message, "Cannot back up inside a transaction of a writable client")
+        yield* sql`INSERT INTO test DEFAULT VALUES`
+      })
 
-      const error = yield* sql.withTransaction(sql.backup(sql.config.filename + ".backup")).pipe(Effect.flip)
-      assert.instanceOf(error, SqlError)
-      assert.strictEqual(error.reason.message, "Cannot back up inside a write transaction")
-      assert.deepStrictEqual(yield* sql`SELECT * FROM test`, [])
+      yield* sql.withTransaction(refused)
+      yield* sql.withTransaction(refused).pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN"))
+      assert.deepStrictEqual(yield* sql`SELECT * FROM test`, [{ id: 1 }, { id: 2 }])
     }))
 
   it.effect("loads extensions inside transactions", () =>

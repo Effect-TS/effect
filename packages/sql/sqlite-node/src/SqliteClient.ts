@@ -383,7 +383,8 @@ export const make = (
       {
         [TypeId]: TypeId as TypeId,
         config: options,
-        // SQLite refuses to copy from a connection that holds the write lock, and Deno retries that forever.
+        // SQLite refuses to copy from a connection that holds the write lock. Node.js 26.14 and Deno then keep retrying.
+        // A transaction that has not written yet is refused too, because its next statement can take that lock.
         backup: (destination: string) =>
           withConnection((_, inTransaction) =>
             inTransaction && options.readonly !== true
@@ -391,7 +392,7 @@ export const make = (
                 new SqlError({
                   reason: new UnknownError({
                     cause: undefined,
-                    message: "Cannot back up inside a write transaction",
+                    message: "Cannot back up inside a transaction of a writable client",
                     operation: "backup"
                   })
                 })
