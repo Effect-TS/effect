@@ -156,7 +156,7 @@ export class ResourceMap<K, A, E> {
    */
   cancelPendingUnsafe(
     predicate: (key: K) => boolean,
-    onCancel: (key: K, lookup: Fiber.Fiber<unknown, unknown>) => void
+    onCancel: (scope: Scope.Scope, lookup: Fiber.Fiber<unknown, unknown>) => void
   ): void {
     const pending: Array<[K, Entry<A, E>]> = []
     for (const [key, entry] of this.entries.map) {
@@ -164,7 +164,7 @@ export class ResourceMap<K, A, E> {
     }
     for (const [key, entry] of pending) {
       this.deleteEntry(key, entry)
-      onCancel(key, entry.fiber)
+      onCancel(entry.scope, entry.fiber)
       this.cancelled.add(entry.fiber)
       entry.fiber.addObserver(() => this.cancelled.delete(entry.fiber))
       Deferred.doneUnsafe(entry.deferred, Exit.interrupt())

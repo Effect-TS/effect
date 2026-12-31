@@ -55,6 +55,7 @@ import { make as makeEntityId } from "./EntityId.ts"
 import * as Envelope from "./Envelope.ts"
 import { ActiveTeardowns, CurrentActiveTeardowns } from "./internal/activeTeardowns.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
+import { CurrentActivationScope } from "./internal/entityActivation.ts"
 import * as EntityManager from "./internal/entityManager.ts"
 import { EntityReaper } from "./internal/entityReaper.ts"
 import { hashString } from "./internal/hash.ts"
@@ -1764,9 +1765,10 @@ const make = Effect.gen(function*() {
               // for durable messages, we ignore interrupts on shutdown or as a
               // result of a shard being resassigned
               const caller = Context.getOption(entry.context, CurrentAddress).valueOrUndefined
+              const activation = Context.getOption(entry.context, CurrentActivationScope).valueOrUndefined
               const singletonShard = Context.getOption(entry.context, SingletonShardTag).valueOrUndefined
               const isTransientInterrupt = MutableRef.get(isShutdown) ||
-                (caller !== undefined && activeTeardowns.isActive(caller)) ||
+                (caller !== undefined && activeTeardowns.isActive(caller, activation)) ||
                 (singletonShard !== undefined && activeTeardowns.isShardActive(singletonShard))
               if (isTransientInterrupt && Context.get(entry.message.annotations, Persisted)) {
                 return Effect.void

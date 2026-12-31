@@ -13,3 +13,5 @@ This reverses the documented contract of `ClusterSchema.InterruptOnTermination`,
 - If the caller's own runner is shutting down, the request fails with `EntityNotAssignedToRunner`. Handle that error instead of an interrupt.
 
 A non-persisted request sent with `discard: true` is still not sent again once its entity has accepted it, because no caller is waiting for the reply.
+
+Also fix a new activation of an entity losing its explicit cancellations of persisted requests while the previous activation at the same address was still cleaning up.

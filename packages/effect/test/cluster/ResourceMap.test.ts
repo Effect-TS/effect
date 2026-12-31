@@ -102,7 +102,7 @@ describe("ResourceMap", () => {
   it.effect("cancels only matching pending lookups, and waits for their cleanup when closed", () =>
     Effect.gen(function*() {
       const lookups: Array<string> = []
-      const cancelled: Array<string> = []
+      let cancelled = 0
       const finishFirst = yield* Deferred.make<void>()
       const cleanup = yield* Deferred.make<void>()
       const mapScope = yield* Scope.make()
@@ -121,8 +121,8 @@ describe("ResourceMap", () => {
         (key) => Effect.forkChild(map.get(key), { startImmediately: true })
       )
 
-      map.cancelPendingUnsafe((key) => key !== "keep", (key) => cancelled.push(key))
-      assert.deepStrictEqual(cancelled, ["cancel"])
+      map.cancelPendingUnsafe((key) => key !== "keep", () => cancelled++)
+      assert.strictEqual(cancelled, 1)
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiters[0])))
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiters[1])))
       assert.strictEqual(map.getUnsafe("ready"), 1)

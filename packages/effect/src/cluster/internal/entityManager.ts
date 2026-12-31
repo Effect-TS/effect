@@ -320,7 +320,7 @@ export const make = Effect.fnUntraced(function*<
       scope,
       Effect.sync(() => {
         // An entity that was still building never started its own teardown.
-        if (closeLatches.closing) activeTeardowns.releaseEntity(address)
+        if (closeLatches.closing) activeTeardowns.releaseActivation(scope)
         mailboxSeries?.remove()
         residentMailboxes.delete(activeRequests)
       })
@@ -704,7 +704,7 @@ export const make = Effect.fnUntraced(function*<
 
         return server.write
       }),
-      (release) => activeTeardowns.aroundEntity(address, release)
+      (release) => activeTeardowns.aroundActivation(scope, release)
     )
 
     function restart(cause: Cause.Cause<unknown>, rebuild: Effect.Effect<void>): Effect.Effect<void> {
@@ -793,7 +793,7 @@ export const make = Effect.fnUntraced(function*<
           activeServers.delete(address.entityId)
         }
         closeLatches.closing = true
-        activeTeardowns.acquireEntity(address)
+        activeTeardowns.acquireActivation(scope)
         retired.openUnsafe()
         drainingServers.set(address.entityId, state)
         return Effect.raceFirst(
@@ -1080,9 +1080,9 @@ export const make = Effect.fnUntraced(function*<
         // do not wait for its builder, which may never finish.
         entities.cancelPendingUnsafe(
           (address) => shardId[Equal.symbol](address.shardId),
-          (address, activation) => {
-            activeTeardowns.acquireEntity(address)
-            activation.addObserver(() => activeTeardowns.releaseEntity(address))
+          (scope, activation) => {
+            activeTeardowns.acquireActivation(scope)
+            activation.addObserver(() => activeTeardowns.releaseActivation(scope))
           }
         )
         const fibers = Arr.empty<Fiber.Fiber<void>>()

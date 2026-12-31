@@ -166,11 +166,12 @@ it.effect("does not leak teardown membership when a rebuild is discarded", () =>
     })
     const { acquire } = yield* makeAcquire()
     const teardowns = new ActiveTeardowns()
-    const ref = yield* ResourceRef.from(parentScope, acquire, (release) => teardowns.aroundEntity(address, release))
+    const ref = yield* ResourceRef.from(parentScope, acquire, (release) =>
+      teardowns.aroundActivation(parentScope, release))
     assert.isDefined(ref.rebuildUnsafe({ from: 1 }))
-    assert.isFalse(teardowns.isActive(address))
+    assert.isFalse(teardowns.isActive(address, parentScope))
     yield* Scope.close(parentScope, Exit.void)
-    assert.isFalse(teardowns.isActive(address))
+    assert.isFalse(teardowns.isActive(address, parentScope))
   }))
 
 it.effect("does not leak teardown membership when a rebuild is interrupted", () =>
@@ -183,11 +184,15 @@ it.effect("does not leak teardown membership when a rebuild is interrupted", () 
     })
     const { acquire, releaseGate } = yield* makeAcquire({ gatedRelease: [1] })
     const teardowns = new ActiveTeardowns()
-    const ref = yield* ResourceRef.from(parentScope, acquire, (release) => teardowns.aroundEntity(address, release))
+    const ref = yield* ResourceRef.from(
+      parentScope,
+      acquire,
+      (release) => teardowns.aroundActivation(parentScope, release)
+    )
     const fiber = yield* Effect.forkChild(ref.rebuildUnsafe({ from: 1 })!)
     yield* Fiber.interrupt(fiber)
     yield* Deferred.succeed(releaseGate(1).open, void 0)
-    assert.isFalse(teardowns.isActive(address))
+    assert.isFalse(teardowns.isActive(address, parentScope))
   })))
 
 it.effect("stays rebuildable when a failed replacement cannot be released", () =>
