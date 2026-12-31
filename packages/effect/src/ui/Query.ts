@@ -6976,9 +6976,11 @@ const buildCache = (
     parent?: queryCore.SpanContext | undefined
   ): void => {
     entry.touched = ++seq
-    if (cause === "invalidation" && shouldClear(entry)) {
+    if (cause === "invalidation" && entry.def.clearOnInvalidate === true) {
+      // Optimistic patches keep their in-memory base until the confirming
+      // fetch, but an older persisted Success must not survive this invalidation.
       removeSaved(entry)
-      return removeEntry(entry)
+      if (shouldClear(entry)) return removeEntry(entry)
     }
     // A never-fetched entry is a no-op.
     if (entry.result === undefined && entry.fetch === undefined) return
