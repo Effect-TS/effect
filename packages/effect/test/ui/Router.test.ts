@@ -668,7 +668,7 @@ describe("Router", { concurrent: false }, () => {
       }).make({
         init: () => null,
         update: () => null,
-        view: (h) => h.el("p", AsyncResult.isSuccess(h.queries.saved) ? h.queries.saved.value : "loading")
+        view: (h) => h.el("p", AsyncResult.getOrElse(h.queries.saved, () => "loading"))
       })
       let cache: Query.Cache["Service"]
       const Shell = Component.define({

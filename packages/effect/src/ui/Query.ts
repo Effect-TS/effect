@@ -1398,7 +1398,8 @@ export interface StreamService<
  *   `refetchOnVisibility` and `refetchOnConnectivity` control whether a
  *   watched stream that ended or failed reopens on those signals.
  * - The stream stays open while the entry exists: it closes when the entry
- *   is collected, `idleTimeToLive` after it was last watched or asked for.
+ *   is collected, `idleTimeToLive` after its last watcher leaves. An entry
+ *   that was never watched counts from when it was last asked for.
  * - `invalidate` closes the stream, waits for its cleanup, and a watched
  *   entry or one with a waiting `get` opens a new one. With
  *   `refetchOnInvalidate: true`, idle entries also reopen while their
@@ -4435,8 +4436,8 @@ interface Entry {
   idleCancel: (() => void) | undefined
   /** Last unsubscribe sets the deadline even when a fetch or patch delays the timer. */
   idleDeadline: number | undefined
-  /** Whether the current idle deadline was set by the last watcher leaving. */
-  idleFromUnsubscribe: boolean
+  /** Set once the last watcher leaves. From then on only another unsubscribe moves the deadline. */
+  wasWatched: boolean
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
   intervalDue: number | undefined
@@ -4839,7 +4840,7 @@ interface CacheEnv {
   readonly isStale: (entry: Entry) => boolean
   readonly hasLive: (entry: Entry) => boolean
   readonly inWindow: (entry: Entry) => boolean
-  readonly cancelIdle: (entry: Entry) => void
+  readonly resetIdle: (entry: Entry) => void
   readonly emit: (entry: Entry) => void
   /** Runs `f` one scheduler step later. */
   readonly defer: (f: () => void) => void
@@ -5310,9 +5311,9 @@ const listOps: ListOps = {
     }
     const waiter: MoreWaiter = { build, resume }
     entry.moreWaiters.add(waiter)
-    env.cancelIdle(entry)
     const held = listHeldPages(entry).length
     const fetch = entry.fetch
+    if (fetch === undefined) env.resetIdle(entry)
     if (fetch !== undefined) {
       if (!fetch.append) entry.target = Math.max(entry.target ?? held, held + 1)
     } else if (
@@ -5712,7 +5713,7 @@ const buildCache = (
       handoff: false,
       idleCancel: undefined,
       idleDeadline: undefined,
-      idleFromUnsubscribe: false,
+      wasWatched: false,
       interval: undefined,
       intervalDue: undefined,
       intervalCancel: undefined,
@@ -5758,7 +5759,7 @@ const buildCache = (
     entry.build = undefined
     entry.offReactivity?.()
     dropFetch(entry)
-    cancelIdle(entry)
+    entry.idleCancel?.()
     stopInterval(entry)
     const byKey = index.get(entry.def.name)
     if (byKey !== undefined && byKey.get(entry.argsKey) === entry) {
@@ -5968,15 +5969,6 @@ const buildCache = (
   }
 
   // -- idle timer -------------------------------------------------------------
-  // Joining or replacing a fetch pauses eviction without losing the last unsubscribe time.
-  const cancelIdle = (
-    entry: Entry,
-    keepDeadline = (entry.fetch ?? entry.live) !== undefined || entry.idleFromUnsubscribe
-  ): void => {
-    entry.idleCancel?.()
-    entry.idleCancel = undefined
-    if (!keepDeadline) entry.idleDeadline = undefined
-  }
   const isIdle = (entry: Entry): boolean =>
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
     entry.moreWaiters.size === 0
@@ -5995,18 +5987,18 @@ const buildCache = (
       return removeEntry(entry)
     }
     const ttl = idleTtl(entry)
-    if (entry.idleCancel !== undefined || settleOnce || ttl === Infinity) return
+    if (settleOnce || ttl === Infinity) return
     const time = now()
     const remaining = (entry.idleDeadline ??= time + ttl) - time
     if (remaining <= 0) return removeEntry(entry)
-    // A read can move the deadline while the timer sleeps.
-    entry.idleCancel = timer(remaining, () => {
+    // Only removal cancels the timer. It wakes to check again, as the entry can be in use or its deadline later.
+    entry.idleCancel ??= timer(remaining, () => {
       entry.idleCancel = undefined
       afterQuiet(entry)
     })
   }
   const resetIdle = (entry: Entry): void => {
-    if (entry.idleDeadline !== undefined && !entry.idleFromUnsubscribe) {
+    if (entry.idleDeadline !== undefined && !entry.wasWatched) {
       entry.idleDeadline = now() + idleTtl(entry)
     }
   }
@@ -6157,7 +6149,7 @@ const buildCache = (
       isStale,
       hasLive,
       inWindow,
-      cancelIdle,
+      resetIdle,
       emit,
       defer,
       emitFetch,
@@ -6207,9 +6199,8 @@ const buildCache = (
     entry.fetch = fetch
     if (entry.def.refetchOnInvalidate && !build.closed) entry.build = build
     entry.cleared = trigger === "invalidation" && entry.result === undefined
-    if (!idleEligible(entry)) {
-      cancelIdle(entry, restart || invalidation || entry.idleFromUnsubscribe)
-    }
+    // An ordinary fetch of an entry nobody has watched earns a new idle lifetime, counted from its settle.
+    if (!restart && !invalidation && !entry.wasWatched) entry.idleDeadline = undefined
     const live = entry.def.live
     let body: () => Effect.Effect<any, any> = live === undefined
       ? () => build.fetcher(entry.args)
@@ -6644,8 +6635,6 @@ const buildCache = (
       active: true
     }
     entry.watchers.add(watcher)
-    entry.idleFromUnsubscribe = false
-    cancelIdle(entry)
     if (first && holds === 0) scheduleInterval(entry)
     return {
       logKey: () => logKeyOf(entry),
@@ -6661,7 +6650,7 @@ const buildCache = (
         entry.watchers.delete(watcher)
         if (entry.watchers.size > 0) return
         entry.idleDeadline = now() + idleTtl(entry)
-        entry.idleFromUnsubscribe = true
+        entry.wasWatched = true
         stopInterval(entry)
         entry.moreError = undefined
         if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {
@@ -6815,7 +6804,6 @@ const buildCache = (
     Effect.callback<any, any>((resume) => {
       const waiter: Waiter = { build, resume, shared: undefined }
       entry.waiters.add(waiter)
-      cancelIdle(entry)
       // During a list's append, the walk it waits for is owed.
       if (entry.fetch?.append) entry.owed ??= "get"
       // A reconnecting stream's next element answers it.
