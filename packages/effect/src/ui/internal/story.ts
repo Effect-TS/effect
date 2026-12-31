@@ -47,7 +47,7 @@ import {
   slotSegment
 } from "./paths.ts"
 import * as componentQueries from "./queries.ts"
-import { entities } from "./queryCore.ts"
+import { entities, successOf } from "./queryCore.ts"
 import type { ChildTarget } from "./scene.ts"
 import * as schedule from "./schedule.ts"
 import * as sharedReads from "./shared.ts"
@@ -1740,7 +1740,7 @@ export const awaitedLoaders = (
     const loaded = story.results?.[query.name]
     for (const { args, argsKey } of entries) {
       const data = Query.snapshotData(query.keyed ? Query.snapshotMapData(loaded)?.entries.get(argsKey) : loaded)
-      const value = data?.argsKey === argsKey && data.result?._tag === "Success" ? data.result.value : undefined
+      const value = data?.argsKey === argsKey ? successOf(data.result)?.value : undefined
       if (
         writes.some((w) =>
           w._tag === "Set" && Query.defOf(w.query).name === def.name && def.argsKey(w.args) === argsKey
@@ -1767,8 +1767,8 @@ export const awaitedLoaders = (
 }
 
 /**
- * Patches registered at issue, by query name and args key. As in the cache, only entries that
- * held a Success then register a patch; cold or failed entries don't delay settling.
+ * Patches registered at issue, by query name and args key. Record patches
+ * also reach the previous Success of a failed refresh.
  */
 const livePatches = new WeakMap<
   Pending<any>,
@@ -1793,13 +1793,18 @@ const registeredPatches = (
       const data = Query.snapshotData(
         held !== undefined ? held.get(argsKey) : result
       )
-      if (data?.argsKey !== argsKey || data.result?._tag !== "Success") continue
+      if (data?.argsKey !== argsKey) continue
+      const success = successOf(data.result)
+      if (!success) continue
+      const optimistic = data.result?._tag === "Success"
+        ? command.optimistic
+        : command.optimistic.filter((patch) => patch._tag === "RecordPatch")
       if (
         !Query.invalidatesEntry(
-          { invalidates: [], optimistic: command.optimistic },
+          { invalidates: [], optimistic },
           query.query,
           args,
-          data.result.value
+          success.value
         )
       ) continue
       out.push({ name: query.name, argsKey })

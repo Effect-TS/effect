@@ -139,6 +139,30 @@ describe("QueryEntity", () => {
       }
     }))
 
+  it("a Story waits for a refetch when a failed query still shows the invalidated record", () => {
+    class Saved extends Query.Service<Saved>()("Saved", { success: Album, error: Schema.String, staleTime: 0 }) {}
+    class Refresh extends Command.Service<Refresh>()("Refresh", {
+      optimistic: () => [hold],
+      invalidates: () => [QueryEntity.record(Album, "a")]
+    }) {}
+    const Page = Component.define({
+      name: "Page",
+      model: Schema.Struct({}),
+      message: Schema.Literal("refresh"),
+      queries: { saved: { query: Saved, args: () => ({}) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.run(Command.afterRefetch(Refresh.make(), "Infinity")),
+      view: (h) => h.text("")
+    })
+    const story = Story.start(Page, {}).loaded("saved", a).loadFailed("saved", "offline")
+    story.send("refresh")
+    assert.throws(() => story.loaded("saved", a), /under the optimistic patch/)
+    story.resolve(Refresh, Component.noop)
+    assert.deepStrictEqual(story.pending.map((run) => run.status), ["awaiting"])
+    story.loaded("saved", held).expectNone()
+  })
+
   it("updates a nested class through Option, tuples and nullable fields without touching another tenant", () => {
     class Artist extends Schema.Class<Artist>("Artist")({
       tenant: Schema.String,
@@ -190,6 +214,17 @@ describe("QueryEntity", () => {
     }).pipe(
       Effect.provide(Layer.merge(TestQuery.layer(), Search.toLayer(() => Effect.succeed([{ id: "a", copies: 3 }]))))
     ))
+
+  it.effect("rolling back a hold on B does not suppress confirmation of A in the same catalog", () =>
+    Effect.gen(function*() {
+      yield* Available.get({})
+      const cache = Query.internals(yield* Query.Cache)
+      const first = cache.beginRun({ command: "Hold", invalidates: [], optimistic: [hold] })
+      const holdB = QueryEntity.patch(Album, "b", { copies: (n) => n - 1 })
+      cache.beginRun({ command: "Hold", invalidates: [], optimistic: [holdB] }).finish({ _tag: "Failure" })
+      first.finish(confirmed)
+      assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Available.peek({})), [held, b])
+    }).pipe(Effect.provide(Layer.merge(TestQuery.layer(), Available.toLayer(() => Effect.succeed([a, b]))))))
 
   it.effect("an older request write cannot replace a confirmed record", () =>
     Effect.gen(function*() {

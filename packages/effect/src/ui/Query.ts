@@ -4439,7 +4439,7 @@ export interface Entry {
   /** Sequence numbers: when the entry was made, and the last write or invalidation that hit it. */
   readonly born: number
   touched: number
-  /** The issue number of the latest run that wrote or invalidated the entry. */
+  /** Last run to write or invalidate the whole request. Record order is tracked per key. */
   reached: number
   /** Hydrated, and nothing has fetched or written it since. Only means something while the window is open. */
   hydrated: boolean
@@ -6876,19 +6876,22 @@ const buildCache = (
     ) return false
     return invalidatedAt(data.def, data.argsKey) <= saved
   }
-  // Live entries handle their own persistence. Remove expired matches before
-  // applying writes, since a fresh write can itself have a zero idle TTL.
-  const clearExpired = (targets: Targets): void => {
-    const records = persistence && entities && targets.records && new Set(targets.records.map((op) => op.key))
-    persistence?.removeWhere((name, tags, argsKey, keys) =>
-      (targetsHit(targets, name, tags, argsKey) ||
-        records !== undefined && keys?.some((key) => records.has(key)) === true) &&
-      !index.get(name)?.has(argsKey)
-    )
-  }
+  const requestHit = (targets: Targets, entry: Entry) =>
+    targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)
   const hits = (targets: Targets, entry: Entry) =>
-    targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey) ||
-    entities?.hits(entry, targets.records) === true
+    requestHit(targets, entry) || entities?.hits(entry, targets.records) === true
+  // Remove matches before applying writes, since a fresh write can itself have
+  // a zero idle TTL. Hydration can give the same request different records,
+  // so only defer to a live entry when the invalidation reaches it too.
+  const clearExpired = (targets: Targets): void => {
+    if (!persistence) return
+    const saved = entities?.savedMatch(targets.records)
+    persistence.removeWhere((name, tags, argsKey, keys) => {
+      if (!targetsHit(targets, name, tags, argsKey) && !saved?.(keys)) return false
+      const entry = index.get(name)?.get(argsKey)
+      return !entry || !hits(targets, entry)
+    })
+  }
   /** Target resolution, written over the predicate: every entry it hits. A tag drops every raw entry. */
   const resolve = (targets: Targets, issue = 0): Set<Entry> => {
     const at = ++queryCore.sequence.last
@@ -7269,7 +7272,7 @@ const buildCache = (
         for (const entry of hit) {
           // A patch alone doesn't reopen a stream. A skipped write always needs confirmation.
           if (!skipped.has(entry) && (fresh?.has(entry) || (entry.live && !hits(declared, entry)))) continue
-          if (run.issue > entry.reached) entry.reached = run.issue
+          if (run.issue > entry.reached && requestHit(targets, entry)) entry.reached = run.issue
           invalidateEntry(entry, "invalidation", run.span)
           invalidated.push(entry)
         }

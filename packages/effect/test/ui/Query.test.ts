@@ -1056,6 +1056,30 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
+  it.effect("record invalidation clears persisted data even when hydration supplied a different person", () => {
+    const Person = QueryEntity.make("Person", { schema: User, key: "id" })
+    class Current extends Query.Service<Current>()("Current", {
+      success: Person,
+      staleTime: "Infinity",
+      persist: true,
+      clearOnInvalidate: true
+    }) {}
+    const bob = { id: "2", name: "Bob" }
+    return Effect.gen(function*() {
+      const session = yield* persisted(Current.toLayer(() => Effect.succeed({ id: "1", name: "Ann" })))
+      yield* Current.get({}).pipe(Effect.provide(session))
+      yield* Effect.gen(function*() {
+        const cache = Query.internals(yield* Query.Cache)
+        cache.hydrate({ Current: [["{}", 0, bob, 0]] })
+        cache.closeWindow()
+        assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Current.peek({})), bob)
+        yield* Query.invalidate(QueryEntity.record(Person, "1"))
+        assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Current.peek({})), bob)
+      }).pipe(Effect.provide(session))
+      assert.deepStrictEqual(yield* Current.peek({}).pipe(Effect.provide(session)), AsyncResult.initial())
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
   it.effect("writing another record during refetch cannot persist a cleared result again", () => {
     const Person = QueryEntity.make("Person", { schema: User, key: "id" })
     class People extends Query.Service<People>()("users/People", {

@@ -239,6 +239,12 @@ const hits = (entry: Entry, records: Run["targets"]["records"]) => {
   return success !== undefined && records.some((op) => matches(entry.def.success, success.value, op))
 }
 
+const savedMatch = (records: Run["targets"]["records"]) => {
+  if (!records) return
+  const keys = new Set(records.map((op) => op.key))
+  return (saved: ReadonlyArray<string> | undefined) => saved?.some((key) => keys.has(key))
+}
+
 type PatchRec = Entry["patches"][number]
 // Track confirmations on the run, including for entries that attach after the write.
 type Pending = Map<RecordPatch, Set<string>>
@@ -463,6 +469,7 @@ export const operations = {
   id,
   matches,
   hits,
+  savedMatch,
   apply,
   begin,
   origin,
