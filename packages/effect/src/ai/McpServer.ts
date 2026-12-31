@@ -168,6 +168,7 @@ type ServerNotificationRequest<
 
 const BroadcastServerNotificationRpcs = ServerNotificationRpcs.omit("notifications/elicitation/complete")
 const isLoggingLevel = Schema.is(McpSchema.LoggingLevel)
+const isProgressToken = Schema.is(McpSchema.ProgressToken)
 
 const toInternalServerNotification = (
   message: ServerNotificationRequest
@@ -4942,6 +4943,36 @@ export const clientCapabilities: Effect.Effect<
   never,
   McpRequestContext
 > = McpRequestContext.useSync((_) => _.clientCapabilities)
+
+/**
+ * Reports progress for the current MCP request when the client supplied a
+ * `progressToken` in `McpRequestContext.requestMetadata`. Does nothing when
+ * there is no progress token or when `progress` is not finite.
+ * Omits nonfinite totals and ignores notification failures.
+ *
+ * @stability unstable
+ * @category notifications
+ * @since 4.2.3
+ */
+export const reportProgress = (options: {
+  readonly progress: number
+  readonly total?: number | undefined
+  readonly message?: string | undefined
+}): Effect.Effect<void, never, McpServer | McpRequestContext> =>
+  Effect.gen(function*() {
+    if (!Number.isFinite(options.progress)) return
+    const { requestMetadata } = yield* McpRequestContext
+    const progressToken = requestMetadata?.progressToken
+    if (!isProgressToken(progressToken)) return
+    yield* Effect.ignore(
+      (yield* McpServer).notifications["notifications/progress"]({
+        progressToken,
+        progress: options.progress,
+        ...(options.total !== undefined && Number.isFinite(options.total) ? { total: options.total } : {}),
+        ...(options.message === undefined ? {} : { message: options.message })
+      })
+    )
+  })
 
 /**
  * Decodes an `Mcp-Name` header, including base64-wrapped values.
