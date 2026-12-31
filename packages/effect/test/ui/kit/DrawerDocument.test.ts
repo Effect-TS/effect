@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand } from "effect/ui/html"
-import { Drawer, DrawerProvider } from "effect/ui/kit"
+import { Combobox, Drawer, DrawerProvider, Menu, Select } from "effect/ui/kit"
 import {
   container,
   holdExits,
@@ -26,7 +26,9 @@ const Config = Schema.Struct({
   provider: Schema.Boolean,
   scroll: Schema.Boolean,
   keyboard: Schema.Boolean,
-  measure: Schema.Boolean
+  measure: Schema.Boolean,
+  nestedPopup: Schema.optional(Schema.Literals(["menu", "select", "combobox"])),
+  topLayer: Schema.optional(Schema.Boolean)
 })
 type Config = typeof Config.Type
 
@@ -143,6 +145,87 @@ const Page = Html.component({
                   "Option"
                 ),
                 h.input.attr("id", "field"),
+                props.nestedPopup === "menu"
+                  ? Menu(h, {
+                    props: {
+                      open: model.open,
+                      topLayer: props.topLayer,
+                      modal: false,
+                      items: [{ value: "a", label: "A" }]
+                    },
+                    onEmit: {
+                      RequestedOpen: () => undefined,
+                      RequestedClose: () => undefined,
+                      Picked: () => undefined,
+                      Highlighted: () => undefined,
+                      RequestedQuery: () => undefined,
+                      Settled: () => undefined
+                    },
+                    view: (menu) =>
+                      h.div(
+                        menu.trigger({ element: h.button }).children("Menu"),
+                        menu.positioner(h.div).children(
+                          menu.popup(h.div.class("nested-popup")).children(
+                            menu.item({ element: h.div, value: "a" }).children("A")
+                          )
+                        )
+                      )
+                  })
+                  : props.nestedPopup === "select"
+                  ? Select(h, {
+                    props: {
+                      open: model.open,
+                      value: null,
+                      topLayer: props.topLayer,
+                      modal: false,
+                      alignItemWithTrigger: false,
+                      items: [{ value: "a", label: "A" }]
+                    },
+                    onEmit: {
+                      RequestedOpen: () => undefined,
+                      RequestedClose: () => undefined,
+                      Picked: () => undefined,
+                      Settled: () => undefined
+                    },
+                    view: (select) =>
+                      h.div(
+                        select.trigger(h.button).children("Select"),
+                        select.positioner(h.div).children(
+                          select.popup(h.div.class("nested-popup")).children(
+                            select.item({ element: h.div, value: "a" }).children("A")
+                          )
+                        )
+                      )
+                  })
+                  : props.nestedPopup === "combobox"
+                  ? Combobox(h, {
+                    props: {
+                      open: model.open,
+                      inputValue: "",
+                      value: null,
+                      topLayer: props.topLayer,
+                      modal: false,
+                      items: [{ value: "a", label: "A" }]
+                    },
+                    onEmit: {
+                      RequestedOpen: () => undefined,
+                      RequestedClose: () => undefined,
+                      Picked: () => undefined,
+                      RequestedInputValue: () => undefined,
+                      Highlighted: () => undefined,
+                      Settled: () => undefined
+                    },
+                    view: (combobox) =>
+                      h.div(
+                        combobox.input(h.input),
+                        combobox.positioner(h.div).children(
+                          combobox.popup(h.div.class("nested-popup")).children(
+                            combobox.list(h.div).children(combobox.item({ element: h.div, value: "a" }).children("A"))
+                          )
+                        )
+                      )
+                  })
+                  : undefined,
                 props.scroll
                   ? h.div.attrs({ id: "scroller", style: "overflow-y:auto" })
                     .children("Long")
@@ -455,6 +538,34 @@ describe("Drawer in a document", { concurrent: false }, () => {
           assert.strictEqual(movement(doc), "0px")
         })
     )
+  }
+
+  for (const nestedPopup of ["menu", "select", "combobox"] as const) {
+    for (const topLayer of [true, false]) {
+      it.effect(
+        "does not swipe the drawer from a " + nestedPopup + (topLayer ? " in the top layer" : " drawn in place"),
+        () =>
+          Effect.gen(function*() {
+            const root = yield* mount({ nestedPopup, topLayer })
+            sized(popup(), 300, 200)
+            const nested = document.querySelector(".nested-popup")!
+            assert.isTrue(popup().contains(nested))
+            swipeTouch(nested, [10, 10], [10, 150])
+            assert.strictEqual(movement(), "0px")
+            touch(nested, "touchend", 10, 150)
+            yield* tick
+            assert.isTrue(root.model()!.open)
+            assert.notInclude(root.model()!.events, "RequestedClose:swipe")
+
+            const handle = document.getElementById("handle")!
+            swipeTouch(handle, [10, 10], [10, 150])
+            touch(handle, "touchend", 10, 150)
+            yield* tick
+            assert.isFalse(root.model()!.open)
+            assert.include(root.model()!.events, "RequestedClose:swipe")
+          })
+      )
+    }
   }
 
   it.effect("a touch doesn't swipe while text is selected in a field in an open shadow root", () =>

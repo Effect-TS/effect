@@ -1845,9 +1845,10 @@ export const makeSelect = <V extends string>(
           )
           .on("keyup", ({ key }) => key === " " ? SelectMessage.ReleasedSpace() : undefined)
           .forward((node) => {
+            const popup = node.attr("data-swipe-ignore", node.elementAttrs["data-swipe-ignore"] ?? "")
             const own = listed
-              ? node.attr("role", "presentation")
-              : named(listbox(node))
+              ? popup.attr("role", "presentation")
+              : named(listbox(popup))
             return aligned && !listed
               ? own.attr("style", withStyle(node.elementAttrs.style, scrolling))
               : own
