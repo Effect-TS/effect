@@ -158,6 +158,37 @@ describe("Query lists", () => {
     }).pipe(provide)
   })
 
+  it.effect("clearing an infinite entry on a coalesced invalidation drops partial pages on mid-walk failure", () => {
+    const { ListMessages, db, provide } = makeList({ clearOnInvalidate: true, refetchOnInvalidate: true })
+    return Effect.gen(function*() {
+      const cache = Query.internals(yield* Query.Cache)
+      const def = Query.defOf(ListMessages)
+      const fetcher = (yield* ListMessages) as unknown as (
+        args: unknown,
+        cursor: Option.Option<unknown>
+      ) => Effect.Effect<any, any>
+      const watcher = cache.watch(def, room, fetcher as any, () => {})
+      yield* advance(10)
+      const more = yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* advance(10)
+      yield* Fiber.join(more)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "a0,a1")
+      db.fail.add(1)
+      yield* ListMessages.invalidate()
+      watcher.unregister()
+      yield* ListMessages.invalidate()
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial waiting")
+      yield* advance(20)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial")
+      assert.deepStrictEqual(yield* pagesLog, [
+        "watch@0",
+        "loadMore@1",
+        "invalidation@0",
+        "invalidation@1"
+      ])
+    }).pipe(provide)
+  })
+
   it.effect("an idle list still expires on time when loadMore is invalidated and a joining get leaves", () => {
     const { ListMessages } = makeList({ refetchOnInvalidate: true })
     return Effect.gen(function*() {

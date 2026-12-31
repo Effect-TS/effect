@@ -648,6 +648,7 @@ describe("Router", { concurrent: false }, () => {
       ["lazy", true, "loading"],
       ["during", false, "old"],
       ["during", true, "loading"],
+      ["after", false, "new"],
       ["after", true, "new"]
     ] as const
   ) {

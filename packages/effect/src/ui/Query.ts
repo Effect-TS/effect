@@ -6217,7 +6217,7 @@ const buildCache = (
       watcher
     }
     entry.fetch = fetch
-    entry.cleared = trigger === "invalidation" && entry.result === undefined
+    entry.cleared = invalidation && entry.result === undefined
     // An ordinary fetch of an entry nobody has watched earns a new idle lifetime, counted from its settle.
     if (!restart && !invalidation && !entry.wasWatched) entry.idleDeadline = undefined
     const live = entry.def.live
@@ -7027,9 +7027,10 @@ const buildCache = (
     const invalidation = cause === "invalidation"
     const idle = invalidation && isIdle(entry)
     const owner = idle ? idleBuild(entry) : undefined
-    if (owner && entry.def.list && entry.result !== undefined) {
+    const keepFetch = idle && entry.fetch !== undefined && entry.def.live === undefined && !entry.fetch.build.closed
+    if ((owner !== undefined || keepFetch) && entry.def.list && entry.result !== undefined) {
       // Capture the walk length before clearing. A restart keeps this target.
-      entry.target = entry.def.list.ops.heldPages(entry).length
+      entry.target = Math.max(entry.target ?? 0, entry.def.list.ops.heldPages(entry).length)
     }
     if (invalidation) entry.obsolete = true
     if (invalidation && entry.def.clearOnInvalidate === true) {
@@ -7037,9 +7038,10 @@ const buildCache = (
       // fetch, but an older persisted Success must not survive this invalidation.
       removeSaved(entry)
       if (idle && entry.patches.length === 0) {
-        if (owner === undefined) return removeEntry(entry)
+        if (owner === undefined && !keepFetch) return removeEntry(entry)
         entry.result = undefined
         entry.handoff = false
+        entry.cleared = true
       }
     }
     if (entry.result === undefined && entry.fetch === undefined && owner === undefined) return

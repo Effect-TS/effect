@@ -1148,6 +1148,50 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
+  it.effect("clearOnInvalidate keeps and restarts an in-flight idle prefetch while hiding obsolete data", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
+    return Effect.gen(function*() {
+      const cache = Query.internals(yield* Query.Cache)
+      const def = Query.defOf(GetUser)
+      const fetcher = (yield* GetUser) as unknown as (
+        args: unknown
+      ) => Effect.Effect<any, any>
+      const cold = { id: "cold" }
+      const stale = { id: "stale" }
+      yield* GetUser.prefetch(stale)
+      yield* advance(10)
+
+      let coldSettled = false
+      let staleSettled = false
+      const coldWait = cache.prefetch(def, cold, fetcher, true)
+      const staleWait = cache.prefetch(def, stale, fetcher, true)
+      assert.isDefined(coldWait)
+      assert.isDefined(staleWait)
+      const coldAwait = yield* Effect.forkScoped(
+        coldWait!.pipe(Effect.tap(() => Effect.sync(() => (coldSettled = true))))
+      )
+      const staleAwait = yield* Effect.forkScoped(
+        staleWait!.pipe(Effect.tap(() => Effect.sync(() => (staleSettled = true))))
+      )
+      yield* flush
+
+      db.name = "Bea"
+      yield* Query.invalidate(Users)
+      yield* flush
+      assert.isFalse(coldSettled)
+      assert.isFalse(staleSettled)
+      assert.strictEqual(show(yield* GetUser.peek(cold)), "Initial waiting")
+      assert.strictEqual(show(yield* GetUser.peek(stale)), "Initial waiting")
+
+      yield* advance(10)
+      yield* Fiber.join(coldAwait)
+      yield* Fiber.join(staleAwait)
+      assert.strictEqual(show(yield* GetUser.peek(cold)), "Bea")
+      assert.strictEqual(show(yield* GetUser.peek(stale)), "Bea")
+      assert.strictEqual(db.calls, 5)
+    }).pipe(provide)
+  })
+
   it.effect("clearOnInvalidate clears only idle successes and waits for the next watch", () => {
     const { GetUser, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
     return Effect.gen(function*() {
