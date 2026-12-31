@@ -2035,7 +2035,7 @@ const unrelated: Events200Sse = { event: "unrelated", data: "payload" }
                     required: false
                   },
                   {
-                    name: "trace-id",
+                    name: "X-Trace-Id",
                     in: "header",
                     schema: { type: "string" },
                     required: false
@@ -2085,6 +2085,7 @@ const unrelated: Events200Sse = { event: "unrelated", data: "payload" }
           `import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"`,
           `export type GetUserPathParams = { readonly "id": string }`,
           `export const GetUserPathParams = Schema.Struct({ "id": Schema.String })`,
+          `export const GetUserHeaders = Schema.Struct({ "x-trace-id": Schema.optionalKey(Schema.String) })`,
           `class UsersGroup extends HttpApiGroup.make("Users")`,
           `.annotate(OpenApi.Description, "User operations")`,
           `.annotate(OpenApi.ExternalDocs, {"url":"https://example.com/users"})`,
