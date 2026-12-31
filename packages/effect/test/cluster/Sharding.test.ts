@@ -4467,6 +4467,92 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
       }).pipe(Effect.provide(TerminationSharding(entityLayer, storageState)), Effect.scoped)
     }))
 
+  it.effect("sends volatile requests waiting for a blocked activation to the next owner", () =>
+    Effect.gen(function*() {
+      const entity = Entity.make("BlockedActivation", [
+        Rpc.make("Run", { success: Schema.Number, payload: { id: Schema.String } })
+          .annotate(ClusterSchema.Persisted, false)
+      ])
+      const storageState = makeFailoverStorageState()
+      const cleanup = yield* Deferred.make<void>()
+      const runs: Array<string> = []
+      let builds = 0
+      const entityLayer = entity.toLayer(Effect.gen(function*() {
+        const build = ++builds
+        // The builder also stalls once interrupted, which must not hold the shard.
+        if (build === 1) return yield* Effect.onInterrupt(Effect.never, () => Deferred.await(cleanup))
+        return {
+          Run: ({ payload }) =>
+            Effect.sync(() => {
+              runs.push(payload.id)
+              return build
+            })
+        }
+      }))
+
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        yield* waitForTerminationOwnership(sharding, true)
+        yield* TestClock.adjust(1000)
+        const client = (yield* entity.client)("blocked")
+        const request = yield* client.Run({ id: "request" }).pipe(Effect.forkChild({ startImmediately: true }))
+        const cancelled = yield* client.Run({ id: "cancelled" }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1)
+        assert.strictEqual(builds, 1)
+
+        storageState.assignSelf = false
+        yield* waitForTerminationOwnership(sharding, false)
+        yield* TestClock.adjust(2000)
+        assert.deepStrictEqual(storageState.releaseCalls, [ShardId.make("default", 1)])
+        assert.isUndefined(request.pollUnsafe())
+        yield* Fiber.interrupt(cancelled).pipe(Effect.forkChild({ startImmediately: true }))
+
+        storageState.assignSelf = true
+        yield* waitForTerminationOwnership(sharding, true)
+        yield* TestClock.adjust(5000)
+        assert.deepStrictEqual(request.pollUnsafe(), Exit.succeed(2))
+        assert.deepStrictEqual(runs, ["request"])
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(cleanup, void 0)),
+        Effect.provide(TerminationSharding(entityLayer, storageState)),
+        Effect.scoped
+      )
+    }))
+
+  it.effect("keeps a durable request made by an activation that its shard release interrupts", () =>
+    Effect.gen(function*() {
+      const target = Entity.make("ActivationTarget", [
+        Rpc.make("Wait").annotate(ClusterSchema.Persisted, true)
+      ])
+      const entity = Entity.make("ActivationCaller", [
+        Rpc.make("Run").annotate(ClusterSchema.Persisted, false)
+      ])
+      const storageState = makeFailoverStorageState()
+      const entityLayer = Layer.merge(
+        target.toLayer({ Wait: () => Effect.never }),
+        entity.toLayer(Effect.gen(function*() {
+          yield* Effect.orDie((yield* target.client)("target").Wait())
+          return { Run: () => Effect.void }
+        }))
+      )
+
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const driver = yield* MessageStorage.MemoryDriver
+        yield* waitForTerminationOwnership(sharding, true)
+        yield* TestClock.adjust(1000)
+        yield* (yield* entity.client)("caller").Run().pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(100)
+        assert.strictEqual(driver.journal.length, 1)
+
+        storageState.assignSelf = false
+        yield* waitForTerminationOwnership(sharding, false)
+        yield* TestClock.adjust(2000)
+        assert.deepStrictEqual(storageState.releaseCalls, [ShardId.make("default", 1)])
+        assert.strictEqual(journalInterrupts(driver), 0)
+      }).pipe(Effect.provide(TerminationSharding(entityLayer, storageState)), Effect.scoped)
+    }))
+
   it.effect("fails a local volatile request when its own runner shuts down", () =>
     Effect.gen(function*() {
       const entity = Entity.make("LocalShutdown", [

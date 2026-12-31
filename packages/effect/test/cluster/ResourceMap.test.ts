@@ -99,6 +99,45 @@ describe("ResourceMap", () => {
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getter)))
     }))
 
+  it.effect("cancels only matching pending lookups, and waits for their cleanup when closed", () =>
+    Effect.gen(function*() {
+      const lookups: Array<string> = []
+      const cancelled: Array<string> = []
+      const finishFirst = yield* Deferred.make<void>()
+      const cleanup = yield* Deferred.make<void>()
+      const mapScope = yield* Scope.make()
+      const map = yield* ResourceMap.make((key: string) =>
+        Effect.suspend(() => {
+          lookups.push(key)
+          if (key === "ready" || lookups.length > 3) return Effect.succeed(lookups.length)
+          return Effect.as(Deferred.await(finishFirst), 0).pipe(
+            Effect.onInterrupt(() => Deferred.await(cleanup))
+          )
+        })
+      ).pipe(Scope.provide(mapScope))
+      assert.strictEqual(yield* map.get("ready"), 1)
+      const waiters = yield* Effect.forEach(
+        ["cancel", "cancel", "keep"],
+        (key) => Effect.forkChild(map.get(key), { startImmediately: true })
+      )
+
+      map.cancelPendingUnsafe((key) => key !== "keep", (key) => cancelled.push(key))
+      assert.deepStrictEqual(cancelled, ["cancel"])
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiters[0])))
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiters[1])))
+      assert.strictEqual(map.getUnsafe("ready"), 1)
+      // The cancelled lookup is still cleaning up.
+      assert.strictEqual(yield* map.get("cancel"), 4)
+      yield* Deferred.succeed(finishFirst, void 0)
+      assert.strictEqual(yield* Fiber.join(waiters[2]), 0)
+
+      const closing = yield* Effect.forkChild(Scope.close(mapScope, Exit.void), { startImmediately: true })
+      yield* Effect.yieldNow
+      assert.isUndefined(closing.pollUnsafe())
+      yield* Deferred.succeed(cleanup, void 0)
+      yield* Fiber.join(closing)
+    }))
+
   it.effect("closing the map during a lookup's first run interrupts the lookup", () =>
     Effect.gen(function*() {
       const mapScope = yield* Scope.make()

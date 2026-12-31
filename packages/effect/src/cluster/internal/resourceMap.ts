@@ -14,14 +14,18 @@ export class ResourceMap<K, A, E> {
   readonly lookup: (key: K, scope: Scope.Scope) => Effect.Effect<A, E>
   readonly entries: BackingMap<K, A, E>
   readonly isClosed: MutableRef.MutableRef<boolean>
+  /** Cancelled lookups that are still cleaning up. */
+  private readonly cancelled: Set<Fiber.Fiber<unknown, unknown>>
   constructor(
     lookup: (key: K, scope: Scope.Scope) => Effect.Effect<A, E>,
     entries: BackingMap<K, A, E>,
-    isClosed: MutableRef.MutableRef<boolean>
+    isClosed: MutableRef.MutableRef<boolean>,
+    cancelled: Set<Fiber.Fiber<unknown, unknown>>
   ) {
     this.lookup = lookup
     this.entries = entries
     this.isClosed = isClosed
+    this.cancelled = cancelled
   }
 
   static make = Effect.fnUntraced(function*<K, A, E, R>(lookup: (key: K) => Effect.Effect<A, E, R>, options?: {
@@ -30,6 +34,7 @@ export class ResourceMap<K, A, E> {
     const scope = yield* Effect.scope
     const services = yield* Effect.context<R>()
     const isClosed = MutableRef.make(false)
+    const cancelled = new Set<Fiber.Fiber<unknown, unknown>>()
 
     const entries: BackingMap<K, A, E> = options?.referential ?
       {
@@ -45,17 +50,21 @@ export class ResourceMap<K, A, E> {
       scope,
       (exit) => {
         MutableRef.set(isClosed, true)
-        return Effect.forEach(entries.map, ([key, { fiber, scope }]) => {
-          backingDelete(entries, key)
-          return Effect.exit(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, exit)))
-        }, { concurrency: "unbounded", discard: true })
+        return Effect.andThen(
+          Effect.forEach(entries.map, ([key, { fiber, scope }]) => {
+            backingDelete(entries, key)
+            return Effect.exit(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, exit)))
+          }, { concurrency: "unbounded", discard: true }),
+          Effect.suspend(() => Fiber.awaitAll(cancelled))
+        )
       }
     )
 
     return new ResourceMap(
       (key, scope) => Effect.provide(lookup(key), Context.add(services, Scope.Scope, scope)),
       entries,
-      isClosed
+      isClosed,
+      cancelled
     )
   })
 
@@ -136,6 +145,30 @@ export class ResourceMap<K, A, E> {
     // Never delete a replacement entry created after this one was removed.
     if (backingGet(this.entries, key) === entry) {
       backingDelete(this.entries, key)
+    }
+  }
+
+  /**
+   * Interrupts the unfinished lookups of the matching keys, along with every
+   * caller waiting on them, and detaches them so new callers start afresh.
+   * Closing the map waits for their cleanup, but this does not. `onCancel` runs
+   * before each lookup is interrupted.
+   */
+  cancelPendingUnsafe(
+    predicate: (key: K) => boolean,
+    onCancel: (key: K, lookup: Fiber.Fiber<unknown, unknown>) => void
+  ): void {
+    const pending: Array<[K, Entry<A, E>]> = []
+    for (const [key, entry] of this.entries.map) {
+      if (!Deferred.isDoneUnsafe(entry.deferred) && predicate(key)) pending.push([key, entry])
+    }
+    for (const [key, entry] of pending) {
+      this.deleteEntry(key, entry)
+      onCancel(key, entry.fiber)
+      this.cancelled.add(entry.fiber)
+      entry.fiber.addObserver(() => this.cancelled.delete(entry.fiber))
+      Deferred.doneUnsafe(entry.deferred, Exit.interrupt())
+      entry.fiber.interruptUnsafe()
     }
   }
 
