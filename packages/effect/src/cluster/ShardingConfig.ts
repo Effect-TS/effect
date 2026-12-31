@@ -91,6 +91,11 @@ export class ShardingConfig extends Context.Service<ShardingConfig, {
    * duration, releasing the locks. On MySQL it is rounded up to whole
    * seconds. Vitess ignores the MySQL session timeout, so behind Vitess the
    * locks stay held until the runner's connection closes.
+   *
+   * On PostgreSQL, `SqlMessageStorage` also has the server end its transactions
+   * once their runner has been unresponsive for this duration, releasing their
+   * row locks. Other databases keep those locks until the runner's connection
+   * closes.
    */
   readonly shardLockExpiration: Duration.Input
   /**

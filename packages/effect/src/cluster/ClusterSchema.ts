@@ -85,6 +85,13 @@ export const Persisted = Context.Reference<boolean>("effect/cluster/ClusterSchem
  * is saved. Non-persisted requests save no reply; successes are delivered when
  * the handler exits, and failures after the transaction exits.
  *
+ * With `SqlMessageStorage` on PostgreSQL, a handler can take as long as it
+ * needs while its runner is responsive, even if the server sets a shorter
+ * `idle_in_transaction_session_timeout`. If the runner is unresponsive for
+ * `ShardingConfig.shardLockExpiration`, for example because it is frozen or
+ * blocked by synchronous work, the server ends the transaction. The handler
+ * then fails with a lost connection and the request is retried.
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0
