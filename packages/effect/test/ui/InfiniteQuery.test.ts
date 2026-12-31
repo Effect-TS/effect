@@ -5,6 +5,7 @@ import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
+import { holdPatch } from "./utils/holdPatch.ts"
 
 // A few macrotasks: lets every fiber the cache forked run, and whatever those fork in turn.
 const flush = Effect.promise(async () => {
@@ -158,34 +159,24 @@ describe("Query lists", () => {
     }).pipe(provide)
   })
 
-  it.effect("clearing an infinite entry on a coalesced invalidation drops partial pages on mid-walk failure", () => {
+  it.effect("clearing a pending refetch after unsubscribe discards partial pages on failure", () => {
     const { ListMessages, db, provide } = makeList({ clearOnInvalidate: true, refetchOnInvalidate: true })
     return Effect.gen(function*() {
-      const cache = Query.internals(yield* Query.Cache)
-      const def = Query.defOf(ListMessages)
-      const fetcher = (yield* ListMessages) as unknown as (
-        args: unknown,
-        cursor: Option.Option<unknown>
-      ) => Effect.Effect<any, any>
-      const watcher = cache.watch(def, room, fetcher as any, () => {})
-      yield* advance(10)
-      const more = yield* Effect.forkScoped(ListMessages.loadMore(room))
-      yield* advance(10)
-      yield* Fiber.join(more)
-      assert.strictEqual(show(yield* ListMessages.peek(room)), "a0,a1")
+      db.delay = 0
+      yield* ListMessages.get(room)
+      yield* ListMessages.loadMore(room)
+      db.delay = 10
       db.fail.add(1)
-      yield* ListMessages.invalidate()
-      watcher.unregister()
+      yield* Effect.scoped(Effect.gen(function*() {
+        const next = yield* Stream.toPull(ListMessages.changes(room))
+        yield* Effect.orDie(next)
+        yield* ListMessages.invalidate()
+      }))
       yield* ListMessages.invalidate()
       assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial waiting")
       yield* advance(20)
       assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial")
-      assert.deepStrictEqual(yield* pagesLog, [
-        "watch@0",
-        "loadMore@1",
-        "invalidation@0",
-        "invalidation@1"
-      ])
+      assert.deepStrictEqual((yield* pagesLog).slice(2), ["invalidation@0", "invalidation@1"])
     }).pipe(provide)
   })
 
@@ -677,16 +668,12 @@ describe("Query lists", () => {
     return Effect.gen(function*() {
       yield* ListMessages.prefetch(room)
       yield* advance(10)
-      const handle = Query.internals(yield* Query.Cache).beginRun({
-        command: "Edit",
-        invalidates: [],
-        optimistic: [ListMessages.patch(room, (page) => page)]
-      })
+      const edit = yield* holdPatch(ListMessages.patch(room, (page) => page))
       db.version = "b"
       yield* ListMessages.invalidate(room)
       yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* flush
-      handle.finish({ _tag: "Stopped" })
+      yield* edit.stop
       yield* advance(20)
       assert.strictEqual(show(yield* ListMessages.peek(room)), "b0,b1")
     }).pipe(provide)

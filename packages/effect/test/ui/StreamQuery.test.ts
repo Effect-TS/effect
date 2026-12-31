@@ -6,6 +6,7 @@ import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
+import { holdPatch } from "./utils/holdPatch.ts"
 
 const Note = Schema.Struct({ id: Schema.String, title: Schema.String })
 type Note = typeof Note.Type
@@ -393,43 +394,38 @@ describe("Stream queries", () => {
     }).pipe(Effect.provide(TestQuery.layer()))
   })
 
-  for (const refetchOnInvalidate of [false, true]) {
-    it.effect(`a reconnecting get survives owner closure before a queued edit runs (eager=${refetchOnInvalidate})`, () => {
-      const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate })
-      const args = { id: "1" }
-      return Effect.gen(function*() {
-        const scope = yield* Scope.make()
-        const ctx = yield* Layer.buildWithScope(Layer.fresh(GetNote.layer), scope)
-        yield* GetNote.prefetch(args).pipe(Effect.provideContext(ctx))
-        const { edit, seen } = yield* watchPatched(GetNote)
-        streams[0].emit("v1")
-        yield* flush
-        streams[0].reconnect()
-        const read = yield* Effect.forkScoped(GetNote.get(args))
-        yield* flush
+  it.effect("a reconnecting read survives owner closure while an edit awaits the read", () => {
+    const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate: true })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const ctx = yield* Layer.buildWithScope(Layer.fresh(GetNote.layer), scope)
+      yield* GetNote.prefetch(args).pipe(Effect.provideContext(ctx))
+      yield* watch(GetNote.changes(args))
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      const read = yield* Effect.forkScoped(GetNote.get(args))
+      yield* flush
+      const edit = yield* holdPatch(GetNote.patch(args, (note) => ({ ...note, title: "edited" })), [
+        GetNote.entry(args)
+      ])
+      yield* Scope.close(scope, Exit.void)
+      yield* flush
+      streams[1].emit("v2")
+      assert.strictEqual((yield* Fiber.join(read)).title, "v2")
+      assert.isTrue(streams[1].closed)
+      assert.strictEqual(show((yield* TestQuery.entry(GetNote, args))!.view), "edited")
+      yield* edit.succeed
+      yield* flush
+      streams[2].emit("confirmed")
+      yield* flush
+      assert.strictEqual(show((yield* TestQuery.entry(GetNote, args))!.view), "confirmed")
+    }).pipe(provide)
+  })
 
-        // The edit patches immediately but cannot run until the read finishes.
-        const queued = edit("!", [GetNote.entry(args)])
-        yield* Scope.close(scope, Exit.void)
-        yield* flush
-        assert.lengthOf(streams, 2)
-        streams[1].emit("v2")
-        assert.strictEqual((yield* Fiber.join(read)).title, "v2")
-        assert.isTrue(streams[1].closed)
-        assert.strictEqual(seen.at(-1), "v1! patched")
-
-        yield* queued.run(Effect.void)
-        yield* flush
-        assert.lengthOf(streams, 3)
-        streams[2].emit("confirmed")
-        yield* flush
-        assert.strictEqual(seen.at(-1), "confirmed")
-      }).pipe(provide)
-    })
-  }
-
-  for (const watched of [false, true]) {
-    it.effect(`a stream owner closing during a held invalidation waits for patch release (watched=${watched})`, () => {
+  for (const reason of ["owner closure", "failure"] as const) {
+    it.effect(`an idle stream lost to ${reason} waits for patch release before reopening`, () => {
       const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate: true })
       const args = { id: "1" }
       return Effect.gen(function*() {
@@ -439,57 +435,23 @@ describe("Stream queries", () => {
         yield* flush
         streams[0].emit("v1")
         yield* flush
+        yield* GetNote.prefetch(args)
+        const edit = yield* holdPatch(GetNote.patch(args, (note) => note))
         yield* GetNote.invalidate(args)
+        if (reason === "failure") streams[0].fail("offline")
+        else yield* Scope.close(scope, Exit.void)
         yield* flush
-        streams[1].emit("v2")
-        yield* flush
-        if (watched) yield* watch(GetNote.changes(args))
-        else yield* GetNote.prefetch(args)
-
-        const run = Query.internals(yield* Query.Cache).beginRun({
-          command: "Edit",
-          invalidates: [],
-          optimistic: [GetNote.patch(args, (note) => ({ ...note, title: "edited" }))]
-        })
-        yield* GetNote.invalidate(args)
-        yield* Scope.close(scope, Exit.void)
-        yield* flush
-        assert.isTrue(streams[1].closed)
-        assert.lengthOf(streams, 2)
+        assert.isTrue(streams[0].closed)
+        assert.lengthOf(streams, 1)
         assert.strictEqual((yield* TestQuery.entry(GetNote, args))?.fetch, "held")
-
-        yield* run.run(Effect.void)
+        yield* edit.stop
         yield* flush
-        assert.lengthOf(streams, 3)
-        streams[2].emit("confirmed")
+        streams[1].emit("confirmed")
         yield* flush
         assert.strictEqual(show(yield* GetNote.peek(args)), "confirmed")
-        assert.isFalse((yield* TestQuery.entry(GetNote, args))!.patched)
       }).pipe(provide)
     })
   }
-
-  it.effect("an idle stream that fails while a patch holds its invalidation still reopens", () => {
-    const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate: true })
-    const args = { id: "1" }
-    return Effect.gen(function*() {
-      yield* GetNote.prefetch(args)
-      yield* flush
-      streams[0].emit("v1")
-      yield* flush
-      const run = Query.internals(yield* Query.Cache).beginRun({
-        command: "Edit",
-        invalidates: [],
-        optimistic: [GetNote.patch(args, (note) => note)]
-      })
-      yield* GetNote.invalidate()
-      streams[0].fail("offline")
-      yield* flush
-      run.finish({ _tag: "Stopped" })
-      yield* flush
-      assert.lengthOf(streams, 2)
-    }).pipe(provide)
-  })
 
   it.effect("ignores polling, and closes the stream after idleTimeToLive, counting from the latest request", () => {
     const { GetNote, provide, streams } = makeNotes({

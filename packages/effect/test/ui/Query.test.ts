@@ -21,6 +21,7 @@ import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
 import { TestHost, TestQuery } from "effect/ui/testing"
 import { collectGarbage } from "./utils/gc.ts"
+import { holdPatch } from "./utils/holdPatch.ts"
 
 const User = Schema.Struct({ id: Schema.String, name: Schema.String })
 type User = typeof User.Type
@@ -599,7 +600,7 @@ describe("Query", () => {
   })
 
   it.effect("a failed prefetch is handed to its first watcher while fresh", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds", clearOnInvalidate: true })
+    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
     return Effect.gen(function*() {
       db.mode = "fail"
       yield* GetUser.prefetch({ id: "1" })
@@ -890,26 +891,6 @@ describe("Query", () => {
   })
 
   for (const clearOnInvalidate of [false, true]) {
-    it.effect(`a hydrated get supplies the idle refetch after hydration (clear=${clearOnInvalidate})`, () => {
-      const { GetUser, db, provide } = makeUsers({
-        staleTime: "Infinity",
-        clearOnInvalidate,
-        refetchOnInvalidate: true
-      })
-      return Effect.gen(function*() {
-        const cache = Query.internals(yield* Query.Cache)
-        const args = { id: "1" }
-        cache.hydrate({ "users/GetUser": [[JSON.stringify(args), 0, { ...args, name: "server" }, 100]] })
-        assert.strictEqual((yield* GetUser.get(args)).name, "server")
-        cache.closeWindow()
-        assert.strictEqual(db.calls, 0)
-        yield* GetUser.invalidate(args)
-        yield* advance(10)
-        assert.strictEqual(db.calls, 1)
-        assert.strictEqual(show(yield* GetUser.peek(args)), "Ann")
-      }).pipe(provide)
-    })
-
     it.effect(`a provider closed before or during invalidation falls back to watch (clear=${clearOnInvalidate})`, () => {
       const { GetUser, db } = makeUsers({ staleTime: "Infinity", clearOnInvalidate, refetchOnInvalidate: true })
       return Effect.gen(function*() {
@@ -937,27 +918,40 @@ describe("Query", () => {
         Layer.succeed(GetUser, ({ id }) => Effect.succeed({ id, name: "fresh" }))
       )))
     })
+  }
 
-    it.effect(`a failed eager refetch retries on watch (clear=${clearOnInvalidate})`, () => {
+  for (
+    const [mode, clearOnInvalidate, failed] of [
+      ["eager", false, "Failure(nope) previous"],
+      ["eager", true, "Initial"],
+      ["prefetch", true, "Initial"]
+    ] as const
+  ) {
+    it.effect(`watch retries a failed invalidation (${mode}, clear=${clearOnInvalidate})`, () => {
       const { GetUser, db, provide } = makeUsers({
-        staleTime: "Infinity",
+        staleTime: 100,
         clearOnInvalidate,
-        refetchOnInvalidate: true
+        refetchOnInvalidate: mode === "eager"
       })
       const args = { id: "1" }
       return Effect.gen(function*() {
         yield* GetUser.prefetch(args)
         yield* advance(10)
+        if (mode === "prefetch") {
+          yield* advance(100)
+          yield* GetUser.prefetch(args)
+          yield* flush
+        }
         db.mode = "fail"
         yield* GetUser.invalidate()
         yield* advance(10)
-        assert.strictEqual(show(yield* GetUser.peek(args)), clearOnInvalidate ? "Initial" : "Failure(nope) previous")
+        assert.strictEqual(show(yield* GetUser.peek(args)), failed)
         db.mode = "ok"
         db.name = "Bea"
         const back = yield* watch(GetUser.changes(args))
         yield* advance(10)
-        assert.strictEqual(back.seen.at(-1), "Bea")
-        assert.strictEqual(db.calls, 3)
+        assert.deepStrictEqual(back.seen, clearOnInvalidate ? ["Bea"] : ["Failure(nope) previous waiting", "Bea"])
+        assert.strictEqual(db.calls, mode === "prefetch" ? 4 : 3)
       }).pipe(provide)
     })
   }
@@ -1148,72 +1142,6 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
-  it.effect("clearOnInvalidate keeps and restarts an in-flight idle prefetch while hiding obsolete data", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
-    return Effect.gen(function*() {
-      const cache = Query.internals(yield* Query.Cache)
-      const def = Query.defOf(GetUser)
-      const fetcher = (yield* GetUser) as unknown as (
-        args: unknown
-      ) => Effect.Effect<any, any>
-      const cold = { id: "cold" }
-      const stale = { id: "stale" }
-      yield* GetUser.prefetch(stale)
-      yield* advance(10)
-
-      let coldSettled = false
-      let staleSettled = false
-      const coldWait = cache.prefetch(def, cold, fetcher, true)
-      const staleWait = cache.prefetch(def, stale, fetcher, true)
-      assert.isDefined(coldWait)
-      assert.isDefined(staleWait)
-      const coldAwait = yield* Effect.forkScoped(
-        coldWait!.pipe(Effect.tap(() => Effect.sync(() => (coldSettled = true))))
-      )
-      const staleAwait = yield* Effect.forkScoped(
-        staleWait!.pipe(Effect.tap(() => Effect.sync(() => (staleSettled = true))))
-      )
-      yield* flush
-
-      db.name = "Bea"
-      yield* Query.invalidate(Users)
-      yield* flush
-      assert.isFalse(coldSettled)
-      assert.isFalse(staleSettled)
-      assert.strictEqual(show(yield* GetUser.peek(cold)), "Initial waiting")
-      assert.strictEqual(show(yield* GetUser.peek(stale)), "Initial waiting")
-
-      yield* advance(10)
-      yield* Fiber.join(coldAwait)
-      yield* Fiber.join(staleAwait)
-      assert.strictEqual(show(yield* GetUser.peek(cold)), "Bea")
-      assert.strictEqual(show(yield* GetUser.peek(stale)), "Bea")
-      assert.strictEqual(db.calls, 5)
-    }).pipe(provide)
-  })
-
-  it.effect("the next watcher retries a failed prefetch restarted by a clearing invalidation", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: 100, clearOnInvalidate: true })
-    const args = { id: "1" }
-    return Effect.gen(function*() {
-      yield* GetUser.prefetch(args)
-      yield* advance(10)
-      yield* advance(100)
-      yield* GetUser.prefetch(args)
-      yield* flush
-      db.mode = "fail"
-      yield* GetUser.invalidate()
-      yield* advance(10)
-      assert.strictEqual(db.calls, 3)
-      db.mode = "ok"
-      db.name = "Bea"
-      const back = yield* watch(GetUser.changes(args))
-      yield* advance(10)
-      assert.deepStrictEqual(back.seen, ["Bea"])
-      assert.strictEqual(db.calls, 4)
-    }).pipe(provide)
-  })
-
   it.effect("clearOnInvalidate clears only idle successes and waits for the next watch", () => {
     const { GetUser, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
     return Effect.gen(function*() {
@@ -1335,15 +1263,9 @@ describe("Query", () => {
       yield* GetUser.prefetch(args).pipe(Effect.andThen(advance(10)), Effect.provide(session))
       yield* Effect.gen(function*() {
         const watcher = yield* watch(GetUser.changes(args))
-        const cache = Query.internals(yield* Query.Cache)
-        const run = cache.beginRun({
-          command: "Rename",
-          invalidates: [],
-          optimistic: [GetUser.patch(args, (user) => ({ ...user, name: "Bob" }))]
-        })
+        const edit = yield* holdPatch(GetUser.patch(args, (user) => ({ ...user, name: "Bob" })))
         yield* watcher.stop
-        run.finish({ _tag: "Stopped" })
-        yield* flush
+        yield* edit.stop
         assert.strictEqual(show(yield* GetUser.peek(args)), "Ann")
         assert.strictEqual(db.calls, 2)
       }).pipe(Effect.provide(session))

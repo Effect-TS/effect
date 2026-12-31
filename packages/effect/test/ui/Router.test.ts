@@ -2709,7 +2709,8 @@ describe("Router.prefetch", { concurrent: false }, () => {
       args: { id: Schema.Number },
       success: Schema.String,
       error: Schema.String,
-      staleTime: "5 seconds"
+      staleTime: "5 seconds",
+      clearOnInvalidate: true
     }) {
       static readonly layer = this.toLayer(({ id }) =>
         Effect.suspend(() => {
@@ -2759,6 +2760,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Requested: { route: HeldRoutes },
       Loaded: { route: HeldRoutes, outcome: Router.PrefetchOutcome }
     })
+    let cache: Query.Cache["Service"]
     const HeldApp = Component.define({
       name: "HeldApp",
       props: Schema.Struct({ route: HeldRoutes }),
@@ -2796,7 +2798,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
           Home: () => h.el("p", "Home"),
           Person: ({ params }) => PersonPage(h, { key: `p-${params.id}`, props: { id: params.id } })
         })
-    })
+    }).pipe(Component.provide(Layer.effectDiscard(Query.Cache.useSync((c) => (cache = c)))))
     return Effect.gen(function*() {
       const router = yield* Router.Router
       const root = yield* TestHost.mount(HeldApp, Router.props(HeldRoutes))
@@ -2807,6 +2809,10 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Home")
       assert.strictEqual(fetches, 1)
+      yield* cache.invalidate(LoadPerson)
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 2)
+      assert.strictEqual(root.text(), "Home")
       yield* Deferred.succeed(pending.get(1)!, "Person 1")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1")
@@ -2830,6 +2836,11 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* router.back
       yield* TestHost.settle
       assert.strictEqual(fetches, beforeBack + 1)
+      // Clearing the old value must keep navigation waiting for the replacement.
+      yield* cache.invalidate(LoadPerson.entry({ id: 1 }))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, beforeBack + 2)
+      assert.isTrue(AsyncResult.isInitial(root.entry(LoadPerson, { id: 1 })!.stored))
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
       yield* Deferred.succeed(pending.get(1)!, "Person 1 fresh")
       yield* TestHost.settle
