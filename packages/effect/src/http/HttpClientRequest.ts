@@ -676,7 +676,7 @@ export const setUrlParam: {
 } = dual(3, (self: HttpClientRequest, key: string, value: string | Redacted.Redacted): HttpClientRequest =>
   makeWith(
     self.method,
-    self.url,
+    removeUrlParams(self.url, [key]),
     UrlParams.set(self.urlParams, key, value),
     self.hash,
     self.headers,
@@ -693,15 +693,27 @@ export const setUrlParam: {
 export const setUrlParams: {
   (input: UrlParams.Input): (self: HttpClientRequest) => HttpClientRequest
   (self: HttpClientRequest, input: UrlParams.Input): HttpClientRequest
-} = dual(2, (self: HttpClientRequest, input: UrlParams.Input): HttpClientRequest =>
-  makeWith(
+} = dual(2, (self: HttpClientRequest, input: UrlParams.Input): HttpClientRequest => {
+  const params = UrlParams.fromInput(input)
+  return makeWith(
     self.method,
-    self.url,
-    UrlParams.setAll(self.urlParams, input),
+    removeUrlParams(self.url, params.params.map(([key]) => key)),
+    UrlParams.setAll(self.urlParams, params),
     self.hash,
     self.headers,
     self.body
-  ))
+  )
+})
+
+// Drops the named parameters from the query of a string URL
+const removeUrlParams = (url: string, keys: ReadonlyArray<string>): string => {
+  const [, path, query, hash] = /^([^?#]*)(\?[^#]*)?(.*)$/s.exec(url)!
+  const params = new URLSearchParams(query)
+  if (!keys.some((key) => params.has(key))) return url
+  for (const key of keys) params.delete(key)
+  const search = params.toString()
+  return path + (search === "" ? "" : `?${search}`) + hash
+}
 
 /**
  * Appends one query parameter value without removing existing values for the same name.
