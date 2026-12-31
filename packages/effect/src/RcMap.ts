@@ -523,6 +523,9 @@ const release = <K, A, E>(self: RcMap<K, A, E>, key: K, entry: State.Entry<A, E>
       const now = clock.currentTimeMillisUnsafe()
       const remaining = entry.expiresAt - now
       if (remaining <= 0) {
+        // Clear the timer in the same step that decides its outcome, so a
+        // release that runs before the fiber exits starts a new one.
+        entry.fiber = undefined
         if (self.state._tag === "Closed" || entry.refCount > 0) return Effect.void
         const o = MutableHashMap.get(self.state.map, key)
         if (o._tag === "None" || o.value !== entry) return Effect.void
@@ -534,9 +537,6 @@ const release = <K, A, E>(self: RcMap<K, A, E>, key: K, entry: State.Entry<A, E>
       }
       return Effect.flatMap(restore(clock.sleep(Duration.millis(remaining))), () => loop(restore))
     }).pipe(
-      Effect.ensuring(Effect.sync(() => {
-        entry.fiber = undefined
-      })),
       Effect.runForkWith(self.context),
       Fiber.runIn(self.scope)
     )

@@ -12,6 +12,7 @@ import {
   RcMap,
   Ref,
   References,
+  Scheduler,
   Scope
 } from "effect"
 import { TestClock } from "effect/testing"
@@ -465,6 +466,78 @@ describe("RcMap", () => {
       yield* RcMap.invalidate(map, "baz")
       assert.deepStrictEqual(acquired, ["foo", "bar", "baz"])
       assert.deepStrictEqual(released, ["foo", "bar", "baz"])
+    }))
+
+  it.effect("releases a resource returned while its previous idle timer is stopping", () =>
+    Effect.gen(function*() {
+      const baseScheduler = yield* Scheduler.Scheduler
+      let yieldAt = 0
+      let ops = 0
+      let onYield: (() => void) | undefined
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: baseScheduler.executionMode,
+        shouldYield: (fiber) => (yieldAt > 0 && ++ops === yieldAt) || baseScheduler.shouldYield(fiber),
+        makeDispatcher: () => {
+          const dispatcher = baseScheduler.makeDispatcher()
+          return {
+            scheduleTask: (task, priority) => {
+              if (onYield && ops === yieldAt) {
+                const run = onYield
+                onYield = undefined
+                yieldAt = 0
+                dispatcher.scheduleTask(run, priority)
+              }
+              dispatcher.scheduleTask(task, priority)
+            },
+            flush: () => dispatcher.flush()
+          }
+        }
+      }
+
+      const context = yield* Effect.context<never>()
+      const released: Array<string> = []
+      const map = yield* RcMap.make({
+        lookup: (key: string) =>
+          Effect.acquireRelease(Effect.succeed(key), () => Effect.sync(() => released.push(key))),
+        idleTimeToLive: 1000
+      }).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
+
+      // Dismiss TestClock's first-sleep warning fiber before counting timer ops.
+      yield* TestClock.adjust(0)
+
+      // Sweep every yield point of the waking timer fiber and return the
+      // borrowed resource while the timer is yielded.
+      for (let step = 1;; step++) {
+        const key = `k${step}`
+        yield* Effect.scoped(RcMap.get(map, key))
+        const scope = yield* Scope.make()
+        yield* RcMap.get(map, key).pipe(Scope.provide(scope))
+
+        let returned = false
+        yieldAt = step
+        ops = 0
+        onYield = () => {
+          returned = true
+          Effect.runForkWith(context)(Scope.close(scope, Exit.void))
+        }
+        yield* TestClock.adjust(1000)
+        yieldAt = 0
+        onYield = undefined
+
+        if (!returned) {
+          yield* Scope.close(scope, Exit.void)
+          yield* TestClock.adjust(1000)
+          assert.deepStrictEqual(released, [key])
+          break
+        }
+
+        assert.deepStrictEqual(released, [])
+        yield* TestClock.adjust(999)
+        assert.deepStrictEqual(released, [])
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(released, [key])
+        released.length = 0
+      }
     }))
 
   it.effect("measures idle time on the map's clock", () =>
