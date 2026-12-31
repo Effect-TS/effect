@@ -845,61 +845,70 @@ export const defineElement = <
         this["~root"]?.setProps(this["~props"]())
       }
       connectedCallback() {
-        if (this["~root"] !== undefined || live === undefined) return
+        // Set before anything that runs user code, so moving the element while it mounts keeps the one root.
+        if (this["~scope"] !== undefined || live === undefined) return
         const { context, shared } = live
-        // happy-dom's upgrade doesn't report the attributes an element already has, which browsers do.
-        for (const name of observed) {
-          const value = this.getAttribute(name)
-          if (value !== (this["~seen"][name] ?? null)) {
-            this.attributeChangedCallback(name, null, value)
-          }
-        }
-        // Properties set before the upgrade shadow the accessors, and are applied after the attributes.
-        for (const key of keys) {
-          if (!Object.hasOwn(this, key)) continue
-          const value = (this as any)[key]
-          delete (this as any)[key]
-          ;(this as any)[key] = value
-        }
-        const container = this["~shadow"] || this
-        container.textContent = ""
         const instance = this["~scope"] = Scope.forkUnsafe(
           Context.get(context, Scope.Scope),
           "sequential"
         )
-        this["~root"] = Effect.runSyncWith(
+        Effect.runSyncWith(
           Context.add(context, Scope.Scope, instance)
         )(
-          Effect.andThen(
-            Scope.addFinalizer(
-              instance,
-              Effect.sync(() => {
-                if (this["~scope"] === instance) {
-                  this["~root"] = this["~scope"] = undefined
+          Scope.addFinalizer(
+            instance,
+            Effect.sync(() => {
+              if (this["~scope"] === instance) {
+                this["~root"] = this["~scope"] = undefined
+              }
+            })
+          ).pipe(
+            Effect.andThen(() => {
+              // happy-dom's upgrade doesn't report the attributes an element already has, which browsers do.
+              for (const name of observed) {
+                const value = this.getAttribute(name)
+                if (value !== (this["~seen"][name] ?? null)) {
+                  this.attributeChangedCallback(name, null, value)
                 }
-              })
-            ),
-            mountRoot(
-              component as unknown as Component.Any,
-              this["~props"](),
-              container as globalThis.Element,
-              {
-                head: false,
-                key: `${tag}:${mounts++}`,
-                fallback: options.fallback,
-                query: options.query,
-                onEmit: (event: Events) =>
-                  this.dispatchEvent(
-                    new view.CustomEvent(event._tag.toLowerCase(), {
-                      detail: event,
-                      bubbles: true,
-                      composed: true
-                    })
-                  )
-              },
-              undefined,
-              shared
-            )
+              }
+              // Properties set before the upgrade shadow the accessors, and are applied after the attributes.
+              for (const key of keys) {
+                if (!Object.hasOwn(this, key)) continue
+                const value = (this as any)[key]
+                delete (this as any)[key]
+                ;(this as any)[key] = value
+              }
+              const container = this["~shadow"] || this
+              container.textContent = ""
+              return mountRoot(
+                component as unknown as Component.Any,
+                this["~props"](),
+                container as globalThis.Element,
+                {
+                  head: false,
+                  key: `${tag}:${mounts++}`,
+                  fallback: options.fallback,
+                  query: options.query,
+                  onEmit: (event: Events) =>
+                    this.dispatchEvent(
+                      new view.CustomEvent(event._tag.toLowerCase(), {
+                        detail: event,
+                        bubbles: true,
+                        composed: true
+                      })
+                    )
+                },
+                undefined,
+                shared
+              )
+            }),
+            Effect.map((root) => {
+              this["~root"] = root
+              // A listener for an event emitted while mounting can have changed the props.
+              this["~update"]()
+            }),
+            // Clears the scope, so the element mounts again the next time it connects.
+            Effect.onError((cause) => Scope.close(instance, Exit.failCause(cause)))
           )
         )
       }
