@@ -866,6 +866,9 @@ export const set: {
         return effect.void
       }
       const entry = new EntryImpl<A, E>(fiber)
+      // Run the exit before the first yield check, so the entry is stored settled.
+      // A pending entry could be interrupted by its readers.
+      entry.fiber._autoYielded = true
       entry.fiber.evaluate(exit as any)
       entry.expiresAt = Duration.isFinite(ttl)
         ? fiber.getRef(effect.ClockRef).currentTimeMillisUnsafe() + Duration.toMillis(ttl)
