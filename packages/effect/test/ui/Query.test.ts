@@ -1071,6 +1071,32 @@ describe("Query", () => {
     })
   }
 
+  for (const clearOnInvalidate of [false, true]) {
+    it.effect(`keeps the idle deadline from before invalidation (clear=${clearOnInvalidate})`, () => {
+      const { GetUser, db, provide } = makeUsers({
+        staleTime: 0,
+        clearOnInvalidate,
+        refetchOnInvalidate: true,
+        idleTimeToLive: 10
+      })
+      const args = { id: "1" }
+      return Effect.gen(function*() {
+        yield* GetUser.prefetch(args)
+        yield* advance(10)
+        const watcher = yield* watch(GetUser.changes(args))
+        assert.strictEqual(db.calls, 2)
+        yield* watcher.stop
+        yield* advance(8)
+        yield* GetUser.invalidate()
+        yield* advance(1)
+        assert.strictEqual(db.calls, 3)
+        assert.strictEqual(show(yield* GetUser.peek(args)), clearOnInvalidate ? "Initial waiting" : "Ann waiting")
+        yield* advance(1)
+        assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+      }).pipe(provide)
+    })
+  }
+
   it.effect("evicts an invalidation fetch deferred by an optimistic patch until the command succeeds", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate: true, idleTimeToLive: 5 })
     const args = { id: "1" }

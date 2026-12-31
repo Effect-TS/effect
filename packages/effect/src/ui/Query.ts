@@ -4368,11 +4368,6 @@ interface Shared {
   fiber: Fiber.Fiber<any, any> | undefined
 }
 
-interface Idle {
-  expiresAt: number
-  cancel: () => void
-}
-
 interface Run {
   readonly command: string
   /** Issue order. */
@@ -4437,7 +4432,9 @@ interface Entry {
    * is fresh for `staleTime` like a Success, so that watcher reads it instead of fetching again.
    */
   handoff: boolean
-  idle: Idle | undefined
+  idleCancel: (() => void) | undefined
+  /** Last unsubscribe sets the deadline even when a fetch or patch delays the timer. */
+  idleDeadline: number | undefined
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
   intervalDue: number | undefined
@@ -5711,7 +5708,8 @@ const buildCache = (
       heldRestart: false,
       kept: false,
       handoff: false,
-      idle: undefined,
+      idleCancel: undefined,
+      idleDeadline: undefined,
       interval: undefined,
       intervalDue: undefined,
       intervalCancel: undefined,
@@ -5968,10 +5966,9 @@ const buildCache = (
 
   // -- idle timer -------------------------------------------------------------
   const cancelIdle = (entry: Entry): void => {
-    if (entry.idle !== undefined) {
-      entry.idle.cancel()
-      entry.idle = undefined
-    }
+    entry.idleCancel?.()
+    entry.idleCancel = undefined
+    entry.idleDeadline = undefined
   }
   const isIdle = (entry: Entry): boolean =>
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
@@ -5981,26 +5978,18 @@ const buildCache = (
     isIdle(entry) && !hasLive(entry) &&
     (entry.fetch === undefined || entry.def.live !== undefined || entry.fetch.invalidation !== undefined)
   const idleTtl = (entry: Entry): number => entry.def.idleMs ?? defaultIdleMs
-  // Built like `RcMap`'s: an `expiresAt` a reset moves, and a sleep that goes round again.
+  // A read can move the deadline while the timer sleeps.
   const startIdle = (entry: Entry): void => {
-    cancelIdle(entry)
-    // The server starts no idle timers.
-    if (settleOnce) return
     const ttl = idleTtl(entry)
-    if (ttl === Infinity) return
-    if (ttl <= 0) return removeEntry(entry)
-    const idle: Idle = { expiresAt: now() + ttl, cancel: () => {} }
-    entry.idle = idle
-    const sleep = (ms: number): void => {
-      idle.cancel = timer(ms, () => {
-        if (entry.idle !== idle) return
-        const remaining = idle.expiresAt - now()
-        if (remaining > 0) return sleep(remaining)
-        entry.idle = undefined
-        if (idleEligible(entry)) removeEntry(entry)
-      })
-    }
-    sleep(ttl)
+    if (settleOnce || ttl === Infinity) return
+    const time = now()
+    entry.idleDeadline ??= time + ttl
+    const remaining = entry.idleDeadline - time
+    if (remaining <= 0) return removeEntry(entry)
+    entry.idleCancel = timer(remaining, () => {
+      entry.idleCancel = undefined
+      if (idleEligible(entry)) startIdle(entry)
+    })
   }
   /** Called whenever the entry may have gone quiet: removes a cold one, starts the timer on a settled one. */
   const afterQuiet = (entry: Entry): void => {
@@ -6010,10 +5999,10 @@ const buildCache = (
     if (entry.result === undefined && entry.fetch === undefined) {
       return removeEntry(entry)
     }
-    if (entry.idle === undefined) startIdle(entry)
+    if (entry.idleCancel === undefined) startIdle(entry)
   }
   const resetIdle = (entry: Entry): void => {
-    if (entry.idle !== undefined) entry.idle.expiresAt = now() + idleTtl(entry)
+    if (entry.idleDeadline !== undefined) entry.idleDeadline = now() + idleTtl(entry)
   }
 
   // -- interval ---------------------------------------------------------------
@@ -6661,6 +6650,7 @@ const buildCache = (
         watcher.active = false
         entry.watchers.delete(watcher)
         if (entry.watchers.size > 0) return
+        if (isIdle(entry)) entry.idleDeadline = now() + idleTtl(entry)
         stopInterval(entry)
         entry.moreError = undefined
         if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {
@@ -7150,7 +7140,7 @@ const buildCache = (
     if (!fresh) entry.invalidated = true
     // A fetch that began before the write would overwrite it with older data.
     if (fetch !== undefined) replaceFetch(entry, fetch, parent)
-    if (entry.idle !== undefined) startIdle(entry)
+    resetIdle(entry)
     emit(entry)
     afterQuiet(entry)
   }
@@ -7344,7 +7334,7 @@ const buildCache = (
           }
         }
       }
-      cancelIdle(entry)
+      // A live patch delays eviction. Its release checks the original deadline.
       emit(entry)
     }
     let awaited: Await | undefined
