@@ -23,6 +23,12 @@ describe("HttpServerRequest", () => {
       }
     }))
 
+  it.effect("json returns null for an empty request body on fromWeb", () =>
+    Effect.gen(function*() {
+      const request = HttpServerRequest.fromWeb(new Request("http://localhost/", { method: "POST" }))
+      strictEqual(yield* request.json, null)
+    }))
+
   it("preserves an extension method through web-server-client conversion", () => {
     const request = HttpServerRequest.fromWeb(new Request("http://localhost/", { method: "PROPFIND" }))
     expectTypeOf(request.method).toEqualTypeOf<string>()
