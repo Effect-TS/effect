@@ -4405,7 +4405,7 @@ export interface Entry {
   readonly waiters: Set<Waiter>
   fetch: FetchRec | undefined
   /** A stream query's open stream, after its first element. It keeps the entry fresh. */
-  live: FetchRec | undefined
+  live?: FetchRec | undefined
   /** Restarts since the last settle. */
   restarts: number
   /** A list's walk a patch dropped: the walk that starts once nothing holds it is its restart. */
@@ -4425,17 +4425,17 @@ export interface Entry {
   interval: { readonly ms: number | undefined } | undefined
   intervalDue: number | undefined
   intervalCancel: (() => void) | undefined
-  offReactivity: (() => void) | undefined
+  offReactivity?: (() => void) | undefined
   /** In issue order. */
   patches: Array<PatchRec>
   /** The first trigger deferred under a live patch. */
-  deferred: Trigger | undefined
+  deferred?: Trigger | undefined
   /** The parent span of the latest invalidation (or dropped fetch) deferred under a live patch. */
-  deferredParent: queryCore.SpanContext | undefined
+  deferredParent?: queryCore.SpanContext | undefined
   /** The watcher path that came with `deferred`, or of a `loadMore` held by a hydration window. */
-  deferredWatcher: string | undefined
+  deferredWatcher?: string | undefined
   /** The caller-only fetch `get` callers join, while a patch is live. */
-  shared: Shared | undefined
+  shared?: Shared | undefined
   /** Sequence numbers: when the entry was made, and the last write or invalidation that hit it. */
   readonly born: number
   touched: number
@@ -4447,13 +4447,13 @@ export interface Entry {
   cleared: boolean
   // -- infinite queries only --
   /** The page count a running or owed walk loads to. */
-  target: number | undefined
+  target?: number | undefined
   /** A trigger that arrived during an append, run as a walk when it ends. */
-  owed: Trigger | undefined
+  owed?: Trigger | undefined
   /** The error of the last failed append, until the next load more or walk, or the last watcher leaving. */
-  moreError: { readonly error: unknown } | undefined
+  moreError?: { readonly error: unknown } | undefined
   /** Whether the list's settled pages have a next one, worked out once per result. */
-  hasMore: { readonly result: Settled; readonly value: boolean } | undefined
+  hasMore?: { readonly result: Settled; readonly value: boolean } | undefined
   readonly moreWaiters: Set<MoreWaiter>
 }
 
@@ -5674,7 +5674,6 @@ const buildCache = (
       watchers: new Set(),
       waiters: new Set(),
       fetch: undefined,
-      live: undefined,
       restarts: 0,
       heldRestart: false,
       kept: false,
@@ -5683,21 +5682,12 @@ const buildCache = (
       interval: undefined,
       intervalDue: undefined,
       intervalCancel: undefined,
-      offReactivity: undefined,
       patches: [],
-      deferred: undefined,
-      deferredParent: undefined,
-      deferredWatcher: undefined,
-      shared: undefined,
       born: ++queryCore.sequence.last,
       touched: invalidatedAt(def, argsKey),
       reached: 0,
       hydrated: false,
       cleared: false,
-      target: undefined,
-      owed: undefined,
-      moreError: undefined,
-      hasMore: undefined,
       moreWaiters: new Set()
     }
     // Before the index insert, so keys that throw leave no entry behind.
@@ -5912,7 +5902,7 @@ const buildCache = (
     }
   }
   const emitFetch = (
-    entry: Entry,
+    source: Entry | AwaitedEntry,
     trigger: Trigger,
     restart: boolean,
     stored: boolean,
@@ -5921,13 +5911,14 @@ const buildCache = (
     watcher?: string | undefined
   ): void => {
     if (fetchListeners.size === 0) return
+    const entry = "def" in source ? source : undefined
     notify(fetchListeners, {
-      ...entryRef(entry),
+      ...("def" in source ? entryRef(source) : source),
       trigger,
       restart,
-      inWindow: inWindow(entry),
+      inWindow: entry !== undefined && inWindow(entry),
       stored,
-      empty: !queryCore.successOf(entry.result),
+      empty: !queryCore.successOf(entry?.result),
       ...(watcher === undefined ? undefined : { watcher }),
       ...pageFields(page),
       ...spanFields(parent)
@@ -6785,21 +6776,8 @@ const buildCache = (
         const existing = lookup(registered, argsKey)
         const logKey = () => registered.logKey(args, argsKey)
         const event = (page: PageRef | undefined): void => {
-          if (existing !== undefined) {
-            return emitFetch(existing, "get", false, false, page, parent)
-          }
           if (fetchListeners.size === 0) return
-          notify<FetchEvent>(fetchListeners, {
-            query: registered.name,
-            logKey: logKey(),
-            trigger: "get",
-            restart: false,
-            inWindow: false,
-            stored: false,
-            empty: true,
-            ...pageFields(page),
-            ...spanFields(parent)
-          })
+          emitFetch(existing ?? { query: registered.name, logKey: logKey() }, "get", false, false, page, parent)
         }
         if (existing !== undefined) resetIdle(existing)
         const list = registered.list
