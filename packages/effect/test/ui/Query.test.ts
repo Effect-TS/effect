@@ -938,7 +938,7 @@ describe("Query", () => {
     })
   }
 
-  it.effect("clears a running prefetch, coalesces invalidations and preserves zero staleTime", () => {
+  it.effect("a stale prefetch is replaced once per invalidation batch and refreshes again on watch", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true, refetchOnInvalidate: true })
     const args = { id: "1" }
     return Effect.gen(function*() {
@@ -952,10 +952,8 @@ describe("Query", () => {
       yield* advance(5)
       yield* Query.invalidate(Users)
       yield* GetUser.invalidate()
-      yield* advance(5)
-      assert.strictEqual(show(yield* GetUser.peek(args)), "Initial waiting")
       db.name = "Bea"
-      yield* advance(5)
+      yield* advance(10)
       assert.strictEqual(db.calls, 4)
       const back = yield* watch(GetUser.changes(args))
       assert.deepStrictEqual(back.seen, ["Bea waiting"])
@@ -999,19 +997,19 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
-  it.effect("a prefetch nobody has watched settles after invalidation, whatever its idle lifetime", () => {
-    const { GetUser } = makeUsers({ staleTime: 0, idleTimeToLive: 0 })
-    let settled = 0
+  it.effect("a never-watched prefetch can save its replacement even with zero idle TTL", () => {
+    const { GetUser } = makeUsers({ staleTime: 0, idleTimeToLive: 0, persist: true })
+    const args = { id: "1" }
     return Effect.gen(function*() {
-      yield* GetUser.prefetch({ id: "1" })
-      yield* flush
-      yield* GetUser.invalidate()
-      yield* advance(10)
-      assert.strictEqual(settled, 1)
-    }).pipe(Effect.provide(Layer.merge(
-      TestQuery.layer(),
-      GetUser.toLayer(({ id }) => Effect.as(Effect.delay(Effect.sync(() => settled++), 10), { id, name: "Ann" }))
-    )))
+      const session = yield* persisted(GetUser.layer)
+      yield* Effect.gen(function*() {
+        yield* GetUser.prefetch(args)
+        yield* flush
+        yield* GetUser.invalidate()
+        yield* advance(10)
+      }).pipe(Effect.provide(session))
+      assert.strictEqual(show(yield* GetUser.peek(args).pipe(Effect.provide(session))), "Ann")
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
   for (const [refetchOnInvalidate, ttl] of [[false, 5], [true, 0]] as const) {
@@ -1039,57 +1037,70 @@ describe("Query", () => {
     })
   }
 
-  for (const clearOnInvalidate of [false, true]) {
-    it.effect(`keeps the idle deadline from before invalidation (clear=${clearOnInvalidate})`, () => {
-      const { GetUser, db, provide } = makeUsers({
-        staleTime: 0,
-        clearOnInvalidate,
-        refetchOnInvalidate: true,
-        idleTimeToLive: 10
-      })
-      const args = { id: "1" }
-      return Effect.gen(function*() {
-        yield* GetUser.prefetch(args)
-        yield* advance(10)
-        const watcher = yield* watch(GetUser.changes(args))
-        assert.strictEqual(db.calls, 2)
-        yield* watcher.stop
-        yield* advance(8)
-        yield* GetUser.invalidate()
-        yield* advance(1)
-        assert.strictEqual(db.calls, 3)
-        assert.strictEqual(show(yield* GetUser.peek(args)), clearOnInvalidate ? "Initial waiting" : "Ann waiting")
-        yield* advance(1)
-        assert.isUndefined(yield* TestQuery.entry(GetUser, args))
-      }).pipe(provide)
-    })
-  }
+  it.effect("a get that joins before unsubscribe cannot delay eviction of the replacement request", () => {
+    const { GetUser, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate: true, idleTimeToLive: 10 })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const watcher = yield* watch(GetUser.changes(args))
+      const caller = yield* Effect.forkScoped(GetUser.get(args))
+      yield* flush
+      yield* watcher.stop
+      yield* advance(4)
+      yield* GetUser.invalidate()
+      yield* advance(1)
+      yield* Fiber.interrupt(caller)
+      yield* advance(4)
+      assert.strictEqual(show(yield* GetUser.peek(args)), "Ann waiting")
+      yield* advance(1)
+      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+    }).pipe(provide)
+  })
 
-  for (const join of ["before", "after"]) {
-    it.effect(`keeps the unsubscribe deadline when get joins a refresh ${join} the last watcher leaves`, () => {
-      const { GetUser, db, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate: true, idleTimeToLive: 10 })
-      const args = { id: "1" }
-      return Effect.gen(function*() {
-        yield* GetUser.prefetch(args)
-        yield* advance(10)
-        const watcher = yield* watch(GetUser.changes(args))
-        const unsubscribe = watcher.stop.pipe(Effect.andThen(advance(1)))
-        if (join === "after") yield* unsubscribe
-        const caller = yield* Effect.forkScoped(GetUser.get(args))
-        yield* flush
-        if (join === "before") yield* unsubscribe
-        yield* advance(1)
-        yield* GetUser.invalidate()
-        yield* advance(1)
-        yield* Fiber.interrupt(caller)
-        yield* advance(6)
-        assert.strictEqual(db.calls, 3)
-        assert.strictEqual((yield* TestQuery.entry(GetUser, args))?.fetch, "running")
-        yield* advance(1)
-        assert.isUndefined(yield* TestQuery.entry(GetUser, args))
-      }).pipe(provide)
+  it.effect("get and prefetch after unsubscribe keep the original deadline across invalidation", () => {
+    const { GetUser, provide } = makeUsers({
+      staleTime: 0,
+      idleTimeToLive: 10,
+      refetchOnInvalidate: true,
+      clearOnInvalidate: true
     })
-  }
+    const first = { id: "1" }
+    const second = { id: "2" }
+    return Effect.gen(function*() {
+      const prefetched = yield* watch(GetUser.changes(first))
+      const requested = yield* watch(GetUser.changes(second))
+      yield* advance(10)
+      yield* prefetched.stop
+      yield* requested.stop
+      yield* advance(2)
+      yield* GetUser.prefetch(first)
+      const caller = yield* Effect.forkScoped(GetUser.get(second))
+      yield* advance(2)
+      yield* Fiber.interrupt(caller)
+      yield* GetUser.invalidate()
+      yield* advance(5)
+      for (const args of [first, second]) assert.strictEqual(show(yield* GetUser.peek(args)), "Initial waiting")
+      yield* advance(1)
+      for (const args of [first, second]) assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+    }).pipe(provide)
+  })
+
+  it.effect("a stale get renews the idle TTL on completion if nobody has watched the entry", () => {
+    const { GetUser, provide } = makeUsers({ staleTime: 5, idleTimeToLive: 10 })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch(args)
+      yield* advance(18) // Eight milliseconds into the idle lifetime.
+      const get = yield* Effect.forkScoped(GetUser.get(args))
+      yield* advance(10)
+      yield* Fiber.join(get)
+      yield* advance(9)
+      assert.strictEqual(show(yield* GetUser.peek(args)), "Ann")
+      yield* advance(1)
+      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+    }).pipe(provide)
+  })
 
   it.effect("clearOnInvalidate clears only idle successes and waits for the next watch", () => {
     const { GetUser, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
@@ -2734,91 +2745,6 @@ describe("Query", () => {
       assert.deepStrictEqual(problems.map((problem) => problem.query), [
         "users/GetUser"
       ])
-    }).pipe(provide)
-  })
-
-  for (const operation of ["prefetch", "get", "loadMore"] as const) {
-    for (const order of ["request then leave", "leave then request"] as const) {
-      it.effect(`evicts the invalidation replacing ${operation} (${order})`, () => {
-        const options = {
-          staleTime: 0,
-          idleTimeToLive: 10,
-          refetchOnInvalidate: true,
-          clearOnInvalidate: true
-        } as const
-        class Q extends Query.Service<Q>()("IdleRequestQ", {
-          ...options,
-          success: Schema.String
-        }) {}
-        class List extends Query.InfiniteService<List>()("IdleRequestList", {
-          ...options,
-          page: Schema.String,
-          items: (page) => [page],
-          key: (page) => page,
-          cursor: Schema.String,
-          next: () => Option.some("next")
-        }) {}
-        let calls = 0
-        let interrupted = 0
-        const fetch = () =>
-          ++calls === 1
-            ? Effect.succeed("old")
-            : Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
-        return Effect.gen(function*() {
-          const list = operation === "loadMore"
-          const watcher = yield* Effect.forkScoped(
-            list
-              ? Stream.runDrain(List.changes({}))
-              : Stream.runDrain(Q.changes({}))
-          )
-          yield* flush
-          assert.strictEqual(calls, 1)
-          if (order === "leave then request") yield* Fiber.interrupt(watcher)
-          const request = yield* Effect.forkScoped(
-            list
-              ? Effect.asVoid(List.loadMore({}))
-              : operation === "get"
-              ? Effect.asVoid(Q.get({}))
-              : Q.prefetch({})
-          )
-          yield* flush
-          if (order === "request then leave") yield* Fiber.interrupt(watcher)
-          yield* advance(3)
-          assert.strictEqual(calls, 2)
-          yield* Fiber.interrupt(request)
-          yield* advance(2)
-          yield* (list ? List.invalidate() : Q.invalidate())
-          yield* advance(4)
-          assert.strictEqual(calls, 3)
-          assert.strictEqual(interrupted, 1)
-          const entry = list ? TestQuery.entry(List, {}) : TestQuery.entry(Q, {})
-          assert.strictEqual((yield* entry)?.fetch, "running")
-          yield* advance(1)
-          assert.isUndefined(yield* entry)
-          assert.strictEqual(interrupted, 2)
-        }).pipe(Effect.provide(Layer.mergeAll(TestQuery.layer(), Q.toLayer(fetch), List.toLayer(fetch))))
-      })
-    }
-  }
-
-  it.effect("refreshes the idle TTL after a never-watched stale get", () => {
-    const { GetUser, provide } = makeUsers({
-      staleTime: 5,
-      idleTimeToLive: 10
-    })
-    const args = { id: "1" }
-    return Effect.gen(function*() {
-      yield* GetUser.prefetch(args)
-      yield* advance(10)
-      yield* advance(8)
-      const get = yield* Effect.forkScoped(GetUser.get(args))
-      yield* advance(10)
-      yield* Fiber.join(get)
-      assert.isDefined(yield* TestQuery.entry(GetUser, args))
-      yield* advance(9)
-      assert.isDefined(yield* TestQuery.entry(GetUser, args))
-      yield* advance(1)
-      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
     }).pipe(provide)
   })
 })

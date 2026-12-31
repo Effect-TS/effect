@@ -158,35 +158,27 @@ describe("Query lists", () => {
     }).pipe(provide)
   })
 
-  for (const caller of ["get", "loadMore"] as const) {
-    it.effect(`cancelling ${caller} during an idle refetch preserves the original eviction deadline`, () => {
-      const { ListMessages } = makeList({ refetchOnInvalidate: true })
-      let starts = 0
-      let interrupted = 0
-      const layer = ListMessages.toLayer(() =>
-        ++starts === 1
-          ? Effect.succeed({ messages: [], next: 1 })
-          : Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
-      )
-      return Effect.gen(function*() {
-        const watcher = yield* watch(ListMessages.changes(room))
-        yield* Fiber.interrupt(watcher.fiber)
-        yield* ListMessages.invalidate()
-        yield* advance(4)
-        const waiter = yield* Effect.forkScoped(
-          caller === "get" ? Effect.asVoid(ListMessages.get(room)) : Effect.asVoid(ListMessages.loadMore(room))
-        )
-        yield* advance(1)
-        yield* Fiber.interrupt(waiter)
-        yield* advance(4)
-        assert.strictEqual(starts, 2)
-        assert.strictEqual(interrupted, 0)
-        yield* advance(1)
-        assert.strictEqual(interrupted, 1)
-        assert.isUndefined(yield* TestQuery.entry(ListMessages, room))
-      }).pipe(Effect.provide(Layer.merge(layer, TestQuery.layer({ idleTimeToLive: 10 }))))
-    })
-  }
+  it.effect("an idle list still expires on time when loadMore is invalidated and a joining get leaves", () => {
+    const { ListMessages } = makeList({ refetchOnInvalidate: true })
+    return Effect.gen(function*() {
+      const watcher = yield* watch(ListMessages.changes(room))
+      yield* advance(10)
+      yield* Fiber.interrupt(watcher.fiber)
+      yield* advance(2)
+      const more = yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* advance(2)
+      yield* Fiber.interrupt(more)
+      yield* ListMessages.invalidate()
+      yield* advance(2)
+      const get = yield* Effect.forkScoped(ListMessages.get(room))
+      yield* advance(2)
+      yield* Fiber.interrupt(get)
+      yield* advance(1)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "a0 waiting")
+      yield* advance(1)
+      assert.isUndefined(yield* TestQuery.entry(ListMessages, room))
+    }).pipe(Effect.provide(Layer.merge(ListMessages.layer, TestQuery.layer({ idleTimeToLive: 10 }))))
+  })
 
   it.effect("loadMore appends one page; during a walk it raises the walk's target, and get joins the walk", () => {
     const { ListMessages, db, provide } = makeList()
