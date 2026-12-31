@@ -51,6 +51,8 @@ const makeUsers = (options: {
   readonly refetchOnVisibility?: boolean
   readonly refetchOnConnectivity?: boolean
   readonly idleTimeToLive?: Duration.Input
+  readonly clearOnInvalidate?: boolean
+  readonly persist?: boolean
   readonly refetchInterval?: Query.RefetchInterval<
     { readonly id: string },
     User,
@@ -880,6 +882,146 @@ describe("Query", () => {
         "get"
       ])
     }).pipe(provide)
+  })
+
+  it.effect("clearOnInvalidate clears only idle successes and waits for the next watch", () => {
+    const { GetUser, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const watcher = yield* watch(GetUser.changes(args))
+      assert.deepStrictEqual(watcher.seen, ["Ann waiting"])
+      yield* advance(10)
+      yield* watcher.stop
+      yield* Query.invalidate(Users)
+      assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
+      const back = yield* watch(GetUser.changes(args))
+      yield* advance(10)
+      assert.deepStrictEqual(back.seen, ["Ann"])
+    }).pipe(provide)
+  })
+
+  it.effect("clearOnInvalidate keeps an older Command response from repopulating the entry", () => {
+    const { GetUser, provide } = makeUsers({ staleTime: "Infinity", clearOnInvalidate: true })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const cache = Query.internals(yield* Query.Cache)
+      const rename = { command: "Rename", invalidates: [Users] }
+      const older = cache.beginRun(rename)
+      older.start()
+      const newer = cache.beginRun(rename)
+      newer.start()
+      newer.finish({ _tag: "Success", writes: [] })
+      older.finish({ _tag: "Success", writes: [GetUser.set(args, { ...args, name: "Bob" })] })
+      assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
+    }).pipe(provide)
+  })
+
+  it.effect("an older Command response stored after its entry expired is stale", () => {
+    const { GetUser, provide } = makeUsers({ staleTime: "Infinity", idleTimeToLive: 50 })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const cache = Query.internals(yield* Query.Cache)
+      const rename = { command: "Rename", invalidates: [Users] }
+      const older = cache.beginRun(rename)
+      older.start()
+      yield* advance(50)
+      const newer = cache.beginRun(rename)
+      newer.start()
+      newer.finish({ _tag: "Success", writes: [] })
+      older.finish({ _tag: "Success", writes: [GetUser.set(args, { ...args, name: "Bob" })] })
+      const back = yield* watch(GetUser.changes(args))
+      yield* advance(10)
+      assert.deepStrictEqual(back.seen, ["Bob waiting", "Ann"])
+    }).pipe(provide)
+  })
+
+  it.effect("clearOnInvalidate drops persisted successes after idle collection", () => {
+    const { GetUser } = makeUsers({ staleTime: "Infinity", clearOnInvalidate: true, persist: true, idleTimeToLive: 0 })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const session = yield* persisted(GetUser.layer)
+      yield* Effect.gen(function*() {
+        yield* GetUser.prefetch(args)
+        yield* advance(10)
+        yield* Query.invalidate(Users)
+        assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
+      }).pipe(Effect.provide(session))
+      assert.deepStrictEqual(yield* GetUser.peek(args).pipe(Effect.provide(session)), AsyncResult.initial())
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
+  it.effect("clearOnInvalidate removes persisted data while retaining an optimistic patch", () => {
+    const { GetUser, db } = makeUsers({
+      staleTime: "Infinity",
+      clearOnInvalidate: true,
+      persist: true,
+      idleTimeToLive: 50
+    })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const session = yield* persisted(GetUser.layer)
+      yield* Effect.gen(function*() {
+        yield* GetUser.prefetch(args)
+        yield* advance(10)
+        const cache = Query.internals(yield* Query.Cache)
+        const run = cache.beginRun({
+          command: "Toggle",
+          invalidates: [Users],
+          optimistic: [GetUser.patch(args, () => ({ id: "1", name: "Bob" }))]
+        })
+        run.start()
+        db.name = "Bob"
+        run.finish({ _tag: "Success", writes: [] })
+        const entry = cache.inspect(Query.defOf(GetUser), args)
+        if (entry === undefined || entry.view._tag !== "Success") {
+          throw new Error("expected an optimistic Success")
+        }
+        assert.strictEqual(entry.view.value.name, "Bob")
+        yield* advance(60)
+        assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
+        const back = yield* watch(GetUser.changes(args))
+        yield* advance(10)
+        assert.deepStrictEqual(back.seen, ["Bob"])
+      }).pipe(Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
+  it.effect("clearOnInvalidate discards a stale optimistic Command write at zero idle TTL", () => {
+    const { GetUser, db } = makeUsers({
+      staleTime: "Infinity",
+      clearOnInvalidate: true,
+      persist: true,
+      idleTimeToLive: 0
+    })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const session = yield* persisted(GetUser.layer)
+      yield* Effect.gen(function*() {
+        const first = yield* watch(GetUser.changes(args))
+        yield* advance(10)
+        const cache = Query.internals(yield* Query.Cache)
+        const rename = cache.beginRun({
+          command: "Rename",
+          invalidates: [Users],
+          optimistic: [GetUser.patch(args, (user) => ({ ...user, name: "Bob" }))]
+        })
+        rename.start()
+        yield* first.stop
+        // A second update lands before the rename response arrives.
+        db.name = "Carol"
+        yield* Query.invalidate(Users)
+        rename.finish({ _tag: "Success", writes: [GetUser.set(args, { ...args, name: "Bob" })] })
+        const back = yield* watch(GetUser.changes(args))
+        yield* advance(10)
+        assert.deepStrictEqual(back.seen, ["Carol"])
+      }).pipe(Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
   it.effect("a tag invalidates every read that lists it", () => {

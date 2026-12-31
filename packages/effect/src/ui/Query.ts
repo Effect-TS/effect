@@ -432,6 +432,9 @@ export declare namespace Service {
  *   It overrides the cache's default of 5 minutes.
  * - `refetchInterval` polls an entry while it's watched.
  * - `tags` lists the invalidation tags the query belongs to.
+ * - `clearOnInvalidate: true` drops idle entries and their persisted results
+ *   on invalidation so the next watch starts at `Initial`. Watched entries,
+ *   optimistic patches and routine background refreshes keep their values.
  * - `persist` saves the query's Successes and restores them after a reload,
  *   stale, when the app provides `QueryPersistence.layerKvs`. Without that
  *   Layer it does nothing.
@@ -551,6 +554,7 @@ export const Service: <Self>() => <
           Error["Type"]
         >
         | undefined
+      readonly clearOnInvalidate?: boolean | undefined
       readonly tags?: ReadonlyArray<Tag> | undefined
       readonly persist?: boolean | undefined
       readonly reactivityKeys?:
@@ -574,6 +578,7 @@ export const Service: <Self>() => <
     readonly staleTime: StaleTime<any, any, any>
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly refetchInterval?: RefetchInterval<any, any, any> | undefined
+    readonly clearOnInvalidate?: boolean | undefined
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
@@ -1028,6 +1033,7 @@ export interface InfiniteOptions<Args, Page, Item, Cursor, E> extends HostRefetc
   readonly staleTime: StaleTime<Args, ReadonlyArray<Page>, E>
   readonly idleTimeToLive?: Duration.Input | undefined
   readonly refetchInterval?: RefetchInterval<Args, ReadonlyArray<Page>, E> | undefined
+  readonly clearOnInvalidate?: boolean | undefined
   readonly tags?: ReadonlyArray<Tag> | undefined
   readonly persist?: boolean | undefined
   readonly reactivityKeys?: ((args: Args) => Reactivity.KeysInput) | undefined
@@ -1472,6 +1478,7 @@ export const StreamService: <Self>() => <
       readonly success: Success
       readonly error?: Error | undefined
       readonly idleTimeToLive?: Duration.Input | undefined
+      readonly clearOnInvalidate?: boolean | undefined
       readonly tags?: ReadonlyArray<Tag> | undefined
       readonly persist?: boolean | undefined
       readonly reactivityKeys?:
@@ -1495,6 +1502,7 @@ export const StreamService: <Self>() => <
     readonly success: Schema.Top
     readonly error?: Schema.Top | undefined
     readonly idleTimeToLive?: Duration.Input | undefined
+    readonly clearOnInvalidate?: boolean | undefined
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
@@ -1654,6 +1662,8 @@ export interface Tag {
  * Use to invalidate several queries together, such as everything that shows a
  * user, without naming each query where the invalidation happens.
  *
+ * @see {@link invalidate} for when tagged entries refetch and what a view can show
+ *
  * @stability experimental
  * @category constructors
  * @since 4.2.0
@@ -1697,6 +1707,13 @@ export type Target = Query.Any | EntryTarget | Tag
  * restarted, and any other entry refetches the next time it's asked for. An
  * entry hit by several targets is invalidated once. On a per-request server
  * cache it does nothing and reports `InvalidateIgnored`.
+ *
+ * **Gotchas**
+ *
+ * By default, an idle entry keeps its last Success. A list can show old rows
+ * on Back until the refetch settles. Set `clearOnInvalidate: true` on the
+ * query to start from `Initial` instead. When a Command knows the new value,
+ * an `optimistic` patch shows it immediately, even on an idle entry.
  *
  * @see {@link Cache} for invalidating from a service without requiring `Query.Cache`
  *
@@ -2786,6 +2803,7 @@ interface QueryDef {
   readonly staleTime: number | ((success: AsyncResult.Success<any, any>, args: any) => Duration.Input)
   readonly refetchEdges: number
   readonly idleMs: number | undefined
+  readonly clearOnInvalidate: boolean | undefined
   /** The constant form in milliseconds (`Infinity` is no interval), or the function form. */
   readonly refetchInterval:
     | number
@@ -2895,6 +2913,7 @@ const makeDef = (
     readonly staleTime: StaleTime<any, any, any>
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly refetchInterval?: RefetchInterval<any, any, any> | undefined
+    readonly clearOnInvalidate?: boolean | undefined
     readonly tags?: ReadonlyArray<{ readonly name: string }> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
@@ -2983,6 +3002,7 @@ const makeDef = (
     refetchEdges: (options.refetchOnVisibility === false ? 0 : visibilityEdge) |
       (options.refetchOnConnectivity === false ? 0 : connectivityEdge),
     idleMs,
+    clearOnInvalidate: options.clearOnInvalidate,
     refetchInterval,
     tags: (options.tags ?? []).map((tag) => tag.name),
     reactivityKeys: options.reactivityKeys,
@@ -3514,6 +3534,7 @@ interface CacheInternals {
    * stale. Never from a snapshot taken under a patch. Returns whether it did.
    */
   readonly seed: (snapshot: unknown) => boolean
+  readonly canRestore: (data: SnapshotData, revision?: number) => boolean
   /**
    * Subscribes to fetch starts. `onDispose` runs when the cache is disposed, or
    * immediately if it is already disposed. The returned function removes both
@@ -3590,6 +3611,8 @@ const SnapshotTypeId = "~effect/ui/Query/Snapshot"
  * a message.
  */
 interface SnapshotData {
+  /** In memory only: where the history page it was restored from stands in `queryCore.sequence`. */
+  revision?: number | undefined
   readonly def: QueryDef
   readonly label: string
   /** `undefined` only for the empty snapshot. */
@@ -5498,8 +5521,9 @@ const buildCache = (
   let late: queryCore.Late | undefined
   let lateServer: queryCore.LateServer | undefined
   const sending = new Set<Entry>()
-  // Writes and invalidations, entry creation and run starts share one sequence.
-  let seq = 0
+  // The latest invalidation of each query, entry and tag, by its place in the sequence. It outlives the entries:
+  // a history snapshot or a Command's answer can come back after its entry has gone.
+  const invalidations = new Map<string, number>()
   let issued = 0
   let disposed = false
 
@@ -5664,8 +5688,8 @@ const buildCache = (
       deferredParent: undefined,
       deferredWatcher: undefined,
       shared: undefined,
-      born: ++seq,
-      touched: 0,
+      born: ++queryCore.sequence.last,
+      touched: invalidatedAt(def, argsKey),
       reached: 0,
       hydrated: false,
       cleared: false,
@@ -5682,7 +5706,9 @@ const buildCache = (
       entry.offReactivity = reactivity.registerUnsafe(
         def.reactivityKeys(args),
         () => {
-          if (!disposed) invalidateEntry(entry)
+          if (disposed) return
+          invalidations.set(drainKey(entry), ++queryCore.sequence.last)
+          invalidateEntry(entry)
         }
       )
     }
@@ -6876,8 +6902,33 @@ const buildCache = (
       else if (target._tag === "Entry") register(defOf(target.query))
     }
   }
+  const invalidatedAt = (def: QueryDef, argsKey: string): number => {
+    const name = quote(def.name)
+    let at = Math.max(invalidations.get(name) ?? 0, invalidations.get(name + argsKey) ?? 0)
+    for (const tag of def.tags) at = Math.max(at, invalidations.get("#" + tag) ?? 0)
+    return at
+  }
+  const canRestore = (data: SnapshotData, revision = 0): boolean => {
+    if (data.patched) return false
+    // Seeding may wait for a Layer. Check the same revision again when it is ready.
+    const saved = data.revision ??= revision
+    return data.argsKey === undefined || invalidatedAt(data.def, data.argsKey) <= saved
+  }
+  // Live entries handle their own persistence. Remove expired matches before
+  // applying writes, since a fresh write can itself have a zero idle TTL.
+  const clearExpired = (targets: Targets): void => {
+    persistence?.removeWhere((name, tags, argsKey) =>
+      targetsHit(targets, name, tags, argsKey) && !index.get(name)?.has(argsKey)
+    )
+  }
   /** Target resolution, written over the predicate: every entry it hits. A tag drops every raw entry. */
   const resolve = (targets: Targets): Set<Entry> => {
+    const at = ++queryCore.sequence.last
+    for (const name of targets.queries) invalidations.set(quote(name), at)
+    for (const [name, keys] of targets.entries) {
+      for (const key of keys) invalidations.set(quote(name) + key, at)
+    }
+    for (const tag of targets.tags) invalidations.set("#" + tag, at)
     const out = new Set<Entry>()
     for (const entry of allEntries()) {
       if (targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)) {
@@ -6893,7 +6944,13 @@ const buildCache = (
     cause: Trigger = "invalidation",
     parent?: queryCore.SpanContext | undefined
   ): void => {
-    entry.touched = ++seq
+    entry.touched = ++queryCore.sequence.last
+    if (cause === "invalidation" && entry.def.clearOnInvalidate === true) {
+      // Optimistic patches keep their in-memory base until the confirming
+      // fetch, but an older persisted Success must not survive this invalidation.
+      removeSaved(entry)
+      if (entry.patches.length === 0 && idleEligible(entry)) return removeEntry(entry)
+    }
     // A never-fetched entry is a no-op.
     if (entry.result === undefined && entry.fetch === undefined) return
     if (entry.result !== undefined) entry.invalidated = true
@@ -6944,7 +7001,9 @@ const buildCache = (
       }
       const span = Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
       const parent = span && queryCore.spanContextOf(span)
-      for (const entry of resolve(compileTargets(targets))) {
+      const compiled = compileTargets(targets)
+      clearExpired(compiled)
+      for (const entry of resolve(compiled)) {
         invalidateEntry(entry, "invalidation", parent)
       }
     })
@@ -7070,14 +7129,19 @@ const buildCache = (
       entry.reached = run.issue
       if (entry.patches.some((patch) => patch.live && patch.run !== run)) {
         // Under another run's live patch it isn't stored, and the entry goes stale.
-        entry.touched = ++seq
+        entry.touched = ++queryCore.sequence.last
         if (entry.result !== undefined) entry.invalidated = true
         holdBack(entry, "invalidation", undefined)
         entry.deferredParent = run.span
         continue
       }
       const isFresh = entry.touched <= run.startSeq
-      entry.touched = ++seq
+      // A stale write could persist and idle out before this run invalidates it.
+      if (!isFresh && entry.def.clearOnInvalidate === true) {
+        skipped.add(entry)
+        continue
+      }
+      entry.touched = ++queryCore.sequence.last
       storeWrite(entry, set.value, isFresh, run.span)
       if (isFresh) fresh.add(entry)
     }
@@ -7151,7 +7215,7 @@ const buildCache = (
       command: runOptions.command,
       issue: ++issued,
       targets,
-      startSeq: seq,
+      startSeq: queryCore.sequence.last,
       started: false,
       done: false,
       span: undefined,
@@ -7246,7 +7310,7 @@ const buildCache = (
       start: (span) => {
         if (run.started || run.done) return
         run.started = true
-        run.startSeq = seq
+        run.startSeq = queryCore.sequence.last
         run.span = span
       },
       isStarted: () => run.started && !run.done,
@@ -7255,6 +7319,7 @@ const buildCache = (
         run.done = true
         // A run may outlive the cache.
         if (disposed) return
+        if (exit._tag !== "Stopped") clearExpired(targets)
         if (exit._tag === "Success") {
           for (const entry of run.entries) {
             for (const patch of entry.patches) {
@@ -7620,7 +7685,7 @@ const buildCache = (
     if (disposed || settleOnce || data === undefined) return false
     // Never from a value that may never have been saved.
     if (
-      data.patched || data.argsKey === undefined ||
+      !canRestore(data) || data.argsKey === undefined ||
       data.result?._tag !== "Success"
     ) return false
     const def = register(data.def)
@@ -7699,6 +7764,7 @@ const buildCache = (
     closeWindow,
     isWindowOpen: () => windowOpen,
     seed,
+    canRestore,
     onFetch: (listener, onDispose) => {
       if (disposed) {
         onDispose?.()
@@ -7771,6 +7837,7 @@ const buildCache = (
 
   const dispose = Effect.suspend(() => {
     disposed = true
+    invalidations.clear()
     fetchListeners.clear()
     fetchEndListeners.clear()
     for (const onDispose of disposeListeners) onDispose()

@@ -4,7 +4,7 @@ import { Query } from "effect/ui"
 import { Notes } from "../services/Notes.ts"
 
 // Queries cache one entry per args; `toLayer` captures `Notes` at Layer build.
-// `SaveNote` invalidates `NotesTag`, so a save refetches it.
+// `SaveNote` invalidates `NotesTag`, so a save refetches the open note.
 export class GetNote extends Query.Service<GetNote>()(
   "notes/GetNote",
   {

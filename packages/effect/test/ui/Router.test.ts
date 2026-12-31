@@ -640,6 +640,30 @@ describe("Router", { concurrent: false }, () => {
     })
   }
 
+  it.effect("Back skips a query snapshot invalidated after its cache entry expired", () => {
+    const { history, layer } = setup("/cards/1")
+    let cache: Query.Cache["Service"]
+    const app = Component.provide(App, Layer.effectDiscard(Query.Cache.useSync((c) => (cache = c))))
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(app, Router.props(AppRoute))
+        yield* TestHost.settle
+        assert.include(root.text(), "Person 1Person 2count 0")
+        click(root, "Home")
+        yield* TestHost.settle
+        yield* TestClock.adjust("5 minutes")
+        assert.isUndefined(root.entry(GetPerson, { id: 2 }))
+        yield* cache.invalidate(GetPerson.entry({ id: 2 }))
+        const start = root.frames().length
+        history.go(-1)
+        yield* TestHost.settle
+        assert.include(root.frames()[start], "LoadingLoadingcount 0")
+        assert.include(root.text(), "Person 1Person 2count 0")
+      })
+    )
+  })
+
   it.effect("drops a query result taken under a patch from the restored state", () => {
     const { history, layer } = setup("/people/1")
     const path = "/App/Person[/people/1]"

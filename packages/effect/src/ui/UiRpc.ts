@@ -339,6 +339,7 @@ interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct
   readonly request?: ((args: QueryArgs<R, Args>["Type"]) => Request<R>) | undefined
   readonly clientError?: CE | undefined
   readonly idleTimeToLive?: Duration.Input | undefined
+  readonly clearOnInvalidate?: boolean | undefined
   readonly tags?: ReadonlyArray<Query.Tag> | undefined
   readonly persist?: boolean | undefined
   readonly reactivityKeys?: ((args: QueryArgs<R, Args>["Type"]) => Reactivity.KeysInput) | undefined
