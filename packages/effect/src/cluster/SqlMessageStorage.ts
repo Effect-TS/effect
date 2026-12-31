@@ -191,10 +191,11 @@ export const makeEncodedStorage: (options?: {
       ? statement
       : whenTopLevel(Effect.map(sql.batch([setIdleTimeout, statement]), (results) => results[1]), statement)
   // Handlers can be idle for longer than the timeout, so run a statement
-  // regularly while the runner is responsive. It is uninterruptible, as
+  // regularly while the runner is responsive. SHOW takes no snapshot, so a
+  // handler can still set its isolation level. It is uninterruptible, as
   // cancelling it could end the session before the commit.
   const keepAlive = Effect.sleep(idleTimeout / 3).pipe(
-    Effect.andThen(Effect.uninterruptible(Effect.ignore(sql`SELECT 1`))),
+    Effect.andThen(Effect.uninterruptible(Effect.ignore(sql`SHOW idle_in_transaction_session_timeout`))),
     Effect.forever,
     withTracerDisabled
   )

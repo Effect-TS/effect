@@ -417,10 +417,10 @@ describe("SqlMessageStorage", () => {
               const request = yield* makeRequest()
               const sql = yield* SqlClient.SqlClient
               yield* storage.withTransaction(Effect.gen(function*() {
-                // Fails if the storage has already run a query in the transaction.
+                yield* Effect.sleep(shardLockExpiration * 2)
+                // Fails if the storage has taken a snapshot in the transaction.
                 yield* sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`
                 yield* storage.saveRequest(request)
-                yield* Effect.sleep(shardLockExpiration * 2)
               }))
               const messages = yield* storage.unprocessedMessages([request.envelope.address.shardId])
               assert.deepStrictEqual(messages.map((m) => m.envelope.requestId), [request.envelope.requestId])
