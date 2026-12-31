@@ -641,6 +641,26 @@ describe("Query lists", () => {
       assert.deepStrictEqual(yield* pagesLog, ["watch@0", "watch@1"])
     }).pipe(provide)
   })
+  it.effect("an unwatched loadMore held with an invalidation reloads the old pages when the patch ends", () => {
+    const { ListMessages, db, provide } = makeList()
+    return Effect.gen(function*() {
+      yield* ListMessages.prefetch(room)
+      yield* advance(10)
+      const handle = Query.internals(yield* Query.Cache).beginRun({
+        command: "Edit",
+        invalidates: [],
+        optimistic: [ListMessages.patch(room, (page) => page)]
+      })
+      db.version = "b"
+      yield* ListMessages.invalidate(room)
+      yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* flush
+      handle.finish({ _tag: "Stopped" })
+      yield* advance(20)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "b0,b1")
+    }).pipe(provide)
+  })
+
   it.effect("a patch that drops a walk counts as a restart: ten in a row report FetchRestarted", () => {
     const { ListMessages, provide } = makeList()
     return Effect.gen(function*() {

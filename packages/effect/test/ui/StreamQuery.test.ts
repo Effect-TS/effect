@@ -381,6 +381,28 @@ describe("Stream queries", () => {
     }).pipe(Effect.provide(TestQuery.layer()))
   })
 
+  it.effect("an idle stream that fails while a patch holds its invalidation still reopens", () => {
+    const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate: true })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      yield* GetNote.prefetch(args)
+      yield* flush
+      streams[0].emit("v1")
+      yield* flush
+      const run = Query.internals(yield* Query.Cache).beginRun({
+        command: "Edit",
+        invalidates: [],
+        optimistic: [GetNote.patch(args, (note) => note)]
+      })
+      yield* GetNote.invalidate()
+      streams[0].fail("offline")
+      yield* flush
+      run.finish({ _tag: "Stopped" })
+      yield* flush
+      assert.lengthOf(streams, 2)
+    }).pipe(provide)
+  })
+
   it.effect("ignores polling, and closes the stream after idleTimeToLive, counting from the latest request", () => {
     const { GetNote, provide, streams } = makeNotes({
       idleTimeToLive: "10 seconds",

@@ -4410,15 +4410,15 @@ interface Entry {
   /** The lifetime computed for this settle, unchanged by list appends. */
   staleMs: number
   invalidated: boolean
-  /** After invalidation, a list reset or append cannot save old pages until a new Success. */
-  saveBlocked: boolean
+  /** Invalidated since the last Success. Restoring saved data doesn't set it, and a Failure doesn't clear it. */
+  obsolete: boolean
   removed: boolean
   readonly watchers: Set<Watcher>
   /** Pending `get` callers of the stored fetch. */
   readonly waiters: Set<Waiter>
   fetch: FetchRec | undefined
-  /** The provider retained for idle refetches, detached when its Layer closes. */
-  build: Build | undefined
+  /** Open providers that have read the entry, oldest first. The first refetches it while idle. */
+  readonly builds: Set<Build>
   /** A stream query's open stream, after its first element. It keeps the entry fresh. */
   live: FetchRec | undefined
   /** Restarts since the last settle. */
@@ -5703,12 +5703,12 @@ const buildCache = (
       settledAt: saved === undefined ? 0 : now(),
       staleMs: 0,
       invalidated: saved !== undefined,
-      saveBlocked: false,
+      obsolete: false,
       removed: false,
       watchers: new Set(),
       waiters: new Set(),
       fetch: undefined,
-      build: undefined,
+      builds: new Set(),
       live: undefined,
       restarts: 0,
       heldRestart: false,
@@ -5759,7 +5759,6 @@ const buildCache = (
   const removeEntry = (entry: Entry): void => {
     if (entry.removed) return
     entry.removed = true
-    entry.build = undefined
     entry.offReactivity?.()
     dropFetch(entry)
     entry.idleCancel?.()
@@ -5814,8 +5813,7 @@ const buildCache = (
       attached.add(build)
       build.listeners.add(buildClosed)
     }
-    // A cache hit can supply a missing provider, but cannot displace a live one.
-    if (entry?.def.refetchOnInvalidate && !build.closed) entry.build ??= build
+    if (entry?.def.refetchOnInvalidate && !build.closed) entry.builds.add(build)
     return build
   }
   /** The build the cache uses when it asks itself: the earliest live watcher's, then a waiter's. */
@@ -6200,7 +6198,6 @@ const buildCache = (
       watcher
     }
     entry.fetch = fetch
-    if (entry.def.refetchOnInvalidate && !build.closed) entry.build = build
     entry.cleared = trigger === "invalidation" && entry.result === undefined
     // An ordinary fetch of an entry nobody has watched earns a new idle lifetime, counted from its settle.
     if (!restart && !invalidation && !entry.wasWatched) entry.idleDeadline = undefined
@@ -6319,7 +6316,7 @@ const buildCache = (
     }
   }
   const save = (entry: Entry, result: Settled): void => {
-    if (persistence === undefined || entry.saveBlocked) return
+    if (persistence === undefined || (entry.obsolete && entry.def.clearOnInvalidate)) return
     persistence.save(entry.def, entry.argsKey, result, report)
     if (!visibility.get()) persistence.flush()
   }
@@ -6329,7 +6326,7 @@ const buildCache = (
   /** A settle or a stored write: patches held after success are confirmed and go. */
   const store = (entry: Entry, result: Settled): void => {
     entry.invalidated = false
-    if (result._tag === "Success") entry.saveBlocked = false
+    if (result._tag === "Success") entry.obsolete = false
     save(entry, result)
     setResult(entry, result, now())
     entry.restarts = 0
@@ -6444,7 +6441,7 @@ const buildCache = (
     attached.delete(build)
     if (disposed) return
     for (const entry of allEntries()) {
-      if (entry.build === build) entry.build = survivingBuild(entry)
+      entry.builds.delete(build)
       const fetch = entry.fetch ?? entry.live
       if (fetch !== undefined && fetch.build === build) {
         replaceFetch(entry, fetch, fetch.parent)
@@ -6985,15 +6982,15 @@ const buildCache = (
     entry.touched = ++queryCore.sequence.last
     const invalidation = cause === "invalidation"
     const idle = invalidation && isIdle(entry)
-    const owner = idle ? entry.build : undefined
+    const owner = idle ? entry.builds.values().next().value : undefined
     if (owner && entry.def.list && entry.result !== undefined) {
       // Capture the walk length before clearing. A restart keeps this target.
       entry.target = entry.def.list.ops.heldPages(entry).length
     }
+    if (invalidation) entry.obsolete = true
     if (invalidation && entry.def.clearOnInvalidate === true) {
       // Optimistic patches keep their in-memory base until the confirming
       // fetch, but an older persisted Success must not survive this invalidation.
-      entry.saveBlocked = true
       removeSaved(entry)
       if (idle && entry.patches.length === 0) {
         if (owner === undefined) return removeEntry(entry)
@@ -7074,9 +7071,10 @@ const buildCache = (
       // An invalidation held back by the patch closes an open stream now, watched or not.
       if (deferred !== undefined && entry.live !== undefined) dropFetch(entry)
       // `get`s that joined a reconnecting stream wait for its successor.
-      if (deferred !== undefined && entry.invalidated && isIdle(entry)) {
+      const read = entry.watchers.size > 0 || entry.waiters.size > 0
+      if (deferred !== undefined && entry.obsolete && !read) {
         invalidateEntry(entry, "invalidation", deferredParent)
-      } else if (entry.fetch === undefined && (entry.watchers.size > 0 || entry.waiters.size > 0)) {
+      } else if (entry.fetch === undefined && read) {
         if (isStale(entry) || (intervalElapsed(entry) && !paused())) {
           const build = survivingBuild(entry)
           if (build !== undefined) {
@@ -7087,7 +7085,7 @@ const buildCache = (
               deferredParent,
               // Without a deferred trigger, this watcher belongs to a window-held loadMore.
               deferred === undefined ? undefined : deferredWatcher,
-              entry.invalidated || deferred === undefined
+              entry.obsolete || deferred === undefined
             )
           }
         } else if (
@@ -7138,7 +7136,7 @@ const buildCache = (
   ): void => {
     const fetch = entry.fetch
     store(entry, AsyncResult.success(value, { timestamp: now() }))
-    if (!fresh) entry.invalidated = true
+    if (!fresh) entry.invalidated = entry.obsolete = true
     // A fetch that began before the write would overwrite it with older data.
     if (fetch !== undefined) replaceFetch(entry, fetch, parent)
     resetIdle(entry)
@@ -7183,7 +7181,7 @@ const buildCache = (
       if (entry.patches.some((patch) => patch.live && patch.run !== run)) {
         // Under another run's live patch it isn't stored, and the entry goes stale.
         entry.touched = ++queryCore.sequence.last
-        if (entry.result !== undefined) entry.invalidated = true
+        if (entry.result !== undefined) entry.invalidated = entry.obsolete = true
         holdBack(entry, "invalidation", undefined)
         entry.deferredParent = run.span
         continue
@@ -7900,7 +7898,6 @@ const buildCache = (
     for (const build of attached) build.listeners.delete(buildClosed)
     attached.clear()
     for (const entry of allEntries()) {
-      entry.build = undefined
       entry.offReactivity?.()
       dropFetch(entry)
       resumeAll(entry.waiters, Exit.interrupt())

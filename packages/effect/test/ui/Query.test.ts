@@ -958,9 +958,15 @@ describe("Query", () => {
       db.name = "Bea"
       yield* advance(10)
       assert.strictEqual(db.calls, 4)
+      // Closing a temporary provider that refreshed the entry leaves the first one to refetch it.
+      yield* Effect.forkScoped(GetUser.get(args).pipe(Effect.provide(Layer.fresh(GetUser.layer))))
+      yield* advance(10)
+      yield* GetUser.invalidate()
+      yield* advance(10)
+      assert.strictEqual(db.calls, 6)
       const back = yield* watch(GetUser.changes(args))
       assert.deepStrictEqual(back.seen, ["Bea waiting"])
-      assert.strictEqual(db.calls, 5)
+      assert.strictEqual(db.calls, 7)
     }).pipe(provide)
   })
 
@@ -1180,6 +1186,34 @@ describe("Query", () => {
         const back = yield* watch(GetUser.changes(args))
         yield* advance(10)
         assert.deepStrictEqual(back.seen, ["Bob"])
+      }).pipe(Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
+  it.effect("a stopped Command that invalidated nothing leaves a restored idle value alone", () => {
+    const { GetUser, db } = makeUsers({
+      staleTime: "Infinity",
+      clearOnInvalidate: true,
+      refetchOnInvalidate: true,
+      persist: true
+    })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const session = yield* persisted(GetUser.layer)
+      yield* GetUser.prefetch(args).pipe(Effect.andThen(advance(10)), Effect.provide(session))
+      yield* Effect.gen(function*() {
+        const watcher = yield* watch(GetUser.changes(args))
+        const cache = Query.internals(yield* Query.Cache)
+        const run = cache.beginRun({
+          command: "Rename",
+          invalidates: [],
+          optimistic: [GetUser.patch(args, (user) => ({ ...user, name: "Bob" }))]
+        })
+        yield* watcher.stop
+        run.finish({ _tag: "Stopped" })
+        yield* flush
+        assert.strictEqual(show(yield* GetUser.peek(args)), "Ann")
+        assert.strictEqual(db.calls, 2)
       }).pipe(Effect.provide(session))
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
