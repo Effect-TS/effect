@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Option, Queue, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Latch, Option, Queue, Stream } from "effect"
 import * as Scheduler from "effect/Scheduler"
 
 describe("Queue", () => {
@@ -550,13 +550,22 @@ describe("Queue", () => {
 
   // Yielding and interrupting at each yield check stands in for a timeout firing
   // while a dequeue yields, including after it has removed the message.
-  const dequeues: Array<[string, (queue: Queue.Queue<number>) => Effect.Effect<ReadonlyArray<number>>, boolean]> = [
-    ["take", (queue) => Effect.map(Queue.take(queue), (value) => [value]), true],
-    ["takeAll", Queue.takeAll, true],
-    ["takeN", (queue) => Queue.takeN(queue, 1), true],
-    ["takeBetween", (queue) => Queue.takeBetween(queue, 1, 2), true],
-    ["poll", (queue) => Effect.map(Queue.poll(queue), Option.toArray), false],
-    ["clear", Queue.clear, false]
+  const dequeues: Array<
+    [
+      string,
+      (
+        queue: Queue.Queue<number>,
+        wrap?: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E>
+      ) => Effect.Effect<ReadonlyArray<number>>,
+      boolean
+    ]
+  > = [
+    ["take", (queue, wrap = (e) => e) => Effect.map(wrap(Queue.take(queue)), (value) => [value]), true],
+    ["takeAll", (queue, wrap = (e) => e) => wrap(Queue.takeAll(queue)), true],
+    ["takeN", (queue, wrap = (e) => e) => wrap(Queue.takeN(queue, 1)), true],
+    ["takeBetween", (queue, wrap = (e) => e) => wrap(Queue.takeBetween(queue, 1, 2)), true],
+    ["poll", (queue, wrap = (e) => e) => Effect.map(wrap(Queue.poll(queue)), Option.toArray), false],
+    ["clear", (queue, wrap = (e) => e) => wrap(Queue.clear(queue)), false]
   ]
   for (const [name, dequeue, waits] of dequeues) {
     it.effect.each([
@@ -599,6 +608,76 @@ describe("Queue", () => {
         })
     )
   }
+
+  for (const [name, dequeue] of dequeues) {
+    it.effect.each([{ capacity: 1 }, { capacity: 0 }])(
+      `${name} delivers its message when the producer it resumes interrupts it, capacity=$capacity`,
+      ({ capacity }) =>
+        Effect.gen(function*() {
+          const queue = yield* Queue.bounded<number>(capacity)
+          const latch = yield* Latch.make()
+          if (capacity > 0) yield* Queue.offer(queue, 1)
+          let continued = false
+          const taken: Array<number> = []
+          const taker = yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function*() {
+              yield* latch.await
+              taken.push(...yield* dequeue(queue, restore))
+            })
+          ).pipe(
+            Effect.andThen(Effect.sync(() => {
+              continued = true
+            })),
+            Effect.forkChild({ startImmediately: true })
+          )
+          yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 2), Fiber.interrupt(taker)), {
+            startImmediately: true
+          })
+          yield* latch.open
+          const exit = yield* Fiber.await(taker)
+
+          assert.deepStrictEqual(taken, capacity > 0 ? [1] : [2])
+          assert.deepStrictEqual(yield* Queue.clear(queue), capacity > 0 ? [2] : [])
+          assert.isTrue(Exit.hasInterrupts(exit))
+          assert.isFalse(continued)
+        })
+    )
+  }
+
+  it.effect("take delivers to an interruptible fiber and still interrupts later steps", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(1)
+      const latch = yield* Latch.make()
+      yield* Queue.offer(queue, 1)
+      const taker = yield* Effect.andThen(latch.await, Queue.take(queue)).pipe(
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 2), Fiber.interrupt(taker)), {
+        startImmediately: true
+      })
+      yield* latch.open
+
+      assert.deepStrictEqual(yield* Fiber.await(taker), Exit.succeed(1))
+      assert.deepStrictEqual(yield* Queue.clear(queue), [2])
+
+      const latch2 = yield* Latch.make()
+      yield* Queue.offer(queue, 3)
+      let continued = false
+      const taker2 = yield* latch2.await.pipe(
+        Effect.andThen(Queue.take(queue)),
+        Effect.andThen(Effect.sync(() => {
+          continued = true
+        })),
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Effect.forkChild(Effect.andThen(Queue.offer(queue, 4), Fiber.interrupt(taker2)), {
+        startImmediately: true
+      })
+      yield* latch2.open
+
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(taker2)))
+      assert.isFalse(continued)
+    }))
 
   it.effect("done completes takes", () =>
     Effect.gen(function*() {
