@@ -974,6 +974,39 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
+  it.effect("clearOnInvalidate discards a stale optimistic Command write at zero idle TTL", () => {
+    const { GetUser, db } = makeUsers({
+      staleTime: "Infinity",
+      clearOnInvalidate: true,
+      persist: true,
+      idleTimeToLive: 0
+    })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const session = yield* persisted(GetUser.layer)
+      yield* Effect.gen(function*() {
+        const first = yield* watch(GetUser.changes(args))
+        yield* advance(10)
+        const cache = Query.internals(yield* Query.Cache)
+        const rename = cache.beginRun({
+          command: "Rename",
+          invalidates: [Users],
+          optimistic: [GetUser.patch(args, (user) => ({ ...user, name: "Bob" }))]
+        })
+        rename.start()
+        yield* first.stop
+        // A second update lands before the rename response arrives.
+        db.name = "Carol"
+        yield* Query.invalidate(Users)
+        rename.finish({ _tag: "Success", writes: [GetUser.set(args, { ...args, name: "Bob" })] })
+        assert.isUndefined(cache.inspect(Query.defOf(GetUser), args))
+        const back = yield* watch(GetUser.changes(args))
+        yield* advance(10)
+        assert.deepStrictEqual(back.seen, ["Carol"])
+      }).pipe(Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
   it.effect("a tag invalidates every read that lists it", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: "Infinity" })
     return Effect.gen(function*() {

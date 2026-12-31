@@ -7168,7 +7168,7 @@ const buildCache = (
       }
       const isFresh = entry.touched <= run.startSeq
       // A stale write could persist and idle out before this run invalidates it.
-      if (!isFresh && shouldClear(entry)) {
+      if (!isFresh && entry.def.clearOnInvalidate === true) {
         skipped.add(entry)
         continue
       }
