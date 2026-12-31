@@ -125,6 +125,12 @@ const makeUnsafe = <A = unknown, E = unknown>(): FiberHandle<A, E> => {
  * the fiber will be automatically removed from the `FiberHandle` when it
  * completes.
  *
+ * **Gotchas**
+ *
+ * A fiber of the handle that closes this Scope, itself or in a child fiber, is
+ * treated like a fiber from `Effect.forkIn` that closes its own scope. If it does
+ * so before it has been added to the handle, it is interrupted.
+ *
  * **Example** (Creating a scoped fiber handle)
  *
  * ```ts import.meta.vitest
@@ -159,7 +165,7 @@ export const make = <A = unknown, E = unknown>(): Effect.Effect<FiberHandle<A, E
       const state = handle.state
       if (state._tag === "Closed") return Effect.void
       handle.state = { _tag: "Closed" }
-      return Deferred.into(Fiber.interruptAllAs(state.fibers, internalFiberId), handle.deferred)
+      return Deferred.into(internalEffect.fiberInterruptAllAttached(state.fibers, internalFiberId), handle.deferred)
     }
   )
 

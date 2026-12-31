@@ -365,6 +365,21 @@ describe("Layer", () => {
       assert.deepStrictEqual(arr, [acquire1, acquire2, acquire3, release3, release2, release1])
     }))
 
+  it.effect("a fiber of a merged layer can close the scope of the build", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const shutdown = Latch.makeUnsafe()
+      const Closer = Context.Service<Fiber.Fiber<void>>("Closer")
+      const closer = Layer.effect(
+        Closer,
+        shutdown.await.pipe(Effect.andThen(Scope.close(scope, Exit.void)), Effect.forkScoped)
+      )
+      const other = Layer.effectDiscard(Effect.addFinalizer(() => Effect.void))
+      const context = yield* Layer.buildWithScope(Layer.merge(closer, other), scope)
+      yield* shutdown.open
+      assert.deepStrictEqual(yield* Fiber.await(Context.get(context, Closer)), Exit.void)
+    }))
+
   it.effect("orDie does not interfere with sharing", () =>
     Effect.gen(function*() {
       const arr: Array<string> = []
