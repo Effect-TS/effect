@@ -4640,10 +4640,12 @@ function setContextFlag(key: "isOptional" | "isMutable") {
 
 /** @internal */
 export function annotateKey<A extends AST>(ast: A, annotations: Schema.Annotations.Key<unknown>): A {
+  // Apply key annotations to both sides of a transformation in a single copy of this node.
+  const encoding = ast.encoding && updateLastLink(ast.encoding, (last) => annotateKey(last, annotations))
   return updateContext(
     ast,
     undefined,
-    undefined,
+    encoding,
     undefined,
     ast.context ? { ...ast.context.annotations, ...annotations } : annotations
   )

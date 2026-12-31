@@ -176,6 +176,46 @@ describe("SchemaAST", () => {
       strictEqual(SchemaAST.getLastEncoding(source).context, undefined)
     })
 
+    it("propagates merged key annotations to both sides of single and chained transformations without mutating the source", () => {
+      const trimmed = Schema.String.pipe(
+        Schema.decodeTo(Schema.String, {
+          decode: SchemaGetter.trim(),
+          encode: SchemaGetter.passthrough()
+        })
+      ).ast
+      const chained = Schema.NumberFromString.pipe(
+        Schema.decodeTo(Schema.Number, {
+          decode: SchemaGetter.transform((n) => n + 1),
+          encode: SchemaGetter.transform((n) => n - 1)
+        })
+      ).ast
+
+      const value = Effect.succeed("fallback")
+      const withDefault = SchemaAST.withConstructorDefault(trimmed, value)
+      const first = SchemaAST.annotateKey(withDefault, { title: "Name" })
+      const second = SchemaAST.annotateKey(first, { description: "Trimmed name" })
+
+      deepStrictEqual(second.context?.annotations, { title: "Name", description: "Trimmed name" })
+      deepStrictEqual(SchemaAST.getLastEncoding(second).context?.annotations, {
+        title: "Name",
+        description: "Trimmed name"
+      })
+      strictEqual(second.context?.constructorDefault, value)
+      strictEqual(SchemaAST.getLastEncoding(second).context?.constructorDefault, undefined)
+      strictEqual(first.context?.annotations?.description, undefined)
+      strictEqual(SchemaAST.getLastEncoding(first).context?.annotations?.description, undefined)
+      strictEqual(trimmed.context, undefined)
+      strictEqual(SchemaAST.getLastEncoding(trimmed).context, undefined)
+
+      const chainedAnnotated = SchemaAST.annotateKey(chained, { description: "Incremented number" })
+      deepStrictEqual(chainedAnnotated.context?.annotations, { description: "Incremented number" })
+      deepStrictEqual(SchemaAST.getLastEncoding(chainedAnnotated).context?.annotations, {
+        description: "Incremented number"
+      })
+      strictEqual(chained.context, undefined)
+      strictEqual(SchemaAST.getLastEncoding(chained).context, undefined)
+    })
+
     it("makes the encoded key optional when the decoded key is already optional", () => {
       const source = SchemaAST.replaceContext(Schema.NumberFromString.ast, new SchemaAST.Context(true, false))
       const optional = SchemaAST.optionalKey(source)
