@@ -3209,6 +3209,8 @@ type Fetcher = (args: any, cursor?: any) => Effect.Effect<any, any>
  */
 interface Build {
   readonly fetcher: Fetcher
+  /** True for a direct provider with no Layer lifecycle to notify the cache. */
+  readonly fake: boolean
   closed: boolean
   readonly listeners: Set<(build: Build) => void>
   /** The fetches running under this build, in any cache, until their cleanup has finished. */
@@ -3223,6 +3225,7 @@ const makeBuild = (fetcher: Fetcher): Build => {
   const wrapped: Fetcher = (args, cursor) => fetcher(args, cursor)
   const build: Build = {
     fetcher: wrapped,
+    fake: false,
     closed: false,
     listeners: new Set(),
     fibers: new Set()
@@ -5803,6 +5806,7 @@ const buildCache = (
       if (build === undefined) {
         build = {
           fetcher,
+          fake: true,
           closed: false,
           listeners: new Set(),
           fibers: new Set()
@@ -5813,7 +5817,16 @@ const buildCache = (
       attached.add(build)
       build.listeners.add(buildClosed)
     }
-    if (entry?.def.refetchOnInvalidate && !build.closed) entry.builds.add(build)
+    if (entry?.def.refetchOnInvalidate && !build.closed) {
+      // Direct providers have no Layer closure to release them. Keep only the
+      // latest fallback so repeated direct reads cannot retain every function.
+      if (build.fake) {
+        for (const existing of entry.builds) {
+          if (existing.fake && existing !== build) entry.builds.delete(existing)
+        }
+      }
+      entry.builds.add(build)
+    }
     return build
   }
   /** The build the cache uses when it asks itself: the earliest live watcher's, then a waiter's. */
@@ -6430,6 +6443,7 @@ const buildCache = (
   ): void => {
     dropFetch(entry, fetch)
     const build = survivingBuild(entry) ??
+      Array.from(entry.builds).find((build) => !build.closed) ??
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
     countRestart(entry)
