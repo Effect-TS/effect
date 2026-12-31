@@ -13,6 +13,7 @@ import {
   Random,
   Ref,
   Schedule,
+  Scheduler,
   Schema,
   Scope
 } from "effect"
@@ -1928,4 +1929,34 @@ describe("WorkflowEngine", () => {
       const result = yield* workflow.execute({ id: "a" }).pipe(Effect.provide(layer))
       assert.strictEqual(result, "Die,Die")
     }))
+
+  for (const interrupted of [false, true]) {
+    it.effect(`layerMemory execute joins a run whose first caller ${interrupted ? "was interrupted" : "yielded"}`, () =>
+      Effect.gen(function*() {
+        // Sweep the budget so the first caller yields at each step of starting the run.
+        for (let budget = 2; budget <= 40; budget++) {
+          let runs = 0
+          const workflow = Workflow.make("WorkflowEngine/ConcurrentExecute", {
+            payload: {},
+            success: Schema.Number,
+            idempotencyKey: () => "one"
+          })
+          const layer = workflow.toLayer(() => Effect.sync(() => ++runs)).pipe(
+            Layer.provideMerge(WorkflowEngine.layerMemory)
+          )
+          yield* Effect.gen(function*() {
+            const engine = yield* WorkflowEngine.WorkflowEngine
+            const execute = engine.execute(workflow, { executionId: "one", payload: {} })
+            const first = yield* execute.pipe(
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
+              Effect.forkChild({ startImmediately: true })
+            )
+            if (interrupted) yield* Fiber.interrupt(first)
+            assert.strictEqual(yield* execute, 1, `MaxOpsBeforeYield ${budget}`)
+            if (!interrupted) assert.strictEqual(yield* Fiber.join(first), 1, `MaxOpsBeforeYield ${budget}`)
+            assert.strictEqual(runs, 1, `MaxOpsBeforeYield ${budget}`)
+          }).pipe(Effect.provide(layer))
+        }
+      }))
+  }
 })

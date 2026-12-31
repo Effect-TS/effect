@@ -17,13 +17,13 @@ import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import * as FiberMap from "../FiberMap.ts"
+import { forkUnsafe } from "../internal/effect.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
-import * as Semaphore from "../Semaphore.ts"
 import type * as Activity from "./Activity.ts"
 import type { DurableClock } from "./DurableClock.ts"
 import type * as DurableDeferred from "./DurableDeferred.ts"
@@ -764,7 +764,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
       interruptedUnsafe: boolean
       // The strongest wake requested while a run was still finishing.
       resumeRequested: WakeMode | undefined
-      fiber: Fiber.Fiber<Workflow.Result<unknown, unknown>> | undefined
+      fiber: Fiber.Fiber<Workflow.Result<unknown, unknown>>
       // Completed once a run succeeds with `Complete`, after which it cannot resume.
       readonly done: Deferred.Deferred<void>
       // Parent of every run's scope. Scopes of runs that suspended stay open
@@ -781,36 +781,12 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
 
     const deferredState = makeDeferredState()
 
-    // Run setup can yield before `state.fiber` is installed, so concurrent wakes
-    // would otherwise each start a run under the same execution scope.
-    const runSetup = Semaphore.makeUnsafe(1)
+    // Forks without yielding, so an execution is never visible without its run
+    // and an interrupted caller cannot drop a queued wake.
+    const fork = <A, E>(effect: Effect.Effect<A, E>, scope: Scope.Scope): Fiber.Fiber<A, E> =>
+      Fiber.runIn(forkUnsafe(Fiber.getCurrent()!, effect, false, true), scope)
 
-    const resume: (executionId: string, mode: WakeMode) => Effect.Effect<void> = Effect.fnUntraced(function*(
-      executionId: string,
-      mode: WakeMode
-    ): Effect.fn.Return<void> {
-      const state = executions.get(executionId)
-      if (!state) return
-      const exit = state.fiber?.pollUnsafe()
-      if (exit && exit._tag === "Success" && isUnwakeable(exit.value, mode)) {
-        return
-      } else if (state.fiber && !exit) {
-        // Queue wakes until the run finishes cleanup; explicit wakes take priority.
-        const requested = state.resumeRequested
-        state.resumeRequested = mode === "explicit" ? mode : requested ?? mode
-        if (requested === undefined) {
-          yield* Fiber.await(state.fiber).pipe(
-            Effect.flatMap(() => {
-              const mode = state.resumeRequested!
-              state.resumeRequested = undefined
-              return resume(executionId, mode)
-            }),
-            Effect.forkIn(scope)
-          )
-        }
-        return
-      }
-
+    const startRun = (state: ExecutionState): void => {
       const entry = workflows.get(state.instance.workflow._tag)!
       // A run that ended without suspending (e.g. a defect) closed the
       // execution scope. Forking from it would close the new run's scope
@@ -825,58 +801,84 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         scope: reuseOrForkScope(state.instance.scope, executionScope)
       })
       state.instance = instance
-      state.fiber = yield* state.execute(state.payload, state.instance.executionId).pipe(
-        Effect.onExit((exit) => {
-          // Safe interrupts take effect only when the run would suspend;
-          // unsafe interrupts must also survive a replay that completes normally.
-          if (
-            !state.interrupted ||
-            (!state.interruptedUnsafe &&
-              !instance.suspended &&
-              !instance.abandoned &&
-              !(Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure) && Exit.isFailure(exit)))
-          ) {
-            return Effect.void
-          }
-          instance.interrupted = true
-          instance.suspended = false
-          return Effect.withFiber((fiber) => Effect.interruptible(Fiber.interrupt(fiber)))
-        }),
-        // Deferred wakes interrupt only the body, so `intoResult` still reports `Suspended`.
-        (effect) => deferredState.trackRun(instance, effect),
-        Workflow.intoResult,
-        // Clear any retry region inherited from the caller or child fiber that started or woke this run.
-        Effect.provideService(RetryingExecution, undefined),
-        Effect.provideService(WorkflowInstance, instance),
-        Effect.provideService(WorkflowEngine, engine),
-        Effect.onExit((exit) => {
-          if (Exit.isSuccess(exit) && exit.value._tag === "Suspended") return Effect.void
-          // The final run's scope closes with the real exit. Closing the parent
-          // then closes earlier scopes in reverse order with `Exit.void`, so their
-          // superseded compensations are skipped, which means their finalizers
-          // also observe success rather than the outcome.
-          const close = Scope.close(executionScope, Exit.void)
-          if (Exit.isFailure(exit)) return close
-          // Wake parents only after the fiber exits so `poll` already observes
-          // `Complete` and joins during finalization are included.
-          const wakeParents = (fiber: Fiber.Fiber<unknown, unknown>) =>
-            Fiber.await(fiber).pipe(
-              Effect.flatMap(() =>
-                Effect.forEach(state.parents, (parent) => Effect.forkIn(resume(parent, "automatic"), scope), {
-                  discard: true
-                })
-              ),
-              Effect.forkIn(scope)
+      state.fiber = fork(
+        state.execute(state.payload, state.instance.executionId).pipe(
+          Effect.onExit((exit) => {
+            // Safe interrupts take effect only when the run would suspend;
+            // unsafe interrupts must also survive a replay that completes normally.
+            if (
+              !state.interrupted ||
+              (!state.interruptedUnsafe &&
+                !instance.suspended &&
+                !instance.abandoned &&
+                !(Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure) && Exit.isFailure(exit)))
+            ) {
+              return Effect.void
+            }
+            instance.interrupted = true
+            instance.suspended = false
+            return Effect.withFiber((fiber) => Effect.interruptible(Fiber.interrupt(fiber)))
+          }),
+          // Deferred wakes interrupt only the body, so `intoResult` still reports `Suspended`.
+          (effect) => deferredState.trackRun(instance, effect),
+          Workflow.intoResult,
+          // Clear any retry region inherited from the caller or child fiber that started or woke this run.
+          Effect.provideService(RetryingExecution, undefined),
+          Effect.provideService(WorkflowInstance, instance),
+          Effect.provideService(WorkflowEngine, engine),
+          Effect.onExit((exit) => {
+            if (Exit.isSuccess(exit) && exit.value._tag === "Suspended") return Effect.void
+            // The final run's scope closes with the real exit. Closing the parent
+            // then closes earlier scopes in reverse order with `Exit.void`, so their
+            // superseded compensations are skipped, which means their finalizers
+            // also observe success rather than the outcome.
+            const close = Scope.close(executionScope, Exit.void)
+            if (Exit.isFailure(exit)) return close
+            // Wake parents only after the fiber exits so `poll` already observes
+            // `Complete` and joins during finalization are included.
+            const wakeParents = (fiber: Fiber.Fiber<unknown, unknown>) =>
+              Fiber.await(fiber).pipe(
+                Effect.flatMap(() =>
+                  Effect.forEach(state.parents, (parent) => Effect.forkIn(resume(parent, "automatic"), scope), {
+                    discard: true
+                  })
+                ),
+                Effect.forkIn(scope)
+              )
+            return close.pipe(
+              Effect.andThen(Deferred.succeed(state.done, void 0)),
+              // A dying finalizer must not strand parents; they observe the defect.
+              Effect.ensuring(Effect.withFiber(wakeParents))
             )
-          return close.pipe(
-            Effect.andThen(Deferred.succeed(state.done, void 0)),
-            // A dying finalizer must not strand parents; they observe the defect.
-            Effect.ensuring(Effect.withFiber(wakeParents))
-          )
-        }),
-        Effect.forkIn(entry.scope)
+          })
+        ),
+        entry.scope
       )
-    }, runSetup.withPermits(1))
+    }
+
+    const resume = (executionId: string, mode: WakeMode): Effect.Effect<void> =>
+      Effect.sync(() => {
+        const state = executions.get(executionId)
+        if (!state) return
+        const exit = state.fiber.pollUnsafe()
+        if (!exit) {
+          // Queue wakes until the run finishes cleanup; explicit wakes take priority.
+          const requested = state.resumeRequested
+          state.resumeRequested = mode === "explicit" ? mode : requested ?? mode
+          if (requested === undefined) {
+            fork(
+              Effect.flatMap(Fiber.await(state.fiber), () => {
+                const mode = state.resumeRequested!
+                state.resumeRequested = undefined
+                return resume(executionId, mode)
+              }),
+              scope
+            )
+          }
+        } else if (exit._tag === "Failure" || !isUnwakeable(exit.value, mode)) {
+          startRun(state)
+        }
+      })
 
     const deferredResults = new Map<string, Exit.Exit<any, any>>()
 
@@ -906,20 +908,20 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
             interrupted: false,
             interruptedUnsafe: false,
             resumeRequested: undefined,
-            fiber: undefined,
+            fiber: undefined as any,
             done: Deferred.makeUnsafe(),
             scope: Scope.makeUnsafe(),
             parents: new Set(parentId === undefined ? [] : [parentId])
           }
           executions.set(options.executionId, state)
-          yield* resume(options.executionId, "explicit")
+          startRun(state)
         } else if (parentId !== undefined) {
           state.parents.add(parentId)
         }
         if (options.discard) return
         // Capture together so a wake that swaps in a replay cannot desync them.
         const instance = state.instance
-        const exit = yield* Fiber.await(state.fiber!)
+        const exit = yield* Fiber.await(state.fiber)
         if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && instance.suspended) {
           // A completion preempted the run; the caller retries into the replay.
           return new Workflow.Suspended({}) as any
@@ -942,9 +944,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         if (!state) return
         state.interrupted = true
         state.interruptedUnsafe = true
-        if (state.fiber) {
-          yield* Fiber.interrupt(state.fiber)
-        }
+        yield* Fiber.interrupt(state.fiber)
         // Replay after hard interruption to record a terminal workflow result.
         yield* resume(executionId, "explicit")
       }),
@@ -989,7 +989,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
           if (!state) {
             return Effect.succeedNone
           }
-          const exit = state.fiber?.pollUnsafe()
+          const exit = state.fiber.pollUnsafe()
           if (!exit) {
             return Effect.succeedNone
           }
