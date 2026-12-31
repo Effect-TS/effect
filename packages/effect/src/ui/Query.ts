@@ -4329,8 +4329,8 @@ interface Waiter {
 }
 
 interface FetchRec {
-  /** Invalidations can share a replacement until its fetcher runs. */
-  pending: boolean
+  /** An invalidation can keep an earlier trigger. Only pending replacements can coalesce. */
+  invalidation: "pending" | "running" | undefined
   readonly trigger: Trigger
   readonly build: Build
   fiber: Fiber.Fiber<any, any> | undefined
@@ -4419,7 +4419,7 @@ interface Entry {
   /** Pending `get` callers of the stored fetch. */
   readonly waiters: Set<Waiter>
   fetch: FetchRec | undefined
-  /** The last provider of an eager entry, detached when its Layer closes. */
+  /** The provider retained for idle refetches, detached when its Layer closes. */
   build: Build | undefined
   /** A stream query's open stream, after its first element. It keeps the entry fresh. */
   live: FetchRec | undefined
@@ -5809,7 +5809,8 @@ const buildCache = (
       attached.add(build)
       build.listeners.add(buildClosed)
     }
-    if (entry?.def.refetchOnInvalidate && !build.closed) entry.build = build
+    // A cache hit can supply a missing provider, but cannot displace a live one.
+    if (entry?.def.refetchOnInvalidate && !build.closed) entry.build ??= build
     return build
   }
   /** The build the cache uses when it asks itself: the earliest live watcher's, then a waiter's. */
@@ -5978,7 +5979,7 @@ const buildCache = (
   const idleEligible = (entry: Entry): boolean =>
     // Neither an invalidation refetch nor an opening stream buys more time.
     isIdle(entry) && !hasLive(entry) &&
-    (entry.fetch === undefined || entry.def.live !== undefined || entry.fetch.trigger === "invalidation")
+    (entry.fetch === undefined || entry.def.live !== undefined || entry.fetch.invalidation !== undefined)
   const idleTtl = (entry: Entry): number => entry.def.idleMs ?? defaultIdleMs
   // Built like `RcMap`'s: an `expiresAt` a reset moves, and a sleep that goes round again.
   const startIdle = (entry: Entry): void => {
@@ -6187,7 +6188,8 @@ const buildCache = (
     restart: boolean,
     append = false,
     parent?: queryCore.SpanContext | undefined,
-    watcher?: string | undefined
+    watcher?: string | undefined,
+    invalidation = trigger === "invalidation"
   ): void => {
     if (entry.heldRestart && !append) {
       entry.heldRestart = false
@@ -6199,7 +6201,7 @@ const buildCache = (
     const effectiveParent = (entry.def.live === undefined ? parent : undefined) ??
       requestParent
     const fetch: FetchRec = {
-      pending: trigger === "invalidation",
+      invalidation: invalidation ? "pending" : undefined,
       trigger,
       build,
       fiber: undefined,
@@ -6208,6 +6210,7 @@ const buildCache = (
       watcher
     }
     entry.fetch = fetch
+    if (entry.def.refetchOnInvalidate && !build.closed) entry.build = build
     entry.cleared = trigger === "invalidation" && entry.result === undefined
     if (!idleEligible(entry)) cancelIdle(entry)
     const live = entry.def.live
@@ -6238,7 +6241,7 @@ const buildCache = (
     const key = drainKey(entry)
     const previous = draining.get(key)
     const run = traced(entry.def, trigger, () => {
-      fetch.pending = false
+      if (invalidation) fetch.invalidation = "running"
       return body()
     }, effectiveParent)
     const fiber = runFork(Effect.provideService(
@@ -6296,7 +6299,8 @@ const buildCache = (
     trigger: Trigger,
     build: Build,
     parent?: queryCore.SpanContext | undefined,
-    watcher?: string | undefined
+    watcher?: string | undefined,
+    invalidation?: boolean
   ): void => {
     if (entry.fetch !== undefined || disposed || !fetches || offServer(entry.def)) return
     if (settleOnce && entry.result !== undefined) return
@@ -6305,7 +6309,7 @@ const buildCache = (
       if (parent !== undefined) entry.deferredParent = parent
       return
     }
-    startFetch(entry, trigger, build, false, false, parent, watcher)
+    startFetch(entry, trigger, build, false, false, parent, watcher, invalidation)
   }
   /** Ten restarts in a row with no settle between are reported, once. */
   const countRestart = (entry: Entry): void => {
@@ -6433,14 +6437,16 @@ const buildCache = (
     entry: Entry,
     fetch: FetchRec,
     parent: queryCore.SpanContext | undefined,
-    trigger = fetch.trigger
+    invalidating = false
   ): void => {
     dropFetch(entry, fetch)
     const build = survivingBuild(entry) ??
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
     countRestart(entry)
-    startFetch(entry, trigger, build, true, false, parent, fetch.watcher)
+    const invalidation = invalidating || fetch.invalidation !== undefined
+    const trigger = invalidating && entry.def.refetchOnInvalidate ? "invalidation" : fetch.trigger
+    startFetch(entry, trigger, build, true, false, parent, fetch.watcher, invalidation)
   }
   function buildClosed(build: Build): void {
     attached.delete(build)
@@ -6986,14 +6992,14 @@ const buildCache = (
     parent?: queryCore.SpanContext | undefined
   ): void => {
     entry.touched = ++queryCore.sequence.last
-    const eager = cause === "invalidation" && entry.def.refetchOnInvalidate
-    const idle = cause === "invalidation" && isIdle(entry)
+    const invalidation = cause === "invalidation"
+    const idle = invalidation && isIdle(entry)
     const owner = idle ? entry.build : undefined
     if (owner && entry.def.list && entry.result !== undefined) {
       // Capture the walk length before clearing. A restart keeps this target.
       entry.target = entry.def.list.ops.heldPages(entry).length
     }
-    if (cause === "invalidation" && entry.def.clearOnInvalidate === true) {
+    if (invalidation && entry.def.clearOnInvalidate === true) {
       // Optimistic patches keep their in-memory base until the confirming
       // fetch, but an older persisted Success must not survive this invalidation.
       removeSaved(entry)
@@ -7021,15 +7027,15 @@ const buildCache = (
     if (entry.live !== undefined) dropFetch(entry)
     // In flight: interrupted and restarted, watched or not.
     if (entry.fetch !== undefined) {
-      if (eager && entry.fetch.pending) return
-      replaceFetch(entry, entry.fetch, parent, eager ? cause : entry.fetch.trigger)
+      if (invalidation && entry.def.refetchOnInvalidate && entry.fetch.invalidation === "pending") return
+      replaceFetch(entry, entry.fetch, parent, invalidation)
     } else {
       const build = owner ?? survivingBuild(entry)
       if (build !== undefined) {
-        ensureFetch(entry, owner ? cause : trigger, build, parent, deferredWatcher)
+        ensureFetch(entry, owner ? cause : trigger, build, parent, deferredWatcher, invalidation)
       }
     }
-    if (owner !== undefined) afterQuiet(entry)
+    if (idle && entry.fetch !== undefined) afterQuiet(entry)
   }
   const invalidate: CacheInternals["invalidate"] = (...targets) =>
     Effect.withFiberSucceed((fiber) => {
@@ -7089,7 +7095,8 @@ const buildCache = (
               build,
               deferredParent,
               // Without a deferred trigger, this watcher belongs to a window-held loadMore.
-              deferred === undefined ? undefined : deferredWatcher
+              deferred === undefined ? undefined : deferredWatcher,
+              entry.invalidated || deferred === undefined
             )
           }
         } else if (

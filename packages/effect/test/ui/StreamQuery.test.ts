@@ -367,8 +367,12 @@ describe("Stream queries", () => {
       yield* flush
       streams[2].emit("next")
       yield* flush
+      // A cache hit from a temporary provider must leave the original owner in place.
+      yield* GetNote.prefetch(args).pipe(Effect.provide(Layer.fresh(GetNote.layer)))
+      assert.isFalse(streams[2].closed)
       yield* GetNote.invalidate()
       yield* flush
+      assert.lengthOf(streams, 4)
       yield* Scope.close(scope, Exit.void)
       assert.isTrue(streams[3].closed)
       yield* GetNote.invalidate()

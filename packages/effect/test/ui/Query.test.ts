@@ -1055,6 +1055,45 @@ describe("Query", () => {
     )))
   })
 
+  for (const refetchOnInvalidate of [false, true]) {
+    it.effect(`evicts a watch restarted by invalidation with refetchOnInvalidate=${refetchOnInvalidate}`, () => {
+      const { GetUser, db, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate, idleTimeToLive: 5 })
+      const args = { id: "1" }
+      return Effect.gen(function*() {
+        const watcher = yield* watch(GetUser.changes(args))
+        yield* GetUser.invalidate()
+        yield* flush
+        assert.strictEqual(db.calls, 2)
+        yield* watcher.stop
+        yield* advance(5)
+        assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+      }).pipe(provide)
+    })
+  }
+
+  it.effect("evicts an invalidation fetch deferred by an optimistic patch until the command succeeds", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate: true, idleTimeToLive: 5 })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const run = Query.internals(yield* Query.Cache).beginRun({
+        command: "Rename",
+        invalidates: [Users],
+        optimistic: [GetUser.patch(args, (user) => ({ ...user, name: "Bob" }))]
+      })
+      run.start()
+      const watcher = yield* watch(GetUser.changes(args))
+      assert.strictEqual(db.calls, 1)
+      run.finish({ _tag: "Success", writes: [] })
+      yield* flush
+      assert.strictEqual(db.calls, 2)
+      yield* watcher.stop
+      yield* advance(5)
+      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+    }).pipe(provide)
+  })
+
   for (const ttl of [0, 20]) {
     it.effect(`evicts an invalidation fetch at the last unsubscribe plus ${ttl}ms`, () => {
       let interrupted = 0
