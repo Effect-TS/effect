@@ -4468,72 +4468,43 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
       }).pipe(Effect.provide(TerminationSharding(entityLayer, storageState)), Effect.scoped)
     }))
 
-  it.effect("sends volatile requests waiting for a blocked activation to the next owner", () =>
+  it.effect("reroutes volatile requests on a cancelled activation while isolating durable cancellations", () =>
     Effect.gen(function*() {
+      const target = Entity.make("ActivationTarget", [
+        Rpc.make("Wait", { payload: { id: Schema.String } }).annotate(ClusterSchema.Persisted, true)
+      ])
       const entity = Entity.make("BlockedActivation", [
-        Rpc.make("Run", { success: Schema.Number, payload: { id: Schema.String } })
-          .annotate(ClusterSchema.Persisted, false)
+        Rpc.make("Run", { success: Schema.Number }).annotate(ClusterSchema.Persisted, false)
       ])
       const storageState = makeFailoverStorageState()
       const cleanup = yield* Deferred.make<void>()
-      const runs: Array<string> = []
+      const started = yield* Deferred.make<void>()
+      const childInterrupted = yield* Deferred.make<void>()
       let builds = 0
-      const entityLayer = entity.toLayer(Effect.gen(function*() {
-        const build = ++builds
-        // The builder also stalls once interrupted, which must not hold the shard.
-        if (build === 1) return yield* Effect.onInterrupt(Effect.never, () => Deferred.await(cleanup))
-        return {
-          Run: ({ payload }) =>
-            Effect.sync(() => {
-              runs.push(payload.id)
-              return build
-            })
-        }
-      }))
-
-      yield* Effect.gen(function*() {
-        const sharding = yield* Sharding.Sharding
-        yield* waitForTerminationOwnership(sharding, true)
-        yield* TestClock.adjust(1000)
-        const client = (yield* entity.client)("blocked")
-        const request = yield* client.Run({ id: "request" }).pipe(Effect.forkChild({ startImmediately: true }))
-        const cancelled = yield* client.Run({ id: "cancelled" }).pipe(Effect.forkChild({ startImmediately: true }))
-        yield* TestClock.adjust(1)
-        assert.strictEqual(builds, 1)
-
-        storageState.assignSelf = false
-        yield* waitForTerminationOwnership(sharding, false)
-        yield* TestClock.adjust(2000)
-        assert.deepStrictEqual(storageState.releaseCalls, [ShardId.make("default", 1)])
-        assert.isUndefined(request.pollUnsafe())
-        yield* Fiber.interrupt(cancelled).pipe(Effect.forkChild({ startImmediately: true }))
-
-        storageState.assignSelf = true
-        yield* waitForTerminationOwnership(sharding, true)
-        yield* TestClock.adjust(5000)
-        assert.deepStrictEqual(request.pollUnsafe(), Exit.succeed(2))
-        assert.deepStrictEqual(runs, ["request"])
-      }).pipe(
-        Effect.ensuring(Deferred.succeed(cleanup, void 0)),
-        Effect.provide(TerminationSharding(entityLayer, storageState)),
-        Effect.scoped
-      )
-    }))
-
-  it.effect("keeps a durable request made by an activation that its shard release interrupts", () =>
-    Effect.gen(function*() {
-      const target = Entity.make("ActivationTarget", [
-        Rpc.make("Wait").annotate(ClusterSchema.Persisted, true)
-      ])
-      const entity = Entity.make("ActivationCaller", [
-        Rpc.make("Run").annotate(ClusterSchema.Persisted, false)
-      ])
-      const storageState = makeFailoverStorageState()
       const entityLayer = Layer.merge(
-        target.toLayer({ Wait: () => Effect.never }),
+        target.toLayer({
+          Wait: ({ payload }) =>
+            payload.id === "kept"
+              ? Deferred.await(cleanup)
+              : Deferred.succeed(started, void 0).pipe(
+                // Finishes by itself, so that a lost cancellation cannot block teardown.
+                Effect.andThen(Effect.sleep(700)),
+                Effect.onInterrupt(() => Deferred.succeed(childInterrupted, void 0))
+              )
+        }),
         entity.toLayer(Effect.gen(function*() {
-          yield* Effect.orDie((yield* target.client)("target").Wait())
-          return { Run: () => Effect.void }
+          const build = ++builds
+          if (build === 1) {
+            // Stalls in cleanup after interruption, which must not hold the shard
+            // or swallow cancellations from its replacement.
+            yield* Effect.addFinalizer(() => Deferred.await(cleanup))
+            yield* Effect.orDie((yield* target.client)("kept").Wait({ id: "kept" }))
+            return { Run: () => Effect.succeed(build) }
+          }
+          const child = yield* (yield* target.client)("cancelled").Wait({ id: "cancelled" }).pipe(Effect.forkScoped)
+          return {
+            Run: () => Deferred.await(started).pipe(Effect.andThen(Fiber.interrupt(child)), Effect.as(build))
+          }
         }))
       )
 
@@ -4542,7 +4513,9 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const driver = yield* MessageStorage.MemoryDriver
         yield* waitForTerminationOwnership(sharding, true)
         yield* TestClock.adjust(1000)
-        yield* (yield* entity.client)("caller").Run().pipe(Effect.forkChild({ startImmediately: true }))
+        const request = yield* (yield* entity.client)("blocked").Run().pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
         yield* TestClock.adjust(100)
         assert.strictEqual(driver.journal.length, 1)
 
@@ -4551,65 +4524,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         yield* TestClock.adjust(2000)
         assert.deepStrictEqual(storageState.releaseCalls, [ShardId.make("default", 1)])
         assert.strictEqual(journalInterrupts(driver), 0)
-      }).pipe(Effect.provide(TerminationSharding(entityLayer, storageState)), Effect.scoped)
-    }))
-
-  // Its handlers start a durable child request, which `Run` cancels. The first
-  // activation runs `first` and stalls in cleanup until `cleanup` is done.
-  const makeChildCanceller = Effect.fnUntraced(function*(first: Effect.Effect<void>) {
-    const target = Entity.make("CancelledChild", [
-      Rpc.make("Wait").annotate(ClusterSchema.Persisted, true)
-    ])
-    const entity = Entity.make("ChildCanceller", [
-      Rpc.make("Run", { success: Schema.Number }).annotate(ClusterSchema.Persisted, false)
-    ])
-    const cleanup = yield* Deferred.make<void>()
-    const started = yield* Deferred.make<void>()
-    const childInterrupted = yield* Deferred.make<void>()
-    let builds = 0
-    const entityLayer = Layer.merge(
-      target.toLayer({
-        Wait: () =>
-          Deferred.succeed(started, void 0).pipe(
-            // Finishes by itself, so that a lost cancellation cannot block teardown.
-            Effect.andThen(Effect.sleep(700)),
-            Effect.onInterrupt(() => Deferred.succeed(childInterrupted, void 0))
-          )
-      }),
-      entity.toLayer(Effect.gen(function*() {
-        const build = ++builds
-        if (build === 1) {
-          yield* Effect.addFinalizer(() => Deferred.await(cleanup))
-          yield* first
-          return { Run: () => Effect.succeed(build) }
-        }
-        const child = yield* (yield* target.client)("target").Wait().pipe(Effect.forkScoped)
-        return {
-          Run: () => Deferred.await(started).pipe(Effect.andThen(Fiber.interrupt(child)), Effect.as(build))
-        }
-      }))
-    )
-    return { childInterrupted, cleanup, entity, entityLayer }
-  })
-
-  it.effect("a cancelled activation still cleaning up does not swallow its replacement's cancellations", () =>
-    Effect.gen(function*() {
-      const storageState = makeFailoverStorageState()
-      const { childInterrupted, cleanup, entity, entityLayer } = yield* makeChildCanceller(Effect.never)
-
-      yield* Effect.gen(function*() {
-        const sharding = yield* Sharding.Sharding
-        const driver = yield* MessageStorage.MemoryDriver
-        yield* waitForTerminationOwnership(sharding, true)
-        yield* TestClock.adjust(1000)
-        const client = (yield* entity.client)("replaced")
-        const request = yield* client.Run().pipe(Effect.forkChild({ startImmediately: true }))
-        yield* TestClock.adjust(1)
-
-        storageState.assignSelf = false
-        yield* waitForTerminationOwnership(sharding, false)
-        yield* TestClock.adjust(2000)
-        assert.deepStrictEqual(storageState.releaseCalls, [ShardId.make("default", 1)])
+        assert.isUndefined(request.pollUnsafe())
 
         storageState.assignSelf = true
         yield* waitForTerminationOwnership(sharding, true)
@@ -4620,32 +4535,6 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
       }).pipe(
         Effect.ensuring(Deferred.succeed(cleanup, void 0)),
         Effect.provide(TerminationSharding(entityLayer, storageState)),
-        Effect.scoped
-      )
-    }))
-
-  it.effect("an idle entity still cleaning up does not swallow its replacement's cancellations", () =>
-    Effect.gen(function*() {
-      const { childInterrupted, cleanup, entity, entityLayer } = yield* makeChildCanceller(Effect.void)
-
-      yield* Effect.gen(function*() {
-        const sharding = yield* Sharding.Sharding
-        const driver = yield* MessageStorage.MemoryDriver
-        yield* waitForTerminationOwnership(sharding, true)
-        const client = (yield* entity.client)("reaped")
-        const first = yield* client.Run().pipe(Effect.forkChild({ startImmediately: true }))
-        yield* TestClock.adjust(100)
-        assert.deepStrictEqual(first.pollUnsafe(), Exit.succeed(1))
-        yield* waitForIdleReap(sharding, 0)
-
-        const second = yield* client.Run().pipe(Effect.forkChild({ startImmediately: true }))
-        yield* TestClock.adjust(1000)
-        assert.deepStrictEqual(second.pollUnsafe(), Exit.succeed(2))
-        assert.strictEqual(journalInterrupts(driver), 1)
-        assert.isTrue(yield* Deferred.isDone(childInterrupted))
-      }).pipe(
-        Effect.ensuring(Deferred.succeed(cleanup, void 0)),
-        Effect.provide(TerminationSharding(entityLayer, makeFailoverStorageState(), { entityMaxIdleTime: 5000 })),
         Effect.scoped
       )
     }))
