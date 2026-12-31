@@ -1627,8 +1627,8 @@ export const clearSuccess: Effect.Effect<void> = Effect.contextWith((context) =>
   entry.cleared = true
   env.removeSaved(entry)
   const result = entry.result
-  if (result === undefined || isBareFailure(result)) return Effect.void
-  entry.result = result._tag === "Failure" && entry.watchers.size > 0
+  if (!queryCore.successOf(result)) return Effect.void
+  entry.result = result?._tag === "Failure" && entry.watchers.size > 0
     ? AsyncResult.failure(result.cause)
     : undefined
   confirmHeld(entry)
@@ -3934,15 +3934,7 @@ const snapshotWire = (
       const result = data.result!
       return new SnapshotImpl({
         ...data,
-        result: !waiting ? result : result._tag === "Success"
-          ? AsyncResult.success(result.value, {
-            timestamp: result.timestamp,
-            waiting: true
-          })
-          : AsyncResult.failure(result.cause, {
-            previousSuccess: result.previousSuccess,
-            waiting: true
-          }),
+        result: waiting ? withWaiting(result, true) : result,
         more: def.list === undefined || more === null
           ? data.more
           : typeof more === "string"
@@ -4494,8 +4486,7 @@ const runBody = <A, E, R>(
   })
 
 const isBareFailure = (result: Settled | undefined): boolean =>
-  result !== undefined && result._tag === "Failure" &&
-  Option.isNone(result.previousSuccess)
+  result?._tag === "Failure" && Option.isNone(result.previousSuccess)
 
 // A fetched Failure holds only its Fails, so it has the shape of a hydrated one.
 const failsOnly = (cause: Cause.Cause<any>): Cause.Cause<any> =>
@@ -5931,13 +5922,12 @@ const buildCache = (
   ): void => {
     if (fetchListeners.size === 0) return
     notify(fetchListeners, {
-      query: entry.def.name,
-      logKey: logKeyOf(entry),
+      ...entryRef(entry),
       trigger,
       restart,
       inWindow: inWindow(entry),
       stored,
-      empty: entry.result === undefined || isBareFailure(entry.result),
+      empty: !queryCore.successOf(entry.result),
       ...(watcher === undefined ? undefined : { watcher }),
       ...pageFields(page),
       ...spanFields(parent)
@@ -6322,10 +6312,10 @@ const buildCache = (
    * holds a Failure with no previous Success on the server, or as a prefetch's handoff to its first watcher.
    */
   const storeFailure = (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger): boolean => {
-    const previousSuccess = Option.fromUndefinedOr(queryCore.successOf(entry.result))
-    const handoff = entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
+    const previous = queryCore.successOf(entry.result)
+    const handoff = entry.watchers.size === 0 && !settleOnce && !previous
     if (handoff && trigger !== "prefetch") return false
-    store(entry, AsyncResult.failure(cause, { previousSuccess }))
+    store(entry, AsyncResult.failure(cause, { previousSuccess: previous && Option.some(previous) }))
     entry.handoff = handoff
     return true
   }
@@ -7787,6 +7777,7 @@ const buildCache = (
       if (entry === undefined) return undefined
       const stored = view(entry)
       const patched = patchedViewOf(entry, stored)
+      const live = entry.patches.filter((patch) => patch.live).length
       return {
         stored,
         view: patched.result,
@@ -7799,10 +7790,7 @@ const buildCache = (
           ? "held"
           : "none",
         trigger: entry.fetch?.trigger ?? entry.deferred,
-        patches: {
-          live: entry.patches.filter((patch) => patch.live).length,
-          held: entry.patches.filter((patch) => !patch.live).length
-        },
+        patches: { live, held: entry.patches.length - live },
         ...(entry.def.list === undefined ? undefined : { more: moreOf(entry) })
       }
     }

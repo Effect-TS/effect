@@ -433,12 +433,10 @@ export const Persistence: Context.Reference<Persistence | undefined> = Context
  * The success a reader can display, including after a failed refresh.
  * @internal
  */
-export const successOf = (result: AsyncResult.AsyncResult<any, any> | undefined) =>
-  result?._tag === "Success" ?
-    result
-    : result?._tag === "Failure"
-    ? Option.getOrUndefined(result.previousSuccess)
-    : undefined
+export const successOf = (result: AsyncResult.AsyncResult<any, any> | undefined) => {
+  if (result?._tag === "Success") return result
+  if (result?._tag === "Failure" && Option.isSome(result.previousSuccess)) return result.previousSuccess.value
+}
 
 /** @internal */
 export const withSuccess = (
