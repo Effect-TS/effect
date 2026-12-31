@@ -187,6 +187,10 @@ export interface AtomContext {
   refresh<A>(this: AtomContext, atom: Atom<A>): void
   refreshSelf(this: AtomContext): void
   self<A>(this: AtomContext): Option.Option<A>
+  /**
+   * Publishes a value for the current atom. The result of an effect replaces it
+   * once the effect completes.
+   */
   setSelf<A>(this: AtomContext, a: A): void
   set<R, W>(this: AtomContext, atom: Writable<R, W>, value: W): void
   setResult<A, E, W>(this: AtomContext, atom: Writable<AsyncResult.AsyncResult<A, E>, W>, value: W): Effect.Effect<A, E>
@@ -583,13 +587,14 @@ function makeEffect<A, E>(
     ),
     effect,
     function(exit) {
-      if (isAsync) {
-        // Read the live value rather than `previous`: while the effect was
-        // running, the atom may have exposed `initialValue` or a `setSelf`
-        // success, and a failure should retain the latest success shown.
-        ctx.setSelf(AsyncResult.fromExitWithPrevious(exit, ctx.self()))
+      // Read the live value rather than `previous`: while the effect was
+      // running, the atom may have exposed `initialValue` or a `setSelf`
+      // success, and a failure should retain the latest success shown.
+      const result = AsyncResult.fromExitWithPrevious(exit, ctx.self<AsyncResult.AsyncResult<A, E>>())
+      if (isAsync || Registry.hasPublished(ctx)) {
+        ctx.setSelf(result)
       } else {
-        syncResult = AsyncResult.fromExitWithPrevious(exit, previous)
+        syncResult = result
       }
     },
     uninterruptible
@@ -1083,6 +1088,10 @@ export interface FnContext {
   mount<A>(this: FnContext, atom: Atom<A>): void
   refresh<A>(this: FnContext, atom: Atom<A>): void
   self<A>(this: FnContext): Option.Option<A>
+  /**
+   * Publishes a value for the current atom. The result of an effect replaces it
+   * once the effect completes.
+   */
   setSelf<A>(this: FnContext, a: A): void
   set<R, W>(this: FnContext, atom: Writable<R, W>, value: W): void
   setResult<A, E, W>(this: FnContext, atom: Writable<AsyncResult.AsyncResult<A, E>, W>, value: W): Effect.Effect<A, E>

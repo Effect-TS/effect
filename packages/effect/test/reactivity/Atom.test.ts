@@ -668,6 +668,61 @@ describe("Atom", { concurrent: false }, () => {
       }
     }))
 
+  it("synchronous effect replaces a value set with setSelf", () => {
+    const atom = Atom.make((get) =>
+      Effect.sync(() => {
+        get.setSelf(AsyncResult.success(0, { waiting: true }))
+        return 9
+      })
+    )
+    const r = AtomRegistry.make()
+    try {
+      const result = r.get(atom)
+      assert(AsyncResult.isSuccess(result))
+      assert.strictEqual(result.value, 9)
+      assert.isFalse(result.waiting)
+    } finally {
+      r.dispose()
+    }
+  })
+
+  it("synchronous effect failure retains the latest success published with setSelf", () => {
+    const atom = Atom.make((get) =>
+      Effect.sync(() => {
+        get.setSelf(AsyncResult.success(0, { waiting: true }))
+      }).pipe(Effect.andThen(Effect.fail("boom")))
+    )
+    const r = AtomRegistry.make()
+    try {
+      const failure = r.get(atom)
+      assert(AsyncResult.isFailure(failure))
+      assert.isFalse(failure.waiting)
+      assert.deepStrictEqual(Cause.findErrorOption(failure.cause), Option.some("boom"))
+      assert.deepStrictEqual(AsyncResult.value(failure), Option.some(0))
+    } finally {
+      r.dispose()
+    }
+  })
+
+  it("setSelf replaces a seeded value for later refreshes", () => {
+    let runs = 0
+    const atom = Atom.make((get) =>
+      Effect.sync(() => {
+        if (runs === 0) get.setSelf(AsyncResult.success(0))
+        return ++runs
+      })
+    )
+    const r = AtomRegistry.make({ initialValues: [[atom, AsyncResult.success(-1)]] })
+    try {
+      r.mount(atom)
+      assert.deepStrictEqual(AsyncResult.value(r.get(atom)), Option.some(1))
+      r.refresh(atom)
+      assert.deepStrictEqual(AsyncResult.value(r.get(atom)), Option.some(2))
+    } finally {
+      r.dispose()
+    }
+  })
+
   it("effect synchronous failure does not retain an unexposed initial value", () => {
     const count = Atom.make(Effect.fail("boom"), { initialValue: 0 })
     const r = AtomRegistry.make()
