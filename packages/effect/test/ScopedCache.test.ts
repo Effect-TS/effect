@@ -1149,6 +1149,29 @@ describe("ScopedCache", () => {
           assert.deepStrictEqual(yield* ScopedCache.keys(cache), ["b"])
           assert.deepStrictEqual(released, [1])
         }))
+
+      it.effect("releases a refreshed resource when timeToLive throws", () =>
+        Effect.gen(function*() {
+          const released: Array<number> = []
+          let acquired = 0
+          const defect = new Error("TTL defect")
+          const cache = yield* ScopedCache.makeWith({
+            capacity: 10,
+            lookup: (_key: string) =>
+              Effect.acquireRelease(Effect.sync(() => ++acquired), (id) => Effect.sync(() => released.push(id))),
+            timeToLive: (exit) => {
+              if (Exit.isSuccess(exit) && exit.value === 2) throw defect
+              return "1 hour"
+            }
+          })
+
+          yield* ScopedCache.get(cache, "test")
+          const exit = yield* Effect.exit(ScopedCache.refresh(cache, "test"))
+
+          assert.deepStrictEqual(exit, Exit.die(defect))
+          assert.deepStrictEqual(released.slice(), [2])
+          assert.strictEqual(yield* ScopedCache.get(cache, "test"), 1)
+        }))
     })
 
     describe("invalidateAll", () => {

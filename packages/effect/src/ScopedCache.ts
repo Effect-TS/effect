@@ -776,7 +776,13 @@ export const refresh: {
         yield* Scope.close(scope, effect.exitVoid)
         return yield* exit
       }
-      const ttl = self.timeToLive(exit, key)
+      let ttl: Duration.Duration
+      try {
+        ttl = self.timeToLive(exit, key)
+      } catch (defect) {
+        // No entry owns the scope yet. onExit keeps the defect if a finalizer also fails.
+        return yield* effect.onExit(effect.die(defect), (exit) => Scope.close(scope, exit))
+      }
       const entry: Entry<A, E> = {
         scope,
         deferred,
