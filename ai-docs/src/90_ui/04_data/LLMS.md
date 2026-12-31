@@ -30,12 +30,12 @@ after a save can show the old rows until that fetch finishes.
   list with `tags: [Saved]` and use `invalidates: () => [Saved]` on the Command.
   Choose independently what Back shows and when the request starts.
 
-| `clearOnInvalidate` | `refetchOnInvalidate` | Back while the result is pending | Request starts |
-| --- | --- | --- | --- |
-| false | false | Previous data | On watch |
-| true | false | `onInitial` | On watch |
-| false | true | Previous data | On invalidation |
-| true | true | `onInitial` | On invalidation |
+| `clearOnInvalidate` | `refetchOnInvalidate` | Back while the result is pending | Request starts  |
+| ------------------- | --------------------- | -------------------------------- | --------------- |
+| false               | false                 | Previous data                    | On watch        |
+| true                | false                 | `onInitial`                      | On watch        |
+| false               | true                  | Previous data                    | On invalidation |
+| true                | true                  | `onInitial`                      | On invalidation |
 
 Both flags default to `false`. A watcher joins a running request. If it has
 finished, Back shows the server result on the first frame. Normal freshness
