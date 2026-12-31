@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Latch from "effect/Latch"
+import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
@@ -179,6 +180,42 @@ describe("Socket", () => {
         const error = yield* Effect.flip(Scope.provide(socket.reader, scope))
         assert.isTrue(Socket.isSocketError(error))
         assert.strictEqual(yield* Fiber.join(write), error)
+      }))
+
+    it.live("hears a socket that opens wherever the scheduler could yield", () =>
+      Effect.gen(function*() {
+        const results = yield* Effect.forEach(
+          Array.from({ length: 60 }, (_, index) => index + 1),
+          (maxOps) =>
+            Effect.gen(function*() {
+              const socket = yield* Socket.makeWebSocket("ws://localhost", { openTimeout: "1 second" })
+              const { pull } = yield* socket.reader
+              return yield* pull.pipe(Effect.timeout("1 second"))
+            }).pipe(
+              Effect.scoped,
+              Effect.provideService(Socket.WebSocketConstructor, () => {
+                const ws = new TestWebSocket(Latch.makeUnsafe(false))
+                setTimeout(() => {
+                  ws.readyState = 1
+                  ws.dispatch("open", {})
+                  ws.dispatch("message", { data: "hello" })
+                }, 0)
+                return ws
+              }),
+              // Every yield lasts longer than the socket takes to open.
+              Effect.provideService(
+                Scheduler.Scheduler,
+                new Scheduler.MixedScheduler("async", (run) => {
+                  const timer = setTimeout(run, 5)
+                  return () => clearTimeout(timer)
+                })
+              ),
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, maxOps),
+              Effect.option
+            ),
+          { concurrency: "unbounded" }
+        )
+        assert.strictEqual(results.filter((result) => result._tag === "Some").length, 60)
       }))
 
     it.effect("removes the open listener when the socket closes while connecting", () =>
