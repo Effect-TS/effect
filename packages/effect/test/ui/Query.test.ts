@@ -2800,4 +2800,25 @@ describe("Query", () => {
       })
     }
   }
+
+  it.effect("refreshes the idle TTL after a never-watched stale get", () => {
+    const { GetUser, provide } = makeUsers({
+      staleTime: 5,
+      idleTimeToLive: 10
+    })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      yield* advance(8)
+      const get = yield* Effect.forkScoped(GetUser.get(args))
+      yield* advance(10)
+      yield* Fiber.join(get)
+      assert.isDefined(yield* TestQuery.entry(GetUser, args))
+      yield* advance(9)
+      assert.isDefined(yield* TestQuery.entry(GetUser, args))
+      yield* advance(1)
+      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+    }).pipe(provide)
+  })
 })

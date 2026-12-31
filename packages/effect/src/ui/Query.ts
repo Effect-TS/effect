@@ -5971,7 +5971,7 @@ const buildCache = (
   // Joining or replacing a fetch pauses eviction without losing the last unsubscribe time.
   const cancelIdle = (
     entry: Entry,
-    keepDeadline = (entry.fetch ?? entry.live) !== undefined || entry.idleDeadline !== undefined
+    keepDeadline = (entry.fetch ?? entry.live) !== undefined || entry.idleFromUnsubscribe
   ): void => {
     entry.idleCancel?.()
     entry.idleCancel = undefined
@@ -6208,7 +6208,7 @@ const buildCache = (
     if (entry.def.refetchOnInvalidate && !build.closed) entry.build = build
     entry.cleared = trigger === "invalidation" && entry.result === undefined
     if (!idleEligible(entry)) {
-      cancelIdle(entry, restart || invalidation || entry.idleDeadline !== undefined)
+      cancelIdle(entry, restart || invalidation || entry.idleFromUnsubscribe)
     }
     const live = entry.def.live
     let body: () => Effect.Effect<any, any> = live === undefined
