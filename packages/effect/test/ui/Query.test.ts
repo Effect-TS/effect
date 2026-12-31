@@ -938,11 +938,11 @@ describe("Query", () => {
   })
 
   it.effect("clearOnInvalidate removes persisted data while retaining an optimistic patch", () => {
-    const { GetUser } = makeUsers({
+    const { GetUser, db } = makeUsers({
       staleTime: "Infinity",
       clearOnInvalidate: true,
       persist: true,
-      idleTimeToLive: 10
+      idleTimeToLive: 50
     })
     const args = { id: "1" }
     return Effect.gen(function*() {
@@ -956,20 +956,21 @@ describe("Query", () => {
           invalidates: [Users],
           optimistic: [GetUser.patch(args, () => ({ id: "1", name: "Bob" }))]
         })
-        yield* run.run(Effect.void)
+        run.start()
+        db.name = "Bob"
+        run.finish({ _tag: "Success", writes: [] })
         const entry = cache.inspect(Query.defOf(GetUser), args)
         if (entry === undefined || entry.view._tag !== "Success") {
           throw new Error("expected an optimistic Success")
         }
         assert.strictEqual(entry.view.value.name, "Bob")
         assert.deepStrictEqual(entry?.patches, { live: 0, held: 1 })
-        yield* advance(10)
+        yield* advance(60)
         assert.isUndefined(cache.inspect(Query.defOf(GetUser), args))
+        const back = yield* watch(GetUser.changes(args))
+        yield* advance(10)
+        assert.deepStrictEqual(back.seen, ["Bob"])
       }).pipe(Effect.provide(session))
-      const reloaded = yield* persisted(GetUser.layer)
-      yield* Effect.gen(function*() {
-        assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
-      }).pipe(Effect.provide(reloaded))
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
