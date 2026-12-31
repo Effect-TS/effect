@@ -2359,13 +2359,15 @@ export const exitAsVoidAll = <I extends Iterable<Exit.Exit<any, any>>>(
   void,
   I extends Iterable<Exit.Exit<infer _A, infer _E>> ? _E : never
 > => {
-  const failures: Array<Cause.Reason<any>> = []
+  // A failure can have no reasons, so track failing separately from them
+  let reasons: Array<Cause.Reason<any>> | undefined
   for (const exit of exits) {
     if (exit._tag === "Failure") {
-      failures.push(...exit.cause.reasons)
+      reasons ??= []
+      reasons.push(...exit.cause.reasons)
     }
   }
-  return failures.length === 0 ? exitVoid : exitFailCause(causeFromReasons(failures))
+  return reasons ? exitFailCause(causeFromReasons(reasons)) : exitVoid
 }
 
 /** @internal */

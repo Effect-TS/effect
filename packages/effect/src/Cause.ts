@@ -461,6 +461,11 @@ export const fromReasons: <E>(
  * Represents the absence of failure. Combining any cause with `empty` via
  * {@link combine} returns the original cause unchanged.
  *
+ * **Gotchas**
+ *
+ * An `Effect` or `Exit` that fails with `empty` is still a failure, even though
+ * its cause has no reasons.
+ *
  * **Example** (Combining with the empty cause)
  *
  * ```ts import.meta.vitest
