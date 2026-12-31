@@ -160,11 +160,9 @@ describe("Query lists", () => {
       // Invalidate on both sides of unsubscribe. Only the idle invalidation clears the list.
       const before = (yield* TestQuery.fetches).length
       db.fail.add(1)
-      yield* Effect.scoped(Effect.gen(function*() {
-        const next = yield* Stream.toPull(ListMessages.changes(room))
-        yield* Effect.orDie(next)
-        yield* ListMessages.invalidate()
-      }))
+      const watcher = yield* watch(ListMessages.changes(room))
+      yield* ListMessages.invalidate()
+      yield* Fiber.interrupt(watcher.fiber)
       yield* ListMessages.invalidate()
       assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial waiting")
       yield* advance(20)

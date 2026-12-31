@@ -4425,7 +4425,7 @@ interface Entry {
   live: FetchRec | undefined
   /** Restarts since the last settle. */
   restarts: number
-  /** A list's walk a patch dropped: the walk that starts once nothing holds it is its restart. */
+  /** The next fetch that isn't an append is a restart. A list's walk dropped by a patch leaves it set until release. */
   heldRestart: boolean
   /**
    * A prefetch joined the fetch in flight. It and the fetches that restart it outlive their watchers, until one
@@ -4861,7 +4861,6 @@ interface CacheEnv {
     entry: Entry,
     trigger: Trigger,
     build: Build,
-    restart: boolean,
     append?: boolean,
     parent?: queryCore.SpanContext | undefined,
     watcher?: string | undefined
@@ -5118,7 +5117,7 @@ const listStart = (
   watcher?: string | undefined
 ): void => {
   const held = listHeldPages(entry).length
-  const append = entry.result?._tag === "Success" && entry.target === held + 1
+  let append = entry.result?._tag === "Success" && entry.target === held + 1
   if (append && !listHasMoreOf(entry)) {
     if (!env.isStale(entry)) {
       entry.target = undefined
@@ -5126,9 +5125,9 @@ const listStart = (
       env.emit(entry)
       return env.afterQuiet(entry)
     }
-    return env.startFetch(entry, trigger, build, false, false, parent, watcher)
+    append = false
   }
-  env.startFetch(entry, trigger, build, false, append, parent, watcher)
+  env.startFetch(entry, trigger, build, append, parent, watcher)
 }
 
 /** Keep the first trigger's watcher, even when absent; later requests only join. */
@@ -6191,16 +6190,13 @@ const buildCache = (
     entry: Entry,
     trigger: Trigger,
     build: Build,
-    restart: boolean,
     append = false,
     parent?: queryCore.SpanContext | undefined,
     watcher?: string | undefined,
     invalidation = trigger === "invalidation"
   ): void => {
-    if (entry.heldRestart && !append) {
-      entry.heldRestart = false
-      restart = true
-    }
+    const restart = entry.heldRestart && !append
+    if (restart) entry.heldRestart = false
     // A stream still open closes: its successor waits for its cleanup.
     if (entry.live !== undefined) dropFetch(entry)
     // A stream's span lasts as long as the stream, so it never joins a Command's trace.
@@ -6288,12 +6284,13 @@ const buildCache = (
    * Interrupts the fetch without settling anything, and without waiting for its cleanup: the entry's next fetch,
    * the build's close and the cache's disposal wait for that. The caller restarts or reverts.
    */
-  const dropFetch = (entry: Entry, fetch = entry.fetch ?? entry.live): void => {
+  const dropFetch = (entry: Entry): void => {
+    const fiber = (entry.fetch ?? entry.live)?.fiber
     entry.fetch = undefined
     entry.live = undefined
-    if (fetch?.fiber === undefined) return
-    draining.set(drainKey(entry), fetch.fiber)
-    fetch.fiber.interruptUnsafe()
+    if (fiber === undefined) return
+    draining.set(drainKey(entry), fiber)
+    fiber.interruptUnsafe()
   }
   /**
    * One fetch per entry: a caller that finds one in flight joins it. Under a
@@ -6315,7 +6312,7 @@ const buildCache = (
       if (parent !== undefined) entry.deferredParent = parent
       return
     }
-    startFetch(entry, trigger, build, false, false, parent, watcher, invalidation)
+    startFetch(entry, trigger, build, false, parent, watcher, invalidation)
   }
   /** Ten restarts in a row with no settle between are reported, once. */
   const countRestart = (entry: Entry): void => {
@@ -6447,38 +6444,38 @@ const buildCache = (
    */
   const replaceFetch = (
     entry: Entry,
-    fetch: FetchRec,
     parent: queryCore.SpanContext | undefined,
     invalidating = false
   ): void => {
-    dropFetch(entry, fetch)
+    const fetch = (entry.fetch ?? entry.live)!
+    dropFetch(entry)
     const invalidation = invalidating || fetch.invalidation !== undefined
     const build = survivingBuild(entry) ??
       (invalidation && isIdle(entry) ? idleBuild(entry) : undefined) ??
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
-    if (hasLive(entry)) {
-      holdBack(entry, fetch.trigger, fetch.watcher)
-      entry.deferredParent ??= fetch.parent
-      // Restart a list walk from its first page on release. A dropped append stays a held load more.
-      if (entry.def.list !== undefined && !fetch.append) {
-        countRestart(entry)
-        entry.heldRestart = true
-      }
-      // The patch's command may be queued behind a waiting `get`, so those get a caller-only fetch.
-      const waiters = Array.from(entry.waiters)
-      const waiting = waiters.find((waiter) => !waiter.build.closed)?.build
-      if (waiting === undefined) {
-        resumeAll(entry.waiters, Exit.interrupt())
-      } else {
-        entry.waiters.clear()
-        startShared(entry, waiting, waiters, true)
-      }
-      return emit(entry)
+    const held = hasLive(entry)
+    // On release a held list walk restarts from its first page. A dropped append stays a held load more.
+    if (!held || (entry.def.list !== undefined && !fetch.append)) {
+      countRestart(entry)
+      entry.heldRestart = true
     }
-    countRestart(entry)
-    const trigger = invalidating && entry.def.refetchOnInvalidate ? "invalidation" : fetch.trigger
-    startFetch(entry, trigger, build, true, false, parent, fetch.watcher, invalidation)
+    if (!held) {
+      const trigger = invalidating && entry.def.refetchOnInvalidate ? "invalidation" : fetch.trigger
+      return startFetch(entry, trigger, build, false, parent, fetch.watcher, invalidation)
+    }
+    holdBack(entry, fetch.trigger, fetch.watcher)
+    entry.deferredParent ??= fetch.parent
+    // The patch's command may be queued behind a waiting `get`, so those get a caller-only fetch.
+    const waiters = Array.from(entry.waiters)
+    const waiting = waiters.find((waiter) => !waiter.build.closed)?.build
+    if (waiting === undefined) {
+      resumeAll(entry.waiters, Exit.interrupt())
+    } else {
+      entry.waiters.clear()
+      startShared(entry, waiting, waiters, true)
+    }
+    emit(entry)
   }
   function buildClosed(build: Build): void {
     attached.delete(build)
@@ -6487,7 +6484,7 @@ const buildCache = (
       entry.builds?.delete(build)
       const fetch = entry.fetch ?? entry.live
       if (fetch !== undefined && fetch.build === build) {
-        replaceFetch(entry, fetch, fetch.parent)
+        replaceFetch(entry, fetch.parent)
       }
     }
     for (const shared of Array.from(sharedFetches)) {
@@ -6710,12 +6707,8 @@ const buildCache = (
   }
   /** Interrupts an unwatched entry's fetch unless a `get` waits on it or a prefetch keeps it. */
   const abandonFetch = (entry: Entry): boolean => {
-    const fetch = entry.fetch
-    if (
-      !isIdle(entry) || fetch === undefined ||
-      fetch.trigger !== "watch" || entry.kept
-    ) return false
-    dropFetch(entry, fetch)
+    if (!isIdle(entry) || entry.fetch?.trigger !== "watch" || entry.kept) return false
+    dropFetch(entry)
     revert(entry)
     return true
   }
@@ -7059,7 +7052,7 @@ const buildCache = (
     // In flight: interrupted and restarted, watched or not.
     if (entry.fetch !== undefined) {
       if (invalidation && entry.def.refetchOnInvalidate && entry.fetch.invalidation === "pending") return
-      replaceFetch(entry, entry.fetch, parent, invalidation)
+      replaceFetch(entry, parent, invalidation)
     } else {
       const build = owner ?? survivingBuild(entry)
       if (build !== undefined) {
@@ -7177,11 +7170,10 @@ const buildCache = (
     fresh: boolean,
     parent?: queryCore.SpanContext | undefined
   ): void => {
-    const fetch = entry.fetch
     store(entry, AsyncResult.success(value, { timestamp: now() }))
     if (!fresh) entry.invalidated = entry.obsolete = true
     // A fetch that began before the write would overwrite it with older data.
-    if (fetch !== undefined) replaceFetch(entry, fetch, parent)
+    if (entry.fetch !== undefined) replaceFetch(entry, parent)
     resetIdle(entry)
     emit(entry)
     afterQuiet(entry)
@@ -7354,7 +7346,7 @@ const buildCache = (
         }
       }
       // No stored fetch runs under a live patch, which also delays eviction. Its release checks the original deadline.
-      if (entry.fetch !== undefined) replaceFetch(entry, entry.fetch, entry.fetch.parent)
+      if (entry.fetch !== undefined) replaceFetch(entry, entry.fetch.parent)
       else emit(entry)
     }
     let awaited: Await | undefined
