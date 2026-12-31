@@ -2760,9 +2760,10 @@ describe("Query", () => {
         }) {}
         let calls = 0
         let interrupted = 0
-        const fetch = () => ++calls === 1
-          ? Effect.succeed("old")
-          : Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
+        const fetch = () =>
+          ++calls === 1
+            ? Effect.succeed("old")
+            : Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
         return Effect.gen(function*() {
           const list = operation === "loadMore"
           const watcher = yield* Effect.forkScoped(

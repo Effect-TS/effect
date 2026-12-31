@@ -4435,6 +4435,8 @@ interface Entry {
   idleCancel: (() => void) | undefined
   /** Last unsubscribe sets the deadline even when a fetch or patch delays the timer. */
   idleDeadline: number | undefined
+  /** Whether the current idle deadline was set by the last watcher leaving. */
+  idleFromUnsubscribe: boolean
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
   intervalDue: number | undefined
@@ -5710,6 +5712,7 @@ const buildCache = (
       handoff: false,
       idleCancel: undefined,
       idleDeadline: undefined,
+      idleFromUnsubscribe: false,
       interval: undefined,
       intervalDue: undefined,
       intervalCancel: undefined,
@@ -5966,7 +5969,10 @@ const buildCache = (
 
   // -- idle timer -------------------------------------------------------------
   // Joining or replacing a fetch pauses eviction without losing the last unsubscribe time.
-  const cancelIdle = (entry: Entry, keepDeadline = (entry.fetch ?? entry.live) !== undefined): void => {
+  const cancelIdle = (
+    entry: Entry,
+    keepDeadline = (entry.fetch ?? entry.live) !== undefined || entry.idleDeadline !== undefined
+  ): void => {
     entry.idleCancel?.()
     entry.idleCancel = undefined
     if (!keepDeadline) entry.idleDeadline = undefined
@@ -6000,7 +6006,9 @@ const buildCache = (
     })
   }
   const resetIdle = (entry: Entry): void => {
-    if (entry.idleDeadline !== undefined) entry.idleDeadline = now() + idleTtl(entry)
+    if (entry.idleDeadline !== undefined && !entry.idleFromUnsubscribe) {
+      entry.idleDeadline = now() + idleTtl(entry)
+    }
   }
 
   // -- interval ---------------------------------------------------------------
@@ -6199,7 +6207,9 @@ const buildCache = (
     entry.fetch = fetch
     if (entry.def.refetchOnInvalidate && !build.closed) entry.build = build
     entry.cleared = trigger === "invalidation" && entry.result === undefined
-    if (!idleEligible(entry)) cancelIdle(entry, restart || invalidation)
+    if (!idleEligible(entry)) {
+      cancelIdle(entry, restart || invalidation || entry.idleDeadline !== undefined)
+    }
     const live = entry.def.live
     let body: () => Effect.Effect<any, any> = live === undefined
       ? () => build.fetcher(entry.args)
@@ -6634,6 +6644,7 @@ const buildCache = (
       active: true
     }
     entry.watchers.add(watcher)
+    entry.idleFromUnsubscribe = false
     cancelIdle(entry)
     if (first && holds === 0) scheduleInterval(entry)
     return {
@@ -6650,6 +6661,7 @@ const buildCache = (
         entry.watchers.delete(watcher)
         if (entry.watchers.size > 0) return
         entry.idleDeadline = now() + idleTtl(entry)
+        entry.idleFromUnsubscribe = true
         stopInterval(entry)
         entry.moreError = undefined
         if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {
