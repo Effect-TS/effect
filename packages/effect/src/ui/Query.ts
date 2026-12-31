@@ -3325,6 +3325,7 @@ type RunExit =
  * @internal
  */
 export interface RunHandle {
+  readonly cache: CacheInternals
   readonly command: string
   /** The predicate of `Query.invalidatesEntry` over the run's declarations. */
   readonly invalidates: (def: QueryDef, argsKey: string) => boolean
@@ -4551,8 +4552,7 @@ const pageFields = (
     ? { page: page.page }
     : { page: page.page, cursor: page.cursor }
 
-/** @internal */
-export const sameMore = (
+const sameMore = (
   a: More<any> | undefined,
   b: More<any> | undefined
 ): boolean =>
@@ -6947,11 +6947,12 @@ const buildCache = (
       !index.get(name)?.has(argsKey)
     )
   }
-  const hits = (targets: Targets, entry: Entry) =>
-    targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey) ||
-    entities !== undefined && targets.records?.some((op) =>
-          entry.result?._tag === "Success" && entities!.matches(entry.def.success, entry.result.value, op)
-        ) === true
+  const hits = (targets: Targets, entry: Entry) => {
+    if (targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)) return true
+    if (!entities || !targets.records || !entry.result) return false
+    const value = Option.getOrUndefined(AsyncResult.value(entry.result))
+    return targets.records.some((op) => entities!.matches(entry.def.success, value, op))
+  }
   /** Target resolution, written over the predicate: every entry it hits. A tag drops every raw entry. */
   const resolve = (targets: Targets, issue = 0): Set<Entry> => {
     const at = ++queryCore.sequence.last
@@ -6967,6 +6968,9 @@ const buildCache = (
     for (const entry of allEntries()) {
       if (hits(targets, entry)) {
         out.add(entry)
+      } else if (entities && entry.fetch && targets.records) {
+        // Membership is unknown until this request settles.
+        for (const op of targets.records) entities.guard(entry.fetch, op)
       }
     }
     if (targets.tags.size > 0) raw.clear()
@@ -7353,6 +7357,7 @@ const buildCache = (
       }
     }
     const handle: RunHandle = {
+      cache: self,
       command: run.command,
       run: (body, writes, span) => runBody(handle, body, writes, span),
       awaited: () => awaitedEntries,
@@ -7377,7 +7382,7 @@ const buildCache = (
         run.span = span
       },
       isStarted: () => run.started && !run.done,
-      finish: runOptions.wrapFinish?.(finish) ?? finish
+      finish: entities && runOptions.wrapFinish ? runOptions.wrapFinish(finish) : finish
     }
     return handle
   }
@@ -7896,7 +7901,6 @@ queryCore.load({
   makeShipped,
   makeSnapshot,
   makeSnapshotMap,
-  sameMore,
   snapshotData,
   snapshotMapData,
   snapshotMapSchema,

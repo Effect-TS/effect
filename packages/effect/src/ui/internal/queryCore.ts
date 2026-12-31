@@ -70,7 +70,6 @@ export interface Loaded extends
     | "makeSnapshot"
     | "makeSnapshotMap"
     | "makeShipped"
-    | "sameMore"
     | "snapshotData"
     | "snapshotMapData"
     | "snapshotMapSchema"

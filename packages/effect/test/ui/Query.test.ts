@@ -1056,6 +1056,30 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
+  it.effect("record invalidation clears a persisted success after a failed refresh", () => {
+    const Person = QueryEntity.make("Person", { schema: User, key: "id" })
+    class Detail extends Query.Service<Detail>()("users/Detail", {
+      success: Person,
+      error: Schema.String,
+      staleTime: 0,
+      persist: true,
+      clearOnInvalidate: true
+    }) {}
+    return Effect.gen(function*() {
+      let online = true
+      const session = yield* persisted(
+        Detail.toLayer(() => online ? Effect.succeed({ id: "1", name: "Ann" }) : Effect.fail("offline"))
+      )
+      yield* Effect.gen(function*() {
+        yield* Detail.get({})
+        online = false
+        yield* Effect.flip(Detail.get({}))
+        yield* Query.invalidate(QueryEntity.record(Person, "1"))
+      }).pipe(Effect.provide(session))
+      assert.deepStrictEqual(yield* Detail.peek({}).pipe(Effect.provide(session)), AsyncResult.initial())
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
   it.effect("a tag invalidates every read that lists it", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: "Infinity" })
     return Effect.gen(function*() {

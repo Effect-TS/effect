@@ -218,6 +218,67 @@ describe("QueryEntity", () => {
       assert.deepStrictEqual(yield* read, saved)
     }).pipe(Effect.provide(Layer.merge(TestQuery.layer(), Detail.toLayer(() => Effect.succeed({ ...a, copies: 3 }))))))
 
+  it.effect("retires confirmed fields when a pending hold later succeeds without a write", () =>
+    Effect.gen(function*() {
+      yield* Detail.get({})
+      const cache = Query.internals(yield* Query.Cache)
+      const pending = cache.beginRun({ command: "Hold", invalidates: [], optimistic: [hold] })
+      cache.beginRun({ command: "Confirm", invalidates: [] }).finish(confirmed)
+      yield* Search.get({ q: "a" })
+      pending.finish({ _tag: "Success", writes: [] })
+      const entry = (yield* TestQuery.entry(Detail, {}))!
+      assert.deepStrictEqual(AsyncResult.getOrThrow(entry.view), held)
+      assert.isFalse(entry.patched)
+      const search = (yield* TestQuery.entry(Search, { q: "a" }))!
+      assert.deepStrictEqual(AsyncResult.getOrThrow(search.view), [{ id: "a", copies: 0 }])
+    }).pipe(Effect.provide(Layer.mergeAll(
+      TestQuery.layer(),
+      Detail.toLayer(() => Effect.succeed(a)),
+      Search.toLayer(() => Effect.succeed([{ id: "a", copies: 0 }]))
+    ))))
+
+  it.effect("an older album write preserves a newer artist rename on both albums", () => {
+    const Artist = QueryEntity.make("Artist", {
+      schema: Schema.Struct({ id: Schema.String, name: Schema.String }),
+      key: "id"
+    })
+    const Disc = QueryEntity.make("Disc", {
+      schema: Schema.Struct({ ...Album.fields, artist: Artist }),
+      key: "id"
+    })
+    class Discs extends Query.Service<Discs>()("Discs", { success: Schema.Array(Disc), staleTime: "1 minute" }) {}
+    const artist = { id: "x", name: "Old" }
+    const renamed = { ...artist, name: "New" }
+    const discs = [a, b].map((album) => ({ ...album, artist }))
+    return Effect.gen(function*() {
+      yield* Discs.get({})
+      const cache = Query.internals(yield* Query.Cache)
+      const begin = () => cache.beginRun({ command: "Save", invalidates: [] })
+      const older = begin()
+      begin().finish({ _tag: "Success", writes: [QueryEntity.set(Artist, renamed)] })
+      older.finish({ _tag: "Success", writes: [QueryEntity.set(Disc, { ...held, artist })] })
+      assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Discs.peek({})), [
+        { ...held, artist: renamed },
+        { ...b, artist: renamed }
+      ])
+    }).pipe(Effect.provide(Layer.merge(TestQuery.layer(), Discs.toLayer(() => Effect.succeed(discs)))))
+  })
+
+  it.effect("only expires cold responses that contain the invalidated record", () =>
+    Effect.gen(function*() {
+      const request = yield* Effect.all([Search.get({ q: "a" }), Search.get({ q: "b" })], { concurrency: "unbounded" })
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* TestClock.adjust(1)
+      yield* Query.invalidate(QueryEntity.record(Album, "a"))
+      yield* TestClock.adjust(10)
+      yield* Fiber.join(request)
+      assert.isTrue((yield* TestQuery.entry(Search, { q: "a" }))!.stale)
+      assert.isFalse((yield* TestQuery.entry(Search, { q: "b" }))!.stale)
+    }).pipe(Effect.provide(Layer.merge(
+      TestQuery.layer(),
+      Search.toLayer(({ q }) => Effect.as(Effect.sleep(10), [{ id: q, copies: 1 }]))
+    ))))
+
   it.effect("a record write keeps the catalog's original expiry", () =>
     Effect.gen(function*() {
       yield* Available.get({})

@@ -21,7 +21,6 @@ type Settled = AsyncResult.Success<any, any> | AsyncResult.Failure<any, any>
 
 interface Watch {
   marker: componentQueries.Marker
-  readonly logKey: string
   handle: Handle | undefined
   cache: Cache | undefined
   released: boolean
@@ -67,7 +66,6 @@ const loaded = (): queryCore.Loaded => queryCore.loaded!
 
 const holds = new WeakMap<Kernel.Tree, Map<Cache, () => void>>()
 const states = new WeakMap<Kernel.Instance, State>()
-const runCaches = new WeakMap<Query.RunHandle, Cache>()
 
 /** @internal */
 // oxlint-disable-next-line effect/no-unused-internal
@@ -91,32 +89,16 @@ export const cacheIn = (
 // oxlint-disable-next-line effect/no-unused-internal
 export const cacheOf = (inst: Kernel.Instance): Cache => cacheIn(inst.tree, servicesOf(inst.env))
 
-// Cache notifications are synchronous, including those before CommandStarted.
-// Nested Commands restore the outer cause when their notifications finish.
-const activeChanges = new WeakMap<Cache, MessageLog.QueryChanged["run"]>()
-
 const beginRunOn = (cache: Cache, command: RunCommand, issued: Kernel.Issued): Query.RunHandle => {
-  const trace = <A>(phase: "optimistic" | "write" | "rollback", f: () => A): A => {
-    const previous = activeChanges.get(cache)
-    activeChanges.set(cache, { issued, phase })
-    try {
-      return f()
-    } finally {
-      activeChanges.set(cache, previous)
-    }
+  const options = {
+    command: command.name,
+    invalidates: command.invalidates as ReadonlyArray<Query.Target>,
+    optimistic: command.optimistic as ReadonlyArray<Query.Patch>,
+    afterRefetch: command._tag === "Effect" && command.afterRefetch !== undefined
   }
-  const handle = trace("optimistic", () =>
-    cache.beginRun({
-      command: command.name,
-      issued,
-      wrapFinish: (finish) => (exit) => trace(exit._tag === "Success" ? "write" : "rollback", () => finish(exit)),
-      invalidates: command.invalidates as ReadonlyArray<Query.Target>,
-      optimistic: command.optimistic as ReadonlyArray<Query.Patch>,
-      afterRefetch: command._tag === "Effect" &&
-        command.afterRefetch !== undefined
-    }))
-  runCaches.set(handle, cache)
-  return handle
+  return queryCore.entities
+    ? queryCore.entities.trace(cache, issued, options)
+    : cache.beginRun(options)
 }
 
 /** @internal */
@@ -142,7 +124,7 @@ export const rebindRun = (
   issued: Kernel.Issued
 ): Query.RunHandle => {
   const cache = cacheIn(tree, ctx)
-  if (runCaches.get(handle) === cache) return handle
+  if (handle.cache === cache) return handle
   handle.finish({ _tag: "Stopped" })
   return beginRunOn(cache, command, issued)
 }
@@ -416,7 +398,6 @@ const watch = (
       : subscriptionCore.keyOf(`~query/${marker.entry.name}`, fetchKey)
     const running: Watch = {
       marker,
-      logKey,
       handle: undefined,
       cache: undefined,
       released: false,
@@ -426,11 +407,9 @@ const watch = (
     if (marker.argsKey === undefined) continue
     inst.tree.watched?.(inst, def.name, marker.argsKey)
     const at = { args: marker.args, argsKey: marker.argsKey }
-    let last: {
-      readonly result: AsyncResult.AsyncResult<any, any>
-      readonly patched: boolean
-      readonly more: unknown
-    } | undefined
+    // The cache already compares the result, patches and pagination state.
+    // A notification before the initial fold has delivered that snapshot.
+    let sent = false
     const send = (
       result: AsyncResult.AsyncResult<any, any>,
       patched: boolean,
@@ -438,13 +417,8 @@ const watch = (
       origin?: MessageLog.QueryChanged["run"]
     ) => {
       if (running.released || inst.closed) return
-      if (
-        last !== undefined && last.patched === patched &&
-        loaded().sameMore(last.more as never, more) &&
-        queryCore.sameResult(last.result, result)
-      ) return
-      last = { result, patched, more }
-      const change = activeChanges.get(running.cache!) ?? origin
+      sent = true
+      const change = queryCore.entities?.activeChange(running.cache!) ?? origin
       if (running.marker.keyed) {
         const run = state.keyed.get(running.marker.entry.name)!
         // `Initial`: `Query.clearSuccess` removed the value.
@@ -501,6 +475,7 @@ const watch = (
       )
       running.handle = handle
       const fold = () => {
+        if (sent) return
         const current = handle.patchedView()
         if (current.result._tag !== "Initial") {
           send(current.result, current.patched, handle.more(), current.change)

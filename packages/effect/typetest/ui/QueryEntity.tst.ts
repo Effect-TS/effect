@@ -19,3 +19,9 @@ it("retains composite identity and restricts updaters to selected non-key fields
   expect(QueryEntity.set).type.not.toBeCallableWith(Album, { tenant: "shop", id: 1, copies: 1 })
   expect(QueryEntity.make).type.not.toBeCallableWith("Album", { schema, key: "missing" })
 })
+
+it("requires every identity field to be present", () => {
+  const schema = Schema.Struct({ tenant: Schema.String, id: Schema.optionalKey(Schema.String) })
+  expect(QueryEntity.make).type.not.toBeCallableWith("Album", { schema, key: "id" })
+  expect(QueryEntity.make).type.not.toBeCallableWith("Album", { schema, key: ["tenant", "id"] as const })
+})

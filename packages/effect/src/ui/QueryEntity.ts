@@ -49,7 +49,9 @@ import type * as Query from "./Query.ts"
 
 type Shape = Schema.Top & { readonly fields: Schema.Struct.Fields }
 type KeyField<S extends Shape> = {
-  [P in keyof S["fields"] & string]: S["fields"][P]["Type"] extends Schema.Json ? P : never
+  [P in keyof S["fields"] & string]: S["fields"][P]["~type.optionality"] extends "required"
+    ? S["fields"][P]["Type"] extends Schema.Json ? P : never
+    : never
 }[keyof S["fields"] & string]
 type Key = string | readonly [string, ...Array<string>]
 type Keys<K extends Key> = K extends string ? K : K[number]
@@ -69,8 +71,9 @@ const selection = (schema: Entity) => schema.ast.annotations![identity] as Selec
  *
  * **Gotchas**
  *
- * Use a cache per tenant or include the tenant in the key. Keys must be JSON
- * values. Use a plain struct for historical records that should stay unchanged.
+ * Use a cache per tenant or include the tenant in the key. Key fields must be
+ * required and have JSON values. Use a plain struct for historical records
+ * that should stay unchanged.
  *
  * @stability experimental
  * @category constructors
