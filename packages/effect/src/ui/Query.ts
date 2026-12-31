@@ -6437,6 +6437,25 @@ const buildCache = (
     resumeAll(entry.waiters, callerExit(exit))
     afterFetch(entry, stored, defect)
   }
+  /** A patch delays the stored fetch, but its command may be queued behind a waiting `get`. */
+  const deferFetch = (entry: Entry, fetch: FetchRec): void => {
+    holdBack(entry, fetch.trigger, fetch.watcher)
+    entry.deferredParent ??= fetch.parent
+    // Restart a list walk from its first page on release. A dropped append stays a held load more.
+    if (entry.def.list !== undefined && !fetch.append) {
+      countRestart(entry)
+      entry.heldRestart = true
+    }
+    if (entry.waiters.size === 0) return
+    const waiters = Array.from(entry.waiters)
+    entry.waiters.clear()
+    const build = waiters.find((waiter) => !waiter.build.closed)?.build
+    if (build === undefined) {
+      for (const waiter of waiters) waiter.resume(Exit.interrupt())
+    } else {
+      startShared(entry, build, waiters, true)
+    }
+  }
   /**
    * Restarts under a watcher or waiter, then the oldest idle provider for an invalidation.
    * Otherwise the fetch keeps its own build or reverts if it closed.
@@ -6455,7 +6474,7 @@ const buildCache = (
     if (build === undefined) return revert(entry)
     // An open stream can lose its owner while a patch still holds back its replacement.
     if (hasLive(entry)) {
-      holdBack(entry, fetch.trigger, fetch.watcher)
+      deferFetch(entry, fetch)
       return emit(entry)
     }
     countRestart(entry)
@@ -7339,24 +7358,7 @@ const buildCache = (
       const fetch = entry.fetch
       if (fetch !== undefined) {
         dropFetch(entry, fetch)
-        holdBack(entry, fetch.trigger, fetch.watcher)
-        entry.deferredParent ??= fetch.parent
-        // A patch restarts a list's walk from the first page, once nothing holds it. A dropped append is a held
-        // load more, not a restart.
-        if (entry.def.list !== undefined && !fetch.append) {
-          countRestart(entry)
-          entry.heldRestart = true
-        }
-        if (entry.waiters.size > 0) {
-          const waiters = Array.from(entry.waiters)
-          entry.waiters.clear()
-          const build = waiters.find((waiter) => !waiter.build.closed)?.build
-          if (build === undefined) {
-            for (const waiter of waiters) waiter.resume(Exit.interrupt())
-          } else {
-            startShared(entry, build, waiters, true)
-          }
-        }
+        deferFetch(entry, fetch)
       }
       // A live patch delays eviction. Its release checks the original deadline.
       emit(entry)

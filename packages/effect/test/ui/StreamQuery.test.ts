@@ -393,6 +393,41 @@ describe("Stream queries", () => {
     }).pipe(Effect.provide(TestQuery.layer()))
   })
 
+  for (const refetchOnInvalidate of [false, true]) {
+    it.effect(`a reconnecting get survives owner closure before a queued edit runs (eager=${refetchOnInvalidate})`, () => {
+      const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate })
+      const args = { id: "1" }
+      return Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const ctx = yield* Layer.buildWithScope(Layer.fresh(GetNote.layer), scope)
+        yield* GetNote.prefetch(args).pipe(Effect.provideContext(ctx))
+        const { edit, seen } = yield* watchPatched(GetNote)
+        streams[0].emit("v1")
+        yield* flush
+        streams[0].reconnect()
+        const read = yield* Effect.forkScoped(GetNote.get(args))
+        yield* flush
+
+        // The edit patches immediately but cannot run until the read finishes.
+        const queued = edit("!", [GetNote.entry(args)])
+        yield* Scope.close(scope, Exit.void)
+        yield* flush
+        assert.lengthOf(streams, 2)
+        streams[1].emit("v2")
+        assert.strictEqual((yield* Fiber.join(read)).title, "v2")
+        assert.isTrue(streams[1].closed)
+        assert.strictEqual(seen.at(-1), "v1! patched")
+
+        yield* queued.run(Effect.void)
+        yield* flush
+        assert.lengthOf(streams, 3)
+        streams[2].emit("confirmed")
+        yield* flush
+        assert.strictEqual(seen.at(-1), "confirmed")
+      }).pipe(provide)
+    })
+  }
+
   for (const watched of [false, true]) {
     it.effect(`a stream owner closing during a held invalidation waits for patch release (watched=${watched})`, () => {
       const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate: true })
