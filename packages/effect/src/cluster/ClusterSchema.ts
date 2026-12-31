@@ -15,8 +15,8 @@ import type { EntityId } from "./EntityId.ts"
 import type { Request } from "./Envelope.ts"
 
 /**
- * Annotation carried by an interruption when a persisted cluster request is
- * abandoned by its current runner and must continue under another owner.
+ * Annotation carried by an interruption when a cluster request is abandoned by
+ * its current runner and must continue under another owner.
  *
  * @stability unstable
  * @category services
@@ -132,7 +132,9 @@ export const Uninterruptible = Context.Reference<boolean | "client" | "server">(
  *
  * The default value is `false`. Use for long-lived requests that cannot finish
  * on their own. Persisted requests resume under the next owner without saving
- * the interruption as a reply. Non-persisted requests receive an interrupt exit.
+ * the interruption as a reply. Non-persisted requests are sent to the next
+ * owner, where they start from the beginning. If the caller's own runner is
+ * shutting down, they fail with `EntityNotAssignedToRunner` instead.
  *
  * Server-side `Uninterruptible` takes precedence over this annotation.
  *

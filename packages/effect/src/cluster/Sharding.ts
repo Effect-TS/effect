@@ -1633,6 +1633,8 @@ const make = Effect.gen(function*() {
     lastChunkId?: Snowflake.Snowflake
     // the runner a volatile request was last sent to
     runner?: RunnerAddress
+    // sends a volatile request again after its entity handed it back
+    resend?: Fiber.Fiber<unknown, unknown>
   }
   const clientRequests = new Map<Snowflake.Snowflake, ClientRequestEntry>()
 
@@ -1755,6 +1757,7 @@ const make = Effect.gen(function*() {
               const entry = clientRequests.get(requestId)!
               if (!entry) return Effect.void
               clientRequests.delete(requestId)
+              entry.resend?.interruptUnsafe()
               if (ClusterSchema.isUninterruptibleForClient(entry.message.annotations)) {
                 return Effect.void
               }
@@ -1839,6 +1842,39 @@ const make = Effect.gen(function*() {
 
   const clientRespondDiscard = (_reply: Reply.Reply<any>) => Effect.void
 
+  // Sends a volatile request to the next owner, after its entity handed it back.
+  const resendRequest = (
+    entry: ClientRequestEntry,
+    write: (reply: FromServer<any>) => Effect.Effect<void>
+  ): Effect.Effect<void> => {
+    const { address, requestId } = entry.message.envelope
+    // A failed send answers the caller, as the first one would.
+    const fail = (cause: Cause.Cause<unknown>) =>
+      clientRequests.delete(requestId)
+        ? write({
+          _tag: "Exit",
+          clientId: 0,
+          requestId: requestId as any,
+          exit: Exit.failCause(cause) as any
+        })
+        : Effect.void
+    const notAssigned = Cause.fail(new EntityNotAssignedToRunner({ address }))
+    // A closed scope does not start the fiber.
+    if (shardingScope.state._tag === "Closed") return fail(notAssigned)
+    return Effect.withFiber((fiber) => {
+      // The caller may have left before this fiber started.
+      if (!clientRequests.has(requestId)) return Effect.void
+      entry.resend = fiber
+      return Effect.interruptible(sendOutgoing(entry.message, false))
+    }).pipe(
+      // With the caller still waiting, only the closing scope interrupts this.
+      Effect.catchCause((cause) => fail(Cause.hasInterruptsOnly(cause) ? notAssigned : cause)),
+      Effect.provideContext(entry.context),
+      Effect.forkIn(shardingScope, { uninterruptible: true }),
+      Effect.asVoid
+    )
+  }
+
   const makeClientRespond = (
     entry: ClientRequestEntry,
     write: (reply: FromServer<any>) => Effect.Effect<void>
@@ -1855,6 +1891,7 @@ const make = Effect.gen(function*() {
         })
       }
       case "WithExit": {
+        if (ClusterAbandon.isHandBack(reply)) return resendRequest(entry, write)
         clientRequests.delete(reply.requestId)
         return write({
           _tag: "Exit",

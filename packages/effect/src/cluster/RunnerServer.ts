@@ -11,7 +11,7 @@
  * @stability unstable
  * @since 4.0.0
  */
-import type * as Cause from "../Cause.ts"
+import * as Cause from "../Cause.ts"
 import * as Effect from "../Effect.ts"
 import type * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
@@ -21,7 +21,8 @@ import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
 import type * as Rpc from "../rpc/Rpc.ts"
 import * as RpcServer from "../rpc/RpcServer.ts"
-import type * as ClusterError from "./ClusterError.ts"
+import * as ClusterError from "./ClusterError.ts"
+import * as ClusterAbandon from "./internal/clusterAbandon.ts"
 import * as Message from "./Message.ts"
 import * as MessageStorage from "./MessageStorage.ts"
 import * as Reply from "./Reply.ts"
@@ -86,7 +87,11 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
         codecFor,
         callerScope,
         respond(reply) {
-          resume(Reply.serializeOrDefect(reply, codecFor))
+          resume(
+            ClusterAbandon.isHandBack(reply.reply)
+              ? Effect.fail(new ClusterError.EntityNotAssignedToRunner({ address: request.address }))
+              : Reply.serializeOrDefect(reply, codecFor)
+          )
           return Effect.void
         }
       })
@@ -136,6 +141,13 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
         codecFor,
         callerScope,
         respond(reply) {
+          if (ClusterAbandon.isHandBack(reply.reply)) {
+            Queue.failCauseUnsafe(
+              queue,
+              Cause.fail(new ClusterError.EntityNotAssignedToRunner({ address: request.address }))
+            )
+            return Effect.void
+          }
           return Reply.serialize(reply, codecFor).pipe(
             Effect.flatMap((reply) => {
               Queue.offerUnsafe(queue, reply)

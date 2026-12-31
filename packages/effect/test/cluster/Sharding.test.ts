@@ -3093,7 +3093,7 @@ describe.concurrent("Sharding defect recovery", () => {
       assert.strictEqual(yield* Ref.get(attempts), 1, "shutdown must not replay application requests")
     }).pipe(Effect.provide(BlockedRebuildSharding)))
 
-  it.effect("interrupts a queued arrival when shutdown starts during replacement acquisition", () =>
+  it.effect("refuses a queued arrival when shutdown starts during replacement acquisition", () =>
     Effect.gen(function*() {
       const { acquired, manager, send, shardId } = yield* startBlockedRebuild("shutdown-queued")
       // Arrives while the replacement handlers are still being built, so it
@@ -3108,7 +3108,7 @@ describe.concurrent("Sharding defect recovery", () => {
       // without waiting for the replacement handlers.
       const exit = queued.pollUnsafe()
       assert.isDefined(exit, "queued arrival must not wait for replacement acquisition")
-      assert.isTrue(Exit.hasInterrupts(exit), "queued arrival must be interrupted")
+      assert.strictEqual((yield* Effect.flip(exit))._tag, "EntityNotAssignedToRunner")
       yield* Deferred.succeed(acquired, undefined)
     }).pipe(Effect.provide(BlockedRebuildSharding)))
 
@@ -4074,8 +4074,9 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
 
         assert.isFalse(sharding.hasShardId(shardId))
         assert.isFalse(yield* sharding.isShutdown)
-        const entityExit = entityFiber.pollUnsafe()
-        assert(entityExit && Exit.hasInterrupts(entityExit))
+        assert.strictEqual(Queue.sizeUnsafe(entityState.interrupts), 1)
+        // The caller waits for the next owner, so leave before there is one.
+        yield* Fiber.interrupt(entityFiber).pipe(Effect.forkChild({ startImmediately: true }))
         assert.strictEqual(ClusterMetrics.shards.valueUnsafe(Context.empty()).value, BigInt(0))
 
         const failedRefreshes = storageState.refreshCalls.filter((call) =>
@@ -4373,7 +4374,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
       }).pipe(Effect.provide(layer), Effect.scoped)
     }))
 
-  it.effect("interrupts opted-in streams on reassignment but respects Uninterruptible", () =>
+  it.effect("restarts opted-in streams under the next owner but respects Uninterruptible", () =>
     Effect.gen(function*() {
       const entity = Entity.make(TestEntity.type, [
         terminationRpc("StreamWithKey").annotate(ClusterSchema.Persisted, false),
@@ -4382,11 +4383,12 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           .annotate(ClusterSchema.Uninterruptible, "server")
       ]).annotateRpcs(ClusterSchema.InterruptOnTermination, true)
       const storageState = makeFailoverStorageState()
-      const started = yield* Queue.make<void>()
+      const started = yield* Queue.make<string>()
       const finish = yield* Deferred.make<void>()
       const entityLayer = entity.toLayer({
-        StreamWithKey: () => Stream.fromEffect(Queue.offer(started, void 0).pipe(Effect.andThen(Effect.never))),
-        RequestWithKey: () => Queue.offer(started, void 0).pipe(Effect.andThen(Deferred.await(finish)))
+        StreamWithKey: ({ payload }) =>
+          Stream.fromEffect(Queue.offer(started, payload.key).pipe(Effect.andThen(Effect.never))),
+        RequestWithKey: ({ payload }) => Queue.offer(started, payload.key).pipe(Effect.andThen(Deferred.await(finish)))
       }, { concurrency: "unbounded" })
 
       yield* Effect.gen(function*() {
@@ -4395,19 +4397,20 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         // Let the acquisition backoff finish before testing reassignment.
         yield* TestClock.adjust(1000)
         const client = (yield* entity.client)("termination-stream")
-        const stream = yield* client.StreamWithKey({ key: "run" }).pipe(
-          Stream.runDrain,
+        const runStream = (key: string) =>
+          client.StreamWithKey({ key }).pipe(
+            Stream.runDrain,
+            Effect.forkChild({ startImmediately: true })
+          )
+        const stream = yield* runStream("stream")
+        const cancelled = yield* runStream("cancelled")
+        const protectedRequest = yield* client.RequestWithKey({ key: "protected" }).pipe(
           Effect.forkChild({ startImmediately: true })
         )
-        const protectedRequest = yield* client.RequestWithKey({ key: "run" }).pipe(
-          Effect.forkChild({ startImmediately: true })
-        )
-        yield* Queue.take(started)
-        yield* Queue.take(started)
+        yield* Queue.takeN(started, 3)
         storageState.assignSelf = false
         yield* waitForTerminationOwnership(sharding, false)
         yield* TestClock.adjust(100)
-        const earlyExit = stream.pollUnsafe()
         const protectedExit = protectedRequest.pollUnsafe()
         const held = storageState.releaseCalls.length === 0
         yield* Deferred.succeed(finish, void 0)
@@ -4415,12 +4418,110 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const earlyReleases = storageState.releaseCalls.slice()
         // Finish a broken implementation's grace period before asserting.
         yield* TestClock.adjust(1000)
-        assert(earlyExit && Exit.hasInterrupts(earlyExit))
         assert.isUndefined(protectedExit)
         assert.isTrue(held)
         assert.deepStrictEqual(protectedRequest.pollUnsafe(), Exit.void)
         assert.deepStrictEqual(earlyReleases, [ShardId.make("default", 1)])
+        assert.isUndefined(stream.pollUnsafe())
+
+        // A caller that leaves before there is a next owner is not served by it.
+        yield* Fiber.interrupt(cancelled).pipe(Effect.forkChild({ startImmediately: true }))
+        storageState.assignSelf = true
+        yield* waitForTerminationOwnership(sharding, true)
+        yield* TestClock.adjust(1000)
+        assert.deepStrictEqual(yield* Queue.takeAll(started), ["stream"])
+        assert.isUndefined(stream.pollUnsafe())
       }).pipe(Effect.provide(TerminationSharding(entityLayer, storageState)), Effect.scoped)
+    }))
+
+  it.effect("sends a volatile request that defects while draining to the next owner", () =>
+    Effect.gen(function*() {
+      const entity = Entity.make("DefectWhileDraining", [
+        Rpc.make("Run", { success: Schema.Number }).annotate(ClusterSchema.Persisted, false)
+      ])
+      const storageState = makeFailoverStorageState()
+      const defect = yield* Deferred.make<never>()
+      let runs = 0
+      const entityLayer = entity.toLayer({
+        Run: () => Effect.suspend(() => ++runs === 1 ? Deferred.await(defect) : Effect.succeed(runs))
+      })
+
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        yield* waitForTerminationOwnership(sharding, true)
+        yield* TestClock.adjust(1000)
+        const client = (yield* entity.client)("draining")
+        const request = yield* client.Run().pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1)
+        assert.strictEqual(runs, 1)
+        storageState.assignSelf = false
+        yield* waitForTerminationOwnership(sharding, false)
+        yield* Deferred.die(defect, "boom")
+        yield* TestClock.adjust(1000)
+        assert.isUndefined(request.pollUnsafe())
+
+        storageState.assignSelf = true
+        yield* waitForTerminationOwnership(sharding, true)
+        yield* TestClock.adjust(1000)
+        assert.deepStrictEqual(request.pollUnsafe(), Exit.succeed(2))
+      }).pipe(Effect.provide(TerminationSharding(entityLayer, storageState)), Effect.scoped)
+    }))
+
+  it.effect("fails a local volatile request when its own runner shuts down", () =>
+    Effect.gen(function*() {
+      const entity = Entity.make("LocalShutdown", [
+        Rpc.make("Run").annotate(ClusterSchema.Persisted, false)
+      ])
+      let runs = 0
+      const entityLayer = entity.toLayer({
+        Run: () =>
+          Effect.suspend(() => {
+            runs++
+            return Effect.never
+          })
+      })
+      const scope = yield* Scope.make()
+      const context = yield* TerminationSharding(entityLayer, makeFailoverStorageState()).pipe(
+        Layer.buildWithScope(scope)
+      )
+      yield* waitForTerminationOwnership(Context.get(context, Sharding.Sharding), true)
+      const client = (yield* entity.client.pipe(Effect.provide(context)))("local")
+      const request = yield* client.Run().pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(100)
+      assert.strictEqual(runs, 1)
+
+      yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(5000)
+      const exit = request.pollUnsafe()
+      assert(exit && Exit.isSuccess(exit))
+      assert.strictEqual(exit.value._tag, "EntityNotAssignedToRunner")
+      assert.strictEqual(runs, 1)
+    }))
+
+  it.effect("returns an interrupt the handler produced to its caller", () =>
+    Effect.gen(function*() {
+      const entity = Entity.make("HandlerInterrupt", [
+        Rpc.make("Run").annotate(ClusterSchema.Persisted, false)
+      ])
+      let runs = 0
+      const entityLayer = entity.toLayer({
+        Run: () =>
+          Effect.suspend(() => {
+            runs++
+            // A handler that waits on persisted work can be abandoned itself.
+            return Effect.failCause(Cause.annotate(Cause.interrupt(), ClusterSchema.Abandon.annotation))
+          })
+      })
+
+      yield* Effect.gen(function*() {
+        yield* waitForTerminationOwnership(yield* Sharding.Sharding, true)
+        const client = (yield* entity.client)("interrupted")
+        const request = yield* client.Run().pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(100)
+        const exit = request.pollUnsafe()
+        assert(exit && Exit.hasInterrupts(exit))
+        assert.strictEqual(runs, 1)
+      }).pipe(Effect.provide(TerminationSharding(entityLayer, makeFailoverStorageState())), Effect.scoped)
     }))
 
   it.effect("resumes an opted-in persisted request after early shard release", () =>
@@ -4547,6 +4648,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
 
       yield* Effect.gen(function*() {
         const sharding = yield* Sharding.Sharding
+        const entityState = yield* TestEntityState
         const makeClient = yield* TestEntity.client
         const client = makeClient("1")
         const shardId = sharding.getShardId(EntityId.make("1"), "default")
@@ -4568,17 +4670,17 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           yield* TestClock.adjust(1)
         }
 
-        assert.isUndefined(entityFiber.pollUnsafe())
+        assert.strictEqual(Queue.sizeUnsafe(entityState.interrupts), 0)
         assert.strictEqual(storageState.releaseCalls.length, 0)
         yield* TestClock.adjust(900)
-        assert.isUndefined(entityFiber.pollUnsafe())
+        assert.strictEqual(Queue.sizeUnsafe(entityState.interrupts), 0)
         assert.strictEqual(storageState.releaseCalls.length, 0)
 
-        for (let i = 0; i < 20 && entityFiber.pollUnsafe() === undefined; i++) {
+        for (let i = 0; i < 20 && Queue.sizeUnsafe(entityState.interrupts) === 0; i++) {
           yield* TestClock.adjust(10)
         }
-        const entityExit = entityFiber.pollUnsafe()
-        assert(entityExit && Exit.hasInterrupts(entityExit))
+        assert.strictEqual(Queue.sizeUnsafe(entityState.interrupts), 1)
+        assert.isUndefined(entityFiber.pollUnsafe())
         assert.strictEqual(storageState.releaseCalls.length, 1)
         assert.strictEqual((yield* Metric.value(ClusterMetrics.shardReleaseDuration)).count, before.count)
         yield* TestClock.adjust(50)

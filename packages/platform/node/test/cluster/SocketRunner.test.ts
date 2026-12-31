@@ -1,6 +1,6 @@
 import { NodeClusterSocket, NodeSocketServer } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema } from "effect"
+import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema, Scope } from "effect"
 import type { Sharding } from "effect/cluster"
 import {
   ClusterSchema,
@@ -179,6 +179,13 @@ const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effe
   assert.include(String(reason), "maximum size of 1024")
 })
 
+const HandoffEntity = Entity
+  .make("HandoffEntity", [
+    Rpc.make("Hold", { success: Schema.String }),
+    Rpc.make("Read", { success: Schema.String })
+  ])
+  .annotateRpcs(ClusterSchema.Persisted, false)
+
 // BigDecimal.normalize creates a circular `normalized` self-reference.
 // When a persisted message is sent with discard: true, the notify path in Runners.makeRpc
 // passes the raw envelope (with circular BigDecimal payload) to the runner,
@@ -286,6 +293,52 @@ describe("SocketRunner", () => {
       }).pipe(Effect.provide(
         SharedStorage
       )),
+    30_000
+  )
+
+  it.live(
+    "volatile requests on a stopping runner are answered by the next owner",
+    () =>
+      Effect.gen(function*() {
+        const holding = yield* Deferred.make<void>()
+        const building = yield* Deferred.make<void>()
+        const stopping = HandoffEntity.toLayer(
+          Effect.gen(function*() {
+            const address = yield* Entity.CurrentAddress
+            if (address.entityId === "building") {
+              yield* Deferred.succeed(building, void 0)
+              return yield* Effect.never
+            }
+            return {
+              Hold: () => Effect.andThen(Deferred.succeed(holding, void 0), Effect.never),
+              Read: () => Effect.succeed("stopping")
+            }
+          }),
+          { concurrency: 1 }
+        )
+        const next = HandoffEntity.toLayer({
+          Hold: () => Effect.succeed("next"),
+          Read: () => Effect.succeed("next")
+        })
+
+        const scope = yield* Scope.make()
+        const port = yield* startRunner(stopping).pipe(Scope.provide(scope))
+        const makeClient = yield* HandoffEntity.client.pipe(
+          Effect.provide(yield* Layer.build(makeClientLayer(port)))
+        )
+        const held = yield* makeClient("held").Hold().pipe(Effect.forkChild)
+        yield* Deferred.await(holding)
+        const queued = yield* makeClient("held").Read().pipe(Effect.forkChild)
+        const activating = yield* makeClient("building").Read().pipe(Effect.forkChild)
+        yield* Deferred.await(building)
+
+        yield* Scope.close(scope, Exit.void)
+        yield* startRunner(next)
+        assert.deepStrictEqual(
+          yield* Fiber.joinAll([held, queued, activating]),
+          ["next", "next", "next"]
+        )
+      }).pipe(Effect.provide(SharedStorage)),
     30_000
   )
 

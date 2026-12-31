@@ -92,8 +92,11 @@ export class ResourceMap<K, A, E> {
       backingSet(this.entries, key, entry)
       // Run the lookup on a detached fiber so it is shared by every caller and
       // only interrupted once all of them have been interrupted.
-      entry.fiber = Effect.runForkWith(Fiber.getCurrent()!.context)(
-        Effect.onExit(this.lookup(key, entry.scope), (exit) => {
+      Effect.runForkWith(Fiber.getCurrent()!.context)(Effect.withFiber((fiber) => {
+        // The lookup starts synchronously and can close the map, which
+        // interrupts this fiber.
+        entry.fiber = fiber
+        return Effect.onExit(this.lookup(key, entry.scope), (exit) => {
           if (exit._tag === "Success") {
             // Complete synchronously, so a waiter abandoning the entry never
             // detaches a value `getUnsafe` already returned.
@@ -106,7 +109,7 @@ export class ResourceMap<K, A, E> {
             Scope.close(entry.scope, exit)
           )
         })
-      )
+      }))
       return this.awaitEntry(key, entry, restore)
     })
   }
@@ -170,7 +173,7 @@ type BackingMap<K, A, E> = {
 type Entry<A, E> = {
   readonly scope: Scope.Closeable
   readonly deferred: Deferred.Deferred<A, E>
-  // Assigned as soon as the lookup is forked.
+  // Assigned before the lookup runs.
   fiber: Fiber.Fiber<unknown, unknown>
   awaiters: number
 }
