@@ -52,6 +52,7 @@ const makeUsers = (options: {
   readonly refetchOnConnectivity?: boolean
   readonly idleTimeToLive?: Duration.Input
   readonly clearOnInvalidate?: boolean
+  readonly refetchOnInvalidate?: boolean
   readonly persist?: boolean
   readonly refetchInterval?: Query.RefetchInterval<
     { readonly id: string },
@@ -881,6 +882,31 @@ describe("Query", () => {
         "invalidation restart",
         "get"
       ])
+    }).pipe(provide)
+  })
+
+  it.effect("refetchOnInvalidate eagerly refetches an idle entry", () => {
+    const { GetUser, db, provide } = makeUsers({
+      staleTime: "Infinity",
+      refetchOnInvalidate: true
+    })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      assert.strictEqual(db.calls, 1)
+
+      yield* Query.invalidate(Users)
+      yield* flush
+      assert.strictEqual(db.calls, 2)
+      const pending = yield* GetUser.peek(args)
+      assert.isTrue(AsyncResult.isSuccess(pending))
+      assert.isTrue(pending.waiting)
+
+      yield* advance(10)
+      const refreshed = yield* GetUser.peek(args)
+      assert.isTrue(AsyncResult.isSuccess(refreshed))
+      assert.isFalse(refreshed.waiting)
     }).pipe(provide)
   })
 
