@@ -373,13 +373,66 @@ describe("Stream queries", () => {
       assert.isUndefined(yield* TestQuery.entry(GetNote, first))
       assert.isTrue(reopened.find((s) => s.id === "1")!.closed)
       assert.strictEqual(show(yield* GetNote.peek(second)), "new 2")
+      // A settled stream has no outstanding invalidation for the next provider to take over.
+      const other = yield* Scope.make()
+      const next = yield* Layer.buildWithScope(Layer.fresh(GetNote.layer), other)
+      yield* GetNote.prefetch(second).pipe(Effect.provideContext(next))
       yield* Scope.close(scope, Exit.void)
       assert.isTrue(reopened.find((s) => s.id === "2")!.closed)
-      yield* GetNote.invalidate()
       yield* flush
       assert.lengthOf(streams, 4)
+      yield* GetNote.invalidate()
+      yield* flush
+      assert.lengthOf(streams, 5)
+      assert.strictEqual(streams[4].id, "2")
+      yield* Scope.close(other, Exit.void)
+      assert.isTrue(streams[4].closed)
+      yield* GetNote.invalidate()
+      yield* flush
+      assert.lengthOf(streams, 5)
     }).pipe(Effect.provide(TestQuery.layer()))
   })
+
+  for (const watched of [false, true]) {
+    it.effect(`a stream owner closing during a held invalidation waits for patch release (watched=${watched})`, () => {
+      const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate: true })
+      const args = { id: "1" }
+      return Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const ctx = yield* Layer.buildWithScope(Layer.fresh(GetNote.layer), scope)
+        yield* GetNote.prefetch(args).pipe(Effect.provideContext(ctx))
+        yield* flush
+        streams[0].emit("v1")
+        yield* flush
+        yield* GetNote.invalidate(args)
+        yield* flush
+        streams[1].emit("v2")
+        yield* flush
+        if (watched) yield* watch(GetNote.changes(args))
+        else yield* GetNote.prefetch(args)
+
+        const run = Query.internals(yield* Query.Cache).beginRun({
+          command: "Edit",
+          invalidates: [],
+          optimistic: [GetNote.patch(args, (note) => ({ ...note, title: "edited" }))]
+        })
+        yield* GetNote.invalidate(args)
+        yield* Scope.close(scope, Exit.void)
+        yield* flush
+        assert.isTrue(streams[1].closed)
+        assert.lengthOf(streams, 2)
+        assert.strictEqual((yield* TestQuery.entry(GetNote, args))?.fetch, "held")
+
+        yield* run.run(Effect.void)
+        yield* flush
+        assert.lengthOf(streams, 3)
+        streams[2].emit("confirmed")
+        yield* flush
+        assert.strictEqual(show(yield* GetNote.peek(args)), "confirmed")
+        assert.isFalse((yield* TestQuery.entry(GetNote, args))!.patched)
+      }).pipe(provide)
+    })
+  }
 
   it.effect("an idle stream that fails while a patch holds its invalidation still reopens", () => {
     const { GetNote, provide, streams } = makeNotes({ refetchOnInvalidate: true })

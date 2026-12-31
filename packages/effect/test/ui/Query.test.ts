@@ -890,6 +890,26 @@ describe("Query", () => {
   })
 
   for (const clearOnInvalidate of [false, true]) {
+    it.effect(`a hydrated get supplies the idle refetch after hydration (clear=${clearOnInvalidate})`, () => {
+      const { GetUser, db, provide } = makeUsers({
+        staleTime: "Infinity",
+        clearOnInvalidate,
+        refetchOnInvalidate: true
+      })
+      return Effect.gen(function*() {
+        const cache = Query.internals(yield* Query.Cache)
+        const args = { id: "1" }
+        cache.hydrate({ "users/GetUser": [[JSON.stringify(args), 0, { ...args, name: "server" }, 100]] })
+        assert.strictEqual((yield* GetUser.get(args)).name, "server")
+        cache.closeWindow()
+        assert.strictEqual(db.calls, 0)
+        yield* GetUser.invalidate(args)
+        yield* advance(10)
+        assert.strictEqual(db.calls, 1)
+        assert.strictEqual(show(yield* GetUser.peek(args)), "Ann")
+      }).pipe(provide)
+    })
+
     it.effect(`a provider closed before or during invalidation falls back to watch (clear=${clearOnInvalidate})`, () => {
       const { GetUser, db } = makeUsers({ staleTime: "Infinity", clearOnInvalidate, refetchOnInvalidate: true })
       return Effect.gen(function*() {

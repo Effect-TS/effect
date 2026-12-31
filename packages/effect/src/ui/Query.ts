@@ -5462,6 +5462,8 @@ const liveOps: LiveOps = {
           entry.kept = false
           env.store(entry, result)
           entry.fetch = undefined
+          // The first element settles the invalidation even though the stream stays open.
+          fetch.invalidation = undefined
           if (!env.settleOnce) entry.live = fetch
           env.resumeAll(entry.waiters, Exit.succeed(value))
           env.afterFetch(entry, true, undefined)
@@ -6451,6 +6453,11 @@ const buildCache = (
       (invalidation && isIdle(entry) ? idleBuild(entry) : undefined) ??
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
+    // An open stream can lose its owner while a patch still holds back its replacement.
+    if (hasLive(entry)) {
+      holdBack(entry, fetch.trigger, fetch.watcher)
+      return emit(entry)
+    }
     countRestart(entry)
     const trigger = invalidating && entry.def.refetchOnInvalidate ? "invalidation" : fetch.trigger
     startFetch(entry, trigger, build, true, false, parent, fetch.watcher, invalidation)
@@ -6882,12 +6889,12 @@ const buildCache = (
             ), "caller")
       }
       const entry = ensureEntry(registered, args, argsKey)
+      const build = buildOf(fetcher, entry)
       const result = entry.result
       if (result !== undefined && (inWindow(entry) || settleOnce)) {
         resetIdle(entry)
         return settledEffect(result)
       }
-      const build = buildOf(fetcher, entry)
       if (entry.live?.reconnecting) return getStored(entry, build)
       if (hasLive(entry)) {
         resetIdle(entry)
