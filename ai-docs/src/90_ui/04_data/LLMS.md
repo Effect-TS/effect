@@ -26,15 +26,34 @@ after a save can show the old rows until that fetch finishes.
 - If the Command knows the new value, patch the list with `optimistic`, as in
   [stream writes](./30_stream-writes.ts). The patch reaches idle entries too,
   so Back shows the updated row immediately.
-- If only the server knows which rows belong in the list, set
-  `clearOnInvalidate: true` alongside `tags: [Saved]` on the list's
-  `Query.Service`. A Command with `invalidates: () => [Saved]` now clears
-  the idle list. Back shows `AsyncResult.match`'s `onInitial` view until the
-  list loads. Ordinary navigation still reuses the cache, and refreshes due
-  to age, visibility, connectivity or polling keep the last Success visible.
+- If only the server knows the new rows, counts or page boundaries, tag the
+  list with `tags: [Saved]` and use `invalidates: () => [Saved]` on the Command.
+  Choose independently what Back shows and when the request starts.
 
-Router skips query results that the current cache invalidated after they
-were saved in history, even if the entries had already expired.
+| `clearOnInvalidate` | `refetchOnInvalidate` | Back while the result is pending | Request starts |
+| --- | --- | --- | --- |
+| false | false | Previous data | On watch |
+| true | false | `onInitial` | On watch |
+| false | true | Previous data | On invalidation |
+| true | true | `onInitial` | On invalidation |
+
+Both flags default to `false`. A watcher joins a running request. If it has
+finished, Back shows the server result on the first frame. Normal freshness
+rules still apply, so `staleTime: 0` starts another refresh on watch.
+Clearing removes persisted results too. Router skips history snapshots
+invalidated since they were saved, even after the cache entry expires.
+
+Provide the query's `toLayer` above the pages that come and go. Its scope
+must still be live when invalidation happens. Closing it cancels its requests
+and the next watcher fetches through its own provider. Use a direct
+`Layer.succeed` fetcher only when it needs no scoped dependencies.
+
+Budget for a request per matching idle argument set, including pages never
+revisited. An infinite query walks from the first page up to the count it
+held before clearing, stopping if the list ends. A stream query reopens
+its subscription. Narrow tags and a shorter `idleTimeToLive` limit this
+work. The deadline runs from the last unsubscribe, even during an
+invalidation request. Eviction interrupts the request or closes the stream.
 
 - **[Declaring a component's queries](./10_component-queries.ts)**:
   Query entries with args, `queryMany`, debounce, disabling, `waiting` and

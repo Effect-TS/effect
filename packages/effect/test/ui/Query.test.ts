@@ -910,6 +910,190 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
+  for (const clearOnInvalidate of [false, true]) {
+    it.effect(`a provider closed before or during invalidation falls back to watch (clear=${clearOnInvalidate})`, () => {
+      const { GetUser, db } = makeUsers({ staleTime: "Infinity", clearOnInvalidate, refetchOnInvalidate: true })
+      return Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const ctx = yield* Layer.buildWithScope(GetUser.layer, scope)
+        const args = [{ id: "1" }, { id: "2" }]
+        for (const arg of args) yield* GetUser.prefetch(arg).pipe(Effect.provideContext(ctx))
+        yield* advance(10)
+        yield* GetUser.invalidate(args[0])
+        yield* flush
+        assert.strictEqual(db.calls, 3)
+        yield* Scope.close(scope, Exit.void)
+        yield* GetUser.invalidate(args[1])
+        yield* advance(10)
+        assert.strictEqual(db.calls, 3)
+        for (const arg of args) {
+          assert.strictEqual(show(yield* GetUser.peek(arg)), clearOnInvalidate ? "Initial" : "Ann")
+          const back = yield* watch(GetUser.changes(arg))
+          assert.deepStrictEqual(back.seen, clearOnInvalidate ? ["fresh"] : ["Ann waiting", "fresh"])
+          yield* back.stop
+        }
+      }).pipe(Effect.provide(Layer.merge(
+        TestQuery.layer(),
+        Layer.succeed(GetUser, ({ id }) => Effect.succeed({ id, name: "fresh" }))
+      )))
+    })
+
+    it.effect(`a failed eager refetch retries on watch (clear=${clearOnInvalidate})`, () => {
+      const { GetUser, db, provide } = makeUsers({
+        staleTime: "Infinity",
+        clearOnInvalidate,
+        refetchOnInvalidate: true
+      })
+      const args = { id: "1" }
+      return Effect.gen(function*() {
+        yield* GetUser.prefetch(args)
+        yield* advance(10)
+        db.mode = "fail"
+        yield* GetUser.invalidate()
+        yield* advance(10)
+        assert.strictEqual(show(yield* GetUser.peek(args)), clearOnInvalidate ? "Initial" : "Failure(nope) previous")
+        db.mode = "ok"
+        db.name = "Bea"
+        const back = yield* watch(GetUser.changes(args))
+        yield* advance(10)
+        assert.strictEqual(back.seen.at(-1), "Bea")
+        assert.strictEqual(db.calls, 3)
+      }).pipe(provide)
+    })
+  }
+
+  it.effect("clears a running prefetch, coalesces invalidations and preserves zero staleTime", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true, refetchOnInvalidate: true })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      yield* GetUser.prefetch(args)
+      yield* flush
+      yield* GetUser.invalidate()
+      yield* Query.invalidate(Users)
+      assert.strictEqual(show(yield* GetUser.peek(args)), "Initial waiting")
+      yield* advance(5)
+      yield* Query.invalidate(Users)
+      yield* GetUser.invalidate()
+      yield* advance(5)
+      assert.strictEqual(show(yield* GetUser.peek(args)), "Initial waiting")
+      db.name = "Bea"
+      yield* advance(5)
+      assert.deepStrictEqual(yield* triggers, ["prefetch", "prefetch", "invalidation restart", "invalidation restart"])
+      const back = yield* watch(GetUser.changes(args))
+      assert.deepStrictEqual(back.seen, ["Bea waiting"])
+      assert.strictEqual(db.calls, 5)
+    }).pipe(provide)
+  })
+
+  it.effect("a superseded idle request cannot restore cleared data in memory or on reload", () => {
+    let calls = 0
+    let completed = false
+    class Saved extends Query.Service<Saved>()("Saved", {
+      success: Schema.String,
+      staleTime: "Infinity",
+      persist: true,
+      clearOnInvalidate: true,
+      refetchOnInvalidate: true
+    }) {
+      static readonly layer = this.toLayer(() => {
+        if (++calls === 1) return Effect.succeed("old")
+        if (calls > 2) return Effect.never
+        return Effect.uninterruptible(Effect.gen(function*() {
+          yield* Effect.sleep(10)
+          completed = true
+          return "superseded"
+        }))
+      })
+    }
+    return Effect.gen(function*() {
+      const session = yield* persisted(Saved.layer)
+      yield* Effect.gen(function*() {
+        yield* Saved.get({})
+        yield* advance("1 second")
+        yield* Saved.invalidate()
+        yield* advance(5)
+        yield* Saved.invalidate()
+        yield* advance(5)
+        assert.isTrue(completed)
+        assert.strictEqual(calls, 3)
+        assert.deepStrictEqual(yield* Saved.peek({}), AsyncResult.initial(true))
+      }).pipe(Effect.provide(session))
+      assert.deepStrictEqual(yield* Saved.peek({}).pipe(Effect.provide(session)), AsyncResult.initial())
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
+  it.effect("an idle direct provider confirms a held patch only after the last live patch releases", () => {
+    const { GetUser } = makeUsers({ staleTime: "Infinity", clearOnInvalidate: true, refetchOnInvalidate: true })
+    const args = { id: "1" }
+    let calls = 0
+    return Effect.gen(function*() {
+      yield* GetUser.get(args)
+      const cache = Query.internals(yield* Query.Cache)
+      const rename = {
+        command: "Rename",
+        invalidates: [Users],
+        optimistic: [GetUser.patch(args, (u) => ({ ...u, name: "Bob" }))]
+      }
+      const first = cache.beginRun(rename)
+      const second = cache.beginRun(rename)
+      first.start()
+      first.finish({ _tag: "Success", writes: [] })
+      yield* flush
+      assert.strictEqual(calls, 1)
+      assert.deepStrictEqual((yield* TestQuery.entry(GetUser, args))?.patches, { live: 1, held: 1 })
+      second.finish({ _tag: "Stopped" })
+      assert.strictEqual((yield* TestQuery.entry(GetUser, args))?.patched, true)
+      yield* flush
+      assert.strictEqual(calls, 2)
+      assert.strictEqual(show(yield* GetUser.peek(args)), "confirmed")
+      assert.strictEqual((yield* TestQuery.entry(GetUser, args))?.patched, false)
+    }).pipe(Effect.provide(Layer.merge(
+      TestQuery.layer(),
+      Layer.succeed(GetUser, ({ id }) => Effect.succeed({ id, name: ++calls === 1 ? "Ann" : "confirmed" }))
+    )))
+  })
+
+  for (const ttl of [0, 20]) {
+    it.effect(`evicts an invalidation fetch at the last unsubscribe plus ${ttl}ms`, () => {
+      let interrupted = 0
+      let fetching = false
+      class Get extends Query.Service<Get>()("Get", {
+        success: Schema.Number,
+        staleTime: "Infinity",
+        refetchOnInvalidate: true,
+        idleTimeToLive: ttl
+      }) {}
+      return Effect.gen(function*() {
+        yield* Get.get({})
+        const watcher = yield* Effect.forkScoped(Stream.runDrain(Get.changes({})))
+        yield* flush
+        fetching = true
+        yield* Get.invalidate()
+        yield* flush
+        yield* Fiber.interrupt(watcher)
+        yield* flush
+        if (ttl > 0) {
+          yield* advance(15)
+          yield* Get.invalidate()
+          yield* advance(4)
+          assert.strictEqual((yield* TestQuery.entry(Get, {}))?.fetch, "running")
+          yield* advance(1)
+        }
+        assert.isUndefined(yield* TestQuery.entry(Get, {}))
+        assert.strictEqual(interrupted, ttl === 0 ? 1 : 2)
+      }).pipe(Effect.provide(Layer.merge(
+        TestQuery.layer(),
+        Get.toLayer(() =>
+          fetching
+            ? Effect.ensuring(Effect.never, Effect.sync(() => interrupted++))
+            : Effect.succeed(1)
+        )
+      )))
+    })
+  }
+
   it.effect("clearOnInvalidate clears only idle successes and waits for the next watch", () => {
     const { GetUser, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
     return Effect.gen(function*() {

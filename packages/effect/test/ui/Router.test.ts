@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import {
@@ -8,6 +9,7 @@ import {
   Head,
   type MessageLog,
   Query,
+  QueryPersistence,
   type Renderer,
   Route,
   Router,
@@ -638,6 +640,70 @@ describe("Router", { concurrent: false }, () => {
         )
       })
     })
+  }
+
+  for (const clearOnInvalidate of [false, true]) {
+    for (const timing of ["lazy", "during", "after"] as const) {
+      it.effect(`Back with persistence, timing=${timing} and clearOnInvalidate=${clearOnInvalidate}`, () => {
+        let calls = 0
+        class Saved extends Query.Service<Saved>()("Saved", {
+          success: Schema.String,
+          staleTime: "Infinity",
+          persist: true,
+          clearOnInvalidate,
+          refetchOnInvalidate: timing !== "lazy"
+        }) {}
+        const Dashboard = Component.define({
+          name: "Dashboard",
+          model: Schema.Null,
+          message: Schema.Never,
+          queries: { saved: { query: Saved, args: () => ({}) } }
+        }).make({
+          init: () => null,
+          update: () => null,
+          view: (h) => h.el("p", AsyncResult.isSuccess(h.queries.saved) ? h.queries.saved.value : "loading")
+        })
+        let cache: Query.Cache["Service"]
+        const Shell = Component.define({
+          name: "Shell",
+          model: AppRoute,
+          message: AppRoute
+        }).make({
+          init: () => AppRoute.Home(),
+          update: (_, route) => route,
+          subscriptions: ({ model }) => [Router.subscription(AppRoute, model, (route) => route)],
+          view: (h, route) => route._tag === "Home" ? Dashboard(h, { key: "/" }) : h.el("p", "detail")
+        }).pipe(Component.provide(Layer.effectDiscard(Query.Cache.useSync((c) => (cache = c)))))
+        return Effect.gen(function*() {
+          const router = yield* Router.Router
+          const root = yield* TestHost.mount(Shell, {})
+          yield* TestHost.settle
+          assert.strictEqual(root.text(), "old")
+          yield* router.navigate("/people/1")
+          yield* TestHost.settle
+          yield* cache.invalidate(Saved)
+          yield* TestHost.settle
+          assert.strictEqual(calls, timing === "lazy" ? 1 : 2)
+          if (timing === "after") yield* TestClock.adjust(10)
+          const start = root.frames().length
+          yield* router.back
+          yield* TestHost.settle
+          assert.strictEqual(root.frames()[start], timing === "after" ? "new" : clearOnInvalidate ? "loading" : "old")
+          yield* TestClock.adjust(10)
+          yield* TestHost.settle
+          assert.strictEqual(root.text(), "new")
+          assert.strictEqual(calls, 2)
+        }).pipe(
+          Effect.provide(Layer.mergeAll(
+            Router.make({ routes: AppRoute, history: Router.memoryHistory(), restore: true }),
+            Saved.toLayer(() => ++calls === 1 ? Effect.succeed("old") : Effect.as(Effect.sleep(10), "new")),
+            QueryPersistence.layerKvs({ prefix: "dashboard", maxAge: "1 day" })
+          )),
+          Effect.provide(KeyValueStore.layerMemory),
+          Effect.provide(TestHost.layer())
+        )
+      })
+    }
   }
 
   it.effect("Back skips a query snapshot invalidated after its cache entry expired", () => {

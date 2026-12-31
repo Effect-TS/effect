@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Scope, Stream } from "effect"
 import type { Duration } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
@@ -43,6 +43,7 @@ interface NoteStream {
 }
 
 const makeNotes = (options: {
+  readonly refetchOnInvalidate?: boolean
   readonly refetchOnVisibility?: boolean
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Duration.Input
@@ -341,6 +342,39 @@ describe("Stream queries", () => {
       yield* flush
       assert.strictEqual((yield* Fiber.join(refetched!)).title, "v3")
     }).pipe(provide)
+  })
+
+  it.effect("reopens idle streams only until eviction or the service closes", () => {
+    const { GetNote, streams } = makeNotes({ refetchOnInvalidate: true, idleTimeToLive: 50 })
+    return Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const ctx = yield* Layer.buildWithScope(GetNote.layer, scope)
+      const args = { id: "1" }
+      yield* GetNote.prefetch(args).pipe(Effect.provideContext(ctx))
+      yield* flush
+      streams[0].emit("old")
+      yield* advance(30)
+      yield* GetNote.invalidate()
+      yield* flush
+      assert.isTrue(streams[0].closed)
+      streams[1].emit("new")
+      yield* flush
+      assert.strictEqual(show(yield* GetNote.peek(args)), "new")
+      yield* advance(20)
+      assert.isTrue(streams[1].closed)
+      assert.isUndefined(yield* TestQuery.entry(GetNote, args))
+      yield* GetNote.prefetch(args).pipe(Effect.provideContext(ctx))
+      yield* flush
+      streams[2].emit("next")
+      yield* flush
+      yield* GetNote.invalidate()
+      yield* flush
+      yield* Scope.close(scope, Exit.void)
+      assert.isTrue(streams[3].closed)
+      yield* GetNote.invalidate()
+      yield* flush
+      assert.lengthOf(streams, 4)
+    }).pipe(Effect.provide(TestQuery.layer()))
   })
 
   it.effect("ignores polling, and closes the stream after idleTimeToLive, counting from the latest request", () => {

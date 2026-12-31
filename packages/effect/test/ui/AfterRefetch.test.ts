@@ -13,6 +13,7 @@ const User = Schema.Struct({ id: Schema.String, name: Schema.String })
  * rename that takes 10 ms, issued with `Command.afterRefetch(budget)`.
  */
 const makeApp = (options?: {
+  readonly refetchOnInvalidate?: boolean
   readonly mode?: Command.Mode | undefined
   readonly budget?: Duration.Input | undefined
   /** `self`: the card's own entry. `all`: every entry of the query. `unwatched`: an entry nobody watches. */
@@ -39,6 +40,7 @@ const makeApp = (options?: {
       args: { id: Schema.String },
       success: User,
       error: Schema.String,
+      refetchOnInvalidate: options?.refetchOnInvalidate,
       staleTime: "30 seconds"
     }
   ) {
@@ -324,6 +326,26 @@ describe("Command.afterRefetch", () => {
           waitEnded: "settled",
           outstanding: []
         })
+      })
+    )
+  })
+
+  it.effect("does not wait for a slower idle refetch alongside the watched one", () => {
+    const app = makeApp({ invalidates: "all", refetchOnInvalidate: true })
+    return run(
+      app.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(app.List, { cards: ["a:1", "b:2"] })
+        yield* tick
+        root.send(app.ListMessage.Set({ cards: ["a:1"] }))
+        yield* TestHost.settle
+        app.db.delay.set("2", 1000)
+        Locator.fire(root.get(Locator.text("a=Ann;", { exact: true })), "click")
+        yield* tick
+        assert.deepStrictEqual(commandLog(root), [{ _tag: "CommandAwaiting", entries: [user1] }])
+        yield* tick
+        assert.strictEqual(root.text(), "a=Bob [Bob];")
+        assert.strictEqual(root.entry(app.GetUser, { id: "2" })?.fetch, "running")
       })
     )
   })

@@ -26,6 +26,8 @@ type Page = typeof Page.Type
 // the request, so a walk is told apart from the pages it replaces.
 const makeList = (options: {
   readonly staleTime?: Query.StaleTime<{ readonly room: string }, ReadonlyArray<Page>, string>
+  readonly refetchOnInvalidate?: boolean
+  readonly clearOnInvalidate?: boolean
   readonly refetchOnVisibility?: boolean
   readonly refetchInterval?: Duration.Input
   readonly reactivityKeys?: (
@@ -58,6 +60,8 @@ const makeList = (options: {
       cursor: Schema.Number,
       next: options.next ?? ((lastPage) => Option.fromNullishOr(lastPage.next)),
       staleTime: options.staleTime ?? "30 seconds",
+      refetchOnInvalidate: options.refetchOnInvalidate,
+      clearOnInvalidate: options.clearOnInvalidate,
       refetchOnVisibility: options.refetchOnVisibility,
       refetchInterval: options.refetchInterval,
       reactivityKeys: options.reactivityKeys
@@ -137,6 +141,29 @@ const moreOf = <R extends Query.Query.Any>(
   })
 
 describe("Query lists", () => {
+  it.effect("an idle refetch walks exactly the pages held before clearing, even across a restart", () => {
+    const { ListMessages, db, provide } = makeList({ clearOnInvalidate: true, refetchOnInvalidate: true })
+    return Effect.gen(function*() {
+      db.delay = 0
+      yield* ListMessages.get(room)
+      yield* ListMessages.loadMore(room)
+      db.delay = 10
+      yield* ListMessages.invalidate()
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial waiting")
+      yield* advance(10)
+      db.version = "b"
+      yield* ListMessages.invalidate()
+      yield* advance(20)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "b0,b1")
+      assert.deepStrictEqual((yield* pagesLog).slice(2), [
+        "invalidation@0",
+        "invalidation@1",
+        "invalidation@0 restart",
+        "invalidation@1"
+      ])
+    }).pipe(provide)
+  })
+
   it.effect("loadMore appends one page; during a walk it raises the walk's target, and get joins the walk", () => {
     const { ListMessages, db, provide } = makeList()
     return Effect.gen(function*() {
