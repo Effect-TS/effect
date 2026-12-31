@@ -4878,7 +4878,7 @@ interface CacheEnv {
   readonly save: (entry: Entry, result: Settled) => void
   /** Removes the entry's saved Success. */
   readonly removeSaved: (entry: Entry) => void
-  readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger) => boolean
+  readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>, fetch: FetchRec) => boolean
   readonly markDefect: (
     entry: Entry,
     cause: Cause.Cause<any>
@@ -5260,7 +5260,7 @@ const listOps: ListOps = {
         }
         stored = true
       } else {
-        stored = env.storeFailure(entry, out.cause!, fetch.trigger)
+        stored = env.storeFailure(entry, out.cause!, fetch)
       }
       const server = entry.result
       getExit = server?._tag === "Success"
@@ -6359,7 +6359,7 @@ const buildCache = (
    * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry only
    * holds a Failure with no previous Success on the server, or as a prefetch's handoff to its first watcher.
    */
-  const storeFailure = (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger): boolean => {
+  const storeFailure = (entry: Entry, cause: Cause.Cause<any>, fetch: FetchRec): boolean => {
     const previous = entry.result
     const previousSuccess = previous === undefined
       ? Option.none<AsyncResult.Success<any, any>>()
@@ -6367,7 +6367,12 @@ const buildCache = (
       ? Option.some(previous)
       : previous.previousSuccess
     const handoff = entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
-    if (handoff && trigger !== "prefetch") return false
+    // A clearing invalidation can restart a prefetch with its original trigger. The next watcher must retry.
+    if (
+      handoff && (fetch.trigger !== "prefetch" || (fetch.invalidation !== undefined && entry.def.clearOnInvalidate))
+    ) {
+      return false
+    }
     store(entry, AsyncResult.failure(cause, { previousSuccess }))
     entry.handoff = handoff
     return true
@@ -6431,7 +6436,7 @@ const buildCache = (
     } else if (Cause.hasDies(exit.cause)) {
       defect = markDefect(entry, exit.cause)
     } else if (Cause.hasFails(exit.cause)) {
-      stored = storeFailure(entry, failsOnly(exit.cause), fetch.trigger)
+      stored = storeFailure(entry, failsOnly(exit.cause), fetch)
     }
     // Otherwise interrupted, such as by the fetcher itself: a revert, never a Failure.
     resumeAll(entry.waiters, callerExit(exit))

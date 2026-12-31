@@ -599,7 +599,7 @@ describe("Query", () => {
   })
 
   it.effect("a failed prefetch is handed to its first watcher while fresh", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
+    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds", clearOnInvalidate: true })
     return Effect.gen(function*() {
       db.mode = "fail"
       yield* GetUser.prefetch({ id: "1" })
@@ -1189,6 +1189,28 @@ describe("Query", () => {
       assert.strictEqual(show(yield* GetUser.peek(cold)), "Bea")
       assert.strictEqual(show(yield* GetUser.peek(stale)), "Bea")
       assert.strictEqual(db.calls, 5)
+    }).pipe(provide)
+  })
+
+  it.effect("the next watcher retries a failed prefetch restarted by a clearing invalidation", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: 100, clearOnInvalidate: true })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      yield* advance(100)
+      yield* GetUser.prefetch(args)
+      yield* flush
+      db.mode = "fail"
+      yield* GetUser.invalidate()
+      yield* advance(10)
+      assert.strictEqual(db.calls, 3)
+      db.mode = "ok"
+      db.name = "Bea"
+      const back = yield* watch(GetUser.changes(args))
+      yield* advance(10)
+      assert.deepStrictEqual(back.seen, ["Bea"])
+      assert.strictEqual(db.calls, 4)
     }).pipe(provide)
   })
 
