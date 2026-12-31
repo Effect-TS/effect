@@ -2736,4 +2736,67 @@ describe("Query", () => {
       ])
     }).pipe(provide)
   })
+
+  for (const operation of ["prefetch", "get", "loadMore"] as const) {
+    for (const order of ["request then leave", "leave then request"] as const) {
+      it.effect(`evicts the invalidation replacing ${operation} (${order})`, () => {
+        const options = {
+          staleTime: 0,
+          idleTimeToLive: 10,
+          refetchOnInvalidate: true,
+          clearOnInvalidate: true
+        } as const
+        class Q extends Query.Service<Q>()("IdleRequestQ", {
+          ...options,
+          success: Schema.String
+        }) {}
+        class List extends Query.InfiniteService<List>()("IdleRequestList", {
+          ...options,
+          page: Schema.String,
+          items: (page) => [page],
+          key: (page) => page,
+          cursor: Schema.String,
+          next: () => Option.some("next")
+        }) {}
+        let calls = 0
+        let interrupted = 0
+        const fetch = () => ++calls === 1
+          ? Effect.succeed("old")
+          : Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
+        return Effect.gen(function*() {
+          const list = operation === "loadMore"
+          const watcher = yield* Effect.forkScoped(
+            list
+              ? Stream.runDrain(List.changes({}))
+              : Stream.runDrain(Q.changes({}))
+          )
+          yield* flush
+          assert.strictEqual(calls, 1)
+          if (order === "leave then request") yield* Fiber.interrupt(watcher)
+          const request = yield* Effect.forkScoped(
+            list
+              ? Effect.asVoid(List.loadMore({}))
+              : operation === "get"
+              ? Effect.asVoid(Q.get({}))
+              : Q.prefetch({})
+          )
+          yield* flush
+          if (order === "request then leave") yield* Fiber.interrupt(watcher)
+          yield* advance(3)
+          assert.strictEqual(calls, 2)
+          yield* Fiber.interrupt(request)
+          yield* advance(2)
+          yield* (list ? List.invalidate() : Q.invalidate())
+          yield* advance(4)
+          assert.strictEqual(calls, 3)
+          assert.strictEqual(interrupted, 1)
+          const entry = list ? TestQuery.entry(List, {}) : TestQuery.entry(Q, {})
+          assert.strictEqual((yield* entry)?.fetch, "running")
+          yield* advance(1)
+          assert.isUndefined(yield* entry)
+          assert.strictEqual(interrupted, 2)
+        }).pipe(Effect.provide(Layer.mergeAll(TestQuery.layer(), Q.toLayer(fetch), List.toLayer(fetch))))
+      })
+    }
+  }
 })
