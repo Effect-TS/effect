@@ -999,6 +999,21 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
+  it.effect("a prefetch nobody has watched settles after invalidation, whatever its idle lifetime", () => {
+    const { GetUser } = makeUsers({ staleTime: 0, idleTimeToLive: 0 })
+    let settled = 0
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch({ id: "1" })
+      yield* flush
+      yield* GetUser.invalidate()
+      yield* advance(10)
+      assert.strictEqual(settled, 1)
+    }).pipe(Effect.provide(Layer.merge(
+      TestQuery.layer(),
+      GetUser.toLayer(({ id }) => Effect.as(Effect.delay(Effect.sync(() => settled++), 10), { id, name: "Ann" }))
+    )))
+  })
+
   for (const [refetchOnInvalidate, ttl] of [[false, 5], [true, 0]] as const) {
     it.effect(`leaving during a restarted watch interrupts the replacement after ${ttl}ms`, () => {
       const { GetUser } = makeUsers({ staleTime: 0, refetchOnInvalidate, idleTimeToLive: ttl })
@@ -1187,6 +1202,36 @@ describe("Query", () => {
         yield* advance(10)
         assert.deepStrictEqual(back.seen, ["Carol"])
       }).pipe(Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
+  it.effect("clearOnInvalidate keeps reset from saving obsolete pages", () => {
+    const Page = Schema.Struct({ n: Schema.Number })
+    class ListNotes extends Query.InfiniteService<ListNotes>()("notes/List", {
+      page: Page,
+      items: (page) => [page],
+      key: (page) => String(page.n),
+      cursor: Schema.Number,
+      next: (last) => Option.some(last.n + 1),
+      staleTime: "30 seconds",
+      clearOnInvalidate: true,
+      persist: true
+    }) {
+      static readonly layer = this.toLayer((_, cursor) =>
+        Effect.delay(Effect.succeed({ n: Option.getOrElse(cursor, () => 1) }), 10)
+      )
+    }
+    return Effect.gen(function*() {
+      const session = yield* persisted(ListNotes.layer)
+      yield* Effect.gen(function*() {
+        yield* Effect.forkScoped(Stream.runDrain(ListNotes.changes({})))
+        yield* advance(10)
+        yield* Effect.forkScoped(ListNotes.loadMore({}))
+        yield* advance(10)
+        yield* ListNotes.invalidate()
+        yield* ListNotes.reset({})
+      }).pipe(Effect.scoped, Effect.provide(session))
+      assert.deepStrictEqual(yield* Effect.provide(ListNotes.peek({}), session), AsyncResult.initial())
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 

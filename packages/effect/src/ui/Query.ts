@@ -1078,8 +1078,8 @@ export interface InfiniteOptions<Args, Page, Item, Cursor, E> extends HostRefetc
  * - Attach the fetcher with `toLayer`; it takes `(args, cursor)`, with `None`
  *   for the first page.
  * - `refetchOnInvalidate: true` also refetches idle lists while their service
- *   is live. Each list makes one request per held page, stopping early if it
- *   ends. The cache counts pages before applying `clearOnInvalidate`.
+ *   is live. Each list makes one request per page it held, stopping early if
+ *   it ends.
  * - The other options are a query's. A `staleTime` function receives the
  *   Success holding all pages and the arguments. Freshness counts from the
  *   last load that started at the first page. Appending a page keeps that
@@ -5438,7 +5438,7 @@ const liveOps: LiveOps = {
           const result = AsyncResult.success(value, { timestamp: env.now() })
           if (entry.live === fetch) {
             // Save the live value without clearing a pending invalidation.
-            if (!entry.invalidated || !entry.def.clearOnInvalidate) env.save(entry, result)
+            env.save(entry, result)
             entry.result = result
             confirmHeld(entry)
             // Resume current callers before watchers can join a replacement stream.
@@ -5974,23 +5974,11 @@ const buildCache = (
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
     entry.moreWaiters.size === 0
   const idleEligible = (entry: Entry): boolean =>
-    // Neither an invalidation refetch nor an opening stream buys more time.
+    // An opening stream buys no more time, nor does an invalidation refetch once a deadline is set.
     isIdle(entry) && !hasLive(entry) &&
-    (entry.fetch === undefined || entry.def.live !== undefined || entry.fetch.invalidation !== undefined)
+    (entry.fetch === undefined || entry.def.live !== undefined ||
+      (entry.fetch.invalidation !== undefined && entry.idleDeadline !== undefined))
   const idleTtl = (entry: Entry): number => entry.def.idleMs ?? defaultIdleMs
-  // A read can move the deadline while the timer sleeps.
-  const startIdle = (entry: Entry): void => {
-    const ttl = idleTtl(entry)
-    if (settleOnce || ttl === Infinity) return
-    const time = now()
-    entry.idleDeadline ??= time + ttl
-    const remaining = entry.idleDeadline - time
-    if (remaining <= 0) return removeEntry(entry)
-    entry.idleCancel = timer(remaining, () => {
-      entry.idleCancel = undefined
-      if (idleEligible(entry)) startIdle(entry)
-    })
-  }
   /** Called whenever the entry may have gone quiet: removes a cold one, starts the timer on a settled one. */
   const afterQuiet = (entry: Entry): void => {
     // Called after the entry's emission, so a run's wait ends after its watchers have seen the settle.
@@ -5999,7 +5987,16 @@ const buildCache = (
     if (entry.result === undefined && entry.fetch === undefined) {
       return removeEntry(entry)
     }
-    if (entry.idleCancel === undefined) startIdle(entry)
+    const ttl = idleTtl(entry)
+    if (entry.idleCancel !== undefined || settleOnce || ttl === Infinity) return
+    const time = now()
+    const remaining = (entry.idleDeadline ??= time + ttl) - time
+    if (remaining <= 0) return removeEntry(entry)
+    // A read can move the deadline while the timer sleeps.
+    entry.idleCancel = timer(remaining, () => {
+      entry.idleCancel = undefined
+      afterQuiet(entry)
+    })
   }
   const resetIdle = (entry: Entry): void => {
     if (entry.idleDeadline !== undefined) entry.idleDeadline = now() + idleTtl(entry)
@@ -6317,7 +6314,8 @@ const buildCache = (
     }
   }
   const save = (entry: Entry, result: Settled): void => {
-    if (persistence === undefined) return
+    // An invalidated entry's data must not replace the persisted value the invalidation removed.
+    if (persistence === undefined || (entry.invalidated && entry.def.clearOnInvalidate)) return
     persistence.save(entry.def, entry.argsKey, result, report)
     if (!visibility.get()) persistence.flush()
   }
@@ -6326,9 +6324,9 @@ const buildCache = (
   }
   /** A settle or a stored write: patches held after success are confirmed and go. */
   const store = (entry: Entry, result: Settled): void => {
+    entry.invalidated = false
     save(entry, result)
     setResult(entry, result, now())
-    entry.invalidated = false
     entry.restarts = 0
     entry.heldRestart = false
     entry.hydrated = false
@@ -6669,9 +6667,8 @@ const buildCache = (
   const abandonFetch = (entry: Entry): boolean => {
     const fetch = entry.fetch
     if (
-      entry.watchers.size > 0 || fetch === undefined ||
-      fetch.trigger !== "watch" || entry.kept ||
-      entry.waiters.size > 0 || entry.moreWaiters.size > 0
+      !isIdle(entry) || fetch === undefined ||
+      fetch.trigger !== "watch" || entry.kept
     ) return false
     dropFetch(entry, fetch)
     revert(entry)
@@ -6995,7 +6992,6 @@ const buildCache = (
       removeSaved(entry)
       if (idle && entry.patches.length === 0) {
         if (owner === undefined) return removeEntry(entry)
-        entry.hasMore = undefined
         entry.result = undefined
         entry.handoff = false
       }
