@@ -135,6 +135,7 @@ const items = [
 
 const Config = Schema.Struct({
   align: Schema.Boolean,
+  startEmpty: Schema.optional(Schema.Boolean),
   required: Schema.Boolean,
   dialog: Schema.Boolean,
   finalFocus: Schema.Boolean,
@@ -148,6 +149,8 @@ const Message = UiSchema.TaggedEnum({
   RequestedOpen: { reason: Schema.String },
   RequestedClose: { reason: Schema.String },
   Picked: { value: Schema.NullOr(Schema.String) },
+  Loaded: {},
+  Cleared: {},
   RequestedCloseDialog: { reason: Schema.String }
 })
 
@@ -156,12 +159,13 @@ const Page = Html.component({
   props: Config,
   model: Schema.Struct({
     open: Schema.Boolean,
+    loaded: Schema.Boolean,
     value: Schema.NullOr(Schema.String),
     log: Schema.Array(Schema.String)
   }),
   message: Message
 }).make({
-  init: () => ({ open: false, value: null, log: [] }),
+  init: ($) => ({ open: false, loaded: $.props.startEmpty !== true, value: null, log: [] }),
   update: {
     RequestedOpen: ($, { reason }) => ({
       ...$.model,
@@ -178,6 +182,8 @@ const Page = Html.component({
       value,
       log: [...$.model.log, "Picked " + value]
     }),
+    Loaded: ($) => $.evolve({ loaded: true }),
+    Cleared: ($) => $.evolve({ loaded: false }),
     RequestedCloseDialog: ($, { reason }) => ({
       ...$.model,
       log: [...$.model.log, "RequestedCloseDialog " + reason]
@@ -191,7 +197,7 @@ const Page = Html.component({
           props: {
             open: model.open,
             value: model.value,
-            items,
+            items: model.loaded ? items : [],
             id: "trigger",
             name: "theme",
             required: h.props.required,
@@ -222,7 +228,7 @@ const Page = Html.component({
                 ),
                 select.positioner(h.div.attr("id", "positioner")).children(
                   select.popup(h.div.class("popup")).children(
-                    ...items.map(({ label, value }) =>
+                    ...(model.loaded ? items : []).map(({ label, value }) =>
                       select.item({
                         element: h.div.attr("data-testid", value),
                         value
@@ -429,6 +435,39 @@ describe("Select in a document", { concurrent: false }, () => {
         assert.strictEqual(style("margin-top"), marginTop)
         assert.strictEqual(style("margin-bottom"), marginBottom)
       }
+    }).pipe(Effect.scoped))
+
+  it.effect("remeasures an aligned popup when its items load while open", () =>
+    Effect.gen(function*() {
+      const { root } = yield* mountPage({ align: true, startEmpty: true })
+      const before = positionerSize.height
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          positionerSize.height = before
+        })
+      )
+      positionerSize.height = 14
+      mousedown(byId("trigger"))
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(style("height"), "14px")
+      positionerSize.height = 68
+      root.send(Message.Loaded())
+      yield* tick
+      assert.isTrue(shown())
+      assert.isNotNull(item("light"))
+      assert.strictEqual(style("height"), "68px")
+      positionerSize.height = 14
+      root.send(Message.Cleared())
+      yield* tick
+      assert.isTrue(shown())
+      assert.isNull(item("light"))
+      assert.strictEqual(style("height"), "14px")
+      positionerSize.height = 68
+      root.send(Message.Loaded())
+      yield* tick
+      assert.isTrue(shown())
+      assert.strictEqual(style("height"), "68px")
     }).pipe(Effect.scoped))
 
   it.effect("falls back to placing the popup below a trigger near the top of the viewport", () =>
