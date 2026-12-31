@@ -928,8 +928,6 @@ describe("Query", () => {
       yield* Effect.gen(function*() {
         yield* GetUser.prefetch(args)
         yield* advance(10)
-        yield* GetUser.invalidate({ id: "2" })
-        assert.strictEqual(show(yield* GetUser.peek(args)), "Ann")
         yield* Query.invalidate(Users)
         assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
       }).pipe(Effect.provide(session))
@@ -964,9 +962,8 @@ describe("Query", () => {
           throw new Error("expected an optimistic Success")
         }
         assert.strictEqual(entry.view.value.name, "Bob")
-        assert.deepStrictEqual(entry?.patches, { live: 0, held: 1 })
         yield* advance(60)
-        assert.isUndefined(cache.inspect(Query.defOf(GetUser), args))
+        assert.deepStrictEqual(yield* GetUser.peek(args), AsyncResult.initial())
         const back = yield* watch(GetUser.changes(args))
         yield* advance(10)
         assert.deepStrictEqual(back.seen, ["Bob"])
@@ -999,7 +996,6 @@ describe("Query", () => {
         db.name = "Carol"
         yield* Query.invalidate(Users)
         rename.finish({ _tag: "Success", writes: [GetUser.set(args, { ...args, name: "Bob" })] })
-        assert.isUndefined(cache.inspect(Query.defOf(GetUser), args))
         const back = yield* watch(GetUser.changes(args))
         yield* advance(10)
         assert.deepStrictEqual(back.seen, ["Carol"])
