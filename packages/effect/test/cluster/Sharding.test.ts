@@ -6648,3 +6648,210 @@ describe("Sharding persisted sends to a shard awaiting its lock", { concurrent: 
       }).pipe(Effect.provide(PendingLockSharding(storageState)), Effect.scoped)
     }))
 })
+
+const ProcessedRequestIdSharding = TestEntityNoState.pipe(
+  Layer.provideMerge(Sharding.layer),
+  Layer.provide(RunnerStorage.layerMemory),
+  Layer.provide(RunnerHealth.layerNoop),
+  Layer.provideMerge(TestEntityState.layer),
+  Layer.provide(Runners.layerNoop),
+  Layer.provide(MessageStorage.layerMemory),
+  Layer.provide(ShardingConfig.layer({
+    runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
+    shardsPerGroup: 1,
+    entityMessagePollInterval: "10 minutes",
+    entityTerminationTimeout: 0,
+    refreshAssignmentsInterval: 10
+  }))
+)
+
+describe("EntityManager processedRequestIds scoping", { concurrent: false }, () => {
+  const sendRequest = Effect.fnUntraced(function*(
+    sharding: Sharding.Sharding["Service"],
+    options: {
+      readonly entityId: string
+      readonly tag: "GetUser" | "GetUserVolatile" | "NeverVolatile"
+      readonly requestId: Snowflake.Snowflake
+      readonly id?: number
+    }
+  ) {
+    const entityId = EntityId.make(options.entityId)
+    const shardId = sharding.getShardId(entityId, "default")
+    const reply = yield* Deferred.make<Exit.Exit<unknown, unknown>>()
+    yield* sharding.send(
+      new Message.IncomingRequest({
+        envelope: {
+          _tag: "Request",
+          requestId: options.requestId,
+          address: EntityAddress.make({ shardId, entityType: EntityType.make(TestEntity.type), entityId }),
+          tag: options.tag,
+          payload: options.tag === "NeverVolatile" ? null : { id: options.id ?? 1 },
+          headers: Headers.empty
+        },
+        lastSentReply: Option.none(),
+        respond: (response) => {
+          const inner = response._tag === "ReplyWithContext" ? response.reply : response
+          return inner._tag === "WithExit"
+            ? Deferred.succeed(reply, inner.exit).pipe(Effect.asVoid)
+            : Effect.void
+        },
+        codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
+      })
+    )
+    return reply
+  })
+
+  const expectUser = Effect.fnUntraced(function*(
+    reply: Deferred.Deferred<Exit.Exit<unknown, unknown>>,
+    id: number
+  ) {
+    const exit = yield* Deferred.await(reply)
+    if (!Exit.isSuccess(exit)) {
+      assert.fail(`expected success exit for user ${id}, got ${exit}`)
+    }
+    assert.deepStrictEqual(exit.value, new User({ id, name: `User ${id}` }))
+  })
+
+  const waitForShard = Effect.fnUntraced(function*(
+    sharding: Sharding.Sharding["Service"],
+    entityId: string
+  ) {
+    const shardId = sharding.getShardId(EntityId.make(entityId), "default")
+    while (!sharding.hasShardId(shardId)) {
+      yield* TestClock.adjust(10)
+    }
+  })
+
+  it.effect("does not reject non-persisted requests after a completed request with the same requestId", () =>
+    Effect.gen(function*() {
+      const sharding = yield* Sharding.Sharding
+      yield* waitForShard(sharding, "1")
+      const collidingId = Snowflake.Snowflake(BigInt(42))
+
+      // Complete a volatile RPC on entity "1".
+      const first = yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "GetUserVolatile",
+        requestId: collidingId,
+        id: 1
+      })
+      yield* expectUser(first, 1)
+
+      // A volatile RPC with the same requestId on another entity must succeed.
+      const crossEntity = yield* sendRequest(sharding, {
+        entityId: "2",
+        tag: "GetUserVolatile",
+        requestId: collidingId,
+        id: 2
+      })
+      yield* expectUser(crossEntity, 2)
+
+      // A volatile RPC with the same requestId on the same entity after completion must succeed.
+      const sameEntity = yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "GetUserVolatile",
+        requestId: collidingId,
+        id: 3
+      })
+      yield* expectUser(sameEntity, 3)
+
+      // A completed volatile RPC must not poison persisted deduplication for the same requestId.
+      const persistedAfterVolatile = yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "GetUser",
+        requestId: collidingId,
+        id: 4
+      })
+      yield* expectUser(persistedAfterVolatile, 4)
+
+      // A volatile RPC must still succeed even after a persisted RPC completed with that requestId.
+      const volatileAfterPersisted = yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "GetUserVolatile",
+        requestId: collidingId,
+        id: 5
+      })
+      yield* expectUser(volatileAfterPersisted, 5)
+    }).pipe(Effect.provide(ProcessedRequestIdSharding), Effect.scoped))
+
+  it.effect("scopes persisted processedRequestIds per entity while still rejecting same-entity redelivery and active duplicates", () =>
+    Effect.gen(function*() {
+      const state = yield* TestEntityState
+      const sharding = yield* Sharding.Sharding
+      yield* waitForShard(sharding, "1")
+      const persistedId = Snowflake.Snowflake(BigInt(99))
+
+      // Complete a persisted RPC on entity "1".
+      const first = yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "GetUser",
+        requestId: persistedId,
+        id: 1
+      })
+      yield* expectUser(first, 1)
+
+      // Same-entity persisted redelivery before pollStorage clears processedRequestIds must fail with AlreadyProcessingMessage.
+      const sameEntityDup = yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "GetUser",
+        requestId: persistedId,
+        id: 1
+      }).pipe(Effect.exit)
+      if (!Exit.isFailure(sameEntityDup)) {
+        assert.fail(`expected AlreadyProcessingMessage failure, got ${sameEntityDup}`)
+      }
+      assert.isTrue(ClusterError.AlreadyProcessingMessage.is(Cause.squash(sameEntityDup.cause)))
+
+      // A different entity with the same persisted requestId must not be blocked.
+      const otherEntity = yield* sendRequest(sharding, {
+        entityId: "2",
+        tag: "GetUser",
+        requestId: persistedId,
+        id: 2
+      })
+      yield* expectUser(otherEntity, 2)
+
+      // Clearing processedRequestIds on the next storage poll allows the id again.
+      yield* sharding.pollStorage
+      yield* TestClock.adjust(10)
+      const afterClear = yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "GetUser",
+        requestId: persistedId,
+        id: 3
+      })
+      yield* expectUser(afterClear, 3)
+
+      // Drain prior envelopes so we can observe NeverVolatile actually running.
+      yield* Queue.takeAll(state.envelopes)
+
+      // Control: an actively in-flight volatile request on the same entity still fails with AlreadyProcessingMessage.
+      const activeId = Snowflake.Snowflake(BigInt(100))
+      yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "NeverVolatile",
+        requestId: activeId
+      })
+      const running = yield* Queue.take(state.envelopes)
+      assert.strictEqual(running.tag, "NeverVolatile")
+      const activeSameEntity = yield* sendRequest(sharding, {
+        entityId: "1",
+        tag: "GetUserVolatile",
+        requestId: activeId,
+        id: 1
+      }).pipe(Effect.exit)
+      if (!Exit.isFailure(activeSameEntity)) {
+        assert.fail(`expected AlreadyProcessingMessage failure, got ${activeSameEntity}`)
+      }
+      assert.isTrue(ClusterError.AlreadyProcessingMessage.is(Cause.squash(activeSameEntity.cause)))
+
+      // Control: another entity is unaffected while entity "1" is actively processing activeId.
+      const activeOtherEntity = yield* sendRequest(sharding, {
+        entityId: "2",
+        tag: "GetUserVolatile",
+        requestId: activeId,
+        id: 2
+      })
+      yield* expectUser(activeOtherEntity, 2)
+    }).pipe(Effect.provide(ProcessedRequestIdSharding), Effect.scoped))
+})

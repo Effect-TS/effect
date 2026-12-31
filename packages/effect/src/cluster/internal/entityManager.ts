@@ -251,7 +251,17 @@ export const make = Effect.fnUntraced(function*<
     readonly force: Latch.Latch
     closing: boolean
   }>()
-  const processedRequestIds = new Set<Snowflake.Snowflake>()
+  const processedRequestIds = new Map<EntityId, Set<Snowflake.Snowflake>>()
+  const hasProcessed = (entityId: EntityId, requestId: Snowflake.Snowflake) =>
+    processedRequestIds.get(entityId)?.has(requestId) ?? false
+  const addProcessed = (entityId: EntityId, requestId: Snowflake.Snowflake) => {
+    let ids = processedRequestIds.get(entityId)
+    if (ids === undefined) {
+      ids = new Set()
+      processedRequestIds.set(entityId, ids)
+    }
+    ids.add(requestId)
+  }
 
   const entities: ResourceMap<
     EntityAddress,
@@ -429,7 +439,7 @@ export const make = Effect.fnUntraced(function*<
                   const reply = () =>
                     Effect.orDie(Effect.andThen(
                       retryRespond(4, Effect.suspend(() => writeExit(exit))),
-                      complete(requestId)
+                      complete(requestId, false)
                     ))
                   if (request.transaction && Exit.isFailure(exit)) {
                     request.transaction.settle = reply
@@ -489,7 +499,8 @@ export const make = Effect.fnUntraced(function*<
                     return untilRetired(recover)
                   }).pipe(
                     Effect.matchEffect({
-                      onSuccess: (fromStorage) => fromStorage ? completeFromStorage(requestId) : complete(requestId),
+                      onSuccess: (fromStorage) =>
+                        fromStorage ? completeFromStorage(requestId) : complete(requestId, true),
                       onFailure: (error) =>
                         error._tag === "EntityNotAssignedToRunner" ? abandon(requestId) : Effect.die(error)
                     })
@@ -500,7 +511,7 @@ export const make = Effect.fnUntraced(function*<
 
                 if (Exit.isSuccess(exit)) {
                   transaction.settle = (outcome) => {
-                    if (Exit.isSuccess(outcome)) return complete(requestId)
+                    if (Exit.isSuccess(outcome)) return complete(requestId, true)
                     if (fenced) return abandon(requestId)
                     return Effect.flatMap(
                       hasStoredExit(requestId),
@@ -570,11 +581,11 @@ export const make = Effect.fnUntraced(function*<
           Effect.setContext(Context.merge(handlerContext, handlers))
         )
 
-        const complete = (requestId: Snowflake.Snowflake) =>
+        const complete = (requestId: Snowflake.Snowflake, persisted: boolean) =>
           Effect.sync(() => {
             restartStep = undefined
-            if (storageEnabled) {
-              processedRequestIds.add(requestId)
+            if (persisted) {
+              addProcessed(address.entityId, requestId)
             }
             removeActiveRequest(requestId)
           })
@@ -582,7 +593,7 @@ export const make = Effect.fnUntraced(function*<
         // Unregister so callers read the already-stored reply from storage.
         const completeFromStorage = (requestId: Snowflake.Snowflake) =>
           Effect.andThen(
-            complete(requestId),
+            complete(requestId, true),
             options.storage.unregisterReplyHandler(requestId)
           )
 
@@ -872,8 +883,12 @@ export const make = Effect.fnUntraced(function*<
             // If the request is already running, then we might have more than
             // one sender for the same request. In this case, the other senders
             // should resume from storage only.
+            const persisted = storageEnabled && Context.get(message.annotations, Persisted)
             let entry = server.activeRequests.get(message.envelope.requestId)
-            if (entry || processedRequestIds.has(message.envelope.requestId)) {
+            if (
+              entry ||
+              (persisted && hasProcessed(message.envelope.address.entityId, message.envelope.requestId))
+            ) {
               return Effect.fail(
                 new AlreadyProcessingMessage({
                   envelopeId: message.envelope.requestId,
@@ -1048,7 +1063,7 @@ export const make = Effect.fnUntraced(function*<
     isProcessingFor(message, options) {
       if (
         options?.excludeReplies !== true && options?.excludeCompleted !== true &&
-        processedRequestIds.has(message.envelope.requestId)
+        hasProcessed(message.envelope.address.entityId, message.envelope.requestId)
       ) {
         return true
       }
