@@ -12,7 +12,7 @@
  * @stability unstable
  * @since 4.0.0
  */
-import { PGlite, type PGliteInterface, type PGliteOptions } from "@electric-sql/pglite"
+import { PGlite, type PGliteInterface, type PGliteOptions, type Results } from "@electric-sql/pglite"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -61,6 +61,13 @@ export type TypeId = "~@effect/sql-pglite/PgliteClient"
 
 /**
  * PGlite-backed PostgreSQL client service, extending `SqlClient` with access to the PGlite instance, JSON fragments, LISTEN/NOTIFY, data directory dumps, and array type refresh.
+ *
+ * **Gotchas**
+ *
+ * A statement that PostgreSQL rejects inside `withTransaction` aborts the
+ * transaction, even if its error is caught, and `withTransaction` then fails at
+ * `COMMIT`. To recover, run the statement in a nested `withTransaction` and
+ * catch the error outside the nested call.
  *
  * @stability unstable
  * @category services
@@ -236,6 +243,7 @@ export const fromClient = (
     const client = yield* Client.make({
       driver: "pglite",
       acquirer,
+      commit,
       compiler,
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
       spanAttributes,
@@ -360,6 +368,24 @@ class PgliteConnection implements Connection {
     return Stream.fromArrayEffect(eff)
   }
 }
+
+/** PostgreSQL returns `ROLLBACK` for `COMMIT` when a transaction is aborted. */
+const commit = (conn: Connection): Effect.Effect<void, SqlError> =>
+  Effect.flatMap(
+    conn.executeRaw("COMMIT", []) as Effect.Effect<Results, SqlError>,
+    (result) =>
+      result.command === "ROLLBACK"
+        ? Effect.fail(
+          new SqlError({
+            reason: new UnknownError({
+              cause: new Error("COMMIT rolled back an aborted transaction"),
+              message: "PgliteClient: COMMIT rolled back an aborted transaction",
+              operation: "commit"
+            })
+          })
+        )
+        : Effect.void
+  )
 
 /**
  * Creates a layer from an effect that acquires a `PgliteClient`, providing both `PgliteClient` and `SqlClient`.
