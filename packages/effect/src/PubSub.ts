@@ -2840,9 +2840,14 @@ export class SlidingStrategy<in out A> implements PubSub.Strategy<A> {
     ended: MutableRef.MutableRef<Option.Option<A>>
   ): Effect.Effect<boolean> {
     return Effect.sync(() => {
-      if (Option.isSome(ended.current)) return false
-      this.slidingPublishUnsafe(pubsub, elements)
-      this.completeSubscribersUnsafe(pubsub, subscribers)
+      for (const element of elements) {
+        // Resuming a subscriber can synchronously end the PubSub.
+        if (Option.isSome(ended.current)) return false
+        this.slidingPublishUnsafe(pubsub, [element])
+        // Waiting subscribers must receive this message before the next one can
+        // evict it.
+        this.completeSubscribersUnsafe(pubsub, subscribers)
+      }
       return true
     })
   }
@@ -2868,19 +2873,10 @@ export class SlidingStrategy<in out A> implements PubSub.Strategy<A> {
   }
 
   slidingPublishUnsafe(pubsub: PubSub.Atomic<A>, elements: Iterable<A>): void {
-    const it = elements[Symbol.iterator]()
-    let next = it.next()
-    if (!next.done && pubsub.capacity > 0) {
-      let a = next.value
-      let loop = true
-      while (loop) {
+    if (pubsub.capacity <= 0) return
+    for (const element of elements) {
+      while (!pubsub.publish(element)) {
         pubsub.slide()
-        const pub = pubsub.publish(a)
-        if (pub && (next = it.next()) && !next.done) {
-          a = next.value
-        } else if (pub) {
-          loop = false
-        }
       }
     }
   }
