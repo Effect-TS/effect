@@ -5968,7 +5968,8 @@ const buildCache = (
   const cancelIdle = (entry: Entry): void => {
     entry.idleCancel?.()
     entry.idleCancel = undefined
-    entry.idleDeadline = undefined
+    // A caller joining an invalidation pauses eviction only until the last caller leaves.
+    if (entry.fetch?.invalidation === undefined) entry.idleDeadline = undefined
   }
   const isIdle = (entry: Entry): boolean =>
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
@@ -6648,7 +6649,9 @@ const buildCache = (
         watcher.active = false
         entry.watchers.delete(watcher)
         if (entry.watchers.size > 0) return
-        if (isIdle(entry)) entry.idleDeadline = now() + idleTtl(entry)
+        if (isIdle(entry) || entry.fetch?.invalidation !== undefined) {
+          entry.idleDeadline = now() + idleTtl(entry)
+        }
         stopInterval(entry)
         entry.moreError = undefined
         if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {

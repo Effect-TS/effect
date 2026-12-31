@@ -158,6 +158,36 @@ describe("Query lists", () => {
     }).pipe(provide)
   })
 
+  for (const caller of ["get", "loadMore"] as const) {
+    it.effect(`cancelling ${caller} during an idle refetch preserves the original eviction deadline`, () => {
+      const { ListMessages } = makeList({ refetchOnInvalidate: true })
+      let starts = 0
+      let interrupted = 0
+      const layer = ListMessages.toLayer(() =>
+        ++starts === 1
+          ? Effect.succeed({ messages: [], next: 1 })
+          : Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
+      )
+      return Effect.gen(function*() {
+        const watcher = yield* watch(ListMessages.changes(room))
+        yield* Fiber.interrupt(watcher.fiber)
+        yield* ListMessages.invalidate()
+        yield* advance(4)
+        const waiter = yield* Effect.forkScoped(
+          caller === "get" ? Effect.asVoid(ListMessages.get(room)) : Effect.asVoid(ListMessages.loadMore(room))
+        )
+        yield* advance(1)
+        yield* Fiber.interrupt(waiter)
+        yield* advance(4)
+        assert.strictEqual(starts, 2)
+        assert.strictEqual(interrupted, 0)
+        yield* advance(1)
+        assert.strictEqual(interrupted, 1)
+        assert.isUndefined(yield* TestQuery.entry(ListMessages, room))
+      }).pipe(Effect.provide(Layer.merge(layer, TestQuery.layer({ idleTimeToLive: 10 }))))
+    })
+  }
+
   it.effect("loadMore appends one page; during a walk it raises the walk's target, and get joins the walk", () => {
     const { ListMessages, db, provide } = makeList()
     return Effect.gen(function*() {
