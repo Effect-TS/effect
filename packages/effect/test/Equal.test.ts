@@ -579,6 +579,21 @@ describe("Equal.equals", () => {
     })
   })
 
+  describe("typed arrays", () => {
+    it("treats NaN elements as equal and consistent with HashMap", () => {
+      for (const TypedArray of [Float32Array, Float64Array]) {
+        const self = TypedArray.of(-0, NaN)
+        const copy = TypedArray.of(0, NaN)
+        const other = TypedArray.of(0, 1)
+        assert.isTrue(Equal.equals(self, copy))
+        assert.strictEqual(Hash.hash(self), Hash.hash(copy))
+        assert.isTrue(HashMap.has(HashMap.make([self, 1]), copy))
+        assert.isFalse(Equal.equals(self, other))
+        assert.isFalse(Equal.equals(other, self))
+      }
+    })
+  })
+
   describe("DataView objects", () => {
     it("should compare viewed bytes", () => {
       const self = new DataView(Uint8Array.of(1).buffer)

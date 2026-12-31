@@ -331,11 +331,14 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
 }
 
 function compareTypedArrays(self: Uint8Array, that: Uint8Array): boolean {
-  if (self.length !== that.length) {
+  // Reading `length` once keeps the loop fast for large arrays.
+  const length = self.length
+  if (length !== that.length) {
     return false
   }
-  for (let i = 0; i < self.length; i++) {
-    if (self[i] !== that[i]) {
+  for (let i = 0; i < length; i++) {
+    // `compareBoth` treats `NaN` as equal to itself; only mismatches pay for the call.
+    if (self[i] !== that[i] && !compareBoth(self[i], that[i])) {
       return false
     }
   }
