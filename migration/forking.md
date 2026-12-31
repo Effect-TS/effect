@@ -80,7 +80,9 @@ Forking and scope registration are interruption-safe, so interrupting the forker
 cannot leave the new fiber outside the scope. Closing the scope from another
 fiber interrupts the scoped fiber and waits for its finalizers. Uninterruptible
 work can delay closure; a fiber closing its own scope is not interrupted or
-awaited by that close.
+awaited by that close, even if it does so inside `Effect.timeout`,
+`Effect.race` or a concurrent `Effect.all`. If its `forkChild` child closes the
+scope, the fiber is interrupted but not awaited.
 
 **Usage as data-last (curried)**
 

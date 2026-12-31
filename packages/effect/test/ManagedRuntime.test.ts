@@ -1,6 +1,6 @@
 import { assert, describe, it, test } from "@effect/vitest"
 import { strictEqual } from "@effect/vitest/utils"
-import { Context, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime, Pool, Scope } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Latch, Layer, ManagedRuntime, Pool, Scope } from "effect"
 
 describe("ManagedRuntime", () => {
   test("memoizes the layer build", async () => {
@@ -123,6 +123,47 @@ describe("ManagedRuntime", () => {
       return "finished"
     }))
     assert.deepEqual({ result, released }, { result: "finished", released: true })
+  })
+
+  for (const sync of [true, false]) {
+    test(`a request that disposes the runtime with a timeout keeps running, sync: ${sync}`, async () => {
+      const runtime = ManagedRuntime.make(Layer.effectDiscard(Effect.addFinalizer(() => Effect.yieldNow)))
+      await runtime.runPromise(Effect.void)
+      const result = await runtime.runPromise(Effect.gen(function*() {
+        if (!sync) yield* Effect.yieldNow
+        yield* Effect.timeout(runtime.disposeEffect, "5 seconds")
+        yield* Effect.yieldNow
+        return "finished"
+      }))
+      strictEqual(result, "finished")
+    })
+  }
+
+  test("a fiber of a layer can dispose the runtime with a timeout", async () => {
+    const shutdown = Latch.makeUnsafe()
+    const disposed = Promise.withResolvers<string>()
+    const runtime: ManagedRuntime.ManagedRuntime<never, never> = ManagedRuntime.make(Layer.effectDiscard(
+      shutdown.await.pipe(
+        Effect.andThen(Effect.suspend(() => Effect.timeout(runtime.disposeEffect, "5 seconds"))),
+        Effect.andThen(Effect.sync(() => disposed.resolve("disposed"))),
+        Effect.forkScoped
+      )
+    ))
+    await runtime.runPromise(shutdown.open)
+    strictEqual(await disposed.promise, "disposed")
+  })
+
+  test("a layer that disposes the runtime during the build interrupts the other layers", async () => {
+    const interrupted = Promise.withResolvers<string>()
+    const runtime: ManagedRuntime.ManagedRuntime<never, never> = ManagedRuntime.make(Layer.merge(
+      Layer.effectDiscard(Effect.andThen(Effect.yieldNow, Effect.suspend(() => runtime.disposeEffect))),
+      Layer.effectDiscard(
+        Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => interrupted.resolve("interrupted"))))
+      )
+    ))
+    runtime.runFork(Effect.void)
+    strictEqual(await interrupted.promise, "interrupted")
+    await runtime.dispose()
   })
 
   test("a layer build that disposes the runtime is interrupted", async () => {

@@ -400,7 +400,7 @@ const checkCapacity = <K, A, E>(
   const fibers = Arr.empty<Fiber.Fiber<unknown, unknown>>()
   for (const [key, entry] of map) {
     MutableHashMap.remove(map, key)
-    fibers.push(effect.forkUnsafe(parent as any, closeEvicted(entry), true))
+    fibers.push(effect.forkPartUnsafe(parent as any, closeEvicted(entry)))
     diff--
     if (diff === 0) break
   }
@@ -834,7 +834,7 @@ const invalidateAllImpl = <Key, A, E>(
   MutableHashMap.clear(map)
   const fibers = Arr.empty<Fiber.Fiber<void>>()
   for (const entry of entries) {
-    fibers.push(effect.forkUnsafe(parent as any, Scope.close(entry.scope, effect.exitVoid), true, true))
+    fibers.push(effect.forkPartUnsafe(parent as any, Scope.close(entry.scope, effect.exitVoid)))
   }
   return effect.flatMap(effect.fiberAwaitAll(fibers), Exit.asVoidAll)
 }
