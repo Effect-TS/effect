@@ -47,6 +47,7 @@ import {
   slotSegment
 } from "./paths.ts"
 import * as componentQueries from "./queries.ts"
+import { entities } from "./queryCore.ts"
 import type { ChildTarget } from "./scene.ts"
 import * as schedule from "./schedule.ts"
 import * as sharedReads from "./shared.ts"
@@ -1732,17 +1733,32 @@ export const awaitedLoaders = (
     command._tag !== "Effect" || budget === undefined || Duration.isZero(budget)
   ) return []
   if (boundOf(story.component) === undefined) return []
-  const written = (command.writes?.(result) ?? []).map((write) => ({
-    name: Query.defOf(write.query).name,
-    argsKey: Query.defOf(write.query).argsKey(write.args)
-  }))
+  const writes = command.writes?.(result) ?? []
   const out: Array<AwaitedQuery> = []
   for (const { entries, query } of currentEntries(story)) {
-    const queryName = Query.defOf(query.query).name
+    const def = Query.defOf(query.query)
+    const loaded = story.results?.[query.name]
     for (const { args, argsKey } of entries) {
-      if (!Query.invalidatesEntry(command, query.query, args)) continue
+      const data = Query.snapshotData(query.keyed ? Query.snapshotMapData(loaded)?.entries.get(argsKey) : loaded)
+      const value = data?.argsKey === argsKey && data.result?._tag === "Success" ? data.result.value : undefined
       if (
-        written.some((write) => write.name === queryName && write.argsKey === argsKey)
+        writes.some((w) =>
+          w._tag === "Set" && Query.defOf(w.query).name === def.name && def.argsKey(w.args) === argsKey
+        )
+      ) continue
+      const copies = writes.flatMap((w) => {
+        if (w._tag !== "RecordSet") return []
+        const change = entities!.apply(def.success, value, w)
+        return change.found ? [change] : []
+      })
+      if (
+        !Query.invalidatesEntry({ invalidates: command.invalidates }, query.query, args, value) &&
+        !copies.some((c) => !c.covered) && !command.optimistic.some((p) =>
+          Query.invalidatesEntry({ invalidates: [], optimistic: [p] }, query.query, args, value) &&
+          (p._tag !== "RecordPatch" || !writes.some((w) =>
+            w._tag === "RecordSet" && p.key === w.key
+          ))
+        )
       ) continue
       out.push({ name: query.name, args })
     }
@@ -1782,7 +1798,8 @@ const registeredPatches = (
         !Query.invalidatesEntry(
           { invalidates: [], optimistic: command.optimistic },
           query.query,
-          args
+          args,
+          data.result.value
         )
       ) continue
       out.push({ name: query.name, argsKey })

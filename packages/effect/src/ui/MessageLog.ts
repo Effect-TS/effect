@@ -395,6 +395,8 @@ export interface PropsChanged extends InstanceBase {
  */
 export interface QueryChanged extends InstanceBase {
   readonly _tag: "QueryChanged"
+  /** The Command that changed this result, even when no message was dispatched. */
+  readonly run?: { readonly issued: Issued; readonly phase: "optimistic" | "write" | "rollback" } | undefined
   /** The query's name in `queries`. */
   readonly name: string
   readonly result: unknown
@@ -1074,7 +1076,7 @@ export const fanout = <
  * @category Wire
  * @since 4.2.0
  */
-export const wireVersion = 2
+export const wireVersion = 3
 
 /**
  * Where a log comes from, as `Hello` reports it.
@@ -1276,6 +1278,9 @@ export const Wire = Schema.Union([
   Schema.TaggedStruct("PropsChanged", { ...InstanceWire, props: Schema.Json }),
   Schema.TaggedStruct("QueryChanged", {
     ...InstanceWire,
+    run: Schema.optionalKey(
+      Schema.Struct({ issued: IssuedWire, phase: Schema.Literals(["optimistic", "write", "rollback"]) })
+    ),
     name: Schema.String,
     result: Schema.Json
   }),
@@ -1715,6 +1720,7 @@ export const makeEncoder = (options?: {
           return {
             _tag: "QueryChanged",
             ...instanceBase(entry),
+            ...(entry.run && { run: entry.run }),
             name: entry.name,
             result: schema === undefined
               ? { "~unserialisable": "encode" }

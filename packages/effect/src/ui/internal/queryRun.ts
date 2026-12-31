@@ -5,6 +5,7 @@ import * as Effect from "../../Effect.ts"
 import type * as Fiber from "../../Fiber.ts"
 import type * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Component from "../Component.ts"
+import type * as MessageLog from "../MessageLog.ts"
 import type * as Query from "../Query.ts"
 import { defer } from "./due.ts"
 import { follow, fork, servicesOf } from "./fork.ts"
@@ -38,6 +39,7 @@ interface Keyed {
       readonly patched: boolean
     }
   >
+  change?: MessageLog.QueryChanged["run"]
   readonly changes: Set<string>
 }
 
@@ -89,14 +91,30 @@ export const cacheIn = (
 // oxlint-disable-next-line effect/no-unused-internal
 export const cacheOf = (inst: Kernel.Instance): Cache => cacheIn(inst.tree, servicesOf(inst.env))
 
-const beginRunOn = (cache: Cache, command: RunCommand): Query.RunHandle => {
-  const handle = cache.beginRun({
-    command: command.name,
-    invalidates: command.invalidates as ReadonlyArray<Query.Target>,
-    optimistic: command.optimistic as ReadonlyArray<Query.Patch>,
-    afterRefetch: command._tag === "Effect" &&
-      command.afterRefetch !== undefined
-  })
+// Cache notifications are synchronous, including those before CommandStarted.
+// Nested Commands restore the outer cause when their notifications finish.
+const activeChanges = new WeakMap<Cache, MessageLog.QueryChanged["run"]>()
+
+const beginRunOn = (cache: Cache, command: RunCommand, issued: Kernel.Issued): Query.RunHandle => {
+  const trace = <A>(phase: "optimistic" | "write" | "rollback", f: () => A): A => {
+    const previous = activeChanges.get(cache)
+    activeChanges.set(cache, { issued, phase })
+    try {
+      return f()
+    } finally {
+      activeChanges.set(cache, previous)
+    }
+  }
+  const handle = trace("optimistic", () =>
+    cache.beginRun({
+      command: command.name,
+      issued,
+      wrapFinish: (finish) => (exit) => trace(exit._tag === "Success" ? "write" : "rollback", () => finish(exit)),
+      invalidates: command.invalidates as ReadonlyArray<Query.Target>,
+      optimistic: command.optimistic as ReadonlyArray<Query.Patch>,
+      afterRefetch: command._tag === "Effect" &&
+        command.afterRefetch !== undefined
+    }))
   runCaches.set(handle, cache)
   return handle
 }
@@ -105,8 +123,9 @@ const beginRunOn = (cache: Cache, command: RunCommand): Query.RunHandle => {
 // oxlint-disable-next-line effect/no-unused-internal
 export const beginRun = (
   inst: Kernel.Instance,
-  command: RunCommand
-): Query.RunHandle => beginRunOn(cacheOf(inst), command)
+  command: RunCommand,
+  issued: Kernel.Issued
+): Query.RunHandle => beginRunOn(cacheOf(inst), command, issued)
 
 /**
  * If the cache changed while a command waited for its Layer, stops the old
@@ -119,12 +138,13 @@ export const rebindRun = (
   tree: Kernel.Tree,
   ctx: Context.Context<any>,
   handle: Query.RunHandle,
-  command: RunCommand
+  command: RunCommand,
+  issued: Kernel.Issued
 ): Query.RunHandle => {
   const cache = cacheIn(tree, ctx)
   if (runCaches.get(handle) === cache) return handle
   handle.finish({ _tag: "Stopped" })
-  return beginRunOn(cache, command)
+  return beginRunOn(cache, command, issued)
 }
 
 const patchedOnly = { patched: true } as const
@@ -414,7 +434,8 @@ const watch = (
     const send = (
       result: AsyncResult.AsyncResult<any, any>,
       patched: boolean,
-      more: Query.More<any> | undefined
+      more: Query.More<any> | undefined,
+      origin?: MessageLog.QueryChanged["run"]
     ) => {
       if (running.released || inst.closed) return
       if (
@@ -423,11 +444,13 @@ const watch = (
         queryCore.sameResult(last.result, result)
       ) return
       last = { result, patched, more }
+      const change = activeChanges.get(running.cache!) ?? origin
       if (running.marker.keyed) {
         const run = state.keyed.get(running.marker.entry.name)!
         // `Initial`: `Query.clearSuccess` removed the value.
         if (result._tag === "Initial") run.values.delete(at.argsKey)
         else run.values.set(at.argsKey, { args: at.args, result, patched })
+        run.change = change
         run.changes.add(at.argsKey)
         return requestKeyed(inst, state)
       }
@@ -443,7 +466,8 @@ const watch = (
             ? bound.empty[entry.name]
             : bound.snapshot(entry, at, result, patched, more),
           [],
-          logKey
+          logKey,
+          change
         )
       })
     }
@@ -479,7 +503,7 @@ const watch = (
       const fold = () => {
         const current = handle.patchedView()
         if (current.result._tag !== "Initial") {
-          send(current.result, current.patched, handle.more())
+          send(current.result, current.patched, handle.more(), current.change)
         }
       }
       if (folds !== undefined) folds.push(fold)
@@ -579,6 +603,8 @@ const deliverKeyed = (
       break
     }
   }
+  const change = run.change
+  run.change = undefined
   run.changes.clear()
   if (!prune && changes.length === 0) return false
   const bound = boundOf(inst)
@@ -592,7 +618,7 @@ const deliverKeyed = (
         : [bound.snapshot(entry, at, value.result, value.patched, undefined)]
     })
   )
-  follow(inst.tree)(() => writeResult(inst, state, entry, snapshot, changes, run.logKey))
+  follow(inst.tree)(() => writeResult(inst, state, entry, snapshot, changes, run.logKey, change))
   return true
 }
 
@@ -602,7 +628,8 @@ const writeResult = (
   entry: componentQueries.Entry,
   result: unknown,
   changes: ReadonlyArray<componentQueries.KeyedChange>,
-  key: string
+  key: string,
+  run?: MessageLog.QueryChanged["run"]
 ): void => {
   if (inst.closed) return
   const bound = boundOf(inst)
@@ -611,6 +638,7 @@ const writeResult = (
   inst.results = { ...results, [entry.name]: result }
   const seq = inst.tree.log?.(inst, {
     _tag: "QueryChanged",
+    ...(run && { run }),
     name: entry.name,
     result
   })

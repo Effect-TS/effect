@@ -82,9 +82,11 @@ import { runCodec } from "./internal/codecRun.ts"
 import type { Given } from "./internal/given.ts"
 import * as componentQueries from "./internal/queries.ts"
 import * as queryCore from "./internal/queryCore.ts"
-import { addListener, NonJsonLeaf } from "./internal/queryCore.ts"
+import { addListener, entities, NonJsonLeaf } from "./internal/queryCore.ts"
+import type { RecordPatch, RecordSet, RecordTarget } from "./internal/queryEntities.ts"
 import * as queryRun from "./internal/queryRun.ts"
 import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
+import type * as MessageLog from "./MessageLog.ts"
 
 /**
  * Identifies a query: a class made by `Service`.
@@ -1690,7 +1692,7 @@ export interface EntryTarget<R extends Query.Any = Query.Any> {
  * @category models
  * @since 4.2.0
  */
-export type Target = Query.Any | EntryTarget | Tag
+export type Target = Query.Any | EntryTarget | Tag | RecordTarget
 
 /**
  * Invalidates whole queries, single entries or every query listing a `Tag`
@@ -1725,7 +1727,7 @@ export const invalidate = (...targets: ReadonlyArray<Target>): Effect.Effect<voi
   Cache.use((cache) => cache.invalidate(...targets))
 
 /**
- * An optimistic patch, built by a query's `patch` or `patchAll`. It is a
+ * An optimistic change to a query or to matching records. It is a
  * pure function from a server value to the value to show.
  *
  * **Details**
@@ -1741,6 +1743,7 @@ export const invalidate = (...targets: ReadonlyArray<Target>): Effect.Effect<voi
  * @since 4.2.0
  */
 export type Patch<R extends Query.Any = Query.Any> =
+  | RecordPatch
   | {
     readonly _tag: "Patch"
     readonly query: R
@@ -1757,14 +1760,14 @@ export type Patch<R extends Query.Any = Query.Any> =
   }
 
 /**
- * A write of a run's result into one entry, built by a query's `set`. A
+ * A write of a run's result to a request or matching record copies. A
  * Command's `writes` is the only place one is used.
  *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export interface Write<R extends Query.Any = Query.Any> {
+export type Write<R extends Query.Any = Query.Any> = RecordSet | {
   readonly _tag: "Set"
   readonly query: R
   readonly args: Args<R>
@@ -1811,7 +1814,7 @@ export const applyPatches = <R extends Query.Any>(
   const def = defOf(query)
   const argsKey = def.argsKey(args)
   for (const patch of patches) {
-    value = applyPatch(patch, def.name, argsKey, args, value) as Success<
+    value = applyPatch(patch, def, argsKey, args, value) as Success<
       R
     >
   }
@@ -1831,7 +1834,8 @@ export const applyPatches = <R extends Query.Any>(
  * **Details**
  *
  * A write stored fresh is left out of its run's invalidation. This predicate
- * doesn't know about writes: it answers before they are subtracted.
+ * doesn't know about writes: it answers before they are subtracted. Supply
+ * the current success value to include record targets.
  *
  * **Example** (Testing a Command's targets)
  *
@@ -1863,15 +1867,13 @@ export const invalidatesEntry = <R extends Query.Any>(
     readonly optimistic?: ReadonlyArray<Patch> | undefined
   },
   query: R,
-  args: Args<R>
+  args: Args<R>,
+  value?: Success<R>
 ): boolean => {
   const def = defOf(query)
-  return targetsHit(
-    compileTargets(run.invalidates, run.optimistic),
-    def.name,
-    def.tags,
-    def.argsKey(args)
-  )
+  const targets = compileTargets(run.invalidates, run.optimistic)
+  return targetsHit(targets, def.name, def.tags, def.argsKey(args)) ||
+    entities !== undefined && targets.records?.some((op) => entities!.matches(def.success, value, op)) === true
 }
 
 /**
@@ -2220,6 +2222,7 @@ export type Problem =
   | FetchRestarted
   | PageRepeated
   | DuplicateKeyInPage
+  | { readonly _tag: "UnsupportedEntity"; readonly query: string; readonly message: string }
   | PatchInvalid
   | PatchMutated
   | UncoveredWrite
@@ -2582,11 +2585,11 @@ const copyBytes = (
  * check, or `undefined` when the check can't be made: the encoding or the
  * snapshot throws. Never throws, since the check only reports.
  */
-const materializedEncoding = (
-  encode: () => unknown
-): { readonly encoded: unknown } | undefined => {
+const materializedEncoding = (entry: Entry): { readonly encoded: unknown } | undefined => {
   try {
-    return { encoded: materialize(encode()) }
+    if (entry.result?._tag === "Success") {
+      return { encoded: materialize(entry.def.codec().encodeSuccess(entry.result.value)) }
+    }
   } catch {
     return undefined
   }
@@ -3091,11 +3094,18 @@ const write = (query: Query.Any, args: unknown, value: unknown): Write =>
     [ArgsKey]: defOf(query).argsKey(args)
   }) as Write
 
+// The optional module is absent in request-only builds.
+const isRecord = <T extends { readonly _tag: string }>(
+  op: T
+): op is Extract<T, RecordTarget | RecordPatch | RecordSet> =>
+  entities !== undefined && (op._tag === "Record" || op._tag === "RecordPatch" || op._tag === "RecordSet")
+
 /**
  * A run's declarations compiled for matching: the queries it names whole, the
  * entries it names one by one, and its tags.
  */
 interface Targets {
+  records?: Array<RecordTarget | RecordPatch>
   readonly queries: ReadonlySet<string>
   readonly entries: ReadonlyMap<string, ReadonlySet<string>>
   readonly tags: ReadonlySet<string>
@@ -3112,6 +3122,7 @@ const compileTargets = (
   const queries = new Set<string>()
   const entries = new Map<string, Set<string>>()
   const tags = new Set<string>()
+  const targets: Targets = { queries, entries, tags }
   const addEntry = (name: string, argsKey: string): void => {
     let keys = entries.get(name)
     if (keys === undefined) entries.set(name, keys = new Set())
@@ -3121,14 +3132,16 @@ const compileTargets = (
     if (isQuery(target)) queries.add(defOf(target).name)
     else if (target._tag === "Entry") {
       addEntry(defOf(target.query).name, argsKeyOf(target))
-    } else tags.add(target.name)
+    } else if (isRecord(target)) (targets.records ??= []).push(target)
+    else tags.add(target.name)
   }
   for (const patch of optimistic) {
     if (patch._tag === "Patch") {
       addEntry(defOf(patch.query).name, argsKeyOf(patch))
-    } else queries.add(defOf(patch.query).name)
+    } else if (isRecord(patch)) (targets.records ??= []).push(patch)
+    else queries.add(defOf(patch.query).name)
   }
-  return { queries, entries, tags }
+  return targets
 }
 
 /**
@@ -3156,12 +3169,13 @@ const targetsHit = (
  */
 const applyPatch = (
   patch: Patch,
-  name: string,
+  def: QueryDef,
   argsKey: string,
   args: unknown,
   value: unknown
 ): unknown => {
-  if (defOf(patch.query).name !== name) return value
+  if (isRecord(patch)) return entities!.apply(def.success, value, patch).value
+  if (defOf(patch.query).name !== def.name) return value
   if (patch._tag === "PatchAll") return patch.patch(value, args)
   return argsKeyOf(patch) === argsKey ? patch.patch(value) : value
 }
@@ -3273,6 +3287,7 @@ interface WatchHandle {
 }
 
 interface PatchedView {
+  readonly change?: MessageLog.QueryChanged["run"]
   readonly result: AsyncResult.AsyncResult<any, any>
   readonly patched: boolean
 }
@@ -3408,7 +3423,8 @@ interface CacheInternals {
     onChange: (
       result: AsyncResult.AsyncResult<any, any>,
       patched: boolean,
-      more: More<any> | undefined
+      more: More<any> | undefined,
+      change?: MessageLog.QueryChanged["run"]
     ) => void,
     onDefect?: ((cause: Cause.Cause<never>) => void) | undefined,
     options?: {
@@ -3484,6 +3500,8 @@ interface CacheInternals {
    */
   readonly beginRun: (options: {
     readonly command: string
+    readonly issued?: MessageLog.Issued | undefined
+    readonly wrapFinish?: ((finish: RunHandle["finish"]) => RunHandle["finish"]) | undefined
     readonly invalidates: ReadonlyArray<Target>
     readonly optimistic?: ReadonlyArray<Patch> | undefined
     /** Fix the awaited set when a success applies its invalidation: see `RunHandle.awaited`. */
@@ -4267,7 +4285,8 @@ interface Watcher {
   readonly onChange: (
     result: AsyncResult.AsyncResult<any, any>,
     patched: boolean,
-    more: More<any> | undefined
+    more: More<any> | undefined,
+    change?: MessageLog.QueryChanged["run"]
   ) => void
   readonly onDefect: ((cause: Cause.Cause<never>) => void) | undefined
   readonly build: Build
@@ -4343,7 +4362,8 @@ interface Idle {
   cancel: () => void
 }
 
-interface Run {
+/** @internal */
+export interface Run {
   readonly command: string
   /** Issue order. */
   readonly issue: number
@@ -4372,7 +4392,8 @@ interface PatchRec {
 
 type RawTuple = Dehydrated[string][number]
 
-interface Entry {
+/** @internal */
+export interface Entry {
   readonly def: QueryDef
   readonly argsKey: string
   readonly args: unknown
@@ -5194,6 +5215,7 @@ const listOps: ListOps = {
     let stored = false
     if (exit._tag === "Success") {
       const out = exit.value
+      const pages = entities ? entities.reconcile(entry, fetch, out.pages) : out.pages
       const failed = out.cause === undefined
         ? undefined
         : Exit.failCause(out.cause)
@@ -5202,7 +5224,7 @@ const listOps: ListOps = {
         : Cause.findErrorOption(out.cause)
       if (fetch.append && !entry.cleared) {
         if (failed === undefined && previous?._tag === "Success") {
-          entry.result = AsyncResult.success(out.pages, {
+          entry.result = AsyncResult.success(pages, {
             timestamp: previous.timestamp
           })
           env.save(entry, entry.result)
@@ -5216,7 +5238,7 @@ const listOps: ListOps = {
       ) {
         env.store(
           entry,
-          AsyncResult.success(out.pages, { timestamp: env.now() })
+          AsyncResult.success(pages, { timestamp: env.now() })
         )
         entry.hasMore = { result: entry.result!, value: out.hasMore }
         if (error !== undefined && Option.isSome(error)) {
@@ -5405,7 +5427,8 @@ const liveOps: LiveOps = {
     return Effect.andThen(
       Stream.runForEachArray(stream, (chunk) =>
         Effect.suspend(() => {
-          const value = chunk[env.settleOnce ? 0 : chunk.length - 1]
+          const raw = chunk[env.settleOnce ? 0 : chunk.length - 1]
+          const value = entities && entry.fetch === fetch ? entities.reconcile(entry, fetch, raw) : raw
           const result = AsyncResult.success(value, { timestamp: env.now() })
           if (entry.live === fetch) {
             // Save the live value without clearing a pending invalidation.
@@ -5611,6 +5634,15 @@ const buildCache = (
     const existing = queries.get(def.name)
     if (existing === undefined) {
       queries.set(def.name, def)
+      if (entities?.plan(def.success).unsupported) {
+        const problem: Problem = {
+          _tag: "UnsupportedEntity",
+          query: def.name,
+          message: "[Query] " + quote(def.name) +
+            " contains a QueryEntity inside an unsupported Schema wrapper. Those copies cannot follow record changes."
+        }
+        report(problem)
+      }
       if (
         !settleOnce && reactivity === undefined &&
         def.reactivityKeys !== undefined
@@ -5715,6 +5747,7 @@ const buildCache = (
     let byKey = index.get(def.name)
     if (byKey === undefined) index.set(def.name, byKey = new Map())
     byKey.set(argsKey, entry)
+    entities?.attach(invalidations, entry)
     if (adopting && def.persist) unrestored.add(entry)
     return entry
   }
@@ -5757,6 +5790,11 @@ const buildCache = (
   const drainKey = (entry: Entry): string => quote(entry.def.name) + entry.argsKey
   const logKeyOf = (entry: Entry): string => entry.logKey ??= entry.def.logKey(entry.args, entry.argsKey)
 
+  const entryRef = (entry: Entry): AwaitedEntry => ({
+    query: entry.def.name,
+    logKey: logKeyOf(entry)
+  })
+
   // -- builds -----------------------------------------------------------------
   const buildOf = (fetcher: Fetcher): Build => {
     let build = (fetcher as { readonly [BuildTypeId]?: Build })[BuildTypeId]
@@ -5779,19 +5817,14 @@ const buildCache = (
     }
     return build
   }
-  /** The build the cache uses when it asks itself: the earliest live watcher's, then a waiter's. */
-  const survivingBuild = (entry: Entry): Build | undefined => {
-    for (const watcher of entry.watchers) {
-      if (!watcher.build.closed) return watcher.build
+  const openBuild = (owners: Iterable<{ readonly build: Build }>): Build | undefined => {
+    for (const { build } of owners) {
+      if (!build.closed) return build
     }
-    for (const waiter of entry.waiters) {
-      if (!waiter.build.closed) return waiter.build
-    }
-    for (const waiter of entry.moreWaiters) {
-      if (!waiter.build.closed) return waiter.build
-    }
-    return undefined
   }
+  /** The build the cache uses when it asks itself: the earliest live watcher's, then a waiter's. */
+  const survivingBuild = (entry: Entry): Build | undefined =>
+    openBuild(entry.watchers) ?? openBuild(entry.waiters) ?? openBuild(entry.moreWaiters)
 
   // -- state ------------------------------------------------------------------
   const evaluateStaleTime = (entry: Entry, result: Settled): number => {
@@ -5818,6 +5851,7 @@ const buildCache = (
   const setResult = (entry: Entry, result: Settled, settledAt: number): void => {
     entry.result = result
     entry.settledAt = settledAt
+    entities?.attach(invalidations, entry)
     entry.staleMs = evaluateStaleTime(entry, result)
     entry.interval = undefined
   }
@@ -5854,7 +5888,7 @@ const buildCache = (
       try {
         value = applyPatch(
           rec.patch,
-          entry.def.name,
+          entry.def,
           entry.argsKey,
           entry.args,
           value
@@ -5869,7 +5903,8 @@ const buildCache = (
         waiting: server.waiting,
         timestamp: server.timestamp
       }),
-      patched: true
+      patched: true,
+      change: entities?.origin(entry)
     }
   }
   /**
@@ -5877,6 +5912,7 @@ const buildCache = (
    * `clearSuccess` removed hears of it.
    */
   const emit = (entry: Entry): void => {
+    entities?.attach(invalidations, entry)
     if (entry.watchers.size === 0) return
     const server = view(entry)
     const more = moreOf(entry)
@@ -5905,7 +5941,7 @@ const buildCache = (
       watcher.last = result
       watcher.lastPatched = patched
       watcher.lastMore = more
-      watcher.onChange(result, patched, more)
+      watcher.onChange(result, patched, more, patchedView?.change)
     }
   }
   const emitFetch = (
@@ -6342,6 +6378,7 @@ const buildCache = (
       }
     }
     emit(entry)
+    if (entities?.stale.delete(entry)) invalidateEntry(entry)
     if (!stored) rearmInterval(entry)
     afterQuiet(entry)
   }
@@ -6376,7 +6413,9 @@ const buildCache = (
     let defect: Cause.Cause<never> | undefined
     let stored = false
     if (exit._tag === "Success") {
-      store(entry, AsyncResult.success(exit.value, { timestamp: now() }))
+      const value = entities ? entities.reconcile(entry, fetch, exit.value) : exit.value
+      if (entities && value !== exit.value) exit = Exit.succeed(value)
+      store(entry, AsyncResult.success(value, { timestamp: now() }))
       stored = true
     } else if (Cause.hasDies(exit.cause)) {
       defect = markDefect(entry, exit.cause)
@@ -6414,13 +6453,7 @@ const buildCache = (
     }
     for (const shared of Array.from(sharedFetches)) {
       if (shared.build !== build) continue
-      let next: Build | undefined
-      for (const caller of shared.callers) {
-        if (!caller.build.closed) {
-          next = caller.build
-          break
-        }
-      }
+      const next = openBuild(shared.callers)
       if (next === undefined) {
         endShared(shared, Exit.interrupt())
       } else {
@@ -6751,29 +6784,26 @@ const buildCache = (
     return entry === undefined ? AsyncResult.initial() : view(entry)
   }
 
-  /** Waits for a caller-only fetch, joining the one in flight. */
-  const getShared = (entry: Entry, build: Build): Effect.Effect<any, any> =>
+  /** Join a caller-only fetch under a live patch, otherwise wait for the stored result. */
+  const waitForFetch = (entry: Entry, build: Build, shared: boolean): Effect.Effect<any, any> =>
     Effect.callback<any, any>((resume) => {
       const waiter: Waiter = { build, resume, shared: undefined }
-      if (entry.shared === undefined) {
-        startShared(entry, build, [waiter], false)
+      if (shared) {
+        resetIdle(entry)
+        if (entry.shared === undefined) {
+          startShared(entry, build, [waiter], false)
+        } else {
+          waiter.shared = entry.shared
+          entry.shared.callers.add(waiter)
+        }
       } else {
-        waiter.shared = entry.shared
-        entry.shared.callers.add(waiter)
+        entry.waiters.add(waiter)
+        cancelIdle(entry)
+        // During a list's append, the walk it waits for is owed.
+        if (entry.fetch?.append) entry.owed ??= "get"
+        // A reconnecting stream's next element answers it.
+        if (entry.live === undefined) ensureFetch(entry, "get", build)
       }
-      return Effect.sync(() => leave(entry, waiter))
-    })
-
-  /** Waits for the stored fetch, starting one when none is in flight. */
-  const getStored = (entry: Entry, build: Build): Effect.Effect<any, any> =>
-    Effect.callback<any, any>((resume) => {
-      const waiter: Waiter = { build, resume, shared: undefined }
-      entry.waiters.add(waiter)
-      cancelIdle(entry)
-      // During a list's append, the walk it waits for is owed.
-      if (entry.fetch?.append) entry.owed ??= "get"
-      // A reconnecting stream's next element answers it.
-      if (entry.live === undefined) ensureFetch(entry, "get", build)
       return Effect.sync(() => leave(entry, waiter))
     })
 
@@ -6831,27 +6861,15 @@ const buildCache = (
       }
       const entry = ensureEntry(registered, args, argsKey)
       const result = entry.result
-      if (result !== undefined && (inWindow(entry) || settleOnce)) {
+      const reconnecting = entry.live?.reconnecting
+      if (
+        result !== undefined &&
+        (inWindow(entry) || settleOnce || (!reconnecting && result._tag === "Success" && !isStale(entry)))
+      ) {
         resetIdle(entry)
         return settledEffect(result)
       }
-      const build = buildOf(fetcher)
-      if (entry.live?.reconnecting) return getStored(entry, build)
-      if (hasLive(entry)) {
-        resetIdle(entry)
-        // A live patch only registers over a Success, and no stored fetch runs under it.
-        if (
-          result !== undefined && result._tag === "Success" && !isStale(entry)
-        ) return Effect.succeed(result.value)
-        return getShared(entry, build)
-      }
-      if (
-        result !== undefined && result._tag === "Success" && !isStale(entry)
-      ) {
-        resetIdle(entry)
-        return Effect.succeed(result.value)
-      }
-      return getStored(entry, build)
+      return waitForFetch(entry, buildOf(fetcher), !reconnecting && hasLive(entry))
     })
 
   const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited) => {
@@ -6912,26 +6930,42 @@ const buildCache = (
     if (data.patched) return false
     // Seeding may wait for a Layer. Check the same revision again when it is ready.
     const saved = data.revision ??= revision
-    return data.argsKey === undefined || invalidatedAt(data.def, data.argsKey) <= saved
+    if (data.argsKey === undefined) return true
+    if (
+      entities && data.result?._tag === "Success" &&
+      entities.superseded(invalidations, data.def.success, data.result.value, saved)
+    ) return false
+    return invalidatedAt(data.def, data.argsKey) <= saved
   }
   // Live entries handle their own persistence. Remove expired matches before
   // applying writes, since a fresh write can itself have a zero idle TTL.
   const clearExpired = (targets: Targets): void => {
-    persistence?.removeWhere((name, tags, argsKey) =>
-      targetsHit(targets, name, tags, argsKey) && !index.get(name)?.has(argsKey)
+    const records = persistence && entities && targets.records && new Set(targets.records.map((op) => op.key))
+    persistence?.removeWhere((name, tags, argsKey, keys) =>
+      (targetsHit(targets, name, tags, argsKey) ||
+        records !== undefined && keys?.some((key) => records.has(key)) === true) &&
+      !index.get(name)?.has(argsKey)
     )
   }
+  const hits = (targets: Targets, entry: Entry) =>
+    targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey) ||
+    entities !== undefined && targets.records?.some((op) =>
+          entry.result?._tag === "Success" && entities!.matches(entry.def.success, entry.result.value, op)
+        ) === true
   /** Target resolution, written over the predicate: every entry it hits. A tag drops every raw entry. */
-  const resolve = (targets: Targets): Set<Entry> => {
+  const resolve = (targets: Targets, issue = 0): Set<Entry> => {
     const at = ++queryCore.sequence.last
     for (const name of targets.queries) invalidations.set(quote(name), at)
     for (const [name, keys] of targets.entries) {
       for (const key of keys) invalidations.set(quote(name) + key, at)
     }
+    if (entities && targets.records) {
+      for (const op of targets.records) entities.mark(invalidations, op.key, at, issue)
+    }
     for (const tag of targets.tags) invalidations.set("#" + tag, at)
     const out = new Set<Entry>()
     for (const entry of allEntries()) {
-      if (targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)) {
+      if (hits(targets, entry)) {
         out.add(entry)
       }
     }
@@ -7096,16 +7130,18 @@ const buildCache = (
   const applyWrites = (
     run: Run,
     writes: ReadonlyArray<Write>,
-    skipped: Set<Entry>
+    skipped: Set<Entry>,
+    declared: Targets
   ): Set<Entry> => {
     const fresh = new Set<Entry>()
     for (const set of writes) {
+      if (isRecord(set)) continue
       const def = register(defOf(set.query))
       const argsKey = argsKeyOf(set)
       const existing = lookup(def, argsKey)
       if (
         existing !== undefined && existing.born <= run.startSeq &&
-        !targetsHit(run.targets, def.name, def.tags, argsKey)
+        !hits(run.targets, existing)
       ) {
         const logKey = logKeyOf(existing)
         report(
@@ -7122,7 +7158,10 @@ const buildCache = (
       const entry = existing ?? ensureEntry(def, set.args, argsKey)
       // A run issued later has already reached the entry: this answer may be the older one, so it isn't stored,
       // and the entry is invalidated.
-      if (entry.reached > run.issue) {
+      if (
+        entry.reached > run.issue ||
+        entities?.outdated(invalidations, entry, set.value, run.issue)
+      ) {
         skipped.add(entry)
         continue
       }
@@ -7145,6 +7184,21 @@ const buildCache = (
       storeWrite(entry, set.value, isFresh, run.span)
       if (isFresh) fresh.add(entry)
     }
+    entities?.commit(invalidations, run, writes, allEntries, (entry, value, covered) => {
+      if (value === undefined || entry.result?._tag !== "Success") {
+        skipped.add(entry)
+        return
+      }
+      // Only matching copies are confirmed. Keep membership invalidations
+      // and unrelated held patches until a fetch confirms the request.
+      if (covered && entry.touched <= run.startSeq && !hits(declared, entry)) fresh.add(entry)
+      else skipped.add(entry)
+      // Changing one row does not settle the request or renew its timers.
+      entry.result = AsyncResult.success(value, { timestamp: entry.result.timestamp })
+      save(entry, entry.result)
+      emit(entry)
+      afterQuiet(entry)
+    })
     return fresh
   }
   const beginRun: CacheInternals["beginRun"] = (runOptions) => {
@@ -7154,62 +7208,39 @@ const buildCache = (
     const targets = optimistic.length === 0
       ? declared
       : compileTargets(runOptions.invalidates, optimistic)
-    // Open streams need explicit invalidation; a patch alone doesn't reopen them.
-    const reopened = (): Set<Entry> => {
-      const hit = resolve(targets)
-      if (declared === targets) return hit
-      for (const entry of hit) {
-        if (
-          entry.live !== undefined &&
-          !targetsHit(declared, entry.def.name, entry.def.tags, entry.argsKey)
-        ) hit.delete(entry)
+    // Check the first application in issue order before registering any patch.
+    // A record may appear in many entries, and several patches can hit the same one.
+    const planned = new Map<Entry, {
+      readonly patches: Array<Patch>
+      readonly before: ReturnType<typeof materializedEncoding>
+      value: unknown
+      invalid: boolean
+    }>()
+    const plan = (entry: Entry | undefined, patch: Patch) => {
+      if (entry?.result?._tag !== "Success") return
+      if (isRecord(patch) && !entities!.matches(entry.def.success, entry.result.value, patch)) return
+      let state = planned.get(entry)
+      if (!state) {
+        state = {
+          patches: [],
+          before: materializedEncoding(entry),
+          value: (patchedViewOf(entry, entry.result).result as AsyncResult.Success<any, any>).value,
+          invalid: false
+        }
+        planned.set(entry, state)
       }
-      return hit
+      state.patches.push(patch)
+      state.value = applyPatch(patch, entry.def, entry.argsKey, entry.args, state.value)
+      if (!isValidSuccess(entry, state.value)) state.invalid = true
     }
-    // A patch over an entry with no Success isn't registered, silently.
-    const planned: Array<{ readonly entry: Entry; readonly patch: Patch }> = []
     for (const patch of optimistic) {
-      const def = register(defOf(patch.query))
-      if (patch._tag === "Patch") {
-        const entry = lookup(def, argsKeyOf(patch))
-        if (entry !== undefined && entry.result?._tag === "Success") {
-          planned.push({ entry, patch })
-        }
+      if (isRecord(patch)) {
+        for (const entry of allEntries()) plan(entry, patch)
       } else {
-        for (const entry of index.get(def.name)?.values() ?? []) {
-          if (entry.result?._tag === "Success") planned.push({ entry, patch })
-        }
+        const def = register(defOf(patch.query))
+        if (patch._tag === "Patch") plan(lookup(def, argsKeyOf(patch)), patch)
+        else for (const entry of index.get(def.name)?.values() ?? []) plan(entry, patch)
       }
-    }
-    // First application is all-or-nothing: a throw here leaves nothing registered.
-    const values = new Map<Entry, unknown>()
-    const before = new Map<Entry, { readonly encoded: unknown } | undefined>()
-    const invalid = new Set<Entry>()
-    for (const { entry, patch } of planned) {
-      if (!values.has(entry)) {
-        const server = (entry.result as AsyncResult.Success<any, any>).value
-        // Materialized: an encoding can share parts with the value, such as under `Schema.Any`.
-        before.set(
-          entry,
-          materializedEncoding(() => entry.def.codec().encodeSuccess(server))
-        )
-        values.set(
-          entry,
-          (patchedViewOf(entry, entry.result!) as {
-            readonly result: AsyncResult.Success<any, any>
-          })
-            .result.value
-        )
-      }
-      const next = applyPatch(
-        patch,
-        entry.def.name,
-        entry.argsKey,
-        entry.args,
-        values.get(entry)
-      )
-      values.set(entry, next)
-      if (!isValidSuccess(entry, next)) invalid.add(entry)
     }
     const run: Run = {
       command: runOptions.command,
@@ -7219,44 +7250,32 @@ const buildCache = (
       started: false,
       done: false,
       span: undefined,
-      entries: new Set()
+      entries: new Set(planned.keys())
     }
-    for (const { entry, patch } of planned) {
-      entry.patches.push({ run, patch, live: true })
-      run.entries.add(entry)
+    entities?.begin(invalidations, run, optimistic, runOptions.issued)
+    for (const [entry, { patches }] of planned) {
+      for (const patch of patches) entry.patches.push({ run, patch, live: true })
     }
-    for (const entry of run.entries) {
+    const patchProblem = (entry: Entry, problem: typeof PatchInvalid | typeof PatchMutated, reason: string) => {
       const logKey = logKeyOf(entry)
-      if (invalid.has(entry)) {
-        report(
-          new PatchInvalid({
-            query: entry.def.name,
-            logKey,
-            command: run.command,
-            message: "[Query] a patch of " + quote(run.command) + " on " +
-              quote(entry.def.name) + " at " + logKey +
-              " made a value the query's success Schema rejects. It is used as is."
-          })
-        )
+      report(
+        new problem({
+          query: entry.def.name,
+          logKey,
+          command: run.command,
+          message: "[Query] a patch of " + quote(run.command) + " on " +
+            quote(entry.def.name) + " at " + logKey + reason
+        })
+      )
+    }
+    for (const [entry, { before, invalid }] of planned) {
+      if (invalid) {
+        patchProblem(entry, PatchInvalid, " made a value the query's success Schema rejects. It is used as is.")
       }
-      const encoded = before.get(entry)
-      if (encoded !== undefined && entry.result?._tag === "Success") {
-        const value = entry.result.value
-        const after = materializedEncoding(() => entry.def.codec().encodeSuccess(value))
-        if (
-          after !== undefined && !equalsOrTrue(encoded.encoded, after.encoded)
-        ) {
-          report(
-            new PatchMutated({
-              query: entry.def.name,
-              logKey,
-              command: run.command,
-              message: "[Query] a patch of " + quote(run.command) + " on " +
-                quote(entry.def.name) + " at " +
-                logKey +
-                " changed the value it was given. A patch must return a new value."
-            })
-          )
+      if (before) {
+        const after = materializedEncoding(entry)
+        if (after && !equalsOrTrue(before.encoded, after.encoded)) {
+          patchProblem(entry, PatchMutated, " changed the value it was given. A patch must return a new value.")
         }
       }
       // No stored fetch runs on an entry with a live patch. `get` callers waiting on it get a caller-only fetch.
@@ -7274,7 +7293,7 @@ const buildCache = (
         if (entry.waiters.size > 0) {
           const waiters = Array.from(entry.waiters)
           entry.waiters.clear()
-          const build = waiters.find((waiter) => !waiter.build.closed)?.build
+          const build = openBuild(waiters)
           if (build === undefined) {
             for (const waiter of waiters) waiter.resume(Exit.interrupt())
           } else {
@@ -7288,10 +7307,51 @@ const buildCache = (
     let awaited: Await | undefined
     let awaitedEntries: ReadonlyArray<AwaitedEntry> | undefined
     let appliedAt: number | undefined
-    const entryRef = (entry: Entry): AwaitedEntry => ({
-      query: entry.def.name,
-      logKey: logKeyOf(entry)
-    })
+    const finish = (exit: RunExit) => {
+      if (run.done) return
+      run.done = true
+      // A run may outlive the cache.
+      entities?.finish(invalidations, run)
+      if (disposed) return
+      const success = exit._tag === "Success"
+      if (exit._tag !== "Stopped") clearExpired(targets)
+      for (const entry of run.entries) {
+        if (success) {
+          for (const patch of entry.patches) {
+            if (patch.run === run) patch.live = false
+          }
+        } else {
+          entry.patches = entry.patches.filter((patch) => patch.run !== run)
+        }
+      }
+      const skipped = new Set<Entry>()
+      const fresh = success ? applyWrites(run, exit.writes, skipped, declared) : undefined
+      const invalidated: Array<Entry> = []
+      if (!settleOnce && exit._tag !== "Stopped") {
+        // A failed Command may still have landed its server write.
+        const hit = resolve(targets, run.issue)
+        for (const entry of skipped) hit.add(entry)
+        for (const entry of hit) {
+          // A patch alone doesn't reopen a stream. A skipped write always needs confirmation.
+          if (!skipped.has(entry) && (fresh?.has(entry) || (entry.live && !hits(declared, entry)))) continue
+          if (run.issue > entry.reached) entry.reached = run.issue
+          invalidateEntry(entry, "invalidation", run.span)
+          invalidated.push(entry)
+        }
+      }
+      for (const entry of run.entries) settleRunEntry(entry)
+      if (success && runOptions.afterRefetch === true) {
+        // A watcher that comes later doesn't join the awaited set.
+        const entries = new Set(
+          invalidated.filter((entry) => entry.watchers.size > 0 && owesRefetch(entry))
+        )
+        awaitedEntries = Array.from(entries, entryRef)
+        appliedAt = now()
+        if (entries.size > 0) {
+          awaits.add(awaited = { entries, listener: undefined })
+        }
+      }
+    }
     const handle: RunHandle = {
       command: run.command,
       run: (body, writes, span) => runBody(handle, body, writes, span),
@@ -7306,7 +7366,10 @@ const buildCache = (
         }
       },
       sinceApplied: () => appliedAt === undefined ? 0 : now() - appliedAt,
-      invalidates: (def, argsKey) => targetsHit(targets, def.name, def.tags, argsKey),
+      invalidates: (def, argsKey) => {
+        const entry = entities && lookup(def, argsKey)
+        return entry ? hits(targets, entry) : targetsHit(targets, def.name, def.tags, argsKey)
+      },
       start: (span) => {
         if (run.started || run.done) return
         run.started = true
@@ -7314,59 +7377,7 @@ const buildCache = (
         run.span = span
       },
       isStarted: () => run.started && !run.done,
-      finish: (exit) => {
-        if (run.done) return
-        run.done = true
-        // A run may outlive the cache.
-        if (disposed) return
-        if (exit._tag !== "Stopped") clearExpired(targets)
-        if (exit._tag === "Success") {
-          for (const entry of run.entries) {
-            for (const patch of entry.patches) {
-              if (patch.run === run) patch.live = false
-            }
-          }
-          const skipped = new Set<Entry>()
-          const fresh = applyWrites(run, exit.writes, skipped)
-          const invalidated: Array<Entry> = []
-          if (!settleOnce) {
-            const hit = reopened()
-            for (const entry of skipped) hit.add(entry)
-            for (const entry of hit) {
-              // Only a write stored fresh is left out of its run's own invalidation.
-              if (fresh.has(entry)) continue
-              if (run.issue > entry.reached) entry.reached = run.issue
-              invalidateEntry(entry, "invalidation", run.span)
-              invalidated.push(entry)
-            }
-          }
-          if (runOptions.afterRefetch === true) {
-            // Fixed now: a watcher that comes later doesn't join, and an unwatched refetch isn't awaited.
-            for (const entry of run.entries) settleRunEntry(entry)
-            const entries = new Set(
-              invalidated.filter((entry) => entry.watchers.size > 0 && owesRefetch(entry))
-            )
-            awaitedEntries = Array.from(entries, entryRef)
-            appliedAt = now()
-            if (entries.size > 0) {
-              awaits.add(awaited = { entries, listener: undefined })
-            }
-            return
-          }
-        } else {
-          for (const entry of run.entries) {
-            entry.patches = entry.patches.filter((patch) => patch.run !== run)
-          }
-          if (exit._tag === "Failure" && !settleOnce) {
-            // A failed run may still have landed its server write, so an older answer is no longer the latest.
-            for (const entry of reopened()) {
-              if (run.issue > entry.reached) entry.reached = run.issue
-              invalidateEntry(entry, "invalidation", run.span)
-            }
-          }
-        }
-        for (const entry of run.entries) settleRunEntry(entry)
-      }
+      finish: runOptions.wrapFinish?.(finish) ?? finish
     }
     return handle
   }
@@ -7430,6 +7441,10 @@ const buildCache = (
         decodeFailed(def, def.logKey(args, argsKey))
         continue
       }
+      if (
+        entities !== undefined && result._tag === "Success" &&
+        entities.superseded(invalidations, def.success, result.value, 0)
+      ) continue
       const entry = existing ?? ensureEntry(def, args, argsKey)
       unrestored.delete(entry)
       // It ages from the client's mount. Under `static` its age is unknown: stale unless never stale by age.
@@ -7493,6 +7508,7 @@ const buildCache = (
       if (saved === undefined) continue
       if (result === undefined) {
         entry.result = saved
+        entities?.attach(invalidations, entry)
         entry.settledAt = now()
         entry.invalidated = true
       } else {
@@ -7698,6 +7714,7 @@ const buildCache = (
     entry.settledAt = now()
     entry.invalidated = true
     afterQuiet(entry)
+    entities?.attach(invalidations, entry)
     return true
   }
 
@@ -7786,7 +7803,7 @@ const buildCache = (
         if (entry.result !== undefined) continue
         const missed = entry.fetch !== undefined ||
           (!fetches && !offServer(entry.def) && (entry.watchers.size > 0 || entry.waiters.size > 0))
-        if (missed) out.push({ query: entry.def.name, logKey: logKeyOf(entry) })
+        if (missed) out.push(entryRef(entry))
       }
       return out
     },
@@ -7797,8 +7814,7 @@ const buildCache = (
         const trigger = entry.fetch?.trigger ?? entry.deferred
         if (trigger === undefined) continue
         out.push({
-          query: entry.def.name,
-          logKey: logKeyOf(entry),
+          ...entryRef(entry),
           status: entry.fetch !== undefined ? "running" : "held",
           trigger
         })

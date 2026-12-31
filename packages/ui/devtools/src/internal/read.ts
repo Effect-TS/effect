@@ -167,7 +167,7 @@ export const labelOf = (entry: Entry): Label => {
     case "FetchStarted":
       return { text: "FetchStarted", detail: entry.query }
     case "QueryChanged":
-      return { text: "QueryChanged", detail: entry.name }
+      return { text: "QueryChanged", detail: entry.run ? entry.name + " " + entry.run.phase : entry.name }
     case "Failed":
       return {
         text: "Failed",

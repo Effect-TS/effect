@@ -180,6 +180,37 @@ describe("Inspector", () => {
     assert.strictEqual(run.reason, undefined)
   })
 
+  it("links a query change back to the issuing Command before it starts", () => {
+    const inspector = Inspector.make()
+    const base = { session: "s", path: "/App", instance: 1, component: "App", at: 0 }
+    inspector.ingest([
+      {
+        ...base,
+        _tag: "Update",
+        seq: 1,
+        source: { _tag: "Dispatch" },
+        message: null,
+        props: null,
+        model: null,
+        commands: [{ _tag: "Effect", name: "Hold", group: null, args: null }],
+        events: [],
+        lists: [],
+        sends: []
+      },
+      {
+        ...base,
+        _tag: "QueryChanged",
+        seq: 2,
+        name: "albums",
+        result: [],
+        run: { issued: { seq: 1, index: 0 }, phase: "optimistic" }
+      }
+    ])
+    const session = inspector.sessions()[0]
+    assert.deepStrictEqual(session.back(2), [{ rel: "issued", seq: 1, index: 0 }])
+    assert.deepStrictEqual(session.forward(1), [{ rel: "issued", seq: 2, index: 0 }])
+  })
+
   it("keeps each interruption reason, and gives no start to a run the log has none for", () => {
     const base = { session: "s", path: "/App", instance: 1, component: "App" }
     const reasons = ["interrupt", "switch", "unmount", "layer", "self"] as const

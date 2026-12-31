@@ -196,7 +196,7 @@ class Runs implements Kernel.Runs {
     const command = run.command
     if (run.handle !== undefined) {
       try {
-        run.handle = queryCore.loaded!.run.rebindRun(inst.tree, ctx, run.handle, command)
+        run.handle = queryCore.loaded!.run.rebindRun(inst.tree, ctx, run.handle, command, run.issued)
       } catch (error) {
         run.handle = undefined
         this.remove(run)
@@ -563,7 +563,7 @@ const beginEarly = (tree: Kernel.Tree): void => {
   early.delete(tree)
   tree.cached = undefined
   for (const [run, at] of runs) {
-    run.handle = queryCore.loaded!.run.beginRun(at, run.command)
+    run.handle = queryCore.loaded!.run.beginRun(at, run.command, run.issued)
     if (run.span !== undefined) run.handle.start(run.span)
   }
 }
@@ -592,7 +592,7 @@ export const issue = (
   if (command.service !== undefined && queryCore.loaded !== undefined) {
     try {
       // Resolving the cache begins the tree's early runs first.
-      handle = queryCore.loaded.run.beginRun(inst, command)
+      handle = queryCore.loaded.run.beginRun(inst, command, issued)
     } catch (error) {
       return failBegin(inst, command, error)
     }

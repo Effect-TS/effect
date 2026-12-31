@@ -14,8 +14,9 @@
  *   `get` refetches immediately, and a failed refetch keeps the saved value as
  *   `previousSuccess` (including fetches that fail before hydration adoption).
  * - `Query.clearSuccess` removes the saved entry without the write delay.
- * - With `clearOnInvalidate: true`, invalidation removes matching idle results
- *   even after the in-memory entries have expired.
+ * - With `clearOnInvalidate: true`, the store saves tags and record keys
+ *   alongside each result so invalidation can remove matching idle results
+ *   even before the query registers after a reload.
  * - Successes from fetches, stream emissions, Command `writes`, and infinite
  *   query `loadMore`/`reset` are saved. Optimistic patches and Failures are not.
  *   Writes batch for one second while visible. Hiding the app or saving while
@@ -108,7 +109,7 @@ interface Saved {
   /** When the Layer saved it, for `maxAge`. */
   readonly savedAt: number
   /** Present only for `clearOnInvalidate`: what an invalidation matches, even before the query registers. */
-  readonly target?: readonly [query: string, tags: ReadonlyArray<string>, argsKey: string] | undefined
+  readonly target?: queryCore.PersistedTarget | undefined
 }
 
 const parse = (text: string | undefined): Saved | undefined => {
@@ -251,14 +252,19 @@ export const layerKvs = (options: {
         save: (def, argsKey, result, report) => {
           if (result._tag !== "Success" || !persisted(def)) return
           let value: unknown
+          let records: ReadonlyArray<string> | undefined
           try {
             value = def.codec().encodeSuccess(result.value)
+            if (def.clearOnInvalidate && queryCore.entities) {
+              const index = queryCore.entities.plan(def.success).index(result.value)
+              if (index?.size) records = Array.from(index.keys())
+            }
           } catch {
             return report(failed(def.name, "encode"))
           }
           const key = keyOf(def.name, argsKey)
           saved.set(key, {
-            target: def.clearOnInvalidate ? [def.name, def.tags, argsKey] : undefined,
+            target: def.clearOnInvalidate ? [def.name, def.tags, argsKey, records] : undefined,
             version: options.version,
             value,
             timestamp: result.timestamp,

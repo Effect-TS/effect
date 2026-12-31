@@ -49,6 +49,12 @@ export * as Query from "./Query.ts"
 
 /**
  * @stability experimental
+ * @since 4.2.4
+ */
+export * as QueryEntity from "./QueryEntity.ts"
+
+/**
+ * @stability experimental
  * @since 4.2.0
  */
 export * as QueryPersistence from "./QueryPersistence.ts"

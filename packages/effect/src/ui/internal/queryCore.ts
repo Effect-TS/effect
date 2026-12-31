@@ -15,6 +15,7 @@ import type * as Exit from "../../Exit.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Query from "../Query.ts"
 import type * as componentQueries from "./queries.ts"
+import type { operations } from "./queryEntities.ts"
 import type * as queryRun from "./queryRun.ts"
 
 /** A span's ids: `Command.SpanContext`, and what the cache keeps of a span. */
@@ -389,6 +390,14 @@ export interface LateServer {
   ) => void
 }
 
+/** @internal */
+export type PersistedTarget = readonly [
+  query: string,
+  tags: ReadonlyArray<string>,
+  argsKey: string,
+  records: ReadonlyArray<string> | undefined
+]
+
 /**
  * Persistence backend for `persist` queries, provided by `QueryPersistence`.
  *
@@ -408,10 +417,8 @@ export interface Persistence {
   ) => void
   /** Without delay. By name: a hydrated entry's query may not have registered yet. */
   readonly remove: (query: string, argsKey: string) => void
-  /** Only matches entries saved with `clearOnInvalidate`. */
-  readonly removeWhere: (
-    matches: (query: string, tags: ReadonlyArray<string>, argsKey: string) => boolean
-  ) => void
+  /** Only searches entries saved with `clearOnInvalidate`. */
+  readonly removeWhere: (matches: (...target: PersistedTarget) => boolean) => void
   readonly flush: () => void
 }
 
@@ -506,4 +513,12 @@ export const canonical = (u: unknown): string => {
     return "{" + parts.join(",") + "}"
   }
   throw new NonJsonLeaf(u)
+}
+
+/** @internal */
+export let entities: typeof operations | undefined
+
+/** @internal */
+export const enableEntities = (ops: typeof operations): void => {
+  entities = ops
 }

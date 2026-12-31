@@ -485,6 +485,9 @@ const makeSession = (
         mounts.delete(entry.started)
         return
       }
+      case "QueryChanged":
+        if (entry.run) link(seq, "issued", entry.run.issued.seq, entry.run.issued.index)
+        return
       case "CommandStarted": {
         link(seq, "issued", entry.issued.seq, entry.issued.index)
         const key = runKey(entry.issued)

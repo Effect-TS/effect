@@ -18,7 +18,7 @@ import type { Duration } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Query, QueryPersistence } from "effect/ui"
+import { Query, QueryEntity, QueryPersistence } from "effect/ui"
 import { TestHost, TestQuery } from "effect/ui/testing"
 
 const User = Schema.Struct({ id: Schema.String, name: Schema.String })
@@ -1020,6 +1020,38 @@ describe("Query", () => {
         const back = yield* watch(GetUser.changes(args))
         yield* advance(10)
         assert.deepStrictEqual(back.seen, ["Carol"])
+      }).pipe(Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
+  it.effect("record invalidation clears only matching persisted results across reloads", () => {
+    const Person = QueryEntity.make("Person", { schema: User, key: "id" })
+    class Search extends Query.Service<Search>()("users/Search", {
+      args: { name: Schema.String },
+      success: Schema.Array(Person),
+      staleTime: "Infinity",
+      clearOnInvalidate: true,
+      persist: true
+    }) {
+      static readonly layer = this.toLayer(({ name }) => Effect.succeed([{ id: name === "Ann" ? "1" : "2", name }]))
+    }
+    class Detail extends Query.Service<Detail>()("users/Detail", {
+      success: Person,
+      staleTime: "Infinity",
+      persist: true
+    }) {}
+    const ann = { name: "Ann" }
+    const bob = { name: "Bob" }
+    return Effect.gen(function*() {
+      const session = yield* persisted(
+        Layer.merge(Search.layer, Detail.toLayer(() => Effect.succeed({ id: "1", ...ann })))
+      )
+      yield* Effect.all([Search.get(ann), Search.get(bob), Detail.get({})]).pipe(Effect.provide(session))
+      yield* Query.invalidate(QueryEntity.record(Person, "1")).pipe(Effect.provide(session))
+      yield* Effect.gen(function*() {
+        assert.deepStrictEqual(yield* Search.peek(ann), AsyncResult.initial())
+        assert.strictEqual((yield* Search.peek(bob))._tag, "Success")
+        assert.strictEqual((yield* Detail.peek({}))._tag, "Success")
       }).pipe(Effect.provide(session))
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
