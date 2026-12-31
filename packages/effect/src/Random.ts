@@ -555,24 +555,10 @@ function ISAAC_CSPRNG(userSeed?: string | number) {
   return { nextIntUnsafe, nextDoubleUnsafe }
 }
 
-/**
- * 32-bit addition with overflow handling (JavaScript numbers are 53-bit).
- *
- * Example: add32(0xFFFFFFFF, 0x00000001) = 0x00000000 (wraps around)
- */
+// Coerce both operands before adding so fractional and large seeds retain
+// their original low words. The sum of two signed 32-bit integers is exact.
 function add32(x: number, y: number): number {
-  // Add lower 16 bits separately to handle carry
-  // Example: x=0x12345678, y=0xABCDEF01
-  // lsb = (0x5678 + 0xEF01) = 0x14579
-  const lsb = (x & 0xffff) + (y & 0xffff)
-
-  // Add upper 16 bits + carry from lower addition
-  // msb = (0x1234 + 0xABCD + (0x14579 >>> 16)) = (0x1234 + 0xABCD + 0x1) = 0xBE02
-  const msb = (x >>> 16) + (y >>> 16) + (lsb >>> 16)
-
-  // Combine: upper 16 bits | lower 16 bits (masked to prevent double carry)
-  // return (0xBE02 << 16) | (0x14579 & 0xffff) = 0xBE024579
-  return (msb << 16) | (lsb & 0xffff)
+  return ((x | 0) + (y | 0)) | 0
 }
 
 const seedEncoder = new TextEncoder()
