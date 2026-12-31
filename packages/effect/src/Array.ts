@@ -2351,17 +2351,15 @@ export const zipWith: {
   <A, B, C>(self: NonEmptyReadonlyArray<A>, that: NonEmptyReadonlyArray<B>, f: (a: A, b: B) => C): NonEmptyArray<C>
   <B, A, C>(self: Iterable<A>, that: Iterable<B>, f: (a: A, b: B) => C): Array<C>
 } = dual(3, <B, A, C>(self: Iterable<A>, that: Iterable<B>, f: (a: A, b: B) => C): Array<C> => {
-  const as = fromIterable(self)
-  const bs = fromIterable(that)
-  if (isReadonlyArrayNonEmpty(as) && isReadonlyArrayNonEmpty(bs)) {
-    const out: NonEmptyArray<C> = [f(headNonEmpty(as), headNonEmpty(bs))]
-    const len = Math.min(as.length, bs.length)
-    for (let i = 1; i < len; i++) {
-      out[i] = f(as[i], bs[i])
-    }
-    return out
+  if (!Array.isArray(self) || !Array.isArray(that)) {
+    return Array.from(moduleIterable.zipWith(self, that, f))
   }
-  return []
+  const out: Array<C> = []
+  const len = Math.min(self.length, that.length)
+  for (let i = 0; i < len; i++) {
+    out.push(f(self[i], that[i]))
+  }
+  return out
 })
 
 /**
