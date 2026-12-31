@@ -12,6 +12,7 @@ import type * as Duration from "../../Duration.ts"
 import type * as Effect from "../../Effect.ts"
 import * as Equal from "../../Equal.ts"
 import type * as Exit from "../../Exit.ts"
+import * as Option from "../../Option.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Query from "../Query.ts"
 import type * as componentQueries from "./queries.ts"
@@ -412,7 +413,8 @@ export interface Persistence {
     def: ReturnType<typeof Query.defOf>,
     argsKey: string,
     result: AsyncResult.AsyncResult<any, any>,
-    report: (problem: Query.Problem.Any) => void
+    report: (problem: Query.Problem.Any) => void,
+    existingOnly: boolean
   ) => void
   /** Without delay. By name: a hydrated entry's query may not have registered yet. */
   readonly remove: (query: string, argsKey: string) => void
@@ -426,6 +428,26 @@ export const Persistence: Context.Reference<Persistence | undefined> = Context
   .Reference<Persistence | undefined>("effect/ui/Query/Persistence", {
     defaultValue: () => undefined
   })
+
+/**
+ * The success a reader can display, including after a failed refresh.
+ * @internal
+ */
+export const successOf = (result: AsyncResult.AsyncResult<any, any> | undefined) =>
+  result?._tag === "Success" ?
+    result
+    : result?._tag === "Failure"
+    ? Option.getOrUndefined(result.previousSuccess)
+    : undefined
+
+/** @internal */
+export const withSuccess = (
+  result: AsyncResult.AsyncResult<any, any> | undefined,
+  success: AsyncResult.Success<any, any>
+) =>
+  result?._tag === "Failure"
+    ? AsyncResult.failure(result.cause, { previousSuccess: Option.some(success), waiting: result.waiting })
+    : success
 
 /**
  * `Equal.equals`, except that two Failures also compare their previous

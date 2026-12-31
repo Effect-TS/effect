@@ -299,7 +299,7 @@ describe("QueryEntity", () => {
       assert.deepStrictEqual(yield* Detail.get({}), held)
     }).pipe(Effect.provide(Layer.merge(TestQuery.layer(), Detail.toLayer(() => Effect.succeed(held))))))
 
-  it.effect("reconciles the opening stream value and accepts subsequent updates", () => {
+  it.effect("reconciles the opening stream value after an optimistic hold and accepts subsequent updates", () => {
     class Open extends Query.StreamService<Open>()("Open", { success: Album }) {}
     const restocked = { ...a, copies: 5 }
     const stream = Stream.concat(
@@ -309,12 +309,37 @@ describe("QueryEntity", () => {
     return Effect.gen(function*() {
       const cache = Query.internals(yield* Query.Cache)
       const request = yield* Open.get({}).pipe(Effect.forkScoped({ startImmediately: true }))
-      cache.beginRun({ command: "Hold", invalidates: [] }).finish(confirmed)
+      yield* Open.changes({}).pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }))
+      cache.beginRun({ command: "Hold", invalidates: [], optimistic: [hold] }).finish(confirmed)
       yield* TestClock.adjust(1)
       assert.deepStrictEqual(yield* Fiber.join(request), held)
       yield* TestClock.adjust(1)
       assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Open.peek({})), restocked)
     }).pipe(Effect.provide(Layer.merge(TestQuery.layer(), Open.toLayer(() => stream))))
+  })
+
+  it.effect("optimism, rollback and confirmation update the last success without clearing the failure", () => {
+    class Saved extends Query.Service<Saved>()("Saved", { success: Album, error: Schema.String, staleTime: 0 }) {}
+    let online = true
+    return Effect.gen(function*() {
+      yield* Saved.get({})
+      online = false
+      yield* Effect.flip(Saved.get({}))
+      const cache = Query.internals(yield* Query.Cache)
+      const begin = () => cache.beginRun({ command: "Hold", invalidates: [], optimistic: [hold] })
+      const read = Effect.map(TestQuery.entry(Saved, {}), (entry) => Option.getOrThrow(AsyncResult.value(entry!.view)))
+      const pending = begin()
+      assert.deepStrictEqual(yield* read, { ...a, copies: 0 })
+      pending.finish({ _tag: "Failure" })
+      assert.deepStrictEqual(yield* read, a)
+      begin().finish(confirmed)
+      const result = yield* Saved.peek({})
+      assert.isTrue(AsyncResult.isFailure(result))
+      assert.deepStrictEqual(Option.getOrThrow(AsyncResult.value(result)), held)
+    }).pipe(Effect.provide(Layer.merge(
+      TestQuery.layer(),
+      Saved.toLayer(() => online ? Effect.succeed(a) : Effect.fail("offline"))
+    )))
   })
 
   it.effect("overlays an older in-flight response and rejects a pre-write history snapshot even after eviction", () =>

@@ -1,10 +1,11 @@
 /** @internal */
 import * as Option from "../../Option.ts"
+import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Schema from "../../Schema.ts"
 import * as AST from "../../SchemaAST.ts"
 import type * as MessageLog from "../MessageLog.ts"
 import type * as Query from "../Query.ts"
-import { type Cache as QueryCache, canonical, sequence } from "./queryCore.ts"
+import { type Cache as QueryCache, canonical, sequence, successOf, withSuccess } from "./queryCore.ts"
 
 export const identity = "~effect/ui/QueryEntity"
 
@@ -230,6 +231,14 @@ const apply = (
 type Cache = Map<string, number>
 type Entry = Query.Entry
 type Run = Query.Run
+type Success = AsyncResult.Success<any, any>
+
+const hits = (entry: Entry, records: Run["targets"]["records"]) => {
+  if (!records) return false
+  const success = successOf(entry.result)
+  return success !== undefined && records.some((op) => matches(entry.def.success, success.value, op))
+}
+
 type PatchRec = Entry["patches"][number]
 // Track confirmations on the run, including for entries that attach after the write.
 type Pending = Map<RecordPatch, Set<string>>
@@ -291,12 +300,14 @@ const begin = (cache: Cache, run: Run, optimistic: ReadonlyArray<Query.Patch>, i
 
 const attach = (cache: Cache, entry: Entry) => {
   const runs = pending.get(cache)
-  if (!runs?.size || entry.result?._tag !== "Success") return
+  if (!runs?.size) return
+  const success = successOf(entry.result)
+  if (!success) return
   for (const [run, patches] of runs) {
     if (run.done) continue
     for (const patch of patches.keys()) {
       if (
-        !matches(entry.def.success, entry.result.value, patch) ||
+        !matches(entry.def.success, success.value, patch) ||
         entry.patches.some((p) => p.run === run && p.patch === patch)
       ) continue
       entry.patches.push({ run, patch, live: true })
@@ -343,6 +354,8 @@ const reconcile = (entry: Entry, fetch: object, value: unknown) => {
   late.delete(fetch)
   for (const write of writes) {
     if (write._tag !== "Write") {
+      // Match open streams: only an explicit invalidation reopens one.
+      if (entry.def.live && write._tag === "RecordPatch") continue
       if (matches(entry.def.success, value, write)) stale.add(entry)
       continue
     }
@@ -370,7 +383,7 @@ const superseded = (cache: Cache, schema: Schema.Constraint, value: unknown, sin
 
 const outdated = (cache: Cache, entry: Entry, value: unknown, issue: number) =>
   superseded(cache, entry.def.success, value, issue, "!") ||
-  (entry.result?._tag === "Success" && superseded(cache, entry.def.success, entry.result.value, issue, "!"))
+  superseded(cache, entry.def.success, successOf(entry.result)?.value, issue, "!")
 
 // Apply all returned records to a given request before any watcher sees it.
 const commit = (
@@ -378,7 +391,9 @@ const commit = (
   run: Run,
   writes: ReadonlyArray<Query.Write>,
   entries: () => ReadonlyArray<Entry>,
-  store: (entry: Entry, value: unknown, covered: boolean) => void
+  skippedEntries: Set<Entry>,
+  save: (entry: Entry, success: Success, existingOnly: boolean) => void,
+  publish: (entry: Entry, covered: boolean) => void
 ) => {
   const sets = writes.filter((w) => w._tag === "RecordSet")
   if (!sets.length) return
@@ -395,7 +410,9 @@ const commit = (
     }
   }
   for (const entry of entries()) {
-    let value = entry.result?._tag === "Success" ? entry.result.value : undefined
+    const result = entry.result
+    const previous = successOf(result)
+    let value = previous?.value
     let changed = false
     let covered = true
     let skipped = false
@@ -427,9 +444,16 @@ const commit = (
       changed = true
       covered &&= result.covered
     }
-    if (changed || skipped) {
-      store(entry, changed ? value : undefined, covered && !skipped && !entry.patches.some((p) => p.run === run))
+    if (!changed || !result || !previous) {
+      if (skipped) skippedEntries.add(entry)
+      continue
     }
+    // Replace the visible copy without settling the request or renewing its timers.
+    const success = AsyncResult.success(value, previous)
+    entry.result = withSuccess(result, success)
+    // A refresh may still be pending or have failed after invalidation removed the saved result.
+    save(entry, success, entry.def.clearOnInvalidate === true && (entry.invalidated || result._tag === "Failure"))
+    publish(entry, covered && !skipped && !entry.patches.some((p) => p.run === run))
   }
 }
 
@@ -438,6 +462,7 @@ export const operations = {
   target,
   id,
   matches,
+  hits,
   apply,
   begin,
   origin,

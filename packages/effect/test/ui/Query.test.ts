@@ -1056,6 +1056,35 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
+  it.effect("writing another record during refetch cannot persist a cleared result again", () => {
+    const Person = QueryEntity.make("Person", { schema: User, key: "id" })
+    class People extends Query.Service<People>()("users/People", {
+      success: Schema.Array(Person),
+      staleTime: "Infinity",
+      persist: true,
+      clearOnInvalidate: true
+    }) {}
+    const people = [{ id: "1", name: "Ann" }, { id: "2", name: "Bob" }]
+    let online = true
+    const fetch = () => online ? Effect.succeed(people) : Effect.never
+    return Effect.gen(function*() {
+      const session = yield* persisted(People.toLayer(fetch))
+      yield* Effect.gen(function*() {
+        yield* People.get({})
+        const cache = Query.internals(yield* Query.Cache)
+        const handle = cache.watch(Query.defOf(People), {}, fetch, () => {})
+        online = false
+        yield* Query.invalidate(QueryEntity.record(Person, "1"))
+        cache.beginRun({ command: "Rename", invalidates: [] }).finish({
+          _tag: "Success",
+          writes: [QueryEntity.set(Person, { id: "2", name: "Robert" })]
+        })
+        handle.unregister()
+      }).pipe(Effect.provide(session))
+      assert.deepStrictEqual(yield* People.peek({}).pipe(Effect.provide(session)), AsyncResult.initial())
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
   it.effect("record invalidation clears a persisted success after a failed refresh", () => {
     const Person = QueryEntity.make("Person", { schema: User, key: "id" })
     class Detail extends Query.Service<Detail>()("users/Detail", {

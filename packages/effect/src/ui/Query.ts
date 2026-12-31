@@ -2587,8 +2587,9 @@ const copyBytes = (
  */
 const materializedEncoding = (entry: Entry): { readonly encoded: unknown } | undefined => {
   try {
-    if (entry.result?._tag === "Success") {
-      return { encoded: materialize(entry.def.codec().encodeSuccess(entry.result.value)) }
+    const success = queryCore.successOf(entry.result)
+    if (success) {
+      return { encoded: materialize(entry.def.codec().encodeSuccess(success.value)) }
     }
   } catch {
     return undefined
@@ -4939,14 +4940,7 @@ interface ListOps {
   ) => void
 }
 
-const listHeldPages = (entry: Entry): ReadonlyArray<unknown> => {
-  const result = entry.result
-  if (result === undefined) return []
-  if (result._tag === "Success") return result.value
-  return Option.isSome(result.previousSuccess)
-    ? result.previousSuccess.value.value
-    : []
-}
+const listHeldPages = (entry: Entry): ReadonlyArray<unknown> => queryCore.successOf(entry.result)?.value ?? []
 
 const listHasMoreOf = (entry: Entry): boolean => {
   const result = entry.result
@@ -5336,27 +5330,11 @@ const listOps: ListOps = {
     const registered = env.register(def)
     const entry = env.lookup(registered, registered.argsKey(args))
     if (entry === undefined) return
-    const result = entry.result
-    if (result?._tag === "Success" && result.value.length > 1) {
-      env.save(
-        entry,
-        entry.result = AsyncResult.success(result.value.slice(0, 1), {
-          timestamp: result.timestamp
-        })
-      )
-    } else if (
-      result?._tag === "Failure" && Option.isSome(result.previousSuccess)
-    ) {
-      const previous = result.previousSuccess.value
-      if (previous.value.length > 1) {
-        const first = AsyncResult.success(previous.value.slice(0, 1), {
-          timestamp: previous.timestamp
-        })
-        env.save(entry, first)
-        entry.result = AsyncResult.failure(result.cause, {
-          previousSuccess: Option.some(first)
-        })
-      }
+    const previous = queryCore.successOf(entry.result)
+    if (previous && previous.value.length > 1) {
+      const first = AsyncResult.success(previous.value.slice(0, 1), previous)
+      entry.result = queryCore.withSuccess(entry.result, first)
+      env.save(entry, first)
     }
     entry.moreError = undefined
     if (entry.target !== undefined) entry.target = 1
@@ -5880,10 +5858,11 @@ const buildCache = (
     entry: Entry,
     server: AsyncResult.AsyncResult<any, any>
   ): PatchedView => {
-    if (entry.patches.length === 0 || server._tag !== "Success") {
+    const success = entry.patches.length > 0 && queryCore.successOf(server)
+    if (!success) {
       return { result: server, patched: false }
     }
-    let value = server.value
+    let value = success.value
     for (const rec of entry.patches.slice()) {
       try {
         value = applyPatch(
@@ -5899,10 +5878,7 @@ const buildCache = (
     }
     if (entry.patches.length === 0) return { result: server, patched: false }
     return {
-      result: AsyncResult.success(value, {
-        waiting: server.waiting,
-        timestamp: server.timestamp
-      }),
+      result: queryCore.withSuccess(server, AsyncResult.success(value, success)),
       patched: true,
       change: entities?.origin(entry)
     }
@@ -6321,9 +6297,9 @@ const buildCache = (
       )
     }
   }
-  const save = (entry: Entry, result: Settled): void => {
+  const save = (entry: Entry, result: Settled, existingOnly = false): void => {
     if (persistence === undefined) return
-    persistence.save(entry.def, entry.argsKey, result, report)
+    persistence.save(entry.def, entry.argsKey, result, report, existingOnly)
     if (!visibility.get()) persistence.flush()
   }
   const removeSaved = (entry: Entry): void => {
@@ -6346,12 +6322,7 @@ const buildCache = (
    * holds a Failure with no previous Success on the server, or as a prefetch's handoff to its first watcher.
    */
   const storeFailure = (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger): boolean => {
-    const previous = entry.result
-    const previousSuccess = previous === undefined
-      ? Option.none<AsyncResult.Success<any, any>>()
-      : previous._tag === "Success"
-      ? Option.some(previous)
-      : previous.previousSuccess
+    const previousSuccess = Option.fromUndefinedOr(queryCore.successOf(entry.result))
     const handoff = entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
     if (handoff && trigger !== "prefetch") return false
     store(entry, AsyncResult.failure(cause, { previousSuccess }))
@@ -6947,12 +6918,9 @@ const buildCache = (
       !index.get(name)?.has(argsKey)
     )
   }
-  const hits = (targets: Targets, entry: Entry) => {
-    if (targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)) return true
-    if (!entities || !targets.records || !entry.result) return false
-    const value = Option.getOrUndefined(AsyncResult.value(entry.result))
-    return targets.records.some((op) => entities!.matches(entry.def.success, value, op))
-  }
+  const hits = (targets: Targets, entry: Entry) =>
+    targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey) ||
+    entities?.hits(entry, targets.records) === true
   /** Target resolution, written over the predicate: every entry it hits. A tag drops every raw entry. */
   const resolve = (targets: Targets, issue = 0): Set<Entry> => {
     const at = ++queryCore.sequence.last
@@ -7188,18 +7156,11 @@ const buildCache = (
       storeWrite(entry, set.value, isFresh, run.span)
       if (isFresh) fresh.add(entry)
     }
-    entities?.commit(invalidations, run, writes, allEntries, (entry, value, covered) => {
-      if (value === undefined || entry.result?._tag !== "Success") {
-        skipped.add(entry)
-        return
-      }
+    entities?.commit(invalidations, run, writes, allEntries, skipped, save, (entry, covered) => {
       // Only matching copies are confirmed. Keep membership invalidations
       // and unrelated held patches until a fetch confirms the request.
       if (covered && entry.touched <= run.startSeq && !hits(declared, entry)) fresh.add(entry)
       else skipped.add(entry)
-      // Changing one row does not settle the request or renew its timers.
-      entry.result = AsyncResult.success(value, { timestamp: entry.result.timestamp })
-      save(entry, entry.result)
       emit(entry)
       afterQuiet(entry)
     })
@@ -7221,14 +7182,16 @@ const buildCache = (
       invalid: boolean
     }>()
     const plan = (entry: Entry | undefined, patch: Patch) => {
-      if (entry?.result?._tag !== "Success") return
-      if (isRecord(patch) && !entities!.matches(entry.def.success, entry.result.value, patch)) return
+      if (!entry?.result) return
+      if (isRecord(patch)) {
+        if (!entities!.matches(entry.def.success, queryCore.successOf(entry.result)?.value, patch)) return
+      } else if (entry.result._tag !== "Success") return
       let state = planned.get(entry)
       if (!state) {
         state = {
           patches: [],
           before: materializedEncoding(entry),
-          value: (patchedViewOf(entry, entry.result).result as AsyncResult.Success<any, any>).value,
+          value: queryCore.successOf(patchedViewOf(entry, entry.result).result)!.value,
           invalid: false
         }
         planned.set(entry, state)
@@ -7505,21 +7468,13 @@ const buildCache = (
     // result, or under a Failure that has no previous Success.
     for (const entry of unrestored) {
       const result = entry.result
-      if (
-        entry.removed || result?._tag === "Success" ||
-        (result !== undefined && Option.isSome(result.previousSuccess))
-      ) continue
+      if (entry.removed || queryCore.successOf(result)) continue
       const saved = savedOf(entry.def, entry.argsKey)
       if (saved === undefined) continue
+      entry.result = queryCore.withSuccess(result, saved)
       if (result === undefined) {
-        entry.result = saved
-        entities?.attach(invalidations, entry)
         entry.settledAt = now()
         entry.invalidated = true
-      } else {
-        entry.result = AsyncResult.failure(result.cause, {
-          previousSuccess: Option.some(saved)
-        })
       }
       emit(entry)
     }

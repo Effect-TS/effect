@@ -249,8 +249,10 @@ export const layerKvs = (options: {
             return undefined
           }
         },
-        save: (def, argsKey, result, report) => {
+        save: (def, argsKey, result, report, existingOnly) => {
           if (result._tag !== "Success" || !persisted(def)) return
+          const key = keyOf(def.name, argsKey)
+          if (existingOnly && !saved.has(key)) return
           let value: unknown
           let records: ReadonlyArray<string> | undefined
           try {
@@ -262,7 +264,6 @@ export const layerKvs = (options: {
           } catch {
             return report(failed(def.name, "encode"))
           }
-          const key = keyOf(def.name, argsKey)
           saved.set(key, {
             target: def.clearOnInvalidate ? [def.name, def.tags, argsKey, records] : undefined,
             version: options.version,
