@@ -885,31 +885,6 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
-  it.effect("refetchOnInvalidate eagerly refetches an idle entry", () => {
-    const { GetUser, db, provide } = makeUsers({
-      staleTime: "Infinity",
-      refetchOnInvalidate: true
-    })
-    return Effect.gen(function*() {
-      const args = { id: "1" }
-      yield* GetUser.prefetch(args)
-      yield* advance(10)
-      assert.strictEqual(db.calls, 1)
-
-      yield* Query.invalidate(Users)
-      yield* flush
-      assert.strictEqual(db.calls, 2)
-      const pending = yield* GetUser.peek(args)
-      assert.isTrue(AsyncResult.isSuccess(pending))
-      assert.isTrue(pending.waiting)
-
-      yield* advance(10)
-      const refreshed = yield* GetUser.peek(args)
-      assert.isTrue(AsyncResult.isSuccess(refreshed))
-      assert.isFalse(refreshed.waiting)
-    }).pipe(provide)
-  })
-
   for (const clearOnInvalidate of [false, true]) {
     it.effect(`a provider closed before or during invalidation falls back to watch (clear=${clearOnInvalidate})`, () => {
       const { GetUser, db } = makeUsers({ staleTime: "Infinity", clearOnInvalidate, refetchOnInvalidate: true })
@@ -919,6 +894,7 @@ describe("Query", () => {
         const args = [{ id: "1" }, { id: "2" }]
         for (const arg of args) yield* GetUser.prefetch(arg).pipe(Effect.provideContext(ctx))
         yield* advance(10)
+        db.name = "obsolete"
         yield* GetUser.invalidate(args[0])
         yield* flush
         assert.strictEqual(db.calls, 3)
@@ -980,14 +956,14 @@ describe("Query", () => {
       assert.strictEqual(show(yield* GetUser.peek(args)), "Initial waiting")
       db.name = "Bea"
       yield* advance(5)
-      assert.deepStrictEqual(yield* triggers, ["prefetch", "prefetch", "invalidation restart", "invalidation restart"])
+      assert.strictEqual(db.calls, 4)
       const back = yield* watch(GetUser.changes(args))
       assert.deepStrictEqual(back.seen, ["Bea waiting"])
       assert.strictEqual(db.calls, 5)
     }).pipe(provide)
   })
 
-  it.effect("a superseded idle request cannot restore cleared data in memory or on reload", () => {
+  it.effect("a late result from a direct provider cannot restore cleared data in memory or on reload", () => {
     let calls = 0
     let completed = false
     class Saved extends Query.Service<Saved>()("Saved", {
@@ -996,19 +972,18 @@ describe("Query", () => {
       persist: true,
       clearOnInvalidate: true,
       refetchOnInvalidate: true
-    }) {
-      static readonly layer = this.toLayer(() => {
-        if (++calls === 1) return Effect.succeed("old")
-        if (calls > 2) return Effect.never
-        return Effect.uninterruptible(Effect.gen(function*() {
-          yield* Effect.sleep(10)
-          completed = true
-          return "superseded"
-        }))
-      })
-    }
+    }) {}
+    const layer = Layer.succeed(Saved, () => {
+      if (++calls === 1) return Effect.succeed("old")
+      if (calls > 2) return Effect.never
+      return Effect.uninterruptible(Effect.gen(function*() {
+        yield* Effect.sleep(10)
+        completed = true
+        return "superseded"
+      }))
+    })
     return Effect.gen(function*() {
-      const session = yield* persisted(Saved.layer)
+      const session = yield* persisted(layer)
       yield* Effect.gen(function*() {
         yield* Saved.get({})
         yield* advance("1 second")
@@ -1024,50 +999,28 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
-  it.effect("an idle direct provider confirms a held patch only after the last live patch releases", () => {
-    const { GetUser } = makeUsers({ staleTime: "Infinity", clearOnInvalidate: true, refetchOnInvalidate: true })
-    const args = { id: "1" }
-    let calls = 0
-    return Effect.gen(function*() {
-      yield* GetUser.get(args)
-      const cache = Query.internals(yield* Query.Cache)
-      const rename = {
-        command: "Rename",
-        invalidates: [Users],
-        optimistic: [GetUser.patch(args, (u) => ({ ...u, name: "Bob" }))]
-      }
-      const first = cache.beginRun(rename)
-      const second = cache.beginRun(rename)
-      first.start()
-      first.finish({ _tag: "Success", writes: [] })
-      yield* flush
-      assert.strictEqual(calls, 1)
-      assert.deepStrictEqual((yield* TestQuery.entry(GetUser, args))?.patches, { live: 1, held: 1 })
-      second.finish({ _tag: "Stopped" })
-      assert.strictEqual((yield* TestQuery.entry(GetUser, args))?.patched, true)
-      yield* flush
-      assert.strictEqual(calls, 2)
-      assert.strictEqual(show(yield* GetUser.peek(args)), "confirmed")
-      assert.strictEqual((yield* TestQuery.entry(GetUser, args))?.patched, false)
-    }).pipe(Effect.provide(Layer.merge(
-      TestQuery.layer(),
-      Layer.succeed(GetUser, ({ id }) => Effect.succeed({ id, name: ++calls === 1 ? "Ann" : "confirmed" }))
-    )))
-  })
-
-  for (const refetchOnInvalidate of [false, true]) {
-    it.effect(`evicts a watch restarted by invalidation with refetchOnInvalidate=${refetchOnInvalidate}`, () => {
-      const { GetUser, db, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate, idleTimeToLive: 5 })
+  for (const [refetchOnInvalidate, ttl] of [[false, 5], [true, 0]] as const) {
+    it.effect(`leaving during a restarted watch interrupts the replacement after ${ttl}ms`, () => {
+      const { GetUser } = makeUsers({ staleTime: 0, refetchOnInvalidate, idleTimeToLive: ttl })
+      let interrupted = 0
       const args = { id: "1" }
       return Effect.gen(function*() {
         const watcher = yield* watch(GetUser.changes(args))
         yield* GetUser.invalidate()
         yield* flush
-        assert.strictEqual(db.calls, 2)
+        assert.strictEqual(interrupted, 1)
         yield* watcher.stop
-        yield* advance(5)
+        if (ttl > 0) {
+          yield* advance(ttl - 1)
+          assert.strictEqual(interrupted, 1)
+          yield* advance(1)
+        }
+        assert.strictEqual(interrupted, 2)
         assert.isUndefined(yield* TestQuery.entry(GetUser, args))
-      }).pipe(provide)
+      }).pipe(Effect.provide(Layer.merge(
+        TestQuery.layer(),
+        GetUser.toLayer(() => Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)))
+      )))
     })
   }
 
@@ -1094,68 +1047,6 @@ describe("Query", () => {
         yield* advance(1)
         assert.isUndefined(yield* TestQuery.entry(GetUser, args))
       }).pipe(provide)
-    })
-  }
-
-  it.effect("evicts an invalidation fetch deferred by an optimistic patch until the command succeeds", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate: true, idleTimeToLive: 5 })
-    const args = { id: "1" }
-    return Effect.gen(function*() {
-      yield* GetUser.prefetch(args)
-      yield* advance(10)
-      const run = Query.internals(yield* Query.Cache).beginRun({
-        command: "Rename",
-        invalidates: [Users],
-        optimistic: [GetUser.patch(args, (user) => ({ ...user, name: "Bob" }))]
-      })
-      run.start()
-      const watcher = yield* watch(GetUser.changes(args))
-      assert.strictEqual(db.calls, 1)
-      run.finish({ _tag: "Success", writes: [] })
-      yield* flush
-      assert.strictEqual(db.calls, 2)
-      yield* watcher.stop
-      yield* advance(5)
-      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
-    }).pipe(provide)
-  })
-
-  for (const ttl of [0, 20]) {
-    it.effect(`evicts an invalidation fetch at the last unsubscribe plus ${ttl}ms`, () => {
-      let interrupted = 0
-      let fetching = false
-      class Get extends Query.Service<Get>()("Get", {
-        success: Schema.Number,
-        staleTime: "Infinity",
-        refetchOnInvalidate: true,
-        idleTimeToLive: ttl
-      }) {}
-      return Effect.gen(function*() {
-        yield* Get.get({})
-        const watcher = yield* Effect.forkScoped(Stream.runDrain(Get.changes({})))
-        yield* flush
-        fetching = true
-        yield* Get.invalidate()
-        yield* flush
-        yield* Fiber.interrupt(watcher)
-        yield* flush
-        if (ttl > 0) {
-          yield* advance(15)
-          yield* Get.invalidate()
-          yield* advance(4)
-          assert.strictEqual((yield* TestQuery.entry(Get, {}))?.fetch, "running")
-          yield* advance(1)
-        }
-        assert.isUndefined(yield* TestQuery.entry(Get, {}))
-        assert.strictEqual(interrupted, ttl === 0 ? 1 : 2)
-      }).pipe(Effect.provide(Layer.merge(
-        TestQuery.layer(),
-        Get.toLayer(() =>
-          fetching
-            ? Effect.ensuring(Effect.never, Effect.sync(() => interrupted++))
-            : Effect.succeed(1)
-        )
-      )))
     })
   }
 

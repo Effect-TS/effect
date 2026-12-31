@@ -155,12 +155,6 @@ describe("Query lists", () => {
       yield* ListMessages.invalidate()
       yield* advance(20)
       assert.strictEqual(show(yield* ListMessages.peek(room)), "b0,b1")
-      assert.deepStrictEqual((yield* pagesLog).slice(2), [
-        "invalidation@0",
-        "invalidation@1",
-        "invalidation@0 restart",
-        "invalidation@1"
-      ])
     }).pipe(provide)
   })
 

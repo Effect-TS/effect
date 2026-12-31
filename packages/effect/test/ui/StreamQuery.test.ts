@@ -349,32 +349,30 @@ describe("Stream queries", () => {
     return Effect.gen(function*() {
       const scope = yield* Scope.make()
       const ctx = yield* Layer.buildWithScope(GetNote.layer, scope)
-      const args = { id: "1" }
-      yield* GetNote.prefetch(args).pipe(Effect.provideContext(ctx))
+      const first = { id: "1" }
+      const second = { id: "2" }
+      yield* GetNote.prefetch(first).pipe(Effect.provideContext(ctx))
       yield* flush
       streams[0].emit("old")
       yield* advance(30)
+      yield* GetNote.prefetch(second).pipe(Effect.provideContext(ctx))
+      yield* flush
+      streams[1].emit("other")
+      yield* flush
+      // A temporary provider's cache hit must leave the original owner in place.
+      yield* GetNote.prefetch(second).pipe(Effect.provide(Layer.fresh(GetNote.layer)))
       yield* GetNote.invalidate()
       yield* flush
-      assert.isTrue(streams[0].closed)
-      streams[1].emit("new")
-      yield* flush
-      assert.strictEqual(show(yield* GetNote.peek(args)), "new")
+      assert.isTrue(streams[0].closed && streams[1].closed)
+      const reopened = streams.slice(2)
+      assert.sameMembers(reopened.map((s) => s.id), ["1", "2"])
+      for (const stream of reopened) stream.emit("new " + stream.id)
       yield* advance(20)
-      assert.isTrue(streams[1].closed)
-      assert.isUndefined(yield* TestQuery.entry(GetNote, args))
-      yield* GetNote.prefetch(args).pipe(Effect.provideContext(ctx))
-      yield* flush
-      streams[2].emit("next")
-      yield* flush
-      // A cache hit from a temporary provider must leave the original owner in place.
-      yield* GetNote.prefetch(args).pipe(Effect.provide(Layer.fresh(GetNote.layer)))
-      assert.isFalse(streams[2].closed)
-      yield* GetNote.invalidate()
-      yield* flush
-      assert.lengthOf(streams, 4)
+      assert.isUndefined(yield* TestQuery.entry(GetNote, first))
+      assert.isTrue(reopened.find((s) => s.id === "1")!.closed)
+      assert.strictEqual(show(yield* GetNote.peek(second)), "new 2")
       yield* Scope.close(scope, Exit.void)
-      assert.isTrue(streams[3].closed)
+      assert.isTrue(reopened.find((s) => s.id === "2")!.closed)
       yield* GetNote.invalidate()
       yield* flush
       assert.lengthOf(streams, 4)
