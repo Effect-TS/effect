@@ -1065,6 +1065,32 @@ describe("Query", () => {
     })
   }
 
+  for (const join of ["before", "after"]) {
+    it.effect(`keeps the unsubscribe deadline when get joins a refresh ${join} the last watcher leaves`, () => {
+      const { GetUser, db, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate: true, idleTimeToLive: 10 })
+      const args = { id: "1" }
+      return Effect.gen(function*() {
+        yield* GetUser.prefetch(args)
+        yield* advance(10)
+        const watcher = yield* watch(GetUser.changes(args))
+        const unsubscribe = watcher.stop.pipe(Effect.andThen(advance(1)))
+        if (join === "after") yield* unsubscribe
+        const caller = yield* Effect.forkScoped(GetUser.get(args))
+        yield* flush
+        if (join === "before") yield* unsubscribe
+        yield* advance(1)
+        yield* GetUser.invalidate()
+        yield* advance(1)
+        yield* Fiber.interrupt(caller)
+        yield* advance(6)
+        assert.strictEqual(db.calls, 3)
+        assert.strictEqual((yield* TestQuery.entry(GetUser, args))?.fetch, "running")
+        yield* advance(1)
+        assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+      }).pipe(provide)
+    })
+  }
+
   it.effect("clearOnInvalidate clears only idle successes and waits for the next watch", () => {
     const { GetUser, provide } = makeUsers({ staleTime: 0, clearOnInvalidate: true })
     return Effect.gen(function*() {
