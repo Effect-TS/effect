@@ -4410,6 +4410,8 @@ interface Entry {
   /** The lifetime computed for this settle, unchanged by list appends. */
   staleMs: number
   invalidated: boolean
+  /** After invalidation, a list reset or append cannot save old pages until a new Success. */
+  saveBlocked: boolean
   removed: boolean
   readonly watchers: Set<Watcher>
   /** Pending `get` callers of the stored fetch. */
@@ -5701,6 +5703,7 @@ const buildCache = (
       settledAt: saved === undefined ? 0 : now(),
       staleMs: 0,
       invalidated: saved !== undefined,
+      saveBlocked: false,
       removed: false,
       watchers: new Set(),
       waiters: new Set(),
@@ -6316,8 +6319,7 @@ const buildCache = (
     }
   }
   const save = (entry: Entry, result: Settled): void => {
-    // An invalidated entry's data must not replace the persisted value the invalidation removed.
-    if (persistence === undefined || (entry.invalidated && entry.def.clearOnInvalidate)) return
+    if (persistence === undefined || entry.saveBlocked) return
     persistence.save(entry.def, entry.argsKey, result, report)
     if (!visibility.get()) persistence.flush()
   }
@@ -6327,6 +6329,7 @@ const buildCache = (
   /** A settle or a stored write: patches held after success are confirmed and go. */
   const store = (entry: Entry, result: Settled): void => {
     entry.invalidated = false
+    if (result._tag === "Success") entry.saveBlocked = false
     save(entry, result)
     setResult(entry, result, now())
     entry.restarts = 0
@@ -6990,6 +6993,7 @@ const buildCache = (
     if (invalidation && entry.def.clearOnInvalidate === true) {
       // Optimistic patches keep their in-memory base until the confirming
       // fetch, but an older persisted Success must not survive this invalidation.
+      entry.saveBlocked = true
       removeSaved(entry)
       if (idle && entry.patches.length === 0) {
         if (owner === undefined) return removeEntry(entry)

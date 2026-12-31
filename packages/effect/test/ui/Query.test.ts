@@ -488,8 +488,8 @@ describe("Query", () => {
       }
     }))
 
-  it.effect("get serves a fresh value, fetches a stale one and joins a fetch in flight", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
+  it.effect("get shares a fetch, serves fresh data and renews the idle lifetime on refresh", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: 5, idleTimeToLive: 10 })
     return Effect.gen(function*() {
       const first = yield* Effect.forkScoped(
         Effect.all([GetUser.get({ id: "1" }), GetUser.get({ id: "1" })], {
@@ -508,7 +508,8 @@ describe("Query", () => {
       assert.strictEqual(db.calls, 1)
 
       db.name = "Bea"
-      yield* advance("30 seconds")
+      // The refresh outlasts the original idle deadline and gets a full TTL from completion.
+      yield* advance(5)
       const second = yield* Effect.forkScoped(GetUser.get({ id: "1" }))
       yield* advance(10)
       assert.deepStrictEqual(yield* Fiber.join(second), {
@@ -517,9 +518,11 @@ describe("Query", () => {
       })
       assert.deepStrictEqual(yield* triggers, ["get", "get"])
 
+      yield* advance(9)
+      assert.strictEqual(show(yield* GetUser.peek({ id: "1" })), "Bea")
+
       // A failed refetch is stored over the old value. A failed first fetch of an unwatched entry isn't stored.
       db.mode = "fail"
-      yield* advance("30 seconds")
       const failed = yield* Effect.forkScoped(
         Effect.exit(
           Effect.all([GetUser.get({ id: "1" }), GetUser.get({ id: "2" })], {
@@ -1037,68 +1040,39 @@ describe("Query", () => {
     })
   }
 
-  it.effect("a get that joins before unsubscribe cannot delay eviction of the replacement request", () => {
-    const { GetUser, provide } = makeUsers({ staleTime: 0, refetchOnInvalidate: true, idleTimeToLive: 10 })
-    const args = { id: "1" }
-    return Effect.gen(function*() {
-      yield* GetUser.prefetch(args)
-      yield* advance(10)
-      const watcher = yield* watch(GetUser.changes(args))
-      const caller = yield* Effect.forkScoped(GetUser.get(args))
-      yield* flush
-      yield* watcher.stop
-      yield* advance(4)
-      yield* GetUser.invalidate()
-      yield* advance(1)
-      yield* Fiber.interrupt(caller)
-      yield* advance(4)
-      assert.strictEqual(show(yield* GetUser.peek(args)), "Ann waiting")
-      yield* advance(1)
-      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
-    }).pipe(provide)
-  })
-
-  it.effect("get and prefetch after unsubscribe keep the original deadline across invalidation", () => {
+  it.effect("reads before and after unsubscribe keep the same eviction deadline across invalidation", () => {
     const { GetUser, provide } = makeUsers({
       staleTime: 0,
       idleTimeToLive: 10,
       refetchOnInvalidate: true,
       clearOnInvalidate: true
     })
-    const first = { id: "1" }
-    const second = { id: "2" }
+    const joined = { id: "joined" }
+    const prefetched = { id: "prefetched" }
+    const requested = { id: "requested" }
     return Effect.gen(function*() {
-      const prefetched = yield* watch(GetUser.changes(first))
-      const requested = yield* watch(GetUser.changes(second))
+      yield* GetUser.prefetch(joined)
+      const watchers = yield* Effect.forEach([prefetched, requested], (args) => watch(GetUser.changes(args)))
       yield* advance(10)
-      yield* prefetched.stop
-      yield* requested.stop
-      yield* advance(2)
-      yield* GetUser.prefetch(first)
-      const caller = yield* Effect.forkScoped(GetUser.get(second))
-      yield* advance(2)
-      yield* Fiber.interrupt(caller)
-      yield* GetUser.invalidate()
-      yield* advance(5)
-      for (const args of [first, second]) assert.strictEqual(show(yield* GetUser.peek(args)), "Initial waiting")
-      yield* advance(1)
-      for (const args of [first, second]) assert.isUndefined(yield* TestQuery.entry(GetUser, args))
-    }).pipe(provide)
-  })
+      watchers.push(yield* watch(GetUser.changes(joined)))
+      const before = yield* Effect.forkScoped(GetUser.get(joined))
+      yield* flush
+      for (const watcher of watchers) yield* watcher.stop
 
-  it.effect("a stale get renews the idle TTL on completion if nobody has watched the entry", () => {
-    const { GetUser, provide } = makeUsers({ staleTime: 5, idleTimeToLive: 10 })
-    const args = { id: "1" }
-    return Effect.gen(function*() {
-      yield* GetUser.prefetch(args)
-      yield* advance(18) // Eight milliseconds into the idle lifetime.
-      const get = yield* Effect.forkScoped(GetUser.get(args))
-      yield* advance(10)
-      yield* Fiber.join(get)
-      yield* advance(9)
-      assert.strictEqual(show(yield* GetUser.peek(args)), "Ann")
+      yield* advance(2)
+      yield* GetUser.prefetch(prefetched)
+      const after = yield* Effect.forkScoped(GetUser.get(requested))
+      yield* advance(2)
+      yield* Fiber.interrupt(after)
+      yield* GetUser.invalidate()
       yield* advance(1)
-      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+      yield* Fiber.interrupt(before)
+
+      yield* advance(4)
+      assert.strictEqual(show(yield* GetUser.peek(joined)), "Ann waiting")
+      for (const args of [prefetched, requested]) assert.strictEqual(show(yield* GetUser.peek(args)), "Initial waiting")
+      yield* advance(1)
+      for (const args of [joined, prefetched, requested]) assert.isUndefined(yield* TestQuery.entry(GetUser, args))
     }).pipe(provide)
   })
 
@@ -1239,36 +1213,6 @@ describe("Query", () => {
         yield* advance(10)
         assert.deepStrictEqual(back.seen, ["Carol"])
       }).pipe(Effect.provide(session))
-    }).pipe(Effect.provide(KeyValueStore.layerMemory))
-  })
-
-  it.effect("clearOnInvalidate keeps reset from saving obsolete pages", () => {
-    const Page = Schema.Struct({ n: Schema.Number })
-    class ListNotes extends Query.InfiniteService<ListNotes>()("notes/List", {
-      page: Page,
-      items: (page) => [page],
-      key: (page) => String(page.n),
-      cursor: Schema.Number,
-      next: (last) => Option.some(last.n + 1),
-      staleTime: "30 seconds",
-      clearOnInvalidate: true,
-      persist: true
-    }) {
-      static readonly layer = this.toLayer((_, cursor) =>
-        Effect.delay(Effect.succeed({ n: Option.getOrElse(cursor, () => 1) }), 10)
-      )
-    }
-    return Effect.gen(function*() {
-      const session = yield* persisted(ListNotes.layer)
-      yield* Effect.gen(function*() {
-        yield* Effect.forkScoped(Stream.runDrain(ListNotes.changes({})))
-        yield* advance(10)
-        yield* Effect.forkScoped(ListNotes.loadMore({}))
-        yield* advance(10)
-        yield* ListNotes.invalidate()
-        yield* ListNotes.reset({})
-      }).pipe(Effect.scoped, Effect.provide(session))
-      assert.deepStrictEqual(yield* Effect.provide(ListNotes.peek({}), session), AsyncResult.initial())
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
@@ -2306,9 +2250,9 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
-  it.effect("an offline reload shows the pages loadMore appended and reset dropped, aged from the last save", () => {
+  const makeNotes = () => {
     const Page = Schema.Struct({ n: Schema.Number })
-    let online = true
+    const db = { online: true }
     class ListNotes extends Query.InfiniteService<ListNotes>()("notes/List", {
       page: Page,
       items: (page) => [page],
@@ -2317,14 +2261,37 @@ describe("Query", () => {
       cursor: Schema.Number,
       next: (last) => last.n < 3 ? Option.some(last.n + 1) : Option.none(),
       staleTime: "30 seconds",
+      clearOnInvalidate: true,
       persist: true
     }) {
       static readonly layer = this.toLayer((_, cursor) =>
-        online
+        db.online
           ? Effect.succeed({ n: Option.getOrElse(cursor, () => 1) })
           : Effect.fail("offline")
       )
     }
+    return { ListNotes, db }
+  }
+
+  it.effect("reset after a failed refetch keeps the invalidated page out of the next reload", () => {
+    const { ListNotes, db } = makeNotes()
+    return Effect.gen(function*() {
+      const session = yield* persisted(ListNotes.layer)
+      yield* Effect.gen(function*() {
+        yield* Effect.forkScoped(Stream.runDrain(ListNotes.changes({})))
+        yield* flush
+        yield* ListNotes.loadMore({})
+        db.online = false
+        yield* ListNotes.invalidate()
+        yield* flush
+        yield* ListNotes.reset({})
+      }).pipe(Effect.scoped, Effect.provide(session))
+      assert.deepStrictEqual(yield* Effect.provide(ListNotes.peek({}), session), AsyncResult.initial())
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
+  it.effect("an offline reload shows the pages loadMore appended and reset dropped, aged from the last save", () => {
+    const { ListNotes, db } = makeNotes()
     const pages = Effect.map(
       ListNotes.peek({}),
       (result) => AsyncResult.isSuccess(result) ? result.value.map((page) => page.n) : []
@@ -2342,7 +2309,7 @@ describe("Query", () => {
 
       // Page 1 is 8 days old, but the list was saved 2 days ago.
       yield* advance("2 days")
-      online = false
+      db.online = false
       yield* Effect.gen(function*() {
         assert.deepStrictEqual(yield* pages, [1, 2])
         yield* ListNotes.reset({})
