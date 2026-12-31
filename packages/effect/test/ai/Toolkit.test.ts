@@ -29,8 +29,19 @@ describe("Toolkit", () => {
       assert.isFalse(Context.get(ListOrders.annotations, Tool.Readonly))
     })
 
-    it("uses an object schema for rpcs without a payload", () => {
-      assert.strictEqual(Tool.getJsonSchema(OrderTools.tools.ListOrders).type, "object")
+    it("uses empty parameters for rpcs without a payload", () => {
+      const { Undefined } = Toolkit.fromRpcGroup(
+        RpcGroup.make(Rpc.make("Undefined", { payload: Schema.Undefined }))
+      ).tools
+
+      assert.strictEqual(OrderTools.tools.ListOrders.parametersSchema, Tool.EmptyParams)
+      assert.strictEqual(Undefined.parametersSchema, Tool.EmptyParams)
+    })
+
+    it("rejects streaming rpcs", () => {
+      const group: RpcGroup.RpcGroup<any> = RpcGroup.make(Rpc.make("Watch", { success: Schema.String, stream: true }))
+
+      assert.throws(() => Toolkit.fromRpcGroup(group), "Streaming RPCs are not supported as tools: Watch")
     })
 
     it.effect("calls the rpcs through a client", () =>

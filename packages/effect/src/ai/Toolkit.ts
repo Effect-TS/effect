@@ -25,7 +25,7 @@ import * as Result from "../Result.ts"
 import * as OpenRpc from "../rpc/OpenRpc.ts"
 import * as Rpc from "../rpc/Rpc.ts"
 import type * as RpcGroup from "../rpc/RpcGroup.ts"
-import type * as RpcSchema from "../rpc/RpcSchema.ts"
+import * as RpcSchema from "../rpc/RpcSchema.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaAST from "../SchemaAST.ts"
 import type * as Scope from "../Scope.ts"
@@ -745,42 +745,38 @@ export const make = <Tools extends ReadonlyArray<Tool.Any>>(
 ): Toolkit<ToolsByName<Tools>> => makeProto(resolveInput(...tools)) as any
 
 /**
- * A utility type that maps each RPC in a union to the tool created for it by
- * {@link fromRpcGroup}. Streaming RPCs map to `never`.
+ * Maps each RPC to the tool definition generated for it.
  *
  * @stability unstable
- * @category utility types
- * @since 4.2.3
+ * @category converting
+ * @since 4.2.4
  */
-export type ToolsFromRpcs<Rpcs extends Rpc.Any> = {
-  readonly [Current in Rpcs as Current["_tag"]]: Current extends Rpc.Rpc<
-    infer Tag,
-    infer Payload,
-    infer Success,
-    infer Error,
-    infer Middleware,
-    infer _Requires
-  > ? [Success] extends [RpcSchema.Stream<infer _A, infer _E>] ? never
-    : Tool.Tool<
-      Tag,
-      {
-        readonly parameters: [Payload] extends [Schema.Void] ? Tool.EmptyParams : Payload
-        readonly success: Success
-        readonly failure: Error | Middleware["error"]
-        readonly failureMode: "error"
-      },
-      never,
-      "server"
-    >
-    : never
-}
-
-type StreamingTags<Rpcs extends Rpc.Any> = Rpcs extends Rpc.Any
-  ? [Rpc.SuccessSchema<Rpcs>] extends [RpcSchema.Stream<infer _A, infer _E>] ? Rpcs["_tag"] : never
+export type ConvertRpcs<Rpcs extends Rpc.Any> = Rpcs extends Rpc.Rpc<
+  infer _Tag,
+  infer _Payload,
+  infer _Success,
+  infer _Error,
+  infer _Middleware,
+  infer _Requires
+> ? Tool.Tool<
+    _Tag,
+    {
+      readonly parameters: [_Payload] extends [Schema.Void | Schema.Undefined] ? Tool.EmptyParams : _Payload
+      readonly success: _Success
+      readonly failure: _Error | _Middleware["error"]
+      readonly failureMode: "error"
+    },
+    never,
+    "server"
+  >
   : never
 
+type RpcsNoStream<Rpcs extends Rpc.Any> = [
+  Extract<Rpc.SuccessSchema<Rpcs>, RpcSchema.Stream<any, any>>
+] extends [never] ? unknown : never
+
 /**
- * Creates a toolkit with one tool for each RPC in an `RpcGroup`.
+ * Derives a toolkit from an `RpcGroup`, with one tool for each RPC.
  *
  * **When to use**
  *
@@ -789,20 +785,20 @@ type StreamingTags<Rpcs extends Rpc.Any> = Rpcs extends Rpc.Any
  *
  * **Details**
  *
- * Each tool uses the RPC's tag, payload, success and error schemas, including
- * the errors of its middleware. RPCs without a payload use `Tool.EmptyParams`.
- * `OpenRpc.Description` becomes the tool description, and annotations such as
- * `Tool.Readonly` are kept. RPC annotations override group annotations.
+ * - Tools reuse the RPC's payload, success, and error schemas, including the
+ *   errors of its middleware.
+ * - RPCs without a payload use `Tool.EmptyParams`.
+ * - `OpenRpc.Description` sets the tool description.
+ * - Annotations such as `Tool.Readonly` are kept, with RPC annotations taking
+ *   precedence over group annotations.
  *
  * **Gotchas**
  *
- * Streaming RPCs are rejected by the type checker, because a tool call returns
- * a single result. Remove them with `RpcGroup.omit`.
+ * - Streaming RPCs are not supported. Remove them with `RpcGroup.omit`.
+ * - RPC middleware only runs when the tool handlers call the RPCs through an
+ *   `RpcClient`.
  *
- * Only the definitions are shared. Handlers do not run RPC middleware unless
- * they call the RPCs through an `RpcClient`.
- *
- * **Example** (Serving RPCs as tools)
+ * **Example** (Deriving tools from RPCs)
  *
  * ```ts import.meta.vitest
  * import { Effect, Schema } from "effect"
@@ -831,20 +827,30 @@ type StreamingTags<Rpcs extends Rpc.Any> = Rpcs extends Rpc.Any
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.3
+ * @since 4.2.4
  */
 export const fromRpcGroup = <Rpcs extends Rpc.Any>(
-  group: [StreamingTags<Rpcs>] extends [never] ? RpcGroup.RpcGroup<Rpcs> : never
-): Toolkit<ToolsFromRpcs<Rpcs>> =>
-  make(...Array.from((group as RpcGroup.RpcGroup<any>).requests.values(), (rpc: Rpc.AnyWithProps) => {
+  group: RpcGroup.RpcGroup<Rpcs> & RpcsNoStream<Rpcs>
+): Toolkit<ToolsByName<ReadonlyArray<ConvertRpcs<Rpcs>>>> => {
+  const tools: Array<Tool.Any> = []
+  for (const rpc_ of group.requests.values()) {
+    const rpc = rpc_ as any as Rpc.AnyWithProps
+    if (RpcSchema.isStreamSchema(rpc.successSchema)) {
+      throw new Error(`Streaming RPCs are not supported as tools: ${rpc._tag}`)
+    }
+    const payload = rpc.payloadSchema.ast
     const annotations = Context.merge(group.annotations, rpc.annotations)
-    return Tool.make(rpc._tag, {
-      description: Context.getOrUndefined(annotations, OpenRpc.Description),
-      parameters: SchemaAST.isVoid(rpc.payloadSchema.ast) ? Tool.EmptyParams : rpc.payloadSchema,
-      success: rpc.successSchema,
-      failure: Rpc.exitSchema(rpc).error as Schema.Top
-    }).annotateMerge(annotations)
-  })) as any
+    tools.push(
+      Tool.make(rpc._tag, {
+        description: Context.getOrUndefined(annotations, OpenRpc.Description),
+        parameters: SchemaAST.isVoid(payload) || SchemaAST.isUndefined(payload) ? Tool.EmptyParams : rpc.payloadSchema,
+        success: rpc.successSchema,
+        failure: Rpc.exitSchema(rpc).error as Schema.Top
+      }).annotateMerge(annotations)
+    )
+  }
+  return make(...tools) as any
+}
 
 /**
  * A utility type which flattens a record type for improved IDE display.
