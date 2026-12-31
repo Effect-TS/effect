@@ -356,6 +356,12 @@ export const makeHost = (
       : true
     if (current === want) return
     if (want === false) return closeDialog(dialog, false)
+    // The browser closed the dialog and its `close` is still queued: wait for
+    // `close` to reach the Model (and `restoreSoon` to reopen if it declines),
+    // instead of reopening early and dropping the queued `close`.
+    if (current === false && showings.get(dialog)?.at(-1)?.closed === false) {
+      return
+    }
     if (current !== false) closeDialog(dialog, true)
     if (want === "modal") {
       keepingScroll(() => dialog.showModal())
@@ -1132,7 +1138,18 @@ export const makeHost = (
           }
           if (dialog) {
             value = value === "modal" ? value : value === true
-            if (values.get(name) !== value) releaseNode(node)
+            if (values.get(name) !== value) {
+              releaseNode(node)
+              // The Model changed `open` while the browser's `close` is still
+              // queued: mark the pending showing closed so switching modes or
+              // reopening takes effect at once and ignores the stale `close`.
+              if (!(node as HTMLDialogElement).open) {
+                const pending = showings.get(node)?.at(-1)
+                if (pending !== undefined && !pending.closed) {
+                  pending.closed = true
+                }
+              }
+            }
             values.set(name, value)
             if (value === "modal") {
               modalWanted.add(node)

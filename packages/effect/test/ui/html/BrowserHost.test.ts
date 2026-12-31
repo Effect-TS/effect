@@ -4046,7 +4046,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       }
     )
 
-    it.effect("a close the browser makes is the app's, unless the host has shown the dialog again first", () =>
+    it.effect("a close the browser makes reaches the app even after an unrelated commit, unless the host reopened it first", () =>
       Effect.gen(function*() {
         const events = Context.get(
           yield* Layer.build(BrowserHost.layer()),
@@ -4085,15 +4085,22 @@ describe("BrowserHost", { concurrent: false }, () => {
           expect(seen).toEqual(["closed"])
           host.commit?.()
           expect(dialog.open).toBe(true)
-          // A forced close the reconciliation got to first: its report is stale.
+          // An unrelated commit before the browser's queued `close` waits for
+          // `close` to reach the app; `restoreSoon` reopens it if open stays set.
           dialog.open = false
           host.commit?.()
+          expect(dialog.open).toBe(false)
           dialog.dispatchEvent(new Event("close"))
-          expect(seen).toEqual(["closed"])
-          // Disposed with it reopened, the host holds the page's shortcuts
-          // past the stale `close`, until the dialog really closes.
+          expect(seen).toEqual(["closed", "closed"])
+          yield* tick
+          expect(dialog.open).toBe(true)
+          // An explicit Model close + reopen before the queued `close` marks
+          // the queued `close` stale, and disposal holds shortcuts until a real close.
           dialog.open = false
+          host.setProp(dialog, "open", false)
+          host.setProp(dialog, "open", "modal")
           host.commit?.()
+          expect(dialog.open).toBe(true)
           host.dispose()
           dialog.dispatchEvent(new Event("close"))
           const press = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))
@@ -4106,6 +4113,147 @@ describe("BrowserHost", { concurrent: false }, () => {
           host.dispose()
           dialog.remove()
         }
+      }).pipe(Effect.scoped))
+
+    it.effect("a commit before a modal dialog's queued close delivers close instead of reopening", () =>
+      Effect.gen(function*() {
+        const Msg = UiSchema.TaggedEnum({
+          Open: {},
+          Closed: {},
+          TriggerFocused: {}
+        })
+        const makeApp = (acceptClose: boolean) =>
+          Html.component({
+            name: acceptClose ? "DialogAppAccept" : "DialogAppDecline",
+            model: Schema.Struct({
+              open: Schema.Boolean,
+              closedCount: Schema.Number,
+              focusCount: Schema.Number
+            }),
+            message: Msg
+          }).make({
+            init: () => ({ open: false, closedCount: 0, focusCount: 0 }),
+            update: {
+              Open: ($) => ({ ...$.model, open: true }),
+              Closed: ($) => ({
+                ...$.model,
+                open: acceptClose ? false : $.model.open,
+                closedCount: $.model.closedCount + 1
+              }),
+              TriggerFocused: ($) => ({ ...$.model, focusCount: $.model.focusCount + 1 })
+            },
+            view: (h, model) =>
+              h.div(
+                h.button
+                  .id("trigger")
+                  .on("click", Msg.Open())
+                  .on("focus", Msg.TriggerFocused())
+                  .children("Open"),
+                h.dialog
+                  .id("dlg")
+                  .modal(model.open)
+                  .on("close", Msg.Closed())
+                  .children(h.button.children("Inside"))
+              )
+          })
+
+        // Case 1: Model accepts close — focus commit before queued `close` must not trap it open.
+        const app1 = yield* container
+        const root1 = yield* BrowserHost.mountEffect(makeApp(true), {}, app1)
+        const trigger1 = app1.querySelector<HTMLButtonElement>("#trigger")!
+        const dialog1 = app1.querySelector<HTMLDialogElement>("#dlg")!
+        HtmlLocator.click(trigger1)
+        yield* tick
+        expect(dialog1.open).toBe(true)
+
+        // Simulate browser forced close: dialog.open becomes false, focus returns to trigger
+        // synchronously (causing a commit), and `close` fires in a later macrotask.
+        dialog1.open = false
+        trigger1.dispatchEvent(new FocusEvent("focus"))
+        yield* tick
+        expect(root1.model()!.focusCount).toBe(1)
+        expect(dialog1.open).toBe(false)
+
+        dialog1.dispatchEvent(new Event("close"))
+        yield* tick
+        expect(root1.model()!.open).toBe(false)
+        expect(root1.model()!.closedCount).toBe(1)
+        expect(dialog1.open).toBe(false)
+
+        // Case 2: Model declines close — `close` is still delivered and `restoreSoon` reopens it.
+        const app2 = yield* container
+        const root2 = yield* BrowserHost.mountEffect(makeApp(false), {}, app2)
+        const trigger2 = app2.querySelector<HTMLButtonElement>("#trigger")!
+        const dialog2 = app2.querySelector<HTMLDialogElement>("#dlg")!
+        HtmlLocator.click(trigger2)
+        yield* tick
+        expect(dialog2.open).toBe(true)
+
+        dialog2.open = false
+        trigger2.dispatchEvent(new FocusEvent("focus"))
+        yield* tick
+        expect(root2.model()!.focusCount).toBe(1)
+        expect(dialog2.open).toBe(false)
+
+        dialog2.dispatchEvent(new Event("close"))
+        yield* tick
+        expect(root2.model()!.open).toBe(true)
+        expect(root2.model()!.closedCount).toBe(1)
+        expect(dialog2.open).toBe(true)
+      }).pipe(Effect.scoped))
+
+    it.effect("a commit before a non-modal dialog's queued close delivers close instead of reopening", () =>
+      Effect.gen(function*() {
+        const Msg = UiSchema.TaggedEnum({
+          Open: {},
+          Closed: {},
+          Bump: {}
+        })
+        const NonModal = Html.component({
+          name: "NonModalDialogApp",
+          model: Schema.Struct({
+            open: Schema.Boolean,
+            closedCount: Schema.Number,
+            bumps: Schema.Number
+          }),
+          message: Msg
+        }).make({
+          init: () => ({ open: false, closedCount: 0, bumps: 0 }),
+          update: {
+            Open: ($) => ({ ...$.model, open: true }),
+            Closed: ($) => ({ ...$.model, open: false, closedCount: $.model.closedCount + 1 }),
+            Bump: ($) => ({ ...$.model, bumps: $.model.bumps + 1 })
+          },
+          view: (h, model) =>
+            h.div(
+              h.span(String(model.bumps)),
+              h.dialog
+                .id("non-modal-dlg")
+                .open(model.open)
+                .on("close", Msg.Closed())
+                .children("Body")
+            )
+        })
+
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(NonModal, {}, app)
+        const dialog = app.querySelector<HTMLDialogElement>("#non-modal-dlg")!
+        root.send(Msg.Open())
+        yield* tick
+        expect(dialog.open).toBe(true)
+
+        // Browser closes dialog and queues `close`; an unrelated state commit runs first.
+        dialog.open = false
+        root.send(Msg.Bump())
+        yield* tick
+        expect(root.model()!.bumps).toBe(1)
+        expect(dialog.open).toBe(false)
+
+        dialog.dispatchEvent(new Event("close"))
+        yield* tick
+        expect(root.model()!.open).toBe(false)
+        expect(root.model()!.closedCount).toBe(1)
+        expect(dialog.open).toBe(false)
       }).pipe(Effect.scoped))
 
     it("reconciling a dialog that's already open records its showing once", () => {
