@@ -810,6 +810,37 @@ describe("McpClient", () => {
         assert.strictEqual((yield* Fiber.join(overflow)).reason._tag, "LimitError")
       }))
 
+    it.effect("should enforce maxMessageBytes in UTF-8 bytes for requests and responses", () =>
+      Effect.gen(function*() {
+        const maxBytes = 1024
+        const server = yield* connectStdio(McpProtocol.v2025_11_25, { maxMessageBytes: maxBytes })
+        const oversized = yield* server.client.callTool({
+          tool: slowTool,
+          arguments: { text: "界".repeat(350) }
+        }).pipe(Effect.flip)
+        assert.strictEqual(oversized.reason._tag, "LimitError")
+
+        for (const extra of [0, 1]) {
+          const call = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.forkChild)
+          const request = yield* server.receive
+          assert(isRequest(request))
+          const response = (text: string) => ({
+            jsonrpc: "2.0",
+            id: request.id,
+            result: { content: [{ type: "text", text }] }
+          })
+          const prefix = "界😀"
+          const size = new TextEncoder().encode(JSON.stringify(response(prefix))).length
+          const text = prefix + "a".repeat(maxBytes - size + extra)
+          yield* server.send(response(text))
+          if (extra === 0) {
+            assert.deepStrictEqual((yield* Fiber.join(call)).content, [{ type: "text", text }])
+          } else {
+            assert.strictEqual((yield* Fiber.join(call).pipe(Effect.flip)).reason._tag, "LimitError")
+          }
+        }
+      }))
+
     // Handshake and discovery are bounded by default; server work is bounded only on request.
     it.effect("should apply the default deadline to discovery", () =>
       Effect.gen(function*() {
