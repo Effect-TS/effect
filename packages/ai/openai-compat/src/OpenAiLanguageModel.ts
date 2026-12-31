@@ -1276,8 +1276,10 @@ const makeStreamResponse = Effect.fnUntraced(
             const toolIndex = deltaTool.index ?? indexInChunk
             const activeToolCall = activeToolCalls[toolIndex]
             const toolId = activeToolCall?.id ?? deltaTool.id ?? `${event.id}_tool_${toolIndex}`
+            // Some providers only name the tool on the first fragment and send a
+            // null or empty name on the rest.
             const providerToolName = deltaTool.function?.name
-            const toolName = Predicate.isNotNullish(providerToolName)
+            const toolName = Predicate.isNotNullish(providerToolName) && providerToolName.length > 0
               ? toolNameMapper.getCustomName(providerToolName)
               : activeToolCall?.name ?? toolNameMapper.getCustomName("unknown_tool")
             const argumentsDelta = deltaTool.function?.arguments ?? ""

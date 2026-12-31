@@ -2849,20 +2849,22 @@ describe("OpenAiLanguageModel", () => {
       )
     }
 
-    it.effect("assembles streamed tool args when continuation fragments have function.name: null", () =>
+    it.effect("assembles streamed tool args when continuation fragments have a null or empty function.name", () =>
       Effect.gen(function*() {
         // Some OpenAI-compatible providers (e.g. Fireworks) only send the tool
         // name on the first fragment and `function.name: null` on every
         // continuation. The argument fragments live on those continuations, so
-        // they must not be dropped during chunk validation.
-        const chunk = (fnDelta: Record<string, unknown>) => ({
+        // they must not be dropped during chunk validation. Others (e.g.
+        // DashScope) send empty strings for `id` and `function.name`, which
+        // must not overwrite the original values.
+        const chunk = (fnDelta: Record<string, unknown>, id = "call_1") => ({
           id: "chatcmpl_null_name_1",
           object: "chat.completion.chunk",
           model: "gpt-4o-mini",
           created: 1,
           choices: [{
             index: 0,
-            delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: fnDelta }] }
+            delta: { tool_calls: [{ index: 0, id, type: "function", function: fnDelta }] }
           }]
         })
 
@@ -2874,7 +2876,7 @@ describe("OpenAiLanguageModel", () => {
                 chunk({ name: "TestTool", arguments: "" }),
                 chunk({ name: null, arguments: "{\"in" }),
                 chunk({ name: null, arguments: "put\":\"hel" }),
-                chunk({ name: null, arguments: "lo\"}" }),
+                chunk({ name: "", arguments: "lo\"}" }, ""),
                 {
                   id: "chatcmpl_null_name_1",
                   object: "chat.completion.chunk",
@@ -2908,6 +2910,7 @@ describe("OpenAiLanguageModel", () => {
         if (toolCall?.type !== "tool-call") {
           return
         }
+        assert.strictEqual(toolCall.id, "call_1")
         assert.strictEqual(toolCall.name, "TestTool")
         assert.deepStrictEqual(toolCall.params, { input: "hello" })
       }))
