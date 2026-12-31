@@ -388,6 +388,18 @@ const closeEvicted = <A, E>(entry: Entry<A, E>): Effect.Effect<void> =>
     message: "Unhandled error in ScopedCache finalizer"
   })
 
+// MutableHashMap keeps a key at its first position when it is set again, so an
+// entry that replaces or refreshes an existing key is removed first to make the
+// key the most recently used.
+const setMostRecent = <K, A, E>(
+  map: MutableHashMap.MutableHashMap<K, Entry<A, E>>,
+  key: K,
+  entry: Entry<A, E>
+): void => {
+  MutableHashMap.remove(map, key)
+  MutableHashMap.set(map, key, entry)
+}
+
 const checkCapacity = <K, A, E>(
   parent: Fiber.Fiber<unknown, unknown>,
   map: MutableHashMap.MutableHashMap<K, Entry<A, E>>,
@@ -483,8 +495,7 @@ const getImpl = <Key, A, E, R>(
       undefined
     )
   } else if (isRead) {
-    MutableHashMap.remove(state.map, key)
-    MutableHashMap.set(state.map, key, oentry.value)
+    setMostRecent(state.map, key, oentry.value)
   }
   return effect.succeed(oentry.value)
 }
@@ -570,7 +581,7 @@ export const set: {
         const deferred = Deferred.makeUnsafe<A, E>()
         Deferred.doneUnsafe(deferred, exit)
         const ttl = self.timeToLive(exit, key)
-        MutableHashMap.set(state.map, key, {
+        setMostRecent(state.map, key, {
           scope: Scope.makeUnsafe(),
           deferred,
           awaiters: 0,
@@ -786,7 +797,7 @@ export const refresh: {
           : undefined
       }
       const oentry = MutableHashMap.get(self.state.map, key)
-      MutableHashMap.set(self.state.map, key, entry)
+      setMostRecent(self.state.map, key, entry)
       yield* checkCapacity(fiber, self.state.map, self.capacity)
       if (Option.isSome(oentry)) {
         yield* Scope.close(oentry.value.scope, effect.exitVoid)

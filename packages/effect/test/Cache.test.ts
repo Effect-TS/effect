@@ -899,6 +899,60 @@ describe("Cache", () => {
           const sizeAfter = yield* Cache.size(cache)
           assert.strictEqual(sizeAfter, 2)
         }))
+
+      it.effect("set on an existing key makes it the most recently used", () =>
+        Effect.gen(function*() {
+          const cache = yield* Cache.make<string, string>({
+            capacity: 2,
+            lookup: (key) => Effect.succeed(key)
+          })
+
+          yield* Cache.set(cache, "a", "a1")
+          yield* Cache.set(cache, "b", "b1")
+          yield* Cache.set(cache, "a", "a2")
+          yield* Cache.set(cache, "c", "c1")
+
+          assert.isTrue(yield* Cache.has(cache, "a"))
+          assert.isFalse(yield* Cache.has(cache, "b"))
+          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "a"), Option.some("a2"))
+        }))
+
+      it.effect("refresh makes the key the most recently used", () =>
+        Effect.gen(function*() {
+          let lookups = 0
+          const cache = yield* Cache.make<string, string>({
+            capacity: 2,
+            lookup: (key) => Effect.sync(() => `${key}${++lookups}`)
+          })
+
+          assert.strictEqual(yield* Cache.get(cache, "a"), "a1")
+          assert.strictEqual(yield* Cache.get(cache, "b"), "b2")
+          assert.strictEqual(yield* Cache.refresh(cache, "a"), "a3")
+          assert.strictEqual(yield* Cache.get(cache, "c"), "c4")
+          assert.strictEqual(lookups, 4)
+
+          assert.isTrue(yield* Cache.has(cache, "a"))
+          assert.isFalse(yield* Cache.has(cache, "b"))
+          // "a" is still cached, so this read does not run the lookup again.
+          assert.strictEqual(yield* Cache.get(cache, "a"), "a3")
+          assert.strictEqual(lookups, 4)
+        }))
+
+      it.effect("get makes the key the most recently used", () =>
+        Effect.gen(function*() {
+          const cache = yield* Cache.make<string, string>({
+            capacity: 2,
+            lookup: (key) => Effect.succeed(key)
+          })
+
+          yield* Cache.get(cache, "a")
+          yield* Cache.get(cache, "b")
+          yield* Cache.get(cache, "a")
+          yield* Cache.get(cache, "c")
+
+          assert.isTrue(yield* Cache.has(cache, "a"))
+          assert.isFalse(yield* Cache.has(cache, "b"))
+        }))
     })
 
     describe("has", () => {
