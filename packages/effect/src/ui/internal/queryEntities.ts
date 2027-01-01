@@ -35,10 +35,14 @@ export interface RecordSet extends Target {
   readonly value: any
 }
 
+/** @internal */
 export const id = (info: Selection, row: any) => info.composite ? info.keys.map((k) => row[k]) : row[info.keys[0]]
 
 const keyOf = (info: Selection, id: unknown) => "@" + canonical([info.name, id])
+
+/** @internal */
 export const target = (selection: Selection, id: unknown): Target => ({ selection, key: keyOf(selection, id) })
+
 // Two entities can share a name, so the key alone is not enough.
 const sameRecord = (a: Target, b: Target) => a.key === b.key && a.selection.source === b.selection.source
 
@@ -264,6 +268,8 @@ type PatchRec = Entry["patches"][number]
 // Track confirmations on the run, including for entries that attach after the write.
 type Pending = Map<RecordPatch, Set<string>>
 const pending = new WeakMap<Cache, Map<Run, Pending>>()
+
+/** @internal */
 export type Guard = RecordTarget | RecordPatch | {
   readonly _tag: "Write"
   readonly set: RecordSet
@@ -464,8 +470,12 @@ const commit = (
   }
 }
 
-// For Story, which has no cache: whether a run's writes leave copies in a
-// request that only a refetch can confirm.
+/**
+ * Story uses this to determine whether a request needs a refetch to confirm
+ * the changes from a Command.
+ *
+ * @internal
+ */
 export const unconfirmed = (
   schema: Schema.Top,
   value: unknown,
@@ -480,6 +490,7 @@ export const unconfirmed = (
     )
 }
 
+/** @internal */
 export const operations = {
   plan,
   keys,
