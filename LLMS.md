@@ -460,5 +460,5 @@ examples. Read the basics guide first, then the guide for the task at hand.
 - **[Testing Effect UI components](./ai-docs/src/90_ui/10_testing/LLMS.md)**: Stories for `update`, Scenes for the view, Plays for the mounted tree, and whole-app tests.
 - **[Using the Effect UI kit](./ai-docs/src/90_ui/11_kit/LLMS.md)**: Unstyled, accessible components such as `Dialog`, `Select` and `Field`, and how to style them.
 - **[Other Effect UI hosts and devtools](./ai-docs/src/90_ui/12_hosts/LLMS.md)**: The terminal, native and devtools packages, and sharing one component's logic across hosts.
-- **[Migrating from Foldkit to Effect UI (preview)](./ai-docs/src/90_ui/13_migrating-from-foldkit/LLMS.md)**: Build and validate a fresh project from Foldkit 0.x Submodels or the Blocks and Layers preview.
-- **[Foldkit API map (preview)](./ai-docs/src/90_ui/14_foldkit-api-map/LLMS.md)**: Find Effect UI replacements, redesigns and gaps by Foldkit import path, including preview Blocks, UI controls and tooling.
+- **[Migrating from Foldkit to Effect UI](./ai-docs/src/90_ui/13_migrating-from-foldkit/LLMS.md)**: Build and validate a fresh project from Foldkit 0.x Submodels or the Blocks and Layers preview.
+- **[Foldkit API map](./ai-docs/src/90_ui/14_foldkit-api-map/LLMS.md)**: Find Effect UI replacements, redesigns and gaps by Foldkit import path, including preview Blocks, UI controls and tooling.

@@ -1,4 +1,4 @@
-# Foldkit API map (preview)
+# Foldkit API map
 
 Use this with the [migration playbook](../13_migrating-from-foldkit/LLMS.md).
 Search for the original import path or symbol, then read that row and its
@@ -185,8 +185,7 @@ are from `effect/ui/kit` unless specified. Replace the old control's attribute
 groups or embedded Model with the new [parts and event handlers](../11_kit/LLMS.md).
 Update CSS selectors and test locators per part. Inspect the rendered DOM before reusing
 styles. Test both a direct press on a trigger and a click on its associated
-label. In Effect 4.2.2 a mouse click forwarded by a native label can leave
-a Menu or Select closed.
+label.
 
 | Foldkit part            | Foldkit selector  | Effect UI part       | Effect UI selector  |
 | ----------------------- | ----------------- | -------------------- | ------------------- |
@@ -225,7 +224,7 @@ a Menu or Select closed.
 | both   | `@foldkit/ui/textarea`    | Adaptation | Use `h.textarea.value` and handle `input`. Retain labels and descriptions.                                                                                      |
 | both   | `@foldkit/ui/toast`       | Adaptation | Render [`ToastProvider`](../11_kit/30_toasts.ts) in the shell. Use `Toaster` and `ToasterRelay` for service posts. Check roles, announcements and timeout.      |
 | both   | `@foldkit/ui/tooltip`     | Adaptation | `Tooltip` and `TooltipProvider`. Check delay, focus and Escape.                                                                                                 |
-| both   | `@foldkit/ui/virtualList` | Adaptation | Wrap `list` in a bounded `viewport`. Spacer padding can expand a shared element. Check height, rendered row count and scroll after prepending.                  |
+| both   | `@foldkit/ui/virtualList` | Adaptation | Put `viewport` on a separate bounded `<div>` around `list`. Check height, rendered row count and scroll after prepending.                                       |
 
 ### Moving items between lists
 

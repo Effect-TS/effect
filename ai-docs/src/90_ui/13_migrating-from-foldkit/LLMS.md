@@ -1,12 +1,11 @@
-# Migrating from Foldkit to Effect UI (preview)
+# Migrating from Foldkit to Effect UI
 
 **Keep the Foldkit 0.x application read-only.** Build a fresh Effect UI project
 alongside it. Use the old source and a running build as the reference until
-cutover. Never swap dependencies in place. This preview leaves
-[Foldkit's support commitment](https://github.com/foldkit/foldkit/issues/1969)
-unchanged. Effect UI is experimental. Record the revision of these two guides
-and the installed Effect version separately. A release can predate the guides.
-Check the installed declarations and run the examples against that version.
+cutover. Never swap dependencies in place. Effect UI is experimental. Record
+the revision of these two guides and the installed Effect version separately.
+A release can predate the guides. Check the installed declarations and run the
+examples against that version.
 
 Port directly from the version you have. Stable apps skip Blocks. Blocks and
 Layers apps skip both a return to stable and any intermediate canary upgrades.
@@ -106,11 +105,11 @@ rows. A child the view leaves out loses its state.
 **Actions**
 
 1. Start in an empty directory outside the reference and any pnpm workspace.
-   Use Git, Node.js 26 and pnpm. Run `pnpm view create-effect-ui@latest bin`.
-   If it lists an executable, run `pnpm create effect-ui new-app --yes`.
-   Otherwise [build the starter from source](#if-the-starter-is-not-published).
-   Both install the app's dependencies. Enter `new-app`, record the resolved
-   Effect version and move your notes here as `MIGRATION-NOTES.md`.
+   Use Git, Node.js 26 and pnpm (or `npm`, `yarn` or `bun`). Run
+   `pnpm create effect-ui@latest new-app --yes` (or
+   `npm create effect-ui@latest -- new-app --yes`) to scaffold the starter and
+   install its dependencies. Enter `new-app`, record the resolved Effect version
+   and move your notes here as `MIGRATION-NOTES.md`.
 2. Keep the generated manifest, lockfile and compiler options. Plan folders
    with the [project layout](../02_composition/70_project-structure.ts).
    Configure environment variables, static assets and hosting rules explicitly.
@@ -134,20 +133,6 @@ directory unavailable. The reference is unchanged.
 **Common failures** — Copying the old lockfile carries over peer constraints.
 Workspace aliases can silently import reference code. An unprovided service
 may surface only when the first Command runs.
-
-### If the starter is not published
-
-The placeholder `create-effect-ui@0.0.0` has no executable and fails with
-`ERR_PNPM_DLX_NO_BIN`. Build the starter from a pinned commit instead:
-
-```sh
-git init effect-preview
-git -C effect-preview fetch --depth=1 https://github.com/Effect-TS/effect.git 38468f4939c7ef5fe46650b133e13c4e2aa5fe18
-git -C effect-preview checkout --detach FETCH_HEAD
-pnpm --dir effect-preview install --frozen-lockfile --filter create-effect-ui...
-pnpm --dir effect-preview --filter create-effect-ui build
-node effect-preview/packages/ui/create/dist/bin.js new-app --yes --package-manager pnpm
-```
 
 ## 4. Port shared primitives, then features
 
