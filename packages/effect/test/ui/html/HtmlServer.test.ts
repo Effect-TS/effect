@@ -4843,3 +4843,29 @@ describe("HtmlServer.document", () => {
     expect(HtmlServer.document(template, rendered, { nonce: "", noncePlaceholder: "__CSP_NONCE__" })).toBe(expected)
   })
 })
+
+it.effect("ssr does not report adopted nodes removed by a starting child under Component.provide as rebuilt", () =>
+  Effect.gen(function*() {
+    const Msg = UiSchema.TaggedEnum({ Started: {} })
+    const started = Subscription.make("started", Stream.succeed(Msg.Started()))
+    const Notice = Html.component({
+      name: "Notice",
+      message: Msg,
+      model: Schema.Struct({ started: Schema.Boolean })
+    }).make({
+      init: () => ({ started: false }),
+      subscriptions: ({ model }) => [!model.started && started],
+      update: { Started: () => ({ started: true }) },
+      view: (h, model) => model.started ? h.div : h.div.children(h.p.children("Still loading"))
+    })
+    const Frame = Html.component({
+      name: "Frame",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: {},
+      view: (h) => h.div.children(Notice(h, { key: "notice" }))
+    })
+    yield* ssr(Frame.pipe(Component.provide(Layer.empty)), {})
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(TestHost.layer(), TestClock.layer()))))
