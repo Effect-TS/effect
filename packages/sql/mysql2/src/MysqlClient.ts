@@ -243,6 +243,12 @@ export interface MysqlClientConfig {
  * since `START TRANSACTION` can't set an isolation level. Any other statement
  * replaces `BEGIN`.
  *
+ * **Gotchas**
+ *
+ * A deadlock rolls back the whole transaction, even if its error is caught.
+ * Later statements in the transaction and its `COMMIT` then fail with the same
+ * `DeadlockError`. Retry the outermost `withTransaction` instead.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -266,8 +272,18 @@ export const make = (
       // queued until it has settled, so `KILL QUERY` only ever reaches the
       // statement that was interrupted.
       readonly permit = Semaphore.makeUnsafe(1)
+      // InnoDB rolls back the whole transaction of a deadlock victim, not only
+      // the statement. A connection is wrapped again for each transaction, so
+      // this never outlives the one that deadlocked.
+      deadlock: SqlError | undefined = undefined
       constructor(conn: Mysql.PoolConnection) {
         this.conn = conn
+      }
+
+      private readonly statementError = (cause: unknown, message: string, operation: string) => {
+        const error = new SqlError({ reason: classifyError(cause, message, operation) })
+        if (error.reason._tag === "DeadlockError") this.deadlock = error
+        return error
       }
 
       private runRaw(
@@ -284,15 +300,10 @@ export const make = (
             values,
             rowsAsArray
           }, (cause: unknown | null, results: unknown, _fields: any) => {
+            const error = cause ? this.statementError(cause, "Failed to execute statement", operation) : undefined
             // Once interrupted, the result is dropped.
             if (!statement.settle()) return
-            if (cause) {
-              resume(
-                Effect.fail(new SqlError({ reason: classifyError(cause, "Failed to execute statement", operation) }))
-              )
-            } else {
-              resume(Effect.succeed(results))
-            }
+            resume(error ? Effect.fail(error) : Effect.succeed(results))
           })
           return statement.cancel
         }))
@@ -341,7 +352,7 @@ export const make = (
         params: ReadonlyArray<unknown>,
         transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined
       ) {
-        const stream = queryStream(connectionOptions, this.conn, this.permit, sql, params)
+        const stream = queryStream(connectionOptions, this.conn, this.permit, this.statementError, sql, params)
         return transformRows
           ? Stream.mapArray(stream, (_) => transformRows(_) as any)
           : stream
@@ -460,8 +471,15 @@ export const make = (
         // Interruptible, as an interrupted statement is killed, or its
         // connection destroyed, before the interrupt completes.
         begin: (conn, statement, restore) => restore(begin(conn, statement)),
-        // A destroyed connection has no transaction left to roll back.
-        isTransaction: (conn) => !destroyedConnections.has((conn as ConnectionImpl).conn),
+        // A destroyed connection has no transaction left to roll back, and
+        // neither has the victim of a deadlock.
+        isTransaction: (conn) =>
+          (conn as ConnectionImpl).deadlock ?? !destroyedConnections.has((conn as ConnectionImpl).conn),
+        // MySQL accepts a COMMIT after it has rolled back the transaction.
+        commit: (conn) => {
+          const { deadlock } = conn as ConnectionImpl
+          return deadlock ? Effect.fail(deadlock) : Effect.asVoid(conn.executeUnprepared("COMMIT", [], undefined))
+        },
         // A connection whose ROLLBACK failed may still be in its transaction,
         // so it is closed rather than returned to the pool.
         rollback: (conn) =>
@@ -643,6 +661,7 @@ function queryStream(
   connectionOptions: Mysql.ConnectionOptions,
   conn: Mysql.PoolConnection,
   permit: Semaphore.Semaphore,
+  statementError: (cause: unknown, message: string, operation: string) => SqlError,
   sql: string,
   params?: ReadonlyArray<any>
 ) {
@@ -687,14 +706,17 @@ function queryStream(
       if (statement.settle()) Effect.runSync(release)
     }
     command.once("end", settle)
-    command.once("error", settle)
+    command.once("error", (cause: unknown) => {
+      // The stream drops the error once it has been destroyed.
+      statementError(cause, "Failed to stream statement", "stream")
+      settle()
+    })
 
     let buffer: Array<any> = []
     let taskPending = false
     query.on(
       "error",
-      (cause: unknown) =>
-        emit.fail(new SqlError({ reason: classifyError(cause, "Failed to stream statement", "stream") }))
+      (cause: unknown) => emit.fail(statementError(cause, "Failed to stream statement", "stream"))
     )
     query.on("data", (row: any) => {
       buffer.push(row)
