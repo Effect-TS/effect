@@ -135,6 +135,54 @@ describe("UiHttpApi", () => {
     )
   })
 
+  it.effect("a server: false derived query stays off the server render and the client fetches it once", () => {
+    class GetLiveHealth extends UiHttpApi.QueryService<GetLiveHealth>()("todos/LiveHealth", {
+      api: Api,
+      client: TodosClient,
+      group: "root",
+      endpoint: "health",
+      staleTime: Infinity,
+      server: false
+    }) {}
+    const App = Html.component({
+      name: "App",
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: {
+        health: { query: Health, args: () => ({}) },
+        live: { query: GetLiveHealth, args: () => ({}) }
+      }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        h.p(
+          AsyncResult.isSuccess(h.queries.health) ? h.queries.health.value : h.queries.health._tag,
+          " · ",
+          AsyncResult.isSuccess(h.queries.live) ? h.queries.live.value : h.queries.live._tag
+        )
+    })
+    return Effect.gen(function*() {
+      const rendered = yield* ssr(App, {})
+      assert.include(rendered.html, "<p>up · Initial</p>")
+      assert.deepStrictEqual(Object.keys(rendered.state["~query"] ?? {}), ["Health"])
+      assert.deepStrictEqual(rendered.misses, [])
+      assert.deepStrictEqual(
+        rendered.serverLog.filter((entry) => entry._tag === "FetchStarted").map((entry) => entry.query),
+        ["Health"]
+      )
+      yield* TestHost.settle
+      assert.strictEqual(rendered.container.querySelector("p")!.textContent, "up · up")
+      assert.deepStrictEqual(
+        rendered.root.fetches().map((entry) => [entry.query, entry.inWindow]),
+        [["todos/LiveHealth", false]]
+      )
+    }).pipe(
+      Effect.provide(Layer.mergeAll(Health.layer, GetLiveHealth.layer).pipe(Layer.provide(TodosClient.layer))),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
   it.effect("an infinite query sends the cursor, joins the pages and wraps a later page's failure", () => {
     class ListTodos extends UiHttpApi.InfiniteService<ListTodos>()("todos/ListTodos", {
       api: Api,

@@ -47,6 +47,7 @@ describe("QueryService", () => {
       ...target,
       tag: "GetTodo",
       refetchOnVisibility: false,
+      server: false,
       staleTime: (success, args) => {
         expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
         expect(args).type.toBe<{ readonly id: number; readonly full?: boolean }>()
@@ -187,7 +188,8 @@ describe("StreamService", () => {
     class WatchTodo extends UiRpc.StreamService<WatchTodo>()("WatchTodo", {
       ...target,
       tag: "WatchTodo",
-      refetchOnConnectivity: false
+      refetchOnConnectivity: false,
+      server: false
     }) {}
     expect(WatchTodo.changes({ id: 1 })).type.toBe<
       Stream.Stream<

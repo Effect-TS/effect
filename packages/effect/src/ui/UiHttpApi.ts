@@ -465,6 +465,7 @@ export const QueryService = <Self>() =>
       readonly reactivityKeys?:
         | ((args: QueryArgs<Endpoint<Groups, G, E>, Args>["Type"]) => Reactivity.KeysInput)
         | undefined
+      readonly server?: boolean | undefined
     }
     & NoInfer<ArgsGiven<Endpoint<Groups, G, E>, Args> & ClientErrorGiven<Endpoint<Groups, G, E>, CE>>
 ):

@@ -50,6 +50,7 @@ describe("QueryService", () => {
       ...target,
       endpoint: "get",
       refetchOnVisibility: false,
+      server: false,
       staleTime: (success, args) => {
         expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
         expect(args.params).type.toBe<{ readonly id: number }>()

@@ -344,6 +344,7 @@ interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct
   readonly tags?: ReadonlyArray<Query.Tag> | undefined
   readonly persist?: boolean | undefined
   readonly reactivityKeys?: ((args: QueryArgs<R, Args>["Type"]) => Reactivity.KeysInput) | undefined
+  readonly server?: boolean | undefined
 }
 
 interface QueryOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE extends Schema.Top>
