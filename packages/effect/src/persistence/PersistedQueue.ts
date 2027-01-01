@@ -119,7 +119,7 @@ export interface PersistedQueue<in out A, out R = never> {
    * relies on those clocks agreeing.
    * Retries still use the queue's `retrySchedule`, and the delay does not
    * count an attempt. A zero, negative or omitted delay enqueues the element
-   * immediately.
+   * immediately. Finite delays are capped at 50 years.
    *
    * An infinite delay does nothing: the id is returned, but nothing is stored
    * and no de-duplication record is written, so the same id can be offered
@@ -206,6 +206,10 @@ export class PersistedQueueFactory extends Context.Service<
  * `Schedule.upTo({ duration })` caps the summed delays rather than real time
  * since the original failure.
  *
+ * Retry delays are capped at 50 years, so an infinite delay parks the element:
+ * it stays pending, is never cleaned up and keeps its id reserved. To mark
+ * elements as failed instead, limit `maxAttempts`.
+ *
  * @stability unstable
  * @category accessors
  * @since 4.0.0
@@ -226,6 +230,10 @@ const defaultRetrySchedule = Schedule.min([
   Schedule.spaced("5 minutes")
 ])
 
+// Stores add delays to the current time, which overflows for large ones. SQL
+// Server has the lowest limit, 2^31 - 1 seconds (about 68 years).
+const maxDelay = Duration.days(50 * 365)
+
 // The persisted attempt count is the schedule state: consecutive retries of an
 // element can run in different processes, so a fresh schedule step is replayed
 // up to the given attempt on every call. Delays therefore depend only on the
@@ -243,7 +251,7 @@ const retryDelay = Effect.fnUntraced(function*(
       // the schedule is done, keep using its final delay
       break
     }
-    delay = result[1]
+    delay = Duration.min(result[1], maxDelay)
     now += Duration.toMillis(delay)
   }
   return delay
@@ -300,7 +308,7 @@ export const makeFactory = Effect.gen(function*() {
                     id,
                     element,
                     isCustomId: opts?.id !== undefined,
-                    delay,
+                    delay: delay && Duration.min(delay, maxDelay),
                     deduplicate: opts?.deduplicate
                   }),
                   id
@@ -520,8 +528,9 @@ const deadLetterFromCause = (cause: Cause.Cause<unknown>): DeadLetter | undefine
  * The store persists offered elements and returns taken elements in a scope so
  * the finalizer can complete or retry them based on the processing exit.
  *
- * An offered `delay` is always finite and positive, and the element must not
- * be taken before it elapses. It is `undefined` for immediate elements.
+ * An offered `delay` is always positive, and the element must not be taken
+ * before it elapses. It is `undefined` for immediate elements. Offer and retry
+ * delays are at most 50 years.
  *
  * An offer whose id is already stored is ignored, unless `deduplicate` is
  * `"untilExecuted"` and that element has completed or failed its final
