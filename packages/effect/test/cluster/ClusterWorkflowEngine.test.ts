@@ -11,6 +11,7 @@ import {
   Layer,
   Logger,
   Option,
+  References,
   Result,
   Schedule,
   Schema,
@@ -3176,6 +3177,101 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* driver.encoded.saveReply({ _tag: "WithExit", id: "1", requestId: running.cursor, exit })
         const executions = yield* Stream.runCollect(Child.executions())
         assert.deepStrictEqual(executions.map(({ result }) => Option.getOrThrow(result)), [{ _tag: "Complete", exit }])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("executions keeps the result of an execution deleted while listing", () =>
+    Effect.gen(function*() {
+      const Deleted = Workflow.make("ExecutionsDeleted", { payload: {}, idempotencyKey: () => "deleted" })
+      const layer = Deleted.toLayer(() => Effect.void).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        yield* Deleted.execute({}, { discard: true })
+        yield* TestClock.adjust(5000)
+
+        const { encoded } = yield* MessageStorage.MemoryDriver
+        const { requests } = encoded
+        Object.assign(encoded, {
+          requests: (options: Parameters<typeof requests>[0]) =>
+            Effect.tap(requests(options), (page) =>
+              Effect.forEach(page, ({ request }) =>
+                encoded.clearAddress(EntityAddress.make({
+                  shardId: ShardId.make(request.address.shardId.group, request.address.shardId.id),
+                  entityType: EntityType.make(request.address.entityType),
+                  entityId: EntityId.make(request.address.entityId)
+                }))))
+        })
+        const [execution] = yield* Stream.runCollect(Deleted.executions())
+        assert.deepStrictEqual(Option.getOrThrow(execution.result), {
+          _tag: "Complete",
+          exit: { _tag: "Success", value: null }
+        })
+        assert.deepStrictEqual(yield* Stream.runCollect(Deleted.executions()), [])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("executions encodes with the schemas each execution started with (memory)", () =>
+    Effect.gen(function*() {
+      const Old = Workflow.make("ExecutionsReregistered", {
+        payload: { value: Schema.String },
+        success: Schema.String,
+        idempotencyKey: ({ value }) => value
+      })
+      const New = Workflow.make("ExecutionsReregistered", {
+        payload: { value: Schema.Int },
+        success: Schema.Int,
+        idempotencyKey: ({ value }) => String(value)
+      })
+      yield* Layer.build(Old.toLayer(({ value }) => Effect.succeed(value)))
+      yield* Old.execute({ value: "one" })
+      yield* Layer.build(New.toLayer(({ value }) => Effect.succeed(value)))
+      yield* New.execute({ value: 2 })
+
+      const executions = yield* Stream.runCollect(New.executions())
+      assert.deepStrictEqual(
+        executions.map(({ payload, result }) => [payload, Option.getOrThrow(result)]),
+        [2, "one"].map((value) => [{ value }, { _tag: "Complete", exit: { _tag: "Success", value } }])
+      )
+    }).pipe(Effect.provide(layerMemory)))
+
+  it.effect("executions reports interrupted runs that will not replay (memory)", () =>
+    Effect.gen(function*() {
+      const SelfInterrupted = Workflow.make("ExecutionsSelfInterrupted", {
+        payload: {},
+        idempotencyKey: () => "self"
+      })
+      const Interrupted = Workflow.make("ExecutionsInterrupted", { payload: {}, idempotencyKey: () => "unsafe" })
+      const layer = Layer.mergeAll(
+        SelfInterrupted.toLayer(() => Effect.interrupt),
+        Interrupted.toLayer(() => Effect.never)
+      ).pipe(Layer.provideMerge(layerMemory))
+
+      yield* Effect.gen(function*() {
+        yield* SelfInterrupted.execute({}, { discard: true })
+        yield* TestClock.adjust(1)
+        const [self] = yield* Stream.runCollect(SelfInterrupted.executions())
+        const result = Option.getOrThrow(self.result)
+        assert(result._tag === "Complete" && result.exit._tag === "Failure")
+        assert.deepStrictEqual(result.exit.cause.map(({ _tag }) => _tag), ["Interrupt"])
+
+        const engine = yield* WorkflowEngine
+        const executionId = yield* Interrupted.execute({}, { discard: true })
+        yield* TestClock.adjust(1)
+        // Yields after every operation, to list between the run's exit and its replay.
+        const fiber = yield* engine.interruptUnsafe(Interrupted, executionId).pipe(
+          Effect.provideService(References.MaxOpsBeforeYield, 1),
+          Effect.forkChild
+        )
+        let observed = false
+        while (!fiber.pollUnsafe()) {
+          // poll dies while the run has exited without a result.
+          observed ||= Exit.isFailure(yield* Effect.exit(Interrupted.poll(executionId)))
+          const [execution] = yield* Stream.runCollect(Interrupted.executions())
+          assert(Option.isNone(execution.result))
+          yield* Effect.yieldNow
+        }
+        assert.isTrue(observed)
       }).pipe(Effect.provide(layer))
     }))
 

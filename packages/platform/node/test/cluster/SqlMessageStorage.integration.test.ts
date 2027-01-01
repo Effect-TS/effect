@@ -1360,6 +1360,7 @@ describe("SqlMessageStorage", () => {
           // created before the Snowflake epoch, so its id is negative
           const first = yield* save(Date.UTC(2024, 0, 1))
           yield* storage.saveReply(yield* makeReply(second))
+          yield* storage.saveReply(yield* makeChunkReply(first))
           const expected = [third, second, first].map((request) => String(request.envelope.requestId))
 
           const page = (limit: number, before?: Snowflake.Snowflake) =>
@@ -1369,13 +1370,21 @@ describe("SqlMessageStorage", () => {
           while (true) {
             const [next] = yield* page(1, before)
             if (!next) break
-            seen.push(next.requestId)
-            before = Snowflake.Snowflake(next.requestId)
+            seen.push(next.request.requestId)
+            before = Snowflake.Snowflake(next.request.requestId)
           }
           assert.deepStrictEqual(seen, expected)
           const all = yield* page(Infinity)
-          assert.deepStrictEqual(all.map(({ requestId }) => requestId), expected)
-          assert.deepStrictEqual(all[0].payload, { id: 123 })
+          assert.deepStrictEqual(all.map(({ request }) => request.requestId), expected)
+          assert.deepStrictEqual(all[0].request.payload, { id: 123 })
+          assert.deepStrictEqual(
+            all.map(({ lastReply }) => Option.getOrUndefined(lastReply)),
+            [
+              undefined,
+              ...(yield* storage.repliesForUnfiltered([second.envelope.requestId])),
+              ...(yield* storage.repliesForUnfiltered([first.envelope.requestId]))
+            ]
+          )
           assert.deepStrictEqual(yield* page(0.5), [])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 

@@ -289,6 +289,7 @@ export class MessageStorage extends Context.Service<MessageStorage, {
   /**
    * Retrieves up to `limit` of the requests saved for an entity type and RPC
    * tag, whether or not they have been processed, newest first by request id.
+   * Each is returned with its last reply.
    *
    * **Details**
    *
@@ -300,7 +301,7 @@ export class MessageStorage extends Context.Service<MessageStorage, {
     readonly tag: string
     readonly before?: Snowflake.Snowflake | undefined
     readonly limit: number
-  }) => Effect.Effect<Array<Envelope.PartialRequestEncoded>, PersistenceError>
+  }) => Effect.Effect<Array<StoredRequest>, PersistenceError>
 
   /**
    * Wraps requests in storage transactions.
@@ -439,6 +440,19 @@ export declare namespace SaveResult {
 export interface ProcessedRequest {
   readonly request: Envelope.PartialRequestEncoded
   readonly replyId: Snowflake.Snowflake
+}
+
+/**
+ * A request returned by `MessageStorage.requests`, with the last reply saved for
+ * it.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface StoredRequest {
+  readonly request: Envelope.PartialRequestEncoded
+  readonly lastReply: Option.Option<Reply.Encoded>
 }
 
 /**
@@ -651,13 +665,16 @@ export type Encoded = {
    * Only requests whose id is less than `before` are returned. Match
    * `entityType` and `tag` exactly, and return fewer than `limit` requests only
    * when no more match.
+   *
+   * Read each request and its last reply together, so that a request deleted
+   * meanwhile is never returned without the reply it had.
    */
   readonly requests: (options: {
     readonly entityType: string
     readonly tag: string
     readonly before?: Snowflake.Snowflake | undefined
     readonly limit: number
-  }) => Effect.Effect<Array<Envelope.PartialRequestEncoded>, PersistenceError>
+  }) => Effect.Effect<Array<StoredRequest>, PersistenceError>
 
   /**
    * Used to wrap requests with transactions.
@@ -1474,15 +1491,17 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
         }),
       requests: ({ before, entityType, limit, tag }) =>
         Effect.sync(() => {
-          const out: Array<{ readonly id: Snowflake.Snowflake; readonly envelope: Envelope.PartialRequestEncoded }> = []
-          for (const { envelope } of requests.values()) {
+          const out: Array<StoredRequest> = []
+          for (const { envelope, replies } of requests.values()) {
             if (
               envelope._tag !== "Request" || envelope.tag !== tag || envelope.address.entityType !== entityType
             ) continue
-            const id = Snowflake.Snowflake(envelope.requestId)
-            if (before === undefined || id < before) out.push({ id, envelope })
+            if (before !== undefined && Snowflake.Snowflake(envelope.requestId) >= before) continue
+            out.push({ request: envelope, lastReply: Arr.last(replies) })
           }
-          return out.sort((a, b) => a.id > b.id ? -1 : 1).slice(0, limit).map(({ envelope }) => envelope)
+          return out.sort((a, b) =>
+            Snowflake.Snowflake(a.request.requestId) > Snowflake.Snowflake(b.request.requestId) ? -1 : 1
+          ).slice(0, limit)
         }),
       resetShards: (shardIds) =>
         Effect.sync(() => {

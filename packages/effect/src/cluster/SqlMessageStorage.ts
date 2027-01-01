@@ -351,13 +351,13 @@ export const makeEncodedStorage: (options?: {
               undefined)
           },
           lastSentReply: row.reply_reply_id ?
-            Option.some({
-              _tag: "Chunk",
-              id: String(row.reply_reply_id),
-              requestId: String(row.request_id),
-              sequence: Number(row.reply_sequence!),
-              values: JSON.parse(row.reply_payload!)
-            }) :
+            Option.some(replyFromRow({
+              id: row.reply_reply_id,
+              kind: row.reply_kind,
+              request_id: row.request_id!,
+              payload: row.reply_payload!,
+              sequence: row.reply_sequence
+            })) :
             Option.none()
         }
       case 1:
@@ -1248,12 +1248,14 @@ export const makeEncodedStorage: (options?: {
 
     requests: Effect.fnUntraced(
       function*({ before, entityType, limit, tag }) {
-        const out: Array<Envelope.PartialRequestEncoded> = []
+        const out: Array<MessageStorage.StoredRequest> = []
         while (out.length < limit) {
+          // Joined, so a concurrent delete cannot remove a reply between two reads.
           // Qualified, as messageColumns aliases id to text on SQLite
           const rows = yield* sql<MessageRow & ReplyJoinRow>`
-            SELECT ${sql.literal(messageColumns)}
+            SELECT ${messageJoinColumns}
             FROM ${messagesTableSql} m
+            LEFT JOIN ${repliesTableSql} r ON r.id = m.last_reply_id
             WHERE ${columnEquals("m.entity_type", entityType)}
             AND m.kind = ${messageKindRequest}
             AND m.tag = ${tag}
@@ -1265,7 +1267,8 @@ export const makeEncodedStorage: (options?: {
             before = Snowflake.Snowflake(row.id)
             // Exact matches are enforced here, as in processedRequests
             if (row.entity_type !== entityType || row.tag !== tag) continue
-            out.push(messageFromRow(row).envelope as Envelope.PartialRequestEncoded)
+            const { envelope, lastSentReply } = messageFromRow(row)
+            out.push({ request: envelope as Envelope.PartialRequestEncoded, lastReply: lastSentReply })
             if (out.length === limit) break
           }
           if (rows.length < limit) break
@@ -1839,6 +1842,7 @@ type ReplyRow = {
 
 type ReplyJoinRow = {
   readonly reply_reply_id: string | bigint | null
+  readonly reply_kind: ReplyRow["kind"]
   readonly reply_payload: string | null
   readonly reply_sequence: number | bigint | null
 }

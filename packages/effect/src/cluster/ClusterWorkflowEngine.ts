@@ -891,22 +891,19 @@ export const make = Effect.gen(function*() {
         before: before === undefined ? undefined : Snowflake.Snowflake(before),
         limit
       })
-      const requestIds = runs.map((run) => Snowflake.Snowflake(run.requestId))
-      const results = new Map<string, Workflow.ResultEncoded<unknown, unknown>>()
-      for (const reply of yield* storage.repliesForUnfiltered(requestIds)) {
-        if (reply._tag !== "WithExit") continue
-        const exit = reply.exit as WithExitEncoded<Workflow.ResultEncoded<unknown, unknown>>["exit"]
-        // A failed run message has no stored result, so report its failure as one.
-        results.set(reply.requestId, exit._tag === "Success" ? exit.value : { _tag: "Complete", exit })
-      }
-      return runs.map((run, i) => {
-        const { [payloadParentKey]: _, ...payload } = run.payload as Record.ReadonlyRecord<string, unknown>
+      return runs.map(({ lastReply, request }) => {
+        const { [payloadParentKey]: _, ...payload } = request.payload as Record.ReadonlyRecord<string, unknown>
         return {
-          executionId: run.address.entityId,
-          cursor: run.requestId,
-          startedAt: Snowflake.dateTime(requestIds[i]),
+          executionId: request.address.entityId,
+          cursor: request.requestId,
+          startedAt: Snowflake.dateTime(Snowflake.Snowflake(request.requestId)),
           payload,
-          result: Option.fromUndefinedOr(results.get(run.requestId))
+          // A failed run message has no stored result, so report its failure as one.
+          result: Option.map(
+            lastExit(Option.toArray(lastReply)),
+            ({ exit }): Workflow.ResultEncoded<unknown, unknown> =>
+              exit._tag === "Success" ? exit.value : { _tag: "Complete", exit }
+          )
         }
       })
     }, Effect.orDie),
