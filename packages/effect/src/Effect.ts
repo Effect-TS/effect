@@ -4348,16 +4348,16 @@ export declare namespace Retry {
       : E)
     | (O extends { schedule: Schedule<infer _O, infer _I, infer E, infer _R> } ? E
       : never)
-    | (O extends { while: (...args: Array<any>) => Effect<infer _A, infer E, infer _R> } ? E
+    | (O extends { while: (error: E) => infer P } ? Error<P>
       : never)
-    | (O extends { until: (...args: Array<any>) => Effect<infer _A, infer E, infer _R> } ? E
+    | (O extends { until: (error: E) => infer P } ? Error<P>
       : never),
     | R
     | (O extends { schedule: Schedule<infer _O, infer _I, infer _E1, infer R> } ? R
       : never)
-    | (O extends { while: (...args: Array<any>) => Effect<infer _A, infer _E, infer R> } ? R
+    | (O extends { while: (error: E) => infer P } ? Services<P>
       : never)
-    | (O extends { until: (...args: Array<any>) => Effect<infer _A, infer _E, infer R> } ? R
+    | (O extends { until: (error: E) => infer P } ? Services<P>
       : never)
   > extends infer Z ? Z
     : never
@@ -8197,20 +8197,16 @@ export declare namespace Repeat {
     | E
     | (O extends { schedule: Schedule<infer _Out, infer _I, infer E, infer _R> } ? E
       : never)
-    | (O extends { while: (...args: Array<any>) => Effect<infer _A, infer E, infer _R> } ? E
+    | (O extends { while: (_: A) => infer P } ? Error<P>
       : never)
-    | (O extends { until: (...args: Array<any>) => Effect<infer _A, infer E, infer _R> } ? E
+    | (O extends { until: (_: A) => infer P } ? Error<P>
       : never),
     | R
     | (O extends { schedule: Schedule<infer _O, infer _I, infer _E, infer R> } ? R
       : never)
-    | (O extends {
-      while: (...args: Array<any>) => Effect<infer _A, infer _E, infer R>
-    } ? R
+    | (O extends { while: (_: A) => infer P } ? Services<P>
       : never)
-    | (O extends {
-      until: (...args: Array<any>) => Effect<infer _A, infer _E, infer R>
-    } ? R
+    | (O extends { until: (_: A) => infer P } ? Services<P>
       : never)
   > extends infer Z ? Z
     : never

@@ -10,6 +10,7 @@ import {
   Exit,
   Fiber,
   HashMap,
+  identity,
   Layer,
   Metric,
   type Option,
@@ -81,6 +82,9 @@ declare const unionRecord: { a: typeof string } | { b: typeof number }
 declare const optionalEffect: Option.Option<Effect.Effect<string, "err-1", "dep-1">>
 declare const iterableString: Effect.Effect<Iterable<string>, "err-1", "dep-1">
 declare const unknownValue: unknown
+declare const effectfulPredicate: () => Effect.Effect<boolean, "err-1", "dep-1">
+declare const mixedPredicate: () => boolean | Effect.Effect<boolean, "err-1", "dep-1">
+declare const neverSucceeds: Effect.Effect<never, "err-1", "dep-1">
 
 describe("Effect.isEffect", () => {
   it("narrows unknown values to unknown success, error, and service types", () => {
@@ -1485,6 +1489,26 @@ describe("Effect.repeat", () => {
       until: (status): status is "done" => status === "done"
     })).type.toBe<Effect.Effect<Status>>()
   })
+
+  it("infers errors and services only from effectful predicates", () => {
+    expect(Effect.repeat(Effect.succeed(true), { while: identity, until: effectfulPredicate })).type.toBe<
+      Effect.Effect<boolean, "err-1", "dep-1">
+    >()
+    expect(Effect.repeat(Effect.succeed(true), { while: effectfulPredicate, until: identity })).type.toBe<
+      Effect.Effect<boolean, "err-1", "dep-1">
+    >()
+  })
+
+  it("does not widen errors and services when the effect never succeeds", () => {
+    expect(Effect.repeat(neverSucceeds, { while: (a) => a })).type.toBe<Effect.Effect<never, "err-1", "dep-1">>()
+    expect(Effect.repeat(neverSucceeds, { until: identity })).type.toBe<Effect.Effect<never, "err-1", "dep-1">>()
+  })
+
+  it("infers errors and services from predicates that may return an effect", () => {
+    expect(Effect.repeat(Effect.succeed(true), { while: mixedPredicate })).type.toBe<
+      Effect.Effect<boolean, "err-1", "dep-1">
+    >()
+  })
 })
 
 describe("Effect.repeatOrElse", () => {
@@ -1551,6 +1575,26 @@ describe("Effect.retry", () => {
       })
     )
     expect(result).type.toBe<Effect.Effect<string, AiError | OtherError>>()
+  })
+
+  it("infers errors and services only from effectful predicates", () => {
+    expect(Effect.retry(Effect.fail(true), { while: identity, until: effectfulPredicate })).type.toBe<
+      Effect.Effect<never, boolean | "err-1", "dep-1">
+    >()
+    expect(Effect.retry(Effect.fail(true), { while: effectfulPredicate, until: identity })).type.toBe<
+      Effect.Effect<never, boolean | "err-1", "dep-1">
+    >()
+  })
+
+  it("does not widen errors and services when the effect never fails", () => {
+    expect(Effect.retry(Effect.succeed(1), { while: (e) => e })).type.toBe<Effect.Effect<number>>()
+    expect(Effect.retry(Effect.succeed(1), { until: identity })).type.toBe<Effect.Effect<number>>()
+  })
+
+  it("infers errors and services from predicates that may return an effect", () => {
+    expect(Effect.retry(Effect.fail(true), { while: mixedPredicate })).type.toBe<
+      Effect.Effect<never, boolean | "err-1", "dep-1">
+    >()
   })
 })
 

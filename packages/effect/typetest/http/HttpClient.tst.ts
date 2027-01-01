@@ -1,4 +1,4 @@
-import { type Duration, Effect, type Exit, Layer, Redacted, Schedule } from "effect"
+import { type Duration, Effect, type Exit, identity, Layer, Redacted, Schedule } from "effect"
 import { HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import type { CircuitBreaker, RateLimiter } from "effect/persistence"
 import { describe, expect, it } from "tstyche"
@@ -9,6 +9,9 @@ declare const broadOptions: HttpClient.WithRateLimiter.Options
 declare const breaker: CircuitBreaker.CircuitBreaker
 declare const classified: Effect.Effect<CircuitBreaker.Outcome, never, "Classifier">
 declare const failingClient: HttpClient.HttpClient.With<"error">
+declare const booleanErrorClient: HttpClient.HttpClient.With<boolean>
+declare const infallibleClient: HttpClient.HttpClient.With<never>
+declare const effectfulPredicate: () => Effect.Effect<boolean, "err-1", "dep-1">
 declare const recoverNumber: (error: "error") => Effect.Effect<number>
 declare const responseSchedule: Schedule.Schedule<Duration.Duration, "error" | HttpClientResponse.HttpClientResponse>
 declare const recoverResponse: (error: "error") => Effect.Effect<HttpClientResponse.HttpClientResponse>
@@ -112,6 +115,22 @@ describe("HttpClient", () => {
       expect(HttpClient.get).type.not.toBeCallableWith("", {
         urlParams: [["q", { nested: "value" }]]
       })
+    })
+  })
+
+  describe("retry", () => {
+    it("infers errors and services only from effectful predicates", () => {
+      expect(HttpClient.retry(booleanErrorClient, { while: identity, until: effectfulPredicate })).type.toBe<
+        HttpClient.HttpClient.With<boolean | "err-1", "dep-1">
+      >()
+      expect(HttpClient.retry(booleanErrorClient, { while: effectfulPredicate, until: identity })).type.toBe<
+        HttpClient.HttpClient.With<boolean | "err-1", "dep-1">
+      >()
+    })
+
+    it("does not widen errors and services when the client never fails", () => {
+      expect(HttpClient.retry(infallibleClient, { while: (e) => e })).type.toBe<HttpClient.HttpClient.With<never>>()
+      expect(HttpClient.retry(infallibleClient, { until: identity })).type.toBe<HttpClient.HttpClient.With<never>>()
     })
   })
 

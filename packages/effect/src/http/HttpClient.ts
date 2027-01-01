@@ -932,12 +932,12 @@ export declare namespace Retry {
       : O extends { times: number } ? E
       : O extends { until: Predicate.Refinement<E, infer E2> } ? E2
       : E)
-    | (O extends { while: (...args: Array<any>) => Effect.Effect<infer _A, infer E, infer _R> } ? E : never)
-    | (O extends { until: (...args: Array<any>) => Effect.Effect<infer _A, infer E, infer _R> } ? E : never),
+    | (O extends { while: (error: E) => infer P } ? Effect.Error<P> : never)
+    | (O extends { until: (error: E) => infer P } ? Effect.Error<P> : never),
     | R
     | (O extends { schedule: Schedule.Schedule<infer _O, infer _I, infer _E, infer R> } ? R : never)
-    | (O extends { while: (...args: Array<any>) => Effect.Effect<infer _A, infer _E, infer R> } ? R : never)
-    | (O extends { until: (...args: Array<any>) => Effect.Effect<infer _A, infer _E, infer R> } ? R : never)
+    | (O extends { while: (error: E) => infer P } ? Effect.Services<P> : never)
+    | (O extends { until: (error: E) => infer P } ? Effect.Services<P> : never)
   > extends infer Z ? Z : never
 }
 
