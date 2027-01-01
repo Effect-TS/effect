@@ -46,9 +46,23 @@ const sqliteCauseWithErrno = (cause: unknown): unknown => {
   if (typeof rawCode !== "number" || typeof errno === "number") {
     return cause
   }
-  // A caller-owned client may reject with a frozen error, so classify through
-  // a prototype view instead of writing errno onto the original.
-  return Object.assign(Object.create(cause) as object, { errno: rawCode })
+  // A caller-owned client may reject with a frozen error or a getter-backed
+  // wrapper, so classify through plain metadata that reads the original receiver.
+  const original = cause as {
+    readonly code?: unknown
+    readonly constraint?: unknown
+    readonly message?: unknown
+  }
+  const metadata: Record<string, unknown> = { errno: rawCode }
+  for (const key of ["code", "constraint", "message"] as const) {
+    if (key in original) {
+      Object.defineProperty(metadata, key, {
+        get: () => original[key],
+        enumerable: true
+      })
+    }
+  }
+  return metadata
 }
 
 /**
