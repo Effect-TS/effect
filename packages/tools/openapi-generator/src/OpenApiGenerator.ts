@@ -462,7 +462,10 @@ const parseOpenApi = (
       }
 
       if (isHttpApi) {
-        const pathParameterSchema = buildParameterSchema(op.parameters.path)
+        const aliases = HttpApiTransformer.pathParameterAliases(path)
+        const pathParameterSchema = buildParameterSchema(
+          op.parameters.path.map((parameter) => ({ ...parameter, name: aliases.get(parameter.name) ?? parameter.name }))
+        )
         if (pathParameterSchema !== undefined) {
           op.pathSchema = addSchema(`${schemaId}PathParams`, pathParameterSchema.schema, op)
         }

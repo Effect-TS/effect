@@ -2154,6 +2154,37 @@ const unrelated: Events200Sse = { event: "unrelated", data: "payload" }
         ]
       ))
 
+    it.effect("keeps HttpApi path parameters distinct when their names need sanitizing", () =>
+      Effect.gen(function*() {
+        const { source } = yield* generateHttpApi({
+          openapi: "3.1.0",
+          info: { title: "Groups", version: "1.0.0" },
+          paths: {
+            "/groups/{group-id}/{group.id}/{groupId}": {
+              get: {
+                operationId: "getGroup",
+                parameters: ["groupId", "group.id", "group-id"].map((name) => ({
+                  name,
+                  in: "path",
+                  required: true,
+                  schema: { type: "string" }
+                })),
+                responses: { 204: { description: "No content" } },
+                security: [],
+                tags: ["Groups"]
+              }
+            }
+          },
+          components: { schemas: {}, securitySchemes: {} },
+          security: [],
+          tags: [{ name: "Groups" }]
+        })
+
+        yield* withReexportedHttpApi(source, (spec) => {
+          assert.isDefined(spec.paths["/groups/{groupId2}/{groupId3}/{groupId}"]?.get)
+        })
+      }))
+
     it.effect("creates top-level fallback group for untagged operations", () =>
       assertHttpApiIncludes(
         {
