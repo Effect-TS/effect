@@ -1841,9 +1841,11 @@ export const applyPatches = <R extends Query.Any>(
   const def = defOf(query)
   const argsKey = def.argsKey(args)
   for (const patch of patches) {
-    value = applyPatch(patch, def, argsKey, args, value) as Success<
-      R
-    >
+    if (!isRecord(patch)) {
+      if (defOf(patch.query).name !== def.name) continue
+      if (patch._tag === "Patch" && argsKeyOf(patch) !== argsKey) continue
+    }
+    value = applyPatch(patch, def, args, value) as Success<R>
   }
   return value
 }
@@ -3198,21 +3200,11 @@ const targetsHitValue = (targets: Targets, def: QueryDef, argsKey: string, value
   targetsHit(targets, def.name, def.tags, argsKey) ||
   entities !== undefined && targets.records?.some((op) => entities!.matches(def.success, value, op)) === true
 
-/**
- * Applies one patch to a value of the entry of `name` at `argsKey`. A patch
- * of another entry leaves it as it is.
- */
-const applyPatch = (
-  patch: Patch,
-  def: QueryDef,
-  argsKey: string,
-  args: unknown,
-  value: unknown
-): unknown => {
+// The caller has already matched request patches to this entry. Record
+// membership can change as earlier patches run, so check it on each application.
+const applyPatch = (patch: Patch, def: QueryDef, args: unknown, value: unknown): unknown => {
   if (isRecord(patch)) return entities!.apply(def.success, value, patch).value
-  if (defOf(patch.query).name !== def.name) return value
-  if (patch._tag === "PatchAll") return patch.patch(value, args)
-  return argsKeyOf(patch) === argsKey ? patch.patch(value) : value
+  return patch._tag === "PatchAll" ? patch.patch(value, args) : patch.patch(value)
 }
 
 // -----------------------------------------------------------------------------
@@ -5908,13 +5900,7 @@ const buildCache = (
     let value = success.value
     for (const rec of entry.patches.slice()) {
       try {
-        value = applyPatch(
-          rec.patch,
-          entry.def,
-          entry.argsKey,
-          entry.args,
-          value
-        )
+        value = applyPatch(rec.patch, entry.def, entry.args, value)
       } catch {
         entry.patches = entry.patches.filter((other) => other !== rec)
       }
@@ -7271,7 +7257,7 @@ const buildCache = (
         state.before = materializedEncoding(entry)
       }
       state.positions.push(position)
-      state.value = applyPatch(patch, entry.def, entry.argsKey, entry.args, state.value)
+      state.value = applyPatch(patch, entry.def, entry.args, state.value)
     }
     for (const [position, patch] of optimistic.entries()) {
       if (isRecord(patch)) {
