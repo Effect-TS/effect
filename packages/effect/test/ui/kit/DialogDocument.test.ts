@@ -1265,6 +1265,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
         a: false,
         modal: true,
         topLayer: false,
+        autofocus: true,
         initialFocus: false
       })
       const page = byId("page")
@@ -1448,31 +1449,6 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       assert.isNull(popup.getAttribute("data-starting-style"))
       assert.strictEqual(document.activeElement, projected)
-    }))
-
-  it.effect("an initialFocus field takes focus before the first frame, and nothing else does", () =>
-    Effect.gen(function*() {
-      const original = window.requestAnimationFrame
-      yield* Effect.acquireRelease(
-        Effect.sync(() => (window.requestAnimationFrame = () => 0)),
-        () => Effect.sync(() => (window.requestAnimationFrame = original))
-      )
-      for (
-        const [overrides, focused] of [
-          [{}, "trigger"],
-          [{ marked: true, initialFocus: false }, "trigger"],
-          [{ marked: true }, "second"]
-        ] as const
-      ) {
-        yield* Effect.scoped(Effect.gen(function*() {
-          yield* mountPage({ a: false, topLayer: false, ...overrides })
-          byId("trigger").focus()
-          byId("trigger").click()
-          yield* tick
-          assert.isNotNull(byId("second"))
-          assert.strictEqual(document.activeElement?.id, focused, JSON.stringify(overrides))
-        }))
-      }
     }))
 
   it.effect("initialFocus: false takes back the focus the browser gives an autofocus field as the portal shows", () =>

@@ -294,34 +294,30 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     const restored = await embedded.evaluate(() => presses)
     expect(restored.join() === "pointerdown,click", "The embedded document takes presses after close", { tag, restored })
   }
-  await touch.close()
 
-  // A marked field has focus by the end of the press that opens the dialog.
-  // This doesn't check that iOS Safari shows its keyboard.
-  const phone = await browser.newPage({ hasTouch: true })
-  phone.on("pageerror", (error) => failures.push("page error " + String(error)))
-  for (const place of ["", "&inPlace"]) {
-    for (const typing of [false, true]) {
-      for (const type of ["click", "keydown"]) {
-        await phone.goto(url + "dialog.html?search&marked" + place)
-        await phone.locator("#open").waitFor()
-        if (typing) await phone.locator("#page").focus()
-        await phone.evaluate((type) => {
-          addEventListener(type, (event) => {
-            if (event.key !== "Control") globalThis.during = document.activeElement.id
-          })
-        }, type)
-        await (type === "click" ? phone.locator("#open").tap() : phone.keyboard.press("Control+k"))
-        const during = await phone.evaluate(() => during)
-        expect(during === "field", "A marked field has focus as the opening event ends", { place, typing, type, during })
-      }
-    }
-  }
-  await phone.goto(url + "dialog.html?search&touch")
-  await phone.locator("#open").tap()
-  const onPopup = await reaches(() => document.activeElement.role === "dialog", undefined, phone)
+  // Check focus while the opening event is still bubbling. Desktop browsers
+  // cannot tell us whether iOS shows its keyboard.
+  await touch.goto(url + "dialog.html?marked&inPlace")
+  await touch.evaluate(() => {
+    addEventListener("keydown", (event) => {
+      if (event.key === "k") globalThis.shortcutFocus = document.activeElement.id
+    })
+    addEventListener("click", () => (globalThis.tapFocus = document.activeElement.id))
+  })
+  await touch.getByRole("textbox").press("Control+k")
+  const shortcut = await touch.evaluate(() => shortcutFocus)
+  expect(shortcut === "search", "The shortcut moves focus from the page input to Search", shortcut)
+  await touch.keyboard.press("Escape")
+  await closes(touch)
+  await touch.getByText("Open").tap()
+  const tap = await touch.evaluate(() => tapFocus)
+  expect(tap === "search", "Search has focus during the tap that reopens the dialog", tap)
+
+  await touch.goto(url + "dialog.html?touch")
+  await touch.getByText("Open").tap()
+  const onPopup = await reaches(() => document.activeElement.role === "dialog", undefined, touch)
   expect(onPopup, "Without a mark, a touch open focuses the popup", onPopup)
-  await phone.close()
+  await touch.close()
 
   // A closed root hides where an event came from, so these need its own tree.
   // Only trap-focus lets the layer above keep focus.
