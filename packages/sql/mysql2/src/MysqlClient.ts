@@ -494,6 +494,9 @@ export const make = (
         // so it is closed rather than returned to the pool.
         rollback: (conn) =>
           conn.executeUnprepared("ROLLBACK", [], undefined).pipe(
+            // A deadlock that was reported while the ROLLBACK was queued has
+            // already rolled the transaction back.
+            Effect.catchIf((error) => error === (conn as ConnectionImpl).deadlock, () => Effect.void),
             Effect.onError(() => Effect.sync(() => destroy((conn as ConnectionImpl).conn))),
             Effect.asVoid
           ),

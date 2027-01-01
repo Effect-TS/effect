@@ -6,7 +6,10 @@ import { MysqlDatabase } from "./utils.ts"
 // Creates `table` and returns an effect that deadlocks the transaction it runs
 // in with another one. The other changes more rows, so InnoDB always rolls back
 // the caller's. Running it again succeeds.
-const makeDeadlock = Effect.fnUntraced(function*(table: string, method: "execute" | "stream" | "queued" = "execute") {
+const makeDeadlock = Effect.fnUntraced(function*(
+  table: string,
+  method: "execute" | "stream" | "queued" | "forked" = "execute"
+) {
   const sql = yield* SqlClient.SqlClient
   const locks = sql(`${table}_locks`)
   yield* sql`CREATE TABLE ${sql(table)} (id INT PRIMARY KEY)`
@@ -32,6 +35,8 @@ const makeDeadlock = Effect.fnUntraced(function*(table: string, method: "execute
         Effect.exit(sql`INSERT INTO ${sql(table)} VALUES (3)`),
         Effect.exit(Stream.runDrain(sql`INSERT INTO ${sql(table)} VALUES (4)`.stream))
       ], { concurrency: "unbounded" })
+    } else if (method === "forked") {
+      yield* Effect.forkDetach(Effect.exit(second), { startImmediately: true })
     } else {
       yield* method === "stream" ? Stream.runDrain(second.stream) : second
     }
@@ -79,6 +84,19 @@ it.layer(MysqlDatabase.layerClient, { timeout: "90 seconds", excludeTestServices
         Effect.retry({ times: 1, while: (error) => error.reason._tag === "DeadlockError" })
       )
       assert.deepStrictEqual(yield* sql`SELECT * FROM nested_deadlock`, [{ id: 1 }])
+    }), { timeout: 30_000 })
+
+  it.effect("keeps the body's error when a deadlock precedes the ROLLBACK", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const deadlock = yield* makeDeadlock("deadlock_before_rollback", "forked")
+      // The ROLLBACK waits for the connection until the deadlock is reported.
+      const error = yield* deadlock.pipe(
+        Effect.andThen(Effect.fail("boom")),
+        sql.withTransaction,
+        Effect.flip
+      )
+      assert.strictEqual(error, "boom")
     }), { timeout: 30_000 })
 
   it.effect("keeps a reserved connection usable after a deadlock", () =>
