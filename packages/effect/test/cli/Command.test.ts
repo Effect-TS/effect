@@ -910,6 +910,28 @@ describe("Command", () => {
         assert.isFalse(deployInvoked)
       }).pipe(Effect.provide(TestLayer)))
 
+    it.effect("should allow sibling commands to reuse a global flag name", () =>
+      Effect.gen(function*() {
+        const ExportFormat = GlobalFlag.Setting("export-format")({ flag: Flag.String("format") })
+        const ImageFormat = GlobalFlag.Setting("image-format")({ flag: Flag.Boolean("format") })
+        const formats: Array<string | boolean> = []
+        const exportCommand = Command.make("export", {}, () =>
+          Effect.map(ExportFormat, (format) => {
+            formats.push(format)
+          })).pipe(Command.withGlobalFlags([ExportFormat]))
+        const imageCommand = Command.make("image", {}, () =>
+          Effect.map(ImageFormat, (format) => {
+            formats.push(format)
+          })).pipe(Command.withGlobalFlags([ImageFormat]))
+        const root = Command.make("tool").pipe(Command.withSubcommands([exportCommand, imageCommand]))
+        const run = Command.runWith(root, { version: "1.0.0" })
+
+        yield* run(["export", "--format", "csv"])
+        yield* run(["image", "--format"])
+
+        assert.deepStrictEqual(formats, ["csv", true])
+      }).pipe(Effect.provide(TestLayer)))
+
     it.effect("should show only path-active global flags in subcommand help", () =>
       Effect.gen(function*() {
         const Region = GlobalFlag.Setting("region")({
