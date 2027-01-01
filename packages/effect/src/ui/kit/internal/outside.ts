@@ -1,4 +1,4 @@
-import { focusedOf, listenTrees } from "./dom.ts"
+import { elementOf, focusedOf, listenTrees } from "./dom.ts"
 import { onScrollbar } from "./interaction.ts"
 import { claimPress, joinLight, stackOf } from "./layers.ts"
 import { inKept } from "./topLayer.ts"
@@ -12,6 +12,16 @@ export interface Outside {
   // Focus left the inside region, even without a focusin event.
   // Skipped when `focused` already reported the move.
   readonly left?: (() => void) | undefined
+}
+
+// Interactive content, whose clicks a label around it leaves alone, or a label.
+const interactive =
+  "a[href],audio[controls],button,details,embed,iframe,img[usemap],input,select,textarea,video[controls],label"
+
+// The label that would forward a click on `target` to its control.
+const labelAt = (target: EventTarget | null): HTMLLabelElement | undefined => {
+  const element = elementOf(target)?.closest(interactive)
+  return element?.localName === "label" ? element as HTMLLabelElement : undefined
 }
 
 export const listenOutside = (
@@ -31,25 +41,44 @@ export const listenOutside = (
     cancelled: () => {},
     light: true
   }, signal)
+  // A label around the popup and its trigger would forward a click in the popup to the trigger.
+  const around = node.closest("label")
+  const keepClick = (event: MouseEvent) => {
+    if (labelAt(event.target) === around) event.preventDefault()
+  }
+  // A press on the label of a control inside counts as one on the control, which gets the click.
+  const onLabel = (target: Node) => !node.contains(target) && isInside(labelAt(target)?.control ?? null)
+  // The press that opens the popup can precede this listener.
+  let ownPress = around !== null
   let touchPress = false
   const onPointerDown = (event: PointerEvent) => {
+    const target = event.target as Node
     touchPress = false
+    ownPress = around !== null && (node.contains(target) || isInside(target))
     if (!isOutside(event)) return
     // Also a press that doesn't close the popup, such as one on a toast: the
     // focus it moves can, and mustn't close the dialog as well.
-    claimPress(stack, event)
-    const target = event.target as Node
+    const pressing = claimPress(stack, event)
+    // The blocker is in the node, though a press on it is outside. The popup
+    // can unmount before the click, and the document sees a click in a shadow
+    // root on its host, so listen on the label.
+    if (ownPress) around?.addEventListener("click", keepClick, { signal: pressing })
     if (
       (event.button !== 0 && outside.anyButton?.() !== true) ||
-      !event.isPrimary || inKept(target)
+      !event.isPrimary || inKept(target) || onLabel(target)
     ) return
     if (event.pointerType === "touch") touchPress = true
     else if (!onScrollbar(target, event)) outside.pressed(event.pointerType)
   }
   const onClick = (event: MouseEvent) => {
+    if (ownPress) keepClick(event)
     if (!touchPress) return
     touchPress = false
     if (isOutside(event)) outside.pressed("touch")
+  }
+  // Keeps focus where it is until the label's click.
+  const onMouseDown = (event: MouseEvent) => {
+    if (isOutside(event) && onLabel(event.target as Node)) event.preventDefault()
   }
   let settle: ReturnType<typeof setTimeout> | undefined
   const focused = outside.focused
@@ -61,6 +90,7 @@ export const listenOutside = (
   }
   const captured = { capture: true, signal }
   listenTrees(node, "pointerdown", onPointerDown, captured)
+  listenTrees(node, "mousedown", onMouseDown, captured)
   listenTrees(node, "click", onClick, captured)
   if (focused !== undefined) listenTrees(node, "focusin", onFocusIn, captured)
   const left = outside.left

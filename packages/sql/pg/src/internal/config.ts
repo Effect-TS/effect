@@ -253,7 +253,8 @@ const parseUrl = (raw: string): EffectResult.Result<UrlConfig, SqlError> => {
             return EffectResult.fail(configError(`Unrecognized sslmode in URL: "${value}"`))
         }
         break
-        // Unknown query parameters are ignored, matching libpq.
+        // Unsupported query parameters are ignored. libpq rejects unknown ones, but
+        // provider URLs carry parameters we don't implement, such as channel_binding.
     }
   }
   return EffectResult.succeed(config)
