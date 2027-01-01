@@ -1007,4 +1007,50 @@ describe("Menu", () => {
         assert.include(String(exit.cause), "a part for")
       }
     }))
+
+  const submenuGroup = Effect.fnUntraced(function*(query: string) {
+    const none = () => undefined
+    const rows = [{ value: "a", label: "Rename" }, { value: "sub", label: "Label as" }]
+    return yield* HtmlScene.make(Menu, { open: true, items: rows, query }, {
+      elements: Html,
+      view: (menu, h) =>
+        menu.group({ element: h.div.class("group"), group: "g" }).children(
+          menu.item({ element: h.div, value: "a" }).children("Rename"),
+          Menu(h, {
+            key: "sub",
+            props: { open: false, parentItem: "sub", items: [{ value: "x", label: "X" }] },
+            onEmit: {
+              RequestedOpen: none,
+              RequestedClose: none,
+              RequestedQuery: none,
+              Picked: none,
+              Highlighted: none,
+              Settled: none
+            },
+            view: (sub) =>
+              h.div.children(
+                sub.submenuTrigger(menu.item({ element: h.div, value: "sub" })).children("Label as")
+              )
+          })
+        )
+    })
+  })
+
+  it.effect("keeps a group shown when its only match is a submenu trigger", () =>
+    Effect.gen(function*() {
+      const scene = yield* submenuGroup("label")
+      assert.isUndefined(scene.get(Locator.attr("class", "group")).attrs?.hidden)
+    }))
+
+  it.effect("keeps a group shown when a plain item matches and the submenu trigger does not", () =>
+    Effect.gen(function*() {
+      const scene = yield* submenuGroup("renam")
+      assert.isUndefined(scene.get(Locator.attr("class", "group")).attrs?.hidden)
+    }))
+
+  it.effect("hides a group when neither its items nor its submenu trigger match", () =>
+    Effect.gen(function*() {
+      const scene = yield* submenuGroup("zzz")
+      assert.strictEqual(scene.get(Locator.attr("class", "group")).attrs?.hidden, "")
+    }))
 })
