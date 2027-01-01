@@ -4,6 +4,7 @@ import {
   Cause,
   Config,
   ConfigProvider,
+  Context,
   Duration,
   Effect,
   Exit,
@@ -37,6 +38,33 @@ async function assertFailure<T>(config: Config.Config<T>, provider: ConfigProvid
 }
 
 describe("Config", () => {
+  it.effect("uses services for schema decoding and effectful transformations with explicit and contextual providers", () => {
+    class Prefix extends Context.Service<Prefix, string>()("Prefix") {}
+    class Suffix extends Context.Service<Suffix, string>()("Suffix") {}
+    const schema = Schema.String.pipe(
+      Schema.decodeTo(
+        Schema.String,
+        SchemaTransformation.transformEffect({
+          decode: (value) => Effect.map(Prefix, (prefix) => prefix + value),
+          encode: Effect.succeed
+        })
+      )
+    )
+    const config = Config.schema(schema, "name").pipe(
+      Config.mapEffect((value) => Effect.map(Suffix, (suffix) => value + suffix)),
+      Config.nested("app")
+    )
+    const provider = ConfigProvider.fromUnknown({ app: { name: "value" } })
+    return Effect.gen(function*() {
+      assert.strictEqual(yield* config.parse(provider), "[value]")
+      assert.strictEqual(yield* config, "[value]")
+    }).pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, provider),
+      Effect.provideService(Prefix, "["),
+      Effect.provideService(Suffix, "]")
+    )
+  })
+
   it.effect("keeps ConfigError message readable after cause replacement", () =>
     Effect.gen(function*() {
       const error = yield* Config.String("PORT").parse(ConfigProvider.fromUnknown({})).pipe(Effect.flip)

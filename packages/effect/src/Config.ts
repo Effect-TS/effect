@@ -37,6 +37,12 @@ const TypeId = "~effect/Config"
  * Use when you need to distinguish a `Config` from an unknown value before
  * calling `.parse` or {@link unwrap}.
  *
+ * **Gotchas**
+ *
+ * This checks the config type identifier. It cannot recover service requirements
+ * erased by widening the value to `unknown`. Keep the original config type when
+ * passing configs that require services.
+ *
  * **Example** (Checking Config values)
  *
  * ```ts import.meta.vitest
@@ -50,7 +56,9 @@ const TypeId = "~effect/Config"
  * @category guards
  * @since 2.0.0
  */
-export const isConfig = (u: unknown): u is Config<unknown> => Predicate.hasProperty(u, TypeId)
+export const isConfig = <T>(u: T): u is unknown extends T ? Extract<Config<unknown>, T>
+  : [Extract<T, Config<unknown, unknown>>] extends [never] ? T & Config<unknown, Effect.Services<T>>
+  : Extract<T, Config<unknown, unknown>> => Predicate.hasProperty(u, TypeId)
 
 /**
  * Represents the error type produced when config loading or validation fails.
@@ -97,7 +105,8 @@ export class ConfigError {
  * **When to use**
  *
  * Use to describe typed configuration that can be parsed from a provider or
- * yielded inside `Effect.gen`.
+ * yielded inside `Effect.gen`. The optional type parameter `R` tracks services
+ * used by transformations and schema decoders.
  *
  * **Details**
  *
@@ -113,42 +122,42 @@ export class ConfigError {
  * @category models
  * @since 2.0.0
  */
-export interface Config<out T> extends Effect.Effect<T, ConfigError> {
+export interface Config<out T, out R = never> extends Effect.Effect<T, ConfigError, R> {
   readonly [TypeId]: typeof TypeId
-  readonly parse: (provider: ConfigProvider.ConfigProvider) => Effect.Effect<T, ConfigError>
+  readonly parse: (provider: ConfigProvider.ConfigProvider) => Effect.Effect<T, ConfigError, R>
 }
 
 // Result failure represents recoverable absence; Effect failure represents an
 // invalid value or a source error. Keep them separate until parsing completes.
 type Resolution<T> = Result.Result<T, ConfigError>
 
-type Evaluator<T> = (
+type Evaluator<T, R> = (
   provider: ConfigProvider.ConfigProvider,
   pathPrefix: Path
-) => Effect.Effect<Resolution<T>, ConfigError>
+) => Effect.Effect<Resolution<T>, ConfigError, R>
 
-interface ConfigImpl<out T> extends Config<T> {
-  readonly evaluator: Evaluator<T>
+interface ConfigImpl<out T, out R> extends Config<T, R> {
+  readonly evaluator: Evaluator<T, R>
 }
 
 const Proto = {
-  ...Effectable.Prototype<Config<any>>({
+  ...Effectable.Prototype<Config<unknown, unknown>>({
     label: "Config",
     evaluate(fiber) {
       return this.parse(fiber.getRef(ConfigProvider.ConfigProvider))
     }
   }),
   [TypeId]: TypeId,
-  toJSON(this: Config<unknown>) {
+  toJSON(this: Config<unknown, unknown>) {
     return {
       _id: "Config"
     }
   }
 }
 
-function make<T>(
-  evaluator: Evaluator<T>
-): Config<T> {
+function make<T, R>(
+  evaluator: Evaluator<T, R>
+): Config<T, R> {
   const self = Object.create(Proto)
   self.evaluator = evaluator
   self.parse = (provider: ConfigProvider.ConfigProvider) =>
@@ -156,11 +165,11 @@ function make<T>(
   return self
 }
 
-const evaluateAt = <T>(
-  self: Config<T>,
+const evaluateAt = <T, R>(
+  self: Config<T, R>,
   provider: ConfigProvider.ConfigProvider,
   pathPrefix: Path
-): Effect.Effect<Resolution<T>, ConfigError> => (self as ConfigImpl<T>).evaluator(provider, pathPrefix)
+): Effect.Effect<Resolution<T>, ConfigError, R> => (self as ConfigImpl<T, R>).evaluator(provider, pathPrefix)
 
 /**
  * Transforms the parsed value of a config with a pure function.
@@ -199,9 +208,9 @@ const evaluateAt = <T>(
  * @since 2.0.0
  */
 export const map: {
-  <A, B>(f: (a: A) => B): (self: Config<A>) => Config<B>
-  <A, B>(self: Config<A>, f: (a: A) => B): Config<B>
-} = dual(2, <A, B>(self: Config<A>, f: (a: A) => B): Config<B> => {
+  <A, B>(f: (a: A) => B): <R>(self: Config<A, R>) => Config<B, R>
+  <A, B, R = never>(self: Config<A, R>, f: (a: A) => B): Config<B, R>
+} = dual(2, <A, B, R = never>(self: Config<A, R>, f: (a: A) => B): Config<B, R> => {
   return make((provider, pathPrefix) => Effect.map(evaluateAt(self, provider, pathPrefix), Result.map(f)))
 })
 
@@ -267,9 +276,9 @@ export const map: {
  * @since 4.0.0
  */
 export const flatMap: {
-  <A, B>(f: (a: A) => Config<B>): (self: Config<A>) => Config<B>
-  <A, B>(self: Config<A>, f: (a: A) => Config<B>): Config<B>
-} = dual(2, <A, B>(self: Config<A>, f: (a: A) => Config<B>): Config<B> => {
+  <A, B, R2 = never>(f: (a: A) => Config<B, R2>): <R>(self: Config<A, R>) => Config<B, R | R2>
+  <A, B, R = never, R2 = never>(self: Config<A, R>, f: (a: A) => Config<B, R2>): Config<B, R | R2>
+} = dual(2, <A, B, R = never, R2 = never>(self: Config<A, R>, f: (a: A) => Config<B, R2>): Config<B, R | R2> => {
   return make((provider, pathPrefix) =>
     Effect.flatMap(
       evaluateAt(self, provider, pathPrefix),
@@ -287,18 +296,22 @@ export const flatMap: {
  * **When to use**
  *
  * Use when you need to transform a parsed config value with a function that can
- * produce a `ConfigError` (e.g. parsing a URL, checking a range).
+ * produce a `ConfigError` or requires services. Provide those services when
+ * running the config, including when calling `parse` with an explicit provider.
  *
- * **Example** (Wrapping a value in an effectful transformation)
+ * **Example** (Reading a service during configuration)
  *
  * ```ts import.meta.vitest
- * import { Config, ConfigProvider, Effect } from "effect"
+ * import { Config, ConfigProvider, Context, Effect } from "effect"
  *
- * const trimmed = Config.String("name").pipe(
- *   Config.mapEffect((s) => Effect.succeed(s.trim()))
+ * class Prefix extends Context.Service<Prefix, string>()("Prefix") {}
+ *
+ * const name = Config.String("name").pipe(
+ *   Config.mapEffect((value) => Effect.map(Prefix, (prefix) => prefix + value))
  * )
- * const provider = ConfigProvider.fromUnknown({ name: " Alice " })
- * Effect.runSync(trimmed.parse(provider)) // => "Alice"
+ * const provider = ConfigProvider.fromUnknown({ name: "app" })
+ * const program = name.parse(provider).pipe(Effect.provideService(Prefix, "test-"))
+ * await Effect.runPromise(program) // => "test-app"
  * ```
  *
  * @see {@link map} – when the transformation cannot fail
@@ -308,19 +321,25 @@ export const flatMap: {
  * @since 2.0.0
  */
 export const mapEffect: {
-  <A, B>(f: (a: A) => Effect.Effect<B, ConfigError>): (self: Config<A>) => Config<B>
-  <A, B>(self: Config<A>, f: (a: A) => Effect.Effect<B, ConfigError>): Config<B>
-} = dual(2, <A, B>(self: Config<A>, f: (a: A) => Effect.Effect<B, ConfigError>): Config<B> => {
-  return make((provider, pathPrefix) =>
-    Effect.flatMap(
-      evaluateAt(self, provider, pathPrefix),
-      (resolution): Effect.Effect<Resolution<B>, ConfigError> =>
-        Result.isSuccess(resolution)
-          ? Effect.mapEager(f(resolution.success), Result.succeed)
-          : Effect.succeed(Result.fail(resolution.failure))
+  <A, B, R2 = never>(f: (a: A) => Effect.Effect<B, ConfigError, R2>): <R>(self: Config<A, R>) => Config<B, R | R2>
+  <A, B, R = never, R2 = never>(self: Config<A, R>, f: (a: A) => Effect.Effect<B, ConfigError, R2>): Config<B, R | R2>
+} = dual(
+  2,
+  <A, B, R = never, R2 = never>(
+    self: Config<A, R>,
+    f: (a: A) => Effect.Effect<B, ConfigError, R2>
+  ): Config<B, R | R2> => {
+    return make((provider, pathPrefix) =>
+      Effect.flatMap(
+        evaluateAt(self, provider, pathPrefix),
+        (resolution): Effect.Effect<Resolution<B>, ConfigError, R2> =>
+          Result.isSuccess(resolution)
+            ? Effect.mapEager(f(resolution.success), Result.succeed)
+            : Effect.succeed(Result.fail(resolution.failure))
+      )
     )
-  )
-})
+  }
+)
 
 /**
  * Provides a fallback config when parsing fails with a `ConfigError`.
@@ -366,25 +385,36 @@ export const mapEffect: {
  * @since 2.0.0
  */
 export const orElse: {
-  <A2>(that: (error: ConfigError) => Config<A2>): <A>(self: Config<A>) => Config<A2 | A>
-  <A, A2>(self: Config<A>, that: (error: ConfigError) => Config<A2>): Config<A | A2>
-} = dual(2, <A, A2>(self: Config<A>, that: (error: ConfigError) => Config<A2>): Config<A | A2> => {
-  return make<A | A2>((provider, pathPrefix) =>
-    Effect.matchCauseEffect(evaluateAt(self, provider, pathPrefix), {
-      // Only plain failures reach the fallback; defects and interruptions propagate unchanged.
-      onFailure: (cause) => {
-        const error = Cause.findErrorOption(cause)
-        return Option.isSome(error) && cause.reasons.every(Cause.isFailReason)
-          ? evaluateAt(that(error.value), provider, pathPrefix)
-          : Effect.failCause(cause)
-      },
-      onSuccess: (resolution): Effect.Effect<Resolution<A | A2>, ConfigError> =>
-        Result.isFailure(resolution)
-          ? evaluateAt(that(resolution.failure), provider, pathPrefix)
-          : Effect.succeed(resolution)
-    })
-  )
-})
+  <A2, R2 = never>(
+    that: (error: ConfigError) => Config<A2, R2>
+  ): <A, R = never>(self: Config<A, R>) => Config<A2 | A, R | R2>
+  <A, A2, R = never, R2 = never>(
+    self: Config<A, R>,
+    that: (error: ConfigError) => Config<A2, R2>
+  ): Config<A | A2, R | R2>
+} = dual(
+  2,
+  <A, A2, R = never, R2 = never>(
+    self: Config<A, R>,
+    that: (error: ConfigError) => Config<A2, R2>
+  ): Config<A | A2, R | R2> => {
+    return make<A | A2, R | R2>((provider, pathPrefix) =>
+      Effect.matchCauseEffect(evaluateAt(self, provider, pathPrefix), {
+        // Only plain failures reach the fallback; defects and interruptions propagate unchanged.
+        onFailure: (cause) => {
+          const error = Cause.findErrorOption(cause)
+          return Option.isSome(error) && cause.reasons.every(Cause.isFailReason)
+            ? evaluateAt(that(error.value), provider, pathPrefix)
+            : Effect.failCause(cause)
+        },
+        onSuccess: (resolution): Effect.Effect<Resolution<A | A2>, ConfigError, R2> =>
+          Result.isFailure(resolution)
+            ? evaluateAt(that(resolution.failure), provider, pathPrefix)
+            : Effect.succeed(resolution)
+      })
+    )
+  }
+)
 
 /**
  * Combines multiple configs into a single config that parses all of them.
@@ -431,24 +461,28 @@ export const orElse: {
  * @category combinators
  * @since 2.0.0
  */
-export function all<const Arg extends Iterable<Config<any>> | Record<PropertyKey, Config<any>>>(
+export function all<
+  const Arg extends Iterable<Config<unknown, unknown>> | Record<PropertyKey, Config<unknown, unknown>>
+>(
   arg: Arg
 ): Config<
-  [Arg] extends [ReadonlyArray<Config<any>>] ? {
-      -readonly [K in keyof Arg]: [Arg[K]] extends [Config<infer A>] ? A : never
+  [Arg] extends [ReadonlyArray<Config<unknown, unknown>>] ? {
+      -readonly [K in keyof Arg]: Success<Arg[K]>
     }
-    : [Arg] extends [Iterable<Config<infer A>>] ? Array<A>
-    : [Arg] extends [Record<PropertyKey, Config<any>>] ? {
-        -readonly [K in keyof Arg]: [Arg[K]] extends [Config<infer A>] ? A : never
+    : [Arg] extends [Iterable<Config<infer A, unknown>>] ? Array<A>
+    : [Arg] extends [Record<PropertyKey, Config<unknown, unknown>>] ? {
+        -readonly [K in keyof Arg]: Success<Arg[K]>
       }
-    : never
+    : never,
+  Arg extends Iterable<infer Item> ? Services<Item> : Services<Arg[keyof Arg]>
 > {
-  const configs: Array<Config<any>> | Record<PropertyKey, Config<any>> = globalThis.Array.isArray(arg)
-    ? arg
-    : Symbol.iterator in arg
-    ? [...arg as any]
-    : arg
-  return make<any>((provider, pathPrefix) =>
+  const configs: Array<Config<unknown, unknown>> | Record<PropertyKey, Config<unknown, unknown>> =
+    globalThis.Array.isArray(arg)
+      ? arg
+      : Symbol.iterator in arg
+      ? [...arg as any]
+      : arg
+  return make<unknown, unknown>((provider, pathPrefix) =>
     globalThis.Array.isArray(configs)
       ? Effect.mapEager(
         Effect.all(configs.map((config) => evaluateAt(config, provider, pathPrefix))),
@@ -500,10 +534,10 @@ export function all<const Arg extends Iterable<Config<any>> | Record<PropertyKey
  * @since 2.0.0
  */
 export const withDefault: {
-  <const A2>(defaultValue: A2): <A>(self: Config<A>) => Config<A2 | A>
-  <A, const A2>(self: Config<A>, defaultValue: A2): Config<A | A2>
-} = dual(2, <A, const A2>(self: Config<A>, defaultValue: A2): Config<A | A2> => {
-  return make<A | A2>((provider, pathPrefix) =>
+  <const A2>(defaultValue: A2): <A, R = never>(self: Config<A, R>) => Config<A2 | A, R>
+  <A, const A2, R = never>(self: Config<A, R>, defaultValue: A2): Config<A | A2, R>
+} = dual(2, <A, const A2, R = never>(self: Config<A, R>, defaultValue: A2): Config<A | A2, R> => {
+  return make<A | A2, R>((provider, pathPrefix) =>
     Effect.mapEager(
       evaluateAt(self, provider, pathPrefix),
       (resolution) => Result.isFailure(resolution) ? Result.succeed(defaultValue) : resolution
@@ -545,7 +579,7 @@ export const withDefault: {
  * @category combinators
  * @since 2.0.0
  */
-export const option = <A>(self: Config<A>): Config<Option.Option<A>> =>
+export const option = <A, R = never>(self: Config<A, R>): Config<Option.Option<A>, R> =>
   self.pipe(map(Option.some), withDefault(Option.none()))
 
 /**
@@ -563,7 +597,16 @@ export const option = <A>(self: Config<A>): Config<Option.Option<A>> =>
  * @category utility types
  * @since 2.5.0
  */
-export type Success<T> = [T] extends [Config<infer A>] ? A : never
+export type Success<T> = [T] extends [Config<infer A, unknown>] ? A : never
+
+/**
+ * Extracts the services required to parse a `Config`.
+ *
+ * @stability stable
+ * @category utility types
+ * @since 4.3.0
+ */
+export type Services<T> = T extends Config<infer _A, infer R> ? R : never
 
 /**
  * Utility type that recursively replaces primitives with `Config` in a nested
@@ -578,21 +621,37 @@ export type Success<T> = [T] extends [Config<infer A>] ? A : never
  *
  * `Config.Wrap<{ key: string }>` becomes `{ key: Config<string> } | Config<{ key: string }>`
  *
+ * **Gotchas**
+ *
+ * A layer constructor accepting `Config.Wrap<Options, R>` may infer `R` from
+ * a single field. If fields require different services, pass `Config.all(fields)`
+ * for a flat record or `Config.unwrap(fields)` for a nested record so their
+ * requirements are combined before calling the constructor.
+ *
  * @see {@link unwrap} – construct a `Config` from a `Wrap<T>`
  *
  * @stability stable
  * @category utility types
  * @since 2.0.0
  */
-export type Wrap<A> = [NonNullable<A>] extends [infer T] ? [IsPlainObject<T>] extends [true] ?
-      | { readonly [K in keyof A]: Wrap<A[K]> }
-      | Config<A>
-  : Config<A>
-  : Config<A>
+export type Wrap<A, R = never> = [NonNullable<A>] extends [infer T] ? [IsPlainObject<T>] extends [true] ?
+      | { readonly [K in keyof A]: Wrap<A[K], R> }
+      | Config<A, R>
+  : Config<A, R>
+  : Config<A, R>
 
 type IsPlainObject<A> = [A] extends [Record<string, any>]
   ? [keyof A] extends [never] ? false : [keyof A] extends [string] ? true : false
   : false
+
+interface WrappedRecord {
+  readonly [key: string]: Config<unknown, unknown> | WrappedRecord
+}
+
+type Unwrapped<T> = T extends Config<infer A, unknown> ? A : { -readonly [K in keyof T]: Unwrapped<T[K]> }
+type WrappedServices<T> = T extends Config<unknown, infer R> ? R
+  : T extends WrappedRecord ? { [K in keyof T]-?: WrappedServices<T[K]> }[keyof T]
+  : never
 
 /**
  * Constructs a `Config<T>` from a value matching `Wrap<T>`.
@@ -605,7 +664,8 @@ type IsPlainObject<A> = [A] extends [Record<string, any>]
  * **Details**
  *
  * If the input is already a `Config`, it is returned as-is. Otherwise, each
- * key is recursively unwrapped and combined.
+ * key is recursively unwrapped and combined. The result requires the union of
+ * the services used by its fields.
  *
  * **Example** (Unwrapping a record of configs)
  *
@@ -630,9 +690,12 @@ type IsPlainObject<A> = [A] extends [Record<string, any>]
  * @category converting
  * @since 2.0.0
  */
-export const unwrap = <T>(wrapped: Wrap<T>): Config<T> => {
+export const unwrap: {
+  <T, R = never>(wrapped: Wrap<T, R>): Config<T, R>
+  <T extends WrappedRecord>(wrapped: T): Config<Unwrapped<T>, WrappedServices<T>>
+} = function unwrap(wrapped: Config<unknown, unknown> | WrappedRecord): Config<unknown, unknown> {
   if (isConfig(wrapped)) return wrapped
-  return all(Rec.map(wrapped as Record<string, Wrap<any>>, (config) => unwrap(config))) as Config<T>
+  return all(Rec.map(wrapped, unwrap))
 }
 
 // -----------------------------------------------------------------------------
@@ -798,7 +861,7 @@ const toConfigCursorAST = memoize((root: SchemaAST.AST): SchemaAST.AST => {
  * nested paths.
  *
  * Convenience constructors such as `String`, `Number`, and `Boolean` delegate
- * to this API.
+ * to this API. Only decoding services are required when reading a config.
  *
  * The codec is converted to its canonical `StringTree` form. Its encoded shape
  * determines how provider data is loaded: scalar schemas read a co-located
@@ -865,11 +928,14 @@ const toConfigCursorAST = memoize((root: SchemaAST.AST): SchemaAST.AST => {
  * @category schemas
  * @since 4.0.0
  */
-export function schema<T>(codec: Schema.ConstraintCodec<T, unknown>, path?: string | ConfigProvider.Path): Config<T> {
+export function schema<T, R = never>(
+  codec: Schema.ConstraintDecoder<T, R>,
+  path?: string | ConfigProvider.Path
+): Config<T, R> {
   const codecStringTree = Schema.toCodecStringTree(codec)
   const encodedAst = SchemaAST.toEncoded(codecStringTree.ast)
   const decodeCursor = SchemaParser.decodeUnknownEffect(
-    Schema.make<Schema.Codec<T, ConfigCursor>>(toConfigCursorAST(codecStringTree.ast))
+    Schema.make<Schema.Codec<T, ConfigCursor, R>>(toConfigCursorAST(codecStringTree.ast))
   )
   const localPath = typeof path === "string" ? [path] : path ?? []
   return make((provider, pathPrefix) => {
@@ -1176,16 +1242,16 @@ export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(
  * @category constructors
  * @since 4.0.0
  */
-export function Array<V extends Schema.ConstraintCodec<unknown, unknown>>(
+export function Array<V extends Schema.ConstraintDecoder<unknown, unknown>>(
   value: V,
   options?: ArrayOptions
-): Config<ReadonlyArray<V["Type"]>>
-export function Array<V extends Schema.ConstraintCodec<unknown, unknown>>(
+): Config<ReadonlyArray<V["Type"]>, V["DecodingServices"]>
+export function Array<V extends Schema.ConstraintDecoder<unknown, unknown>>(
   value: V,
   path: string | Path,
   options?: ArrayOptions
-): Config<ReadonlyArray<V["Type"]>>
-export function Array<V extends Schema.ConstraintCodec<unknown, unknown>>(
+): Config<ReadonlyArray<V["Type"]>, V["DecodingServices"]>
+export function Array<V extends Schema.ConstraintDecoder<unknown, unknown>>(
   value: V,
   pathOrOptions?: string | Path | ArrayOptions,
   options?: ArrayOptions
@@ -1249,25 +1315,25 @@ export function Array<V extends Schema.ConstraintCodec<unknown, unknown>>(
  * @since 4.0.0
  */
 export function Record<
-  K extends Schema.Record.Key & Schema.ConstraintCodec<unknown, unknown>,
-  V extends Schema.ConstraintCodec<unknown, unknown>
+  K extends Schema.Record.Key,
+  V extends Schema.ConstraintDecoder<unknown, unknown>
 >(
   key: K,
   value: V,
   options?: RecordOptions
-): Config<Schema.Record.Type<K, V>>
+): Config<Schema.Record.Type<K, V>, K["DecodingServices"] | V["DecodingServices"]>
 export function Record<
-  K extends Schema.Record.Key & Schema.ConstraintCodec<unknown, unknown>,
-  V extends Schema.ConstraintCodec<unknown, unknown>
+  K extends Schema.Record.Key,
+  V extends Schema.ConstraintDecoder<unknown, unknown>
 >(
   key: K,
   value: V,
   path: string | Path,
   options?: RecordOptions
-): Config<Schema.Record.Type<K, V>>
+): Config<Schema.Record.Type<K, V>, K["DecodingServices"] | V["DecodingServices"]>
 export function Record<
-  K extends Schema.Record.Key & Schema.ConstraintCodec<unknown, unknown>,
-  V extends Schema.ConstraintCodec<unknown, unknown>
+  K extends Schema.Record.Key,
+  V extends Schema.ConstraintDecoder<unknown, unknown>
 >(
   key: K,
   value: V,
@@ -1635,10 +1701,10 @@ export function Date(name?: string) {
  * @since 2.0.0
  */
 export const nested: {
-  (name: string): <A>(self: Config<A>) => Config<A>
-  <A>(self: Config<A>, name: string): Config<A>
+  (name: string): <A, R = never>(self: Config<A, R>) => Config<A, R>
+  <A, R = never>(self: Config<A, R>, name: string): Config<A, R>
 } = dual(
   2,
-  <A>(self: Config<A>, name: string): Config<A> =>
+  <A, R = never>(self: Config<A, R>, name: string): Config<A, R> =>
     make((provider, pathPrefix) => evaluateAt(self, provider, [...pathPrefix, name]))
 )

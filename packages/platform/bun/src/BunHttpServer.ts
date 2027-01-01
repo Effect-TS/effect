@@ -480,17 +480,19 @@ export const layerTest: Layer.Layer<
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig = <R extends string>(
+export const layerConfig = <R extends string, R2 = never>(
   options: Config.Wrap<
     ServeOptions<R> & {
       readonly disablePreemptiveShutdown?: boolean | undefined
       readonly gracefulShutdownTimeout?: Duration.Input | undefined
       readonly websocket?: WebSocketOptions | undefined
-    }
+    },
+    R2
   >
 ): Layer.Layer<
   Server.HttpServer | HttpPlatform | FileSystem.FileSystem | Etag.Generator | Path.Path,
-  ConfigError | Error.ServeError
+  ConfigError | Error.ServeError,
+  Exclude<R2, Scope.Scope>
 > =>
   Layer.mergeAll(
     Layer.effect(Server.HttpServer)(Effect.flatMap(Config.unwrap(options), make)),

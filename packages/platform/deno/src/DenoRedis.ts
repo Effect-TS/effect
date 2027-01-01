@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer"
 import * as Redis from "effect/persistence/Redis"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
+import type * as Scope from "effect/Scope"
 
 /**
  * Options for connecting to Redis, including a Redis URL or individual
@@ -165,9 +166,9 @@ export const layer = (
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig = (
-  options: Config.Wrap<RedisOptions & Redis.PoolOptions>
-): Layer.Layer<Redis.Redis | DenoRedis, Redis.RedisError | Config.ConfigError> =>
+export const layerConfig = <R = never>(
+  options: Config.Wrap<RedisOptions & Redis.PoolOptions, R>
+): Layer.Layer<Redis.Redis | DenoRedis, Redis.RedisError | Config.ConfigError, Exclude<R, Scope.Scope>> =>
   Layer.effectContext(
     Config.unwrap(options).pipe(
       Effect.flatMap(make)

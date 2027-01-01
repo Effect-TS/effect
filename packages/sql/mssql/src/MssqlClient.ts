@@ -722,11 +722,13 @@ export const make = (
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig: (
-  config: Config.Wrap<MssqlClientConfig>
-) => Layer.Layer<Client.SqlClient | MssqlClient, Config.ConfigError | SqlError> = (
-  config: Config.Wrap<MssqlClientConfig>
-): Layer.Layer<Client.SqlClient | MssqlClient, Config.ConfigError | SqlError> =>
+export const layerConfig = <R = never>(
+  config: Config.Wrap<MssqlClientConfig, R>
+): Layer.Layer<
+  Client.SqlClient | MssqlClient,
+  Config.ConfigError | SqlError,
+  Exclude<Exclude<R, Scope.Scope>, Reactivity.Reactivity>
+> =>
   Layer.effectContext(
     Config.unwrap(config).pipe(
       Effect.flatMap(make),

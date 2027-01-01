@@ -1494,9 +1494,9 @@ export const layerStoreRedis: (
  * @category layers
  * @since 4.0.0
  */
-export const layerStoreRedisConfig = (
-  options: Config.Wrap<{ readonly prefix?: string | undefined }>
-): Layer.Layer<RateLimiterStore, Config.ConfigError, Redis.Redis> =>
+export const layerStoreRedisConfig = <R = never>(
+  options: Config.Wrap<{ readonly prefix?: string | undefined }, R>
+): Layer.Layer<RateLimiterStore, Config.ConfigError, Redis.Redis | Exclude<R, Scope.Scope>> =>
   Layer.effect(
     RateLimiterStore,
     Effect.flatMap(Config.unwrap(options), makeStoreRedis)

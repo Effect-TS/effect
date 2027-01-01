@@ -922,12 +922,13 @@ export const layer = (
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig = (
+export const layerConfig = <R = never>(
   evaluate: LazyArg<Http.Server | Http2.Http2Server | Http2.Http2SecureServer>,
-  options: Config.Wrap<Options>
+  options: Config.Wrap<Options, R>
 ): Layer.Layer<
   HttpServer.HttpServer | NodeServices.NodeServices | HttpPlatform.HttpPlatform | Etag.Generator,
-  ServeError | Config.ConfigError
+  ServeError | Config.ConfigError,
+  Exclude<R, Scope.Scope>
 > =>
   Layer.mergeAll(
     Layer.effect(HttpServer.HttpServer)(
