@@ -271,6 +271,56 @@ describe("VirtualList", () => {
       )
     }))
 
+  it.effect("measures the gap between rows even when a sticky header has moved", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(VirtualList, {
+        ...base,
+        sticky: [1],
+        overscan: 0
+      }, makeStandIn())
+      const measure = (tops: ReadonlyArray<number>) =>
+        scene.mounted(
+          tracked(scene),
+          sent("MeasuredItems", {
+            epoch: 0,
+            width: 300,
+            items: tops.map((top, index) => ({ index, key: null, top, left: 0, size: 20 }))
+          })
+        )
+      measure([0, 80, 50, 75])
+      measure([0, 80])
+      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 3))
+      assert.deepStrictEqual(indices(scene), span(0, 3))
+    }))
+
+  it.effect("ignores the whole row when its third cell is pinned", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(VirtualList, {
+        ...base,
+        sticky: [2],
+        overscan: 0
+      }, makeStandIn())
+      const measure = (epoch: number, last: number) =>
+        scene.mounted(
+          tracked(scene),
+          sent("MeasuredItems", {
+            epoch,
+            width: 300,
+            items: span(0, last).map((index) => ({
+              index,
+              key: null,
+              top: index === 2 ? 40 : Math.floor(index / 3) * 30,
+              left: (index % 3) * 100,
+              size: 20
+            }))
+          })
+        )
+      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+      measure(0, 4).emitted(scrolled(0, 14))
+      measure(1, 14).emitted(scrolled(0, 11))
+      assert.deepStrictEqual(indices(scene), span(0, 11))
+    }))
+
   it.effect("reads the lanes and the gap of a grid from the rendered items", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(VirtualList, {

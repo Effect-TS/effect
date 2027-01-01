@@ -1026,6 +1026,9 @@ const measured = <M extends Model>(
         row.bottom = Math.max(row.bottom, item.top + item.size)
       }
     }
+    for (const index of props.sticky ?? []) {
+      rows.delete(Math.floor(index / lanes))
+    }
     for (const [index, row] of rows) {
       const above = rows.get(index - 1)
       if (above === undefined) continue

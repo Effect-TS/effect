@@ -19,6 +19,7 @@ if (target instanceof HTMLDialogElement) target.showModal()
 // `?long` is a list of 20px items to scroll through, where item 93 can grow.
 const long = search.has("long")
 if (long) root.classList.add("long")
+const sticky = search.has("sticky") ? [Number(search.get("sticky"))] : undefined
 const external = search.has("external")
 
 const Message = UiSchema.TaggedEnum({ Turned: {} })
@@ -41,7 +42,7 @@ const Page = Html.component({
           itemSize: 20,
           followEnd: !long,
           horizontal,
-          sticky: search.has("sticky") ? [0] : undefined,
+          sticky,
           scrollContainer: external ? "nearest" : undefined
         },
         onEmit: () => undefined,
@@ -50,7 +51,7 @@ const Page = Html.component({
             list.list(h.ul.class("list")).children(
               list.items.map((index) =>
                 list.item({
-                  element: h.li.class(search.has("sticky") && index === 0 ? "item header" : "item").key(String(index)),
+                  element: h.li.class(sticky?.includes(index) ? "item header" : "item").key(String(index)),
                   index
                 }).children("Item " + index)
               )

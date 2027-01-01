@@ -123,5 +123,27 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
   // The browser has corrected the growth already, by keeping the footer in place.
   await grow("item grows as a footer scrolls out of view", "&external", { from: 1910, by: -20, footer: 100 })
 
+  await load("?long&sticky=10")
+  await page.addStyleTag({ content: ".list { display:flex; flex-direction:column }" })
+  await settle()
+  // At 240px the first two rendered rows are item 9 and the pinned header at 10.
+  await page.evaluate(() => document.querySelector(".viewport").scrollTop = 240)
+  await settle()
+  const pinned = await page.evaluate(() => {
+    const viewport = document.querySelector(".viewport")
+    const top = viewport.getBoundingClientRect().top
+    return {
+      scrollTop: viewport.scrollTop,
+      height: viewport.scrollHeight,
+      header: document.querySelector(".header")?.getBoundingClientRect().top - top,
+      last: document.querySelector(".item[data-index='16']")?.getBoundingClientRect().bottom - top
+    }
+  })
+  expect(
+    pinned.scrollTop === 240 && pinned.height === 2000 && pinned.header === 0 && pinned.last === 100,
+    "scrolling past a sticky header keeps the list height and fills the viewport",
+    pinned
+  )
+
   await page.close()
 }, { root: import.meta.dirname })
