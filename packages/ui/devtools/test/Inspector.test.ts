@@ -184,7 +184,7 @@ describe("Inspector", () => {
     const [save] = load("open").updates("Editor[n2]", "ClickedSave")
     const inspector = Inspector.make()
     const seq = save.seq + 1
-    inspector.ingest([save, {
+    const change: Entry = {
       _tag: "QueryChanged",
       session: save.session,
       path: save.path,
@@ -194,10 +194,24 @@ describe("Inspector", () => {
       seq,
       name: "notes",
       result: [],
-      run: { issued: { seq: save.seq, index: 0 }, phase: "optimistic" }
-    }])
-    const session = inspector.sessions()[0]
+      run: { issued: { session: save.session, seq: save.seq, index: 0 }, phase: "optimistic" }
+    }
+    // The same sequence numbers can occur in both roots. A reader's batch may arrive first.
+    inspector.ingest([{ ...save, session: "reader" }, { ...change, session: "reader" }])
+    const reader = inspector.sessions()[0]
+    const [link] = reader.back(seq)
+    assert.deepStrictEqual(link, { rel: "issued", session: save.session, seq: save.seq, index: 0 })
+    assert.strictEqual(reader.resolve(link.seq, link.session)._tag, "Outside")
+    inspector.ingest([save, change])
+    assert.strictEqual(reader.resolve(link.seq, link.session), save)
+    assert.deepStrictEqual(reader.forward(save.seq), [])
+    const session = inspector.sessions()[1]
     assert.deepStrictEqual(session.back(seq), [{ rel: "issued", seq: save.seq, index: 0 }])
+    assert.deepStrictEqual(session.forward(save.seq), [
+      { rel: "issued", session: reader.id, seq, index: 0 },
+      { rel: "issued", seq, index: 0 }
+    ])
+    inspector.remove(reader.id)
     assert.deepStrictEqual(session.forward(save.seq), [{ rel: "issued", seq, index: 0 }])
   })
 

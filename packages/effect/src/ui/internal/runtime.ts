@@ -755,6 +755,7 @@ const start = (
           }
           return routing === undefined ? first : routing.init(inst, first)
         },
+        session,
         log: record,
         slow: Context.get(ctx, services.SlowPhases)?.(ctx),
         onEmit: options?.onEmit,

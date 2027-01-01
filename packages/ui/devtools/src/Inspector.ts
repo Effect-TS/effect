@@ -216,12 +216,14 @@ export interface Summary extends Instance {
  * **Details**
  *
  * From `Session.back`, `seq` is the entry named. From `Session.forward`,
- * it's the entry that names.
+ * it's the entry that names. `session` identifies the other root when a
+ * shared cache connects entries in different sessions.
  *
  * - `"causedBy"`: the entry's `causedBy`.
  * - `"issued"`: the `issued` of a `CommandStarted`, `CommandAwaiting`,
  *   `CommandEnded`, `CommandInterrupted`, `CommandDropped` or
- *   `SendDropped`, and of a `Failed` that has one. `index` is its index.
+ *   `SendDropped`, a `QueryChanged` with a run, or a `Failed` that has one.
+ *   `index` is the Command index.
  * - `"source"`: what sent the message of an `Update`, or of a `Failed`
  *   whose `update` threw. A Command's result names the entry that issued the
  *   run, with its `index`. A Subscription's message names the
@@ -235,6 +237,7 @@ export interface Summary extends Instance {
  * @since 4.2.0
  */
 export interface Link {
+  readonly session?: string
   readonly rel: "causedBy" | "issued" | "source" | "started"
   readonly seq: number
   readonly index?: number
@@ -311,8 +314,8 @@ export interface Session {
   readonly app: string | undefined
   /** The entries in the buffer, oldest first. */
   readonly entries: () => ReadonlyArray<MessageLog.WireEntry>
-  /** The entry with this `seq`, or `Outside` when the buffer doesn't hold it. */
-  readonly resolve: (seq: number) => MessageLog.WireEntry | Outside
+  /** Resolve a sequence in this session or the one named by a link. Missing entries return `Outside`. */
+  readonly resolve: (seq: number, session?: string) => MessageLog.WireEntry | Outside
   /** The instances, in the order they were first seen. */
   readonly instances: () => ReadonlyArray<Instance>
   /** How many instances the session has. */

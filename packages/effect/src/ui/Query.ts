@@ -3538,7 +3538,7 @@ interface CacheInternals {
    */
   readonly beginRun: (options: {
     readonly command: string
-    readonly issued?: MessageLog.Issued | undefined
+    readonly issued?: Run["issued"]
     readonly invalidates: ReadonlyArray<Target>
     readonly optimistic?: ReadonlyArray<Patch> | undefined
     /** Fix the awaited set when a success applies its invalidation: see `RunHandle.awaited`. */
@@ -4393,7 +4393,7 @@ interface Shared {
 /** @internal */
 export interface Run {
   readonly command: string
-  readonly issued: MessageLog.Issued | undefined
+  readonly issued: NonNullable<MessageLog.QueryChanged["run"]>["issued"] | undefined
   /** Issue order. */
   readonly issue: number
   readonly targets: Targets
@@ -6970,7 +6970,7 @@ const buildCache = (
     if (!persistence) return
     // Saved results list their record keys as tags.
     const saved = entities && targets.records
-      ? { ...targets, tags: new Set([...targets.tags, ...targets.records.map((op) => op.key)]) }
+      ? { ...targets, tags: new Set([...targets.tags, ...targets.records.map(entities.tag)]) }
       : targets
     persistence.removeWhere((name, tags, argsKey) => {
       if (!targetsHit(saved, name, tags, argsKey)) return false
@@ -7257,19 +7257,14 @@ const buildCache = (
       const success = queryCore.successOf(entry?.result)
       if (!entry || !success) return
       // A query patch needs a current Success. A record patch also reaches a Failure's previous one.
-      if (isRecord(patch) ? !entities!.matches(entry.def.success, success.value, patch) : entry.result !== success) {
-        return
-      }
+      if (!isRecord(patch) && entry.result !== success) return
       let state = planned.get(entry)
-      if (!state) {
-        state = {
-          patches: [],
-          before: undefined,
-          value: queryCore.successOf(patchedViewOf(entry, entry.result!).result)!.value
-        }
-        planned.set(entry, state)
-      }
-      if (!state.before && (!isRecord(patch) || entities!.mutable(entry.def.success, success.value, patch))) {
+      const value = state ? state.value : entry.patches.length === 0
+        ? success.value
+        : queryCore.successOf(patchedViewOf(entry, entry.result!).result)!.value
+      if (isRecord(patch) && !entities!.matches(entry.def.success, value, patch)) return
+      if (!state) planned.set(entry, state = { patches: [], before: undefined, value })
+      if (!state.before && (!isRecord(patch) || entities!.mutable(entry.def.success, value, patch))) {
         state.before = materializedEncoding(entry)
       }
       state.patches.push(patch)

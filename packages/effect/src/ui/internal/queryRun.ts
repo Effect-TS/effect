@@ -89,16 +89,15 @@ export const cacheIn = (
 // oxlint-disable-next-line effect/no-unused-internal
 export const cacheOf = (inst: Kernel.Instance): Cache => cacheIn(inst.tree, servicesOf(inst.env))
 
-const beginRunOn = (cache: Cache, command: RunCommand, issued: Kernel.Issued): Query.RunHandle => {
+const beginRunOn = (tree: Kernel.Tree, cache: Cache, command: RunCommand, issued: Kernel.Issued): Query.RunHandle => {
   const options = {
     command: command.name,
-    issued,
     invalidates: command.invalidates as ReadonlyArray<Query.Target>,
     optimistic: command.optimistic as ReadonlyArray<Query.Patch>,
     afterRefetch: command._tag === "Effect" && command.afterRefetch !== undefined
   }
   return queryCore.entities
-    ? queryCore.entities.trace(cache, options)
+    ? queryCore.entities.trace(cache, options, issued, tree.session)
     : cache.beginRun(options)
 }
 
@@ -108,7 +107,7 @@ export const beginRun = (
   inst: Kernel.Instance,
   command: RunCommand,
   issued: Kernel.Issued
-): Query.RunHandle => beginRunOn(cacheOf(inst), command, issued)
+): Query.RunHandle => beginRunOn(inst.tree, cacheOf(inst), command, issued)
 
 /**
  * If the cache changed while a command waited for its Layer, stops the old
@@ -127,7 +126,7 @@ export const rebindRun = (
   const cache = cacheIn(tree, ctx)
   if (handle.cache === cache) return handle
   handle.finish({ _tag: "Stopped" })
-  return beginRunOn(cache, command, issued)
+  return beginRunOn(tree, cache, command, issued)
 }
 
 const patchedOnly = { patched: true } as const

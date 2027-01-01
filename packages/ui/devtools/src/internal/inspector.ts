@@ -159,10 +159,16 @@ type IsExcluded = (
   resolve: (session: string, seq: number) => Entry | undefined
 ) => boolean
 
+// A reader can arrive before the issuing session is ingested. Keep the
+// reverse link for exactly as long as the reader holds its QueryChanged.
+const address = (session: string, seq: number) => seq + ":" + session
+
 const makeSession = (
   id: string,
   size: number,
-  isExcluded: IsExcluded | undefined
+  isExcluded: IsExcluded | undefined,
+  forward: Map<string, Array<Inspector.Link>>,
+  lookup: (session: string) => Inspector.Session | undefined
 ) => {
   const entries = new Map<number, Entry>()
   const hidden = new Set<number>()
@@ -171,7 +177,6 @@ const makeSession = (
   const runs = new Map<string, Mutable<Inspector.Record>>()
   const mounts = new Map<number, Mutable<Inspector.Record>>()
   const back = new Map<number, Array<Inspector.Link>>()
-  const forward = new Map<number, Array<Inspector.Link>>()
   const previous = new Map<number, Inspector.Previous>()
   const ended = new Map<number, Array<Mutable<Inspector.Record>>>()
   const roots = new Set<InstanceState>()
@@ -189,14 +194,17 @@ const makeSession = (
     from: number,
     rel: Inspector.Link["rel"],
     seq: number,
-    index?: number
+    index?: number,
+    owner = id
   ) => {
-    push(back, from, index === undefined ? { rel, seq } : { rel, seq, index })
-    push(
-      forward,
-      seq,
-      index === undefined ? { rel, seq: from } : { rel, seq: from, index }
-    )
+    const details = index === undefined ? { rel } : { rel, index }
+    if (owner === id) {
+      push(back, from, { ...details, seq })
+      push(forward, address(id, seq), { ...details, seq: from })
+    } else {
+      push(back, from, { ...details, seq, session: owner })
+      push(forward, address(owner, seq), { ...details, seq: from, session: id })
+    }
   }
 
   const parentFor = (path: string, instance: number) => {
@@ -486,7 +494,10 @@ const makeSession = (
         return
       }
       case "QueryChanged":
-        if (entry.run) link(seq, "issued", entry.run.issued.seq, entry.run.issued.index)
+        if (entry.run) {
+          const issued = entry.run.issued
+          link(seq, "issued", issued.seq, issued.index, issued.session)
+        }
         return
       case "CommandStarted": {
         link(seq, "issued", entry.issued.seq, entry.issued.index)
@@ -524,14 +535,16 @@ const makeSession = (
     hidden.delete(seq)
     previous.delete(seq)
     for (const named of back.get(seq) ?? []) {
-      const kept = forward.get(named.seq)?.filter((naming) => naming.seq !== seq)
-      if (kept === undefined) continue
-      if (kept.length === 0) forward.delete(named.seq)
-      else forward.set(named.seq, kept)
+      const owner = named.session ?? id
+      const key = address(owner, named.seq)
+      const kept = forward.get(key)?.filter((link) => (link.session ?? owner) !== id || link.seq !== seq)
+      if (kept?.length) forward.set(key, kept)
+      else forward.delete(key)
     }
     back.delete(seq)
     // A hidden end kept for the run this entry issued or started goes with it.
-    for (const naming of forward.get(seq)?.slice() ?? []) {
+    for (const naming of forward.get(address(id, seq))?.slice() ?? []) {
+      if (naming.session !== undefined) continue
       const end = entries.get(naming.seq)
       if (
         end !== undefined && hidden.has(naming.seq) && ended.has(naming.seq) &&
@@ -581,7 +594,8 @@ const makeSession = (
         ? all
         : all.filter((entry) => !hidden.has(entry.seq))
     },
-    resolve: (seq) => entries.get(seq) ?? { _tag: "Outside", seq },
+    resolve: (seq, owner = id) =>
+      (owner === id ? entries.get(seq) : lookup(owner)?.resolve(seq)) ?? { _tag: "Outside", seq },
     instances: () => Array.from(instances.values(), (inst) => ({ ...inst.info })),
     instanceCount: () => instances.size,
     summary: (instance) => {
@@ -616,7 +630,7 @@ const makeSession = (
       return record === undefined ? undefined : { ...record }
     },
     back: (seq) => back.get(seq)?.slice() ?? [],
-    forward: (seq) => forward.get(seq)?.slice() ?? [],
+    forward: (seq) => forward.get(address(id, seq))?.slice() ?? [],
     previous: (seq) => previous.get(seq),
     clear: () => {
       for (const inst of instances.values()) inst.baseline = inst.latest
@@ -687,12 +701,14 @@ export const make = (options: {
 } => {
   const size = Math.max(1, options.size ?? 1_000)
   const sessions = new Map<string, ReturnType<typeof makeSession>>()
+  const forward = new Map<string, Array<Inspector.Link>>()
+  const lookup = (id: string) => sessions.get(id)?.session
   return {
     ingest: (batch) => {
       for (const entry of batch) {
         let state = sessions.get(entry.session)
         if (state === undefined) {
-          state = makeSession(entry.session, size, options.isExcluded)
+          state = makeSession(entry.session, size, options.isExcluded, forward, lookup)
           sessions.set(entry.session, state)
         }
         state.ingest(entry)
@@ -701,6 +717,7 @@ export const make = (options: {
     sessions: () => Array.from(sessions.values(), (state) => state.session),
     frames: (session) => sessions.get(session)?.frames() ?? [],
     remove: (session) => {
+      lookup(session)?.clear()
       sessions.delete(session)
     }
   }

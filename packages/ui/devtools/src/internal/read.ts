@@ -312,13 +312,15 @@ export const isFailure = (entry: MessageLog.Entry | Entry): boolean =>
   entry._tag === "MountEnded" && entry.reason === "failed"
 
 export interface Ref {
+  readonly session?: string
   readonly seq: number
   readonly entry: Entry | Inspector.Outside
 }
 
-export const refOf = (session: Inspector.Session, seq: number): Ref => ({
+export const refOf = (session: Inspector.Session, seq: number, owner?: string): Ref => ({
+  ...(owner === undefined ? {} : { session: owner }),
   seq,
-  entry: session.resolve(seq)
+  entry: session.resolve(seq, owner)
 })
 
 export const summaryOf = (entry: Entry | Inspector.Outside): string => {
@@ -395,9 +397,9 @@ const runSteps = (
     })
   } else steps.push({ _tag: "NotStarted", ended: run.end !== undefined })
   for (const link of session.forward(issuing.seq)) {
-    if (link.rel === "source" && link.index === index) {
-      steps.push({ _tag: "Result", ref: refOf(session, link.seq) })
-    }
+    if (link.index !== index) continue
+    const ref = refOf(session, link.seq, link.session)
+    if (link.rel === "source" || ref.entry._tag === "QueryChanged") steps.push({ _tag: "Result", ref })
   }
   if (run.end === undefined) {
     steps.push({
@@ -514,12 +516,12 @@ export const chainOf = (
   }
   const steps: Array<Step> = []
   for (const link of session.back(entry.seq)) {
-    steps.push({ _tag: "Link", rel: link.rel, ref: refOf(session, link.seq) })
+    steps.push({ _tag: "Link", rel: link.rel, ref: refOf(session, link.seq, link.session) })
   }
   steps.push({ _tag: "Entry", ref: { seq: entry.seq, entry }, selected: true })
   const named = session.forward(entry.seq).map((link) => ({
     ...link,
-    entry: session.resolve(link.seq)
+    entry: session.resolve(link.seq, link.session)
   }))
   if (named.length > 0) steps.push({ _tag: "Names", links: named })
   return steps
@@ -547,7 +549,7 @@ export const chainSeqs = (steps: ReadonlyArray<Step>): ReadonlySet<number> => {
       case "End":
       case "Result":
       case "CausedBy":
-        seqs.add(step.ref.seq)
+        if (step.ref.session === undefined) seqs.add(step.ref.seq)
         break
       case "Command":
         for (const ref of step.stopped) seqs.add(ref.seq)

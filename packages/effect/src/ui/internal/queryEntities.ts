@@ -38,13 +38,24 @@ export interface RecordSet extends Target {
 /** @internal */
 export const id = (info: Selection, row: any) => info.composite ? info.keys.map((k) => row[k]) : row[info.keys[0]]
 
-const keyOf = (info: Selection, id: unknown) => "@" + canonical([info.name, id])
+// Selections of one schema share its source. Distinct sources can have
+// the same name and IDs, even in the same response.
+const sources = new WeakMap<Selection["source"], number>()
+let nextSource = 0
+const keyOf = (info: Selection, id: unknown) => {
+  let source = sources.get(info.source)
+  if (source === undefined) sources.set(info.source, source = ++nextSource)
+  return source + "@" + canonical([info.name, id])
+}
+
+// Persistence tags must be stable across reloads, independent of registration order.
+const persistentKey = (key: string) => key.slice(key.indexOf("@"))
+const tag = (op: Target) => persistentKey(op.key)
 
 /** @internal */
 export const target = (selection: Selection, id: unknown): Target => ({ selection, key: keyOf(selection, id) })
 
-// Two entities can share a name, so the key alone is not enough.
-const sameRecord = (a: Target, b: Target) => a.key === b.key && a.selection.source === b.selection.source
+const sameRecord = (a: Target, b: Target) => a.key === b.key
 
 // Paths belong to an immutable response, never to the cache or a global record table.
 interface Path {
@@ -166,10 +177,9 @@ const indexOf = (schema: Schema.Constraint, value: any): Index | undefined => {
 }
 
 const keys = (schema: Schema.Constraint, value: unknown): ReadonlyArray<string> =>
-  Array.from(indexOf(schema, value)?.keys() ?? [])
+  Array.from(indexOf(schema, value)?.keys() ?? [], persistentKey)
 
-const matches = (schema: Schema.Top, value: unknown, op: Target) =>
-  indexOf(schema, value)?.get(op.key)?.some((path) => path.selection.source === op.selection.source) === true
+const matches = (schema: Schema.Top, value: unknown, op: Target) => indexOf(schema, value)?.has(op.key) === true
 
 // Updaters which only receive primitives can't mutate the stored value.
 const mutable = (schema: Schema.Top, value: unknown, op: RecordPatch) =>
@@ -212,7 +222,6 @@ const apply = (
   let moved = false
   const index = indexOf(schema, value)
   for (const path of index?.get(op.key) ?? []) {
-    if (path.selection.source !== op.selection.source) continue
     found = true
     value = replace(value, path.steps, 0, (row) => {
       let copy: any
@@ -281,11 +290,15 @@ export type Guard = RecordTarget | RecordPatch | {
 // Restore the previous cause when a notification issues a nested Command.
 const trace = (
   cache: QueryCache,
-  options: Parameters<QueryCache["beginRun"]>[0] & { readonly issued: MessageLog.Issued }
+  options: Parameters<QueryCache["beginRun"]>[0],
+  command: MessageLog.Issued,
+  session: string | undefined
 ) => {
+  if (session === undefined || command.seq < 0) return cache.beginRun(options)
+  const issued = { ...command, session }
   const during = <A>(phase: "optimistic" | "write" | "rollback", f: () => A): A => {
     const previous = cache.change
-    cache.change = { issued: options.issued, phase }
+    cache.change = { issued, phase }
     try {
       return f()
     } finally {
@@ -293,7 +306,7 @@ const trace = (
     }
   }
   return during("optimistic", () => {
-    const handle = cache.beginRun(options)
+    const handle = cache.beginRun({ ...options, issued })
     const finish = handle.finish
     handle.finish = (exit) => during(exit._tag === "Success" ? "write" : "rollback", () => finish(exit))
     return handle
@@ -494,6 +507,7 @@ export const unconfirmed = (
 export const operations = {
   plan,
   keys,
+  tag,
   matches,
   mutable,
   apply,

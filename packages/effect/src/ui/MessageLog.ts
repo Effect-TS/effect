@@ -397,9 +397,12 @@ export interface QueryChanged extends InstanceBase {
   readonly _tag: "QueryChanged"
   /**
    * The Command that changed this result, even when no message was dispatched.
-   * Only recorded in apps that use `QueryEntity`.
+   * The issuing session can differ when roots share a cache. Only recorded in apps that use `QueryEntity`.
    */
-  readonly run?: { readonly issued: Issued; readonly phase: "optimistic" | "write" | "rollback" } | undefined
+  readonly run?: {
+    readonly issued: Issued & { readonly session: string }
+    readonly phase: "optimistic" | "write" | "rollback"
+  } | undefined
   /** The query's name in `queries`. */
   readonly name: string
   readonly result: unknown
@@ -1282,7 +1285,10 @@ export const Wire = Schema.Union([
   Schema.TaggedStruct("QueryChanged", {
     ...InstanceWire,
     run: Schema.optionalKey(
-      Schema.Struct({ issued: IssuedWire, phase: Schema.Literals(["optimistic", "write", "rollback"]) })
+      Schema.Struct({
+        issued: Schema.Struct({ ...IssuedWire.fields, session: Schema.String }),
+        phase: Schema.Literals(["optimistic", "write", "rollback"])
+      })
     ),
     name: Schema.String,
     result: Schema.Json

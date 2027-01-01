@@ -330,6 +330,7 @@ export interface Tree {
   ) => void
   readonly init: (inst: Instance) => Next
   readonly onEmit?: ((event: unknown) => unknown) | undefined
+  readonly session?: string | undefined
   readonly log?: Recorder | undefined
   readonly fallback?:
     | ((cause: Cause.Cause<unknown>) => View.Node<any, any>)
@@ -2269,6 +2270,7 @@ export interface Options {
   readonly slow?: Slow | undefined
   readonly path?: string | undefined
   readonly context?: Context.Context<any> | undefined
+  readonly session?: string | undefined
   readonly log?: Recorder | undefined
   readonly fallback?: Tree["fallback"]
   readonly init?: Tree["init"] | undefined

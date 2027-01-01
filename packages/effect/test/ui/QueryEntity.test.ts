@@ -104,14 +104,14 @@ const tick = TestHost.settle.pipe(Effect.andThen(TestClock.adjust(10)), Effect.a
 const cacheLayer = TestQuery.layer().pipe(Layer.provideMerge(TestHost.layer()))
 const save = Effect.fnUntraced(function*(options: {
   readonly write?: Query.Write
-  readonly optimistic?: Query.Patch
+  readonly optimistic?: ReadonlyArray<Query.Patch>
   readonly invalidates?: Query.Target
   readonly delay?: number
   readonly fail?: boolean
 }) {
   class Save extends Command.Service<Save>()("Save", {
     error: Schema.String,
-    optimistic: () => options.optimistic ? [options.optimistic] : [],
+    optimistic: () => options.optimistic ?? [],
     invalidates: () => options.invalidates ? [options.invalidates] : [],
     writes: () => options.write ? [options.write] : []
   }) {}
@@ -152,7 +152,9 @@ describe("QueryEntity", () => {
       // A reader that mounts mid-hold is told which Command patched its first result.
       const late = yield* TestHost.mount(shop, {})
       yield* TestHost.settle
-      assert.isTrue(late.log().some((e) => e._tag === "QueryChanged" && e.run?.phase === "optimistic"))
+      const observed = late.log().flatMap((e) =>
+        e._tag === "QueryChanged" && e.run?.phase === "optimistic" ? [e.run.issued] : []
+      )
       yield* tick
       assert.strictEqual(root.text(), "1/1/A/failed")
       yield* tick
@@ -164,15 +166,18 @@ describe("QueryEntity", () => {
       const encoder = MessageLog.makeEncoder()
       const log = root.log().map((entry) => Schema.decodeUnknownSync(MessageLog.Wire)(encoder.encode(entry)))
       const [failed, succeeded] = log.filter((e) => e._tag === "CommandStarted")
+      const failure = { ...failed.issued, session: failed.session }
+      const success = { ...succeeded.issued, session: succeeded.session }
+      assert.includeDeepMembers(observed, [failure])
       const changed = log.flatMap((e) =>
         e._tag === "QueryChanged" && e.run ? [[e.name, e.run.phase, e.run.issued]] : []
       )
       for (const name of ["available", "detail", "search"]) {
         assert.includeDeepMembers(changed, [
-          [name, "optimistic", failed.issued],
-          [name, "rollback", failed.issued],
-          [name, "optimistic", succeeded.issued],
-          [name, "write", succeeded.issued]
+          [name, "optimistic", failure],
+          [name, "rollback", failure],
+          [name, "optimistic", success],
+          [name, "write", success]
         ])
       }
       assert.isFalse(changed.some(([name]) => name === "other"))
@@ -256,9 +261,9 @@ describe("QueryEntity", () => {
     Effect.gen(function*() {
       const args = { q: "a" }
       const cards = Effect.map(TestQuery.entry(Search, args), (entry) => AsyncResult.getOrThrow(entry!.view))
-      yield* save({ optimistic: hold, fail: true, delay: 20 })
+      yield* save({ optimistic: [hold], fail: true, delay: 20 })
       yield* Search.get(args)
-      yield* save({ optimistic: hold, write: QueryEntity.set(Album, { ...held, copies: 1 }), delay: 10 })
+      yield* save({ optimistic: [hold], write: QueryEntity.set(Album, { ...held, copies: 1 }), delay: 10 })
       assert.deepStrictEqual(yield* cards, [{ id: "a", copies: 1 }])
       yield* tick
       assert.deepStrictEqual(yield* cards, [{ id: "a", copies: 0 }])
@@ -270,9 +275,9 @@ describe("QueryEntity", () => {
     Effect.gen(function*() {
       yield* Detail.get({})
       const read = Effect.map(TestQuery.entry(Detail, {}), (entry) => AsyncResult.getOrThrow(entry!.view))
-      yield* save({ optimistic: hold })
+      yield* save({ optimistic: [hold] })
       assert.strictEqual((yield* read).copies, 2)
-      yield* save({ optimistic: hold, delay: 10 })
+      yield* save({ optimistic: [hold], delay: 10 })
       const saved = { ...held, copies: 1 }
       yield* save({ write: QueryEntity.set(Album, saved) })
       assert.deepStrictEqual(yield* read, held)
@@ -290,8 +295,8 @@ describe("QueryEntity", () => {
     Effect.gen(function*() {
       yield* Available.get({})
       yield* TestClock.adjust("61 seconds")
-      yield* save({ optimistic: hold, write: confirmed, delay: 10 })
-      yield* save({ optimistic: QueryEntity.patch(Album, "b", { copies: (n) => n - 1 }), fail: true })
+      yield* save({ optimistic: [hold], write: confirmed, delay: 10 })
+      yield* save({ optimistic: [QueryEntity.patch(Album, "b", { copies: (n) => n - 1 })], fail: true })
       yield* tick
       const entry = (yield* TestQuery.entry(Available, {}))!
       assert.deepStrictEqual(AsyncResult.getOrThrow(entry.stored), [held, b])
@@ -434,7 +439,7 @@ describe("QueryEntity", () => {
     return Effect.gen(function*() {
       const request = yield* Open.get({}).pipe(Effect.forkScoped({ startImmediately: true }))
       yield* Open.changes({}).pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }))
-      yield* save({ optimistic: hold, write: confirmed })
+      yield* save({ optimistic: [hold], write: confirmed })
       yield* TestClock.adjust(1)
       assert.deepStrictEqual(yield* Fiber.join(request), held)
       yield* TestClock.adjust(1)
@@ -450,7 +455,7 @@ describe("QueryEntity", () => {
       yield* TestClock.adjust("1 minute")
       yield* Effect.flip(Detail.get({}))
       const read = Effect.map(TestQuery.entry(Detail, {}), (entry) => Option.getOrThrow(AsyncResult.value(entry!.view)))
-      yield* save({ optimistic: hold, fail: true, delay: 10 })
+      yield* save({ optimistic: [hold], fail: true, delay: 10 })
       assert.deepStrictEqual(yield* read, { ...a, copies: 0 })
       yield* tick
       assert.deepStrictEqual(yield* read, a)
@@ -525,5 +530,38 @@ describe("QueryEntity", () => {
       yield* ById.get({})
       yield* TestQuery.expectProblem("UnsupportedEntity")
     }).pipe(Effect.provide(Layer.merge(TestQuery.layer(), ById.toLayer(() => Effect.succeed({ a })))))
+  })
+
+  it.effect("applies a record patch to a copy introduced by the preceding request patch", () =>
+    Effect.gen(function*() {
+      yield* Available.get({})
+      const insert = Available.patch({}, (rows) => [a, ...rows])
+      const optimistic = [insert, hold]
+      yield* save({ optimistic, delay: 10 })
+      const expected = Query.applyPatches(optimistic, Available, {}, [b])
+      assert.strictEqual(expected[0].copies, 0)
+      assert.deepStrictEqual(AsyncResult.getOrThrow((yield* TestQuery.entry(Available, {}))!.view), expected)
+    }).pipe(Effect.provide(Layer.merge(cacheLayer, Available.toLayer(() => Effect.succeed([b]))))))
+
+  it.effect("independent entities with the same name can complete writes out of order", () => {
+    const Other = QueryEntity.make("Album", {
+      schema: Schema.Struct({ id: Schema.String, genre: Schema.String }),
+      key: "id"
+    })
+    class OtherQuery extends Query.Service<OtherQuery>()("OtherQuery", { success: Other, staleTime: "1 minute" }) {}
+    return Effect.gen(function*() {
+      yield* Detail.get({})
+      yield* OtherQuery.get({})
+      yield* save({ write: confirmed, delay: 10 })
+      yield* save({ write: QueryEntity.set(Other, { id: "a", genre: "new" }) })
+      yield* tick
+      assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Detail.peek({})), held)
+    }).pipe(
+      Effect.provide(Layer.mergeAll(
+        cacheLayer,
+        detailLayer,
+        OtherQuery.toLayer(() => Effect.succeed({ id: "a", genre: "old" }))
+      ))
+    )
   })
 })

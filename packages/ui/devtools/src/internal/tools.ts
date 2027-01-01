@@ -493,7 +493,7 @@ export const handlers = (server: Backend) => {
     })
   }
 
-  const ref = (r: Read.Ref) => ({ seq: r.seq, is: Read.summaryOf(r.entry) })
+  const ref = (r: Read.Ref) => omitNull({ session: r.session, seq: r.seq, is: Read.summaryOf(r.entry) })
 
   const step = (s: Read.Step): unknown => {
     switch (s._tag) {
@@ -542,8 +542,7 @@ export const handlers = (server: Backend) => {
           step: "named by",
           links: s.links.map((l) => ({
             rel: l.rel,
-            seq: l.seq,
-            is: Read.summaryOf(l.entry)
+            ...ref(l)
           }))
         }
     }

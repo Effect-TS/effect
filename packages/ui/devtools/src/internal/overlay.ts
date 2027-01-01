@@ -124,7 +124,7 @@ const OverlayMessage = UiSchema.TaggedEnum({
   ClickedOpen: {},
   ClickedClose: {},
   ClickedEntry: { seq: Schema.Number },
-  ClickedLink: { seq: Schema.Number },
+  ClickedLink: { seq: Schema.Number, session: Schema.optional(Schema.String) },
   ClickedScope: { instance: Schema.Number },
   TypedFind: { text: Schema.String },
   ClickedBrowse: {
@@ -313,19 +313,19 @@ const Code = (h: H, text: string) => h.span.class("code").children(text)
 
 const Name = (h: H, entry: Entry, text: string) => text === entry._tag ? text : Code(h, text)
 
-const SeqLink = (h: H, ref: Ref) =>
-  ref.entry._tag === "Outside"
+const SeqLink = (h: H, ref: Ref) => {
+  const label = (ref.session === undefined ? "" : ref.session + " ") + "#" + ref.seq
+  return ref.entry._tag === "Outside"
     ? h.span.class("ref", "outside").attr(
       "title",
       "Outside the inspector's buffer"
-    ).children("#" + ref.seq)
+    ).children(label)
     : h.button.class("ref").attr(
       "aria-label",
-      "Go to #" + ref.seq + " " + Read.summaryOf(ref.entry)
+      "Go to " + label + " " + Read.summaryOf(ref.entry)
     )
-      .on("click", OverlayMessage.ClickedLink({ seq: ref.seq })).children(
-        "#" + ref.seq
-      )
+      .on("click", OverlayMessage.ClickedLink({ seq: ref.seq, session: ref.session })).children(label)
+}
 
 const Json = (h: H, value: Schema.Json | undefined): Children => {
   if (value === undefined) return []
@@ -1421,7 +1421,7 @@ const Chain = (h: H, steps: ReadonlyArray<Read.Step>) =>
               at === 0 ? null : ", ",
               ...Label(h, link.entry),
               " ",
-              SeqLink(h, { seq: link.seq, entry: link.entry }),
+              SeqLink(h, link),
               h.span.class("muted").children(" (" + link.rel + ")")
             ])
           ])
@@ -2221,8 +2221,12 @@ export const Overlay = Html.component({
       })
         .run(...paint.commands)
     },
-    ClickedLink: ($, { seq }) => {
-      const paint = repaint($.model, $.props.feed, seq)
+    ClickedLink: ($, { seq, session }) => {
+      const model = session === undefined ? $.model : { ...$.model, ...resumed, session, branches: [] }
+      const paint = session === undefined ? repaint(model, $.props.feed, seq) : {
+        model: { ...resumed, session, branches: [] },
+        commands: pageAt($.model) === null ? [] : [resumePage()]
+      }
       return $.evolve({
         selected: seq,
         filter: "all",
@@ -2231,8 +2235,8 @@ export const Overlay = Html.component({
         pinned: false,
         reveal: seq,
         pins: increment,
-        ...openTo($.model, $.props.feed, seq),
-        ...paint.model
+        ...paint.model,
+        ...openTo(model, $.props.feed, seq)
       })
         .run(...paint.commands)
     },
