@@ -35,7 +35,7 @@ const flush = Effect.promise(async () => {
 const advance = (duration: Duration.Input) =>
   flush.pipe(Effect.andThen(TestClock.adjust(duration)), Effect.andThen(flush))
 
-const makeUsers = (staleTime: Duration.Input = 0) => {
+const makeUsers = (staleTime: Duration.Input = 0, refetchOnInvalidate = false) => {
   const db = { calls: 0, name: "Ann" }
   class GetUser extends Query.Service<GetUser>()(
     "users/GetUser",
@@ -44,6 +44,7 @@ const makeUsers = (staleTime: Duration.Input = 0) => {
       success: User,
       error: Schema.String,
       staleTime,
+      refetchOnInvalidate,
       tags: [Users]
     }
   ) {
@@ -401,19 +402,18 @@ describe("Query hydration", () => {
     }).pipe(Effect.provide(Layer.merge(GetCount.layer, settleOnce(problems))))
   })
 
-  it.effect("inside the fetch-free window a hydrated entry isn't fetched, and closing it drops unwatched Failures", () => {
-    const { GetUser, db } = makeUsers(0)
+  it.effect("hydrated reads wait until the window closes to refetch and unwatched failures expire", () => {
+    const { GetUser, db } = makeUsers(0, true)
     return Effect.gen(function*() {
       const query = yield* cache
       yield* advance(1000)
       // Raw until the query registers.
       query.hydrate({
-        "users/GetUser": [[`{"id":"1"}`, 0, { id: "1", name: "Server" }, 7], [
-          `{"id":"404"}`,
-          1,
-          ["not found"],
-          7
-        ]]
+        "users/GetUser": [
+          [`{"id":"1"}`, 0, { id: "1", name: "Server" }, 7],
+          [`{"id":"2"}`, 0, { id: "2", name: "Idle" }, 7],
+          [`{"id":"404"}`, 1, ["not found"], 7]
+        ]
       })
       assert.isTrue(query.isWindowOpen())
       const seen: Array<unknown> = []
@@ -431,6 +431,7 @@ describe("Query hydration", () => {
         Exit.fail("not found")
       )
       yield* GetUser.prefetch({ id: "1" })
+      assert.strictEqual((yield* GetUser.get({ id: "2" })).name, "Idle")
       assert.strictEqual(db.calls, 0)
 
       query.closeWindow()
@@ -440,6 +441,10 @@ describe("Query hydration", () => {
       yield* advance(10)
       assert.strictEqual((yield* Fiber.join(fresh)).name, "Ann")
       assert.deepStrictEqual(yield* fetchLog, ["get"])
+      // A get served from the server snapshot supplies the provider for a later idle refresh.
+      yield* GetUser.invalidate({ id: "2" })
+      yield* advance(10)
+      assert.strictEqual(AsyncResult.getOrThrow(yield* GetUser.peek({ id: "2" })).name, "Ann")
       yield* Fiber.interrupt(watcher)
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
   })
