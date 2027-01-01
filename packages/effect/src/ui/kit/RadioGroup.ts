@@ -429,6 +429,22 @@ const withValue = (
   value: string
 ): ReadonlyArray<string> => values.includes(value) ? values : [...values, value]
 
+const changedTo = (
+  model: RadioGroupModel,
+  value: string | null
+): Pick<RadioGroupModel, "current" | "settled" | "leaving"> => {
+  const { current, leaving, mounted, settled } = model
+  if (current === value) return { current, settled, leaving }
+  const left = current !== null && mounted.includes(current)
+    ? withValue(leaving, current)
+    : leaving
+  return {
+    current: value,
+    settled: settled === value ? value : null,
+    leaving: value === null ? left : without(left, value)
+  }
+}
+
 type KeyedButton = View.PartTarget<"button"> & {
   readonly key: (key: string) => View.PartTarget<"button">
 }
@@ -548,16 +564,7 @@ export const makeRadioGroup = <V extends string>(
       },
       PressedEnter: ($) => $.model,
       FocusedInput: ($, { value }) => $.run(focusRadio(value)),
-      SyncedValue: ($, { value }) => {
-        if ($.model.current === value) return $.evolve({ highlighted: null })
-        const prev = $.model.current
-        let leaving = prev !== null && $.model.mounted.includes(prev)
-          ? withValue($.model.leaving, prev)
-          : $.model.leaving
-        if (value !== null) leaving = without(leaving, value)
-        const settled = $.model.settled === value ? value : null
-        return $.evolve({ highlighted: null, current: value, settled, leaving })
-      },
+      SyncedValue: ($, { value }) => $.evolve({ highlighted: null, ...changedTo($.model, value) }),
       MountedIndicator: ($, { value }) => $.evolve({ mounted: (mounted) => withValue(mounted, value) }),
       UnmountedIndicator: ($, { value }) =>
         $.evolve({
@@ -572,13 +579,17 @@ export const makeRadioGroup = <V extends string>(
             settled: value,
             leaving: (leaving) => without(leaving, value)
           }),
-      EndedIndicator: ($, { value }) =>
-        $.props.value === value
-          ? $.model
-          : $.evolve({
-            settled: $.model.settled === value ? null : $.model.settled,
-            leaving: (leaving) => without(leaving, value)
-          }),
+      EndedIndicator: ($, { value }) => {
+        if ($.props.value === value) return $.model
+        // The exit can end before `SyncedValue` arrives, which would then mark
+        // the indicator as leaving again with no exit left to end it.
+        const { current, leaving, settled } = changedTo($.model, $.props.value)
+        return $.evolve({
+          current,
+          settled: settled === value ? null : settled,
+          leaving: without(leaving, value)
+        })
+      },
       FoundDirection: ($, { rtl }) => $.evolve({ rtl })
     },
     subscriptions: ({ props }) => [synced(props.value)],

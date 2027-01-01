@@ -228,6 +228,23 @@ describe("RadioGroup", () => {
       expectFocus(scene, "nvme")
     }))
 
+  it.effect("unmounts an indicator whose exit ends before the group syncs its new value", () =>
+    Effect.gen(function*() {
+      const scene = yield* openScene()
+      scene.mounted(mountOf(scene, indicator("ssd")), { _tag: "MountedIndicator", value: "ssd" })
+
+      scene.props({ value: "nvme", items })
+      scene.expect(indicator("ssd")).toHaveAttribute("data-ending-style")
+      scene.mounted(mountOf(scene, indicator("ssd")), { _tag: "EndedIndicator", value: "ssd" })
+      scene.expectMount(mountOf(scene, indicator("nvme")))
+      scene.subscription(
+        scene.subscriptions.find((key) => key.startsWith("synced"))!,
+        { _tag: "SyncedValue", value: "nvme" }
+      )
+      scene.expect(indicator("ssd")).toBeAbsent()
+      scene.expect(indicator("nvme")).toExist()
+    }))
+
   it("root renders a hidden input only for a named, enabled, picked item", () => {
     const inputNode = View.build(
       parts({ value: "ssd", items, name: "storage", form: "prefs" }).root(
