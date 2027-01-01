@@ -1,7 +1,9 @@
 import * as DenoChildProcessSpawner from "@effect/platform-deno/DenoChildProcessSpawner"
 import * as DenoPath from "@effect/platform-deno/DenoPath"
 import { assert, describe, it } from "@effect/vitest"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as PlatformError from "effect/PlatformError"
@@ -171,6 +173,43 @@ describe.skipIf(Deno.build.os === "windows")("DenoChildProcessSpawner stdio", { 
       }
       while (openFds() > before) yield* Effect.sleep("10 millis")
     }).pipe(Effect.timeout("4 seconds"), Effect.provide(layer)))
+
+  it.live("closes stdin when a writer that outlives the scope finishes", () =>
+    Effect.gen(function*() {
+      const command = ChildProcess.make("cat", { stdin: { stream: "pipe", endOnDone: false } })
+      const run = Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const finish = yield* Deferred.make<void>()
+        const input = Stream.fromEffectDrain(
+          Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(finish))
+        )
+        const writer = yield* Effect.scoped(Effect.gen(function*() {
+          const handle = yield* command
+          const writer = yield* Effect.forkDetach(Stream.run(input, handle.stdin))
+          yield* Deferred.await(started)
+          return writer
+        }))
+        yield* Deferred.succeed(finish, undefined)
+        yield* Fiber.join(writer)
+      })
+      yield* run
+      const before = openFds()
+      for (let i = 0; i < 10; i++) {
+        yield* run
+      }
+      while (openFds() > before) yield* Effect.sleep("10 millis")
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(layer)))
+
+  it.live("closes unused stdin before waiting for the child to exit", () =>
+    Effect.gen(function*() {
+      const script = "trap 'cat; exit 0' TERM; echo ready; while :; do sleep 0.05; done"
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make("sh", ["-c", script], { forceKillAfter: "2 seconds" })
+        yield* Stream.runHead(handle.stdout)
+        return handle
+      }))
+      assert.strictEqual(yield* handle.exitCode, 0)
+    }).pipe(Effect.provide(layer)))
 
   it.live("keeps output readable after exit until the scope closes", () =>
     Effect.gen(function*() {
