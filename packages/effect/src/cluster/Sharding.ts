@@ -186,10 +186,10 @@ export class Sharding extends Context.Service<Sharding, {
    * By default this returns once the entity has accepted the message, and a
    * non-persisted request receives an interrupt exit if its entity stops first.
    *
-   * With `waitUntilDone`, a request is waited for until its final reply was
-   * given to `respond`. If its entity stops first, this fails with
-   * `EntityNotAssignedToRunner` instead, and the request should be sent to the
-   * next owner.
+   * With `waitUntilDone`, this returns once `respond` has received the final
+   * reply of a request, or its `callerScope` has closed. If the entity stops
+   * first, this fails with `EntityNotAssignedToRunner`, and the request should
+   * be sent to the next owner.
    */
   readonly send: (message: Message.Incoming<any>, options?: {
     readonly waitUntilDone?: boolean | undefined

@@ -75,10 +75,10 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
     },
     Effect: Effect.fnUntraced(function*({ persisted, request }) {
       const callerScope = yield* Effect.scope
-      let replyEncoded: Option.Option<Effect.Effect<Reply.Encoded, ClusterError.EntityNotAssignedToRunner>> = Option
-        .none()
+      // Only a request whose caller has left is done without a reply.
+      let encoded: Effect.Effect<Reply.Encoded, ClusterError.EntityNotAssignedToRunner> = Effect.interrupt
       let resume = (reply: Effect.Effect<Reply.Encoded, ClusterError.EntityNotAssignedToRunner>) => {
-        replyEncoded = Option.some(reply)
+        encoded = reply
       }
       const message = new Message.IncomingRequest({
         envelope: request,
@@ -119,8 +119,7 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
         })
       }
       yield* sharding.send(message, constWaitUntilDone)
-      // Only a request whose caller has left is done without a reply.
-      return yield* Option.getOrElse(replyEncoded, () => Effect.interrupt)
+      return yield* encoded
     }),
     Stream: Effect.fnUntraced(function*({ persisted, request }) {
       const callerScope = yield* Effect.scope

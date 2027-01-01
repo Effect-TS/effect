@@ -308,20 +308,14 @@ export const make = Effect.fnUntraced(function*<
     yield* Scope.addFinalizer(
       scope,
       Effect.sync(() => {
-        options.activeTeardowns.releaseEntity(address)
-        mailboxSeries?.remove()
-        residentMailboxes.delete(activeRequests)
-      })
-    )
-
-    // Runs once the handlers are gone. A request left without a reply was
-    // waiting to run again, for example after a defect.
-    yield* Scope.addFinalizer(
-      scope,
-      Effect.sync(() => {
+        // The handlers are gone. A request left without a reply was waiting to
+        // run again, for example after a defect.
         for (const [requestId, request] of activeRequests) {
           if (request.done) removeActiveRequest(requestId)
         }
+        options.activeTeardowns.releaseEntity(address)
+        mailboxSeries?.remove()
+        residentMailboxes.delete(activeRequests)
       })
     )
 
