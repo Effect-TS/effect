@@ -5368,8 +5368,9 @@ const listOps: ListOps = {
     if (entry === undefined) return
     const previous = queryCore.successOf(entry.result)
     if (previous && previous.value.length > 1) {
-      entry.result = AsyncResult.map(entry.result!, (pages) => pages.slice(0, 1)) as Settled
-      env.save(entry, queryCore.successOf(entry.result)!)
+      const first = AsyncResult.success(previous.value.slice(0, 1), previous)
+      entry.result = queryCore.withSuccess(entry.result, first)
+      env.save(entry, first)
     }
     entry.moreError = undefined
     if (entry.target !== undefined) entry.target = 1
@@ -5919,7 +5920,7 @@ const buildCache = (
     }
     if (entry.patches.length === 0) return { result: server, patched: false }
     return {
-      result: AsyncResult.map(server, () => value),
+      result: queryCore.withSuccess(server, AsyncResult.success(value, success)),
       patched: true,
       change: entities?.origin(entry)
     }
@@ -7381,8 +7382,10 @@ const buildCache = (
         }
       },
       sinceApplied: () => appliedAt === undefined ? 0 : now() - appliedAt,
-      invalidates: (def, argsKey) =>
-        targetsHitValue(targets, def, argsKey, queryCore.successOf(lookup(def, argsKey)?.result)?.value),
+      invalidates: (def, argsKey) => {
+        const entry = entities && targets.records && lookup(def, argsKey)
+        return entry ? hits(targets, entry) : targetsHit(targets, def.name, def.tags, argsKey)
+      },
       start: (span) => {
         if (run.started || run.done) return
         run.started = true
@@ -7516,14 +7519,10 @@ const buildCache = (
       if (entry.removed || queryCore.successOf(result)) continue
       const saved = savedOf(entry.def, entry.argsKey)
       if (saved === undefined) continue
-      if (result?._tag !== "Failure") {
-        entry.result = saved
+      entry.result = queryCore.withSuccess(result, saved)
+      if (result === undefined) {
         entry.settledAt = now()
         entry.invalidated = true
-      } else {
-        entry.result = AsyncResult.failure(result.cause, {
-          previousSuccess: Option.some(saved)
-        })
       }
       emit(entry)
     }

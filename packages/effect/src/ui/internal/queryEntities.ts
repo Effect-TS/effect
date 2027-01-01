@@ -7,7 +7,7 @@ import * as Schema from "../../Schema.ts"
 import * as AST from "../../SchemaAST.ts"
 import type * as MessageLog from "../MessageLog.ts"
 import type * as Query from "../Query.ts"
-import { type Cache as QueryCache, canonical, sequence, successOf } from "./queryCore.ts"
+import { type Cache as QueryCache, canonical, sequence, successOf, withSuccess } from "./queryCore.ts"
 
 export const identity = "~effect/ui/QueryEntity"
 
@@ -477,8 +477,9 @@ const commit = (
       continue
     }
     // Replace the visible copy without settling the request or renewing its timers.
-    entry.result = AsyncResult.map(result, () => value) as typeof result
-    save(entry, successOf(entry.result)!)
+    const success = AsyncResult.success(value, previous)
+    entry.result = withSuccess(result, success)
+    save(entry, success)
     publish(entry, covered && !skipped && !entry.patches.some((p) => p.run === run))
   }
 }
