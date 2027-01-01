@@ -426,8 +426,7 @@ const lock = (document: Document): (() => void) | undefined => {
   body.scrollLeft = left
   return () => {
     restore.forEach((undo) => undo())
-    html.scrollTop = top
-    html.scrollLeft = left
+    html.scrollTo({ top, left, behavior: "instant" })
   }
 }
 

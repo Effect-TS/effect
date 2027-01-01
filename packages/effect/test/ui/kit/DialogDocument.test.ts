@@ -2039,4 +2039,44 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(other.activeElement, app2.querySelector("#page"))
     }))
+
+  it.effect("restores scroll position with behavior instant when releasing fallback lock", () =>
+    Effect.gen(function*() {
+      const html = document.documentElement
+      const body = document.body
+      const calls: Array<unknown> = []
+      const originalScrollTo = html.scrollTo
+      const originalOffsetWidth = Object.getOwnPropertyDescriptor(body, "offsetWidth")
+      const originalScrollTop = Object.getOwnPropertyDescriptor(html, "scrollTop")
+      const originalScrollLeft = Object.getOwnPropertyDescriptor(html, "scrollLeft")
+      const originalInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth")
+      const originalClientWidth = Object.getOwnPropertyDescriptor(html, "clientWidth")
+      html.scrollTo = ((arg: unknown) => {
+        calls.push(arg)
+      }) as typeof html.scrollTo
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 })
+      Object.defineProperty(html, "clientWidth", { configurable: true, value: 985 })
+      Object.defineProperty(html, "scrollTop", { configurable: true, get: () => 600, set: () => {} })
+      Object.defineProperty(html, "scrollLeft", { configurable: true, get: () => 0, set: () => {} })
+      Object.defineProperty(body, "offsetWidth", {
+        configurable: true,
+        get: () => body.style.overflowY === "hidden" ? 1000 : 985
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          html.scrollTo = originalScrollTo
+          const restore = (target: object, key: string, desc: PropertyDescriptor | undefined) => {
+            if (desc === undefined) delete (target as Record<string, unknown>)[key]
+            else Object.defineProperty(target, key, desc)
+          }
+          restore(body, "offsetWidth", originalOffsetWidth)
+          restore(html, "scrollTop", originalScrollTop)
+          restore(html, "scrollLeft", originalScrollLeft)
+          restore(window, "innerWidth", originalInnerWidth)
+          restore(html, "clientWidth", originalClientWidth)
+        })
+      )
+      yield* mountPage({ a: true }).pipe(Effect.scoped)
+      assert.deepStrictEqual(calls, [{ top: 600, left: 0, behavior: "instant" }])
+    }))
 })
