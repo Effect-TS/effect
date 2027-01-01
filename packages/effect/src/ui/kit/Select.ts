@@ -245,7 +245,7 @@ import {
   rootOf
 } from "./internal/dom.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valueSchema, valuesOf } from "./internal/formInputs.ts"
-import { methodOf, onHover } from "./internal/interaction.ts"
+import { methodOf, onHover, pressable } from "./internal/interaction.ts"
 import { grouped, valued } from "./internal/list.ts"
 import { holdLayer, nextLayerOrder } from "./internal/modal.ts"
 import { listenOutside, releasedOutside } from "./internal/outside.ts"
@@ -641,14 +641,14 @@ const dismiss = <V extends string>(
     }).emit(
       SelectEvents.RequestedClose({ reason })
     )
-    : model
+    : $.set(model)
 
 const toggle = <V extends string>(
   $: SelectUpdate<V>,
   method: SelectInteraction
 ) =>
   $.props.disabled === true
-    ? $.model
+    ? $
     : $.props.open
     ? dismiss($.model, $, "trigger-press", method)
     : open($, "trigger-press", method)
@@ -1453,7 +1453,7 @@ export const makeSelect = <V extends string>(
             activeByKey: false,
             pressing: false
           }),
-      ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
+      ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)).evolve({ pressing: false }),
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
         if (props.disabled === true) return $.model
@@ -1674,35 +1674,31 @@ export const makeSelect = <V extends string>(
       })
 
       const trigger = p.part("button", (b) =>
-        b.ref(Trigger)
-          .attrs({
-            id: triggerId,
-            type: "button",
-            role: "combobox",
-            "aria-haspopup": "listbox",
-            "aria-expanded": `${open}`,
-            "aria-readonly": readOnly ? "true" : undefined,
-            "aria-required": required ? "true" : undefined,
-            "aria-disabled": undefined,
-            "data-popup-open": flag(open),
-            "data-pressed": flag(open),
-            "data-popup-side": shown ? side : undefined,
-            "data-disabled": flag(disabled),
-            "data-readonly": flag(readOnly),
-            "data-required": flag(required),
-            "data-placeholder": flag(!filled)
-          })
-          .disabled(disabled)
-          .on("mousedown", ({ button, pointerType }) =>
-            button === 0 && pointerType !== "touch"
-              ? SelectMessage.PressedTrigger({ pointerType })
-              : undefined)
+        pressable(
+          b.ref(Trigger)
+            .attrs({
+              id: triggerId,
+              type: "button",
+              role: "combobox",
+              "aria-haspopup": "listbox",
+              "aria-expanded": `${open}`,
+              "aria-readonly": readOnly ? "true" : undefined,
+              "aria-required": required ? "true" : undefined,
+              "aria-disabled": undefined,
+              "data-popup-open": flag(open),
+              "data-pressed": flag(open),
+              "data-popup-side": shown ? side : undefined,
+              "data-disabled": flag(disabled),
+              "data-readonly": flag(readOnly),
+              "data-required": flag(required),
+              "data-placeholder": flag(!filled)
+            })
+            .disabled(disabled),
+          (pointerType) => SelectMessage.PressedTrigger({ pointerType }),
+          (pointerType) => SelectMessage.ClickedTrigger({ pointerType })
+        )
           .on("mouseup", SelectMessage.ReleasedTrigger())
           .on("blur", SelectMessage.BlurredTrigger())
-          .on("click", ({ pointerType }) =>
-            pointerType === "" || pointerType === "touch"
-              ? SelectMessage.ClickedTrigger({ pointerType })
-              : undefined)
           .on(
             "keydown",
             (event) =>

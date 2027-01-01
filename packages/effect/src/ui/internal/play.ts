@@ -24,6 +24,12 @@ export const ancestors = (
   return out
 }
 
+/** The innermost element on `path` with a handler for `event`. */
+export const handlerOn = (
+  path: ReadonlyArray<TestHost.TestElement>,
+  event: string
+): TestHost.TestElement | undefined => path.find((at) => Object.hasOwn(at.handlers, event))
+
 type Options = Pick<
   Play.CustomOptions<object>,
   "module" | "bubbles" | "refuse"
@@ -86,9 +92,7 @@ export class PlayCursor {
     payload: unknown
   ): Play.Sent | undefined {
     const path = ancestors(node)
-    const target = (this.options.bubbles?.(event) === false
-      ? path.slice(0, 1)
-      : path).find((at) => Object.hasOwn(at.handlers, event))
+    const target = handlerOn(this.options.bubbles?.(event) === false ? path.slice(0, 1) : path, event)
     if (target === undefined) return undefined
     let prevented = event === "submit" ||
       target.eventOptions[event]?.preventDefault === "always"

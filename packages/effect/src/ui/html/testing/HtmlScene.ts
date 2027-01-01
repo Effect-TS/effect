@@ -504,11 +504,15 @@ class StepsImpl extends internal.SceneCursor {
           const at = out.root
           const forwarded = now && defaults.labelledClick(at, now, description)
           if (forwarded === undefined) return
+          const handler = engine.handlerOn(engine.ancestry(out, forwarded.node), "click")
           if (
             send(
               forwarded.node,
               "click",
-              defaults.click,
+              defaults.forwardedClick(
+                handler as Locator.Node | undefined,
+                pathOf(follow(clicked, released, out) ?? now!)
+              ),
               forwarded.description
             )
           ) {
