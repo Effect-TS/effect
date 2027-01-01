@@ -503,6 +503,10 @@ export const followDrags = (
     }, { ...signal, capture: true })
     // An image or a link in the row would start a native drag.
     document.addEventListener("dragstart", (event) => event.preventDefault(), signal)
+    // User-driven scrolling moves rows under the held pointer.
+    document.addEventListener("scroll", () => {
+      if (self.phase === "dragging") follow()
+    }, { ...signal, capture: true, passive: true })
     document.addEventListener("pointerup", (up) => {
       if (up.pointerId !== down.pointerId) return
       if (self.phase === "dragging") {
