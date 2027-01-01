@@ -890,6 +890,32 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
+  it.effect("an eager idle refetch is joined by Back without a duplicate request", () => {
+    const { GetUser, db, provide } = makeUsers({
+      staleTime: "Infinity",
+      refetchOnInvalidate: true
+    })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      db.name = "Bea"
+      yield* GetUser.invalidate(args)
+      yield* flush
+
+      // The idle entry keeps its old value while the invalidation fetch runs.
+      assert.strictEqual(show(yield* GetUser.peek(args)), "Ann waiting")
+      assert.strictEqual(db.calls, 2)
+
+      // A watcher joins that request and does not start a second fetch.
+      const back = yield* watch(GetUser.changes(args))
+      assert.deepStrictEqual(back.seen, ["Ann waiting"])
+      yield* advance(10)
+      assert.deepStrictEqual(back.seen, ["Ann waiting", "Bea"])
+      assert.strictEqual(db.calls, 2)
+    }).pipe(provide)
+  })
+
   for (const clearOnInvalidate of [false, true]) {
     it.effect(`a provider closed before or during invalidation falls back to watch (clear=${clearOnInvalidate})`, () => {
       const { GetUser, db } = makeUsers({ staleTime: "Infinity", clearOnInvalidate, refetchOnInvalidate: true })
