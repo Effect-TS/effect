@@ -4416,6 +4416,7 @@ interface Await {
 interface PatchRec {
   readonly run: Run
   readonly patch: Patch
+  readonly position: number
 }
 
 type RawTuple = Dehydrated[string][number]
@@ -7249,12 +7250,13 @@ const buildCache = (
     // Check the first application in issue order before registering any patch.
     // A record may appear in many entries, and several patches can hit the same one.
     const planned = new Map<Entry, {
-      readonly patches: Array<Patch>
+      readonly positions: Array<number>
       /** Absent when no patch could mutate the stored value. */
       before: ReturnType<typeof materializedEncoding>
       value: unknown
     }>()
-    const plan = (entry: Entry | undefined, patch: Patch) => {
+    const plan = (entry: Entry | undefined, position: number) => {
+      const patch = optimistic[position]
       const success = queryCore.successOf(entry?.result)
       if (!entry || !success) return
       // A query patch needs a current Success. A record patch also reaches a Failure's previous one.
@@ -7264,20 +7266,20 @@ const buildCache = (
         ? success.value
         : queryCore.successOf(patchedViewOf(entry, entry.result!).result)!.value
       if (isRecord(patch) && !entities!.matches(entry.def.success, value, patch)) return
-      if (!state) planned.set(entry, state = { patches: [], before: undefined, value })
+      if (!state) planned.set(entry, state = { positions: [], before: undefined, value })
       if (!state.before && (!isRecord(patch) || entities!.mutable(entry.def.success, value, patch))) {
         state.before = materializedEncoding(entry)
       }
-      state.patches.push(patch)
+      state.positions.push(position)
       state.value = applyPatch(patch, entry.def, entry.argsKey, entry.args, state.value)
     }
-    for (const patch of optimistic) {
+    for (const [position, patch] of optimistic.entries()) {
       if (isRecord(patch)) {
-        for (const entry of allEntries()) plan(entry, patch)
+        for (const entry of allEntries()) plan(entry, position)
       } else {
         const def = register(defOf(patch.query))
-        if (patch._tag === "Patch") plan(lookup(def, argsKeyOf(patch)), patch)
-        else for (const entry of index.get(def.name)?.values() ?? []) plan(entry, patch)
+        if (patch._tag === "Patch") plan(lookup(def, argsKeyOf(patch)), position)
+        else for (const entry of index.get(def.name)?.values() ?? []) plan(entry, position)
       }
     }
     const run: Run = {
@@ -7292,8 +7294,8 @@ const buildCache = (
       entries: new Set(planned.keys())
     }
     entities?.begin(invalidations, run, optimistic)
-    for (const [entry, { patches }] of planned) {
-      for (const patch of patches) entry.patches.push({ run, patch })
+    for (const [entry, { positions }] of planned) {
+      for (const position of positions) entry.patches.push({ run, patch: optimistic[position], position })
     }
     const patchProblem = (entry: Entry, problem: typeof PatchInvalid | typeof PatchMutated, reason: string) => {
       const logKey = logKeyOf(entry)

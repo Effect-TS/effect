@@ -275,8 +275,12 @@ type Success = AsyncResult.Success<any, any>
 
 type PatchRec = Entry["patches"][number]
 // Track confirmations on the run, including for entries that attach after the write.
-type Pending = Map<RecordPatch, Set<string>>
-const pending = new WeakMap<Cache, Map<Run, Pending>>()
+interface Pending {
+  readonly patch: RecordPatch
+  readonly position: number
+  readonly fields: Set<string>
+}
+const pending = new WeakMap<Cache, Map<Run, Array<Pending>>>()
 
 /** @internal */
 export type Guard = RecordTarget | RecordPatch | {
@@ -322,11 +326,14 @@ const origin = (entry: Entry): MessageLog.QueryChanged["run"] => {
 }
 
 const begin = (cache: Cache, run: Run, optimistic: ReadonlyArray<Query.Patch>) => {
-  const patches = optimistic.filter((p) => p._tag === "RecordPatch")
+  const patches: Array<Pending> = []
+  for (const [position, patch] of optimistic.entries()) {
+    if (patch._tag === "RecordPatch") patches.push({ patch, position, fields: new Set() })
+  }
   if (patches.length === 0) return
   let runs = pending.get(cache)
   if (!runs) pending.set(cache, runs = new Map())
-  runs.set(run, new Map(patches.map((patch) => [patch, new Set<string>()])))
+  runs.set(run, patches)
 }
 
 const attach = (cache: Cache, entry: Entry) => {
@@ -334,13 +341,20 @@ const attach = (cache: Cache, entry: Entry) => {
   if (!runs?.size) return
   const success = successOf(entry.result)
   if (!success) return
+  // Merge by issue and declared position. A request patch can remove or
+  // reintroduce a record, and the same patch object can occur more than once.
+  let i = 0
   for (const [run, patches] of runs) {
-    for (const patch of patches.keys()) {
-      if (
-        !matches(entry.def.success, success.value, patch) ||
-        entry.patches.some((p) => p.run === run && p.patch === patch)
-      ) continue
-      entry.patches.push({ run, patch })
+    for (const { patch, position } of patches) {
+      while (i < entry.patches.length) {
+        const current = entry.patches[i]
+        if (current.run.issue > run.issue || (current.run === run && current.position >= position)) break
+        i++
+      }
+      const current = entry.patches[i]
+      if (current?.run === run && current.position === position) continue
+      if (!matches(entry.def.success, success.value, patch)) continue
+      entry.patches.splice(i, 0, { run, patch, position })
       run.entries.add(entry)
     }
   }
@@ -359,12 +373,12 @@ const finish = (cache: Cache, run: Run) => {
   const patches = runs?.get(run)
   if (!patches) return
   runs!.delete(run)
-  for (const [patch, fields] of patches) {
+  for (const { position, fields } of patches) {
     if (!fields.size) continue
     const confirmed = Array.from(fields)
     for (const entry of run.entries) {
       entry.patches = entry.patches.flatMap((rec) =>
-        rec.run === run && rec.patch === patch ? remaining(rec, confirmed) : rec
+        rec.run === run && rec.position === position ? remaining(rec, confirmed) : rec
       )
     }
   }
@@ -431,7 +445,7 @@ const commit = (
     if (!runs || cache.get("!" + set.key)! > run.issue) continue
     for (const [owner, patches] of runs) {
       if (owner.issue >= run.issue) continue
-      for (const [patch, fields] of patches) {
+      for (const { patch, fields } of patches) {
         if (!sameRecord(patch, set)) continue
         for (const field of set.selection.fields) fields.add(field)
       }

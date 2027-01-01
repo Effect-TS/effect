@@ -257,19 +257,20 @@ describe("QueryEntity", () => {
     assert.strictEqual(first.name, "old")
   })
 
-  it.effect("a search opened mid-hold sees both patches, then just the confirmed selection after rollback", () =>
+  it.effect("a late search sees repeated patches and rolls them back together after another hold succeeds", () =>
     Effect.gen(function*() {
       const args = { q: "a" }
       const cards = Effect.map(TestQuery.entry(Search, args), (entry) => AsyncResult.getOrThrow(entry!.view))
-      yield* save({ optimistic: [hold], fail: true, delay: 20 })
+      yield* save({ optimistic: [hold, hold], fail: true, delay: 20 })
       yield* Search.get(args)
-      yield* save({ optimistic: [hold], write: QueryEntity.set(Album, { ...held, copies: 1 }), delay: 10 })
+      assert.deepStrictEqual(yield* cards, [{ id: "a", copies: 2 }])
+      yield* save({ optimistic: [hold], write: QueryEntity.set(Album, { ...held, copies: 2 }), delay: 10 })
       assert.deepStrictEqual(yield* cards, [{ id: "a", copies: 1 }])
       yield* tick
       assert.deepStrictEqual(yield* cards, [{ id: "a", copies: 0 }])
       yield* tick
-      assert.deepStrictEqual(yield* cards, [{ id: "a", copies: 1 }])
-    }).pipe(Effect.provide(Layer.merge(cacheLayer, Search.toLayer(() => Effect.succeed([{ id: "a", copies: 3 }]))))))
+      assert.deepStrictEqual(yield* cards, [{ id: "a", copies: 2 }])
+    }).pipe(Effect.provide(Layer.merge(cacheLayer, Search.toLayer(() => Effect.succeed([{ id: "a", copies: 4 }]))))))
 
   it.effect("a confirmation supersedes successful holds even when one finishes later without a write", () =>
     Effect.gen(function*() {
@@ -542,6 +543,20 @@ describe("QueryEntity", () => {
       assert.strictEqual(expected[0].copies, 0)
       assert.deepStrictEqual(AsyncResult.getOrThrow((yield* TestQuery.entry(Available, {}))!.view), expected)
     }).pipe(Effect.provide(Layer.merge(cacheLayer, Available.toLayer(() => Effect.succeed([b]))))))
+
+  it.effect("skips a record patch between removal and reinsertion of the same album", () =>
+    Effect.gen(function*() {
+      yield* Available.get({})
+      const optimistic = [
+        Available.patch({}, (rows) => rows.filter((row) => row.id !== "a")),
+        hold,
+        Available.patch({}, (rows) => [a, ...rows])
+      ]
+      yield* save({ optimistic, delay: 10 })
+      const expected = Query.applyPatches(optimistic, Available, {}, [a, b])
+      assert.strictEqual(expected[0].copies, 1)
+      assert.deepStrictEqual(AsyncResult.getOrThrow((yield* TestQuery.entry(Available, {}))!.view), expected)
+    }).pipe(Effect.provide(Layer.merge(cacheLayer, Available.toLayer(() => Effect.succeed([a, b]))))))
 
   it.effect("independent entities with the same name can complete writes out of order", () => {
     const Other = QueryEntity.make("Album", {
