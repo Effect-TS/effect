@@ -5740,6 +5740,30 @@ Expected a value between -2147483648 and 2147483647`
       )
     })
 
+    it("accepts fixed properties whose output satisfies the index signature", async () => {
+      const schema = Schema.StructWithRest(
+        Schema.Struct({ a: Schema.FiniteFromString }),
+        [Schema.Record(
+          Schema.String,
+          Schema.String.check(Schema.isMaxLength(2)).pipe(
+            Schema.decodeTo(Schema.Unknown, SchemaTransformation.passthroughSubtype())
+          )
+        )]
+      )
+      const asserts = new TestSchema.Asserts(schema)
+
+      const decoding = asserts.decoding()
+      await decoding.succeed({ a: "1", b: "b" }, { a: 1, b: "b" })
+
+      const encoding = asserts.encoding()
+      await encoding.succeed({ a: 1, b: "b" }, { a: "1", b: "b" })
+      await encoding.fail(
+        { a: 100, b: "b" },
+        `Expected string
+  at ["a"]`
+      )
+    })
+
     it("applies excess-property options after fixed and index signatures", () => {
       const schema = Schema.StructWithRest(
         Schema.Struct({ fixed: Schema.Number }),

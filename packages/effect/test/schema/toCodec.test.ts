@@ -808,6 +808,28 @@ describe("Serializers", () => {
         await asserts.decoding().succeed({ field: "a" }, { [field]: "a" })
       })
 
+      it("StructWithRest with typed fields and Unknown rest", async () => {
+        const schema = Schema.StructWithRest(
+          Schema.Struct({
+            at: Schema.Date,
+            count: Schema.BigInt
+          }),
+          [Schema.Record(Schema.String, Schema.Unknown)]
+        )
+        const asserts = new TestSchema.Asserts(Schema.toCodecJson(schema))
+
+        const decoded = { at: new Date("2024-01-01T00:00:00.000Z"), count: 1n, tag: "a" }
+        const encoded = { at: "2024-01-01T00:00:00.000Z", count: "1", tag: "a" }
+
+        await asserts.decoding().succeed(encoded, decoded)
+        await asserts.encoding().succeed(decoded, encoded)
+        await asserts.encoding().fail(
+          { at: new Date("2024-01-01T00:00:00.000Z"), count: 1n, bad: new Date("2024-01-01T00:00:00.000Z") },
+          `Expected JSON value
+  at ["bad"]`
+        )
+      })
+
       describe("Tuple", () => {
         it("Date", async () => {
           const schema = Schema.Tuple([Schema.Date])
