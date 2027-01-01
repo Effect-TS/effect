@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import {
@@ -8,6 +9,7 @@ import {
   Head,
   type MessageLog,
   Query,
+  QueryPersistence,
   type Renderer,
   Route,
   Router,
@@ -637,6 +639,77 @@ describe("Router", { concurrent: false }, () => {
           )
         )
       })
+    })
+  }
+
+  for (
+    const [timing, clearOnInvalidate, firstFrame] of [
+      ["lazy", false, "old"],
+      ["lazy", true, "loading"],
+      ["during", false, "old"],
+      ["during", true, "loading"],
+      ["after", false, "new"],
+      ["after", true, "new"]
+    ] as const
+  ) {
+    it.effect(`Back with persistence shows ${firstFrame} first (${timing}, clear=${clearOnInvalidate})`, () => {
+      let calls = 0
+      class Saved extends Query.Service<Saved>()("Saved", {
+        success: Schema.String,
+        staleTime: "Infinity",
+        persist: true,
+        clearOnInvalidate,
+        refetchOnInvalidate: timing !== "lazy"
+      }) {}
+      const Dashboard = Component.define({
+        name: "Dashboard",
+        model: Schema.Null,
+        message: Schema.Never,
+        queries: { saved: { query: Saved, args: () => ({}) } }
+      }).make({
+        init: () => null,
+        update: () => null,
+        view: (h) => h.el("p", AsyncResult.getOrElse(h.queries.saved, () => "loading"))
+      })
+      let cache: Query.Cache["Service"]
+      const Shell = Component.define({
+        name: "Shell",
+        model: AppRoute,
+        message: AppRoute
+      }).make({
+        init: () => AppRoute.Home(),
+        update: (_, route) => route,
+        subscriptions: ({ model }) => [Router.subscription(AppRoute, model, (route) => route)],
+        view: (h, route) => route._tag === "Home" ? Dashboard(h, { key: "/" }) : h.el("p", "detail")
+      }).pipe(Component.provide(Layer.effectDiscard(Query.Cache.useSync((c) => (cache = c)))))
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* TestHost.mount(Shell, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "old")
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        yield* cache.invalidate(Saved)
+        yield* TestHost.settle
+        assert.strictEqual(calls, timing === "lazy" ? 1 : 2)
+        if (timing === "after") yield* TestClock.adjust(10)
+        const start = root.frames().length
+        yield* router.back
+        yield* TestHost.settle
+        assert.strictEqual(root.frames()[start], firstFrame)
+        yield* TestClock.adjust(10)
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "new")
+        assert.strictEqual(calls, 2)
+      }).pipe(
+        Effect.provide(Layer.mergeAll(
+          Router.memory({ routes: AppRoute, restore: true }),
+          Saved.toLayer(() => ++calls === 1 ? Effect.succeed("old") : Effect.as(Effect.sleep(10), "new")),
+          QueryPersistence.layerKvs({ prefix: "dashboard", maxAge: "1 day" })
+        )),
+        Effect.provide(KeyValueStore.layerMemory),
+        Effect.provide(TestHost.layer())
+      )
     })
   }
 
@@ -2636,7 +2709,8 @@ describe("Router.prefetch", { concurrent: false }, () => {
       args: { id: Schema.Number },
       success: Schema.String,
       error: Schema.String,
-      staleTime: "5 seconds"
+      staleTime: "5 seconds",
+      clearOnInvalidate: true
     }) {
       static readonly layer = this.toLayer(({ id }) =>
         Effect.suspend(() => {
@@ -2686,6 +2760,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Requested: { route: HeldRoutes },
       Loaded: { route: HeldRoutes, outcome: Router.PrefetchOutcome }
     })
+    let cache: Query.Cache["Service"]
     const HeldApp = Component.define({
       name: "HeldApp",
       props: Schema.Struct({ route: HeldRoutes }),
@@ -2723,7 +2798,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
           Home: () => h.el("p", "Home"),
           Person: ({ params }) => PersonPage(h, { key: `p-${params.id}`, props: { id: params.id } })
         })
-    })
+    }).pipe(Component.provide(Layer.effectDiscard(Query.Cache.useSync((c) => (cache = c)))))
     return Effect.gen(function*() {
       const router = yield* Router.Router
       const root = yield* TestHost.mount(HeldApp, Router.props(HeldRoutes))
@@ -2734,6 +2809,10 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Home")
       assert.strictEqual(fetches, 1)
+      yield* cache.invalidate(LoadPerson)
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 2)
+      assert.strictEqual(root.text(), "Home")
       yield* Deferred.succeed(pending.get(1)!, "Person 1")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1")
@@ -2757,6 +2836,11 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* router.back
       yield* TestHost.settle
       assert.strictEqual(fetches, beforeBack + 1)
+      // Clearing the old value must keep navigation waiting for the replacement.
+      yield* cache.invalidate(LoadPerson.entry({ id: 1 }))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, beforeBack + 2)
+      assert.isTrue(AsyncResult.isInitial(root.entry(LoadPerson, { id: 1 })!.stored))
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
       yield* Deferred.succeed(pending.get(1)!, "Person 1 fresh")
       yield* TestHost.settle

@@ -459,6 +459,7 @@ export const QueryService = <Self>() =>
         >
         | undefined
       readonly clearOnInvalidate?: boolean | undefined
+      readonly refetchOnInvalidate?: boolean | undefined
       readonly tags?: ReadonlyArray<Query.Tag> | undefined
       readonly persist?: boolean | undefined
       readonly reactivityKeys?:

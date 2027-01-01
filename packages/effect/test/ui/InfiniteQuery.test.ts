@@ -5,6 +5,7 @@ import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
+import { holdPatch } from "./utils/holdPatch.ts"
 
 // A few macrotasks: lets every fiber the cache forked run, and whatever those fork in turn.
 const flush = Effect.promise(async () => {
@@ -26,6 +27,8 @@ type Page = typeof Page.Type
 // the request, so a walk is told apart from the pages it replaces.
 const makeList = (options: {
   readonly staleTime?: Query.StaleTime<{ readonly room: string }, ReadonlyArray<Page>, string>
+  readonly refetchOnInvalidate?: boolean
+  readonly clearOnInvalidate?: boolean
   readonly refetchOnVisibility?: boolean
   readonly refetchInterval?: Duration.Input
   readonly reactivityKeys?: (
@@ -58,6 +61,8 @@ const makeList = (options: {
       cursor: Schema.Number,
       next: options.next ?? ((lastPage) => Option.fromNullishOr(lastPage.next)),
       staleTime: options.staleTime ?? "30 seconds",
+      refetchOnInvalidate: options.refetchOnInvalidate,
+      clearOnInvalidate: options.clearOnInvalidate,
       refetchOnVisibility: options.refetchOnVisibility,
       refetchInterval: options.refetchInterval,
       reactivityKeys: options.reactivityKeys
@@ -137,6 +142,57 @@ const moreOf = <R extends Query.Query.Any>(
   })
 
 describe("Query lists", () => {
+  it.effect("a cleared idle list replaces all held pages on restart or none on failure", () => {
+    const { ListMessages, db, provide } = makeList({ clearOnInvalidate: true, refetchOnInvalidate: true })
+    return Effect.gen(function*() {
+      db.delay = 0
+      yield* ListMessages.get(room)
+      yield* ListMessages.loadMore(room)
+      db.delay = 10
+      yield* ListMessages.invalidate()
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial waiting")
+      yield* advance(10)
+      db.version = "b"
+      yield* ListMessages.invalidate()
+      yield* advance(20)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "b0,b1")
+
+      // Invalidate on both sides of unsubscribe. Only the idle invalidation clears the list.
+      const before = (yield* TestQuery.fetches).length
+      db.fail.add(1)
+      const watcher = yield* watch(ListMessages.changes(room))
+      yield* ListMessages.invalidate()
+      yield* Fiber.interrupt(watcher.fiber)
+      yield* ListMessages.invalidate()
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial waiting")
+      yield* advance(20)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "Initial")
+      assert.deepStrictEqual((yield* pagesLog).slice(before), ["invalidation@0", "invalidation@1"])
+    }).pipe(provide)
+  })
+
+  it.effect("an idle list still expires on time when loadMore is invalidated and a joining get leaves", () => {
+    const { ListMessages } = makeList({ refetchOnInvalidate: true })
+    return Effect.gen(function*() {
+      const watcher = yield* watch(ListMessages.changes(room))
+      yield* advance(10)
+      yield* Fiber.interrupt(watcher.fiber)
+      yield* advance(2)
+      const more = yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* advance(2)
+      yield* Fiber.interrupt(more)
+      yield* ListMessages.invalidate()
+      yield* advance(2)
+      const get = yield* Effect.forkScoped(ListMessages.get(room))
+      yield* advance(2)
+      yield* Fiber.interrupt(get)
+      yield* advance(1)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "a0 waiting")
+      yield* advance(1)
+      assert.isUndefined(yield* TestQuery.entry(ListMessages, room))
+    }).pipe(Effect.provide(Layer.merge(ListMessages.layer, TestQuery.layer({ idleTimeToLive: 10 }))))
+  })
+
   it.effect("loadMore appends one page; during a walk it raises the walk's target, and get joins the walk", () => {
     const { ListMessages, db, provide } = makeList()
     return Effect.gen(function*() {
@@ -598,6 +654,22 @@ describe("Query lists", () => {
       assert.deepStrictEqual(yield* pagesLog, ["watch@0", "watch@1"])
     }).pipe(provide)
   })
+  it.effect("an unwatched loadMore held with an invalidation reloads the old pages when the patch ends", () => {
+    const { ListMessages, db, provide } = makeList()
+    return Effect.gen(function*() {
+      yield* ListMessages.prefetch(room)
+      yield* advance(10)
+      const edit = yield* holdPatch(ListMessages.patch(room, (page) => page))
+      db.version = "b"
+      yield* ListMessages.invalidate(room)
+      yield* Effect.forkScoped(ListMessages.loadMore(room))
+      yield* flush
+      yield* edit.stop
+      yield* advance(20)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "b0,b1")
+    }).pipe(provide)
+  })
+
   it.effect("a patch that drops a walk counts as a restart: ten in a row report FetchRestarted", () => {
     const { ListMessages, provide } = makeList()
     return Effect.gen(function*() {
