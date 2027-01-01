@@ -5,9 +5,6 @@
  * detached process groups, so killing a handle terminates only its direct child;
  * descendants spawned by that child are left running.
  *
- * Release then closes the stdio of referenced children. Output stays readable
- * after a child exits, but must be read before its scope closes.
- *
  * @stability unstable
  * @since 4.0.0
  */
@@ -113,63 +110,6 @@ const settlePipeline = (
       )
     )
   )
-
-// Only the lock holder can close a Web Stream, and a fiber that outlives the
-// scope may hold the lock. Readers and writers therefore get a wrapper, so
-// release can always close the pipe itself.
-interface Pipe<S> {
-  readonly stream: S
-  readonly close: (error: unknown) => void
-}
-
-interface Stdio {
-  readonly stdin: Pipe<WritableStream<Uint8Array>> | undefined
-  readonly stdout: Pipe<ReadableStream<Uint8Array>> | undefined
-  readonly stderr: Pipe<ReadableStream<Uint8Array>> | undefined
-}
-
-const makeInputPipe = (writable: WritableStream<Uint8Array>): Pipe<WritableStream<Uint8Array>> => {
-  const writer = writable.getWriter()
-  let controller!: WritableStreamDefaultController
-  const stream = new WritableStream<Uint8Array>({
-    start(streamController) {
-      controller = streamController
-    },
-    write: (chunk) => writer.write(chunk),
-    close: () => writer.close(),
-    abort: (reason) => writer.abort(reason)
-  })
-  return {
-    stream,
-    close(error) {
-      controller.error(error)
-      writer.abort(error).catch(() => {})
-    }
-  }
-}
-
-const makeOutputPipe = (readable: ReadableStream<Uint8Array>): Pipe<ReadableStream<Uint8Array>> => {
-  const reader = readable.getReader()
-  let controller!: ReadableStreamDefaultController<Uint8Array>
-  const stream = new ReadableStream<Uint8Array>({
-    start(streamController) {
-      controller = streamController
-    },
-    async pull() {
-      const { done, value } = await reader.read()
-      if (done) controller.close()
-      else controller.enqueue(value)
-    },
-    cancel: (reason) => reader.cancel(reason)
-  }, { highWaterMark: 0 })
-  return {
-    stream,
-    close(error) {
-      controller.error(error)
-      reader.cancel(error).catch(() => {})
-    }
-  }
-}
 
 const toExitCode = (
   status: ExitStatus,
@@ -292,14 +232,14 @@ const make = Effect.gen(function*() {
 
   const setupChildStdin = (
     command: ChildProcess.StandardCommand,
-    stdin: WritableStream<Uint8Array> | undefined,
+    childProcess: Deno.ChildProcess,
     config: ChildProcess.StdinConfig,
     inputFailure: Deferred.Deferred<never, PlatformError.PlatformError>
   ) =>
     Effect.suspend(() => {
-      if (stdin === undefined) return Effect.succeed(Sink.drain)
+      if (inputToStdioOption(config.stream) !== "piped") return Effect.succeed(Sink.drain)
       const sink = Sink.fromWritableStream({
-        evaluate: () => stdin,
+        evaluate: () => childProcess.stdin,
         onError: (cause) => toPlatformError("fromWritable(stdin)", cause, command),
         closeOnDone: config.endOnDone
       })
@@ -317,22 +257,24 @@ const make = Effect.gen(function*() {
 
   const setupChildOutputStreams = (
     command: ChildProcess.StandardCommand,
-    stdio: Stdio,
+    childProcess: Deno.ChildProcess,
     stdoutConfig: ChildProcess.StdoutConfig,
     stderrConfig: ChildProcess.StderrConfig
   ) => {
-    let stdout: Stream.Stream<Uint8Array, PlatformError.PlatformError> = stdio.stdout !== undefined
-      ? Stream.fromReadableStream({
-        evaluate: () => stdio.stdout!.stream,
-        onError: (cause) => toPlatformError("fromReadable(stdout)", cause, command)
-      })
-      : Stream.empty
-    let stderr: Stream.Stream<Uint8Array, PlatformError.PlatformError> = stdio.stderr !== undefined
-      ? Stream.fromReadableStream({
-        evaluate: () => stdio.stderr!.stream,
-        onError: (cause) => toPlatformError("fromReadable(stderr)", cause, command)
-      })
-      : Stream.empty
+    let stdout: Stream.Stream<Uint8Array, PlatformError.PlatformError> =
+      outputToStdioOption(stdoutConfig.stream) === "piped"
+        ? Stream.fromReadableStream({
+          evaluate: () => childProcess.stdout,
+          onError: (cause) => toPlatformError("fromReadable(stdout)", cause, command)
+        })
+        : Stream.empty
+    let stderr: Stream.Stream<Uint8Array, PlatformError.PlatformError> =
+      outputToStdioOption(stderrConfig.stream) === "piped"
+        ? Stream.fromReadableStream({
+          evaluate: () => childProcess.stderr,
+          onError: (cause) => toPlatformError("fromReadable(stderr)", cause, command)
+        })
+        : Stream.empty
 
     if (Sink.isSink(stdoutConfig.stream)) stdout = Stream.transduce(stdout, stdoutConfig.stream)
     if (Sink.isSink(stderrConfig.stream)) stderr = Stream.transduce(stderr, stderrConfig.stream)
@@ -354,12 +296,7 @@ const make = Effect.gen(function*() {
           (status) => Deferred.doneUnsafe(exitSignal, Exit.succeed(status)),
           (cause) => Deferred.doneUnsafe(exitSignal, Exit.fail(toPlatformError("status", cause, command)))
         )
-        const stdio: Stdio = {
-          stdin: options.stdin === "piped" ? makeInputPipe(childProcess.stdin) : undefined,
-          stdout: options.stdout === "piped" ? makeOutputPipe(childProcess.stdout) : undefined,
-          stderr: options.stderr === "piped" ? makeOutputPipe(childProcess.stderr) : undefined
-        }
-        return [childProcess, exitSignal, stdio] as const
+        return [childProcess, exitSignal] as const
       },
       catch: (cause) => toPlatformError("spawn", cause, command)
     })
@@ -472,7 +409,7 @@ const make = Effect.gen(function*() {
 
         const cwd = resolveWorkingDirectory(cmd.options)
         const env = resolveEnvironment(cmd.options)
-        const [childProcess, exitSignal, stdio] = yield* Effect.acquireRelease(
+        const [childProcess, exitSignal] = yield* Effect.acquireRelease(
           spawn(cmd, executable, args, {
             ...(cwd === undefined ? undefined : { cwd }),
             ...(env === undefined ? undefined : { env: env.env }),
@@ -482,21 +419,15 @@ const make = Effect.gen(function*() {
             stderr: outputToStdioOption(stderrConfig.stream),
             windowsRawArguments
           }),
-          Effect.fnUntraced(function*([childProcess, exitSignal, stdio]) {
-            if (!isReferenced) return
+          Effect.fnUntraced(function*([childProcess, exitSignal]) {
             const exited = yield* Deferred.isDone(exitSignal)
-            if (!exited) {
-              const killWithTimeout = withTimeout(childProcess, cmd, cmd.options)
-              yield* killWithTimeout((command, childProcess, signal) =>
-                killProcess(command, childProcess, signal).pipe(
-                  Effect.andThen(Deferred.await(exitSignal))
-                )
-              ).pipe(Effect.ignore)
-            }
-            const error = new globalThis.Error("The scope of the command was closed")
-            stdio.stdin?.close(error)
-            stdio.stdout?.close(error)
-            stdio.stderr?.close(error)
+            if (exited || !isReferenced) return
+            const killWithTimeout = withTimeout(childProcess, cmd, cmd.options)
+            yield* killWithTimeout((command, childProcess, signal) =>
+              killProcess(command, childProcess, signal).pipe(
+                Effect.andThen(Deferred.await(exitSignal))
+              )
+            ).pipe(Effect.ignore)
           })
         )
 
@@ -515,12 +446,11 @@ const make = Effect.gen(function*() {
         })
         const pipeline = parent ?? makePipeline()
         const inputFailure = pipeline.failure
-        const stdin = yield* setupChildStdin(cmd, stdio.stdin?.stream, stdinConfig, inputFailure)
-        const { all, stderr, stdout } = setupChildOutputStreams(cmd, stdio, stdoutConfig, stderrConfig)
+        const stdin = yield* setupChildStdin(cmd, childProcess, stdinConfig, inputFailure)
+        const { all, stderr, stdout } = setupChildOutputStreams(cmd, childProcess, stdoutConfig, stderrConfig)
         for (const [streamName, config] of [["stdout", stdoutConfig], ["stderr", stderrConfig]] as const) {
-          const output = stdio[streamName]
-          if (output !== undefined && isUnforwarded(pipe, streamName) && Sink.isSink(config.stream)) {
-            yield* feedUnforwardedSink(cmd, streamName, output.stream, config.stream, pipeline)
+          if (isUnforwarded(pipe, streamName) && Sink.isSink(config.stream)) {
+            yield* feedUnforwardedSink(cmd, streamName, childProcess[streamName], config.stream, pipeline)
           }
         }
         const isRunning = Effect.map(Deferred.isDone(exitSignal), (done) => !done)
