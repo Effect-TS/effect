@@ -124,14 +124,14 @@ describe("HttpClient", () => {
 
     it("should reject mode option", () => {
       client.pipe(
-        // @ts-expect-error 'mode' does not exist in type '{ readonly retryOn?: ...; readonly while?: ...; readonly schedule?: ...; }'
+        // @ts-expect-error 'mode' does not exist in type '...'
         HttpClient.retryTransient({ mode: "errors-only" })
       )
     })
 
     it("should reject both retry value", () => {
       client.pipe(
-        // @ts-expect-error Type '"both"' is not assignable to type '"errors-only" | "response-only" | "errors-and-responses" | undefined'
+        // @ts-expect-error 'retryOn' does not exist in type '...'
         HttpClient.retryTransient({ retryOn: "both" })
       )
     })

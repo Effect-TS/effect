@@ -66,6 +66,9 @@ jobs:
           - name: Tests TS 6.0
             deno: ""
             command: pnpm test-types --target 6.0
+          - name: Tests TS 7.1
+            deno: ""
+            command: pnpm test-types --target 7.1
           - name: Alchemy
             deno: ""
             command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json --builders 1 --checkers 2
@@ -79,7 +82,6 @@ jobs:
         env:
           # Leave memory headroom for the runner by collecting the Go heap earlier.
           GOMEMLIMIT: 4GiB
-          TSTYCHE_FETCH_TIMEOUT: "120"
 
   # Keeps the required `Types` status check covering every job above.
   types:

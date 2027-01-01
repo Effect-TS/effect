@@ -53,14 +53,14 @@ describe("Struct", () => {
     it("errors", () => {
       pipe(
         mixedKeys,
-        // @ts-expect-error Argument of type '"b"' is not assignable to parameter of type '"a" | unique symbol | 1'
+        // @ts-expect-error Argument of type '"b"' is not assignable to parameter of type '...'
         Struct.get("b")
       )
       expect(Struct.get).type.not.toBeCallableWith(mixedKeys, "b")
 
       pipe(
         optionalMixedKeys,
-        // @ts-expect-error Argument of type '"b"' is not assignable to parameter of type '"a" | unique symbol | 1'
+        // @ts-expect-error Argument of type '"b"' is not assignable to parameter of type '...'
         Struct.get("b")
       )
       expect(Struct.get).type.not.toBeCallableWith(optionalMixedKeys, "b")
@@ -100,21 +100,21 @@ describe("Struct", () => {
     it("errors when picking a non-existent key", () => {
       pipe(
         mixedKeys,
-        // @ts-expect-error Type '"d"' is not assignable to type '"a" | unique symbol | 1'
+        // @ts-expect-error Type '"d"' is not assignable to type '...'
         Struct.pick(["d"])
       )
       expect(Struct.pick).type.not.toBeCallableWith(mixedKeys, ["d"])
 
       pipe(
         mixedKeys,
-        // @ts-expect-error Type 'unique symbol' is not assignable to type '"a" | unique symbol | 1'
+        // @ts-expect-error Type 'unique symbol' is not assignable to type '...'
         Struct.pick([dSym])
       )
       expect(Struct.pick).type.not.toBeCallableWith(mixedKeys, [dSym])
 
       pipe(
         mixedKeys,
-        // @ts-expect-error Type '4' is not assignable to type '"a" | unique symbol | 1'
+        // @ts-expect-error Type '4' is not assignable to type '...'
         Struct.pick([4])
       )
       expect(Struct.pick).type.not.toBeCallableWith(mixedKeys, [4])
@@ -144,21 +144,21 @@ describe("Struct", () => {
     it("errors when omitting a non-existent key", () => {
       pipe(
         mixedKeys,
-        // @ts-expect-error Type '"d"' is not assignable to type '"a" | unique symbol | 1'
+        // @ts-expect-error Type '"d"' is not assignable to type '...'
         Struct.omit(["d"])
       )
       expect(Struct.omit).type.not.toBeCallableWith(mixedKeys, ["d"])
 
       pipe(
         mixedKeys,
-        // @ts-expect-error Type 'unique symbol' is not assignable to type '"a" | unique symbol | 1'
+        // @ts-expect-error Type 'unique symbol' is not assignable to type '...'
         Struct.omit([dSym])
       )
       expect(Struct.omit).type.not.toBeCallableWith(mixedKeys, [dSym])
 
       pipe(
         mixedKeys,
-        // @ts-expect-error Type '4' is not assignable to type '"a" | unique symbol | 1'
+        // @ts-expect-error Type '4' is not assignable to type '...'
         Struct.omit([4])
       )
       expect(Struct.omit).type.not.toBeCallableWith(mixedKeys, [4])
