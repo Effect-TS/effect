@@ -296,6 +296,12 @@ describe("Sortable in a document", { concurrent: false }, () => {
       assert.isTrue(scroller.scrollLeft > 0)
       assert.strictEqual(scroller.scrollTop, 1000)
 
+      // Dragging past the right edge continues scrolling sideways at max speed.
+      const beforePast = scroller.scrollLeft
+      pointer(tiles[0], "pointermove", 650, 20, "mouse")
+      frames.shift()?.(0)
+      assert.strictEqual(scroller.scrollLeft - beforePast, 20)
+
       // With its last column wrapped onto a second line, the list scrolls up too.
       place(tiles[5], 0, 40, 120, 40)
       frames.shift()?.(0)

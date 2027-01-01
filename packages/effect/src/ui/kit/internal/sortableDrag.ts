@@ -192,10 +192,11 @@ const overflows = (element: Element): boolean => {
 // Scroll faster near an edge; cap each zone at half the span to avoid overlap.
 const toward = (start: number, end: number, at: number): number => {
   const zone = Math.min(edge, (end - start) / 2)
+  if (zone <= 0) return 0
   return at - start < zone
-    ? -Math.ceil(maxScroll * (1 - (at - start) / zone))
+    ? -Math.ceil(maxScroll * (1 - Math.max(0, at - start) / zone))
     : end - at < zone
-    ? Math.ceil(maxScroll * (1 - (end - at) / zone))
+    ? Math.ceil(maxScroll * (1 - Math.max(0, end - at) / zone))
     : 0
 }
 
@@ -234,7 +235,6 @@ const scrollNear = (from: Element, x: number, y: number, horizontal: boolean, ac
     const rect: Box = viewport
       ? { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }
       : at.getBoundingClientRect()
-    if (!inside(rect, x, y)) continue
     let dx = toward(rect.left, rect.right, x)
     let dy = toward(rect.top, rect.bottom, y)
     // Measured only near an edge that needs it.
@@ -402,7 +402,8 @@ export const followDrags = (
     const scroll = () => {
       frame = 0
       const { horizontal } = options()
-      if (!scrollNear(under ?? row, x, y, horizontal, () => spreadAcross(node, row, homeNow, horizontal))) return
+      const from = listAt(node, under) !== undefined ? under! : row
+      if (!scrollNear(from, x, y, horizontal, () => spreadAcross(node, row, homeNow, horizontal))) return
       follow()
       frame = view?.requestAnimationFrame(scroll) ?? 0
     }
