@@ -92,5 +92,36 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
     pageState
   )
 
+  // Item 93, above the viewport, grows in the same frame as a scroll, which alone should move the others.
+  const grow = async (what, query, { by, footer = 0, from }) => {
+    await page.goto(url + "virtual-list.html?long" + query)
+    await page.waitForSelector(".item")
+    await page.evaluate(({ footer, from }) => {
+      document.documentElement.style.setProperty("--footer", footer + "px")
+      document.querySelector(".viewport").scrollTop = from
+    }, { footer, from })
+    await settle()
+    const top = () =>
+      page.evaluate(() => {
+        const viewport = document.querySelector(".viewport")
+        const top = document.querySelector(".item[data-index='96']")?.getBoundingClientRect().top
+        return top / (viewport.getBoundingClientRect().height / viewport.offsetHeight)
+      })
+    const before = await top()
+    await page.evaluate((by) => {
+      const viewport = document.querySelector(".viewport")
+      document.documentElement.style.setProperty("--tall", "80px")
+      void viewport.scrollTop
+      viewport.scrollTop += by
+    }, by)
+    await settle()
+    const moved = await top() - before
+    expect(Math.abs(moved + by) < 1, what, { moved, by })
+  }
+  await grow("item grows during a scroll under a sticky item", "&sticky", { from: 1886, by: -10 })
+  await grow("item grows during a scroll under CSS zoom", "&zoom=2", { from: 1886, by: -10 })
+  // The browser has corrected the growth already, by keeping the footer in place.
+  await grow("item grows as a footer scrolls out of view", "&external", { from: 1910, by: -20, footer: 100 })
+
   await page.close()
 }, { root: import.meta.dirname })

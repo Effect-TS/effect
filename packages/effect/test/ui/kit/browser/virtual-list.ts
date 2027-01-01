@@ -16,6 +16,11 @@ root.style.zoom = search.get("zoom") ?? ""
 const target = search.has("dialog") ? root.appendChild(document.createElement("dialog")) : root
 if (target instanceof HTMLDialogElement) target.showModal()
 
+// `?long` is a list of 20px items to scroll through, where item 93 can grow.
+const long = search.has("long")
+if (long) root.classList.add("long")
+const external = search.has("external")
+
 const Message = UiSchema.TaggedEnum({ Turned: {} })
 
 // Five 20px items fill the viewport, so the sixth's size is the scroll limit.
@@ -31,13 +36,23 @@ const Page = Html.component({
     h.div.class(horizontal ? "horizontal" : "vertical").children([
       h.button.attrs({ id: "turn", hidden: "" }).on("click", Message.Turned()),
       VirtualList(h, {
-        props: { count: 6, itemSize: 20, followEnd: true, horizontal },
+        props: {
+          count: long ? 100 : 6,
+          itemSize: 20,
+          followEnd: !long,
+          horizontal,
+          sticky: search.has("sticky") ? [0] : undefined,
+          scrollContainer: external ? "nearest" : undefined
+        },
         onEmit: () => undefined,
         view: (list) =>
-          list.viewport(h.div.class("viewport")).children([
+          (external ? h.div.class("viewport") : list.viewport(h.div.class("viewport"))).children([
             list.list(h.ul.class("list")).children(
               list.items.map((index) =>
-                list.item({ element: h.li.class("item").key(String(index)), index }).children("Item " + index)
+                list.item({
+                  element: h.li.class(search.has("sticky") && index === 0 ? "item header" : "item").key(String(index)),
+                  index
+                }).children("Item " + index)
               )
             ),
             h.div.class("footer")

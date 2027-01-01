@@ -14,6 +14,8 @@
  *   `get` refetches immediately, and a failed refetch keeps the saved value as
  *   `previousSuccess` (including fetches that fail before hydration adoption).
  * - `Query.clearSuccess` removes the saved entry without the write delay.
+ * - With `clearOnInvalidate: true`, invalidation removes matching idle results
+ *   even after the in-memory entries have expired.
  * - Successes from fetches, stream emissions, Command `writes`, and infinite
  *   query `loadMore`/`reset` are saved. Optimistic patches and Failures are not.
  *   Writes batch for one second while visible. Hiding the app or saving while
@@ -105,6 +107,8 @@ interface Saved {
   readonly timestamp: number
   /** When the Layer saved it, for `maxAge`. */
   readonly savedAt: number
+  /** Present only for `clearOnInvalidate`: what an invalidation matches, even before the query registers. */
+  readonly target?: readonly [query: string, tags: ReadonlyArray<string>, argsKey: string] | undefined
 }
 
 const parse = (text: string | undefined): Saved | undefined => {
@@ -254,6 +258,7 @@ export const layerKvs = (options: {
           }
           const key = keyOf(def.name, argsKey)
           saved.set(key, {
+            target: def.clearOnInvalidate ? [def.name, def.tags, argsKey] : undefined,
             version: options.version,
             value,
             timestamp: result.timestamp,
@@ -265,6 +270,11 @@ export const layerKvs = (options: {
         remove: (query, argsKey) => {
           drop(keyOf(query, argsKey))
           immediate.openUnsafe()
+        },
+        removeWhere: (matches) => {
+          for (const { target } of saved.values()) {
+            if (target && matches(...target)) persistence.remove(target[0], target[2])
+          }
         },
         flush: () => {
           if (dirty.size === 0) return

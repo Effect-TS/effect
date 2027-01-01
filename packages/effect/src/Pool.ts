@@ -702,7 +702,8 @@ const makeReturnLease = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): () => Ef
   return () => {
     const state = self.state
     item.refCount--
-    state.usage--
+    // A reserved item counts as fully used until the reservation ends.
+    if (!reservations.has(item)) state.usage--
     if (item.refCount === 0) {
       item.idleSince = (self as PoolImpl<A, E>)[PoolClock].currentTimeMillisUnsafe()
     }
@@ -828,7 +829,13 @@ const failureRecipient = <A, E>(self: Pool<A, E>) =>
   firstHealthyAvailable(self) === undefined ? firstSleepingWaiter(self) : undefined
 
 // Reservations prevent reuse without extending the lifetime of borrowed items.
+// A reserved item adds `concurrency` to `State.usage`, however many leases it has.
 const reservations = new WeakMap<PoolItem<unknown, unknown>, number>()
+
+// Leaves only the item's open leases counted in `State.usage`.
+const endReservation = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): void => {
+  if (reservations.delete(item)) self.state.usage -= self.config.concurrency - item.refCount
+}
 
 /** Adds a freshly acquired item, which has no use behind it, at the back. */
 const addAvailable = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): void => {
@@ -945,8 +952,10 @@ export const reserve: {
         if (self.config.concurrency === 1) return Effect.undefined
         for (const poolItem of self.state.items) {
           if (poolItem.exit._tag !== "Success" || poolItem.exit.value !== item) continue
+          // An invalidated item is already out of circulation.
+          if (self.state.invalidated.has(poolItem)) return Effect.undefined
           const existing = reservations.get(poolItem)
-          if (existing === undefined) self.state.usage += self.config.concurrency - 1
+          if (existing === undefined) self.state.usage += self.config.concurrency - poolItem.refCount
           reservations.set(poolItem, (existing ?? 0) + 1)
           removeAvailable(self, poolItem)
           // Borrowers already queued sized the pool for the capacity this just
@@ -958,20 +967,15 @@ export const reserve: {
       }),
       (poolItem) =>
         core.withFiber((fiber) => {
-          if (poolItem === undefined) return internal.void
-          const remaining = (reservations.get(poolItem) ?? 1) - 1
-          if (remaining > 0) {
-            reservations.set(poolItem, remaining)
+          const count = poolItem && reservations.get(poolItem)
+          // Invalidating the item already ended its reservations.
+          if (poolItem === undefined || count === undefined) return internal.void
+          if (count > 1) {
+            reservations.set(poolItem, count - 1)
             return internal.void
           }
-          reservations.delete(poolItem)
-          self.state.usage -= self.config.concurrency - 1
-          if (
-            !self.state.isShuttingDown &&
-            self.state.items.has(poolItem) &&
-            !self.state.invalidated.has(poolItem) &&
-            poolItem.refCount < self.config.concurrency
-          ) {
+          endReservation(self, poolItem)
+          if (!self.state.isShuttingDown && poolItem.refCount < self.config.concurrency) {
             addAvailableFront(self, poolItem)
             wakeWaiters(self, fiber, self.config.concurrency - poolItem.refCount)
           }
@@ -1036,9 +1040,10 @@ export const stats = <A, E>(self: Pool<A, E>): Effect.Effect<Stats> =>
 
 const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): Effect.Effect<void> =>
   Effect.suspend(() => {
-    if (!self.state.items.has(poolItem)) {
-      return Effect.void
-    } else if (poolItem.refCount === 0) {
+    if (!self.state.items.has(poolItem)) return Effect.void
+    // The item is never reused, so it no longer needs to be held back.
+    endReservation(self, poolItem)
+    if (poolItem.refCount === 0) {
       self.state.items.delete(poolItem)
       removeAvailable(self, poolItem)
       self.state.invalidated.delete(poolItem)
