@@ -29,8 +29,13 @@ import * as Stream from "effect/Stream"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 
-const classifyError = (cause: unknown, message: string, operation: string) =>
-  classifySqliteError(sqliteCauseWithErrno(cause), { message, operation })
+const classifyError = (cause: unknown, message: string, operation: string) => {
+  const normalized = sqliteCauseWithErrno(cause)
+  const reason = classifySqliteError(normalized, { message, operation })
+  return normalized === cause
+    ? reason
+    : Object.defineProperty(reason, "cause", { value: cause, writable: true, configurable: true })
+}
 
 const sqliteCauseWithErrno = (cause: unknown): unknown => {
   if (typeof cause !== "object" || cause === null || !("rawCode" in cause)) {
@@ -41,7 +46,9 @@ const sqliteCauseWithErrno = (cause: unknown): unknown => {
   if (typeof rawCode !== "number" || typeof errno === "number") {
     return cause
   }
-  return Object.assign(cause, { errno: rawCode })
+  // A caller-owned client may reject with a frozen error, so classify through
+  // a prototype view instead of writing errno onto the original.
+  return Object.assign(Object.create(cause) as object, { errno: rawCode })
 }
 
 /**
