@@ -18,6 +18,88 @@ const Migrations = Layer.effectDiscard(
 )
 
 describe("Client", () => {
+  it.effect.each(["ROLLBACK", "nested ROLLBACK"] as const)(
+    "keeps a typed failure when SQLite ends the transaction with %s",
+    (mode) =>
+      Effect.gen(function*() {
+        const sql = yield* LibsqlClient.make({ url: ":memory:" })
+        yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
+        yield* sql`INSERT INTO test VALUES (1)`
+        const insert = sql`INSERT OR ROLLBACK INTO test VALUES (1)`
+
+        const exit = yield* Effect.exit(sql.withTransaction(
+          Effect.andThen(
+            sql`INSERT INTO test VALUES (2)`,
+            mode === "nested ROLLBACK" ? sql.withTransaction(insert) : insert
+          )
+        ))
+
+        assert(Exit.isFailure(exit))
+        assert.isFalse(Cause.hasDies(exit.cause), Cause.pretty(exit.cause))
+        const error = Option.getOrThrow(Cause.findErrorOption(exit.cause))
+        assert.strictEqual(error.reason._tag, "ConstraintError")
+
+        yield* sql.withTransaction(sql`INSERT INTO test VALUES (3)`)
+        assert.deepStrictEqual(yield* sql`SELECT id FROM test ORDER BY id`, [{ id: 1 }, { id: 3 }])
+      }).pipe(Effect.provide(Reactivity.layer))
+  )
+
+  it.effect("fails the commit when a nested transaction recovers from an automatic rollback", () =>
+    Effect.gen(function*() {
+      const sql = yield* LibsqlClient.make({ url: ":memory:" })
+      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
+      yield* sql`INSERT INTO test VALUES (1)`
+
+      const exit = yield* Effect.exit(sql.withTransaction(sql.withTransaction(
+        Effect.ignore(sql`INSERT OR ROLLBACK INTO test VALUES (1)`)
+      )))
+
+      assert(Exit.isFailure(exit))
+      assert.isFalse(Cause.hasDies(exit.cause), Cause.pretty(exit.cause))
+      assert.deepStrictEqual(yield* sql`SELECT id FROM test`, [{ id: 1 }])
+    }).pipe(Effect.provide(Reactivity.layer)))
+
+  it.effect.each(["ROLLBACK", "ROLLBACK TO SAVEPOINT", "RELEASE SAVEPOINT"] as const)(
+    "keeps a %s failure from a server as a defect",
+    (statement) =>
+      Effect.gen(function*() {
+        const failure = Promise.reject(new Error("cannot rollback - no transaction is active"))
+        failure.catch(() => {})
+        const transaction = {
+          execute: ({ sql }: { readonly sql: string }) =>
+            sql.startsWith(`${statement} effect_sql_`) ? failure : Promise.resolve({ rows: [] }),
+          rollback: () => statement === "ROLLBACK" ? failure : Promise.resolve()
+        }
+        const sql = yield* LibsqlClient.make({
+          liveClient: { protocol: "http", transaction: () => Promise.resolve(transaction) } as any
+        })
+
+        const exit = yield* Effect.exit(sql.withTransaction(sql.withTransaction(Effect.fail("boom"))))
+
+        assert(Exit.isFailure(exit))
+        assert.isTrue(Cause.hasDies(exit.cause))
+      }).pipe(Effect.provide(Reactivity.layer))
+  )
+
+  it.effect("keeps a closed remote stream as a defect", () =>
+    Effect.gen(function*() {
+      const transaction = {
+        execute: ({ sql }: { readonly sql: string }) =>
+          sql.startsWith("ROLLBACK TO SAVEPOINT")
+            ? Promise.reject(new Libsql.LibsqlError("The transaction is closed", "TRANSACTION_CLOSED"))
+            : Promise.resolve({ rows: [] }),
+        rollback: () => Promise.resolve()
+      }
+      const sql = yield* LibsqlClient.make({
+        liveClient: { protocol: "http", transaction: () => Promise.resolve(transaction) } as any
+      })
+
+      const exit = yield* Effect.exit(sql.withTransaction(sql.withTransaction(Effect.fail("boom"))))
+
+      assert(Exit.isFailure(exit))
+      assert.isTrue(Cause.hasDies(exit.cause))
+    }).pipe(Effect.provide(Reactivity.layer)))
+
   it.effect("exposes the active transaction service for each client", () =>
     Effect.gen(function*() {
       const a = yield* LibsqlClient.make({ url: ":memory:" })

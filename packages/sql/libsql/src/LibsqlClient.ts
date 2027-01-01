@@ -32,6 +32,16 @@ const ATTR_DB_SYSTEM_NAME = "db.system.name"
 const classifyError = (cause: unknown, message: string, operation: string) =>
   classifySqliteError(cause, { message, operation })
 
+// SQLite can end a transaction itself, for example on `INSERT OR ROLLBACK`.
+// On a local database the SDK then refuses the cleanup with this code. A server's
+// refusal stays a failure: writes after the rollback may have been committed.
+const ignoreEnded = <A>(cleanup: Effect.Effect<A, SqlError>): Effect.Effect<void, SqlError> =>
+  Effect.catchIf(
+    Effect.asVoid(cleanup),
+    ({ reason: { cause } }) => cause instanceof Error && (cause as Libsql.LibsqlError).code === "TRANSACTION_CLOSED",
+    () => Effect.void
+  )
+
 /**
  * Runtime type identifier used to mark `LibsqlClient` values.
  *
@@ -338,16 +348,20 @@ export const make = (
       ? Effect.void
       : (yield* Semaphore.make(1)).takeScoped(1)
 
+    const cleanup = protocol === "http" || protocol === "ws"
+      ? <A>(effect: Effect.Effect<A, SqlError>): Effect.Effect<void, SqlError> => Effect.asVoid(effect)
+      : ignoreEnded
+
     const withTransaction = Client.makeWithTransaction({
       transactionService: LibsqlTransaction,
       spanAttributes,
       acquireConnection: (restore) => Effect.andThen(restore(permit), connection.beginTransaction),
       begin: () => Effect.void, // already begun in acquireConnection
       savepoint: (conn, id) => conn.executeRaw(`SAVEPOINT effect_sql_${id};`, []),
-      releaseSavepoint: (conn, id) => conn.executeRaw(`RELEASE SAVEPOINT effect_sql_${id};`, []),
+      releaseSavepoint: (conn, id) => cleanup(conn.executeRaw(`RELEASE SAVEPOINT effect_sql_${id};`, [])),
       commit: (conn) => conn.commit,
-      rollback: (conn) => conn.rollback,
-      rollbackSavepoint: (conn, id) => conn.executeRaw(`ROLLBACK TO SAVEPOINT effect_sql_${id};`, [])
+      rollback: (conn) => cleanup(conn.rollback),
+      rollbackSavepoint: (conn, id) => cleanup(conn.executeRaw(`ROLLBACK TO SAVEPOINT effect_sql_${id};`, []))
     })
 
     // Outside a transaction, hold the permit until the statement's scope
