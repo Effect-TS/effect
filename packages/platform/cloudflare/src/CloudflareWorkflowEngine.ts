@@ -12,6 +12,9 @@
  * path is disabled, so even sub-minute sleeps persist a due row and arm the
  * alarm.
  *
+ * A workflow's `executions` method is not supported and dies, because a
+ * namespace binding cannot list its Durable Objects.
+ *
  * @stability experimental
  * @since 4.1.3
  */

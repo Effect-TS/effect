@@ -287,6 +287,22 @@ export class MessageStorage extends Context.Service<MessageStorage, {
   }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
 
   /**
+   * Retrieves up to `limit` of the requests saved for an entity type and RPC
+   * tag, whether or not they have been processed, newest first by request id.
+   *
+   * **Details**
+   *
+   * To read the next page, pass the last `requestId` as `before`. Only the last
+   * page has fewer than `limit` requests.
+   */
+  readonly requests: (options: {
+    readonly entityType: string
+    readonly tag: string
+    readonly before?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<Array<Envelope.PartialRequestEncoded>, PersistenceError>
+
+  /**
    * Wraps requests in storage transactions.
    *
    * `WithExit` replies and discarded sends saved in a transaction notify after
@@ -627,6 +643,23 @@ export type Encoded = {
   }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
 
   /**
+   * Retrieves up to `limit` of the requests saved for an entity type and RPC
+   * tag, whether or not they have been processed, newest first by request id.
+   *
+   * **Details**
+   *
+   * Only requests whose id is less than `before` are returned. Match
+   * `entityType` and `tag` exactly, and return fewer than `limit` requests only
+   * when no more match.
+   */
+  readonly requests: (options: {
+    readonly entityType: string
+    readonly tag: string
+    readonly before?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<Array<Envelope.PartialRequestEncoded>, PersistenceError>
+
+  /**
    * Used to wrap requests with transactions.
    */
   readonly withTransaction: <A, E, R>(
@@ -947,6 +980,10 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
       const limit = Count.normalize(options.limit)
       return limit === 0 ? Effect.succeed([]) : encoded.processedRequests({ ...options, limit })
     },
+    requests: (options) => {
+      const limit = Count.normalize(options.limit)
+      return limit === 0 ? Effect.succeed([]) : encoded.requests({ ...options, limit })
+    },
     resetShards: (shardIds) => {
       const shards = Array.from(shardIds, (id) => id.toString())
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
@@ -1082,6 +1119,7 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
   processedRequests: () => Effect.succeed([]),
+  requests: () => Effect.succeed([]),
   resetShards: () => Effect.void,
   withTransaction: identity
 }))
@@ -1433,6 +1471,18 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             out.push({ request: envelope, replyId })
           }
           return out.sort((a, b) => a.replyId < b.replyId ? -1 : 1).slice(0, limit)
+        }),
+      requests: ({ before, entityType, limit, tag }) =>
+        Effect.sync(() => {
+          const out: Array<{ readonly id: Snowflake.Snowflake; readonly envelope: Envelope.PartialRequestEncoded }> = []
+          for (const { envelope } of requests.values()) {
+            if (
+              envelope._tag !== "Request" || envelope.tag !== tag || envelope.address.entityType !== entityType
+            ) continue
+            const id = Snowflake.Snowflake(envelope.requestId)
+            if (before === undefined || id < before) out.push({ id, envelope })
+          }
+          return out.sort((a, b) => a.id > b.id ? -1 : 1).slice(0, limit).map(({ envelope }) => envelope)
         }),
       resetShards: (shardIds) =>
         Effect.sync(() => {

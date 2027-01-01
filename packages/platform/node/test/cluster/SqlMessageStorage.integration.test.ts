@@ -8,6 +8,7 @@ import {
   EntityId,
   EntityType,
   Envelope,
+  MachineId,
   Message,
   MessageStorage,
   RunnerHealth,
@@ -1332,6 +1333,49 @@ describe("SqlMessageStorage", () => {
           }
           assert.deepStrictEqual(seen, [first, second])
           assert.deepStrictEqual((yield* page(Infinity)).map(({ request }) => request.requestId), [first, second])
+          assert.deepStrictEqual(yield* page(0.5), [])
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
+      it.effect("requests pages through a tag's requests, newest first", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const save = Effect.fnUntraced(function*(
+            createdAt: number,
+            options?: Parameters<typeof makeRequest>[0]
+          ) {
+            const request = yield* makeRequest({
+              requestId: Snowflake.make({ timestamp: createdAt, machineId: MachineId.make(0), sequence: 0 }),
+              ...options
+            })
+            yield* storage.saveRequest(request)
+            return request
+          })
+          // Collations may ignore case; 17- and 18-digit ids distinguish numeric from text ordering.
+          const lowerTag = Rpc.make("getuser", { payload: { id: Schema.Number } })
+          const third = yield* save(Date.UTC(2025, 10, 1))
+          const second = yield* save(Date.UTC(2025, 5, 1))
+          yield* save(Date.UTC(2025, 4, 2), { rpc: lowerTag })
+          yield* save(Date.UTC(2025, 4, 1), { entityType: "TEST" })
+          // created before the Snowflake epoch, so its id is negative
+          const first = yield* save(Date.UTC(2024, 0, 1))
+          yield* storage.saveReply(yield* makeReply(second))
+          const expected = [third, second, first].map((request) => String(request.envelope.requestId))
+
+          const page = (limit: number, before?: Snowflake.Snowflake) =>
+            storage.requests({ entityType: "test", tag: GetUserRpc._tag, before, limit })
+          const seen: Array<string> = []
+          let before: Snowflake.Snowflake | undefined
+          while (true) {
+            const [next] = yield* page(1, before)
+            if (!next) break
+            seen.push(next.requestId)
+            before = Snowflake.Snowflake(next.requestId)
+          }
+          assert.deepStrictEqual(seen, expected)
+          const all = yield* page(Infinity)
+          assert.deepStrictEqual(all.map(({ requestId }) => requestId), expected)
+          assert.deepStrictEqual(all[0].payload, { id: 123 })
           assert.deepStrictEqual(yield* page(0.5), [])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 

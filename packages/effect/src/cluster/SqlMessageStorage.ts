@@ -1246,6 +1246,37 @@ export const makeEncodedStorage: (options?: {
       withTracerDisabled
     ),
 
+    requests: Effect.fnUntraced(
+      function*({ before, entityType, limit, tag }) {
+        const out: Array<Envelope.PartialRequestEncoded> = []
+        while (out.length < limit) {
+          // Qualified, as messageColumns aliases id to text on SQLite
+          const rows = yield* sql<MessageRow & ReplyJoinRow>`
+            SELECT ${sql.literal(messageColumns)}
+            FROM ${messagesTableSql} m
+            WHERE ${columnEquals("m.entity_type", entityType)}
+            AND m.kind = ${messageKindRequest}
+            AND m.tag = ${tag}
+            ${before === undefined ? emptyFragment : sql`AND m.id < ${sql.literal(String(before))}`}
+            ORDER BY m.id DESC
+            ${limitFragment(limit)}
+          `.unprepared
+          for (const row of rows) {
+            before = Snowflake.Snowflake(row.id)
+            // Exact matches are enforced here, as in processedRequests
+            if (row.entity_type !== entityType || row.tag !== tag) continue
+            out.push(messageFromRow(row).envelope as Envelope.PartialRequestEncoded)
+            if (out.length === limit) break
+          }
+          if (rows.length < limit) break
+        }
+        return out
+      },
+      Effect.provideService(SqlClient.SafeIntegers, true),
+      PersistenceError.refail,
+      withTracerDisabled
+    ),
+
     resetShards: (shardIds) =>
       resetUnprocessed(sql`shard_id IN (${sql.literal(shardIds.map(wrapString).join(","))})`).pipe(
         Effect.asVoid,

@@ -880,6 +880,37 @@ export const make = Effect.gen(function*() {
       return Option.some(yield* exit)
     }, Effect.orDie),
 
+    executions: Effect.fnUntraced(function*(workflow, { before, limit }) {
+      // Cursors can come from user input, and storage inserts ids into SQL as is.
+      if (before !== undefined && !/^-?\d{1,19}$/.test(before)) {
+        return yield* Effect.die(`${workflow._tag}.executions: invalid cursor`)
+      }
+      const runs = yield* storage.requests({
+        entityType: `Workflow/${workflow._tag}`,
+        tag: "run",
+        before: before === undefined ? undefined : Snowflake.Snowflake(before),
+        limit
+      })
+      const requestIds = runs.map((run) => Snowflake.Snowflake(run.requestId))
+      const results = new Map<string, Workflow.ResultEncoded<unknown, unknown>>()
+      for (const reply of yield* storage.repliesForUnfiltered(requestIds)) {
+        if (reply._tag !== "WithExit") continue
+        const exit = reply.exit as WithExitEncoded<Workflow.ResultEncoded<unknown, unknown>>["exit"]
+        // A failed run message has no stored result, so report its failure as one.
+        results.set(reply.requestId, exit._tag === "Success" ? exit.value : { _tag: "Complete", exit })
+      }
+      return runs.map((run, i) => {
+        const { [payloadParentKey]: _, ...payload } = run.payload as Record.ReadonlyRecord<string, unknown>
+        return {
+          executionId: run.address.entityId,
+          cursor: run.requestId,
+          startedAt: Snowflake.dateTime(requestIds[i]),
+          payload,
+          result: Option.fromUndefinedOr(results.get(run.requestId))
+        }
+      })
+    }, Effect.orDie),
+
     interrupt: (workflow, executionId) => Effect.asVoid(interrupt(workflow, executionId)),
     interruptUnsafe: Effect.fnUntraced(function*(workflow, executionId) {
       const requestId = yield* interrupt(workflow, executionId)

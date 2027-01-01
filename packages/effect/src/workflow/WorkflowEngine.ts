@@ -12,11 +12,13 @@
  */
 import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
+import * as DateTime from "../DateTime.ts"
 import * as Deferred from "../Deferred.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import * as FiberMap from "../FiberMap.ts"
+import * as Count from "../internal/count.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -24,6 +26,7 @@ import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
 import * as Semaphore from "../Semaphore.ts"
+import * as Stream from "../Stream.ts"
 import type * as Activity from "./Activity.ts"
 import type { DurableClock } from "./DurableClock.ts"
 import type * as DurableDeferred from "./DurableDeferred.ts"
@@ -132,6 +135,21 @@ export class WorkflowEngine extends Context.Service<
       never,
       Success["DecodingServices"] | Error["DecodingServices"]
     >
+
+    /**
+     * Stream the stored executions of a workflow, newest first.
+     *
+     * **Details**
+     *
+     * Dies if the engine cannot list executions.
+     */
+    readonly executions: (
+      workflow: Workflow.Any,
+      options?: {
+        readonly before?: string | undefined
+        readonly batchSize?: number | undefined
+      }
+    ) => Stream.Stream<Workflow.ExecutionInfo>
 
     /**
      * Interrupt a registered workflow.
@@ -438,6 +456,28 @@ export interface Encoded {
     workflow: Workflow.Any,
     executionId: string
   ) => Effect.Effect<Option.Option<Workflow.Result<unknown, unknown>>>
+
+  /**
+   * Reads one page of a workflow's stored executions, newest first. Engines
+   * that cannot list executions omit it.
+   *
+   * **Details**
+   *
+   * Return only executions older than the one whose `cursor` is `before`, and
+   * fewer than `limit` only when no more remain.
+   *
+   * **Gotchas**
+   *
+   * `before` can come from user input, so validate it before using it in a query.
+   */
+  readonly executions?: (
+    workflow: Workflow.Any,
+    options: {
+      readonly before: string | undefined
+      readonly limit: number
+    }
+  ) => Effect.Effect<ReadonlyArray<Workflow.ExecutionInfo>>
+
   readonly interrupt: (
     workflow: Workflow.Any,
     executionId: string
@@ -625,6 +665,19 @@ export const makeUnsafe = (options: Encoded): WorkflowEngine["Service"] =>
       }
     }),
     poll: options.poll,
+    executions: (workflow, opts) => {
+      const readPage = options.executions
+      if (!readPage) {
+        return Stream.die(`${workflow._tag}.executions: not supported by this workflow engine`)
+      }
+      const limit = Count.normalizeNonEmpty(opts?.batchSize ?? 100)
+      return Stream.paginate(opts?.before, (before) =>
+        Effect.map(readPage(workflow, { before, limit }), (page) =>
+          [
+            page,
+            page.length < limit ? Option.none() : Option.some(page[page.length - 1].cursor)
+          ] as const))
+    },
     interrupt: options.interrupt,
     interruptUnsafe: options.interruptUnsafe,
     resume: options.resume,
@@ -750,9 +803,13 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         executionId: string
       ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
       readonly scope: Scope.Scope
+      // Includes the workflow's schema services.
+      readonly context: Context.Context<never>
     }>()
 
     type ExecutionState = {
+      readonly sequence: number
+      readonly startedAt: DateTime.Utc
       readonly payload: object
       readonly execute: (
         payload: object,
@@ -887,7 +944,8 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         workflows.set(workflow._tag, {
           workflow,
           execute,
-          scope: yield* Effect.scope
+          scope: yield* Effect.scope,
+          context: yield* Effect.context<never>()
         })
       }),
       execute: Effect.fnUntraced(function*(workflow, options) {
@@ -896,10 +954,13 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
           return yield* Effect.orDie(Effect.fail(`Workflow ${workflow._tag} is not registered`))
         }
 
+        const startedAt = yield* DateTime.now
         const parentId = options.detached ? undefined : options.parent?.executionId
         let state = executions.get(options.executionId)
         if (!state) {
           state = {
+            sequence: executions.size,
+            startedAt,
             payload: options.payload,
             execute: entry.execute,
             instance: WorkflowInstance.initial(workflow, options.executionId),
@@ -997,6 +1058,44 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
             ? Effect.succeedSome(exit.value)
             : Effect.die(exit.cause)
         }),
+      executions: Effect.fnUntraced(function*({ _tag }, { before, limit }) {
+        if (before !== undefined && !/^\d+$/.test(before)) {
+          return yield* Effect.die(`${_tag}.executions: invalid cursor`)
+        }
+        const entry = workflows.get(_tag)
+        if (!entry) return []
+        const { payloadSchema, successSchema, errorSchema } = entry.workflow
+        const encodePayload = Schema.encodeUnknownEffect(Schema.toCodecJson(payloadSchema))
+        const encodeResult: (result: unknown) => Effect.Effect<any, Schema.SchemaError, any> = Schema
+          .encodeUnknownEffect(
+            Schema.toCodecJson(Workflow.Result({ success: successSchema, error: errorSchema }))
+          )
+        const page = Array.from(executions).filter(([, state]) =>
+          state.instance.workflow._tag === _tag && (before === undefined || state.sequence < Number(before))
+        ).reverse().slice(0, limit)
+        return yield* Effect.forEach(
+          page,
+          Effect.fnUntraced(function*([executionId, state]) {
+            const exit = state.fiber?.pollUnsafe()
+            // An interrupted run has no result yet; its replay is about to start.
+            const settled = exit && !(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+            return {
+              executionId,
+              cursor: String(state.sequence),
+              startedAt: state.startedAt,
+              payload: yield* encodePayload(state.payload),
+              result: settled
+                ? Option.some(
+                  yield* encodeResult(exit._tag === "Success" ? exit.value : new Workflow.Complete({ exit }))
+                )
+                : Option.none()
+            }
+          })
+        ).pipe(
+          Effect.provideContext(entry.context as Context.Context<any>),
+          Effect.orDie
+        )
+      }),
       deferredResult: Effect.fnUntraced(function*(deferred) {
         const instance = yield* WorkflowInstance
         const id = `${instance.executionId}/${deferred.name}`

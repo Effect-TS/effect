@@ -15,6 +15,7 @@ import * as Arr from "../Array.ts"
 import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
+import type * as DateTime from "../DateTime.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
@@ -30,6 +31,7 @@ import * as SchemaIssue from "../SchemaIssue.ts"
 import * as SchemaParser from "../SchemaParser.ts"
 import * as Tranformation from "../SchemaTransformation.ts"
 import * as Scope from "../Scope.ts"
+import * as Stream from "../Stream.ts"
 import { makeHashDigest } from "./internal/crypto.ts"
 import { RetryingExecution } from "./internal/retry.ts"
 import { isScopeAbandoned, markScopeAbandoned } from "./internal/scope.ts"
@@ -122,6 +124,29 @@ export interface Workflow<
   >
 
   /**
+   * Streams the workflow's stored executions, newest first.
+   *
+   * **Details**
+   *
+   * Payloads and results are returned encoded, so an execution stored with an
+   * older schema does not fail the stream. Use `poll` to decode one result.
+   *
+   * To continue after an execution, pass its `cursor` as `before`. Executions are
+   * read `batchSize` at a time (default 100), only as the stream is consumed.
+   *
+   * **Gotchas**
+   *
+   * - Filtering by result reads every execution, with its payload and result,
+   *   until enough match.
+   * - An invalid cursor, a storage failure, or an engine that cannot list
+   *   executions, such as `CloudflareWorkflowEngine`, is a defect.
+   */
+  readonly executions: (options?: {
+    readonly before?: string | undefined
+    readonly batchSize?: number | undefined
+  }) => Stream.Stream<ExecutionInfo, never, WorkflowEngine>
+
+  /**
    * Interrupt a workflow execution for the given execution ID.
    */
   readonly interrupt: (
@@ -203,6 +228,28 @@ export interface Workflow<
       R | R2 | WorkflowInstance | Execution<Tag> | Scope.Scope
     >
   }
+}
+
+/**
+ * A stored workflow execution returned by a workflow's `executions` method.
+ *
+ * **Details**
+ *
+ * `result` is `None` while the execution is queued or running. A `Suspended`
+ * result is waiting to be woken, or for a manual `resume` if `failed` is set.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface ExecutionInfo {
+  readonly executionId: string
+  /** Opaque position of this execution, for the `before` option. */
+  readonly cursor: string
+  readonly startedAt: DateTime.Utc
+  /** The encoded payload. */
+  readonly payload: unknown
+  readonly result: Option.Option<ResultEncoded<unknown, unknown>>
 }
 
 /**
@@ -403,6 +450,14 @@ const Proto = {
       Effect.withSpan(`${this._tag}.poll`, { attributes: { executionId } }, { captureStackTrace: false })
     )
   },
+  executions(
+    this: AnyWithProps,
+    options?: { readonly before?: string | undefined; readonly batchSize?: number | undefined }
+  ) {
+    return Stream.unwrap(Effect.map(EngineTag, (engine) => engine.executions(this, options))).pipe(
+      Stream.withSpan(`${this._tag}.executions`, { captureStackTrace: false })
+    )
+  },
   interrupt(this: AnyWithProps, executionId: string) {
     return Effect.flatMap(EngineTag, (engine) => engine.interrupt(this, executionId)).pipe(
       Effect.withSpan(`${this._tag}.interrupt`, { attributes: { executionId } }, { captureStackTrace: false })
@@ -529,7 +584,7 @@ export type Result<A, E> = Complete<A, E> | Suspended
  */
 export type ResultEncoded<A, E> =
   | CompleteEncoded<A, E>
-  | typeof Suspended.Encoded
+  | SuspendedEncoded
 
 /**
  * Encoded representation of a completed workflow result containing an encoded
@@ -542,6 +597,20 @@ export type ResultEncoded<A, E> =
 export interface CompleteEncoded<A, E> {
   readonly _tag: "Complete"
   readonly exit: ExitEncoded<A, E>
+}
+
+/**
+ * Encoded representation of a suspended workflow result containing an encoded
+ * `Cause`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface SuspendedEncoded {
+  readonly _tag: "Suspended"
+  readonly cause?: Extract<ExitEncoded<never, never>, { readonly _tag: "Failure" }>["cause"] | undefined
+  readonly failed?: boolean | undefined
 }
 
 /**

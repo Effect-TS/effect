@@ -15,6 +15,7 @@ import {
   Schedule,
   Schema,
   Scope,
+  Stream,
   Tracer
 } from "effect"
 import {
@@ -42,6 +43,8 @@ import { Rpc } from "effect/rpc"
 import { TestClock } from "effect/testing"
 import { Activity, DurableClock, DurableDeferred, Workflow } from "effect/workflow"
 import {
+  type Encoded,
+  layerMemory,
   makeUnsafe as makeWorkflowEngineUnsafe,
   WorkflowEngine,
   WorkflowInstance
@@ -3072,6 +3075,121 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         }
         assert.strictEqual(parentRuns, 1, "a detached child must not wake its parent")
       }).pipe(Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(TestWorkflowLayer))))
+    }))
+
+  for (const engine of ["memory", "cluster"] as const) {
+    it.effect(`executions lists encoded executions newest first (${engine})`, () =>
+      Effect.gen(function*() {
+        const Gate = DurableDeferred.make("ExecutionsGate")
+        const Listed = Workflow.make("ExecutionsListed", {
+          payload: { id: Schema.String, at: Schema.DateTimeUtcFromString },
+          success: Schema.DateTimeUtcFromString,
+          error: Schema.String,
+          idempotencyKey: ({ id }) => id
+        })
+        const Other = Workflow.make("ExecutionsOther", { payload: {}, idempotencyKey: () => "other" })
+        const engineLayer: Layer.Layer<WorkflowEngine> = engine === "memory" ? layerMemory : makeTestWorkflowEngine()
+        const layer = Layer.mergeAll(
+          Listed.toLayer(Effect.fnUntraced(function*({ id, at }) {
+            if (id === "running") return yield* Effect.never
+            if (id === "suspended") yield* DurableDeferred.await(Gate)
+            if (id === "failed") return yield* Effect.fail("boom")
+            return at
+          })),
+          Other.toLayer(() => Effect.void)
+        ).pipe(Layer.provideMerge(engineLayer))
+
+        // Set before the layer builds, so the jump does not replay its poll timers.
+        yield* TestClock.setTime(Date.UTC(2025, 5, 1) - 1)
+        yield* Effect.gen(function*() {
+          const at = "2025-06-01T00:00:00.000Z"
+          yield* TestClock.adjust(1)
+          assert.deepStrictEqual(yield* Stream.runCollect(Listed.executions()), [])
+          yield* Other.execute({}, { discard: true })
+          const ids: Array<string> = []
+          for (const id of ["complete", "failed", "suspended", "running"]) {
+            ids.unshift(yield* Listed.execute({ id, at: DateTime.makeUnsafe(at) }, { discard: true }))
+            yield* TestClock.adjust(1000)
+          }
+          yield* TestClock.adjust(10_000)
+
+          const all = yield* Stream.runCollect(Listed.executions())
+          assert.deepStrictEqual(all.map(({ executionId }) => executionId), ids)
+          assert.deepStrictEqual(all.map(({ payload }) => payload), [
+            { id: "running", at },
+            { id: "suspended", at },
+            { id: "failed", at },
+            { id: "complete", at }
+          ])
+          assert.deepStrictEqual(
+            all.map(({ startedAt }) => DateTime.toEpochMillis(startedAt) - Date.UTC(2025, 5, 1)),
+            [3000, 2000, 1000, 0]
+          )
+          assert(Option.isNone(all[0].result))
+          assert(Option.isSome(all[1].result))
+          assert.strictEqual(all[1].result.value._tag, "Suspended")
+          assert.deepStrictEqual(
+            all.slice(2).map(({ result }) => Option.getOrThrow(result)),
+            [
+              { _tag: "Complete", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: "boom" }] } },
+              { _tag: "Complete", exit: { _tag: "Success", value: at } }
+            ]
+          )
+
+          for (const batchSize of [1, 2, 4]) {
+            assert.deepStrictEqual(yield* Stream.runCollect(Listed.executions({ batchSize })), all)
+          }
+          assert.deepStrictEqual(
+            yield* Stream.runCollect(Listed.executions({ before: all[1].cursor })),
+            all.slice(2)
+          )
+          for (const before of ["", "0x1", "1 OR 1=1"]) {
+            const exit = yield* Effect.exit(Stream.runCollect(Listed.executions({ before })))
+            assert(Exit.hasDies(exit))
+          }
+        }).pipe(Effect.provide(layer))
+      }))
+  }
+
+  it.effect("executions hides the parent reference and reports failed run messages", () =>
+    Effect.gen(function*() {
+      const Child = Workflow.make("ExecutionsChild", {
+        payload: { id: Schema.String },
+        idempotencyKey: ({ id }) => id
+      })
+      const Parent = Workflow.make("ExecutionsParent", { payload: {}, idempotencyKey: () => "parent" })
+      const layer = Layer.mergeAll(
+        Child.toLayer(() => Effect.never),
+        Parent.toLayer(() => Child.execute({ id: "child" }))
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        yield* Parent.execute({}, { discard: true })
+        yield* TestClock.adjust(5000)
+        const [running] = yield* Stream.runCollect(Child.executions())
+        assert.deepStrictEqual(running.payload, { id: "child" })
+        assert(Option.isNone(running.result))
+
+        const driver = yield* MessageStorage.MemoryDriver
+        const exit = { _tag: "Failure", cause: [{ _tag: "Die", defect: "broken" }] } as const
+        yield* driver.encoded.saveReply({ _tag: "WithExit", id: "1", requestId: running.cursor, exit })
+        const executions = yield* Stream.runCollect(Child.executions())
+        assert.deepStrictEqual(executions.map(({ result }) => Option.getOrThrow(result)), [{ _tag: "Complete", exit }])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("executions dies when the engine cannot list them", () =>
+    Effect.gen(function*() {
+      const workflow = Workflow.make("ExecutionsUnsupported", { payload: {}, idempotencyKey: () => "one" })
+      const exit = yield* Stream.runCollect(workflow.executions()).pipe(
+        Effect.provideService(WorkflowEngine, makeWorkflowEngineUnsafe({} as Encoded)),
+        Effect.exit
+      )
+      assert.deepStrictEqual(
+        exit,
+        Exit.die("ExecutionsUnsupported.executions: not supported by this workflow engine")
+      )
     }))
 
   it.effect("retention deletes expired executions and keeps children until their parent finishes", () =>
