@@ -89,7 +89,7 @@ describe("MysqlClient", () => {
           WITH RECURSIVE seq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100000)
           SELECT /*+ SET_VAR(cte_max_recursion_depth = 100000) */ n, IF(n = 100000, SLEEP(40), 0) AS slept FROM seq
         `.stream.pipe(
-          Stream.mapEffect((row) => row.n === 1 ? other.unsafe(`KILL ${id}`) : Effect.void),
+          Stream.mapEffect((row) => row.n === 1 ? Effect.asVoid(other.unsafe(`KILL ${id}`)) : Effect.void),
           Stream.runDrain
         )
       }).pipe(sql.withTransaction, Effect.timeout("20 seconds"), Effect.flip)
