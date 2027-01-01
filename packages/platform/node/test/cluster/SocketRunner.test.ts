@@ -1,6 +1,19 @@
 import { NodeClusterSocket, NodeSocketServer } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema, Scope } from "effect"
+import {
+  BigDecimal,
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  PrimaryKey,
+  Schema,
+  Scope,
+  Stream
+} from "effect"
 import type { Sharding } from "effect/cluster"
 import {
   ClusterSchema,
@@ -186,6 +199,13 @@ const HandoffEntity = Entity
   ])
   .annotateRpcs(ClusterSchema.Persisted, false)
 
+const HandoffStreamEntity = Entity
+  .make("HandoffStreamEntity", [
+    Rpc.make("Items", { success: Schema.Int, stream: true })
+  ])
+  .annotateRpcs(ClusterSchema.Persisted, false)
+  .annotateRpcs(ClusterSchema.InterruptOnTermination, true)
+
 // BigDecimal.normalize creates a circular `normalized` self-reference.
 // When a persisted message is sent with discard: true, the notify path in Runners.makeRpc
 // passes the raw envelope (with circular BigDecimal payload) to the runner,
@@ -338,6 +358,32 @@ describe("SocketRunner", () => {
           yield* Fiber.joinAll([held, queued, activating]),
           ["next", "next", "next"]
         )
+      }).pipe(Effect.provide(SharedStorage)),
+    30_000
+  )
+
+  it.live(
+    "a volatile stream restarts on the next owner when its runner stops before a chunk is acknowledged",
+    () =>
+      Effect.gen(function*() {
+        const first = yield* Deferred.make<void>()
+        const scope = yield* Scope.make()
+        const port = yield* startRunner(HandoffStreamEntity.toLayer({
+          Items: () => Stream.concat(Stream.make(1), Stream.never)
+        })).pipe(Scope.provide(scope))
+        const makeClient = yield* HandoffStreamEntity.client.pipe(
+          Effect.provide(yield* Layer.build(makeClientLayer(port)))
+        )
+        const items = yield* makeClient("stream").Items().pipe(
+          Stream.tap(() => Deferred.succeed(first, void 0)),
+          Stream.runCollect,
+          Effect.forkChild
+        )
+        // Stop at once, while the chunk's acks are still on their way.
+        yield* Deferred.await(first)
+        yield* Scope.close(scope, Exit.void)
+        yield* startRunner(HandoffStreamEntity.toLayer({ Items: () => Stream.make(1, 2) }))
+        assert.deepStrictEqual(yield* Fiber.join(items), [1, 1, 2])
       }).pipe(Effect.provide(SharedStorage)),
     30_000
   )

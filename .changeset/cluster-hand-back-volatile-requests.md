@@ -15,3 +15,5 @@ This reverses the documented contract of `ClusterSchema.InterruptOnTermination`,
 A non-persisted request sent with `discard: true` is still not sent again once its entity has accepted it, because no caller is waiting for the reply.
 
 Also fix a new activation of an entity losing its explicit cancellations of persisted requests while the previous activation at the same address was still cleaning up.
+
+Also stop interrupting callers, including callers of persisted requests, when a remote runner shuts down while it is still serving their call. This is now handled like `RunnerUnavailable`.
