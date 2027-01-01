@@ -456,7 +456,7 @@ examples. Read the basics guide first, then the guide for the task at hand.
 - **[Forms and files in Effect UI](./ai-docs/src/90_ui/06_forms/LLMS.md)**: Validation, server checks, secret fields, and reading and downloading files.
 - **[Browser APIs in Effect UI](./ai-docs/src/90_ui/07_browser/LLMS.md)**: Mounts for third-party widgets, page-wide keys, canvas, SVG and web components.
 - **[Routing in Effect UI apps](./ai-docs/src/90_ui/08_routing/LLMS.md)**: Typed routes, the document head, search state in the URL and view transitions.
-- **[Server rendering Effect UI apps](./ai-docs/src/90_ui/09_server/LLMS.md)**: Server rendering, hydration and Markdown pages with component islands.
+- **[Server rendering Effect UI apps](./ai-docs/src/90_ui/09_server/LLMS.md)**: Server rendering, hydration, Markdown pages with component islands, highlighted search excerpts and syntax-highlighted code.
 - **[Testing Effect UI components](./ai-docs/src/90_ui/10_testing/LLMS.md)**: Stories for `update`, Scenes for the view, Plays for the mounted tree, and whole-app tests.
 - **[Using the Effect UI kit](./ai-docs/src/90_ui/11_kit/LLMS.md)**: Unstyled, accessible components such as `Dialog`, `Select` and `Field`, and how to style them.
 - **[Other Effect UI hosts and devtools](./ai-docs/src/90_ui/12_hosts/LLMS.md)**: The terminal, native and devtools packages, and sharing one component's logic across hosts.

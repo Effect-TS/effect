@@ -13,3 +13,6 @@ bundle, see development mode in the `HtmlServerVite` module docs.
 - **[Markdown pages with component islands](./30_markdown.ts)**:
   Render Markdown compiled by the `MarkdownVite` plugin, with components as
   islands.
+- **[Highlighted search excerpts and code](./40_highlighted-text.ts)**:
+  Render Pagefind matches and Shiki tokens as ordinary Effect UI nodes so the
+  same view works on the server, on browser mount and during hydration.
