@@ -2,6 +2,7 @@ import { MysqlClient } from "@effect/sql-mysql2"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Latch, Layer, Stream } from "effect"
 import * as Arr from "effect/Array"
+import * as Reactivity from "effect/reactivity/Reactivity"
 import * as Scheduler from "effect/Scheduler"
 import { SqlClient } from "effect/sql"
 import * as Mysql from "mysql2"
@@ -75,6 +76,99 @@ describe("MysqlClient", () => {
       }).pipe(Effect.provide(MysqlDatabase.client.pipe(Layer.provideMerge(MysqlDatabase.layer)))),
     { timeout: 60_000 }
   )
+
+  it.live("fails a stream in a transaction when its connection is lost", () =>
+    Effect.gen(function*() {
+      const database = yield* MysqlDatabase
+      const sql = yield* SqlClient.SqlClient
+      const other = yield* MysqlClient.make({ url: database.url }).pipe(Effect.provide(Reactivity.layer))
+      const error = yield* Effect.gen(function*() {
+        const [{ id }] = yield* sql<{ id: number }>`SELECT CONNECTION_ID() AS id`
+        // The first rows arrive while the server is still busy with the rest.
+        yield* sql`
+          WITH RECURSIVE seq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100000)
+          SELECT /*+ SET_VAR(cte_max_recursion_depth = 100000) */ n, IF(n = 100000, SLEEP(40), 0) AS slept FROM seq
+        `.stream.pipe(
+          Stream.mapEffect((row) => row.n === 1 ? other.unsafe(`KILL ${id}`) : Effect.void),
+          Stream.runDrain
+        )
+      }).pipe(sql.withTransaction, Effect.timeout("20 seconds"), Effect.flip)
+      assert(error._tag === "SqlError")
+      assert.strictEqual(error.reason._tag, "ConnectionError")
+      assert.deepStrictEqual(yield* sql`SELECT 1 AS value`, [{ value: 1 }])
+    }).pipe(Effect.provide(MysqlDatabase.client.pipe(Layer.provideMerge(MysqlDatabase.layer)))), { timeout: 60_000 })
+
+  it.live("fails a stream on a connection that is already closed", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const conn = yield* sql.reserve
+      const [{ id }] = yield* conn.executeUnprepared("SELECT CONNECTION_ID() AS id", [], undefined)
+      yield* sql.unsafe(`KILL ${id}`)
+      yield* Effect.sleep("200 millis")
+      const error = yield* conn.executeStream("SELECT 1", [], undefined).pipe(Stream.runDrain, Effect.flip)
+      assert.strictEqual(error.reason._tag, "ConnectionError")
+    }).pipe(Effect.scoped, Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
+
+  it.live("delivers a result that was received before the connection was lost", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      // Which packets are held back when the connection closes depends on the
+      // size of the result.
+      yield* Effect.forEach([600, 700, 800, 900, 1000], (size) =>
+        Effect.gen(function*() {
+          const conn = yield* sql.reserve
+          const [{ id }] = yield* conn.executeUnprepared("SELECT CONNECTION_ID() AS id", [], undefined)
+          const isIdle = sql<{ idle: number }>`
+            SELECT COMMAND = 'Sleep' AS idle FROM information_schema.processlist WHERE ID = ${id}
+          `.pipe(Effect.map(([row]) => row.idle === 1))
+          const closeWhenSent = isIdle.pipe(
+            Effect.delay("50 millis"),
+            Effect.repeat({ until: (idle) => idle }),
+            Effect.andThen(sql.unsafe(`KILL ${id}`)),
+            Effect.andThen(Effect.sleep("300 millis"))
+          )
+          let received = 0
+          yield* conn.executeStream(
+            `WITH RECURSIVE seq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ${size})
+             SELECT n, REPEAT('x', 190) AS value FROM seq`,
+            [],
+            undefined
+          ).pipe(Stream.runForEach(() => ++received === 1 ? closeWhenSent : Effect.void))
+          assert.strictEqual(received, size)
+        }).pipe(Effect.scoped), { concurrency: "unbounded", discard: true })
+    }).pipe(Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
+
+  it.live(
+    "does not reuse a connection after a stream fails because the server closes it",
+    () =>
+      Effect.gen(function*() {
+        const sql = yield* SqlClient.SqlClient
+        const connectionId = Effect.map(sql<{ id: number }>`SELECT CONNECTION_ID() AS id`, ([row]) => row.id)
+        let id = 0
+        const error = yield* Effect.gen(function*() {
+          id = yield* connectionId
+          // ER_SERVER_SHUTDOWN
+          yield* Stream.runDrain(sql`SIGNAL SQLSTATE '08S01' SET MYSQL_ERRNO = 1053`.stream)
+        }).pipe(sql.withTransaction, Effect.flip)
+        assert(error._tag === "SqlError")
+        assert.strictEqual(error.reason._tag, "ConnectionError")
+        assert.notStrictEqual(yield* connectionId, id)
+      }).pipe(
+        Effect.provide(MysqlDatabase.clientWith({ maxConnections: 1 }).pipe(Layer.provide(MysqlDatabase.layer)))
+      ),
+    { timeout: 60_000 }
+  )
+
+  it.effect("leaves no listeners on a connection after streaming", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const reserved = yield* sql.reserve
+      const conn = (reserved as unknown as { readonly conn: EventEmitter }).conn
+      const before = conn.listenerCount("error")
+      yield* Stream.runDrain(reserved.executeStream("SELECT 1", [], undefined))
+      yield* Effect.flip(Stream.runDrain(reserved.executeStream("SELECT missing", [], undefined)))
+      assert.strictEqual(conn.listenerCount("error"), before)
+    }).pipe(Effect.scoped, Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
 
   // These replace mysql2's pool with fakes through one-shot mocks, so they
   // must not run alongside each other.
@@ -260,6 +354,8 @@ const mockPool = (
   const { onKill = () => {}, query, release = () => {} } = options
   const conn = {
     threadId: 7,
+    on: () => {},
+    off: () => {},
     query: (options: string | { sql: string }, ...args: Array<any>) => {
       if (typeof options === "string") return command
       if (query) return query(options.sql, args[args.length - 1])
