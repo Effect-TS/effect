@@ -205,6 +205,10 @@ export interface Options {
   readonly warnOnUnload?: boolean | undefined
   /** The window to run in. Defaults to the global `window`. */
   readonly window?: Window | undefined
+  /**
+   * The element that scrolls the page instead of the window, read each time a position is saved or restored. Return `null` to use the window. Defaults to the window.
+   */
+  readonly scroller?: (() => Element | null) | undefined
 }
 
 /**
@@ -282,6 +286,17 @@ const make = (
     const view = window as Window & typeof globalThis
 
     const segment = location.pathname.split("/")[1] ?? ""
+    const pagePosition = (): Position => {
+      const element = options.scroller?.()
+      return element == null
+        ? { x: window.scrollX, y: window.scrollY }
+        : { x: element.scrollLeft, y: element.scrollTop }
+    }
+    const scrollPageTo = (x: number, y: number) => {
+      const element = options.scroller?.()
+      if (element == null) window.scrollTo(x, y)
+      else element.scrollTo(x, y)
+    }
     yield* base.scoped(
       routes,
       inFragment
@@ -346,7 +361,7 @@ const make = (
       if (activeKey === undefined || activeKey === pendingPop?.key) return
       positions.delete(activeKey)
       // A position not restored yet is still the entry's.
-      positions.set(activeKey, reloaded ?? { x: window.scrollX, y: window.scrollY })
+      positions.set(activeKey, reloaded ?? pagePosition())
       if (positions.size > savedLimit) positions.delete(positions.keys().next().value!)
     }
     const persist = () => {
@@ -375,7 +390,7 @@ const make = (
     const scrollTo = (hash: string) => {
       const element = target(hash)
       if (element !== null) element.scrollIntoView()
-      else window.scrollTo(0, 0)
+      else scrollPageTo(0, 0)
     }
     /** Stops a scroll waiting for the page: a late initial `#hash` target, or a restore web fonts held short. */
     let stopPending = () => {}
@@ -397,11 +412,11 @@ const make = (
     const restoreScroll = (saved: { readonly x: number; readonly y: number } | undefined) => {
       const x = saved?.x ?? 0
       const y = saved?.y ?? 0
-      window.scrollTo(x, y)
+      scrollPageTo(x, y)
       const fonts = document.fonts as FontFaceSet | undefined
       if (fonts?.status !== "loading") return
-      const fromX = window.scrollX
-      const fromY = window.scrollY
+      const fromX = pagePosition().x
+      const fromY = pagePosition().y
       if (between(fromX, x, x) && between(fromY, y, y)) return
       const expected = router.location()
       const listening = new view.AbortController()
@@ -409,13 +424,17 @@ const make = (
       stopPending = stopRestoring = stop
       stopOnInput(stop, listening.signal)
       // Anything else that scrolls outside the clamped and saved positions moved on, even if it comes back.
-      const inRange = () => between(window.scrollX, fromX, x) && between(window.scrollY, fromY, y)
-      window.addEventListener("scroll", () => inRange() || stop(), { passive: true, signal: listening.signal })
+      const inRange = () => {
+        const position = pagePosition()
+        return between(position.x, fromX, x) && between(position.y, fromY, y)
+      }
+      const scrollTarget: EventTarget = options.scroller?.() ?? window
+      scrollTarget.addEventListener("scroll", () => inRange() || stop(), { passive: true, signal: listening.signal })
       fonts.ready.then(() => {
         if (listening.signal.aborted) return
         stop()
         // A scroll whose event is still queued counts too.
-        if (router.location() === expected && inRange()) window.scrollTo(x, y)
+        if (router.location() === expected && inRange()) scrollPageTo(x, y)
       }, stop)
     }
     if (scroll) {
