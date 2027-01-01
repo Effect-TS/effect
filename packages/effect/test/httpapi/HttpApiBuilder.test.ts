@@ -2102,10 +2102,12 @@ it.layer(TestServices)("HttpApiBuilder middleware order", (it) => {
       )
       const calls: Array<string> = []
       const GroupLayer = HttpApiBuilder.group(Api, "test", (handlers) => handlers.handle("get", () => CurrentUser))
-      const AuthLayer = Layer.succeed(Auth)((effect) => {
-        calls.push("Auth")
-        return Effect.provideService(effect, CurrentUser, "user-1")
-      })
+      const AuthLayer = Layer.succeed(Auth)((effect) =>
+        Effect.suspend(() => {
+          calls.push("Auth")
+          return Effect.provideService(effect, CurrentUser, "user-1")
+        })
+      )
       const NeedsUserLayer = Layer.succeed(NeedsUser)((effect) =>
         Effect.flatMap(CurrentUser, (user) => {
           calls.push(`NeedsUser(${user})`)
