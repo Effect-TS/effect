@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Schema } from "effect"
-import { Mount, UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { Cause, Effect, Equal, Hash, Schema } from "effect"
+import { Mount, Renderer, UiSchema } from "effect/ui"
+import { BrowserHost, Html, HtmlCommand } from "effect/ui/html"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { Confirm } from "./fixtures/confirm.ts"
@@ -819,4 +819,44 @@ describe("HtmlScene", () => {
         slotScene.click("Move").expect(log).toHaveText("slot1-md")
       }))
   })
+
+  it.effect("refs created by separate .at() calls with the same key compare equal in Equal, Scene commands, and Mount args", () =>
+    Effect.gen(function*() {
+      const Row = Html.ref("Row", "li")
+      assert.isTrue(Equal.equals(Row.at("b"), Row.at("b")))
+      assert.isFalse(Equal.equals(Row.at("b"), Row.at("a")))
+      assert.strictEqual(Hash.hash(Row.at("b")), Hash.hash(Row.at("b")))
+      const decoded = Schema.decodeUnknownSync(Renderer.Ref)("Row[b]")
+      assert.isTrue(Equal.equals(Row.at("b"), decoded))
+      assert.isTrue(Schema.toEquivalence(Renderer.Ref)(Row.at("b"), decoded))
+
+      const Track = Mount.make("Track", { args: { ref: Renderer.Ref } }, () => Effect.succeed("mounted"))
+      const List = Html.component({
+        name: "List",
+        model: Schema.Number,
+        message: Schema.String
+      }).make({
+        init: () => 0,
+        update: ($, message) =>
+          message === "focus"
+            ? $.run(HtmlCommand.focus(Row.at("b"), () => "focused"))
+            : $.model + 1,
+        view: (h, count) =>
+          h.div(
+            h.button.on("click", "focus").children("Focus"),
+            h.button.on("click", "bump").children(`Bump ${count}`),
+            h.ul(
+              h.li.ref(Row.at("a")).children("a"),
+              h.li.ref(Row.at("b")).onMount(Track({ ref: Row.at("b") })).children("b")
+            )
+          )
+      })
+
+      const scene = yield* HtmlScene.make(List, {})
+      scene.expectMount(Track({ ref: Row.at("b") }))
+        .click("Focus")
+        .expectHas(HtmlCommand.Focus.make({ ref: Row.at("b") }))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .expect(HtmlLocator.role("button", { name: "Bump 1" })).toExist()
+    }))
 })
