@@ -735,6 +735,48 @@ describe("PubSub", () => {
       assert.isTrue(Exit.hasInterrupts(exit!))
     }))
 
+  it.effect("shutdown interrupts suspended publishers", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.bounded<number>(1)
+      yield* PubSub.subscribe(pubsub)
+      yield* PubSub.publish(pubsub, 1)
+      const publish = yield* Effect.forkChild(PubSub.publish(pubsub, 2), { startImmediately: true })
+      const publishAll = yield* Effect.forkChild(PubSub.publishAll(pubsub, [3, 4]), { startImmediately: true })
+
+      yield* PubSub.shutdown(pubsub)
+
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(publish)))
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(publishAll)))
+    }))
+
+  it.effect("shutdown interrupts all waiters when a fiber observer throws", () =>
+    Effect.gen(function*() {
+      const full = yield* PubSub.bounded<number>(1)
+      const fullSubscription = yield* PubSub.subscribe(full)
+      yield* PubSub.publish(full, 1)
+      const empty = yield* PubSub.bounded<number>(1)
+      const subscription = yield* PubSub.subscribe(empty)
+
+      for (
+        const [pubsub, wait] of [
+          [full, Effect.asVoid(PubSub.publish(full, 2))],
+          [empty, Effect.asVoid(PubSub.take(subscription))]
+        ] as const
+      ) {
+        const first = yield* Effect.forkChild(wait, { startImmediately: true })
+        const second = yield* Effect.forkChild(wait, { startImmediately: true })
+        first.addObserver(() => {
+          throw new Error("boom")
+        })
+
+        assert.isTrue(Exit.hasDies(yield* Effect.exit(PubSub.shutdown(pubsub))))
+        const exit = second.pollUnsafe()
+        assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit))
+      }
+      assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(PubSub.take(fullSubscription))))
+      assert.strictEqual(empty.subscribers.size, 0)
+    }))
+
   it.effect("publish succeeds after interrupting a suspended subscriber", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.dropping<number>(1)
@@ -763,6 +805,21 @@ describe("PubSub", () => {
     assert.deepStrictEqual(failed, [])
   })
 
+  it.effect("shutdown never admits a suspended publisher when a subscription closes concurrently", () =>
+    interruptAtEveryYield((budget) =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.bounded<number>(1)
+        const scope = yield* Scope.make()
+        yield* PubSub.subscribe(pubsub).pipe(Scope.provide(scope))
+        yield* PubSub.publish(pubsub, 1)
+        const publisher = yield* Effect.forkChild(PubSub.publish(pubsub, 2), { startImmediately: true })
+        yield* Effect.forkChild(budget(PubSub.shutdown(pubsub)), { startImmediately: true })
+        yield* PubSub.awaitShutdown(pubsub)
+        yield* Scope.close(scope, Exit.void)
+        return Exit.hasInterrupts(yield* Fiber.await(publisher))
+      })
+    ))
+
   it.effect("an interrupted take never swallows the next message", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {
@@ -774,6 +831,56 @@ describe("PubSub", () => {
         return (yield* PubSub.takeUpTo(subscription, 1)).length === 1
       })
     ))
+
+  const takes: ReadonlyArray<(subscription: PubSub.Subscription<number>) => Effect.Effect<number | Array<number>>> = [
+    PubSub.take,
+    PubSub.takeAll
+  ]
+
+  it.effect("takes keep removed messages when interrupted at a scheduler yield", () =>
+    interruptAtEveryYield((budget) =>
+      Effect.gen(function*() {
+        for (const take of takes) {
+          const pubsub = yield* PubSub.unbounded<number>()
+          const subscription = yield* PubSub.subscribe(pubsub)
+          yield* PubSub.publish(pubsub, 1)
+          const fiber = yield* Effect.forkChild(budget(take(subscription)), { startImmediately: true })
+          yield* Fiber.interrupt(fiber)
+          const exit = yield* Fiber.await(fiber)
+          const received = Exit.isSuccess(exit) ? Array.ensure(exit.value as number | Array<number>) : []
+          received.push(...yield* PubSub.takeUpTo(subscription, 1))
+          if (received.length !== 1 || received[0] !== 1) return false
+        }
+        return true
+      })
+    ))
+
+  it.effect("takes deliver removed messages before an interrupt from a resumed publisher", () =>
+    Effect.gen(function*() {
+      for (const take of takes) {
+        const pubsub = yield* PubSub.bounded<number>(1)
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const latch = yield* Latch.make()
+        yield* PubSub.publish(pubsub, 1)
+        let received: Array<number> = []
+        let ranAfter = false
+        const taker = yield* Effect.gen(function*() {
+          yield* latch.await
+          received = Array.ensure(yield* take(subscription))
+          yield* Effect.yieldNow
+          ranAfter = true
+        }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* PubSub.publish(pubsub, 2).pipe(
+          Effect.andThen(Fiber.interrupt(taker)),
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* latch.open
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(taker)))
+        assert.isFalse(ranAfter)
+        assert.deepStrictEqual(received, [1])
+        assert.strictEqual(yield* PubSub.take(subscription), 2)
+      }
+    }))
 
   it.effect("a take that starts waiting after unsubscribe is interrupted", () =>
     interruptAtEveryYield((budget) =>

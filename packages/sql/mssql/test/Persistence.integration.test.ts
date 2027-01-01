@@ -1,6 +1,6 @@
 import { MssqlClient } from "@effect/sql-mssql"
 import { assert, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Latch, Layer, Pool, Schedule, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Latch, Layer, Pool, Redacted, Schedule, Schema, Stream } from "effect"
 import * as PersistedCacheTest from "effect-test/persistence/PersistedCacheTest"
 import * as PersistedQueueSqlTest from "effect-test/persistence/PersistedQueueSqlTest"
 import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
@@ -9,23 +9,23 @@ import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlClient, SqlError, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
 import * as Tedious from "tedious"
-import { MssqlContainer } from "./utils.ts"
+import { MssqlDatabase } from "./utils.ts"
 
 PersistedCacheTest.suite(
   "sql-mssql-multi",
-  Persistence.layerSqlMultiTable.pipe(Layer.provide(MssqlContainer.layerClient))
+  Persistence.layerSqlMultiTable.pipe(Layer.provide(MssqlDatabase.layerClient))
 )
 
 PersistedCacheTest.suite(
   "sql-mssql-single",
-  Persistence.layerSql.pipe(Layer.provide(MssqlContainer.layerClient))
+  Persistence.layerSql.pipe(Layer.provide(MssqlDatabase.layerClient))
 )
 
 // Allow extra time for MSSQL-backed layer setup and teardown under CI load.
 // Keep the queue test bodies at their 30-second timeout.
 PersistedQueueTest.suiteWith(
   "sql-mssql",
-  PersistedQueue.layerStoreSql().pipe(Layer.provide(MssqlContainer.layerClient)),
+  PersistedQueue.layerStoreSql().pipe(Layer.provide(MssqlDatabase.layerClient)),
   it,
   { hookTimeout: "90 seconds", nonDeliveryWait: "250 millis" }
 )
@@ -92,21 +92,21 @@ const makeXactAbortClient = Effect.fnUntraced(function*(
   database: string,
   options?: { readonly rawBatch?: boolean; readonly size?: number }
 ) {
-  const container = yield* MssqlContainer
+  const config = yield* MssqlDatabase
   const fail = (cause: unknown) =>
     Effect.fail(new SqlError.SqlError({ reason: new SqlError.UnknownError({ cause, operation: "execute" }) }))
   const connect = Effect.acquireRelease(
     Effect.callback<Tedious.Connection, SqlError.SqlError>((resume) => {
       const conn = new Tedious.Connection({
-        server: container.getHost(),
+        server: config.server,
         authentication: {
           type: "default",
-          options: { userName: container.getUsername(), password: container.getPassword() }
+          options: { userName: config.username, password: Redacted.value(config.password) }
         },
         options: {
-          port: container.getPort(),
+          port: config.port,
           database,
-          encrypt: !("Deno" in globalThis),
+          encrypt: config.encrypt,
           trustServerCertificate: true,
           abortTransactionOnError: true,
           rowCollectionOnRequestCompletion: true,
@@ -180,7 +180,7 @@ const makeXactAbortClient = Effect.fnUntraced(function*(
   }).pipe(Effect.provide(Reactivity.layer))
 })
 
-it.layer(MssqlContainer.layerClient, { timeout: "90 seconds" })("PersistedQueue SQL Server", (it) => {
+it.layer(MssqlDatabase.layerClient, { timeout: "90 seconds" })("PersistedQueue SQL Server", (it) => {
   // Keep claim tests serial on SQL Server: concurrent table creation deadlocks
   // on the system catalog.
   PersistedQueueSqlTest.suiteWith(it, { concurrentClaims: false })
@@ -246,9 +246,9 @@ it.layer(MssqlContainer.layerClient, { timeout: "90 seconds" })("PersistedQueue 
     }).pipe(TestClock.withLive), { timeout: 30000 })
 })
 
-// These run one at a time on a server of their own: concurrent table creation
+// These run one at a time in a database of their own: concurrent table creation
 // can deadlock on the system catalog, which is not what they test.
-it.layer(MssqlContainer.layerClient, { concurrent: false, timeout: "90 seconds" })(
+it.layer(MssqlDatabase.layerClient, { concurrent: false, timeout: "90 seconds" })(
   "PersistedQueue SQL Server duplicates",
   (it) => {
     it.effect(
@@ -308,7 +308,7 @@ it.layer(MssqlContainer.layerClient, { concurrent: false, timeout: "90 seconds" 
       () =>
         Effect.gen(function*() {
           const sql = yield* SqlClient.SqlClient
-          const xa = yield* makeXactAbortClient((yield* MssqlContainer).getDatabase())
+          const xa = yield* makeXactAbortClient((yield* MssqlDatabase).database)
           const tableName = "effect_queue_mixed_release"
           const queue = yield* Effect.gen(function*() {
             const store = yield* PersistedQueue.makeStoreSql({ tableName })
@@ -383,7 +383,7 @@ it.layer(MssqlContainer.layerClient, { concurrent: false, timeout: "90 seconds" 
           const sql = yield* SqlClient.SqlClient
           // a single connection, so the cancelled offer's session is the one
           // the next statement gets
-          const raw = yield* makeXactAbortClient((yield* MssqlContainer).getDatabase(), { rawBatch: true, size: 1 })
+          const raw = yield* makeXactAbortClient((yield* MssqlDatabase).database, { rawBatch: true, size: 1 })
           const tableName = "effect_queue_raw_cancel"
           const makeQueue = (client: SqlClient.SqlClient) =>
             Effect.gen(function*() {

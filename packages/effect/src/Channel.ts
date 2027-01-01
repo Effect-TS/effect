@@ -35,11 +35,12 @@ import * as Context from "./Context.ts"
 import * as Effect from "./Effect.ts"
 import * as Exit from "./Exit.ts"
 import * as Fiber from "./Fiber.ts"
-import type * as Filter from "./Filter.ts"
+import * as Filter from "./Filter.ts"
 import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity as identity_ } from "./Function.ts"
 import * as Count from "./internal/count.ts"
 import {
+  catchFilterHandler,
   ClockRef,
   endSpan,
   findRecoverableError,
@@ -5240,25 +5241,7 @@ export const catchIf: {
   InErr & InErr1 & InErr2,
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
-> =>
-  catch_(
-    self,
-    (err): Channel<
-      OutElem1 | OutElem2,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      return predicate(err)
-        ? f(err)
-        : orElse
-        ? orElse(err)
-        : fail(err as any) as any
-    }
-  ))
+> => catchFilter(self, Filter.fromPredicate(predicate), f, orElse) as any)
 
 /**
  * Recovers from typed channel errors selected by a `Filter`.
@@ -5414,26 +5397,7 @@ export const catchFilter: {
   InErr & InErr1 & InErr2,
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
-> =>
-  catch_(
-    self,
-    (err): Channel<
-      OutElem1 | OutElem2,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      const result = filter(err)
-      return Result.isFailure(result)
-        ? orElse
-          ? orElse(result.failure)
-          : fail(result.failure as any) as any
-        : f(result.success)
-    }
-  ))
+> => catchCause(self, catchFilterHandler(failCause, filter, f, orElse) as any) as any)
 
 /**
  * Recovers from tagged channel errors whose `_tag` matches one or more tags.
@@ -5792,27 +5756,15 @@ export const catchReason: {
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
 > =>
-  catch_(
+  catchIf(
     self,
-    (error): Channel<
-      OutElem1 | Exclude<OutElem2, Types.unassigned>,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      if (isTagged(error, errorTag) && hasProperty(error, "reason")) {
-        const reason = error.reason as Types.ExcludeReason<Types.ExtractTag<Types.NoInfer<OutErr>, K>, RK>
-        if (isTagged(reason, reasonTag)) {
-          return f(reason as any, error as any)
-        }
-        return orElse ? orElse(reason, error as any) as any : fail(error) as any
-      }
-      return fail(error) as any
-    }
-  ))
+    ((e: any) =>
+      isTagged(e, errorTag) &&
+      hasProperty(e, "reason") &&
+      (orElse !== undefined || isTagged(e.reason, reasonTag))) as any,
+    (e: any): Channel<any, any, any, any, any, any, any> =>
+      isTagged(e.reason, reasonTag) ? f(e.reason as any, e) : orElse!(e.reason, e)
+  ) as any)
 
 /**
  * Catches multiple reasons within a tagged error using an object of handlers.
@@ -5977,25 +5929,17 @@ export const catchReasons: {
         (...args: Array<any>) => Channel<any, any, any, any, any, any, infer Env1> ? Env1 : never
     }[keyof Cases]
   >
-} = dual((args) => isChannel(args[0]), (self, errorTag, cases, orElse) => {
-  let keys: Set<string>
-  return catch_(self, (error) => {
-    if (
-      isTagged(error, errorTag) &&
-      hasProperty(error, "reason") &&
-      hasProperty(error.reason, "_tag") &&
-      String.isString(error.reason._tag)
-    ) {
-      const reason = error.reason as { readonly _tag: string }
-      keys ??= new Set(Object.keys(cases))
-      if (keys.has(reason._tag)) {
-        return (cases as any)[reason._tag](reason as any, error)
-      }
-      return orElse ? orElse(reason, error) as any : fail(error) as any
-    }
-    return fail(error) as any
-  })
-})
+} = dual((args) => isChannel(args[0]), (self, errorTag, cases, orElse) =>
+  catchIf(
+    self,
+    ((e: any) =>
+      isTagged(e, errorTag) &&
+      hasProperty(e, "reason") &&
+      hasProperty(e.reason, "_tag") &&
+      String.isString(e.reason._tag) &&
+      (orElse !== undefined || Object.hasOwn(cases, e.reason._tag))) as any,
+    (e: any) => Object.hasOwn(cases, e.reason._tag) ? (cases as any)[e.reason._tag](e.reason, e) : orElse!(e.reason, e)
+  ) as any)
 
 /**
  * Promotes nested reason errors into the channel error, replacing the parent error.
@@ -9311,11 +9255,10 @@ export const toPubSubArray: {
  * PubSub message. Use `options.shutdownOnEnd` to shut down the PubSub when
  * channel execution ends.
  *
- * The effect completes with the done value of the channel, so it always runs the
- * channel to its end. If the `PubSub` is ended or shut down first, the remaining
- * elements are discarded. A `PubSub` that was ended is not shut down.
- *
- * @see {@link runIntoPubSub} for stopping when the `PubSub` is closed
+ * The effect completes with `void` and discards the done value of the channel. If
+ * the `PubSub` is ended or shut down first, the channel is no longer pulled. A
+ * `PubSub` that was ended is not shut down, so its subscribers still receive
+ * their buffered messages and the final message.
  *
  * @stability stable
  * @category destructors
@@ -9329,14 +9272,14 @@ export const runIntoPubSubArray: {
     } | undefined
   ): <OutErr, OutDone, Env>(
     self: Channel<Arr.NonEmptyReadonlyArray<OutElem>, OutErr, OutDone, unknown, unknown, unknown, Env>
-  ) => Effect.Effect<OutDone, OutErr, Env>
+  ) => Effect.Effect<void, OutErr, Env>
   <OutElem, OutErr, OutDone, Env>(
     self: Channel<Arr.NonEmptyReadonlyArray<OutElem>, OutErr, OutDone, unknown, unknown, unknown, Env>,
     pubsub: PubSub.PubSub<OutElem>,
     options?: {
       readonly shutdownOnEnd?: boolean | undefined
     } | undefined
-  ): Effect.Effect<OutDone, OutErr, Env>
+  ): Effect.Effect<void, OutErr, Env>
 } = dual(
   (args) => isChannel(args[0]),
   <OutElem, OutErr, OutDone, Env>(
@@ -9346,8 +9289,8 @@ export const runIntoPubSubArray: {
       readonly shutdownOnEnd?: boolean | undefined
     } | undefined
   ) =>
-    runForEach(self, (value) => PubSub.publishAll(pubsub, value)).pipe(
-      options?.shutdownOnEnd === true ? Effect.ensuring(shutdownIfOpen(pubsub)) : identity_
+    Effect.asVoid(
+      runWhilePubSubOpen(self, pubsub, (value) => PubSub.publishAll(pubsub, value), options?.shutdownOnEnd)
     )
 )
 

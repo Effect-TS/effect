@@ -624,6 +624,73 @@ describe("Pool", () => {
       deepStrictEqual(stats, { idle: 0, used: 4, acquiring: 0, pending: 0, min: 0, max: 4 })
     }))
 
+  it.effect("a reservation that outlives its lease does not strand the next borrower", () =>
+    Effect.gen(function*() {
+      let acquired = 0
+      const pool = yield* Pool.makeWithTTL({
+        acquire: Effect.sync(() => ++acquired),
+        min: 0,
+        max: 2,
+        concurrency: 2,
+        timeToLive: Duration.seconds(60)
+      })
+      const lease = yield* Scope.fork(yield* Effect.scope)
+      const item = yield* Pool.get(pool).pipe(Scope.provide(lease))
+      yield* Pool.reserve(pool, item)
+      yield* Scope.close(lease, Exit.void)
+
+      const next = yield* Pool.use(pool, Effect.succeed).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(0)
+      const exit = next.pollUnsafe()
+      yield* Fiber.interrupt(next)
+
+      assert.deepStrictEqual(exit, Exit.succeed(2))
+    }))
+
+  it.effect("reserving an item with several leases does not open extra items", () =>
+    Effect.gen(function*() {
+      let acquired = 0
+      const pool = yield* Pool.makeWithTTL({
+        acquire: Effect.sync(() => ++acquired),
+        min: 0,
+        max: 3,
+        concurrency: 2,
+        timeToLive: Duration.seconds(60)
+      })
+      const item = yield* Pool.get(pool)
+      yield* Pool.get(pool)
+      yield* Pool.reserve(pool, item)
+
+      yield* Pool.get(pool)
+      yield* Pool.get(pool)
+      yield* TestClock.adjust(0)
+
+      assert.strictEqual(acquired, 2)
+    }))
+
+  it.effect("invalidating a reserved item does not open extra items", () =>
+    Effect.gen(function*() {
+      let acquired = 0
+      const pool = yield* Pool.makeWithTTL({
+        acquire: Effect.sync(() => ++acquired),
+        min: 0,
+        max: 3,
+        concurrency: 2,
+        timeToLive: Duration.seconds(60)
+      })
+      const lease = yield* Scope.fork(yield* Effect.scope)
+      const item = yield* Pool.get(pool).pipe(Scope.provide(lease))
+      yield* Pool.reserve(pool, item)
+      yield* Pool.invalidate(pool, item)
+      yield* Scope.close(lease, Exit.void)
+
+      yield* Pool.get(pool)
+      yield* Pool.get(pool)
+      yield* TestClock.adjust(0)
+
+      assert.strictEqual(acquired, 2)
+    }))
+
   it.effect("releasing a shared borrower preserves an active reservation", () =>
     Effect.gen(function*() {
       const pool = yield* Pool.make({ acquire: Effect.succeed("resource"), size: 1, concurrency: 2 })

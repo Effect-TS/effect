@@ -339,6 +339,11 @@ export interface HttpApiEndpoint<
 
   /**
    * Add an `HttpApiMiddleware` to the endpoint.
+   *
+   * **Details**
+   *
+   * The last middleware added is the outermost. Adding a middleware again moves
+   * it to the outermost position, and it still runs once per request.
    */
   middleware<I extends HttpApiMiddleware.AnyId, S>(middleware: Context.Key<I, S>): HttpApiEndpoint<
     Identifier,
@@ -998,9 +1003,13 @@ const Proto = {
     })
   },
   middleware(this: Top, middleware: HttpApiMiddleware.AnyService) {
+    const middlewares = new Set(this.middlewares)
+    // A Set keeps the position of an existing key, so delete it to make it outermost.
+    middlewares.delete(middleware as any)
+    middlewares.add(middleware as any)
     return makeProto({
       ...optionsFromEndpoint(this),
-      middlewares: new Set([...this.middlewares, middleware as any])
+      middlewares
     })
   },
   annotate(this: Top, key: Context.Key<any, any>, value: any) {

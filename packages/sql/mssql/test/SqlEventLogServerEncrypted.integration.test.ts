@@ -8,24 +8,24 @@ import * as EventLogEncryption from "effect/eventlog/EventLogEncryption"
 import * as SqlEventLogServerEncrypted from "effect/eventlog/SqlEventLogServerEncrypted"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient } from "effect/sql"
-import { MssqlContainer } from "./utils.ts"
+import { MssqlDatabase } from "./utils.ts"
 
 EncryptedTest.suite(
   "mssql",
   SqlEventLogServerEncrypted.layerStorage().pipe(
-    Layer.provide([MssqlContainer.layerClient, Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])
+    Layer.provide([MssqlDatabase.layerClient, Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])
   )
 )
 
-SqlEventLogServerEncryptedStorageTest.suite("mssql", MssqlContainer.layerClient)
+SqlEventLogServerEncryptedStorageTest.suite("mssql", MssqlDatabase.layerClient)
 
 CompactionTest.suite(
   "mssql",
   (options) => SqlEventLogServerEncrypted.layerStorage(options).pipe(Layer.provide(Digest.layerWebCrypto)),
-  MssqlContainer.layerClient
+  MssqlDatabase.layerClient
 )
 
-SqlEventLogServerEncryptedStorageTest.compactionSuite("mssql", MssqlContainer.layerClient)
+SqlEventLogServerEncryptedStorageTest.compactionSuite("mssql", MssqlDatabase.layerClient)
 
 // Succeeds once a request waits on a lock that session `spid` holds. Other
 // sessions don't count, as SQL Server's background tasks block each other.
@@ -39,7 +39,7 @@ const blockedBy = Effect.fnUntraced(function*(spid: number) {
   }
 })
 
-it.layer(Layer.mergeAll(Digest.layerWebCrypto, MssqlContainer.layerClient), {
+it.layer(Layer.mergeAll(Digest.layerWebCrypto, MssqlDatabase.layerClient), {
   timeout: "60 seconds",
   excludeTestServices: true
 })(

@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, FiberDiagnostics, Scope, Supervisor } from "effect"
+import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberDiagnostics, Scope, Supervisor } from "effect"
 import { TestClock } from "effect/testing"
 
 const reasons = (exit: Exit.Exit<unknown, unknown>) =>
@@ -38,6 +38,39 @@ describe("Scope", () => {
       assert.deepStrictEqual(whileBlocked, [])
       assert.deepStrictEqual(order, ["release", "effect", "scope"])
     }))
+
+  it("closes a scope from another fiber without copying the shared context", () => {
+    class CountingMap<K, V> extends Map<K, V> {
+      copies = 0
+      override [Symbol.iterator](): MapIterator<[K, V]> {
+        this.copies++
+        return super[Symbol.iterator]()
+      }
+      override forEach(callbackfn: (value: V, key: K, map: Map<K, V>) => void, thisArg?: unknown): void {
+        this.copies++
+        return super.forEach(callbackfn, thisArg)
+      }
+    }
+
+    const base = new CountingMap<string, number>(
+      Array.from({ length: 16 }, (_, i) => [`ScopeTest/Service${i}`, i])
+    )
+    const app = Context.makeUnsafe<never>(base)
+    const scope = Scope.makeUnsafe()
+    let released = false
+
+    Effect.runSyncWith(app)(
+      Effect.acquireRelease(Effect.void, () =>
+        Effect.sync(() => {
+          released = true
+        })).pipe(Effect.provideService(Scope.Scope, scope))
+    )
+    assert.strictEqual(base.copies, 0)
+
+    Effect.runSyncWith(app)(Scope.close(scope, Exit.void))
+    assert.isTrue(released)
+    assert.strictEqual(base.copies, 0)
+  })
 
   describe("parallel finalization", () => {
     it.effect("executes finalizers in parallel", () =>

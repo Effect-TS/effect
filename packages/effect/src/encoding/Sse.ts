@@ -107,9 +107,17 @@ const defaultMaxEventSize = 10 * 1024 * 1024
  *
  * **Details**
  *
- * SSE `retry` directives are emitted as `Retry` failures so callers can
- * reconnect with the requested delay.
+ * A `retry` directive does not interrupt decoding. If the upstream completes
+ * after sending one, the channel fails with a `Retry` holding the latest delay
+ * and the ID of the last complete event block, so callers can reconnect.
+ * Upstream errors and `SseError` are never replaced by `Retry`.
  * Events parsed before an event-size error are emitted before the channel fails.
+ *
+ * **Gotchas**
+ *
+ * A finite response that contains a `retry` directive also ends with `Retry`.
+ * Handle it with `Stream.catchTag("Retry", () => Stream.empty)` if you do not
+ * want to reconnect.
  *
  * @stability unstable
  * @category decoding
@@ -126,10 +134,11 @@ export const decode = <IE, Done>(options?: DecodeOptions): Channel.Channel<
   Channel.fromTransform((upstream, _scope) =>
     Effect.sync(() => {
       let buffer: Array<Event> = []
-      let failure: Retry | SseError | undefined
+      let failure: SseError | undefined
+      let retryDelay: Duration.Duration | undefined
       const parser = makeParser((event) => {
         if (event._tag === "Retry") {
-          failure = event
+          retryDelay = event.duration
         } else {
           buffer.push(event)
         }
@@ -155,7 +164,13 @@ export const decode = <IE, Done>(options?: DecodeOptions): Channel.Channel<
           return Effect.fail(failure)
         }
         return Effect.flatMap(pump, loop)
-      })
+      }).pipe(
+        Pull.catchDone((done): Pull.Pull<never, Retry, Done> =>
+          retryDelay === undefined
+            ? Cause.done(done as Done)
+            : Effect.fail(new Retry({ duration: retryDelay, lastEventId: parser.lastEventId }))
+        )
+      )
     })
   )
 
@@ -269,8 +284,9 @@ export const decodeDataSchema = <Type, DecodingServices, IE, Done>(
  * **Details**
  *
  * Call `feed` with text chunks to parse `Event` and `Retry` values through the
- * callback, and call `reset` to clear any buffered event state. `feed` returns
- * an `SseError` if the pending event exceeds `maxEventSize`.
+ * callback, and call `reset` to clear all parser state. `Retry` values are
+ * reported as soon as their line is parsed. `feed` returns an `SseError` if the
+ * pending event exceeds `maxEventSize`.
  *
  * @stability unstable
  * @category decoding
@@ -291,11 +307,19 @@ export function makeParser(onParse: (event: AnyEvent) => void, options?: DecodeO
 
   // Event state
   let lastEventId: string | undefined
+  // `lastEventId` as of the last blank line, so never from an incomplete event
+  let committedEventId: string | undefined
   let eventName: string | undefined
   let data: string
 
   reset()
-  return { feed, reset }
+  return {
+    feed,
+    reset,
+    get lastEventId() {
+      return committedEventId
+    }
+  }
 
   function reset(): void {
     generation++
@@ -305,6 +329,7 @@ export function makeParser(onParse: (event: AnyEvent) => void, options?: DecodeO
     discardTrailingNewline = false
 
     lastEventId = undefined
+    committedEventId = undefined
     eventName = undefined
     data = ""
   }
@@ -380,6 +405,7 @@ export function makeParser(onParse: (event: AnyEvent) => void, options?: DecodeO
       const named = eventName !== undefined && eventName !== ""
       const event = eventName || "message"
       const eventData = data
+      committedEventId = lastEventId
       eventName = undefined
       data = ""
       if (eventData.length > 0 || (dispatchEmptyNamedEvents && named)) {
@@ -425,8 +451,8 @@ const SPACE = 32
  * **Details**
  *
  * `feed` accepts additional text chunks and returns an `SseError` when the
- * configured pending event size is exceeded. `reset` clears buffered parser
- * state.
+ * configured pending event size is exceeded. `reset` clears all parser state,
+ * including `lastEventId`, and also runs when `feed` returns an error.
  *
  * @stability unstable
  * @category decoding
@@ -435,6 +461,11 @@ const SPACE = 32
 export interface Parser {
   feed(chunk: string): SseError | undefined
   reset(): void
+  /**
+   * The ID to resume from: the latest `id` whose event block was ended by a
+   * blank line, including blocks without `data`.
+   */
+  readonly lastEventId: string | undefined
 }
 
 /**
@@ -615,8 +646,9 @@ const RetryTypeId = "~effect/encoding/Sse/Retry" as const
  *
  * **Details**
  *
- * Decoders surface this value as a failure to request reconnection after
- * `duration`; encoders serialize an upstream `Retry` failure as a `retry:` line.
+ * Decoders fail with this value when the stream ends after a `retry:` line, to
+ * request reconnection after `duration`; encoders serialize an upstream `Retry`
+ * failure as a `retry:` line.
  *
  * @stability unstable
  * @category models

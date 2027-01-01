@@ -13,6 +13,10 @@ const User = Schema.Struct({ id: Schema.String, name: Schema.String })
  * rename that takes 10 ms, issued with `Command.afterRefetch(budget)`.
  */
 const makeApp = (options?: {
+  readonly refetchOnInvalidate?: boolean
+  readonly clearOnInvalidate?: boolean
+  readonly idleTimeToLive?: Duration.Input
+  readonly staleTime?: Duration.Input
   readonly mode?: Command.Mode | undefined
   readonly budget?: Duration.Input | undefined
   /** `self`: the card's own entry. `all`: every entry of the query. `unwatched`: an entry nobody watches. */
@@ -39,7 +43,10 @@ const makeApp = (options?: {
       args: { id: Schema.String },
       success: User,
       error: Schema.String,
-      staleTime: "30 seconds"
+      refetchOnInvalidate: options?.refetchOnInvalidate,
+      clearOnInvalidate: options?.clearOnInvalidate,
+      idleTimeToLive: options?.idleTimeToLive,
+      staleTime: options?.staleTime ?? "30 seconds"
     }
   ) {
     static readonly layer = this.toLayer(Effect.fnUntraced(function*({ id }) {
@@ -295,15 +302,18 @@ describe("Command.afterRefetch", () => {
     )
   })
 
-  it.effect("waits for the slowest watched entry, from any instance, and a refetch that fails ends it too", () => {
-    const app = makeApp({ invalidates: "all" })
+  it.effect("waits for the slowest watched refetch even on failure, but never for idle entries", () => {
+    const app = makeApp({ invalidates: "all", refetchOnInvalidate: true })
     app.db.delay.set("2", 30)
     return run(
       app.layer,
       Effect.gen(function*() {
-        const root = yield* TestHost.mount(app.List, { cards: ["a:1", "b:2"] })
+        const root = yield* TestHost.mount(app.List, { cards: ["a:1", "b:2", "c:3"] })
         yield* tick
         yield* TestClock.adjust("20 millis")
+        root.send(app.ListMessage.Set({ cards: ["a:1", "b:2"] }))
+        yield* TestHost.settle
+        app.db.delay.set("3", 1000)
         assert.strictEqual(root.text(), "a=Ann;b=Bea;")
         app.db.fail.add("2")
         Locator.fire(root.get(Locator.text("a=Ann;", { exact: true })), "click")
@@ -319,11 +329,36 @@ describe("Command.afterRefetch", () => {
         assert.strictEqual(root.text(), "a=Bob saving;b=Bea…;")
         yield* tick
         assert.strictEqual(root.text(), "a=Bob [Bob];b=failed;")
+        assert.strictEqual(root.entry(app.GetUser, { id: "3" })?.fetch, "running")
         assert.deepStrictEqual(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "settled",
           outstanding: []
         })
+      })
+    )
+  })
+
+  it.effect("an idle query confirms a saved patch only after the last queued rename stops", () => {
+    const app = makeApp({ mode: "queue", clearOnInvalidate: true, refetchOnInvalidate: true })
+    return run(
+      app.layer,
+      Effect.gen(function*() {
+        const card = { id: "1", tag: "a" }
+        const root = yield* TestHost.mount(app.Card, card)
+        yield* tick
+        renameOn(root, app, "Bob")
+        renameOn(root, app, "Cy")
+        yield* TestHost.settle
+        root.setProps({ ...card, id: "2" })
+        yield* tick
+        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.fetch, "held")
+        app.db.names.set("1", "Robert")
+        root.send(app.CardMessage.Stop())
+        yield* tick
+        root.setProps(card)
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "a=Robert [Bob];")
       })
     )
   })
@@ -623,15 +658,21 @@ describe("Command.afterRefetch", () => {
     )
   })
 
-  it.effect("a closed instance drops the message: CommandEnded with no Update before it", () => {
-    const app = makeApp()
+  it.effect("closing a card drops the message and lets its deferred refetch expire", () => {
+    const app = makeApp({ staleTime: 0, idleTimeToLive: 5, refetchOnInvalidate: true })
     return run(
       app.layer,
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.List, { cards: ["a:1"] })
         yield* tick
-        app.db.delay.set("1", 1000)
         Locator.fire(root.get(Locator.text("a=Ann;", { exact: true })), "click")
+        // Return while the optimistic rename still holds the stale user's refresh.
+        yield* TestHost.settle
+        root.send(app.ListMessage.Set({ cards: ["a:2"] }))
+        yield* TestHost.settle
+        root.send(app.ListMessage.Set({ cards: ["a:1"] }))
+        yield* TestHost.settle
+        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.fetch, "held")
         yield* tick
         app.order.length = 0
         root.send(app.ListMessage.Set({ cards: [] }))
@@ -643,7 +684,9 @@ describe("Command.afterRefetch", () => {
           outstanding: [user1]
         })
         assert.deepStrictEqual(statuses(root), [])
-        yield* TestClock.adjust("1 second")
+        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.fetch, "running")
+        yield* TestClock.adjust(5)
+        assert.isUndefined(root.entry(app.GetUser, { id: "1" }))
       })
     )
   })
