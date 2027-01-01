@@ -53,4 +53,5 @@ export const isCustomTag = (tag: string): boolean =>
   tag.includes("-") && /^[a-z]/.test(tag) && !/[A-Z\t\n\f\r \0/>]/.test(tag) &&
   !/^(annotation-xml|color-profile|font-face(-src|-uri|-format|-name)?|missing-glyph)$/.test(tag)
 
+/** @internal */
 export { asciiLower, attributeName } from "../../internal/attributeName.ts"
