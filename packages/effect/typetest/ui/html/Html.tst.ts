@@ -876,7 +876,7 @@ describe("Html", () => {
     >()
   })
 
-  it("role and ARIA attributes are checked by name and value, other names take any string", () => {
+  it("role and ARIA attributes are checked by name and value", () => {
     const panel = new Html.Element<Msg>("div")
     const open = false as boolean
     const name = "data-x" as string
@@ -898,6 +898,18 @@ describe("Html", () => {
     expect(panel.attrs).type.not.toBeCallableWith(
       {} as { id: string } | { id: string; "aria-expaned": string }
     )
+  })
+
+  it("rejects literal on* attributes on HTML and custom elements", () => {
+    const h = {} as Html.H<Msg>
+    const widget = Html.customElement({ tag: "x-widget" })(h)
+    // @ts-expect-error Use .on(event, message) for events
+    h.img.attr("onerror", "ignored")
+    // @ts-expect-error Use .on(event, message) for events
+    h.div.attrs({ id: "a", onclick: "ignored" })
+    expect(widget.attr).type.not.toBeCallableWith("once", "yes")
+    expect(widget.attrs).type.not.toBeCallableWith({ "on-tap": "yes" })
+    expect(h.img.attr("ONLOAD", "ignored").attrs({ OnClick: "ignored" })).type.not.toRaiseError()
   })
 
   it("ref Commands add nothing to a component's requirements", () => {
