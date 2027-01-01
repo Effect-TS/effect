@@ -40,7 +40,8 @@ export const classifySqlState = (
   props: ErrorProps
 ): SqlErrorReason => {
   if (code !== undefined) {
-    if (code.startsWith("08")) {
+    // 25P03: the server ended the session for being idle in a transaction
+    if (code.startsWith("08") || code === "25P03") {
       return new ConnectionError(props)
     }
     if (code.startsWith("28")) {
