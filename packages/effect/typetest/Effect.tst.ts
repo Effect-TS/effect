@@ -1025,6 +1025,61 @@ describe("Effect.fnUntraced", () => {
     )
     expect(fn).type.toBe<(amount: number) => Effect.Effect<string, never, never>>()
   })
+
+  it("infers defaulted inline generator parameters", () => {
+    const fn = Effect.fnUntraced(function*(value = "") {
+      expect(value).type.toBe<string>()
+      return value.toUpperCase()
+    })
+    expect(fn).type.toBe<(value?: string) => Effect.Effect<string, never, never>>()
+    expect(fn).type.not.toBeCallableWith(42)
+
+    const eager = Effect.fnUntracedEager(function*(value = "") {
+      expect(value).type.toBe<string>()
+      return value.toUpperCase()
+    })
+    expect(eager).type.toBe<(value?: string) => Effect.Effect<string, never, never>>()
+    expect(eager).type.not.toBeCallableWith(42)
+  })
+
+  it("preserves annotated, mixed, rest, and self parameters", () => {
+    const mixed = Effect.fnUntraced(function*(prefix: string, count = 2) {
+      expect(prefix).type.toBe<string>()
+      expect(count).type.toBe<number>()
+      return prefix.repeat(count)
+    })
+    expect(mixed).type.toBe<(prefix: string, count?: number) => Effect.Effect<string, never, never>>()
+    expect(mixed).type.not.toBeCallableWith(42)
+
+    const rest = Effect.fnUntraced(function*(...tags: ReadonlyArray<string>) {
+      expect(tags).type.toBe<ReadonlyArray<string>>()
+      return tags.join(",")
+    })
+    expect(rest).type.toBe<(...tags: ReadonlyArray<string>) => Effect.Effect<string, never, never>>()
+
+    const withSelf = Effect.fnUntraced({ self: { prefix: ">" } }, function*(value = "x") {
+      expect(this.prefix).type.toBe<string>()
+      expect(value).type.toBe<string>()
+      return this.prefix + value
+    })
+    expect(withSelf).type.toBe<(value?: string) => Effect.Effect<string, never, never>>()
+  })
+
+  it("preserves generic and contextually typed bodies", () => {
+    const generic = Effect.fnUntraced(function*<A extends string = "a">(value: A) {
+      expect(value).type.toBe<A>()
+      return value
+    })
+    expect(generic).type.toBe<<A extends string = "a">(value: A) => Effect.Effect<A, never, never>>()
+    expect(generic("b")).type.toBe<Effect.Effect<"b", never, never>>()
+
+    const contextual: (options?: { readonly prefix?: string }) => Effect.Effect<string, never, never> =
+      Effect.fnUntraced(function*(options = {}) {
+        expect(options).type.toBe<{ readonly prefix?: string }>()
+        return options.prefix ?? ""
+      })
+    expect(contextual).type.toBe<(options?: { readonly prefix?: string }) => Effect.Effect<string, never, never>>()
+  })
 })
 
 describe("Effect.fn", () => {
@@ -1127,6 +1182,63 @@ describe("Effect.fn", () => {
       return Effect.succeed(Effect.succeed(1))
     })
     expect(fn).type.toBe<() => Effect.Effect<Effect.Effect<number, never, never>, never, never>>()
+  })
+
+  it("infers defaulted inline generator parameters", () => {
+    const fn = Effect.fn("upper")(function*(value = "") {
+      expect(value).type.toBe<string>()
+      return value.toUpperCase()
+    })
+    expect(fn).type.toBe<(value?: string) => Effect.Effect<string, never, never>>()
+    expect(fn).type.not.toBeCallableWith(42)
+  })
+
+  it("infers defaulted inline function parameters", () => {
+    const fn = Effect.fn("upper")(function(value = "") {
+      expect(value).type.toBe<string>()
+      return Effect.succeed(value.toUpperCase())
+    })
+    expect(fn).type.toBe<(value?: string) => Effect.Effect<string, never, never>>()
+    expect(fn).type.not.toBeCallableWith(42)
+  })
+
+  it("infers defaulted parameters for unnamed, self, and captureStackTrace forms", () => {
+    const unnamed = Effect.fn(function*(value = "") {
+      expect(value).type.toBe<string>()
+      return value.toUpperCase()
+    })
+    expect(unnamed).type.toBe<(value?: string) => Effect.Effect<string, never, never>>()
+    expect(unnamed).type.not.toBeCallableWith(42)
+
+    const withSelf = Effect.fn({ self: { prefix: ">" } }, function*(value = "x") {
+      expect(this.prefix).type.toBe<string>()
+      expect(value).type.toBe<string>()
+      return this.prefix + value
+    })
+    expect(withSelf).type.toBe<(value?: string) => Effect.Effect<string, never, never>>()
+
+    const noStackTrace = Effect.fn({ captureStackTrace: false })(function*(value = "") {
+      expect(value).type.toBe<string>()
+      return value.toUpperCase()
+    })
+    expect(noStackTrace).type.toBe<(value?: string) => Effect.Effect<string, never, never>>()
+    expect(noStackTrace).type.not.toBeCallableWith(42)
+  })
+
+  it("preserves generic and contextually typed traced bodies", () => {
+    const generic = Effect.fn("generic")(function*<A extends string = "a">(value: A) {
+      expect(value).type.toBe<A>()
+      return value
+    })
+    expect(generic).type.toBe<<A extends string = "a">(value: A) => Effect.Effect<A, never, never>>()
+    expect(generic("b")).type.toBe<Effect.Effect<"b", never, never>>()
+
+    const contextual: (options?: { readonly prefix?: string }) => Effect.Effect<string, never, never> =
+      Effect.fn("contextual")(function*(options = {}) {
+        expect(options).type.toBe<{ readonly prefix?: string }>()
+        return options.prefix ?? ""
+      })
+    expect(contextual).type.toBe<(options?: { readonly prefix?: string }) => Effect.Effect<string, never, never>>()
   })
 
   it("accepts existing Tracer.SpanOptions values", () => {

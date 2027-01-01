@@ -10261,6 +10261,96 @@ export declare namespace fn {
    */
   export type Return<A, E = never, R = never> = Generator<Effect<any, E, R>, A, any>
 
+  type AdaptiveArityRange<
+    N extends number,
+    Acc extends Array<any> = [any],
+    Out extends number = never
+  > = Acc["length"] extends N ? Out | Acc["length"]
+    : AdaptiveArityRange<N, [...Acc, any], Out | Acc["length"]>
+
+  type AdaptiveTupleOfLength<
+    Args extends ReadonlyArray<any>,
+    Len extends number,
+    Acc extends Array<any> = []
+  > = Acc["length"] extends Len ? Acc
+    : AdaptiveTupleOfLength<
+      Args,
+      Len,
+      [...Acc, `${Acc["length"]}` extends Exclude<keyof Args, keyof Array<any>> ? Args[Acc["length"]] : any]
+    >
+
+  type AdaptiveInit<T extends ReadonlyArray<any>> = T extends readonly [...infer Rest, any] ? Rest : []
+
+  type AdaptiveMember<This, R, Args extends ReadonlyArray<any>, I extends number> = {
+    <T>(this: This, ...args: AdaptiveInit<AdaptiveTupleOfLength<Args, I>>): R
+    (this: This, ...args: AdaptiveTupleOfLength<Args, I>): R
+  }
+
+  type AdaptiveHigh<This, R, N extends number> = {
+    <T>(this: This, ...args: AdaptiveTupleOfLength<ReadonlyArray<any>, N>): R
+    (this: This, ...args: Array<any>): R
+  }
+
+  type Adaptive<This, R, Args extends ReadonlyArray<any>, N extends number = 20> =
+    | { [K in AdaptiveArityRange<N>]: AdaptiveMember<This, R, Args, K> }[AdaptiveArityRange<N>]
+    | AdaptiveHigh<This, R, N>
+    | object
+
+  type AdaptiveParams<B> = B extends (...args: infer P extends ReadonlyArray<any>) => any ? P : never
+
+  type AdaptiveOptionalKeys<T extends ReadonlyArray<any>> = {
+    [K in Exclude<keyof T, keyof Array<any>>]-?: {} extends Pick<T, K> ? K : never
+  }[Exclude<keyof T, keyof Array<any>>]
+
+  type AdaptiveNeedsAdaption<B> = AdaptiveParams<B> extends infer P extends ReadonlyArray<any>
+    ? [AdaptiveOptionalKeys<P>] extends [never] ? number extends P["length"] ? unknown : never
+    : unknown
+    : never
+
+  type AdaptiveEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true
+    : false
+
+  type AdaptiveRebuilt<B> = B extends (...args: infer P) => infer R ? (...args: P) => R : never
+
+  type AdaptiveIsGeneric<B> = [AdaptiveRebuilt<B>] extends [never] ? false
+    : AdaptiveEqual<AdaptiveRebuilt<B>, B> extends true ? false
+    : true
+
+  type AdaptiveNotGeneric<B> = AdaptiveIsGeneric<B> extends true ? never : unknown
+
+  type AdaptiveBody<B> = B extends (...args: Array<any>) => any ? B : never
+
+  type AdaptiveNoAny<Args extends ReadonlyArray<any>> = 0 extends (1 & Args[number]) ? never : unknown
+
+  type AdaptiveNoThis<B> = AdaptiveEqual<ThisParameterType<B>, unknown> extends true ? unknown
+    : AdaptiveEqual<ThisParameterType<B>, unassigned> extends true ? unknown
+    : never
+
+  type FnEOf<Eff> = [Eff] extends [never] ? never
+    : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+    : never
+
+  type FnROf<Eff> = [Eff] extends [never] ? never
+    : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+    : never
+
+  type AdaptiveArgs<Args extends ReadonlyArray<any>, B> = [Args] extends [[]] ? AdaptiveParams<B> : Args
+
+  type AdaptiveGenEffOfB<B> = B extends
+    (...args: Array<any>) => Generator<infer Eff extends Effect<any, any, any>, any, any> ? Eff
+    : never
+
+  type AdaptiveGenAOfB<B> = B extends (...args: Array<any>) => Generator<any, infer AEff, any> ? AEff : never
+
+  type AdaptiveTracedEffOfB<B> = B extends
+    (...args: Array<any>) => Generator<infer Eff extends Effect<any, any, any>, any, any> ? Eff
+    : B extends (...args: Array<any>) => infer R ? R extends Effect<any, any, any> ? R : never
+    : never
+
+  type AdaptiveTracedAOfB<B> = B extends (...args: Array<any>) => Generator<any, infer AEff, any> ? AEff
+    : B extends (...args: Array<any>) => Effect<infer AEff, any, any> ? AEff
+    : never
+
   /**
    * Type of the untraced function builder used by `Effect.fnUntraced`.
    *
@@ -10268,6 +10358,49 @@ export declare namespace fn {
    * @since 3.11.0
    */
   export type Untraced = {
+    <Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
+      body: ((this: unassigned, ...args: Args) => Generator<Eff, AEff, never>) & AdaptiveNoAny<Args>
+    ): (...args: Args) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <Self, Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
+      body: ((this: Self, ...args: Args) => Generator<Eff, AEff, never>) & AdaptiveNoAny<Args>
+    ): (this: Self, ...args: Args) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <Self, Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
+      options: { readonly self: Self },
+      body: ((this: Self, ...args: Args) => Generator<Eff, AEff, never>) & AdaptiveNoAny<Args>
+    ): (...args: Args) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <
+      B extends
+        & Adaptive<unassigned, Generator<Eff, AEff, never>, Args>
+        & AdaptiveNotGeneric<B>
+        & AdaptiveNeedsAdaption<B>
+        & AdaptiveNoThis<B>,
+      Args extends Array<any> = [],
+      Eff extends Effect<any, any, any> = AdaptiveGenEffOfB<B>,
+      AEff = AdaptiveGenAOfB<B>
+    >(
+      body: AdaptiveBody<B>
+    ): (...args: AdaptiveArgs<Args, B>) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <
+      B extends
+        & Adaptive<ThisParameterType<B>, Generator<Eff, AEff, never>, Args>
+        & AdaptiveNotGeneric<B>
+        & AdaptiveNeedsAdaption<B>,
+      Args extends Array<any> = [],
+      Eff extends Effect<any, any, any> = AdaptiveGenEffOfB<B>,
+      AEff = AdaptiveGenAOfB<B>
+    >(
+      body: AdaptiveBody<B>
+    ): (this: ThisParameterType<B>, ...args: AdaptiveArgs<Args, B>) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <
+      B extends Adaptive<Self, Generator<Eff, AEff, never>, Args> & AdaptiveNotGeneric<B> & AdaptiveNeedsAdaption<B>,
+      Self,
+      Args extends Array<any> = [],
+      Eff extends Effect<any, any, any> = AdaptiveGenEffOfB<B>,
+      AEff = AdaptiveGenAOfB<B>
+    >(
+      options: { readonly self: Self },
+      body: B & ((this: Self) => any)
+    ): (...args: AdaptiveArgs<Args, B>) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
     <Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
       body: (this: unassigned, ...args: Args) => Generator<Eff, AEff, never>
     ): (...args: Args) => Effect<
@@ -12675,6 +12808,58 @@ export declare namespace fn {
    * @since 4.0.0
    */
   export type Traced = {
+    <Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
+      body:
+        & ((this: unassigned, ...args: Args) => Generator<Eff, AEff, never> | (Eff & Effect<AEff, any, any>))
+        & AdaptiveNoAny<Args>
+    ): (...args: Args) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <Self, Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
+      body:
+        & ((this: Self, ...args: Args) => Generator<Eff, AEff, never> | (Eff & Effect<AEff, any, any>))
+        & AdaptiveNoAny<Args>
+    ): (this: Self, ...args: Args) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <Self, Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
+      options: { readonly self: Self },
+      body:
+        & ((this: Self, ...args: Args) => Generator<Eff, AEff, never> | (Eff & Effect<AEff, any, any>))
+        & AdaptiveNoAny<Args>
+    ): (...args: Args) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <
+      B extends
+        & Adaptive<unassigned, Generator<Eff, AEff, never> | Effect<AEff, any, any>, Args>
+        & AdaptiveNotGeneric<B>
+        & AdaptiveNeedsAdaption<B>
+        & AdaptiveNoThis<B>,
+      Args extends Array<any> = [],
+      Eff extends Effect<any, any, any> = AdaptiveTracedEffOfB<B>,
+      AEff = AdaptiveTracedAOfB<B>
+    >(
+      body: AdaptiveBody<B>
+    ): (...args: AdaptiveArgs<Args, B>) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <
+      B extends
+        & Adaptive<ThisParameterType<B>, Generator<Eff, AEff, never> | Effect<AEff, any, any>, Args>
+        & AdaptiveNotGeneric<B>
+        & AdaptiveNeedsAdaption<B>,
+      Args extends Array<any> = [],
+      Eff extends Effect<any, any, any> = AdaptiveTracedEffOfB<B>,
+      AEff = AdaptiveTracedAOfB<B>
+    >(
+      body: AdaptiveBody<B>
+    ): (this: ThisParameterType<B>, ...args: AdaptiveArgs<Args, B>) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
+    <
+      B extends
+        & Adaptive<Self, Generator<Eff, AEff, never> | Effect<AEff, any, any>, Args>
+        & AdaptiveNotGeneric<B>
+        & AdaptiveNeedsAdaption<B>,
+      Self,
+      Args extends Array<any> = [],
+      Eff extends Effect<any, any, any> = AdaptiveTracedEffOfB<B>,
+      AEff = AdaptiveTracedAOfB<B>
+    >(
+      options: { readonly self: Self },
+      body: B & ((this: Self) => any)
+    ): (...args: AdaptiveArgs<Args, B>) => Effect<AEff, FnEOf<Eff>, FnROf<Eff>>
     <Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
       body: (this: unassigned, ...args: Args) => Generator<Eff, AEff, never> | (Eff & Effect<AEff, any, any>)
     ): (...args: Args) => Effect<
