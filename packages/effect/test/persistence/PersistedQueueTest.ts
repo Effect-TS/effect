@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest"
 import type { Vitest } from "@effect/vitest"
-import { Duration, Effect, Fiber, Latch, Layer, Schedule, Schema } from "effect"
+import { Duration, Effect, Fiber, Latch, Layer, Result, Schedule, Schema } from "effect"
 import { PersistedQueue } from "effect/persistence"
 import { TestClock } from "effect/testing"
 
@@ -235,6 +235,50 @@ export const suiteWith = <R>(
         yield* assertNotDelivered(fiber)
       }), testOptions)
 
+    it.effect("a very long finite offer delay is not silently lost", () =>
+      Effect.gen(function*() {
+        const queue = yield* PersistedQueue.make({
+          name: "test-queue-offer-delay-very-long",
+          schema: Item
+        })
+
+        // every store can represent a century
+        yield* queue.offer({ n: 0n }, { delay: "36500 days" })
+
+        // A store that cannot represent the delay must fail with PersistedQueueError;
+        // otherwise it must store the delayed element and reserve its id.
+        const freshId = "very-long-delay-id"
+        const fresh = yield* Effect.result(queue.offer({ n: 1n }, { id: freshId, delay: "2950000 days" }))
+        if (Result.isFailure(fresh)) {
+          assert.instanceOf(fresh.failure, PersistedQueue.PersistedQueueError)
+        } else {
+          assert.strictEqual(fresh.success, freshId)
+          yield* queue.offer({ n: 2n }, { id: freshId })
+          const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
+          yield* assertNotDelivered(fiber)
+          yield* Fiber.interrupt(fiber)
+        }
+
+        // Re-offering a completed id with untilExecuted and the same delay must
+        // neither lose the new element nor erase the completed dedupe record.
+        const executedId = "very-long-delay-executed-id"
+        yield* queue.offer({ n: 3n }, { id: executedId })
+        assert.deepStrictEqual(yield* queue.take(Effect.succeed), { n: 3n })
+
+        const reoffer = yield* Effect.result(
+          queue.offer({ n: 4n }, { id: executedId, delay: "2950000 days", deduplicate: "untilExecuted" })
+        )
+        if (Result.isFailure(reoffer)) {
+          assert.instanceOf(reoffer.failure, PersistedQueue.PersistedQueueError)
+        } else {
+          assert.strictEqual(reoffer.success, executedId)
+        }
+
+        yield* queue.offer({ n: 5n }, { id: executedId })
+        const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
+        yield* assertNotDelivered(fiber)
+      }), testOptions)
+
     it.effect("ignores the delay of a duplicate offer", () =>
       Effect.gen(function*() {
         const queue = yield* PersistedQueue.make({
@@ -244,6 +288,8 @@ export const suiteWith = <R>(
 
         yield* queue.offer({ n: 1n }, { id: "delayed-duplicate-id", delay: "3 seconds" })
         yield* queue.offer({ n: 2n }, { id: "delayed-duplicate-id" })
+        // even when no SQL store can represent it
+        yield* queue.offer({ n: 3n }, { id: "delayed-duplicate-id", delay: "200000000 days" })
 
         // the undelayed duplicate does not make the element available early
         const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)

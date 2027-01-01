@@ -30,7 +30,7 @@ import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direct
 import { byAttribute, elementOf, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
 import { textFilter } from "./filter.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
-import { methodOf, onHover, watchPointerMoves } from "./interaction.ts"
+import { methodOf, onHover, pressable, watchPointerMoves } from "./interaction.ts"
 import { grouped, valued } from "./list.ts"
 import { holdLayer, nextLayerOrder } from "./modal.ts"
 import { listenOutside, releasedOutside } from "./outside.ts"
@@ -227,7 +227,7 @@ export const Model = Schema.Struct({
   typeahead: Typeahead.State,
   placement: Schema.NullOr(Positioning.Placement),
   completion: Schema.NullOr(
-    Schema.Struct({ label: Schema.String, from: Schema.String })
+    Schema.Struct({ value: Schema.String, from: Schema.String })
   ),
   // The CSS `direction` of the list or its positioner, and of the chips.
   rtl: Schema.Boolean,
@@ -280,13 +280,6 @@ const completesOf = (props: AnySettings): boolean =>
   (props.mode === "inline" || props.mode === "both") && props.readOnly !== true
 
 const nonEmptyOf = (props: AnySettings): boolean => selectableOf(props) ? filledOf(props) : props.inputValue !== ""
-
-const displayedOf = (model: Model, props: AnySettings): string =>
-  model.completion !== null && model.completion.from === props.inputValue &&
-    completesOf(props) &&
-    navigableOf(props)
-    ? model.completion.label
-    : props.inputValue
 
 const itemOf = <V extends string>(
   props: Settings<unknown, V>,
@@ -350,10 +343,21 @@ const highlightedOf = <V extends string>(
   return active !== undefined
     ? active.value
     : model.autoFirst ||
-        (props.autoHighlight === "always" && navigableOf(props))
+        (navigableOf(props) &&
+          (props.autoHighlight === "always" || (props.autoHighlight === true && model.active !== null)))
     ? shown[0]?.value ?? null
     : null
 }
+
+const displayedOf = (
+  { completion }: Model,
+  props: AnySettings,
+  shown: ReadonlyArray<Item>
+): string =>
+  (completion !== null && completion.from === props.inputValue &&
+      completesOf(props) && navigableOf(props)
+    ? shown.find((item) => item.value === completion.value)?.label
+    : undefined) ?? props.inputValue
 
 const rowsOf = (
   items: ReadonlyArray<Item>
@@ -422,14 +426,11 @@ const highlight = <E, V extends string>(
   byKey = false,
   before = highlightedOf(step.model, props, shown)
 ): Step<E> => {
-  const label = reason !== "keyboard" || value === null || !completesOf(props)
-    ? undefined
-    : shown.find((item) => item.value === value)?.label
   const completion = reason === "pointer"
     ? step.model.completion
-    : label === undefined
+    : reason !== "keyboard" || value === null || !completesOf(props)
     ? null
-    : { label, from: props.inputValue }
+    : { value, from: props.inputValue }
   const next = step.evolve({
     active: value,
     activeByKey: byKey,
@@ -1371,7 +1372,7 @@ export const make = <P, E, V extends string = string>(
       )
     },
     ReleasedTrigger: ($) => $.evolve({ pressing: false }),
-    ClickedTrigger: ($, { pointerType }) => toggle($, s($), methodOf(pointerType)),
+    ClickedTrigger: ($, { pointerType }) => toggle($, s($), methodOf(pointerType)).evolve({ pressing: false }),
     PressedTriggerKey: ($, { key }) => {
       const props = s($)
       if (props.disabled === true) return $.model
@@ -1508,8 +1509,8 @@ export const make = <P, E, V extends string = string>(
     const filled = nonEmptyOf(props)
     const placeholding = selectable && !filled
     const nativeField = !selectable && !inPopup
-    const displayed = displayedOf(model, props)
     const items = shownOf(model, props)
+    const displayed = displayedOf(model, props, items)
     const listEmpty = items.length === 0
     const highlighted = navigable || model.mounted
       ? highlightedOf(model, props, items)
@@ -1756,35 +1757,25 @@ export const make = <P, E, V extends string = string>(
     })
 
     const trigger = p.part("button", (b) => {
-      const decorated = inside(control(b))
-        .ref(Trigger)
-        .attrs({
-          type: "button",
-          "data-combobox-trigger": owner,
-          "data-required": flag(required),
-          "data-placeholder": flag(placeholding),
-          "aria-expanded": `${open}`,
-          "aria-haspopup": inPopup ? "dialog" : grid ? "grid" : "listbox",
-          "aria-controls": open ? (inPopup ? popupId : listId) : undefined,
-          "aria-disabled": undefined
-        })
-        .disabled(disabled)
-        .on(
-          "mousedown",
-          ({ button, pointerType }) =>
-            button === 0 && pointerType !== "touch"
-              ? Message.PressedTrigger({ pointerType })
-              : undefined,
-          { preventDefault: !inPopup }
-        )
+      const decorated = pressable(
+        inside(control(b))
+          .ref(Trigger)
+          .attrs({
+            type: "button",
+            "data-combobox-trigger": owner,
+            "data-required": flag(required),
+            "data-placeholder": flag(placeholding),
+            "aria-expanded": `${open}`,
+            "aria-haspopup": inPopup ? "dialog" : grid ? "grid" : "listbox",
+            "aria-controls": open ? (inPopup ? popupId : listId) : undefined,
+            "aria-disabled": undefined
+          })
+          .disabled(disabled),
+        (pointerType) => Message.PressedTrigger({ pointerType }),
+        (pointerType) => Message.ClickedTrigger({ pointerType }),
+        { preventDefault: !inPopup }
+      )
         .on("mouseup", Message.ReleasedTrigger())
-        .on(
-          "click",
-          ({ pointerType }) =>
-            pointerType === "" || pointerType === "touch"
-              ? Message.ClickedTrigger({ pointerType })
-              : undefined
-        )
         .on(
           "keydown",
           (event) =>

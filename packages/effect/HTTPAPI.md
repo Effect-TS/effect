@@ -3113,7 +3113,9 @@ Layer.launch(ApiLayer).pipe(NodeRuntime.runMain)
 
 Middleware can depend on services provided by other middleware. Declare the dependency with `requires` and declare the produced service with `provides`.
 
-When you attach interdependent middleware to an endpoint, group, or API, the middleware that uses `requires` must come **BEFORE** the middleware that provides that service. The earlier middleware wraps the later middleware, so it can consume the service that the later middleware adds to the request effect.
+When you attach interdependent middleware to an endpoint, group, or API, the middleware that uses `requires` must come **BEFORE** the middleware that provides that service. The later middleware wraps the earlier middleware, so the earlier middleware can consume the service that the later middleware adds to the request effect.
+
+If you attach the same middleware more than once, for example to an endpoint and to its group, it runs once, at the position where it was attached last.
 
 **Example** (Middleware that consumes another middleware's output)
 

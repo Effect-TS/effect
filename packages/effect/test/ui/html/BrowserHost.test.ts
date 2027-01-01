@@ -1897,7 +1897,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       }).pipe(Effect.scoped))
 
     clicksWhenConnected("x-clicks-on-connect")
-    const LogPage = Component.define({
+    const LogPage = Html.component({
       name: "Page",
       model: Schema.Array(Schema.String),
       message: Schema.String
@@ -2201,6 +2201,22 @@ describe("BrowserHost", { concurrent: false }, () => {
           "pen -1 click 1"
         ])
       }).pipe(Effect.scoped))
+
+    it.effect("mouseup reports a press outside the button even without a click handler", () =>
+      Effect.gen(function*() {
+        const Page = logPage((h) =>
+          h.button.on("mouseup", ({ pressedElsewhere }) => pressedElsewhere ? "outside" : "inside")
+        )
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Page, {}, app)
+        const button = app.querySelector("button")!
+        for (const target of [app, button]) {
+          target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }))
+          button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }))
+        }
+        yield* tick
+        assert.deepStrictEqual(root.model(), ["outside", "inside"])
+      }))
 
     it.effect("a handler a render takes away no longer gets the event: the next element out does", () =>
       Effect.gen(function*() {

@@ -28,8 +28,6 @@ const compression = NodeHttpCompression.make(Platform.makeCompressionWeb({
   transform: (algorithm) => Platform.compressionTransformWeb(algorithm === "br" ? "brotli" : algorithm)
 }))
 
-const clampBytes = (value: number, max: number) => Math.min(max, Math.max(0, Math.trunc(value) || 0))
-
 const sliceStream = (skip: number, remaining: number) =>
   new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -65,9 +63,7 @@ const make: Effect.Effect<
       statusText
     })
   },
-  fileWebResponse(file, status, statusText, headers, options) {
-    const offset = clampBytes(options?.offset ?? 0, file.size)
-    const length = clampBytes(options?.bytesToRead ?? Infinity, file.size - offset)
+  fileWebResponse(file, status, statusText, headers, { bytesToRead: length, offset }) {
     let body: Blob | ReadableStream<Uint8Array>
     if (file instanceof Blob) {
       body = length === file.size ? file : file.slice(offset, offset + length, file.type)

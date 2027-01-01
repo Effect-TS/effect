@@ -29,6 +29,12 @@ describe("PostgreSQL SQLSTATE classification", () => {
     assert.strictEqual(queryFailureReason({ code: "42P01" })._tag, "SqlSyntaxError")
   })
 
+  it("classifies a session ended by idle_in_transaction_session_timeout as a retryable ConnectionError", () => {
+    const reason = queryFailureReason({ code: "25P03" })
+    assert.strictEqual(reason._tag, "ConnectionError")
+    assert.isTrue(reason.isRetryable)
+  })
+
   it("falls back to UnknownError for unmapped SQLSTATE", () => {
     assert.strictEqual(queryFailureReason({ code: "ZZZZZ" })._tag, "UnknownError")
   })
