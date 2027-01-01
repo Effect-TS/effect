@@ -1072,12 +1072,7 @@ const storedAt = (
   argsKey: string
 ): Option.Option<AsyncResult.Success<any, any>> => {
   const data = Query.snapshotData(story.results?.[name])
-  const stored = data?.argsKey === argsKey ? data.result : undefined
-  return stored === undefined
-    ? Option.none()
-    : stored._tag === "Success"
-    ? Option.some(stored)
-    : stored.previousSuccess
+  return Option.fromUndefinedOr(data?.argsKey === argsKey ? successOf(data.result) : undefined)
 }
 
 /**
@@ -1746,19 +1741,13 @@ export const awaitedLoaders = (
           w._tag === "Set" && Query.defOf(w.query).name === def.name && def.argsKey(w.args) === argsKey
         )
       ) continue
-      const copies = writes.flatMap((w) => {
-        if (w._tag !== "RecordSet") return []
-        const change = entities!.apply(def.success, value, w)
-        return change.found ? [change] : []
-      })
       if (
-        !Query.invalidatesEntry({ invalidates: command.invalidates }, query.query, args, value) &&
-        !copies.some((c) => !c.covered) && !command.optimistic.some((p) =>
-          Query.invalidatesEntry({ invalidates: [], optimistic: [p] }, query.query, args, value) &&
-          (p._tag !== "RecordPatch" || !writes.some((w) =>
-            w._tag === "RecordSet" && p.key === w.key
-          ))
-        )
+        !Query.invalidatesEntry(
+          { invalidates: command.invalidates, optimistic: command.optimistic.filter((p) => p._tag !== "RecordPatch") },
+          query.query,
+          args,
+          value
+        ) && !entities?.unconfirmed(def.success, value, command.optimistic, writes)
       ) continue
       out.push({ name: query.name, args })
     }

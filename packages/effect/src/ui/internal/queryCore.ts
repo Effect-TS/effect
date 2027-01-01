@@ -390,14 +390,6 @@ export interface LateServer {
   ) => void
 }
 
-/** @internal */
-export type PersistedTarget = readonly [
-  query: string,
-  tags: ReadonlyArray<string>,
-  argsKey: string,
-  records: ReadonlyArray<string> | undefined
-]
-
 /**
  * Persistence backend for `persist` queries, provided by `QueryPersistence`.
  *
@@ -419,7 +411,9 @@ export interface Persistence {
   /** Without delay. By name: a hydrated entry's query may not have registered yet. */
   readonly remove: (query: string, argsKey: string) => void
   /** Only searches entries saved with `clearOnInvalidate`. */
-  readonly removeWhere: (matches: (...target: PersistedTarget) => boolean) => void
+  readonly removeWhere: (
+    matches: (query: string, tags: ReadonlyArray<string>, argsKey: string) => boolean
+  ) => void
   readonly flush: () => void
 }
 

@@ -83,7 +83,7 @@ import type { Given } from "./internal/given.ts"
 import * as componentQueries from "./internal/queries.ts"
 import * as queryCore from "./internal/queryCore.ts"
 import { addListener, entities, NonJsonLeaf } from "./internal/queryCore.ts"
-import type { RecordPatch, RecordSet, RecordTarget } from "./internal/queryEntities.ts"
+import type { Guard, RecordPatch, RecordSet, RecordTarget } from "./internal/queryEntities.ts"
 import * as queryRun from "./internal/queryRun.ts"
 import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
 import type * as MessageLog from "./MessageLog.ts"
@@ -1872,8 +1872,7 @@ export const invalidatesEntry = <R extends Query.Any>(
 ): boolean => {
   const def = defOf(query)
   const targets = compileTargets(run.invalidates, run.optimistic)
-  return targetsHit(targets, def.name, def.tags, def.argsKey(args)) ||
-    entities !== undefined && targets.records?.some((op) => entities!.matches(def.success, value, op)) === true
+  return targetsHitValue(targets, def, def.argsKey(args), value)
 }
 
 /**
@@ -3164,6 +3163,11 @@ const targetsHit = (
   return tags.some((tag) => targets.tags.has(tag))
 }
 
+/** `targetsHit`, or a targeted record is in the value. */
+const targetsHitValue = (targets: Targets, def: QueryDef, argsKey: string, value: unknown): boolean =>
+  targetsHit(targets, def.name, def.tags, argsKey) ||
+  targets.records?.some((op) => entities!.matches(def.success, value, op)) === true
+
 /**
  * Applies one patch to a value of the entry of `name` at `argsKey`. A patch
  * of another entry leaves it as it is.
@@ -3334,7 +3338,7 @@ export interface RunHandle {
   readonly start: (span?: queryCore.SpanContext | undefined) => void
   readonly isStarted: () => boolean
   /** Called once, at fiber exit. Later calls do nothing. */
-  readonly finish: (exit: RunExit) => void
+  finish: (exit: RunExit) => void
   /**
    * Runs a Command body in this run: starts it, provides it as `CurrentRun`,
    * and finishes it when the body's fiber exits. `writes` runs on success
@@ -3503,7 +3507,6 @@ interface CacheInternals {
   readonly beginRun: (options: {
     readonly command: string
     readonly issued?: MessageLog.Issued | undefined
-    readonly wrapFinish?: ((finish: RunHandle["finish"]) => RunHandle["finish"]) | undefined
     readonly invalidates: ReadonlyArray<Target>
     readonly optimistic?: ReadonlyArray<Patch> | undefined
     /** Fix the awaited set when a success applies its invalidation: see `RunHandle.awaited`. */
@@ -4323,6 +4326,8 @@ interface FetchRec {
   readonly watcher: string | undefined
   /** On an open stream: `reconnecting` was called, and no element has come since. */
   reconnecting?: true | undefined
+  /** Record changes that landed during the fetch, for its response. */
+  guards?: Array<Guard> | undefined
 }
 
 /** A `loadMore` caller, waiting for the walk or append that reaches its page. */
@@ -4359,6 +4364,7 @@ interface Idle {
 /** @internal */
 export interface Run {
   readonly command: string
+  readonly issued: MessageLog.Issued | undefined
   /** Issue order. */
   readonly issue: number
   readonly targets: Targets
@@ -4377,11 +4383,10 @@ interface Await {
   listener: (() => void) | undefined
 }
 
+/** Live until its run is done. Held after a success, until a settle or a stored write. */
 interface PatchRec {
   readonly run: Run
   readonly patch: Patch
-  /** Live while the run is queued or running. Held after its success, until a settle or a stored write. */
-  live: boolean
 }
 
 type RawTuple = Dehydrated[string][number]
@@ -4445,6 +4450,8 @@ export interface Entry {
   hydrated: boolean
   /** The latest fetch ran `clearSuccess`. If it fails, a list keeps no pages. */
   cleared: boolean
+  /** A record change landed during the fetch: invalidate the entry once it settles. */
+  recheck?: true | undefined
   // -- infinite queries only --
   /** The page count a running or owed walk loads to. */
   target?: number | undefined
@@ -5386,7 +5393,7 @@ const emptyStream = (def: QueryDef, logKey: string): globalThis.Error =>
 
 const confirmHeld = (entry: Entry): void => {
   if (entry.patches.length > 0) {
-    entry.patches = entry.patches.filter((patch) => patch.live)
+    entry.patches = entry.patches.filter((patch) => !patch.run.done)
   }
 }
 
@@ -5822,7 +5829,7 @@ const buildCache = (
         // A live stream keeps its entry fresh.
         (entry.live === undefined &&
           now() - entry.settledAt >= entry.staleMs)
-  const hasLive = (entry: Entry): boolean => entry.patches.some((patch) => patch.live)
+  const hasLive = (entry: Entry): boolean => entry.patches.some((patch) => !patch.run.done)
   /** Inside the fetch-free window, a hydrated entry. */
   const inWindow = (entry: Entry): boolean => windowOpen && entry.hydrated
   /** The server value, waiting during a fetch or stream reconnection but not a list append. */
@@ -6330,7 +6337,10 @@ const buildCache = (
       }
     }
     emit(entry)
-    if (entities?.stale.delete(entry)) invalidateEntry(entry)
+    if (entry.recheck) {
+      entry.recheck = undefined
+      invalidateEntry(entry)
+    }
     if (!stored) rearmInterval(entry)
     afterQuiet(entry)
   }
@@ -6871,23 +6881,23 @@ const buildCache = (
     const saved = data.revision ??= revision
     if (data.argsKey === undefined) return true
     if (
-      entities && data.result?._tag === "Success" &&
-      entities.superseded(invalidations, data.def.success, data.result.value, saved)
+      entities?.superseded(invalidations, data.def.success, queryCore.successOf(data.result)?.value, saved)
     ) return false
     return invalidatedAt(data.def, data.argsKey) <= saved
   }
-  const requestHit = (targets: Targets, entry: Entry) =>
-    targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)
   const hits = (targets: Targets, entry: Entry) =>
-    requestHit(targets, entry) || entities?.hits(entry, targets.records) === true
+    targetsHitValue(targets, entry.def, entry.argsKey, queryCore.successOf(entry.result)?.value)
   // Remove matches before applying writes, since a fresh write can itself have
   // a zero idle TTL. Hydration can give the same request different records,
   // so only defer to a live entry when the invalidation reaches it too.
   const clearExpired = (targets: Targets): void => {
     if (!persistence) return
-    const saved = entities?.savedMatch(targets.records)
-    persistence.removeWhere((name, tags, argsKey, keys) => {
-      if (!targetsHit(targets, name, tags, argsKey) && !saved?.(keys)) return false
+    // Saved results list their record keys as tags.
+    const saved = targets.records
+      ? { ...targets, tags: new Set([...targets.tags, ...targets.records.map((op) => op.key)]) }
+      : targets
+    persistence.removeWhere((name, tags, argsKey) => {
+      if (!targetsHit(saved, name, tags, argsKey)) return false
       const entry = index.get(name)?.get(argsKey)
       return !entry || !hits(targets, entry)
     })
@@ -7109,7 +7119,7 @@ const buildCache = (
         continue
       }
       entry.reached = run.issue
-      if (entry.patches.some((patch) => patch.live && patch.run !== run)) {
+      if (entry.patches.some((patch) => !patch.run.done && patch.run !== run)) {
         // Under another run's live patch it isn't stored, and the entry goes stale.
         entry.touched = ++queryCore.sequence.last
         if (entry.result !== undefined) entry.invalidated = true
@@ -7148,9 +7158,9 @@ const buildCache = (
     // A record may appear in many entries, and several patches can hit the same one.
     const planned = new Map<Entry, {
       readonly patches: Array<Patch>
-      readonly before: ReturnType<typeof materializedEncoding>
+      /** Absent when no patch could mutate the stored value. */
+      before: ReturnType<typeof materializedEncoding>
       value: unknown
-      invalid: boolean
     }>()
     const plan = (entry: Entry | undefined, patch: Patch) => {
       if (!entry?.result) return
@@ -7161,15 +7171,16 @@ const buildCache = (
       if (!state) {
         state = {
           patches: [],
-          before: materializedEncoding(entry),
-          value: queryCore.successOf(patchedViewOf(entry, entry.result).result)!.value,
-          invalid: false
+          before: undefined,
+          value: queryCore.successOf(patchedViewOf(entry, entry.result).result)!.value
         }
         planned.set(entry, state)
       }
+      if (!isRecord(patch) || entities!.mutable(entry.def.success, queryCore.successOf(entry.result)?.value, patch)) {
+        state.before ??= materializedEncoding(entry)
+      }
       state.patches.push(patch)
       state.value = applyPatch(patch, entry.def, entry.argsKey, entry.args, state.value)
-      if (!isValidSuccess(entry, state.value)) state.invalid = true
     }
     for (const patch of optimistic) {
       if (isRecord(patch)) {
@@ -7182,6 +7193,7 @@ const buildCache = (
     }
     const run: Run = {
       command: runOptions.command,
+      issued: runOptions.issued,
       issue: ++issued,
       targets,
       startSeq: queryCore.sequence.last,
@@ -7190,9 +7202,9 @@ const buildCache = (
       span: undefined,
       entries: new Set(planned.keys())
     }
-    entities?.begin(invalidations, run, optimistic, runOptions.issued)
+    entities?.begin(invalidations, run, optimistic)
     for (const [entry, { patches }] of planned) {
-      for (const patch of patches) entry.patches.push({ run, patch, live: true })
+      for (const patch of patches) entry.patches.push({ run, patch })
     }
     const patchProblem = (entry: Entry, problem: typeof PatchInvalid | typeof PatchMutated, reason: string) => {
       const logKey = logKeyOf(entry)
@@ -7206,8 +7218,8 @@ const buildCache = (
         })
       )
     }
-    for (const [entry, { before, invalid }] of planned) {
-      if (invalid) {
+    for (const [entry, { before, value }] of planned) {
+      if (!isValidSuccess(entry, value)) {
         patchProblem(entry, PatchInvalid, " made a value the query's success Schema rejects. It is used as is.")
       }
       if (before) {
@@ -7242,6 +7254,8 @@ const buildCache = (
       cancelIdle(entry)
       emit(entry)
     }
+    // The handle's closures keep this scope, and with it each encoded response.
+    planned.clear()
     let awaited: Await | undefined
     let awaitedEntries: ReadonlyArray<AwaitedEntry> | undefined
     let appliedAt: number | undefined
@@ -7253,14 +7267,8 @@ const buildCache = (
       if (disposed) return
       const success = exit._tag === "Success"
       if (exit._tag !== "Stopped") clearExpired(targets)
-      for (const entry of run.entries) {
-        if (success) {
-          for (const patch of entry.patches) {
-            if (patch.run === run) patch.live = false
-          }
-        } else {
-          entry.patches = entry.patches.filter((patch) => patch.run !== run)
-        }
+      if (!success) {
+        for (const entry of run.entries) entry.patches = entry.patches.filter((patch) => patch.run !== run)
       }
       const skipped = new Set<Entry>()
       const fresh = success ? applyWrites(run, exit.writes, skipped, declared) : undefined
@@ -7272,7 +7280,9 @@ const buildCache = (
         for (const entry of hit) {
           // A patch alone doesn't reopen a stream. A skipped write always needs confirmation.
           if (!skipped.has(entry) && (fresh?.has(entry) || (entry.live && !hits(declared, entry)))) continue
-          if (run.issue > entry.reached && requestHit(targets, entry)) entry.reached = run.issue
+          if (
+            run.issue > entry.reached && targetsHit(targets, entry.def.name, entry.def.tags, entry.argsKey)
+          ) entry.reached = run.issue
           invalidateEntry(entry, "invalidation", run.span)
           invalidated.push(entry)
         }
@@ -7305,10 +7315,8 @@ const buildCache = (
         }
       },
       sinceApplied: () => appliedAt === undefined ? 0 : now() - appliedAt,
-      invalidates: (def, argsKey) => {
-        const entry = entities && lookup(def, argsKey)
-        return entry ? hits(targets, entry) : targetsHit(targets, def.name, def.tags, argsKey)
-      },
+      invalidates: (def, argsKey) =>
+        targetsHitValue(targets, def, argsKey, queryCore.successOf(lookup(def, argsKey)?.result)?.value),
       start: (span) => {
         if (run.started || run.done) return
         run.started = true
@@ -7316,7 +7324,7 @@ const buildCache = (
         run.span = span
       },
       isStarted: () => run.started && !run.done,
-      finish: entities && runOptions.wrapFinish ? runOptions.wrapFinish(finish) : finish
+      finish
     }
     return handle
   }
@@ -7758,7 +7766,7 @@ const buildCache = (
       if (entry === undefined) return undefined
       const stored = view(entry)
       const patched = patchedViewOf(entry, stored)
-      const live = entry.patches.filter((patch) => patch.live).length
+      const live = entry.patches.filter((patch) => !patch.run.done).length
       return {
         stored,
         view: patched.result,

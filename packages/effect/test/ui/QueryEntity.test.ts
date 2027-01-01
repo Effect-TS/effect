@@ -151,6 +151,9 @@ describe("QueryEntity", () => {
       root.send("fail")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "0/0/A/ready")
+      const late = yield* TestHost.mount(Shop, {})
+      yield* TestHost.settle
+      assert.isTrue(late.log().some((e) => e._tag === "QueryChanged" && e.run?.phase === "optimistic"))
       yield* tick
       assert.strictEqual(root.text(), "1/1/A/failed")
       yield* tick
@@ -218,7 +221,8 @@ describe("QueryEntity", () => {
     class Artist extends Schema.Class<Artist>("Artist")({
       tenant: Schema.String,
       id: Schema.String,
-      name: Schema.String
+      name: Schema.String,
+      plays: Schema.optionalKey(Schema.Number).pipe(Schema.withConstructorDefault(Effect.succeed(7)))
     }) {
       label() {
         return this.name.toUpperCase()
@@ -232,7 +236,7 @@ describe("QueryEntity", () => {
       ]),
       staleTime: 0
     }) {}
-    const first = new Artist({ tenant: "1", id: "a", name: "old" })
+    const first = Schema.decodeUnknownSync(Artist)({ tenant: "1", id: "a", name: "old" })
     const other = new Artist({ tenant: "2", id: "a", name: "old" })
     const rows = [{ artist: first }, { artist: other }, {}, { artist: null }]
     const [one, many] = Query.applyPatches(
@@ -242,9 +246,18 @@ describe("QueryEntity", () => {
       [Option.some(first), rows]
     )
     assert.strictEqual(Option.getOrThrow(one).label(), "NEW")
+    assert.isFalse("plays" in Option.getOrThrow(one))
     assert.strictEqual(many[0].artist?.label(), "NEW")
     assert.strictEqual(many[1], rows[1])
     assert.strictEqual(first.name, "old")
+  })
+
+  it("identifies a record whose Schema has checks before and after it is annotated", () => {
+    const valid = Schema.makeFilter((row: { readonly copies: number }) => row.copies >= 0)
+    const Checked = QueryEntity.make("Checked", { schema: Schema.Struct(Album.fields).check(valid), key: "id" })
+    class Stock extends Query.Service<Stock>()("Stock", { success: Checked.check(valid), staleTime: 0 }) {}
+    const patch = QueryEntity.patch(Checked, "a", { copies: (n) => n - 1 })
+    assert.deepStrictEqual(Query.applyPatches([patch], Stock, {}, a), { ...a, copies: 0 })
   })
 
   it.effect("a search opened mid-hold sees both patches, then just the confirmed selection after rollback", () =>

@@ -109,7 +109,7 @@ interface Saved {
   /** When the Layer saved it, for `maxAge`. */
   readonly savedAt: number
   /** Present only for `clearOnInvalidate`: what an invalidation matches, even before the query registers. */
-  readonly target?: queryCore.PersistedTarget | undefined
+  readonly target?: readonly [query: string, tags: ReadonlyArray<string>, argsKey: string] | undefined
 }
 
 const parse = (text: string | undefined): Saved | undefined => {
@@ -254,18 +254,17 @@ export const layerKvs = (options: {
           const key = keyOf(def.name, argsKey)
           if (existingOnly && !saved.has(key)) return
           let value: unknown
-          let records: ReadonlyArray<string> | undefined
+          let tags = def.tags
           try {
             value = def.codec().encodeSuccess(result.value)
             if (def.clearOnInvalidate && queryCore.entities) {
-              const index = queryCore.entities.plan(def.success).index(result.value)
-              if (index?.size) records = Array.from(index.keys())
+              tags = [...tags, ...queryCore.entities.keys(def.success, result.value)]
             }
           } catch {
             return report(failed(def.name, "encode"))
           }
           saved.set(key, {
-            target: def.clearOnInvalidate ? [def.name, def.tags, argsKey, records] : undefined,
+            target: def.clearOnInvalidate ? [def.name, tags, argsKey] : undefined,
             version: options.version,
             value,
             timestamp: result.timestamp,

@@ -43,6 +43,7 @@
  * @since 4.2.4
  */
 import * as Schema from "../Schema.ts"
+import * as AST from "../SchemaAST.ts"
 import { enableEntities } from "./internal/queryCore.ts"
 import { identity, operations, type Selection } from "./internal/queryEntities.ts"
 import type * as Query from "./Query.ts"
@@ -94,7 +95,9 @@ export const make = <S extends Shape, const K extends Key>(name: string, options
     fields: Object.keys(schema.fields),
     source: schema.fields
   }
-  const annotated = schema.annotate({ [identity]: info })
+  // `annotate` would store the identity on the last check, where a later check hides it.
+  const ast = AST.annotate(AST.replaceChecks(schema.ast, undefined), { [identity]: info })
+  const annotated = schema.rebuild(AST.replaceChecks(ast, schema.ast.checks))
   return Object.assign(annotated, { fields: schema.fields, [identity]: key }) as any
 }
 

@@ -1,7 +1,8 @@
 /** @internal */
+import { memoize } from "../../Function.ts"
 import * as Option from "../../Option.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
-import type * as Schema from "../../Schema.ts"
+import * as Schema from "../../Schema.ts"
 import * as AST from "../../SchemaAST.ts"
 import type * as MessageLog from "../MessageLog.ts"
 import type * as Query from "../Query.ts"
@@ -47,18 +48,20 @@ type Index = Map<string, Array<Path>>
 type Visit = (value: any, path: Array<PropertyKey>, index: Index) => void
 interface Plan {
   readonly unsupported: boolean
-  readonly index: (value: any) => Index | undefined
+  /** Absent when no record can be found. */
+  readonly visit: Visit | undefined
+  readonly indexes: WeakMap<object, Index>
 }
 
-const plans = new WeakMap<AST.AST, Plan>()
-const plan = (schema: Schema.Constraint): Plan => {
-  const known = plans.get(schema.ast)
-  if (known) return known
+const planOf = memoize((root: AST.AST): Plan => {
   let unsupported = false
-  const seen = new Set<AST.AST>()
+  // Only Suspend makes a cycle, and nothing below one is supported.
+  const checked = new Set<AST.AST>()
   const compile = (ast: AST.AST, supported: boolean): Visit | undefined => {
-    if (seen.has(ast)) return
-    seen.add(ast)
+    if (!supported) {
+      if (checked.has(ast)) return
+      checked.add(ast)
+    }
     const info = ast.annotations?.[identity] as Selection | undefined
     if (info && !supported) unsupported = true
     const visits: Array<Visit> = []
@@ -132,7 +135,6 @@ const plan = (schema: Schema.Constraint): Plan => {
         compile(ast.thunk(), false)
         break
     }
-    seen.delete(ast)
     if (visits.length > 0) {
       return (value, path, index) => {
         if (value == null) return
@@ -140,27 +142,34 @@ const plan = (schema: Schema.Constraint): Plan => {
       }
     }
   }
-  const visit = compile(schema.ast, true)
-  const indexes = new WeakMap<object, Index>()
-  const result: Plan = {
-    unsupported,
-    index(value) {
-      if (!visit || !value || typeof value !== "object") return
-      let index = indexes.get(value)
-      if (!index) {
-        index = new Map()
-        visit(value, [], index)
-        indexes.set(value, index)
-      }
-      return index
-    }
+  const visit = compile(root, true)
+  return { unsupported, visit, indexes: new WeakMap() }
+})
+const plan = (schema: Schema.Constraint) => planOf(schema.ast)
+
+const indexOf = (schema: Schema.Constraint, value: any): Index | undefined => {
+  const { visit, indexes } = plan(schema)
+  if (!visit || !value || typeof value !== "object") return
+  let index = indexes.get(value)
+  if (!index) {
+    visit(value, [], index = new Map())
+    indexes.set(value, index)
   }
-  plans.set(schema.ast, result)
-  return result
+  return index
 }
 
+const keys = (schema: Schema.Constraint, value: unknown): ReadonlyArray<string> =>
+  Array.from(indexOf(schema, value)?.keys() ?? [])
+
 const matches = (schema: Schema.Top, value: unknown, op: Target) =>
-  plan(schema).index(value)?.get(op.key)?.some((path) => path.selection.source === op.selection.source) === true
+  indexOf(schema, value)?.get(op.key)?.some((path) => path.selection.source === op.selection.source) === true
+
+// Updaters which only receive primitives can't mutate the stored value.
+const mutable = (schema: Schema.Top, value: unknown, op: RecordPatch) =>
+  indexOf(schema, value)?.get(op.key)?.some((path) => {
+    const row = path.steps.reduce((v: any, step) => v[step], value)
+    return Object.keys(op.fields).some((field) => row[field] !== null && typeof row[field] === "object")
+  }) === true
 
 // Rebuild only the ancestors of the changed field, including Option and class instances.
 const replace = (row: any, steps: ReadonlyArray<PropertyKey>, at: number, update: (row: any) => any): any => {
@@ -178,7 +187,7 @@ const replace = (row: any, steps: ReadonlyArray<PropertyKey>, at: number, update
 }
 
 const rebuild = (row: any, fields: any) =>
-  isSchemaClass(row) ? new row.constructor(fields, { disableChecks: true }) : fields
+  isSchemaClass(row) ? Schema.makeClassTrusted(row.constructor, fields) : fields
 
 const isSchemaClass = (row: any) => row.constructor?.fields !== undefined && row.constructor.ast?._tag === "Declaration"
 
@@ -191,7 +200,9 @@ const apply = (
 ) => {
   let covered = true
   let found = false
-  for (const path of plan(schema).index(value)?.get(op.key) ?? []) {
+  let moved = false
+  const index = indexOf(schema, value)
+  for (const path of index?.get(op.key) ?? []) {
     if (path.selection.source !== op.selection.source) continue
     found = true
     value = replace(value, path.steps, 0, (row) => {
@@ -221,9 +232,15 @@ const apply = (
           delete (copy ??= { ...row })[field]
         }
       }
-      return copy ? rebuild(row, copy) : row
+      if (!copy) return row
+      moved ||= path.selection.fields.some((field) =>
+        copy[field] !== row[field] && plan(path.selection.source[field]).visit !== undefined
+      )
+      return rebuild(row, copy)
     })
   }
+  // Replaying patches over a long list would otherwise index it again after each one.
+  if (index && !moved) plan(schema).indexes.set(value as object, index)
   return { value, covered, found }
 }
 
@@ -231,32 +248,19 @@ const apply = (
 type Cache = Map<string, number>
 type Entry = Query.Entry
 type Run = Query.Run
+type Fetch = NonNullable<Entry["fetch"]>
 type Success = AsyncResult.Success<any, any>
-
-const hits = (entry: Entry, records: Run["targets"]["records"]) => {
-  if (!records) return false
-  const success = successOf(entry.result)
-  return success !== undefined && records.some((op) => matches(entry.def.success, success.value, op))
-}
-
-const savedMatch = (records: Run["targets"]["records"]) => {
-  if (!records) return
-  const keys = new Set(records.map((op) => op.key))
-  return (saved: ReadonlyArray<string> | undefined) => saved?.some((key) => keys.has(key))
-}
 
 type PatchRec = Entry["patches"][number]
 // Track confirmations on the run, including for entries that attach after the write.
 type Pending = Map<RecordPatch, Set<string>>
 const pending = new WeakMap<Cache, Map<Run, Pending>>()
-type Guard = RecordTarget | RecordPatch | {
+export type Guard = RecordTarget | RecordPatch | {
   readonly _tag: "Write"
   readonly set: RecordSet
   readonly cache: Cache
   readonly issue: number
 }
-const late = new WeakMap<object, Array<Guard>>()
-const stale = new WeakSet<Entry>()
 
 // Cache notifications are synchronous, including those before CommandStarted.
 // Restore the previous cause when a notification issues a nested Command.
@@ -276,29 +280,25 @@ const trace = (
       activeChanges.set(cache, previous)
     }
   }
-  return during("optimistic", () =>
-    cache.beginRun({
-      ...options,
-      issued,
-      wrapFinish: (finish) => (exit) => during(exit._tag === "Success" ? "write" : "rollback", () => finish(exit))
-    }))
+  return during("optimistic", () => {
+    const handle = cache.beginRun({ ...options, issued })
+    const finish = handle.finish
+    handle.finish = (exit) => during(exit._tag === "Success" ? "write" : "rollback", () => finish(exit))
+    return handle
+  })
 }
 
-const origins = new WeakMap<Run, MessageLog.Issued>()
 const origin = (entry: Entry): MessageLog.QueryChanged["run"] => {
   for (let i = entry.patches.length - 1; i >= 0; i--) {
     const owner = entry.patches[i]
-    if (!owner.live || owner.patch._tag !== "RecordPatch") continue
-    const issued = origins.get(owner.run)
-    if (issued) return { issued, phase: "optimistic" }
+    const { issued } = owner.run
+    if (issued && !owner.run.done && owner.patch._tag === "RecordPatch") return { issued, phase: "optimistic" }
   }
-  return undefined
 }
 
-const begin = (cache: Cache, run: Run, optimistic: ReadonlyArray<Query.Patch>, issued?: MessageLog.Issued) => {
+const begin = (cache: Cache, run: Run, optimistic: ReadonlyArray<Query.Patch>) => {
   const patches = optimistic.filter((p) => p._tag === "RecordPatch")
   if (patches.length === 0) return
-  if (issued) origins.set(run, issued)
   let runs = pending.get(cache)
   if (!runs) pending.set(cache, runs = new Map())
   runs.set(run, new Map(patches.map((patch) => [patch, new Set<string>()])))
@@ -310,13 +310,12 @@ const attach = (cache: Cache, entry: Entry) => {
   const success = successOf(entry.result)
   if (!success) return
   for (const [run, patches] of runs) {
-    if (run.done) continue
     for (const patch of patches.keys()) {
       if (
         !matches(entry.def.success, success.value, patch) ||
         entry.patches.some((p) => p.run === run && p.patch === patch)
       ) continue
-      entry.patches.push({ run, patch, live: true })
+      entry.patches.push({ run, patch })
       run.entries.add(entry)
     }
   }
@@ -348,25 +347,23 @@ const finish = (cache: Cache, run: Run) => {
 
 // A cold search may already be in flight when a write lands. Retain the
 // returned selection only as long as that particular request can race it.
-const guard = (fetch: object, write: Guard) => {
-  const writes = late.get(fetch)
-  if (writes) writes.push(write)
-  else late.set(fetch, [write])
+const guard = (fetch: Fetch, write: Guard) => {
+  ;(fetch.guards ??= []).push(write)
 }
 
-const reconcile = (entry: Entry, fetch: object, value: unknown) => {
-  const writes = late.get(fetch)
+const reconcile = (entry: Entry, fetch: Fetch, value: unknown) => {
+  const writes = fetch.guards
   if (!writes) return value
-  late.delete(fetch)
+  fetch.guards = undefined
   for (const write of writes) {
     if (write._tag !== "Write") {
       // Match open streams: only an explicit invalidation reopens one.
       if (entry.def.live && write._tag === "RecordPatch") continue
-      if (matches(entry.def.success, value, write)) stale.add(entry)
+      if (matches(entry.def.success, value, write)) entry.recheck = true
       continue
     }
     const result = apply(entry.def.success, value, write.set, write.cache, write.issue)
-    if (result.found && !entry.def.live) stale.add(entry)
+    if (result.found && !entry.def.live) entry.recheck = true
     value = result.value
   }
   return value
@@ -381,7 +378,7 @@ const mark = (cache: Cache, key: string, revision: number, issue: number) => {
 
 const superseded = (cache: Cache, schema: Schema.Constraint, value: unknown, since: number, prefix = "") => {
   if (cache.size === 0) return false
-  for (const key of plan(schema).index(value)?.keys() ?? []) {
+  for (const key of keys(schema, value)) {
     if ((cache.get(prefix + key) ?? 0) > since) return true
   }
   return false
@@ -432,7 +429,7 @@ const commit = (
         entry.patches = entry.patches.flatMap((rec) => {
           const patch = rec.patch
           if (
-            rec.live || rec.run.issue > run.issue || patch._tag !== "RecordPatch" || patch.key !== set.key ||
+            !rec.run.done || rec.run.issue > run.issue || patch._tag !== "RecordPatch" || patch.key !== set.key ||
             patch.selection.source !== set.selection.source
           ) {
             return rec
@@ -463,13 +460,29 @@ const commit = (
   }
 }
 
+// Whether a run's writes leave copies in a request that only a refetch can confirm.
+const unconfirmed = (
+  schema: Schema.Top,
+  value: unknown,
+  optimistic: ReadonlyArray<Query.Patch>,
+  writes: ReadonlyArray<Query.Write>
+) => {
+  const sets = writes.filter((w) => w._tag === "RecordSet")
+  return sets.some((set) => !apply(schema, value, set).covered) ||
+    optimistic.some((p) =>
+      p._tag === "RecordPatch" && matches(schema, value, p) &&
+      !sets.some((set) => set.key === p.key && set.selection.source === p.selection.source)
+    )
+}
+
 export const operations = {
   plan,
+  keys,
   target,
   id,
   matches,
-  hits,
-  savedMatch,
+  mutable,
+  unconfirmed,
   apply,
   begin,
   origin,
@@ -480,7 +493,6 @@ export const operations = {
   commit,
   guard,
   reconcile,
-  stale,
   mark,
   superseded,
   outdated
