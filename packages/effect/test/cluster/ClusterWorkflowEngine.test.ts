@@ -3167,12 +3167,19 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* Effect.gen(function*() {
         yield* TestClock.adjust(1)
         yield* Parent.execute({}, { discard: true })
-        yield* TestClock.adjust(5000)
+        const driver = yield* MessageStorage.MemoryDriver
+        // The parent hashes the child's execution id outside the test clock.
+        yield* pollStorageUntil(
+          () =>
+            Array.from(driver.requests.values()).some(({ envelope }) =>
+              envelope._tag === "Request" && envelope.address.entityType === "Workflow/ExecutionsChild"
+            ),
+          "the parent must start its child"
+        )
         const [running] = yield* Stream.runCollect(Child.executions())
         assert.deepStrictEqual(running.payload, { id: "child" })
         assert(Option.isNone(running.result))
 
-        const driver = yield* MessageStorage.MemoryDriver
         const exit = { _tag: "Failure", cause: [{ _tag: "Die", defect: "broken" }] } as const
         yield* driver.encoded.saveReply({ _tag: "WithExit", id: "1", requestId: running.cursor, exit })
         const executions = yield* Stream.runCollect(Child.executions())
