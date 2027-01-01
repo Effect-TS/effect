@@ -98,6 +98,12 @@ export interface DecodeOptions {
    * protocols use them, such as graphql-sse's `complete`. Defaults to `false`.
    */
   readonly dispatchEmptyNamedEvents?: boolean | undefined
+  /**
+   * Skip `retry:` lines instead of reporting them as `Retry` values. Use this
+   * for responses that cannot be reconnected to, such as a streamed `POST`
+   * response, so a `retry:` line does not end the stream. Defaults to `false`.
+   */
+  readonly ignoreRetry?: boolean | undefined
 }
 
 const defaultMaxEventSize = 10 * 1024 * 1024
@@ -108,16 +114,34 @@ const defaultMaxEventSize = 10 * 1024 * 1024
  * **Details**
  *
  * SSE `retry` directives are emitted as `Retry` failures so callers can
- * reconnect with the requested delay.
+ * reconnect with the requested delay. Set `ignoreRetry` to skip them and keep
+ * reading, which also removes `Retry` from the error type.
  * Events parsed before an event-size error are emitted before the channel fails.
  *
  * @stability unstable
  * @category decoding
  * @since 4.0.0
  */
-export const decode = <IE, Done>(options?: DecodeOptions): Channel.Channel<
+export const decode: {
+  <IE, Done>(options: DecodeOptions & { readonly ignoreRetry: true }): Channel.Channel<
+    NonEmptyReadonlyArray<Event>,
+    IE | SseError,
+    Done,
+    NonEmptyReadonlyArray<string>,
+    IE,
+    Done
+  >
+  <IE, Done>(options?: DecodeOptions): Channel.Channel<
+    NonEmptyReadonlyArray<Event>,
+    IE | Retry | SseError,
+    Done,
+    NonEmptyReadonlyArray<string>,
+    IE,
+    Done
+  >
+} = <IE, Done>(options?: DecodeOptions): Channel.Channel<
   NonEmptyReadonlyArray<Event>,
-  IE | Retry | SseError,
+  any,
   Done,
   NonEmptyReadonlyArray<string>,
   IE,
@@ -195,7 +219,34 @@ export interface EventCodec extends
  * @category decoding
  * @since 4.0.0
  */
-export const decodeSchema = <
+export const decodeSchema: {
+  <S extends EventCodec, IE, Done>(
+    schema: S,
+    options: DecodeOptions & { readonly ignoreRetry: true },
+    parseOptions?: SchemaAST.ParseOptions
+  ): Channel.Channel<
+    NonEmptyReadonlyArray<S["Type"]>,
+    IE | SseError | Schema.SchemaError,
+    Done,
+    NonEmptyReadonlyArray<string>,
+    IE,
+    Done,
+    S["DecodingServices"]
+  >
+  <S extends EventCodec, IE, Done>(
+    schema: S,
+    options?: DecodeOptions,
+    parseOptions?: SchemaAST.ParseOptions
+  ): Channel.Channel<
+    NonEmptyReadonlyArray<S["Type"]>,
+    IE | Retry | SseError | Schema.SchemaError,
+    Done,
+    NonEmptyReadonlyArray<string>,
+    IE,
+    Done,
+    S["DecodingServices"]
+  >
+} = <
   S extends EventCodec,
   IE,
   Done
@@ -205,7 +256,7 @@ export const decodeSchema = <
   parseOptions?: SchemaAST.ParseOptions
 ): Channel.Channel<
   NonEmptyReadonlyArray<S["Type"]>,
-  IE | Retry | SseError | Schema.SchemaError,
+  any,
   Done,
   NonEmptyReadonlyArray<string>,
   IE,
@@ -234,7 +285,40 @@ export const decodeSchema = <
  * @category decoding
  * @since 4.0.0
  */
-export const decodeDataSchema = <Type, DecodingServices, IE, Done>(
+export const decodeDataSchema: {
+  <Type, DecodingServices, IE, Done>(
+    schema: Schema.ConstraintDecoder<Type, DecodingServices>,
+    options: DecodeOptions & { readonly ignoreRetry: true }
+  ): Channel.Channel<
+    NonEmptyReadonlyArray<{
+      readonly event: string
+      readonly id: string | undefined
+      readonly data: Type
+    }>,
+    IE | SseError | Schema.SchemaError,
+    Done,
+    NonEmptyReadonlyArray<string>,
+    IE,
+    Done,
+    DecodingServices
+  >
+  <Type, DecodingServices, IE, Done>(
+    schema: Schema.ConstraintDecoder<Type, DecodingServices>,
+    options?: DecodeOptions
+  ): Channel.Channel<
+    NonEmptyReadonlyArray<{
+      readonly event: string
+      readonly id: string | undefined
+      readonly data: Type
+    }>,
+    IE | Retry | SseError | Schema.SchemaError,
+    Done,
+    NonEmptyReadonlyArray<string>,
+    IE,
+    Done,
+    DecodingServices
+  >
+} = <Type, DecodingServices, IE, Done>(
   schema: Schema.ConstraintDecoder<Type, DecodingServices>,
   options?: DecodeOptions
 ): Channel.Channel<
@@ -243,7 +327,7 @@ export const decodeDataSchema = <Type, DecodingServices, IE, Done>(
     readonly id: string | undefined
     readonly data: Type
   }>,
-  IE | Retry | SseError | Schema.SchemaError,
+  any,
   Done,
   NonEmptyReadonlyArray<string>,
   IE,
@@ -279,6 +363,7 @@ export const decodeDataSchema = <Type, DecodingServices, IE, Done>(
 export function makeParser(onParse: (event: AnyEvent) => void, options?: DecodeOptions): Parser {
   const maxEventSize = options?.maxEventSize ?? defaultMaxEventSize
   const dispatchEmptyNamedEvents = options?.dispatchEmptyNamedEvents === true
+  const ignoreRetry = options?.ignoreRetry === true
 
   // Processing state
   let isFirstChunk: boolean
@@ -407,7 +492,7 @@ export function makeParser(onParse: (event: AnyEvent) => void, options?: DecodeO
       eventName = value
     } else if (field === "id" && !value.includes("\u0000")) {
       lastEventId = value
-    } else if (field === "retry" && /^\d+$/.test(value)) {
+    } else if (field === "retry" && !ignoreRetry && /^\d+$/.test(value)) {
       const retry = parseInt(value, 10)
       onParse(new Retry({ duration: Duration.millis(retry), lastEventId }))
     }

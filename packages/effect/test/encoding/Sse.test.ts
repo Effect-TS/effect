@@ -321,6 +321,16 @@ describe("Sse", () => {
       }])
     }))
 
+  it.effect("keeps reading past retry lines with ignoreRetry", () =>
+    Effect.gen(function*() {
+      const events = yield* Stream.make("retry: 3000\n\n", "data: a\n\n", "retry: 1000\n\n", "data: b\n\n").pipe(
+        Stream.pipeThroughChannel(Sse.decode({ ignoreRetry: true })),
+        Stream.runCollect
+      )
+
+      assert.deepStrictEqual(events.map((event) => event.data), ["a", "b"])
+    }))
+
   it.effect("parses well-formed events split across chunks", () =>
     Effect.gen(function*() {
       const events = yield* Stream.make(
