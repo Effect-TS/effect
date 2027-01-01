@@ -395,7 +395,10 @@ export interface PropsChanged extends InstanceBase {
  */
 export interface QueryChanged extends InstanceBase {
   readonly _tag: "QueryChanged"
-  /** The Command that changed this result, even when no message was dispatched. */
+  /**
+   * The Command that changed this result, even when no message was dispatched.
+   * Only recorded in apps that use `QueryEntity`.
+   */
   readonly run?: { readonly issued: Issued; readonly phase: "optimistic" | "write" | "rollback" } | undefined
   /** The query's name in `queries`. */
   readonly name: string

@@ -3441,6 +3441,8 @@ type Dehydrated = Record<
  */
 interface CacheInternals {
   readonly [CacheTypeId]: typeof CacheTypeId
+  /** The Command being applied now, for the log. Notifications are synchronous. Set only once records are in use. */
+  change?: MessageLog.QueryChanged["run"]
   /** Hands the cache a query's definition. Its hydrated entries are decoded now. */
   readonly register: (def: QueryDef) => void
   /** Registers the definition, then `offServer` on it. */
@@ -3673,7 +3675,7 @@ interface SnapshotData {
   readonly args: unknown
   /** `undefined` only for the empty snapshot. `waiting` lives in memory only. */
   readonly result: Settled | undefined
-  /** The value includes an unconfirmed patch. Only ever true over a Success. */
+  /** The value includes an unconfirmed patch. True over a Success, or a Failure's previous one. */
   readonly patched: boolean
   /** A list's: whether it holds more pages. `undefined` for any other query, and the empty snapshot. */
   readonly more: More<any> | undefined
@@ -5366,9 +5368,8 @@ const listOps: ListOps = {
     if (entry === undefined) return
     const previous = queryCore.successOf(entry.result)
     if (previous && previous.value.length > 1) {
-      const first = AsyncResult.success(previous.value.slice(0, 1), previous)
-      entry.result = queryCore.withSuccess(entry.result, first)
-      env.save(entry, first)
+      entry.result = AsyncResult.map(entry.result!, (pages) => pages.slice(0, 1)) as Settled
+      env.save(entry, queryCore.successOf(entry.result)!)
     }
     entry.moreError = undefined
     if (entry.target !== undefined) entry.target = 1
@@ -5918,7 +5919,7 @@ const buildCache = (
     }
     if (entry.patches.length === 0) return { result: server, patched: false }
     return {
-      result: queryCore.withSuccess(server, AsyncResult.success(value, success)),
+      result: AsyncResult.map(server, () => value),
       patched: true,
       change: entities?.origin(entry)
     }
@@ -7209,7 +7210,7 @@ const buildCache = (
         continue
       }
       entry.reached = run.issue
-      if (entry.patches.some((patch) => !patch.run.done && patch.run !== run)) {
+      if (hasLive(entry)) {
         // Under another run's live patch it isn't stored, and the entry goes stale.
         entry.touched = ++queryCore.sequence.last
         if (entry.result !== undefined) entry.invalidated = entry.obsolete = true
@@ -7253,21 +7254,23 @@ const buildCache = (
       value: unknown
     }>()
     const plan = (entry: Entry | undefined, patch: Patch) => {
-      if (!entry?.result) return
-      if (isRecord(patch)) {
-        if (!entities!.matches(entry.def.success, queryCore.successOf(entry.result)?.value, patch)) return
-      } else if (entry.result._tag !== "Success") return
+      const success = queryCore.successOf(entry?.result)
+      if (!entry || !success) return
+      // A query patch needs a current Success. A record patch also reaches a Failure's previous one.
+      if (isRecord(patch) ? !entities!.matches(entry.def.success, success.value, patch) : entry.result !== success) {
+        return
+      }
       let state = planned.get(entry)
       if (!state) {
         state = {
           patches: [],
           before: undefined,
-          value: queryCore.successOf(patchedViewOf(entry, entry.result).result)!.value
+          value: queryCore.successOf(patchedViewOf(entry, entry.result!).result)!.value
         }
         planned.set(entry, state)
       }
-      if (!isRecord(patch) || entities!.mutable(entry.def.success, queryCore.successOf(entry.result)?.value, patch)) {
-        state.before ??= materializedEncoding(entry)
+      if (!state.before && (!isRecord(patch) || entities!.mutable(entry.def.success, success.value, patch))) {
+        state.before = materializedEncoding(entry)
       }
       state.patches.push(patch)
       state.value = applyPatch(patch, entry.def, entry.argsKey, entry.args, state.value)
@@ -7383,10 +7386,8 @@ const buildCache = (
         }
       },
       sinceApplied: () => appliedAt === undefined ? 0 : now() - appliedAt,
-      invalidates: (def, argsKey) => {
-        const entry = entities && targets.records && lookup(def, argsKey)
-        return entry ? hits(targets, entry) : targetsHit(targets, def.name, def.tags, argsKey)
-      },
+      invalidates: (def, argsKey) =>
+        targetsHitValue(targets, def, argsKey, queryCore.successOf(lookup(def, argsKey)?.result)?.value),
       start: (span) => {
         if (run.started || run.done) return
         run.started = true
@@ -7520,10 +7521,14 @@ const buildCache = (
       if (entry.removed || queryCore.successOf(result)) continue
       const saved = savedOf(entry.def, entry.argsKey)
       if (saved === undefined) continue
-      entry.result = queryCore.withSuccess(result, saved)
-      if (result === undefined) {
+      if (result?._tag !== "Failure") {
+        entry.result = saved
         entry.settledAt = now()
         entry.invalidated = true
+      } else {
+        entry.result = AsyncResult.failure(result.cause, {
+          previousSuccess: Option.some(saved)
+        })
       }
       emit(entry)
     }

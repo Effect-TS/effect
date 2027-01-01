@@ -92,12 +92,13 @@ export const cacheOf = (inst: Kernel.Instance): Cache => cacheIn(inst.tree, serv
 const beginRunOn = (cache: Cache, command: RunCommand, issued: Kernel.Issued): Query.RunHandle => {
   const options = {
     command: command.name,
+    issued,
     invalidates: command.invalidates as ReadonlyArray<Query.Target>,
     optimistic: command.optimistic as ReadonlyArray<Query.Patch>,
     afterRefetch: command._tag === "Effect" && command.afterRefetch !== undefined
   }
   return queryCore.entities
-    ? queryCore.entities.trace(cache, issued, options)
+    ? queryCore.entities.trace(cache, options)
     : cache.beginRun(options)
 }
 
@@ -418,7 +419,7 @@ const watch = (
     ) => {
       if (running.released || inst.closed) return
       sent = true
-      const change = queryCore.entities?.activeChange(running.cache!) ?? origin
+      const change = (queryCore.entities && running.cache!.change) ?? origin
       if (running.marker.keyed) {
         const run = state.keyed.get(running.marker.entry.name)!
         // `Initial`: `Query.clearSuccess` removed the value.

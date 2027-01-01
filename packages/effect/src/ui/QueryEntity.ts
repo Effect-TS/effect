@@ -45,7 +45,7 @@
 import * as Schema from "../Schema.ts"
 import * as AST from "../SchemaAST.ts"
 import { enableEntities } from "./internal/queryCore.ts"
-import { identity, operations, type Selection } from "./internal/queryEntities.ts"
+import { id as idOf, identity, operations, type Selection, target } from "./internal/queryEntities.ts"
 import type * as Query from "./Query.ts"
 
 type Shape = Schema.Top & { readonly fields: Schema.Struct.Fields }
@@ -133,7 +133,7 @@ export const pick = <S extends Entity, F extends keyof Fields<S> & string>(
  */
 export const record = <S extends Entity>(schema: S, id: Id<S>): Query.Target => ({
   _tag: "Record",
-  ...operations.target(selection(schema), id)
+  ...target(selection(schema), id)
 })
 
 /**
@@ -153,7 +153,7 @@ export const patch = <S extends Entity>(
       value: Fields<S>[F]["Type"]
     ) => Fields<S>[F]["Type"]
   }
-): Query.Patch => ({ _tag: "RecordPatch", ...operations.target(selection(schema), id), fields })
+): Query.Patch => ({ _tag: "RecordPatch", ...target(selection(schema), id), fields })
 
 /**
  * Writes a returned record to matching copies. A larger selection refetches
@@ -166,5 +166,5 @@ export const patch = <S extends Entity>(
  */
 export const set = <S extends Entity>(schema: S, value: NoInfer<S["Type"]>): Query.Write => {
   const info = selection(schema)
-  return { _tag: "RecordSet", ...operations.target(info, operations.id(info, value)), value }
+  return { _tag: "RecordSet", ...target(info, idOf(info, value)), value }
 }

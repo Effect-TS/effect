@@ -47,7 +47,8 @@ import {
   slotSegment
 } from "./paths.ts"
 import * as componentQueries from "./queries.ts"
-import { entities, successOf } from "./queryCore.ts"
+import { successOf } from "./queryCore.ts"
+import { unconfirmed } from "./queryEntities.ts"
 import type { ChildTarget } from "./scene.ts"
 import * as schedule from "./schedule.ts"
 import * as sharedReads from "./shared.ts"
@@ -1075,6 +1076,17 @@ const storedAt = (
   return Option.fromUndefinedOr(data?.argsKey === argsKey ? successOf(data.result) : undefined)
 }
 
+/** What a query of the component holds at `argsKey`, in its own result or its keyed map. */
+const heldAt = (
+  story: State<any, any, any, any>,
+  query: componentQueries.Entry,
+  argsKey: string
+) => {
+  const loaded = story.results?.[query.name]
+  const data = Query.snapshotData(query.keyed ? Query.snapshotMapData(loaded)?.entries.get(argsKey) : loaded)
+  return data?.argsKey === argsKey ? data.result : undefined
+}
+
 /**
  * The results `given` starts from, written with no `onChange` message. Each
  * named query holds its given results at the args it returns, and a keyed
@@ -1729,25 +1741,24 @@ export const awaitedLoaders = (
   ) return []
   if (boundOf(story.component) === undefined) return []
   const writes = command.writes?.(result) ?? []
+  // A record patch only needs a refetch where the writes leave it unconfirmed.
+  const targets = {
+    invalidates: command.invalidates,
+    optimistic: command.optimistic.filter((p) => p._tag !== "RecordPatch")
+  }
   const out: Array<AwaitedQuery> = []
   for (const { entries, query } of currentEntries(story)) {
     const def = Query.defOf(query.query)
-    const loaded = story.results?.[query.name]
     for (const { args, argsKey } of entries) {
-      const data = Query.snapshotData(query.keyed ? Query.snapshotMapData(loaded)?.entries.get(argsKey) : loaded)
-      const value = data?.argsKey === argsKey ? successOf(data.result)?.value : undefined
+      const value = successOf(heldAt(story, query, argsKey))?.value
       if (
         writes.some((w) =>
           w._tag === "Set" && Query.defOf(w.query).name === def.name && def.argsKey(w.args) === argsKey
         )
       ) continue
       if (
-        !Query.invalidatesEntry(
-          { invalidates: command.invalidates, optimistic: command.optimistic.filter((p) => p._tag !== "RecordPatch") },
-          query.query,
-          args,
-          value
-        ) && !entities?.unconfirmed(def.success, value, command.optimistic, writes)
+        !Query.invalidatesEntry(targets, query.query, args, value) &&
+        !unconfirmed(def.success, value, command.optimistic, writes)
       ) continue
       out.push({ name: query.name, args })
     }
@@ -1774,18 +1785,11 @@ const registeredPatches = (
   if (command.optimistic.length === 0) return []
   const out: Array<{ readonly name: string; readonly argsKey: string }> = []
   for (const { entries, query } of currentEntries(story)) {
-    const result = story.results?.[query.name]
-    const held = query.keyed
-      ? Query.snapshotMapData(result)?.entries
-      : undefined
     for (const { args, argsKey } of entries) {
-      const data = Query.snapshotData(
-        held !== undefined ? held.get(argsKey) : result
-      )
-      if (data?.argsKey !== argsKey) continue
-      const success = successOf(data.result)
+      const held = heldAt(story, query, argsKey)
+      const success = successOf(held)
       if (!success) continue
-      const optimistic = data.result?._tag === "Success"
+      const optimistic = held === success
         ? command.optimistic
         : command.optimistic.filter((patch) => patch._tag === "RecordPatch")
       if (
@@ -2132,14 +2136,9 @@ export const unloaded = (
     { readonly name: string; readonly argsKey: string; readonly label: string }
   > = []
   for (const { entries, query } of currentEntries(story)) {
-    const result = story.results?.[query.name]
-    const held = query.keyed
-      ? Query.snapshotMapData(result)?.entries
-      : undefined
     const def = Query.defOf(query.query)
     for (const { args, argsKey } of entries) {
-      const data = Query.snapshotData(query.keyed ? held?.get(argsKey) : result)
-      if (data?.argsKey === argsKey && data.result !== undefined) continue
+      if (heldAt(story, query, argsKey) !== undefined) continue
       out.push({
         name: query.name,
         argsKey,

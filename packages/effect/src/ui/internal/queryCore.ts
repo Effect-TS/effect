@@ -431,15 +431,6 @@ export const successOf = (result: AsyncResult.AsyncResult<any, any> | undefined)
   if (result?._tag === "Failure" && Option.isSome(result.previousSuccess)) return result.previousSuccess.value
 }
 
-/** @internal */
-export const withSuccess = (
-  result: AsyncResult.AsyncResult<any, any> | undefined,
-  success: AsyncResult.Success<any, any>
-) =>
-  result?._tag === "Failure"
-    ? AsyncResult.failure(result.cause, { previousSuccess: Option.some(success), waiting: result.waiting })
-    : success
-
 /**
  * `Equal.equals`, except that two Failures also compare their previous
  * Success, which AsyncResult's own equality ignores.

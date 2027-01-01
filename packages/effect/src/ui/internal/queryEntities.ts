@@ -1,4 +1,5 @@
 /** @internal */
+import * as Equal from "../../Equal.ts"
 import { memoize } from "../../Function.ts"
 import * as Option from "../../Option.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
@@ -6,7 +7,7 @@ import * as Schema from "../../Schema.ts"
 import * as AST from "../../SchemaAST.ts"
 import type * as MessageLog from "../MessageLog.ts"
 import type * as Query from "../Query.ts"
-import { type Cache as QueryCache, canonical, sequence, successOf, withSuccess } from "./queryCore.ts"
+import { type Cache as QueryCache, canonical, sequence, successOf } from "./queryCore.ts"
 
 export const identity = "~effect/ui/QueryEntity"
 
@@ -34,10 +35,12 @@ export interface RecordSet extends Target {
   readonly value: any
 }
 
-const id = (info: Selection, row: any) => info.composite ? info.keys.map((k) => row[k]) : row[info.keys[0]]
+export const id = (info: Selection, row: any) => info.composite ? info.keys.map((k) => row[k]) : row[info.keys[0]]
 
 const keyOf = (info: Selection, id: unknown) => "@" + canonical([info.name, id])
-const target = (selection: Selection, id: unknown): Target => ({ selection, key: keyOf(selection, id) })
+export const target = (selection: Selection, id: unknown): Target => ({ selection, key: keyOf(selection, id) })
+// Two entities can share a name, so the key alone is not enough.
+const sameRecord = (a: Target, b: Target) => a.key === b.key && a.selection.source === b.selection.source
 
 // Paths belong to an immutable response, never to the cache or a global record table.
 interface Path {
@@ -187,9 +190,11 @@ const replace = (row: any, steps: ReadonlyArray<PropertyKey>, at: number, update
 }
 
 const rebuild = (row: any, fields: any) =>
-  isSchemaClass(row) ? Schema.makeClassTrusted(row.constructor, fields) : fields
+  Schema.isSchema(row.constructor) ? Schema.makeClassTrusted(row.constructor as any, fields) : fields
 
-const isSchemaClass = (row: any) => row.constructor?.fields !== undefined && row.constructor.ast?._tag === "Declaration"
+// Where each record sits. An index stays valid while the layout is the same.
+const layout = (schema: Schema.Constraint, value: unknown) =>
+  Array.from(indexOf(schema, value) ?? [], ([key, paths]) => [key, paths.map((path) => path.steps)])
 
 const apply = (
   schema: Schema.Top,
@@ -234,12 +239,16 @@ const apply = (
       }
       if (!copy) return row
       moved ||= path.selection.fields.some((field) =>
-        copy[field] !== row[field] && plan(path.selection.source[field]).visit !== undefined
+        copy[field] !== row[field] &&
+        !Equal.equals(
+          layout(path.selection.source[field], row[field]),
+          layout(path.selection.source[field], copy[field])
+        )
       )
       return rebuild(row, copy)
     })
   }
-  // Replaying patches over a long list would otherwise index it again after each one.
+  // Repeated changes to a long list would otherwise index it again after each one.
   if (index && !moved) plan(schema).indexes.set(value as object, index)
   return { value, covered, found }
 }
@@ -264,24 +273,21 @@ export type Guard = RecordTarget | RecordPatch | {
 
 // Cache notifications are synchronous, including those before CommandStarted.
 // Restore the previous cause when a notification issues a nested Command.
-const activeChanges = new WeakMap<QueryCache, MessageLog.QueryChanged["run"]>()
-const activeChange = (cache: QueryCache) => activeChanges.get(cache)
 const trace = (
   cache: QueryCache,
-  issued: MessageLog.Issued,
-  options: Parameters<QueryCache["beginRun"]>[0]
+  options: Parameters<QueryCache["beginRun"]>[0] & { readonly issued: MessageLog.Issued }
 ) => {
   const during = <A>(phase: "optimistic" | "write" | "rollback", f: () => A): A => {
-    const previous = activeChanges.get(cache)
-    activeChanges.set(cache, { issued, phase })
+    const previous = cache.change
+    cache.change = { issued: options.issued, phase }
     try {
       return f()
     } finally {
-      activeChanges.set(cache, previous)
+      cache.change = previous
     }
   }
   return during("optimistic", () => {
-    const handle = cache.beginRun({ ...options, issued })
+    const handle = cache.beginRun(options)
     const finish = handle.finish
     handle.finish = (exit) => during(exit._tag === "Success" ? "write" : "rollback", () => finish(exit))
     return handle
@@ -378,7 +384,7 @@ const mark = (cache: Cache, key: string, revision: number, issue: number) => {
 
 const superseded = (cache: Cache, schema: Schema.Constraint, value: unknown, since: number, prefix = "") => {
   if (cache.size === 0) return false
-  for (const key of keys(schema, value)) {
+  for (const key of indexOf(schema, value)?.keys() ?? []) {
     if ((cache.get(prefix + key) ?? 0) > since) return true
   }
   return false
@@ -407,7 +413,7 @@ const commit = (
     for (const [owner, patches] of runs) {
       if (owner.issue >= run.issue) continue
       for (const [patch, fields] of patches) {
-        if (patch.key !== set.key || patch.selection.source !== set.selection.source) continue
+        if (!sameRecord(patch, set)) continue
         for (const field of set.selection.fields) fields.add(field)
       }
     }
@@ -429,8 +435,8 @@ const commit = (
         entry.patches = entry.patches.flatMap((rec) => {
           const patch = rec.patch
           if (
-            !rec.run.done || rec.run.issue > run.issue || patch._tag !== "RecordPatch" || patch.key !== set.key ||
-            patch.selection.source !== set.selection.source
+            !rec.run.done || rec.run.issue > run.issue || patch._tag !== "RecordPatch" ||
+            !sameRecord(patch, set)
           ) {
             return rec
           }
@@ -452,15 +458,15 @@ const commit = (
       continue
     }
     // Replace the visible copy without settling the request or renewing its timers.
-    const success = AsyncResult.success(value, previous)
-    entry.result = withSuccess(result, success)
-    save(entry, success)
+    entry.result = AsyncResult.map(result, () => value) as typeof result
+    save(entry, successOf(entry.result)!)
     publish(entry, covered && !skipped && !entry.patches.some((p) => p.run === run))
   }
 }
 
-// Whether a run's writes leave copies in a request that only a refetch can confirm.
-const unconfirmed = (
+// For Story, which has no cache: whether a run's writes leave copies in a
+// request that only a refetch can confirm.
+export const unconfirmed = (
   schema: Schema.Top,
   value: unknown,
   optimistic: ReadonlyArray<Query.Patch>,
@@ -470,23 +476,19 @@ const unconfirmed = (
   return sets.some((set) => !apply(schema, value, set).covered) ||
     optimistic.some((p) =>
       p._tag === "RecordPatch" && matches(schema, value, p) &&
-      !sets.some((set) => set.key === p.key && set.selection.source === p.selection.source)
+      !sets.some((set) => sameRecord(set, p))
     )
 }
 
 export const operations = {
   plan,
   keys,
-  target,
-  id,
   matches,
   mutable,
-  unconfirmed,
   apply,
   begin,
   origin,
   trace,
-  activeChange,
   attach,
   finish,
   commit,
