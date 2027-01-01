@@ -30,7 +30,7 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Client from "effect/sql/SqlClient"
 import type { Connection } from "effect/sql/SqlConnection"
-import { classifySqliteError, SqlError } from "effect/sql/SqlError"
+import { classifySqliteError, SqlError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
 import { backup as backupDatabase, DatabaseSync } from "node:sqlite"
@@ -352,7 +352,18 @@ export const make = (
       isTransaction: (conn) => conn.isTransaction()
     })
 
-    return Object.assign(
+    // A transaction already holds the semaphore, so its own connection has to be used.
+    const withConnection = <A>(
+      f: (connection: SqliteConnection, inTransaction: boolean) => Effect.Effect<A, SqlError>
+    ) =>
+      Effect.withFiber<A, SqlError>((fiber) => {
+        const transaction = Context.getOrUndefined(fiber.context, client.transactionService)
+        return transaction !== undefined
+          ? Effect.andThen(Client.activeTransactionConnection(transaction), f(connection, true))
+          : Effect.scoped(Effect.flatMap(acquirer, (_) => f(_, false)))
+      })
+
+    const client: SqliteClient & Client.SqlClient = Object.assign(
       (yield* Client.make({
         driver: "sqlite-node",
         acquirer,
@@ -372,10 +383,26 @@ export const make = (
       {
         [TypeId]: TypeId as TypeId,
         config: options,
-        backup: (destination: string) => Effect.scoped(Effect.flatMap(acquirer, (_) => _.backup(destination))),
-        loadExtension: (path: string) => Effect.scoped(Effect.flatMap(acquirer, (_) => _.loadExtension(path)))
+        // SQLite refuses to copy from a connection that holds the write lock. Node.js 26.14 and Deno then keep retrying.
+        // A transaction that has not written yet is refused too, because its next statement can take that lock.
+        backup: (destination: string) =>
+          withConnection((_, inTransaction) =>
+            inTransaction && options.readonly !== true
+              ? Effect.fail(
+                new SqlError({
+                  reason: new UnknownError({
+                    cause: undefined,
+                    message: "Cannot back up inside a transaction of a writable client",
+                    operation: "backup"
+                  })
+                })
+              )
+              : _.backup(destination)
+          ),
+        loadExtension: (path: string) => withConnection((_) => _.loadExtension(path))
       }
     )
+    return client
   })
 
 /**

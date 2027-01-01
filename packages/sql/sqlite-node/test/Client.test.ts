@@ -3,6 +3,7 @@ import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, References } from "effect"
 import { Reactivity } from "effect/reactivity"
+import { SqlClient } from "effect/sql"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
@@ -591,6 +592,58 @@ describe("Client", { concurrent: false }, () => {
       const metadata = yield* sql.backup(sql.config.filename + ".backup")
       assert(metadata.totalPages > 0)
       assert.strictEqual(metadata.remainingPages, 0)
+    }))
+
+  it.effect("backs up inside a transaction of a readonly client", () =>
+    Effect.gen(function*() {
+      const writer = yield* makeClient
+      yield* writer`CREATE TABLE test (id INTEGER PRIMARY KEY)`
+      yield* writer`INSERT INTO test DEFAULT VALUES`
+      const { filename } = writer.config
+      const sql = yield* SqliteClient.make({ filename, readonly: true })
+
+      const metadata = yield* sql.withTransaction(sql.backup(filename + ".backup"))
+      assert(metadata.totalPages > 0)
+
+      const backup = yield* SqliteClient.make({ filename: filename + ".backup", readonly: true })
+      assert.deepStrictEqual(yield* backup`SELECT * FROM test`, [{ id: 1 }])
+    }).pipe(Effect.provide(Reactivity.layer)))
+
+  it.effect("fails backups inside a transaction of a writable client", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient
+      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
+      const refused = Effect.gen(function*() {
+        const error = yield* Effect.flip(sql.backup(sql.config.filename + ".backup"))
+        assert.instanceOf(error, SqlError)
+        assert.strictEqual(error.reason.message, "Cannot back up inside a transaction of a writable client")
+        yield* sql`INSERT INTO test DEFAULT VALUES`
+      })
+
+      yield* sql.withTransaction(refused)
+      yield* sql.withTransaction(refused).pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN"))
+      assert.deepStrictEqual(yield* sql`SELECT * FROM test`, [{ id: 1 }, { id: 2 }])
+    }))
+
+  it.effect("loads extensions inside transactions", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient
+      const error = yield* sql.withTransaction(sql.loadExtension("missing")).pipe(Effect.flip)
+      assert.instanceOf(error, SqlError)
+      assert.strictEqual(error.reason.operation, "loadExtension")
+    }))
+
+  it.effect("fails backups from a fiber that outlives its transaction", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient
+      const go = yield* Deferred.make<void>()
+      const stale = yield* sql.withTransaction(
+        Effect.forkChild(Effect.andThen(Deferred.await(go), sql.backup(sql.config.filename + ".backup")))
+      )
+      yield* Deferred.succeed(go, undefined)
+      const error = yield* Effect.flip(Fiber.join(stale))
+      assert.instanceOf(error, SqlError)
+      assert.strictEqual(error.reason.message, "SqlClient: the transaction has already ended")
     }))
 
   it.effect("retries enabling WAL while the database is locked", () =>
