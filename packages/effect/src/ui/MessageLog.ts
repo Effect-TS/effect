@@ -409,7 +409,7 @@ export interface QueryChanged extends InstanceBase {
  *
  * @stability experimental
  * @category models
- * @since 4.2.3
+ * @since 4.2.4
  */
 export interface SharedBound extends InstanceBase {
   readonly _tag: "SharedBound"
@@ -430,7 +430,7 @@ interface SharedSource extends Base {
  *
  * @stability experimental
  * @category models
- * @since 4.2.3
+ * @since 4.2.4
  */
 export interface SharedChanged extends SharedSource {
   readonly _tag: "SharedChanged"
@@ -444,7 +444,7 @@ export interface SharedChanged extends SharedSource {
  *
  * @stability experimental
  * @category models
- * @since 4.2.3
+ * @since 4.2.4
  */
 export interface SharedReleased extends SharedSource {
   readonly _tag: "SharedReleased"
