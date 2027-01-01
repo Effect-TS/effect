@@ -11,7 +11,7 @@
  * @stability unstable
  * @since 4.0.0
  */
-import * as Cause from "../Cause.ts"
+import type * as Cause from "../Cause.ts"
 import * as Effect from "../Effect.ts"
 import type * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
@@ -21,8 +21,7 @@ import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
 import type * as Rpc from "../rpc/Rpc.ts"
 import * as RpcServer from "../rpc/RpcServer.ts"
-import * as ClusterError from "./ClusterError.ts"
-import * as ClusterAbandon from "./internal/clusterAbandon.ts"
+import type * as ClusterError from "./ClusterError.ts"
 import * as Message from "./Message.ts"
 import * as MessageStorage from "./MessageStorage.ts"
 import * as Reply from "./Reply.ts"
@@ -87,11 +86,7 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
         codecFor,
         callerScope,
         respond(reply) {
-          resume(
-            ClusterAbandon.isHandBack(reply.reply)
-              ? Effect.fail(new ClusterError.EntityNotAssignedToRunner({ address: request.address }))
-              : Reply.serializeOrDefect(reply, codecFor)
-          )
+          resume(Reply.serializeOrDefect(reply, codecFor))
           return Effect.void
         }
       })
@@ -123,31 +118,25 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
           return Fiber.interrupt(fiber)
         })
       }
-      yield* sharding.send(message)
-      return yield* Effect.callback<Reply.Encoded, ClusterError.EntityNotAssignedToRunner>((resume_) => {
-        if (Option.isSome(replyEncoded)) {
-          resume_(replyEncoded.value)
-        } else {
-          resume = resume_
-        }
-      })
+      yield* sharding.send(message, constWaitUntilDone)
+      // Only a request whose caller has left is done without a reply.
+      return yield* Option.getOrElse(replyEncoded, () => Effect.interrupt)
     }),
     Stream: Effect.fnUntraced(function*({ persisted, request }) {
       const callerScope = yield* Effect.scope
-      const queue = yield* Queue.make<Reply.Encoded, ClusterError.EntityNotAssignedToRunner | Cause.Done>()
+      const queue = yield* Queue.make<
+        Reply.Encoded,
+        | ClusterError.EntityNotAssignedToRunner
+        | ClusterError.MailboxFull
+        | ClusterError.AlreadyProcessingMessage
+        | Cause.Done
+      >()
       const message = new Message.IncomingRequest({
         envelope: request,
         lastSentReply: Option.none(),
         codecFor,
         callerScope,
         respond(reply) {
-          if (ClusterAbandon.isHandBack(reply.reply)) {
-            Queue.failCauseUnsafe(
-              queue,
-              Cause.fail(new ClusterError.EntityNotAssignedToRunner({ address: request.address }))
-            )
-            return Effect.void
-          }
           return Reply.serialize(reply, codecFor).pipe(
             Effect.flatMap((reply) => {
               Queue.offerUnsafe(queue, reply)
@@ -176,7 +165,11 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
         )
         yield* sharding.notify(message, constWaitUntilRead)
       } else {
-        yield* sharding.send(message)
+        // Started at once, so requests reach the mailbox in order.
+        yield* sharding.send(message, constWaitUntilDone).pipe(
+          Effect.onError((cause) => Queue.failCause(queue, cause)),
+          Effect.forkScoped({ startImmediately: true })
+        )
       }
       return queue
     }),
@@ -185,6 +178,7 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
 }))
 
 const constWaitUntilRead = { waitUntilRead: true } as const
+const constWaitUntilDone = { waitUntilDone: true } as const
 
 /**
  * Creates the runner RPC server layer, which receives messages from other

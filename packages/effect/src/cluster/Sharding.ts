@@ -182,8 +182,18 @@ export class Sharding extends Context.Service<Sharding, {
 
   /**
    * Sends a message to the specified entity.
+   *
+   * By default this returns once the entity has accepted the message, and a
+   * non-persisted request receives an interrupt exit if its entity stops first.
+   *
+   * With `waitUntilDone`, a request is waited for until its final reply was
+   * given to `respond`. If its entity stops first, this fails with
+   * `EntityNotAssignedToRunner` instead, and the request should be sent to the
+   * next owner.
    */
-  readonly send: (message: Message.Incoming<any>) => Effect.Effect<
+  readonly send: (message: Message.Incoming<any>, options?: {
+    readonly waitUntilDone?: boolean | undefined
+  }) => Effect.Effect<
     void,
     EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage
   >
@@ -1239,7 +1249,10 @@ const make = Effect.gen(function*() {
 
   // --- Sending messages ---
 
-  const sendLocal = <M extends Message.Outgoing<any> | Message.Incoming<any>>(message: M) => {
+  const sendLocal = <M extends Message.Outgoing<any> | Message.Incoming<any>>(
+    message: M,
+    options?: { readonly waitUntilDone?: boolean | undefined }
+  ) => {
     const address = message.envelope.address
     const isRequest = message._tag === "IncomingRequest" || message._tag === "OutgoingRequest"
     const send = Effect.suspend(function loop(): Effect.Effect<
@@ -1265,10 +1278,10 @@ const make = Effect.gen(function*() {
       }
 
       return message._tag === "IncomingRequest" || message._tag === "IncomingEnvelope" ?
-        state.manager.send(message) :
+        state.manager.send(message, options) :
         runnersService.sendLocal({
           message,
-          send: state.manager.sendLocal,
+          send: (message) => state.manager.sendLocal(message, options),
           simulateRemoteSerialization: config.simulateRemoteSerialization
         }) as any
     })
@@ -1395,7 +1408,7 @@ const make = Effect.gen(function*() {
           if (entry) entry.runner = maybeRunner.value
         }
         return runnerIsLocal
-          ? sendLocal(message)
+          ? sendLocal(message, { waitUntilDone: !discard })
           : discard
           ? runnersService.notify({ address: maybeRunner, message, discard })
           : runnersService.send({ address: maybeRunner.value, message })
@@ -1633,8 +1646,6 @@ const make = Effect.gen(function*() {
     lastChunkId?: Snowflake.Snowflake
     // the runner a volatile request was last sent to
     runner?: RunnerAddress
-    // sends a volatile request again after its entity handed it back
-    resend?: Fiber.Fiber<unknown, unknown>
   }
   const clientRequests = new Map<Snowflake.Snowflake, ClientRequestEntry>()
 
@@ -1757,7 +1768,6 @@ const make = Effect.gen(function*() {
               const entry = clientRequests.get(requestId)!
               if (!entry) return Effect.void
               clientRequests.delete(requestId)
-              entry.resend?.interruptUnsafe()
               if (ClusterSchema.isUninterruptibleForClient(entry.message.annotations)) {
                 return Effect.void
               }
@@ -1842,39 +1852,6 @@ const make = Effect.gen(function*() {
 
   const clientRespondDiscard = (_reply: Reply.Reply<any>) => Effect.void
 
-  // Sends a volatile request to the next owner, after its entity handed it back.
-  const resendRequest = (
-    entry: ClientRequestEntry,
-    write: (reply: FromServer<any>) => Effect.Effect<void>
-  ): Effect.Effect<void> => {
-    const { address, requestId } = entry.message.envelope
-    // A failed send answers the caller, as the first one would.
-    const fail = (cause: Cause.Cause<unknown>) =>
-      clientRequests.delete(requestId)
-        ? write({
-          _tag: "Exit",
-          clientId: 0,
-          requestId: requestId as any,
-          exit: Exit.failCause(cause) as any
-        })
-        : Effect.void
-    const notAssigned = Cause.fail(new EntityNotAssignedToRunner({ address }))
-    // A closed scope or shutting-down runner does not start the fiber.
-    if (MutableRef.get(isShutdown) || shardingScope.state._tag === "Closed") return fail(notAssigned)
-    return Effect.withFiber((fiber) => {
-      // The caller may have left before this fiber started.
-      if (!clientRequests.has(requestId)) return Effect.void
-      entry.resend = fiber
-      return Effect.interruptible(sendOutgoing(entry.message, false))
-    }).pipe(
-      // With the caller still waiting, only the closing scope interrupts this.
-      Effect.catchCause((cause) => fail(Cause.hasInterruptsOnly(cause) ? notAssigned : cause)),
-      Effect.provideContext(entry.context),
-      Effect.forkIn(shardingScope, { uninterruptible: true }),
-      Effect.asVoid
-    )
-  }
-
   const makeClientRespond = (
     entry: ClientRequestEntry,
     write: (reply: FromServer<any>) => Effect.Effect<void>
@@ -1891,7 +1868,6 @@ const make = Effect.gen(function*() {
         })
       }
       case "WithExit": {
-        if (ClusterAbandon.isHandBack(reply)) return resendRequest(entry, write)
         clientRequests.delete(reply.requestId)
         return write({
           _tag: "Exit",

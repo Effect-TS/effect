@@ -15,8 +15,8 @@ import type { EntityId } from "./EntityId.ts"
 import type { Request } from "./Envelope.ts"
 
 /**
- * Annotation carried by an interruption when a cluster request is abandoned by
- * its current runner and must continue under another owner.
+ * Annotation carried by an interruption when a persisted cluster request is
+ * abandoned by its current runner and must continue under another owner.
  *
  * @stability unstable
  * @category services

@@ -2,6 +2,7 @@ import * as Arr from "../../Array.ts"
 import * as Cause from "../../Cause.ts"
 import { Clock } from "../../Clock.ts"
 import * as Context from "../../Context.ts"
+import * as Deferred from "../../Deferred.ts"
 import * as Duration from "../../Duration.ts"
 import type { Input } from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
@@ -56,11 +57,13 @@ import { ResourceRef } from "./resourceRef.ts"
  */
 export interface EntityManager {
   readonly sendLocal: <R extends Rpc.Any>(
-    message: Message.IncomingLocal<R>
+    message: Message.IncomingLocal<R>,
+    options?: { readonly waitUntilDone?: boolean | undefined }
   ) => Effect.Effect<void, EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage>
 
   readonly send: (
-    message: Message.Incoming<any>
+    message: Message.Incoming<any>,
+    options?: { readonly waitUntilDone?: boolean | undefined }
   ) => Effect.Effect<void, EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage>
 
   readonly isProcessingFor: (message: Message.Incoming<any>, options?: {
@@ -125,6 +128,11 @@ export type EntityState = {
     beginFailure?: Cause.Cause<unknown> | undefined
     /** Set when an interrupt arrives while no handlers are ready. */
     interrupted?: boolean | undefined
+    /**
+     * Set when the sender waits for the request to leave the entity. Fails if
+     * the next owner has to serve it.
+     */
+    readonly done?: Deferred.Deferred<void, EntityNotAssignedToRunner> | undefined
   }>
   lastActiveCheck: number
   write: RpcServer.RpcServer<any>["write"]
@@ -287,33 +295,15 @@ export const make = Effect.fnUntraced(function*<
     // mailbox are removed only after the drain finalizer below has finished.
     const activeRequests: EntityState["activeRequests"] = new Map()
     // Drops a request that has left this entity, starting the idle timer when
-    // it was the last one.
-    const removeActiveRequest = (requestId: Snowflake.Snowflake) => {
+    // it was the last one. A waiting sender is refused unless it was answered.
+    const removeActiveRequest = (requestId: Snowflake.Snowflake, answered = false) => {
+      const done = activeRequests.get(requestId)?.done
       activeRequests.delete(requestId)
       if (activeRequests.size === 0) {
         state.lastActiveCheck = clock.currentTimeMillisUnsafe()
       }
+      if (done) Deferred.doneUnsafe(done, answered ? Exit.void : notAssigned)
     }
-    // Answers a non-persisted request this entity can no longer serve, so its
-    // sender routes it to the next owner. It is not marked as processed, as
-    // that owner can be this runner again.
-    const handBack = (request: ActiveRequest) =>
-      Effect.suspend(() => {
-        const requestId = request.message.envelope.requestId
-        removeActiveRequest(requestId)
-        return Effect.orDie(retryRespond(
-          4,
-          Effect.suspend(() =>
-            request.message.respond(
-              new Reply.WithExit({
-                requestId,
-                id: snowflakeGen.nextUnsafe(),
-                exit: ClusterAbandon.handBack
-              })
-            )
-          )
-        ))
-      })
     let mailboxSeries: Metric.Registration | undefined
     yield* Scope.addFinalizer(
       scope,
@@ -325,17 +315,14 @@ export const make = Effect.fnUntraced(function*<
     )
 
     // Runs once the handlers are gone. A request left without a reply was
-    // waiting to run again, for example after a defect. One that was never sent
-    // to the handlers is refused by `sendRequest` instead.
+    // waiting to run again, for example after a defect.
     yield* Scope.addFinalizer(
       scope,
-      Effect.suspend(() =>
-        Effect.forEach(
-          Arr.filter(activeRequests.values(), (request) => request.sentTo !== undefined && !isPersisted(request)),
-          handBack,
-          { discard: true }
-        )
-      )
+      Effect.sync(() => {
+        for (const [requestId, request] of activeRequests) {
+          if (request.done) removeActiveRequest(requestId)
+        }
+      })
     )
 
     // on shutdown, reset the storage for the entity
@@ -466,11 +453,15 @@ export const make = Effect.fnUntraced(function*<
                     })
                   )
                 if (!persisted) {
+                  // A refused request is not marked as processed, as its next
+                  // owner can be this runner again.
                   const reply = () =>
-                    abandoned ? handBack(request) : Effect.orDie(Effect.andThen(
-                      retryRespond(4, Effect.suspend(() => writeExit(exit))),
-                      complete(requestId)
-                    ))
+                    abandoned && request.done
+                      ? Effect.sync(() => removeActiveRequest(requestId))
+                      : Effect.orDie(Effect.andThen(
+                        retryRespond(4, Effect.suspend(() => writeExit(exit))),
+                        complete(requestId)
+                      ))
                   if (request.transaction && Exit.isFailure(exit)) {
                     request.transaction.settle = reply
                     return Effect.void
@@ -613,7 +604,7 @@ export const make = Effect.fnUntraced(function*<
             if (storageEnabled) {
               processedRequestIds.add(requestId)
             }
-            removeActiveRequest(requestId)
+            removeActiveRequest(requestId, true)
           })
 
         // Unregister so callers read the already-stored reply from storage.
@@ -672,8 +663,6 @@ export const make = Effect.fnUntraced(function*<
             )),
             Effect.onInterrupt(() => {
               if (activeRequests.get(requestId) !== request || request.sentExit || isOwner()) return Effect.void
-              // Handed back once the handlers are gone.
-              if (!isPersisted(request)) return Effect.void
               removeActiveRequest(requestId)
               return options.storage.unregisterReplyHandler(requestId)
             }),
@@ -889,7 +878,8 @@ export const make = Effect.fnUntraced(function*<
   }
 
   function sendLocal<R extends Rpc.Any>(
-    message: Message.IncomingLocal<R>
+    message: Message.IncomingLocal<R>,
+    options?: { readonly waitUntilDone?: boolean | undefined }
   ): Effect.Effect<void, EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage> {
     if (message._tag === "IncomingEnvelope") {
       const draining = drainingServers.get(message.envelope.address.entityId)
@@ -984,6 +974,9 @@ export const make = Effect.fnUntraced(function*<
             if (callerScope?.state._tag === "Closed") {
               return Effect.void
             }
+            const done = options?.waitUntilDone
+              ? Deferred.makeUnsafe<void, EntityNotAssignedToRunner>()
+              : undefined
             entry = {
               rpc,
               message,
@@ -997,7 +990,8 @@ export const make = Effect.fnUntraced(function*<
                 onNone: () => 0,
                 onSome: (reply) => reply._tag === "Chunk" ? reply.sequence + 1 : 0
               }),
-              callerScope
+              callerScope,
+              done
             }
             server.activeRequests.set(message.envelope.requestId, entry)
             if (callerScope !== undefined) {
@@ -1007,9 +1001,11 @@ export const make = Effect.fnUntraced(function*<
                   if (server.activeRequests.delete(message.envelope.requestId) && server.activeRequests.size === 0) {
                     server.lastActiveCheck = clock.currentTimeMillisUnsafe()
                   }
+                  if (done) Deferred.doneUnsafe(done, Exit.void)
                 }))
             }
-            return server.sendRequest(entry)
+            const send = server.sendRequest(entry)
+            return done ? Effect.andThen(send, Deferred.await(done)) : send
           }
           case "IncomingEnvelope": {
             return sendEnvelope(server, message)
@@ -1125,7 +1121,7 @@ export const make = Effect.fnUntraced(function*<
     isResidentUnsafe: (address) => entities.hasUnsafe(address),
     residentAddressesUnsafe: () => entities.keysUnsafe(),
     sendLocal,
-    send: (message) =>
+    send: (message, options) =>
       decodeMessage(message).pipe(
         Effect.matchEffect({
           onFailure: (cause) => {
@@ -1167,7 +1163,8 @@ export const make = Effect.fnUntraced(function*<
                       context: context as any
                     })
                   )
-              })
+              }),
+              options
             )
           }
         }),

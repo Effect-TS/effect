@@ -14,4 +14,6 @@ This reverses the documented contract of `ClusterSchema.InterruptOnTermination`,
 
 Once a non-persisted call with `discard: true` succeeds, its request is still not sent again if the entity stops later. Until then it can be sent again: if the runner stops or disconnects before its acknowledgement reaches the caller, the request can run twice, even if the entity had already accepted it.
 
+Add a `waitUntilDone` option to `Sharding.send`, which waits for the final reply and fails with `EntityNotAssignedToRunner` if the entity stops first.
+
 Also stop interrupting callers, including callers of persisted requests, when a remote runner shuts down while it is still serving their call. This is now handled like `RunnerUnavailable`.
