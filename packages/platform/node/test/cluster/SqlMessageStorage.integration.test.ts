@@ -371,6 +371,89 @@ describe("SqlMessageStorage", () => {
               }).pipe(Effect.orDie)
             ))
           }).pipe(TestClock.withLive))
+
+        const shardLockExpiration = 1000
+        // Local, or the outer layer's storage and its default expiration are reused.
+        const provideExpiringStorage = Effect.provide(
+          SqlMessageStorage.layerStorage({}).pipe(
+            Layer.provide([ShardingConfig.layer({ shardLockExpiration }), NodeCrypto.layerDigest])
+          ),
+          { local: true }
+        )
+
+        it.effect("releases the row locks of a runner frozen in a handler transaction", () =>
+          Effect.gen(function*() {
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest()
+            yield* storage.saveRequest(request)
+            const lockRow = sql`SELECT 1 FROM cluster_messages WHERE id = ${request.envelope.requestId} FOR UPDATE`
+            const nextOwner = yield* Deferred.make<void>()
+            const waiting = yield* Deferred.await(nextOwner).pipe(
+              Effect.andThen(lockRow),
+              Effect.forkChild
+            )
+            const defect = yield* storage.withTransaction(Effect.gen(function*() {
+              yield* lockRow
+              yield* Deferred.succeed(nextOwner, undefined)
+              yield* Effect.sleep(200)
+              assert.isUndefined(waiting.pollUnsafe())
+              // Freeze the process, keeping its connections open.
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, shardLockExpiration * 2)
+              yield* Fiber.join(waiting).pipe(Effect.timeout("5 seconds"))
+              yield* sql`SELECT 1`
+            })).pipe(Effect.catchDefect(Effect.succeed))
+            assert(SqlError.isSqlError(defect), String(defect))
+            assert.strictEqual(defect.reason._tag, "ConnectionError")
+          }).pipe(provideExpiringStorage, TestClock.withLive), { timeout: 30_000 })
+
+        it.effect("keeps a slow handler's transaction open past shardLockExpiration", () =>
+          Effect.gen(function*() {
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const [row] = yield* storage.withTransaction(Effect.gen(function*() {
+              yield* Effect.sleep(shardLockExpiration * 2)
+              // Fails if the storage has taken a snapshot in the transaction.
+              yield* sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`
+              return yield* sql<{ value: string }>`SELECT current_setting('transaction_isolation') AS value`
+            }))
+            assert.strictEqual(row.value, "serializable")
+          }).pipe(provideExpiringStorage, TestClock.withLive), { timeout: 30_000 })
+
+        it.effect("releases row locks when saveReply stalls", () =>
+          Effect.gen(function*() {
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest()
+            yield* storage.saveRequest(request)
+            // Stop after saveReply has locked the request's row.
+            const locked = yield* Deferred.make<void>()
+            const save = yield* storage.saveReply(yield* makeReply(request)).pipe(
+              Effect.provideService(Statement.CurrentTransformer, (statement) =>
+                statement.compile()[0].trimStart().startsWith("UPDATE")
+                  ? Effect.andThen(Deferred.succeed(locked, undefined), Effect.never)
+                  : Effect.succeed(statement)),
+              Effect.forkChild
+            )
+            yield* Deferred.await(locked)
+            yield* storage.resetShards([request.envelope.address.shardId]).pipe(Effect.timeout("5 seconds"))
+            yield* Fiber.interrupt(save)
+          }).pipe(provideExpiringStorage, TestClock.withLive), { timeout: 30_000 })
+
+        it.effect("keeps the idle timeout of a caller's transaction", () =>
+          Effect.gen(function*() {
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest()
+            yield* storage.saveRequest(request)
+            const [row] = yield* sql.withTransaction(Effect.gen(function*() {
+              yield* sql`SET LOCAL idle_in_transaction_session_timeout = 60000`
+              yield* storage.withTransaction(storage.saveReply(yield* makeReply(request)))
+              return yield* sql<{ value: string }>`
+                SELECT current_setting('idle_in_transaction_session_timeout') AS value
+              `
+            }))
+            assert.strictEqual(row.value, "1min")
+          }).pipe(provideExpiringStorage))
       }
 
       if (label === "mysql") {
