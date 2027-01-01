@@ -1412,6 +1412,10 @@ export const make: (params: {
       }
     }
 
+    // Capture tool-call IDs gated on approvals before stripping resolved artifacts
+    // so outbound prompts keep every tool call paired with an adjacent tool result.
+    const approvalToolCallIds = collectApprovalToolCallIds(providerOptions.prompt.content)
+
     // Strip all resolved approval artifacts (both current and from previous
     // rounds) in a single pass before sending to the provider.
     if (allResolved.length > 0 || allDenied.length > 0) {
@@ -1419,6 +1423,12 @@ export const make: (params: {
         providerOptions.prompt,
         allResolved,
         allDenied
+      )
+    }
+    if (approvalToolCallIds.size > 0) {
+      providerOptions.prompt = alignApprovalToolResults(
+        providerOptions.prompt,
+        approvalToolCallIds
       )
     }
 
@@ -1730,6 +1740,10 @@ export const make: (params: {
       }
     }
 
+    // Capture tool-call IDs gated on approvals before stripping resolved artifacts
+    // so outbound prompts keep every tool call paired with an adjacent tool result.
+    const approvalToolCallIds = collectApprovalToolCallIds(providerOptions.prompt.content)
+
     // Strip all resolved approval artifacts (both current and from previous
     // rounds) in a single pass before sending to the provider.
     if (allResolved.length > 0 || allDenied.length > 0) {
@@ -1737,6 +1751,12 @@ export const make: (params: {
         providerOptions.prompt,
         allResolved,
         allDenied
+      )
+    }
+    if (approvalToolCallIds.size > 0) {
+      providerOptions.prompt = alignApprovalToolResults(
+        providerOptions.prompt,
+        approvalToolCallIds
       )
     }
 
@@ -2375,6 +2395,113 @@ const stripResolvedApprovals = (
   }
 
   return Prompt.fromMessages(cleanedMessages)
+}
+
+const collectApprovalToolCallIds = (
+  messages: ReadonlyArray<Prompt.Message>
+): ReadonlySet<string> => {
+  const ids = new Set<string>()
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      for (const part of message.content) {
+        if (part.type === "tool-approval-request") {
+          ids.add(part.toolCallId)
+        }
+      }
+    }
+  }
+  return ids
+}
+
+/**
+ * Ensure approval-gated tool calls sent to the provider are immediately
+ * followed by a matching `tool-result` part without modifying stored history.
+ * Late real results are moved next to their call; still-pending calls receive
+ * a placeholder result so intervening messages never leave an orphaned call.
+ */
+const alignApprovalToolResults = (
+  prompt: Prompt.Prompt,
+  approvalToolCallIds: ReadonlySet<string>
+): Prompt.Prompt => {
+  const messages = prompt.content
+  const resultsById = new Map<string, Prompt.ToolResultPart>()
+  for (const message of messages) {
+    if (message.role === "tool") {
+      for (const part of message.content) {
+        if (part.type === "tool-result") {
+          resultsById.set(part.id, part)
+        }
+      }
+    }
+  }
+
+  let changed = false
+  const movedIds = new Set<string>()
+  const aligned: Array<Prompt.Message> = []
+
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i]
+    if (message.role === "assistant") {
+      const next = messages[i + 1]
+      const adjacentResultIds = new Set<string>()
+      if (next?.role === "tool") {
+        for (const part of next.content) {
+          if (part.type === "tool-result") {
+            adjacentResultIds.add(part.id)
+          }
+        }
+      }
+      const inserted: Array<Prompt.ToolResultPart> = []
+      for (const part of message.content) {
+        if (part.type !== "tool-call" || !approvalToolCallIds.has(part.id)) continue
+        if (adjacentResultIds.has(part.id)) continue
+        const existing = resultsById.get(part.id)
+        if (existing) {
+          inserted.push(existing)
+          movedIds.add(part.id)
+        } else {
+          inserted.push(
+            Prompt.makePart("tool-result", {
+              id: part.id,
+              name: part.name,
+              isFailure: false,
+              result: { type: "awaiting-approval" },
+              providerExecuted: false
+            })
+          )
+        }
+      }
+      aligned.push(message)
+      if (inserted.length > 0) {
+        changed = true
+        if (next?.role === "tool") {
+          const merged = [...inserted, ...next.content.filter((part) => !(part.type === "tool-result" && movedIds.has(part.id)))]
+          aligned.push(Prompt.makeMessage("tool", { content: merged, options: next.options }))
+          i++
+        } else {
+          aligned.push(Prompt.makeMessage("tool", { content: inserted }))
+        }
+      }
+      continue
+    }
+
+    if (message.role === "tool" && movedIds.size > 0) {
+      const remaining = message.content.filter(
+        (part) => !(part.type === "tool-result" && movedIds.has(part.id))
+      )
+      if (remaining.length !== message.content.length) {
+        changed = true
+        if (remaining.length > 0) {
+          aligned.push(Prompt.makeMessage("tool", { content: remaining, options: message.options }))
+        }
+        continue
+      }
+    }
+
+    aligned.push(message)
+  }
+
+  return changed ? Prompt.fromMessages(aligned) : prompt
 }
 
 const isApprovalNeeded = Effect.fnUntraced(function*<T extends Tool.Any>(
