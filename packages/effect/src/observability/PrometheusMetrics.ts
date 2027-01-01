@@ -139,7 +139,7 @@ export const formatUnsafe = (
   const metricsByName = new Map<string, Array<Metric.Metric.Snapshot>>()
   for (let i = 0; i < snapshot.length; i++) {
     const metric = snapshot[i]
-    const name = prefix + sanitizeMetricName(mapper(metric.id))
+    const name = prefix + sanitizeMetricName(mapper(metric.id)) || "_"
     const existing = metricsByName.get(name)
     if (existing) {
       existing.push(metric)
@@ -213,6 +213,8 @@ export const layerHttp = (
 /**
  * Sanitize a metric name to conform to Prometheus naming rules.
  * Valid characters: [a-zA-Z_:][a-zA-Z0-9_:]*
+ *
+ * Returns an empty string when no valid character remains.
  */
 const sanitizeMetricName = (name: string): string => {
   // Replace invalid characters with underscores
@@ -235,8 +237,8 @@ const sanitizeMetricName = (name: string): string => {
 const sanitizeLabelName = (name: string): string => {
   // Replace invalid characters with underscores
   let sanitized = name.replace(/[^a-zA-Z0-9_]/g, "_")
-  // Ensure it starts with a letter or underscore
-  if (/^[0-9]/.test(sanitized)) {
+  // Ensure it is not empty and starts with a letter or underscore
+  if (/^([0-9]|$)/.test(sanitized)) {
     sanitized = "_" + sanitized
   }
   // Remove consecutive underscores
