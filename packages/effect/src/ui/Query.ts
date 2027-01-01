@@ -82,7 +82,7 @@ import { runCodec } from "./internal/codecRun.ts"
 import type { Given } from "./internal/given.ts"
 import * as componentQueries from "./internal/queries.ts"
 import * as queryCore from "./internal/queryCore.ts"
-import { addListener, entities, NonJsonLeaf } from "./internal/queryCore.ts"
+import { addListener, applyPatch, entities, isRecord, NonJsonLeaf } from "./internal/queryCore.ts"
 import type { Guard, RecordPatch, RecordSet, RecordTarget } from "./internal/queryEntities.ts"
 import * as queryRun from "./internal/queryRun.ts"
 import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
@@ -3126,12 +3126,6 @@ const write = (query: Query.Any, args: unknown, value: unknown): Write =>
     [ArgsKey]: defOf(query).argsKey(args)
   }) as Write
 
-// The optional module is absent in request-only builds.
-const isRecord = <T extends { readonly _tag: string }>(
-  op: T
-): op is Extract<T, RecordTarget | RecordPatch | RecordSet> =>
-  entities !== undefined && (op._tag === "Record" || op._tag === "RecordPatch" || op._tag === "RecordSet")
-
 /**
  * A run's declarations compiled for matching: the queries it names whole, the
  * entries it names one by one, and its tags.
@@ -3199,13 +3193,6 @@ const targetsHit = (
 const targetsHitValue = (targets: Targets, def: QueryDef, argsKey: string, value: unknown): boolean =>
   targetsHit(targets, def.name, def.tags, argsKey) ||
   entities !== undefined && targets.records?.some((op) => entities!.matches(def.success, value, op)) === true
-
-// The caller has already matched request patches to this entry. Record
-// membership can change as earlier patches run, so check it on each application.
-const applyPatch = (patch: Patch, def: QueryDef, args: unknown, value: unknown): unknown => {
-  if (isRecord(patch)) return entities!.apply(def.success, value, patch).value
-  return patch._tag === "PatchAll" ? patch.patch(value, args) : patch.patch(value)
-}
 
 // -----------------------------------------------------------------------------
 // Builds: which Layer build owns a fetch
@@ -5749,7 +5736,7 @@ const buildCache = (
     let byKey = index.get(def.name)
     if (byKey === undefined) index.set(def.name, byKey = new Map())
     byKey.set(argsKey, entry)
-    entities?.attach(invalidations, entry, applyPatch)
+    entities?.attach(invalidations, entry)
     if (adopting && def.persist) unrestored.add(entry)
     return entry
   }
@@ -5864,7 +5851,7 @@ const buildCache = (
   const setResult = (entry: Entry, result: Settled, settledAt: number): void => {
     entry.result = result
     entry.settledAt = settledAt
-    entities?.attach(invalidations, entry, applyPatch)
+    entities?.attach(invalidations, entry)
     entry.staleMs = evaluateStaleTime(entry, result)
     entry.interval = undefined
   }
@@ -5909,7 +5896,7 @@ const buildCache = (
     return {
       result: queryCore.withSuccess(server, AsyncResult.success(value, success)),
       patched: true,
-      change: entities?.origin(entry)
+      ...(entities && { change: entities.origin(entry) })
     }
   }
   /**
@@ -5917,7 +5904,7 @@ const buildCache = (
    * `clearSuccess` removed hears of it.
    */
   const emit = (entry: Entry): void => {
-    entities?.attach(invalidations, entry, applyPatch)
+    entities?.attach(invalidations, entry)
     if (entry.watchers.size === 0) return
     const server = view(entry)
     const more = moreOf(entry)
@@ -6375,7 +6362,7 @@ const buildCache = (
       }
     }
     emit(entry)
-    if (entry.recheck) {
+    if (entities && entry.recheck) {
       entry.recheck = undefined
       invalidateEntry(entry)
     }
@@ -7248,8 +7235,8 @@ const buildCache = (
       // A query patch needs a current Success. A record patch also reaches a Failure's previous one.
       if (!isRecord(patch) && entry.result !== success) return
       let state = planned.get(entry)
-      const value = state ? state.value : entry.patches.length === 0
-        ? success.value
+      const value = state
+        ? state.value
         : queryCore.successOf(patchedViewOf(entry, entry.result!).result)!.value
       if (isRecord(patch) && !entities!.matches(entry.def.success, value, patch)) return
       if (!state) planned.set(entry, state = { positions: [], before: undefined, value })
@@ -7327,7 +7314,7 @@ const buildCache = (
           entry.patches = entry.patches.filter((patch) => patch.run !== run)
           // A rollback can reveal another run's target. Its live patch must
           // hold back refetch or eviction before invalidation checks the entry.
-          entities?.attach(invalidations, entry, applyPatch)
+          entities?.attach(invalidations, entry)
         }
       }
       const skipped = new Set<Entry>()
@@ -7715,7 +7702,7 @@ const buildCache = (
     entry.settledAt = now()
     entry.invalidated = true
     afterQuiet(entry)
-    entities?.attach(invalidations, entry, applyPatch)
+    entities?.attach(invalidations, entry)
     return true
   }
 

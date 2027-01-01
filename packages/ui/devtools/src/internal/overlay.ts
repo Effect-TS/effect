@@ -2222,11 +2222,10 @@ export const Overlay = Html.component({
         .run(...paint.commands)
     },
     ClickedLink: ($, { seq, session }) => {
-      const model = session === undefined ? $.model : { ...$.model, ...resumed, session, branches: [] }
-      const paint = session === undefined ? repaint(model, $.props.feed, seq) : {
-        model: { ...resumed, session, branches: [] },
-        commands: pageAt($.model) === null ? [] : [resumePage()]
-      }
+      // Another session's entry can't be painted here, so a paused page resumes.
+      const moved = session === undefined ? {} : { ...resumed, session, branches: [] }
+      const model = { ...$.model, ...moved }
+      const paint = repaint(model, $.props.feed, seq)
       return $.evolve({
         selected: seq,
         filter: "all",
@@ -2235,10 +2234,11 @@ export const Overlay = Html.component({
         pinned: false,
         reveal: seq,
         pins: increment,
+        ...moved,
         ...paint.model,
         ...openTo(model, $.props.feed, seq)
       })
-        .run(...paint.commands)
+        .run(...(pageAt($.model) !== null && pageAt(model) === null ? [resumePage()] : paint.commands))
     },
     ClickedScope: ($, { instance }) => $.evolve({ scope: $.model.scope === instance ? null : instance }),
     TypedFind: ($, { text }) => $.evolve({ find: text }),

@@ -521,7 +521,7 @@ export const chainOf = (
   steps.push({ _tag: "Entry", ref: { seq: entry.seq, entry }, selected: true })
   const named = session.forward(entry.seq).map((link) => ({
     ...link,
-    entry: session.resolve(link.seq, link.session)
+    ...refOf(session, link.seq, link.session)
   }))
   if (named.length > 0) steps.push({ _tag: "Names", links: named })
   return steps

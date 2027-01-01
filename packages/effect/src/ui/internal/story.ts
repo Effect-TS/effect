@@ -47,7 +47,7 @@ import {
   slotSegment
 } from "./paths.ts"
 import * as componentQueries from "./queries.ts"
-import { successOf } from "./queryCore.ts"
+import { successOf, withSuccess } from "./queryCore.ts"
 import { unconfirmed } from "./queryEntities.ts"
 import type { ChildTarget } from "./scene.ts"
 import * as schedule from "./schedule.ts"
@@ -1286,16 +1286,7 @@ const applyList = (
     "$.reset",
     list.name,
     // A Failure stays one, over the first page only, while the walk runs.
-    () =>
-      data?.result?._tag === "Failure"
-        ? AsyncResult.failure(data.result.cause, {
-          previousSuccess: Option.some(first),
-          waiting: true
-        })
-        : AsyncResult.success(first.value, {
-          timestamp: first.timestamp,
-          waiting: true
-        }),
+    () => AsyncResult.waiting(withSuccess(data?.result, first)),
     false
   )
 }

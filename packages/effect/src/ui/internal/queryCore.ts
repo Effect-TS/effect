@@ -16,7 +16,7 @@ import * as Option from "../../Option.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Query from "../Query.ts"
 import type * as componentQueries from "./queries.ts"
-import type { operations } from "./queryEntities.ts"
+import type { operations, RecordPatch, RecordSet, RecordTarget } from "./queryEntities.ts"
 import type * as queryRun from "./queryRun.ts"
 
 /** A span's ids: `Command.SpanContext`, and what the cache keeps of a span. */
@@ -533,4 +533,25 @@ export let entities: typeof operations | undefined
 /** @internal */
 export const enableEntities = (ops: typeof operations): void => {
   entities = ops
+}
+
+/**
+ * Checks `entities` first, so a request-only build drops what it guards.
+ *
+ * @internal
+ */
+export const isRecord = <T extends { readonly _tag: string }>(
+  op: T
+): op is Extract<T, RecordTarget | RecordPatch | RecordSet> =>
+  entities !== undefined && (op._tag === "Record" || op._tag === "RecordPatch" || op._tag === "RecordSet")
+
+/**
+ * The caller has already matched request patches to this entry. Record
+ * membership can change as earlier patches run, so check it on each application.
+ *
+ * @internal
+ */
+export const applyPatch = (patch: Query.Patch, def: Query.Entry["def"], args: unknown, value: unknown): unknown => {
+  if (isRecord(patch)) return entities!.apply(def.success, value, patch).value
+  return patch._tag === "PatchAll" ? patch.patch(value, args) : patch.patch(value)
 }

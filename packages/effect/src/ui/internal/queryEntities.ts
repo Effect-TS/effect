@@ -7,12 +7,13 @@ import * as Schema from "../../Schema.ts"
 import * as AST from "../../SchemaAST.ts"
 import type * as MessageLog from "../MessageLog.ts"
 import type * as Query from "../Query.ts"
-import { type Cache as QueryCache, canonical, sequence, successOf, withSuccess } from "./queryCore.ts"
+import { applyPatch, type Cache as QueryCache, canonical, sequence, successOf, withSuccess } from "./queryCore.ts"
 
 export const identity = "~effect/ui/QueryEntity"
 
 export interface Selection {
-  readonly name: string
+  /** Everything in a record key before the ID. See `prefixOf`. */
+  readonly prefix: string
   readonly keys: ReadonlyArray<string>
   readonly fields: ReadonlyArray<string>
   readonly source: Schema.Struct.Fields
@@ -20,7 +21,6 @@ export interface Selection {
 }
 
 interface Target {
-  readonly selection: Selection
   readonly key: string
 }
 export interface RecordTarget extends Target {
@@ -32,6 +32,7 @@ export interface RecordPatch extends Target {
 }
 export interface RecordSet extends Target {
   readonly _tag: "RecordSet"
+  readonly fields: ReadonlyArray<string>
   readonly value: any
 }
 
@@ -42,20 +43,18 @@ export const id = (info: Selection, row: any) => info.composite ? info.keys.map(
 // the same name and IDs, even in the same response.
 const sources = new WeakMap<Selection["source"], number>()
 let nextSource = 0
-const keyOf = (info: Selection, id: unknown) => {
-  let source = sources.get(info.source)
-  if (source === undefined) sources.set(info.source, source = ++nextSource)
-  return source + "@" + canonical([info.name, id])
+/** @internal */
+export const prefixOf = (name: string, source: Selection["source"]) => {
+  let number = sources.get(source)
+  if (number === undefined) sources.set(source, number = ++nextSource)
+  return number + "@[" + canonical(name) + ","
 }
+/** @internal */
+export const keyOf = (info: Selection, id: unknown) => info.prefix + canonical(id) + "]"
 
 // Persistence tags must be stable across reloads, independent of registration order.
 const persistentKey = (key: string) => key.slice(key.indexOf("@"))
 const tag = (op: Target) => persistentKey(op.key)
-
-/** @internal */
-export const target = (selection: Selection, id: unknown): Target => ({ selection, key: keyOf(selection, id) })
-
-const sameRecord = (a: Target, b: Target) => a.key === b.key
 
 // Paths belong to an immutable response, never to the cache or a global record table.
 interface Path {
@@ -232,7 +231,7 @@ const apply = (
           const next = update(row[field])
           if (next !== row[field]) (copy ??= { ...row })[field] = next
         } else if (
-          !op.selection.fields.includes(field) ||
+          !op.fields.includes(field) ||
           // A parent answer may predate a write to a nested record. Keep
           // that field and refetch without losing unrelated parent changes.
           (cache && row[field] !== op.value[field] && (
@@ -252,7 +251,7 @@ const apply = (
       }
       if (!copy) return row
       moved ||= path.selection.fields.some((field) =>
-        copy[field] !== row[field] &&
+        copy[field] !== row[field] && plan(path.selection.source[field]).visit &&
         !Equal.equals(
           layout(path.selection.source[field], row[field]),
           layout(path.selection.source[field], copy[field])
@@ -336,46 +335,38 @@ const begin = (cache: Cache, run: Run, optimistic: ReadonlyArray<Query.Patch>) =
   runs.set(run, patches)
 }
 
-const attach = (
-  cache: Cache,
-  entry: Entry,
-  applyPatch: (patch: Query.Patch, def: Entry["def"], args: unknown, value: unknown) => unknown
-) => {
+const attach = (cache: Cache, entry: Entry) => {
   const runs = pending.get(cache)
   if (!runs?.size) return
   const success = successOf(entry.result)
   if (!success || !plan(entry.def.success).visit) return
-  // Merge by issue and declared position. A request patch can remove or
-  // reintroduce a record, and the same patch object can occur more than once.
-  let i = 0
-  let applied = 0
-  let value = success.value
+  const missing: Array<PatchRec> = []
   for (const [run, patches] of runs) {
     for (const { patch, position } of patches) {
-      while (i < entry.patches.length) {
-        const current = entry.patches[i]
-        if (current.run.issue > run.issue || (current.run === run && current.position >= position)) break
-        i++
+      if (!entry.patches.some((rec) => rec.run === run && rec.position === position)) {
+        missing.push({ run, patch, position })
       }
-      const current = entry.patches[i]
-      if (current?.run === run && current.position === position) continue
-      // A rollback can change what earlier patches produce. Replay only the
-      // prefix needed to match a missing occurrence, once per attachment pass.
-      while (applied < i) {
-        try {
-          value = applyPatch(entry.patches[applied].patch, entry.def, entry.args, value)
-          applied++
-        } catch {
-          // As in patchedViewOf, drop a patch that throws on replay.
-          entry.patches.splice(applied, 1)
-          i--
-        }
-      }
-      if (!matches(entry.def.success, value, patch)) continue
-      entry.patches.splice(i, 0, { run, patch, position })
-      run.entries.add(entry)
     }
   }
+  if (!missing.length) return
+  // A request patch can remove or reintroduce a record, and a rollback can
+  // change what earlier patches produce. Match each missing occurrence
+  // against the value its predecessors leave.
+  const ordered = [...entry.patches, ...missing].sort((a, b) => a.run.issue - b.run.issue || a.position - b.position)
+  let value = success.value
+  entry.patches = ordered.filter((rec) => {
+    if (missing.includes(rec)) {
+      if (!matches(entry.def.success, value, rec.patch as RecordPatch)) return false
+      rec.run.entries.add(entry)
+    }
+    try {
+      value = applyPatch(rec.patch, entry.def, entry.args, value)
+      return true
+    } catch {
+      // As in patchedViewOf, drop a patch that throws on replay.
+      return false
+    }
+  })
 }
 
 // A live patch remains visible until its own acknowledgement. Once it
@@ -464,8 +455,8 @@ const commit = (
     for (const [owner, patches] of runs) {
       if (owner.issue >= run.issue) continue
       for (const { patch, fields } of patches) {
-        if (!sameRecord(patch, set)) continue
-        for (const field of set.selection.fields) fields.add(field)
+        if (patch.key !== set.key) continue
+        for (const field of set.fields) fields.add(field)
       }
     }
   }
@@ -487,12 +478,12 @@ const commit = (
           const patch = rec.patch
           if (
             !rec.run.done || rec.run.issue > run.issue || patch._tag !== "RecordPatch" ||
-            !sameRecord(patch, set)
+            patch.key !== set.key
           ) {
             return rec
           }
           if (rec.run === run) return []
-          return outdated ? rec : remaining(rec, set.selection.fields)
+          return outdated ? rec : remaining(rec, set.fields)
         })
       }
       if (outdated) {
@@ -532,7 +523,7 @@ export const unconfirmed = (
   return sets.some((set) => !apply(schema, value, set).covered) ||
     optimistic.some((p) =>
       p._tag === "RecordPatch" && matches(schema, value, p) &&
-      !sets.some((set) => sameRecord(set, p))
+      !sets.some((set) => set.key === p.key)
     )
 }
 

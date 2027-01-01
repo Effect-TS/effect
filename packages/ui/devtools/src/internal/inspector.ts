@@ -198,13 +198,9 @@ const makeSession = (
     owner = id
   ) => {
     const details = index === undefined ? { rel } : { rel, index }
-    if (owner === id) {
-      push(back, from, { ...details, seq })
-      push(forward, address(id, seq), { ...details, seq: from })
-    } else {
-      push(back, from, { ...details, seq, session: owner })
-      push(forward, address(owner, seq), { ...details, seq: from, session: id })
-    }
+    const cross = owner !== id
+    push(back, from, { ...details, seq, ...(cross && { session: owner }) })
+    push(forward, address(owner, seq), { ...details, seq: from, ...(cross && { session: id }) })
   }
 
   const parentFor = (path: string, instance: number) => {
