@@ -50,6 +50,12 @@ const readLines = Effect.gen(function*() {
   return { first, second }
 })
 
+const promptThenReadLine = Effect.gen(function*() {
+  const terminal = yield* Terminal.Terminal
+  yield* Prompt.run(Prompt.String({ message: "Name" }))
+  return yield* terminal.readLine.pipe(Effect.catchTag("QuitError", () => Effect.succeed("QuitError")))
+})
+
 const unused = Effect.gen(function*() {
   yield* Terminal.Terminal
   return ioReads
@@ -163,6 +169,8 @@ const program = Effect.gen(function*() {
     return yield* readLine
   } else if (mode === "read-lines") {
     return yield* readLines
+  } else if (mode === "prompt-then-read-line") {
+    return yield* promptThenReadLine
   } else if (mode === "unused") {
     return yield* unused
   } else if (mode === "output") {
