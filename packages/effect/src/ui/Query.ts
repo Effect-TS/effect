@@ -3196,7 +3196,7 @@ const targetsHit = (
 /** `targetsHit`, or a targeted record is in the value. */
 const targetsHitValue = (targets: Targets, def: QueryDef, argsKey: string, value: unknown): boolean =>
   targetsHit(targets, def.name, def.tags, argsKey) ||
-  targets.records?.some((op) => entities!.matches(def.success, value, op)) === true
+  entities !== undefined && targets.records?.some((op) => entities!.matches(def.success, value, op)) === true
 
 /**
  * Applies one patch to a value of the entry of `name` at `argsKey`. A patch
@@ -6956,14 +6956,19 @@ const buildCache = (
     return invalidatedAt(data.def, data.argsKey) <= saved
   }
   const hits = (targets: Targets, entry: Entry) =>
-    targetsHitValue(targets, entry.def, entry.argsKey, queryCore.successOf(entry.result)?.value)
+    targetsHitValue(
+      targets,
+      entry.def,
+      entry.argsKey,
+      entities && targets.records && queryCore.successOf(entry.result)?.value
+    )
   // Remove matches before applying writes, since a fresh write can itself have
   // a zero idle TTL. Hydration can give the same request different records,
   // so only defer to a live entry when the invalidation reaches it too.
   const clearExpired = (targets: Targets): void => {
     if (!persistence) return
     // Saved results list their record keys as tags.
-    const saved = targets.records
+    const saved = entities && targets.records
       ? { ...targets, tags: new Set([...targets.tags, ...targets.records.map((op) => op.key)]) }
       : targets
     persistence.removeWhere((name, tags, argsKey) => {
@@ -7378,8 +7383,10 @@ const buildCache = (
         }
       },
       sinceApplied: () => appliedAt === undefined ? 0 : now() - appliedAt,
-      invalidates: (def, argsKey) =>
-        targetsHitValue(targets, def, argsKey, queryCore.successOf(lookup(def, argsKey)?.result)?.value),
+      invalidates: (def, argsKey) => {
+        const entry = entities && targets.records && lookup(def, argsKey)
+        return entry ? hits(targets, entry) : targetsHit(targets, def.name, def.tags, argsKey)
+      },
       start: (span) => {
         if (run.started || run.done) return
         run.started = true
