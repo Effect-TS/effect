@@ -201,6 +201,20 @@ describe("HttpClientRequest", () => {
     })
   })
 
+  it("setUrlParam and setUrlParams replace values in a string URL", () => {
+    const request = HttpClientRequest.get("https://example.test/items?page=1&sort=name#top")
+    const href = (self: HttpClientRequest.HttpClientRequest) => Option.getOrThrow(HttpClientRequest.toUrl(self)).href
+
+    strictEqual(
+      href(HttpClientRequest.setUrlParam(request, "page", "2")),
+      "https://example.test/items?sort=name&page=2#top"
+    )
+    strictEqual(
+      href(HttpClientRequest.setUrlParams(request, { page: 2 })),
+      "https://example.test/items?sort=name&page=2#top"
+    )
+  })
+
   describe("appendUrl", () => {
     it("joins segments without slashes", () => {
       const request = HttpClientRequest.get("base").pipe(
