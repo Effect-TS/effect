@@ -175,3 +175,28 @@ it("case insensitive routes containing İ keep parameter and wildcard offsets al
     "*": "Dir/File"
   })
 })
+
+it("matches raw unencoded upper-case non-ASCII paths case-insensitively", () => {
+  const router = Router.make<string>({ caseSensitive: false })
+  router.on("GET", "/É/:id", "param")
+  router.on("GET", "/Ω", "omega")
+  router.on("GET", "/:id", "fallback")
+  router.on("GET", "/users/:name/posts", "posts")
+
+  assert.deepStrictEqual(router.find("GET", "/É/a")?.params, { id: "a" })
+  assert.deepStrictEqual(router.find("GET", "/É/Ö")?.params, { id: "Ö" })
+  assert.deepStrictEqual(router.find("GET", "/é/a")?.params, { id: "a" })
+  assert.strictEqual(router.find("GET", "/Ω")?.handler, "omega")
+  assert.strictEqual(router.find("GET", "/ω")?.handler, "omega")
+  assert.deepStrictEqual(router.find("GET", "/users/İa/posts")?.params, { name: "İa" })
+
+  const wildcardRouter = make()
+  wildcardRouter.on("GET", "/É/*", true)
+  assert.deepStrictEqual(wildcardRouter.find("GET", "/É/a/Ö")?.params, { "*": "a/Ö" })
+  assert.deepStrictEqual(wildcardRouter.find("GET", "/é/a/Ö")?.params, { "*": "a/Ö" })
+
+  const caseSensitiveRouter = Router.make<boolean>({ caseSensitive: true })
+  caseSensitiveRouter.on("GET", "/É/:id", true)
+  assert.deepStrictEqual(caseSensitiveRouter.find("GET", "/É/a")?.params, { id: "a" })
+  assert.strictEqual(caseSensitiveRouter.find("GET", "/é/a"), undefined)
+})
