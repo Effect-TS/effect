@@ -75,6 +75,20 @@ npm install effect
 
 </details>
 
+## Development environment
+
+The repository ships a [devenv](https://devenv.sh) environment (`devenv.nix`) with the toolchain used for development: Node.js, pnpm, Bun, Deno, Rust, Python, and `lld`. It is optional. Any setup with Node.js and the `pnpm` version from `packageManager` also works.
+
+1. [Install devenv](https://devenv.sh/getting-started/) (requires Nix).
+2. Enter the environment with `devenv shell`, then run `pnpm install`.
+
+To activate it automatically when you `cd` into the repository, add the shell hook once (shown for zsh; bash and fish are also supported, see [auto activation](https://devenv.sh/auto-activation/)) and trust the project:
+
+```sh
+echo 'eval "$(devenv hook zsh)"' >> ~/.zshrc
+devenv allow
+```
+
 ## Long-term support
 
 Effect 4.x is a long-term support (LTS) release with at least three years of bug and security fixes. After the next major release, we provide bug fixes for one year and security fixes for two years.
