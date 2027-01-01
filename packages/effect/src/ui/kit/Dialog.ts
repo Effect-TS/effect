@@ -93,8 +93,9 @@
  * `open`, that is normally before the tap's event ends. Other focus moves wait
  * for the next frame.
  *
- * Early focus is meant to let iOS Safari show its on-screen keyboard on the
- * opening tap, but that hasn't been confirmed on a device.
+ * Early focus lets iOS Safari open its on-screen keyboard on the opening tap,
+ * so the user can type without tapping the field. This was tested in the iOS
+ * 26.3 Simulator, not on a physical iPhone.
  *
  * As soon as the close starts, focus moves to the `finalFocus` element,
  * unless the dialog closed because focus left it, or because a press outside
@@ -1063,7 +1064,8 @@ const TrackDialog = Mount.makeStream(
       const enters = () => current.open && topmost("focus")
       const inside = () => showsIn(popup(), focusedNow())
       // Focus a marked element right after the host commit, inside the opening
-      // event. iOS Safari's keyboard should need that; untested on a device.
+      // event. In the iOS 26.3 Simulator, Safari's keyboard can stay closed
+      // when focus moves after the tap.
       const focusMarked = (ring: boolean | undefined) =>
         queueMicrotask(() => {
           if (enters() && current.initialFocus && !inside()) handOff(marked(), ring)
