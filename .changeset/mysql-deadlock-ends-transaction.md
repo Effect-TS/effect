@@ -2,4 +2,4 @@
 "@effect/sql-mysql2": patch
 ---
 
-Fix MySQL transactions losing their earlier writes but still committing after a caught deadlock, and nested transactions turning a deadlock into a defect that `Effect.retry` can't see.
+Fix MySQL `withTransaction` succeeding after a caught deadlock rolled back its writes, and nested deadlocks becoming defects that `Effect.retry` can't see.

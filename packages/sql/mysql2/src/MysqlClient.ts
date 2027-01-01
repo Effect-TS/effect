@@ -276,13 +276,15 @@ export const make = (
       // the statement. A connection is wrapped again for each transaction, so
       // this never outlives the one that deadlocked.
       deadlock: SqlError | undefined = undefined
+      // False for a reserved connection, whose user can roll back and go on.
+      inTransaction = false
       constructor(conn: Mysql.PoolConnection) {
         this.conn = conn
       }
 
       private readonly statementError = (cause: unknown, message: string, operation: string) => {
         const error = new SqlError({ reason: classifyError(cause, message, operation) })
-        if (error.reason._tag === "DeadlockError") this.deadlock = error
+        if (this.inTransaction && error.reason._tag === "DeadlockError") this.deadlock ??= error
         return error
       }
 
@@ -293,6 +295,8 @@ export const make = (
         method: "execute" | "query" = defaultMethod
       ) {
         return this.permit.withPermit(Effect.callback<unknown, SqlError>((resume) => {
+          // The transaction may have ended while this statement was queued.
+          if (this.deadlock) return resume(Effect.fail(this.deadlock))
           const operation = method === "query" ? "executeUnprepared" : "execute"
           const statement = new ActiveStatement(connectionOptions, this.conn)
           ;(this.conn as any)[method]({
@@ -352,7 +356,15 @@ export const make = (
         params: ReadonlyArray<unknown>,
         transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined
       ) {
-        const stream = queryStream(connectionOptions, this.conn, this.permit, this.statementError, sql, params)
+        const stream = queryStream(
+          connectionOptions,
+          this.conn,
+          this.permit,
+          this.statementError,
+          () => this.deadlock,
+          sql,
+          params
+        )
         return transformRows
           ? Stream.mapArray(stream, (_) => transformRows(_) as any)
           : stream
@@ -470,16 +482,14 @@ export const make = (
         acquirer,
         // Interruptible, as an interrupted statement is killed, or its
         // connection destroyed, before the interrupt completes.
-        begin: (conn, statement, restore) => restore(begin(conn, statement)),
+        begin: (conn, statement, restore) => {
+          ;(conn as ConnectionImpl).inTransaction = true
+          return restore(begin(conn, statement))
+        },
         // A destroyed connection has no transaction left to roll back, and
         // neither has the victim of a deadlock.
         isTransaction: (conn) =>
           (conn as ConnectionImpl).deadlock ?? !destroyedConnections.has((conn as ConnectionImpl).conn),
-        // MySQL accepts a COMMIT after it has rolled back the transaction.
-        commit: (conn) => {
-          const { deadlock } = conn as ConnectionImpl
-          return deadlock ? Effect.fail(deadlock) : Effect.asVoid(conn.executeUnprepared("COMMIT", [], undefined))
-        },
         // A connection whose ROLLBACK failed may still be in its transaction,
         // so it is closed rather than returned to the pool.
         rollback: (conn) =>
@@ -662,6 +672,7 @@ function queryStream(
   conn: Mysql.PoolConnection,
   permit: Semaphore.Semaphore,
   statementError: (cause: unknown, message: string, operation: string) => SqlError,
+  deadlock: () => SqlError | undefined,
   sql: string,
   params?: ReadonlyArray<any>
 ) {
@@ -698,6 +709,8 @@ function queryStream(
         ),
       { interruptible: true }
     )
+    const ended = deadlock()
+    if (ended) return yield* Effect.fail(ended)
     const command = (conn as any).query(sql, params)
     query = command.stream()
     // The command, unlike its stream, reports when the server is done with the

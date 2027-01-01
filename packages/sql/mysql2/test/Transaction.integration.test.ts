@@ -6,7 +6,7 @@ import { MysqlDatabase } from "./utils.ts"
 // Creates `table` and returns an effect that deadlocks the transaction it runs
 // in with another one. The other changes more rows, so InnoDB always rolls back
 // the caller's. Running it again succeeds.
-const makeDeadlock = Effect.fnUntraced(function*(table: string, method: "execute" | "stream" = "execute") {
+const makeDeadlock = Effect.fnUntraced(function*(table: string, method: "execute" | "stream" | "queued" = "execute") {
   const sql = yield* SqlClient.SqlClient
   const locks = sql(`${table}_locks`)
   yield* sql`CREATE TABLE ${sql(table)} (id INT PRIMARY KEY)`
@@ -25,7 +25,16 @@ const makeDeadlock = Effect.fnUntraced(function*(table: string, method: "execute
     yield* sql`SELECT n FROM ${locks} WHERE id = 1 FOR UPDATE`
     yield* Deferred.succeed(locked, void 0)
     const second = sql`SELECT n FROM ${locks} WHERE id = 2 FOR UPDATE`
-    yield* method === "stream" ? Stream.runDrain(second.stream) : second
+    if (method === "queued") {
+      // The inserts wait for the connection until the deadlock is reported.
+      yield* Effect.all([
+        Effect.exit(second),
+        Effect.exit(sql`INSERT INTO ${sql(table)} VALUES (3)`),
+        Effect.exit(Stream.runDrain(sql`INSERT INTO ${sql(table)} VALUES (4)`.stream))
+      ], { concurrency: "unbounded" })
+    } else {
+      yield* method === "stream" ? Stream.runDrain(second.stream) : second
+    }
   })
 })
 
@@ -34,7 +43,8 @@ it.layer(MysqlDatabase.layerClient, { timeout: "90 seconds", excludeTestServices
     [
       { table: "caught_then_write", method: "execute", write: true },
       { table: "caught_then_commit", method: "execute", write: false },
-      { table: "caught_in_stream", method: "stream", write: false }
+      { table: "caught_in_stream", method: "stream", write: false },
+      { table: "caught_while_queued", method: "queued", write: false }
     ] as const
   )(
     "fails a transaction that a caught deadlock rolled back: $table",
@@ -69,5 +79,20 @@ it.layer(MysqlDatabase.layerClient, { timeout: "90 seconds", excludeTestServices
         Effect.retry({ times: 1, while: (error) => error.reason._tag === "DeadlockError" })
       )
       assert.deepStrictEqual(yield* sql`SELECT * FROM nested_deadlock`, [{ id: 1 }])
+    }), { timeout: 30_000 })
+
+  it.effect("keeps a reserved connection usable after a deadlock", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const deadlock = yield* makeDeadlock("reserved_deadlock")
+      const conn = yield* sql.reserve
+      yield* conn.executeUnprepared("BEGIN", [], undefined)
+      const error = yield* deadlock.pipe(
+        Effect.provideService(sql.transactionService, [conn, 0]),
+        Effect.flip
+      )
+      assert.strictEqual(error.reason._tag, "DeadlockError")
+      yield* conn.executeUnprepared("ROLLBACK", [], undefined)
+      assert.deepStrictEqual(yield* conn.executeUnprepared("SELECT 1 AS n", [], undefined), [{ n: 1 }])
     }), { timeout: 30_000 })
 })
