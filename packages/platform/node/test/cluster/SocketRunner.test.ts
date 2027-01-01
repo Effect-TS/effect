@@ -195,16 +195,10 @@ const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effe
 const HandoffEntity = Entity
   .make("HandoffEntity", [
     Rpc.make("Hold", { success: Schema.String }),
-    Rpc.make("Read", { success: Schema.String })
+    Rpc.make("Read", { success: Schema.String }),
+    Rpc.make("Items", { success: Schema.Int, stream: true }).annotate(ClusterSchema.InterruptOnTermination, true)
   ])
   .annotateRpcs(ClusterSchema.Persisted, false)
-
-const HandoffStreamEntity = Entity
-  .make("HandoffStreamEntity", [
-    Rpc.make("Items", { success: Schema.Int, stream: true })
-  ])
-  .annotateRpcs(ClusterSchema.Persisted, false)
-  .annotateRpcs(ClusterSchema.InterruptOnTermination, true)
 
 // BigDecimal.normalize creates a circular `normalized` self-reference.
 // When a persisted message is sent with discard: true, the notify path in Runners.makeRpc
@@ -317,11 +311,12 @@ describe("SocketRunner", () => {
   )
 
   it.live(
-    "volatile requests on a stopping runner are answered by the next owner",
+    "volatile requests and streams on a stopping runner continue on the next owner",
     () =>
       Effect.gen(function*() {
         const holding = yield* Deferred.make<void>()
         const building = yield* Deferred.make<void>()
+        const first = yield* Deferred.make<void>()
         const stopping = HandoffEntity.toLayer(
           Effect.gen(function*() {
             const address = yield* Entity.CurrentAddress
@@ -331,14 +326,16 @@ describe("SocketRunner", () => {
             }
             return {
               Hold: () => Effect.andThen(Deferred.succeed(holding, void 0), Effect.never),
-              Read: () => Effect.succeed("stopping")
+              Read: () => Effect.succeed("stopping"),
+              Items: () => Stream.concat(Stream.make(1), Stream.never)
             }
           }),
           { concurrency: 1 }
         )
         const next = HandoffEntity.toLayer({
           Hold: () => Effect.succeed("next"),
-          Read: () => Effect.succeed("next")
+          Read: () => Effect.succeed("next"),
+          Items: () => Stream.make(1, 2)
         })
 
         const scope = yield* Scope.make()
@@ -351,38 +348,20 @@ describe("SocketRunner", () => {
         const queued = yield* makeClient("held").Read().pipe(Effect.forkChild)
         const activating = yield* makeClient("building").Read().pipe(Effect.forkChild)
         yield* Deferred.await(building)
+        const items = yield* makeClient("stream").Items().pipe(
+          Stream.tap(() => Deferred.succeed(first, void 0)),
+          Stream.runCollect,
+          Effect.forkChild
+        )
 
+        // Stop at once, while the chunk's acks are still on their way.
+        yield* Deferred.await(first)
         yield* Scope.close(scope, Exit.void)
         yield* startRunner(next)
         assert.deepStrictEqual(
           yield* Fiber.joinAll([held, queued, activating]),
           ["next", "next", "next"]
         )
-      }).pipe(Effect.provide(SharedStorage)),
-    30_000
-  )
-
-  it.live(
-    "a volatile stream restarts on the next owner when its runner stops before a chunk is acknowledged",
-    () =>
-      Effect.gen(function*() {
-        const first = yield* Deferred.make<void>()
-        const scope = yield* Scope.make()
-        const port = yield* startRunner(HandoffStreamEntity.toLayer({
-          Items: () => Stream.concat(Stream.make(1), Stream.never)
-        })).pipe(Scope.provide(scope))
-        const makeClient = yield* HandoffStreamEntity.client.pipe(
-          Effect.provide(yield* Layer.build(makeClientLayer(port)))
-        )
-        const items = yield* makeClient("stream").Items().pipe(
-          Stream.tap(() => Deferred.succeed(first, void 0)),
-          Stream.runCollect,
-          Effect.forkChild
-        )
-        // Stop at once, while the chunk's acks are still on their way.
-        yield* Deferred.await(first)
-        yield* Scope.close(scope, Exit.void)
-        yield* startRunner(HandoffStreamEntity.toLayer({ Items: () => Stream.make(1, 2) }))
         assert.deepStrictEqual(yield* Fiber.join(items), [1, 1, 2])
       }).pipe(Effect.provide(SharedStorage)),
     30_000

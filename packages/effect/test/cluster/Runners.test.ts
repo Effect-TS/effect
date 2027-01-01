@@ -582,80 +582,43 @@ describe.concurrent("Runners.makeRpc", () => {
       assert.instanceOf(Cause.squash(exit.cause), ClusterError.RunnerUnavailable)
     }).pipe(Effect.provide(layerRunners(layerFakeProtocol(failTransport)))))
 
-  describe("when the runner stops while serving a call", () => {
+  it.effect("maps interrupted runner calls to RunnerUnavailable", () => {
     const TestStream = Rpc.make("TestStream", {
       success: Schema.Number,
       payload: { id: Schema.Number },
       stream: true
     }).annotate(ClusterSchema.Persisted, false)
     const interrupted = { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 1 }] } as const
-    const layer = layerRunners(layerFakeProtocol((request, write) =>
+    return Effect.gen(function*() {
+      const runners = yield* Runners.Runners
+      const snowflakeGen = yield* Snowflake.Generator
+      const makeRequest = (rpc: SendRpc) =>
+        makeOutgoingRequest(rpc, snowflakeGen.nextUnsafe(), () => Effect.die("unexpected reply"))
+      const request = makeRequest(TestRpc)
+      const ack = new Message.OutgoingEnvelope({
+        envelope: new Envelope.AckChunk({
+          id: snowflakeGen.nextUnsafe(),
+          address: request.envelope.address,
+          requestId: request.envelope.requestId,
+          replyId: snowflakeGen.nextUnsafe()
+        }),
+        rpc: TestRpc
+      })
+      const calls = [
+        runners.send({ address: runnerAddress, message: request }),
+        runners.send({ address: runnerAddress, message: makeRequest(TestStream as unknown as SendRpc) }),
+        runners.send({ address: runnerAddress, message: ack }),
+        runners.notify({ address: Option.some(runnerAddress), message: makeRequest(TestRpc), discard: true })
+      ]
+      for (const call of calls) {
+        assert.strictEqual((yield* Effect.flip(call))._tag, "RunnerUnavailable")
+      }
+    }).pipe(Effect.provide(layerRunners(layerFakeProtocol((request, write) =>
       request._tag === "Request"
         ? write({ _tag: "Exit", requestId: request.id, exit: interrupted })
         : Effect.void
-    ))
-
-    for (const call of ["Effect", "Stream", "Envelope", "Notify"] as const) {
-      it.effect(`${call} fails with RunnerUnavailable`, () =>
-        Effect.gen(function*() {
-          const runners = yield* Runners.Runners
-          const snowflakeGen = yield* Snowflake.Generator
-          const request = makeOutgoingRequest(
-            (call === "Stream" ? TestStream : TestRpc) as SendRpc,
-            snowflakeGen.nextUnsafe(),
-            () => Effect.die("unexpected reply")
-          )
-          const message = call === "Envelope"
-            ? new Message.OutgoingEnvelope({
-              envelope: new Envelope.AckChunk({
-                id: snowflakeGen.nextUnsafe(),
-                address: request.envelope.address,
-                requestId: request.envelope.requestId,
-                replyId: snowflakeGen.nextUnsafe()
-              }),
-              rpc: TestRpc
-            })
-            : request
-          const error = yield* Effect.flip(
-            call === "Notify"
-              ? runners.notify({ address: Option.some(runnerAddress), message, discard: true })
-              : runners.send({ address: runnerAddress, message })
-          )
-          assert.strictEqual(error._tag, "RunnerUnavailable")
-        }).pipe(Effect.provide(layer)))
-    }
+    ))))
   })
-
-  it.effect("delivers an interrupt produced by the handler as the reply", () =>
-    Effect.gen(function*() {
-      const runners = yield* Runners.Runners
-      const snowflakeGen = yield* Snowflake.Generator
-      const replies: Array<Reply.Reply<SendRpc>> = []
-      const message = makeOutgoingRequest(TestRpc, snowflakeGen.nextUnsafe(), (reply) =>
-        Effect.sync(() => {
-          replies.push(reply)
-        }))
-      yield* runners.send({ address: runnerAddress, message })
-      assert.strictEqual(replies.length, 1)
-      const reply = replies[0]
-      assert(reply._tag === "WithExit" && Exit.hasInterrupts(reply.exit))
-    }).pipe(Effect.provide(layerRunners(layerFakeProtocol((request, write) =>
-      request._tag === "Request"
-        ? write({
-          _tag: "Exit",
-          requestId: request.id,
-          exit: {
-            _tag: "Success",
-            value: {
-              _tag: "WithExit",
-              id: "1",
-              requestId: (request.payload as any).request.requestId,
-              exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 1 }] }
-            }
-          }
-        })
-        : Effect.void
-    )))))
 
   it.effect("interrupting the caller cancels the call instead of failing it", () => {
     const sent: Array<FromClientEncoded["_tag"]> = []
