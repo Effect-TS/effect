@@ -349,7 +349,8 @@ describe("Sse", () => {
         "id: 1\ndata: a\n\n",
         "retry: 3000\n\n",
         "data: b\n\n",
-        "id: 2\n\n"
+        "id: 2\n\n",
+        "id: 3\ndata: cut off\n"
       ], { chunkSize: 1 }).pipe(
         Stream.pipeThroughChannel(Sse.decode()),
         Stream.runForEach((event) =>
@@ -364,30 +365,6 @@ describe("Sse", () => {
       assert.deepStrictEqual(
         error,
         new Sse.Retry({ duration: Duration.millis(3000), lastEventId: "2" })
-      )
-    }))
-
-  it.effect("does not report the id of an incomplete event in Retry", () =>
-    Effect.gen(function*() {
-      const data: Array<string> = []
-      const error = yield* Stream.fromIterable([
-        "retry: 3000\n\n",
-        "id: 7\ndata: a\n\n",
-        "id: 8\ndata: cut off\n"
-      ], { chunkSize: 1 }).pipe(
-        Stream.pipeThroughChannel(Sse.decode()),
-        Stream.runForEach((event) =>
-          Effect.sync(() => {
-            data.push(event.data)
-          })
-        ),
-        Effect.flip
-      )
-
-      assert.deepStrictEqual(data, ["a"])
-      assert.deepStrictEqual(
-        error,
-        new Sse.Retry({ duration: Duration.millis(3000), lastEventId: "7" })
       )
     }))
 
