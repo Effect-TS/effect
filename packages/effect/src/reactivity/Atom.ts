@@ -2356,11 +2356,7 @@ export const kvs = <S extends Schema.ConstraintCodec<any, any>, const Mode exten
         get.mount(setAtom)
         get.mount(persistedAtom)
         const mapper = AsyncResult.map<Option.Option<S["Type"]>, S["Type"]>(
-          Option.getOrElse(() => {
-            const value = options.defaultValue()
-            get.set(setAtom, value)
-            return value
-          })
+          Option.getOrElse(options.defaultValue)
         )
         get.subscribe(resultAtom, (result) => get.setSelf(mapper(result)))
         return mapper(get.once(persistedAtom))
@@ -2385,7 +2381,8 @@ export const kvs = <S extends Schema.ConstraintCodec<any, any>, const Mode exten
     (ctx, value: S["Type"]) => {
       ctx.set(setAtom, value as any)
       ctx.setSelf(options.mode === "async" ? AsyncResult.success(value) : value)
-    }
+    },
+    (refresh) => refresh(resultAtom)
   ) as any
 }
 
