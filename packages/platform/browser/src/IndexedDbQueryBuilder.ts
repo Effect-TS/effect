@@ -16,9 +16,12 @@ import type { NonEmptyReadonlyArray } from "effect/Array"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Data from "effect/Data"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Effectable from "effect/Effectable"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import { constVoid } from "effect/Function"
 import type { Inspectable } from "effect/Inspectable"
 import { BaseProto } from "effect/Inspectable"
 import type * as MutableRef from "effect/MutableRef"
@@ -27,7 +30,7 @@ import * as Pipeable from "effect/Pipeable"
 import type * as Queue from "effect/Queue"
 import type * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Record from "effect/Record"
-import * as References from "effect/References"
+import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaParser from "effect/SchemaParser"
@@ -131,6 +134,20 @@ export interface IndexedDbQueryBuilder<
 
   readonly clearAll: Effect.Effect<void, IndexedDbQueryError>
 
+  /**
+   * Runs an effect with all its queries in one transaction, which is aborted if
+   * the effect fails or is interrupted.
+   *
+   * **Gotchas**
+   *
+   * The browser commits the transaction once the effect waits for anything other
+   * than its own queries, such as `Effect.sleep` or a network request. Later
+   * queries then fail, and a later failure does not roll back earlier writes.
+   *
+   * Fibers of the effect resume in microtasks to keep the transaction open, so
+   * polling with `Effect.yieldNow` blocks the page. Wait for a fiber or a
+   * `Deferred` instead.
+   */
   readonly withTransaction: <
     Tables extends NonEmptyReadonlyArray<
       IndexedDbTable.TableName<IndexedDbVersion.Tables<Source>>
@@ -2007,46 +2024,57 @@ const QueryBuilderProto: Omit<
     readonly durability?: IDBTransactionDurability
   }) {
     return (effect) =>
-      Effect.try({
-        try: () => this.database.current.transaction(options.tables, options.mode, options),
-        catch: (cause) => new IndexedDbQueryError({ reason: "TransactionError", cause })
-      }).pipe(
-        Effect.flatMap((transaction) =>
-          Effect.provideService(effect, IndexedDbTransaction, transaction).pipe(
-            Effect.onExit((exit) =>
-              exit._tag === "Success" ? awaitTransaction(transaction) : abortTransaction(transaction)
-            )
+      Effect.withFiber((fiber) => {
+        // The browser commits a transaction without pending requests when control
+        // returns to the event loop, so fibers have to resume in microtasks. Once
+        // the effect or the transaction ends, they go back to the previous scheduler.
+        let running = true
+        const dispatcher = fiber.currentDispatcher
+        const scheduler = new Scheduler.MixedScheduler("async", (f) => {
+          if (running) queueMicrotask(f)
+          else dispatcher.scheduleTask(f, 0)
+          return constVoid
+        })
+
+        return Effect.suspend(() => {
+          let transaction: globalThis.IDBTransaction
+          try {
+            transaction = this.database.current.transaction(options.tables, options.mode, options)
+          } catch (cause) {
+            return Effect.fail(new IndexedDbQueryError({ reason: "TransactionError", cause }))
+          }
+
+          // Listen from the start, as the transaction can finish before the effect
+          const finished = Deferred.makeUnsafe<void, IndexedDbQueryError>()
+          const finish = (exit: Exit.Exit<void, IndexedDbQueryError>) => {
+            running = false
+            Deferred.doneUnsafe(finished, exit)
+          }
+          transaction.addEventListener("complete", () => finish(Exit.void))
+          transaction.addEventListener("abort", () =>
+            finish(Exit.fail(new IndexedDbQueryError({ reason: "TransactionError", cause: transaction.error }))))
+
+          return Effect.provideService(effect, IndexedDbTransaction, transaction).pipe(
+            Effect.flatMap((value) => {
+              running = false
+              return Effect.as(Deferred.await(finished), value)
+            }),
+            Effect.onExit((exit) => {
+              running = false
+              if (exit._tag === "Failure") {
+                try {
+                  transaction.abort()
+                } catch {
+                  // The transaction has already finished
+                }
+              }
+              return Effect.void
+            })
           )
-        ),
-        // To prevent async gaps between transaction queries
-        Effect.provideService(References.PreventSchedulerYield, true)
-      )
+        }).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
+      })
   }
 }
-
-const abortTransaction = (transaction: globalThis.IDBTransaction) =>
-  Effect.try({
-    try: () => transaction.abort(),
-    catch: () => undefined
-  }).pipe(Effect.ignore)
-
-const awaitTransaction = (transaction: globalThis.IDBTransaction) =>
-  Effect.callback<void, IndexedDbQueryError>((resume) => {
-    transaction.oncomplete = () => {
-      resume(Effect.void)
-    }
-    transaction.onabort = () => {
-      resume(
-        Effect.fail(
-          new IndexedDbQueryError({
-            reason: "TransactionError",
-            cause: transaction.error
-          })
-        )
-      )
-    }
-    return abortTransaction(transaction)
-  })
 
 /**
  * Creates an `IndexedDbQueryBuilder` from an open database reference, key-range constructor, table map, and reactivity service.
