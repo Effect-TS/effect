@@ -220,7 +220,11 @@ export function schema<S extends Schema.Constraint>(
   schema: S,
   options?: SchemaOptions<S["Type"]>
 ): Arbitrary<S["Type"]> {
-  const compiled = Compiler.compile(schema)
+  const onBefore = options?.onBefore
+  const compiled = Compiler.compile(
+    schema,
+    onBefore && ((ast, recur) => onBefore(ast, (child) => make(recur(child)))?.gen)
+  )
   const shrink = options?.shrink
   if (shrink === undefined) return make(compiled)
   const validate = Compiler.compileValidator(schema)
@@ -241,8 +245,9 @@ export function constant<A>(value: A): Arbitrary<A> {
 
 /** @internal */
 export function map<A, B>(self: Arbitrary<A>, f: (value: A) => B): Arbitrary<B> {
-  return make(Model.makeGenerator(
-    self.gen.minCost,
+  return make(Model.composeGenerator(
+    [self.gen],
+    () => self.gen.minCost,
     (state) =>
       Model.mapGeneration(
         self.gen.generate(state),
@@ -253,8 +258,9 @@ export function map<A, B>(self: Arbitrary<A>, f: (value: A) => B): Arbitrary<B> 
 
 /** @internal */
 export function filter<A>(self: Arbitrary<A>, predicate: (value: A) => boolean): Arbitrary<A> {
-  return make(Model.makeGenerator(
-    self.gen.minCost,
+  return make(Model.composeGenerator(
+    [self.gen],
+    () => self.gen.minCost,
     (state) =>
       Model.mapGeneration(self.gen.generate(state), (attempt) => {
         if (attempt._tag === "Discarded") return attempt
@@ -274,8 +280,9 @@ export function filterMap<A, B, X>(
     const result = f(value)
     return result._tag === "Success" ? Option.some(result.success) : Option.none()
   }
-  return make(Model.makeGenerator(
-    self.gen.minCost,
+  return make(Model.composeGenerator(
+    [self.gen],
+    () => self.gen.minCost,
     (state) =>
       state.shrinks
         ? Model.filterMapGeneration(self.gen.generate(state), apply)
@@ -298,8 +305,7 @@ export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<
     throw new RangeError("Arbitrary.array: expected 0 <= minLength <= maxLength <= 4294967295 with integer lengths")
   }
   const child = item.gen
-  const minCost = minimum === 0 ? 0 : minimum * child.minCost
-  return make(Model.makeGenerator(minCost, (state) => {
+  return make(Model.composeGenerator([child], () => minimum === 0 ? 0 : minimum * child.minCost, (state) => {
     const upper = Math.min(
       maximum,
       Math.max(minimum, state.size),
@@ -334,15 +340,14 @@ export function all(
     ? Array.from(input as Iterable<Arbitrary<any>>)
     : keys!.map((key) => (input as Record<PropertyKey, Arbitrary<any>>)[key])
   const generators = members.map((member) => member.gen)
-  let minCost = 0
-  for (let index = 0; index < generators.length; index++) minCost += generators[index].minCost
   const indexes = generators.map((_, index) => index)
-  return make(Model.makeGenerator(
-    minCost,
+  const product: Model.Generator<any> = Model.composeGenerator(
+    generators,
+    () => generators.reduce((sum, child) => sum + child.minCost, 0),
     (state) => {
       const order = indexes.length < 2 ? undefined : Model.shuffle(state, indexes)
       return Model.mapComputation(
-        Model.generateProduct(generators, state, order, minCost),
+        Model.generateProduct(generators, state, order, product.minCost),
         (samples) => {
           if (samples === undefined) return Model.discarded
           return Model.productSample(samples, (samples) => {
@@ -356,7 +361,8 @@ export function all(
         }
       )
     }
-  ))
+  )
+  return make(product)
 }
 
 function makeGenerationState(
@@ -429,7 +435,7 @@ function flatMapSample<A, B>(
 
 /** @internal */
 export function flatMap<A, B>(self: Arbitrary<A>, f: (value: A) => Arbitrary<B>): Arbitrary<B> {
-  return make(Model.makeGenerator(self.gen.minCost, (state) => {
+  return make(Model.composeGenerator([self.gen], () => self.gen.minCost, (state) => {
     if (!state.shrinks) {
       return Model.flatMapGeneration(self.gen.generate(state), (source) => {
         if (source._tag === "Discarded") return source

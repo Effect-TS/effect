@@ -11,6 +11,7 @@ import {
   Random,
   Result,
   Schema,
+  SchemaAST,
   SchemaIssue,
   SchemaTransformation
 } from "effect"
@@ -159,6 +160,110 @@ describe("Arbitrary", { concurrent: false }, () => {
   })
 
   describe("schema", () => {
+    describe("onBefore", () => {
+      it.effect("customizes checked leaves and array lengths inside a class", () =>
+        Effect.gen(function*() {
+          const email = Schema.String.check(Schema.isMinLength(1, { identifier: "Email" }))
+          class Order extends Schema.Class<Order>("Order")({
+            email,
+            contacts: Schema.Array(email)
+          }) {}
+
+          const arbitrary = Arbitrary.schema(Order, {
+            onBefore: (ast, recur) => {
+              if (SchemaAST.resolveIdentifier(ast) === "Email") return Arbitrary.Constant("a@example.com")
+              if (ast._tag === "Arrays") return Arbitrary.array(recur(ast.rest[0]), { minLength: 2, maxLength: 2 })
+            }
+          })
+          const [order] = yield* Arbitrary.sampleEffect(arbitrary, { count: 1, size: 0 })
+          assert.instanceOf(order, Order)
+          assert.strictEqual(order.email, "a@example.com")
+          assert.deepStrictEqual(order.contacts, ["a@example.com", "a@example.com"])
+        }))
+
+      it.effect("recur projects codecs to their decoded AST through composed arbitraries", () =>
+        Effect.gen(function*() {
+          const arbitrary = Arbitrary.schema(Schema.Tuple([Schema.Number]), {
+            onBefore: (ast, recur) => {
+              if (ast._tag === "Number" && ast.encoding === undefined) return Arbitrary.Constant(42)
+              if (ast._tag === "Arrays") {
+                const item = recur(Schema.NumberFromString.ast).pipe(
+                  Arbitrary.map(Number),
+                  Arbitrary.filter(Number.isFinite),
+                  Arbitrary.filterMap(Result.succeed),
+                  Arbitrary.flatMap(Arbitrary.Constant)
+                )
+                return Arbitrary.all([item])
+              }
+            }
+          })
+          assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary, { count: 1 }), [[42]])
+        }))
+
+      it.effect("overrides a declaration before consulting its codec", () =>
+        Effect.gen(function*() {
+          const schema = Schema.declare<number>((u): u is number => typeof u === "number", {
+            toCodecArbitrary: () => {
+              throw new Error("unexpected default derivation")
+            }
+          })
+          const arbitrary = Arbitrary.schema(schema, { onBefore: () => Arbitrary.Constant(9) })
+          assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary, { count: 1 }), [9])
+        }))
+
+      it.effect("applies the original checks to generated values and shrink candidates", () =>
+        Effect.gen(function*() {
+          const schema = Schema.String.check(Schema.isMinLength(2))
+          const invalid = Arbitrary.schema(schema, { onBefore: () => Arbitrary.Constant("") })
+          const sampled = yield* Effect.result(Arbitrary.sampleEffect(invalid, { count: 1, maxDiscards: 0 }))
+          assert.isTrue(Result.isFailure(sampled))
+          const replacement = Arbitrary.schema(Schema.Literals(["long", "", "ok"]), {
+            onBefore: () => Arbitrary.Constant("long"),
+            shrink: (s) => s === "long" ? ["", "ok"] as const : []
+          })
+          const arbitrary = Arbitrary.schema(schema, { onBefore: () => replacement })
+          const seen: Array<string> = []
+          const result = yield* Arbitrary.checkEffect(arbitrary, (s) => {
+            seen.push(s)
+            return false
+          }, { runs: 1 })
+          assert.strictEqual(result._tag, "Falsified")
+          assert.deepStrictEqual(seen, ["long", "ok"])
+        }))
+
+      it.effect("preserves overrides on fixed and indexed values with overlapping constraints", () =>
+        Effect.gen(function*() {
+          const value = Schema.NonEmptyString
+          const schema = Schema.StructWithRest(Schema.Struct({ fixed: value }), [
+            Schema.Record(Schema.String, value),
+            Schema.Record(Schema.String, Schema.String.check(Schema.isMinLength(2)))
+          ]).check(Schema.isMinProperties(2))
+          const arbitrary = Arbitrary.schema(schema, {
+            onBefore: (ast) =>
+              ast._tag === "String" && ast.checks !== undefined ? Arbitrary.Constant("chosen") : undefined
+          })
+          const samples = yield* Arbitrary.sampleEffect(arbitrary, { count: 10, size: 0, seed: 1 })
+          for (const sample of samples) assert.deepStrictEqual(Object.values(sample), ["chosen", "chosen"])
+        }))
+
+      it.effect("derives deep suspensions through recur without overflowing", () =>
+        Effect.gen(function*() {
+          const arbitrary = Arbitrary.schema(makeSuspendChain(10000), {
+            onBefore: (ast, recur) => ast._tag === "Suspend" ? recur(ast.thunk()) : undefined
+          })
+          assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary, { count: 1 }), [null])
+        }))
+
+      it("rejects a recursive replacement with no finite generation path", () => {
+        const loop: Schema.Codec<unknown> = Schema.suspend(() => Schema.Array(loop))
+        assert.throws(() =>
+          Arbitrary.schema(loop, {
+            onBefore: (ast, recur) =>
+              ast._tag === "Arrays" ? Arbitrary.array(recur(ast.rest[0]), { minLength: 1 }) : undefined
+          }), /without a finite generation path/)
+      })
+    })
+
     it.effect("uses a custom Schema shrinker", () =>
       Effect.gen(function*() {
         const arbitrary = Arbitrary.schema(Schema.Literals(["large", "small"]), {
