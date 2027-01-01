@@ -29,8 +29,41 @@ import * as Stream from "effect/Stream"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 
-const classifyError = (cause: unknown, message: string, operation: string) =>
-  classifySqliteError(cause, { message, operation })
+const classifyError = (cause: unknown, message: string, operation: string) => {
+  const normalized = sqliteCauseWithErrno(cause)
+  const reason = classifySqliteError(normalized, { message, operation })
+  return normalized === cause
+    ? reason
+    : Object.defineProperty(reason, "cause", { value: cause, writable: true, configurable: true })
+}
+
+const sqliteCauseWithErrno = (cause: unknown): unknown => {
+  if (typeof cause !== "object" || cause === null || !("rawCode" in cause)) {
+    return cause
+  }
+  const rawCode = (cause as { readonly rawCode: unknown }).rawCode
+  const errno = "errno" in cause ? (cause as { readonly errno: unknown }).errno : undefined
+  if (typeof rawCode !== "number" || typeof errno === "number") {
+    return cause
+  }
+  // A caller-owned client may reject with a frozen error or a getter-backed
+  // wrapper, so classify through plain metadata that reads the original receiver.
+  const original = cause as {
+    readonly code?: unknown
+    readonly constraint?: unknown
+    readonly message?: unknown
+  }
+  const metadata: Record<string, unknown> = { errno: rawCode }
+  for (const key of ["code", "constraint", "message"] as const) {
+    if (key in original) {
+      Object.defineProperty(metadata, key, {
+        get: () => original[key],
+        enumerable: true
+      })
+    }
+  }
+  return metadata
+}
 
 /**
  * Runtime type identifier used to mark `LibsqlClient` values.
