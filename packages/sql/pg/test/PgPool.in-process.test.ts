@@ -637,6 +637,60 @@ describe("PgClient failed transaction cleanup", () => {
     return socket
   }
 
+  // A backend whose socket closes when it receives `statement`.
+  const closingBackend = (statement: string) => () => {
+    let startup = true
+    const socket = new Duplex({
+      read() {},
+      write(chunk: Buffer, _encoding, callback) {
+        if (startup) {
+          startup = false
+          queueMicrotask(() => socket.push(ready))
+        } else if (chunk.includes(statement)) {
+          queueMicrotask(() => socket.destroy())
+        } else if (chunk[0] === 0x50) {
+          queueMicrotask(() =>
+            socket.push(chunk.includes("SELECT") ? completed("SELECT 0", "I") : completed("BEGIN", "T"))
+          )
+        }
+        callback()
+      }
+    })
+    return socket
+  }
+
+  it.effect.each(
+    [
+      ["ROLLBACK", "body"],
+      ["ROLLBACK TO SAVEPOINT", "body"],
+      ["RELEASE SAVEPOINT", "SqlError"]
+    ] as const
+  )("fails with a typed error when the connection closes during %s", ([statement, expected]) =>
+    Effect.gen(function*() {
+      const sql = yield* PgClient.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: closingBackend(statement)
+      })
+      const body = expected === "body" ? Effect.fail("body" as const) : Effect.void
+      const cause = yield* sql.withTransaction(statement === "ROLLBACK" ? body : sql.withTransaction(body)).pipe(
+        Effect.sandbox,
+        Effect.flip
+      )
+      assert.deepStrictEqual(
+        cause.reasons.map((reason) =>
+          Cause.isFailReason(reason) ? reason.error === "body" ? "body" : reason.error._tag : reason._tag
+        ),
+        [expected]
+      )
+      // Runs on a new session.
+      yield* sql`SELECT 1`
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Reactivity.layer)
+    ))
+
   it.effect("does not reuse a session left in an aborted transaction", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.make({ username: "test", maxConnections: 1, prepare: false, stream: abortingBackend })

@@ -231,11 +231,7 @@ describe("MysqlClient", () => {
           return yield* Fiber.await(transaction)
         }))
 
-        assert.isTrue(
-          Exit.isFailure(exit) && (outcome === "rollback failed"
-            ? Cause.hasInterrupts(exit.cause)
-            : Cause.hasInterruptsOnly(exit.cause))
-        )
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
         assert.deepStrictEqual(log, ["BEGIN", "kill 7", ...cleanup, "release"])
       }))
   })
