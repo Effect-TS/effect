@@ -1430,16 +1430,14 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
 export const takeAll = <A>(self: Subscription<A>): Effect.Effect<Arr.NonEmptyArray<A>> =>
   takeBatch(self, 1, Number.POSITIVE_INFINITY) as Effect.Effect<Arr.NonEmptyArray<A>>
 
-// `taken` holds the messages removed so far. It is only mutated when non-empty,
-// so the effect can run again when it starts empty.
 const takeBatch = <A>(
   self: Subscription<A>,
   min: number,
-  max: number,
-  taken: Array<A> = []
+  max: number
 ): Effect.Effect<Array<A>> =>
-  core.withFiber((fiber) => self.shutdownFlag.current ? Effect.interrupt : takeAvailable(self, fiber, min, max, taken))
+  core.withFiber((fiber) => self.shutdownFlag.current ? Effect.interrupt : takeAvailable(self, fiber, min, max, []))
 
+// `taken` holds the messages removed so far.
 const takeAvailable = <A>(
   self: Subscription<A>,
   fiber: FiberImpl,
@@ -1447,30 +1445,47 @@ const takeAvailable = <A>(
   max: number,
   taken: Array<A>
 ): Effect.Effect<Array<A>> => {
-  taken = appendAll(taken, self.replayWindow.takeN(max - taken.length))
-  const polled = self.pollers.length === 0 && taken.length < max
-    ? self.subscription.pollUpTo(max - taken.length)
-    : []
-  if (polled.length > 0) {
-    taken = appendAll(taken, polled)
-    self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-  }
-  if (taken.length >= min) {
-    // Deliver in the step that removed the messages, as an interruption before
-    // the next step would lose them.
-    return internalEffect.deliverExit(core.exitSucceed(taken), fiber)
-  } else if (polled.length > 0) {
-    // Publishers may have added more messages. Continue in a new step, so that an
-    // interruption applies before removing them.
-    return takeBatch(self, min, max, taken)
+  while (true) {
+    taken = appendAll(taken, self.replayWindow.takeN(max - taken.length))
+    const polled = self.pollers.length === 0 && taken.length < max
+      ? self.subscription.pollUpTo(max - taken.length)
+      : []
+    if (polled.length > 0) {
+      taken = appendAll(taken, polled)
+      self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
+    }
+    if (taken.length >= min) {
+      // Deliver in the step that removed the messages, as an interruption before
+      // the next step would lose them.
+      return internalEffect.deliverExit(core.exitSucceed(taken), fiber)
+    } else if (polled.length === 0) {
+      break
+    }
+    // Publishers may have added more messages. Take them in this step, as an
+    // interruption between steps would lose the messages taken so far.
   }
   const wait = Effect.flatMap(
-    take(self),
+    pollForItem(self, taken),
     (message) => takeAvailable(self, fiber, min, max, appendAll(taken, [message]))
   )
-  // Start waiting in this step. After a yield, `take` could find new messages
-  // and remove one on its own, instead of the batch removing them together.
-  return (wait as any)[core.evaluate](fiber)[core.evaluate](fiber)
+  // Start waiting in this step. After a yield, new messages could be removed one
+  // at a time, instead of the batch removing them together.
+  const next = (wait as any)[core.evaluate](fiber)[core.evaluate](fiber)
+  return core.isExit(next) ? internalEffect.deliverExit(next as Exit.Exit<any>, fiber) : next
+}
+
+// Returns messages to the front of the subscription, for waiting takes first.
+const putBack = <A>(self: Subscription<A>, messages: Array<A>): void => {
+  if (messages.length === 0 || self.shutdownFlag.current) return
+  messages = messages.concat(self.replayWindow.takeAll())
+  // Assign all messages before resuming a take, which can publish or take more.
+  const pollers = MutableList.takeN(self.pollers, messages.length)
+  const buffer = new ReplayBuffer<A>(messages.length)
+  buffer.offerAll(messages.slice(pollers.length))
+  ;(self as SubscriptionImpl<A>).replayWindow = new ReplayWindowImpl(buffer)
+  for (let i = 0; i < pollers.length; i++) {
+    Deferred.doneUnsafe(pollers[i], Exit.succeed(messages[i]))
+  }
 }
 
 // Avoids copying `that` when `self` is empty.
@@ -1482,7 +1497,8 @@ const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
   return self
 }
 
-const pollForItem = <A>(self: Subscription<A>) =>
+// `taken` holds the messages a waiting batch has removed so far.
+const pollForItem = <A>(self: Subscription<A>, taken: Array<A> = []) =>
   internalEffect.callbackNoSignal<A>((resume) => {
     if (self.shutdownFlag.current) return resume(Effect.interrupt)
     if (Option.isSome(self.ended.current)) return resume(Effect.succeed(self.ended.current.value))
@@ -1506,7 +1522,10 @@ const pollForItem = <A>(self: Subscription<A>) =>
     }
     if (deferred.effect) return resume(deferred.effect)
     deferred.resumes = [resume]
-    return Effect.sync(() => MutableList.remove(self.pollers, deferred))
+    return Effect.sync(() => {
+      MutableList.remove(self.pollers, deferred)
+      putBack(self, taken)
+    })
   }, self)
 
 /**
@@ -1559,6 +1578,18 @@ export const takeUpTo: {
  * subscription. Finite fractional bounds are rounded down, while `NaN` and
  * non-positive bounds are treated as `0`. Will suspend if the normalized
  * minimum number is not immediately available.
+ *
+ * **Details**
+ *
+ * If interrupted before reaching the minimum, the messages collected so far
+ * return to the front of the subscription, where waiting takes receive them
+ * first. They do not count toward the capacity of the `PubSub`.
+ *
+ * **Gotchas**
+ *
+ * Concurrent `takeBetween` calls waiting on the same subscription share incoming
+ * messages between them. If several are interrupted, no messages are lost, but
+ * they may return out of order.
  *
  * **Example** (Taking between a minimum and maximum)
  *
@@ -2491,7 +2522,7 @@ class SubscriptionImpl<in out A> implements Subscription<A> {
   readonly shutdownHook: Latch.Latch
   readonly shutdownFlag: MutableRef.MutableRef<boolean>
   readonly strategy: PubSub.Strategy<A>
-  readonly replayWindow: PubSub.ReplayWindow<A>
+  replayWindow: PubSub.ReplayWindow<A>
   readonly ended: MutableRef.MutableRef<Option.Option<A>>
 
   constructor(
