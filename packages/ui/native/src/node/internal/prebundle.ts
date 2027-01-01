@@ -223,7 +223,14 @@ export const prebundle = async (
       ) => [`.${platform}.${ext}`, `.native.${ext}`, `.${ext}`]),
       tsconfigPaths: true
     },
-    define: { "process.env.NODE_ENV": "\"production\"" },
+    define: {
+      "process.env.NODE_ENV": "\"production\"",
+      ...Object.fromEntries(
+        Object.entries(process.env)
+          .filter(([name, value]) => name.startsWith("EXPO_PUBLIC_") && value !== undefined)
+          .map(([name, value]) => [`process.env.${name}`, JSON.stringify(value)])
+      )
+    },
     build: {
       outDir,
       emptyOutDir: false,
