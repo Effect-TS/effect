@@ -1,4 +1,10 @@
-import { IndexedDb, IndexedDbDatabase, IndexedDbTable, IndexedDbVersion } from "@effect/platform-browser"
+import {
+  IndexedDb,
+  IndexedDbDatabase,
+  IndexedDbQueryBuilder,
+  IndexedDbTable,
+  IndexedDbVersion
+} from "@effect/platform-browser"
 import { afterEach, assert, describe, it } from "@effect/vitest"
 import {
   Array,
@@ -1617,6 +1623,104 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
       const api = yield* Db
       const error = yield* Effect.flip(api.from("todo").select().equals(1).first())
       assert.instanceOf(error, Cause.NoSuchElementError)
+    }).pipe(provideDb(Db))
+  })
+
+  it.effect("keeps withTransaction open for queries after clearAll", () => {
+    class Db extends IndexedDbDatabase.make(
+      V1,
+      Effect.fn(function*(api) {
+        yield* api.createObjectStore("todo")
+        yield* api.createObjectStore("user")
+        yield* api.from("todo").insert({ id: 1, title: "old", count: 1, completed: false })
+        yield* api.from("user").insert({
+          id: 1,
+          name: "alice",
+          email: "alice@example.com",
+          createdAt: DateTime.makeUnsafe(0)
+        })
+      })
+    ) {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      yield* api.withTransaction({ tables: ["todo", "user"], mode: "readwrite" })(
+        Effect.gen(function*() {
+          yield* api.clearAll
+          yield* api.from("todo").insert({ id: 2, title: "new", count: 2, completed: true })
+        })
+      )
+
+      assert.deepStrictEqual(yield* api.from("todo").select(), [
+        { id: 2, title: "new", count: 2, completed: true }
+      ])
+      assert.deepStrictEqual(yield* api.from("user").select(), [])
+    }).pipe(provideDb(Db))
+  })
+
+  it.effect("clearAll succeeds when the database has no tables", () => {
+    class Db extends IndexedDbDatabase.make(V1, (api) => api.clearAll) {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      yield* api.clearAll
+    }).pipe(provideDb(Db))
+  })
+
+  it.effect("rolls back clearAll when withTransaction fails", () => {
+    class Db extends IndexedDbDatabase.make(
+      V1,
+      Effect.fn(function*(api) {
+        yield* api.createObjectStore("todo")
+        yield* api.from("todo").insert({ id: 1, title: "keep", count: 1, completed: false })
+      })
+    ) {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      yield* Effect.result(
+        api.withTransaction({ tables: ["todo"], mode: "readwrite" })(
+          Effect.andThen(api.clearAll, Effect.fail("rollback"))
+        )
+      )
+
+      assert.deepStrictEqual(yield* api.from("todo").select(), [
+        { id: 1, title: "keep", count: 1, completed: false }
+      ])
+    }).pipe(provideDb(Db))
+  })
+
+  it.effect("fails clearAll without clearing when withTransaction is readonly or omits a table", () => {
+    class Db extends IndexedDbDatabase.make(
+      V1,
+      Effect.fn(function*(api) {
+        yield* api.createObjectStore("todo")
+        yield* api.createObjectStore("user")
+        yield* api.from("todo").insert({ id: 1, title: "keep", count: 1, completed: false })
+        yield* api.from("user").insert({
+          id: 1,
+          name: "alice",
+          email: "alice@example.com",
+          createdAt: DateTime.makeUnsafe(0)
+        })
+      })
+    ) {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db
+      const errors = [
+        yield* api.withTransaction({ tables: ["todo"], mode: "readwrite" })(Effect.flip(api.clearAll)),
+        yield* api.withTransaction({ tables: ["todo", "user"], mode: "readonly" })(Effect.flip(api.clearAll))
+      ]
+
+      for (const error of errors) {
+        assert.instanceOf(error, IndexedDbQueryBuilder.IndexedDbQueryError)
+        assert.equal(error.reason, "TransactionError")
+      }
+      assert.deepStrictEqual(yield* api.from("todo").select(), [
+        { id: 1, title: "keep", count: 1, completed: false }
+      ])
+      assert.equal((yield* api.from("user").select()).length, 1)
     }).pipe(provideDb(Db))
   })
 })
