@@ -134,7 +134,13 @@ describe("Generated", () => {
       Effect.gen(function*() {
         const metadata = { id: "response-1", model: "test/reasoning-model", created: 1 }
         const reasoningDetails = encrypted
-          ? [{ type: "reasoning.encrypted", data: "opaque-signature", format: "unknown" } as const]
+          ? [
+            {
+              type: "reasoning.encrypted",
+              data: "opaque-signature",
+              format: "google-vertex-meta-responses-v1"
+            } as const
+          ]
           : []
         const toolCalls = tool
           ? [{
