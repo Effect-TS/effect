@@ -2087,6 +2087,42 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
     }))
 })
 
+it.layer(TestServices)("HttpApiBuilder middleware order", (it) => {
+  it.effect("runs a middleware attached again once, at its last position", () =>
+    Effect.gen(function*() {
+      class CurrentUser extends Context.Service<CurrentUser, string>()("CurrentUser") {}
+      class Auth extends HttpApiMiddleware.Service<Auth, { provides: CurrentUser }>()("Auth") {}
+      class NeedsUser extends HttpApiMiddleware.Service<NeedsUser, { requires: CurrentUser }>()("NeedsUser") {}
+
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("test")
+          .add(HttpApiEndpoint.get("get", "/", { success: Schema.String }).middleware(Auth))
+          .middleware(NeedsUser)
+          .middleware(Auth)
+      )
+      const calls: Array<string> = []
+      const GroupLayer = HttpApiBuilder.group(Api, "test", (handlers) => handlers.handle("get", () => CurrentUser))
+      const AuthLayer = Layer.succeed(Auth)((effect) => {
+        calls.push("Auth")
+        return Effect.provideService(effect, CurrentUser, "user-1")
+      })
+      const NeedsUserLayer = Layer.succeed(NeedsUser)((effect) =>
+        Effect.flatMap(CurrentUser, (user) => {
+          calls.push(`NeedsUser(${user})`)
+          return effect
+        })
+      )
+
+      const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(
+        Effect.provide(GroupLayer),
+        Effect.provide([AuthLayer, NeedsUserLayer])
+      )
+
+      assert.strictEqual(yield* client.test.get(), "user-1")
+      assert.deepStrictEqual(calls, ["Auth", "NeedsUser(user-1)"])
+    }))
+})
+
 it.layer(TestServices)("HttpApiBuilder middleware error responses", (it) => {
   it.effect("encodes a middleware error through the response codec", () =>
     Effect.gen(function*() {
