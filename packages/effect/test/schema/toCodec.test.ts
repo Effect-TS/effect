@@ -3326,6 +3326,14 @@ line2</root>`
       )
     })
 
+    it("preserves whitespace normalized by XML readers", async () => {
+      await assertXml(
+        Schema.Struct({ "a\tb\nc\rd": Schema.String }),
+        { "a\tb\nc\rd": "line1\r\nline2\rline3\t" },
+        "<root>\n  <a_b_c_d data-name=\"a&#9;b&#10;c&#13;d\">line1&#13;\nline2&#13;line3\t</a_b_c_d>\n</root>"
+      )
+    })
+
     it("XML Reserved Names", async () => {
       await assertXml(
         Schema.String.annotate({ title: "xml" }),
