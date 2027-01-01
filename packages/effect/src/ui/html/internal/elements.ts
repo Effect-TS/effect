@@ -1,5 +1,13 @@
 /** Shared HTML element rules for the browser host and server serializer. */
 
+import type { AriaAttributes } from "../Html.ts"
+
+export type EventAttributeHint = "Use .on(event, message) for events"
+
+export type AttributeName<Name extends string> = Name extends `on${string}` ? EventAttributeHint
+  : Name extends `aria-${string}` ? keyof AriaAttributes
+  : Name
+
 /** A string property or a record passed to a builder cannot supply this key. */
 export const innerHtml = Symbol()
 

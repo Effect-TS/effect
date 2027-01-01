@@ -60,8 +60,8 @@
  *
  * `attr` and `attrs` check `role` against `AriaRole`, and `aria-*` names
  * and values against `AriaAttributes`, so `role="tab-panel"` or
- * `aria-checked="yes"` doesn't compile. Other names take any string. Write a
- * boolean state as `${open}`.
+ * `aria-checked="yes"` doesn't compile. They also reject literal names
+ * starting with lowercase `on`. Write a boolean state as `${open}`.
  *
  * SVG tags have builders of their own, such as `h.svg`, `h.path` and
  * `h.circle`, with `id`, `class`, `style`, events and children as on HTML
@@ -79,7 +79,26 @@
  * `by` attributes containing blocked URLs, and the entire `values` attribute
  * if any semicolon-separated item is blocked. These animation checks apply
  * regardless of `attributeName`. Scheme checks ignore case, ASCII controls
- * and spaces; relative URLs and other schemes pass through unchanged.
+ * and spaces. Relative URLs and other schemes pass through unchanged.
+ *
+ * The renderers never write attributes whose names start with `on` in any
+ * casing. This applies to HTML, SVG, custom elements and head tags. Use
+ * `.on(event, message)` for events. This rule also drops custom attributes
+ * such as `once` and `on-tap`. If the element exposes a corresponding
+ * property, set it with `prop` or a typed `Html.customElement` property.
+ *
+ * These checks do not sanitize markup. A helper that maps parsed markup to
+ * builder calls needs an allowlist of tags and attributes. Keep untrusted
+ * data out of the following inputs.
+ *
+ * - Tag names passed to `h.el`, which accepts `script`, `iframe`, `object`,
+ *   `embed`, `base` and `style`.
+ * - An `iframe`'s `srcdoc`. The server escapes the attribute, but the browser
+ *   parses its value as markup. Scripts can run in the page's origin unless
+ *   the frame has a `sandbox` that avoids combining `allow-scripts` with
+ *   `allow-same-origin`.
+ * - `style` values. CSS can change the page's appearance and trigger
+ *   network requests.
  *
  * **Example** (A controlled text field)
  *
@@ -1093,9 +1112,6 @@ export interface Attributes extends AriaAttributes {
   readonly [name: string]: string | undefined
 }
 
-type AttributeName<Name extends string> = Name extends `aria-${string}` ? keyof AriaAttributes
-  : Name
-
 /**
  * Index `Attributes` only for `role` and `aria-*` so custom names such as
  * `constructor` accept strings rather than inherited `Object` member types.
@@ -1110,12 +1126,12 @@ type AttributeValues<A> = {
 /** The keys of every member of `A`, where `keyof` keeps the shared ones. */
 type Keys<A> = A extends unknown ? keyof A : never
 
-type UnknownAria<A> = {
+type InvalidAttributes<A> = {
   readonly [
     K in Keys<A> as K extends keyof AriaAttributes ? never
-      : K extends `aria-${string}` ? K
+      : K extends `aria-${string}` | `on${string}` ? K
       : never
-  ]: never
+  ]: K extends `on${string}` ? { readonly [P in elements.EventAttributeHint]: never } : never
 }
 
 // ---------------------------------------------------------------------------
@@ -1545,7 +1561,7 @@ export interface VoidElement<
    * @since 4.2.0
    */
   attr<Name extends string>(
-    name: AttributeName<Name>,
+    name: elements.AttributeName<Name>,
     value: AttributeValue<Name>
   ): this
   /**
@@ -1553,7 +1569,7 @@ export interface VoidElement<
    *
    * @since 4.2.0
    */
-  attrs<A extends Attributes>(attributes: A & UnknownAria<A>): this
+  attrs<A extends Attributes>(attributes: A & InvalidAttributes<A>): this
 }
 
 /**

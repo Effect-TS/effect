@@ -232,6 +232,51 @@ describe("HtmlServer", { concurrent: false }, () => {
       }
     }).pipe(Effect.scoped))
 
+  it.effect("drops on* attributes but keeps srcdoc on the server, fresh client and hydrated client", () =>
+    Effect.gen(function*() {
+      const handlers: Record<string, string> = { onerror: "ignored", ONLOAD: "ignored", OnClick: "ignored" }
+      const srcdoc = "<p>Hi</p>"
+      const Page = Html.component({
+        name: "Handlers",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "data-on",
+        update: (_, message) => message,
+        view: (h, name) =>
+          h.div.children(
+            h.img.attr(name, "yes").attrs({ ONLOAD: "ignored", OnClick: "ignored" }),
+            h.el("svg").children(h.el("animate").attrs(handlers).attr("onBegin" as string, name)),
+            h.el("x-foo").attrs(handlers).attr("once" as string, name).prop("scrollTop", 0),
+            h.iframe.attr("srcdoc", srcdoc)
+          )
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Page, {})
+      assert.strictEqual(
+        rendered.html,
+        "<!--[/Handlers--><div><img data-on=\"yes\"><svg><animate></animate></svg><x-foo></x-foo>" +
+          "<iframe srcdoc=\"&lt;p&gt;Hi&lt;/p&gt;\"></iframe></div><!--]/Handlers-->"
+      )
+      for (const hydrate of [false, true]) {
+        const app = yield* container(hydrate ? rendered.html : "")
+        const before = app.firstElementChild
+        const root = yield* (hydrate
+          ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
+          : BrowserHost.mountEffect(Page, {}, app))
+        if (hydrate) assert.strictEqual(app.firstElementChild, before)
+        const names = () =>
+          Array.from(app.querySelectorAll("img, animate, x-foo"), (element) => element.getAttributeNames())
+        assert.strictEqual(app.querySelector("iframe")!.getAttribute("srcdoc"), srcdoc)
+        assert.deepStrictEqual(names(), [["data-on"], [], []])
+        root.send("onerror")
+        yield* tick
+        assert.deepStrictEqual(names(), [[], [], []])
+        root.send("data-on")
+        yield* tick
+        assert.deepStrictEqual(names(), [["data-on"], [], []])
+      }
+    }))
+
   it.effect("drops javascript: and vbscript: URLs on the server, fresh client and hydrated client", () =>
     Effect.gen(function*() {
       const Page = Html.component({
