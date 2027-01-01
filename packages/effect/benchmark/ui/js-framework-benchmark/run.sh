@@ -2,7 +2,7 @@
 # Runs krausest/js-framework-benchmark for Effect UI (built from this checkout), Foldkit, React, Vue,
 # Svelte, Solid and vanilla JS. See README.md.
 #
-# Run from the repository root, inside `nix develop`:
+# Run from the repository root, inside `devenv shell`:
 #
 #   packages/effect/benchmark/ui/js-framework-benchmark/run.sh <dir> [--count <n>] [--benchmark <prefix>...]
 #

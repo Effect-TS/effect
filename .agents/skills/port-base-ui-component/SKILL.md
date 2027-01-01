@@ -115,7 +115,8 @@ Work top to bottom. Put the notes from steps 1 to 3 in the PR description.
      tests, as the "Call shape" section of the conventions says.
    - Add a changeset with the `changesets` skill. The kit is
      `@stability experimental`, so a new component is `"effect": patch`.
-   - Run each of these from the repository root, with `nix develop -c`:
+   - Run each of these from the repository root, inside the devenv shell (or
+     prefixed with `devenv shell --`):
      `pnpm lint-fix`, `pnpm check`,
      `pnpm test --run packages/effect/test/ui/kit/<Name>.test.ts` (and the
      `Document` test),

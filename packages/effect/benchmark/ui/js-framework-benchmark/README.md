@@ -102,7 +102,7 @@ The React, Vue, Svelte, Solid and vanilla JS entries are the harness's own, inst
 
 ## Reproducing
 
-From the repository root, inside `nix develop`, with Chromium on `PATH` (or `$CHROMIUM` set):
+From the repository root, inside `devenv shell`, with Chromium on `PATH` (or `$CHROMIUM` set):
 
 ```sh
 pnpm install

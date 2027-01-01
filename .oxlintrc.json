@@ -18,7 +18,6 @@
     "!.agents/**/*",
     "!.changeset",
     "!.changeset/**/*",
-    "!.envrc",
     "!.github",
     "!.github/**/*",
     "!.gitignore",

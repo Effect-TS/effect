@@ -13,7 +13,7 @@ pnpm pods     # pod install in macos/
 pnpm macos    # react-native run-macos: builds the Debug app, starts Metro and launches it
 ```
 
-In the Nix development shell, put Apple's tools on the path and clear the compiler overrides before building:
+In the devenv shell, put Apple's tools on the path and clear the compiler overrides before building:
 
 ```sh
 export PATH="/usr/bin:$PATH"

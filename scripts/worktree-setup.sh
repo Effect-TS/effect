@@ -1,8 +1,7 @@
 #!/bin/bash
 
 # install dependencies
-direnv allow
-corepack install
+devenv allow
 pnpm install
 
 # setup repositories
