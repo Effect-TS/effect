@@ -433,6 +433,27 @@ export interface Range {
 export const lowest = (range: Range): number => range.min ?? Number.MIN_SAFE_INTEGER
 export const highest = (range: Range): number => range.max ?? Number.MAX_SAFE_INTEGER
 
+// A step that would pass `min` or `max` stops on the last value in range that
+// is still on the step, or stays put when that value would not move further.
+export const steppedWithin = (
+  value: number,
+  from: number,
+  step: number,
+  range: Range
+): number => {
+  const min = lowest(range)
+  const max = highest(range)
+  const size = Math.abs(step)
+  if (size === 0 || (value >= min && value <= max)) return value
+  const base = range.min ?? 0
+  if (value > max) {
+    const aligned = snapped(max, base, size, false)
+    return aligned >= min && aligned <= max && aligned > from ? aligned : from
+  }
+  const aligned = snapped(min, base, -size, false)
+  return aligned >= min && aligned <= max && aligned < from ? aligned : from
+}
+
 export const validated = (
   value: number,
   range: Range,

@@ -231,6 +231,7 @@ import {
   parseNumber,
   type Range,
   rounded,
+  steppedWithin,
   typingOf,
   validated
 } from "./internal/number.ts"
@@ -637,7 +638,7 @@ const stepBy = (
 ): Change => {
   if (from === null) return setValue(model, s, 0, reason)
   const size = amountOf(s, modifiers)
-  return setValue(model, s, from + amount * size, reason, {
+  return setValue(model, s, steppedWithin(from + amount * size, from, size, s), reason, {
     step: size * Math.sign(amount),
     small: modifiers.alt
   })
