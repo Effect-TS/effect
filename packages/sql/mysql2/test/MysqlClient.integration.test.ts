@@ -263,6 +263,46 @@ describe("MysqlClient", () => {
         }))
         assert.deepStrictEqual(log, ["BEGIN", "COMMIT", "connection destroyed", "release"])
       }))
+
+    it.effect.each(["RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT"])(
+      "ends the outer transaction when an unanswered %s closed its connection",
+      (stalled) =>
+        Effect.gen(function*() {
+          const log: Array<string> = []
+          const waiting = Latch.makeUnsafe()
+          mockPool(log, new EventEmitter(), {
+            query(sql, callback) {
+              log.push(sql)
+              if (sql.startsWith(stalled)) waiting.openUnsafe()
+              else callback(null, [])
+            },
+            release: () => log.push("release")
+          })
+
+          yield* withMockClient(Effect.gen(function*() {
+            const sql = yield* MysqlClient.MysqlClient
+            const outer = yield* Effect.forkDetach(sql.withTransaction(Effect.gen(function*() {
+              const inner = yield* Effect.forkChild(
+                sql.withTransaction(stalled === "RELEASE SAVEPOINT" ? Effect.void : Effect.fail("body"))
+              )
+              yield* waiting.await
+              yield* Effect.forkChild(Fiber.interrupt(inner), { startImmediately: true })
+              yield* TestClock.adjust("5 seconds")
+              yield* Fiber.await(inner)
+            })))
+            yield* waiting.await
+            yield* Effect.promise(() => new Promise((resolve) => setImmediate(() => setImmediate(resolve))))
+            yield* TestClock.adjust("1 minute")
+
+            // Polled, as awaiting would hang the test when the transaction does.
+            const exit = outer.pollUnsafe()
+            assert.isDefined(exit, `the outer transaction is still waiting: ${log.join(", ")}`)
+            assert.isTrue(exit !== undefined && Exit.isFailure(exit) && !Cause.hasDies(exit.cause))
+          }))
+          assert.notInclude(log, "COMMIT")
+          assert.deepStrictEqual(log.slice(-2), ["connection destroyed", "release"])
+        })
+    )
   })
 })
 

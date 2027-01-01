@@ -462,6 +462,19 @@ export const make = (
         begin: (conn, statement, restore) => restore(begin(conn, statement)),
         // A destroyed connection has no transaction left to roll back.
         isTransaction: (conn) => !destroyedConnections.has((conn as ConnectionImpl).conn),
+        // An unanswered statement keeps the permit of the connection it closed, so
+        // COMMIT would wait for it forever.
+        commit: (conn) =>
+          destroyedConnections.has((conn as ConnectionImpl).conn)
+            ? Effect.fail(
+              new SqlError({
+                reason: new UnknownError({
+                  cause: undefined,
+                  message: "MysqlClient: the transaction's connection was closed"
+                })
+              })
+            )
+            : Effect.asVoid(conn.executeUnprepared("COMMIT", [], undefined)),
         // A connection whose ROLLBACK failed may still be in its transaction,
         // so it is closed rather than returned to the pool.
         rollback: (conn) =>
