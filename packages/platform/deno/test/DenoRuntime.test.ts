@@ -5,14 +5,15 @@ import { fileURLToPath } from "node:url"
 
 const fixture = fileURLToPath(new URL("fixtures/deno-runtime.ts", import.meta.url))
 
-const runFixture = (mode: string, signal: NodeJS.Signals) =>
+const runFixture = (mode: string, signal: "SIGINT" | "SIGTERM") =>
   Effect.callback<{ code: number | null; signal: NodeJS.Signals | null; stdout: string }>((resume) => {
     const child = spawn(Deno.execPath(), [fixture, mode], { stdio: ["ignore", "pipe", "inherit"] })
     let stdout = ""
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (data) => {
       stdout += data
-      if (stdout === "ready\n") child.kill(signal)
+      // Deno's `child.kill` makes `close` report the signal even if the child exits normally.
+      if (stdout === "ready\n") Deno.kill(child.pid!, signal)
     })
     child.on("close", (code, signal) => resume(Effect.succeed({ code, signal, stdout })))
     return Effect.sync(() => child.kill("SIGKILL"))
@@ -37,6 +38,6 @@ describe.skipIf(Deno.build.os === "windows")("DenoRuntime.runMain", { timeout: 3
   it.effect("reraiseSignal falls back to the teardown code when the process survives", () =>
     Effect.gen(function*() {
       const result = yield* runFixture("listener", "SIGTERM")
-      assert.deepStrictEqual(result, { code: 130, signal: null, stdout: "ready\nfinalized\n" })
+      assert.deepStrictEqual(result, { code: 42, signal: null, stdout: "ready\nfinalized\n" })
     }))
 })

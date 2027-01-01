@@ -37,6 +37,6 @@ describe.skipIf(process.platform === "win32")("NodeRuntime.runMain", { timeout: 
   it.effect("reraiseSignal falls back to the teardown code when the process survives", () =>
     Effect.gen(function*() {
       const result = yield* runFixture("listener", "SIGTERM")
-      assert.deepStrictEqual(result, { code: 130, signal: null, stdout: "ready\nfinalized\n" })
+      assert.deepStrictEqual(result, { code: 42, signal: null, stdout: "ready\nfinalized\n" })
     }))
 })

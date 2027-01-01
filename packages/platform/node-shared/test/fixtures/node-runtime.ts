@@ -8,9 +8,14 @@ if (mode === "listener") {
 }
 
 NodeRuntime.runMain(
-  Effect.sync(() => console.log("ready")).pipe(
+  // Yield first, so `runMain` is listening for signals before the parent sends one.
+  Effect.yieldNow.pipe(
+    Effect.andThen(Effect.sync(() => console.log("ready"))),
     Effect.andThen(Effect.never),
     Effect.ensuring(Effect.sync(() => console.log("finalized")))
   ),
-  { reraiseSignal: mode !== "default" }
+  mode === "default" ? undefined : {
+    reraiseSignal: true,
+    teardown: mode === "listener" ? (_exit, onExit) => onExit(42) : undefined
+  }
 )
