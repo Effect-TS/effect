@@ -225,7 +225,7 @@ import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
 import { attrSelector, flag, visuallyHidden, withStyle } from "./internal/attributes.ts"
-import { activeOf, focusVisible, listenTrees } from "./internal/dom.ts"
+import { activeOf, focusVisible, isElement, listenTrees } from "./internal/dom.ts"
 import { isHover, lateClick, onHover } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
 import {
@@ -556,6 +556,17 @@ const TrackToast = Mount.makeStream(
 
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
 const rootAttr = "data-toast-root"
+const closingToast = `[${rootAttr}][data-ending-style]`
+
+// Matches any provider's closing toast, including across shadow roots.
+const inClosingToast = (element: Element): boolean => {
+  for (let current: Element | null = element; current !== null;) {
+    if (current.closest(closingToast) !== null) return true
+    const root = current.getRootNode() as Partial<ShadowRoot>
+    current = root.nodeType === 11 && isElement(root.host) ? root.host : null
+  }
+  return false
+}
 
 // Tracks viewport focus, hover and taps across document and shadow trees.
 // Also restores focus after a toast closes and handles F6 navigation.
@@ -600,11 +611,22 @@ const TrackViewport = Mount.makeStream(
         // Where focus was before it entered the viewport, by F6, Tab or a
         // press, while it's still in the page.
         let previous: HTMLElement | null = null
+        let restoring = false
         const restore = (): boolean => {
-          if (previous === null || !previous.isConnected) return false
-          if (previous === document.body) {
-            focusedElement()?.blur()
-          } else previous.focus({ preventScroll: true })
+          if (restoring || previous === null) return false
+          if (!previous.isConnected || inClosingToast(previous)) {
+            previous = null
+            return false
+          }
+          const target = previous
+          restoring = true
+          try {
+            if (target === document.body) {
+              focusedElement()?.blur()
+            } else target.focus({ preventScroll: true })
+          } finally {
+            restoring = false
+          }
           const restored = !inside()
           if (restored) previous = null
           return restored
@@ -638,7 +660,8 @@ const TrackViewport = Mount.makeStream(
               if (restore()) event.preventDefault()
             } else if (count > 0) {
               event.preventDefault()
-              previous = focusedElement()
+              const from = focusedElement()
+              previous = from !== null && !inClosingToast(from) ? from : null
               node.focus(
                 { preventScroll: true, focusVisible: true } as FocusOptions
               )
@@ -659,7 +682,8 @@ const TrackViewport = Mount.makeStream(
         const onFocusIn = (event: FocusEvent) => {
           const from = event.relatedTarget as HTMLElement | null
           if (
-            previous === null && from !== null && !node.contains(from)
+            !restoring && previous === null && from !== null &&
+            !node.contains(from) && !inClosingToast(from)
           ) previous = from
           const closing = closingRoot(event.target as Element)
           if (closing !== null) {

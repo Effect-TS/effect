@@ -560,6 +560,126 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t4"))
     }))
 
+  it.effect("closing toasts in two providers does not recurse when restoring focus", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const { finish } = yield* holdExits
+      const TwoProviders = Html.component({
+        name: "TwoProviders",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          h.div(
+            ...(["left", "right"] as const).map((side) =>
+              h.div.attr("data-side", side).children(
+                Page(h, { key: side, props: { timeout: 0 } })
+              )
+            )
+          )
+      })
+      const host = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove())
+      )
+      yield* BrowserHost.mountEffect(TwoProviders, {}, host)
+      yield* tick
+
+      const inSide = (side: "left" | "right", selector: string) =>
+        host.querySelector<HTMLElement>(`[data-side="${side}"] ${selector}`)!
+
+      // Closing right while left is focused returns focus to left, then closing
+      // left before right finishes exiting must leave focus on the page.
+      inSide("left", "#post").click()
+      inSide("right", "#post").click()
+      yield* tick
+      const leftT1 = inSide("left", "#t1")
+      const rightT1 = inSide("right", "#t1")
+      leftT1.focus()
+      const rightClose1 = inSide("right", "#close-t1")
+      rightClose1.focus()
+      rightClose1.click()
+      yield* tick
+      assert.isTrue(rightT1.hasAttribute("data-ending-style"))
+      assert.strictEqual(document.activeElement, leftT1)
+
+      const leftClose1 = inSide("left", "#close-t1")
+      leftClose1.focus()
+      leftClose1.click()
+      yield* tick
+      assert.isTrue(leftT1.hasAttribute("data-ending-style"))
+      assert.strictEqual(document.activeElement, document.body)
+
+      // When the remembered previous toast in the other provider begins closing
+      // after focus moved away from it, closing the current toast must not
+      // bounce focus back into that closing toast.
+      inSide("left", "#post").click()
+      inSide("right", "#post").click()
+      yield* tick
+      const leftT2 = inSide("left", "#t2")
+      const rightT2 = inSide("right", "#t2")
+      rightT2.focus()
+      leftT2.focus()
+      inSide("right", "#drop").click()
+      yield* tick
+      assert.isTrue(rightT2.hasAttribute("data-ending-style"))
+      assert.strictEqual(document.activeElement, leftT2)
+      press(leftT2, "Escape")
+      yield* tick
+      assert.isTrue(leftT2.hasAttribute("data-ending-style"))
+      assert.strictEqual(document.activeElement, document.body)
+
+      // A closing toast reached through a nested shadow root is also skipped.
+      inSide("left", "#post").click()
+      inSide("right", "#post").click()
+      yield* tick
+      const leftT3 = inSide("left", "#t3")
+      const rightT3 = inSide("right", "#t3")
+      const shadowButton = rightT3.appendChild(document.createElement("div"))
+        .attachShadow({ mode: "open" })
+        .appendChild(document.createElement("button"))
+      leftT3.focus()
+      shadowButton.focus()
+      inSide("right", "#drop").click()
+      yield* tick
+      assert.isTrue(rightT3.hasAttribute("data-ending-style"))
+      assert.strictEqual(document.activeElement, leftT3)
+      press(leftT3, "Escape")
+      yield* tick
+      assert.isTrue(leftT3.hasAttribute("data-ending-style"))
+      assert.strictEqual(document.activeElement, document.body)
+
+      // A focus listener on the previous target that bounces focus back into a
+      // closing toast cannot cause unbounded recursion either.
+      const bounce = host.appendChild(document.createElement("button"))
+      let bounced = 0
+      inSide("left", "#post").click()
+      yield* tick
+      const leftT4 = inSide("left", "#t4")
+      bounce.addEventListener("focus", () => {
+        if (leftT4.hasAttribute("data-ending-style")) {
+          bounced += 1
+          leftT4.focus()
+        }
+      })
+      bounce.focus()
+      leftT4.focus()
+      press(leftT4, "Escape")
+      yield* tick
+      assert.strictEqual(bounced, 1)
+      assert.isTrue(leftT4.hasAttribute("data-ending-style"))
+      assert.strictEqual(document.activeElement, document.body)
+
+      finish()
+      yield* tick
+      assert.isNull(host.querySelector("#t1"))
+      assert.isNull(host.querySelector("#t2"))
+      assert.isNull(host.querySelector("#t3"))
+      assert.isNull(host.querySelector("#t4"))
+    }))
+
   it.effect("a tap neither pauses the timers nor resumes them under the mouse", () =>
     Effect.gen(function*() {
       const { byId, region } = yield* mountPage(200)
