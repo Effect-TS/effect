@@ -5749,7 +5749,7 @@ const buildCache = (
     let byKey = index.get(def.name)
     if (byKey === undefined) index.set(def.name, byKey = new Map())
     byKey.set(argsKey, entry)
-    entities?.attach(invalidations, entry)
+    entities?.attach(invalidations, entry, applyPatch)
     if (adopting && def.persist) unrestored.add(entry)
     return entry
   }
@@ -5864,7 +5864,7 @@ const buildCache = (
   const setResult = (entry: Entry, result: Settled, settledAt: number): void => {
     entry.result = result
     entry.settledAt = settledAt
-    entities?.attach(invalidations, entry)
+    entities?.attach(invalidations, entry, applyPatch)
     entry.staleMs = evaluateStaleTime(entry, result)
     entry.interval = undefined
   }
@@ -5917,7 +5917,7 @@ const buildCache = (
    * `clearSuccess` removed hears of it.
    */
   const emit = (entry: Entry): void => {
-    entities?.attach(invalidations, entry)
+    entities?.attach(invalidations, entry, applyPatch)
     if (entry.watchers.size === 0) return
     const server = view(entry)
     const more = moreOf(entry)
@@ -6330,12 +6330,12 @@ const buildCache = (
     entry.invalidated = false
     if (result._tag === "Success") entry.obsolete = false
     save(entry, result)
+    confirmHeld(entry)
     setResult(entry, result, now())
     entry.restarts = 0
     entry.heldRestart = false
     entry.hydrated = false
     entry.handoff = false
-    confirmHeld(entry)
     scheduleInterval(entry)
   }
   /**
@@ -7323,7 +7323,12 @@ const buildCache = (
       const success = exit._tag === "Success"
       if (exit._tag !== "Stopped") clearExpired(targets)
       if (!success) {
-        for (const entry of run.entries) entry.patches = entry.patches.filter((patch) => patch.run !== run)
+        for (const entry of run.entries) {
+          entry.patches = entry.patches.filter((patch) => patch.run !== run)
+          // A rollback can reveal another run's target. Its live patch must
+          // hold back refetch or eviction before invalidation checks the entry.
+          entities?.attach(invalidations, entry, applyPatch)
+        }
       }
       const skipped = new Set<Entry>()
       const fresh = success ? applyWrites(run, exit.writes, skipped, declared) : undefined
@@ -7710,7 +7715,7 @@ const buildCache = (
     entry.settledAt = now()
     entry.invalidated = true
     afterQuiet(entry)
-    entities?.attach(invalidations, entry)
+    entities?.attach(invalidations, entry, applyPatch)
     return true
   }
 

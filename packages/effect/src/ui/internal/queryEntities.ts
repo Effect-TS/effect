@@ -336,14 +336,20 @@ const begin = (cache: Cache, run: Run, optimistic: ReadonlyArray<Query.Patch>) =
   runs.set(run, patches)
 }
 
-const attach = (cache: Cache, entry: Entry) => {
+const attach = (
+  cache: Cache,
+  entry: Entry,
+  applyPatch: (patch: Query.Patch, def: Entry["def"], args: unknown, value: unknown) => unknown
+) => {
   const runs = pending.get(cache)
   if (!runs?.size) return
   const success = successOf(entry.result)
-  if (!success) return
+  if (!success || !plan(entry.def.success).visit) return
   // Merge by issue and declared position. A request patch can remove or
   // reintroduce a record, and the same patch object can occur more than once.
   let i = 0
+  let applied = 0
+  let value = success.value
   for (const [run, patches] of runs) {
     for (const { patch, position } of patches) {
       while (i < entry.patches.length) {
@@ -353,7 +359,19 @@ const attach = (cache: Cache, entry: Entry) => {
       }
       const current = entry.patches[i]
       if (current?.run === run && current.position === position) continue
-      if (!matches(entry.def.success, success.value, patch)) continue
+      // A rollback can change what earlier patches produce. Replay only the
+      // prefix needed to match a missing occurrence, once per attachment pass.
+      while (applied < i) {
+        try {
+          value = applyPatch(entry.patches[applied].patch, entry.def, entry.args, value)
+          applied++
+        } catch {
+          // As in patchedViewOf, drop a patch that throws on replay.
+          entry.patches.splice(applied, 1)
+          i--
+        }
+      }
+      if (!matches(entry.def.success, value, patch)) continue
       entry.patches.splice(i, 0, { run, patch, position })
       run.entries.add(entry)
     }

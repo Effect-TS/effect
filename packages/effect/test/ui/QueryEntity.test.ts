@@ -544,6 +544,32 @@ describe("QueryEntity", () => {
       assert.deepStrictEqual(AsyncResult.getOrThrow((yield* TestQuery.entry(Available, {}))!.view), expected)
     }).pipe(Effect.provide(Layer.merge(cacheLayer, Available.toLayer(() => Effect.succeed([b]))))))
 
+  it.effect("replays request and record patches in order when an earlier removal rolls back", () =>
+    Effect.gen(function*() {
+      yield* Available.get({})
+      yield* Catalog.get(first)
+      yield* save({
+        optimistic: [Available.patch({}, () => []), Catalog.patch(first, () => [])],
+        fail: true,
+        delay: 10
+      })
+      const replace = Available.patch({}, (rows) => rows.map((row) => row.id === "b" ? a : row))
+      yield* save({ optimistic: [replace, hold], delay: 20 })
+      const visible = Effect.map(TestQuery.entry(Available, {}), (entry) => AsyncResult.getOrThrow(entry!.view))
+      assert.deepStrictEqual(yield* visible, [])
+      yield* tick
+      const expected = [{ ...a, copies: 0 }]
+      assert.deepStrictEqual(yield* visible, expected)
+      // The pending hold also keeps the idle catalog alive across invalidation.
+      const catalog = yield* TestQuery.entry(Catalog, first)
+      assert.isDefined(catalog)
+      assert.deepStrictEqual(AsyncResult.getOrThrow(catalog.view), expected)
+    }).pipe(Effect.provide(Layer.mergeAll(
+      cacheLayer,
+      Available.toLayer(() => Effect.succeed([b])),
+      Catalog.toLayer(() => Effect.succeed([a]))
+    ))))
+
   it.effect("skips a record patch between removal and reinsertion of the same album", () =>
     Effect.gen(function*() {
       yield* Available.get({})
