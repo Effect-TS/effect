@@ -21,6 +21,7 @@ import * as RcRef from "effect/RcRef"
 import type * as Scope from "effect/Scope"
 import * as Terminal from "effect/Terminal"
 import * as readline from "node:readline"
+import { Transform } from "node:stream"
 
 /**
  * Creates a scoped process-backed `Terminal` using Node `readline`, enabling
@@ -36,6 +37,8 @@ export const make: (
 ) => Effect.Effect<Terminal.Terminal, never, Scope.Scope> = Effect.fnUntraced(
   function*(shouldQuit: (input: Terminal.UserInput) => boolean = defaultShouldQuit) {
     const lines = yield* Queue.make<string, Cause.Done>()
+    let keyReaders = 0
+    let lineReaders = 0
 
     // stdin "end" fires once per process, so remember end-of-input for readers
     // created after the event (Bun never sets `readableEnded`).
@@ -67,24 +70,34 @@ export const make: (
       acquire: Effect.acquireRelease(
         Effect.sync(() => {
           const stdin = getStdin()
-          const rl = readline.createInterface({ input: stdin, escapeCodeTimeout: 50 })
+          // Filter before readline can retain a partial line from a key reader.
+          const input = new Transform({
+            transform(chunk, _, callback) {
+              callback(null, keyReaders === 0 || lineReaders > 0 ? chunk : undefined)
+            }
+          })
+          const rl = readline.createInterface({ input, escapeCodeTimeout: 50 })
           const onLine = (line: string) => Queue.offerUnsafe(lines, line)
           const onClose = () => {
             readlineActive = false
             Queue.endUnsafe(lines)
           }
           readlineActive = true
+          stdin.pipe(input)
           readline.emitKeypressEvents(stdin, rl)
           rl.on("line", onLine)
           rl.once("close", onClose)
-          return { rl, onClose, onLine }
+          return { stdin, input, rl, onClose, onLine }
         }),
-        ({ rl, onClose, onLine }) =>
+        ({ stdin, input, rl, onClose, onLine }) =>
           Effect.sync(() => {
             readlineActive = false
             rl.off("line", onLine)
             rl.off("close", onClose)
+            stdin.pause()
+            stdin.unpipe(input)
             rl.close()
+            input.destroy()
             if (inputEnded) {
               Queue.endUnsafe(lines)
             }
@@ -145,26 +158,35 @@ export const make: (
       }
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
+          keyReaders--
           clearInterval(keepAlive)
           stdin.off("keypress", handleKeypress)
           stdin.off("end", handleEnd)
         })
       )
+      keyReaders++
       stdin.on("keypress", handleKeypress)
       if (inputEnded) {
         handleEnd()
       } else {
-        yield* RcRef.get(rlRef)
+        // When both refs go idle, pause stdin before restoring cooked mode on Windows.
         yield* RcRef.get(rawModeRef)
+        yield* RcRef.get(rlRef)
         stdin.once("end", handleEnd)
       }
       return queue as Queue.Dequeue<Terminal.UserInput, Cause.Done>
     })
 
+    const takeLine = Effect.acquireUseRelease(
+      Effect.sync(() => lineReaders++),
+      () => Effect.scoped(Effect.andThen(RcRef.get(rlRef), Queue.take(lines))),
+      () => Effect.sync(() => lineReaders--)
+    )
+
     const readLine = Effect.suspend(() =>
       Queue.poll(lines).pipe(
         Effect.flatMap(Option.match({
-          onNone: () => Effect.scoped(Effect.andThen(RcRef.get(rlRef), Queue.take(lines))),
+          onNone: () => takeLine,
           onSome: Effect.succeed
         })),
         Effect.mapError(() => new Terminal.QuitError({}))

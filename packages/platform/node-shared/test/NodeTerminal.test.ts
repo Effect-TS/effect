@@ -138,6 +138,10 @@ describe("NodeTerminal", { concurrent: false, timeout: 15_000 }, () => {
     assertResult("read-lines", "first\nsecond\n", "{\"first\":\"first\",\"second\":\"second\"}")
   })
 
+  it("does not return a prompt's answer from readLine", () => {
+    assertResult("prompt-then-read-line", "Ada\n", "\"QuitError\"")
+  })
+
   it("fails readLine with QuitError when stdin ended before initialization", () => {
     assertResult("read-line-after-end", "", "\"QuitError\"")
   })
