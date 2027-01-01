@@ -143,6 +143,7 @@ const Page = Html.component({
                   "Option"
                 ),
                 h.input.attr("id", "field"),
+                props.keyboard ? h.textarea.attr("id", "other-field") : undefined,
                 props.scroll
                   ? h.div.attrs({ id: "scroller", style: "overflow-y:auto" })
                     .children("Long")
@@ -230,6 +231,9 @@ const touch = (target: Element, type: string, x: number, y: number) => {
     ? []
     : [{ clientX: x, clientY: y, identifier: 1, target }]
   Object.defineProperty(event, "touches", { value: points })
+  Object.defineProperty(event, "changedTouches", {
+    value: [{ clientX: x, clientY: y, identifier: 1, target }]
+  })
   Object.defineProperty(event, "timeStamp", { value: time })
   retarget(event, target)
   target.dispatchEvent(event)
@@ -676,6 +680,54 @@ describe("Drawer in a document", { concurrent: false }, () => {
       document.getElementById("button")!.focus()
       yield* tick
       assert.strictEqual(inset(), "")
+    }))
+
+  it.effect("lets direct text-field taps place the caret and forwards taps just beside the field", () =>
+    Effect.gen(function*() {
+      const { visual } = yield* visualViewport
+      yield* mount({ keyboard: true })
+      const field = document.getElementById("field")!
+      const otherField = document.getElementById("other-field")!
+      const button = document.getElementById("button")!
+      const handle = document.getElementById("handle")!
+      let clicks = 0
+      field.addEventListener("click", () => clicks++)
+      const previous = Object.getOwnPropertyDescriptor(document, "elementFromPoint")
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Object.defineProperty(document, "elementFromPoint", {
+            configurable: true,
+            value: (_x: number, y: number) => y >= 150 ? otherField : y >= 100 ? field : handle
+          })
+        ),
+        () =>
+          Effect.sync(() => {
+            if (previous === undefined) Reflect.deleteProperty(document, "elementFromPoint")
+            else Object.defineProperty(document, "elementFromPoint", previous)
+          })
+      )
+
+      button.focus()
+      touch(field, "touchstart", 30, 110)
+      assert.isFalse(touch(field, "touchend", 30, 110).defaultPrevented)
+      assert.strictEqual(document.activeElement, field)
+      assert.strictEqual(clicks, 0)
+
+      button.focus()
+      touch(handle, "touchstart", 30, 92)
+      assert.isTrue(touch(handle, "touchend", 30, 92).defaultPrevented)
+      assert.strictEqual(document.activeElement, field)
+      assert.strictEqual(clicks, 1)
+
+      visual.move({ height: 500 })
+      yield* tick
+      assert.strictEqual(
+        document.getElementById("viewport")!.style.getPropertyValue("--drawer-keyboard-inset"),
+        "300px"
+      )
+      touch(otherField, "touchstart", 30, 160)
+      assert.isFalse(touch(otherField, "touchend", 30, 160).defaultPrevented)
+      assert.strictEqual(document.activeElement, field)
     }))
 
   it.effect("restores transitions and resets movement before a layout read after snapping", () =>

@@ -130,10 +130,10 @@ const touchTargetOf = (target: EventTarget | null): TouchTarget | null => {
 
 const touchTargetAt = (
   root: Node,
+  exact: Element | null,
   x: number,
   y: number
 ): TouchTarget | typeof blocked | null => {
-  const exact = elementAt(root, x, y)
   const hit = touchTargetOf(exact)
   if (hit !== null) return hit
   if (
@@ -525,11 +525,9 @@ export const trackKeyboard = (
       if (!current.open || touchStart === null) return resetTouch()
       const touch = event.changedTouches[0] ?? event.touches[0]
       if (touch === undefined) return resetTouch()
-      const atPoint = touchTargetAt(
-        node.getRootNode(),
-        touch.clientX,
-        touch.clientY
-      )
+      const root = node.getRootNode()
+      const exact = elementAt(root, touch.clientX, touch.clientY)
+      const atPoint = touchTargetAt(root, exact, touch.clientX, touch.clientY)
       if (atPoint === blocked) return resetTouch()
       const tapped = atPoint ?? touchTargetOf(targetOf(event))
       if (
@@ -544,15 +542,19 @@ export const trackKeyboard = (
       ) {
         return resetTouch()
       }
+      // Keep the native click on the field so the browser can place the caret.
+      // With the keyboard already open, let the browser move focus too.
+      const native = contains(tapped.focus, exact)
+      if (native && band !== null) return resetTouch()
+      if (!native) event.preventDefault()
       // iOS opens the keyboard only for a focus inside the touch's own handler.
-      event.preventDefault()
       programmatic = true
       try {
         focusWithoutScroll(tapped.focus)
       } finally {
         programmatic = false
       }
-      dispatchClick(tapped.click, touch)
+      if (!native) dispatchClick(tapped.click, touch)
       // Refocusing restores the focus options WebKit drops while the keyboard opens, and
       // brings back a keyboard dismissed from the browser's own UI.
       if (activeOf(document) === tapped.focus) {
