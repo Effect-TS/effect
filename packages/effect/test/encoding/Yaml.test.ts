@@ -16,6 +16,28 @@ const failureMessage = (input: string, decode: typeof Yaml.parse | typeof Yaml.p
 }
 
 describe("Yaml", () => {
+  it.each([
+    ["a: 1\nb: 2\nc: [1, 2\n", "Expected ',' at line 3"],
+    ["a: 1\nb: 2\nc: *nope", "Unknown YAML alias '*nope' at line 3"],
+    ["a: 1\nb: 2\nc: \"\\q\"", "Invalid YAML escape '\\q' at line 3"],
+    ["a: 1\nb: 2\nc: \"x\" y", "Unexpected content after quoted YAML scalar at line 3"],
+    ["a: 1\nb: 2\nc: \"open", "Unterminated quoted YAML scalar at line 3"],
+    ["first: 1\r\nitems: [\r\n  1, # comment\r\n  ,\r\n]\r\n", "Flow sequence entries cannot be empty at line 4"],
+    ["items: [\n  \"\\q\"\n]\n", "Invalid YAML escape '\\q' at line 2"],
+    ["a: 1\n\"\\q\": 2\n", "Invalid YAML escape '\\q' at line 2"],
+    ["a: 1\nvalue: \"first line\n  second\" extra\n", "Unexpected content after quoted YAML scalar at line 3"],
+    ["a: 1\nvalue: \"\\U00110000\"\n", "Invalid unicode escape in YAML string at line 2"]
+  ])("reports source lines for syntax errors (%#)", (source, message) => {
+    assert.strictEqual(failureMessage(source), message)
+  })
+
+  it("reports absolute source lines in document streams", () => {
+    assert.strictEqual(
+      failureMessage("first: 1\n---\nitems: [\n  *missing,\n]\n", Yaml.parseAll),
+      "Unknown alias '*missing' at line 4"
+    )
+  })
+
   it("parses nested block and flow collections", () => {
     assert.deepStrictEqual(
       parse(`

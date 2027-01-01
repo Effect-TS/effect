@@ -466,9 +466,13 @@ const foldQuotedLines = (raw: string): string => {
   return output + line
 }
 
-const parseDoubleQuoted = (input: string): string => {
+const failAtLine = (message: string, line: number): never => {
+  throw new SyntaxError(`${message} at line ${line}`)
+}
+
+const parseDoubleQuoted = (input: string, line: number): string => {
   if (!input.endsWith("\"") || input.length < 2) {
-    throw new SyntaxError("Unterminated double-quoted YAML string")
+    failAtLine("Unterminated double-quoted YAML string", line)
   }
   let output = ""
   for (let index = 1; index < input.length - 1; index++) {
@@ -507,22 +511,24 @@ const parseDoubleQuoted = (input: string): string => {
       const length = escape === "x" ? 2 : escape === "u" ? 4 : 8
       const hex = input.slice(index + 1, index + 1 + length)
       if (!new RegExp(`^[0-9A-Fa-f]{${length}}$`).test(hex)) {
-        throw new SyntaxError("Invalid unicode escape in YAML string")
+        failAtLine("Invalid unicode escape in YAML string", line)
       }
-      output += String.fromCodePoint(Number.parseInt(hex, 16))
+      const codePoint = Number.parseInt(hex, 16)
+      if (codePoint > 0x10ffff) failAtLine("Invalid unicode escape in YAML string", line)
+      output += String.fromCodePoint(codePoint)
       index += length
       continue
     }
-    throw new SyntaxError(`Invalid YAML escape '\\${escape}'`)
+    failAtLine(`Invalid YAML escape '\\${escape}'`, line)
   }
   return output
 }
 
-const parseScalar = (input: string): unknown => {
+const parseScalar = (input: string, line: number): unknown => {
   const value = trimWhite(input)
   if (value.length === 0) return null
   if (value.startsWith("\"") && value.endsWith("\"")) {
-    return parseDoubleQuoted(value)
+    return parseDoubleQuoted(value, line)
   }
   if (value.startsWith("'") && value.endsWith("'")) {
     return value.slice(1, -1).replace(/''/g, "'")
@@ -530,8 +536,8 @@ const parseScalar = (input: string): unknown => {
   return resolvePlain(value)
 }
 
-const parseKey = (input: string): string => {
-  const value = parseScalar(input)
+const parseKey = (input: string, line: number): string => {
+  const value = parseScalar(input, line)
   return value === null || value === undefined ? "" : String(value)
 }
 
@@ -550,11 +556,12 @@ const isVerbatimTagEnd = (code: number): boolean => code === 62
 const flowDashError = "A flow plain scalar cannot start with '-' followed by white space or a flow indicator"
 
 class FlowParser {
-  // Prefix continuation lines with "\n" to preserve offsets without growing a joined string,
+  // Prefix continuation lines with "\n" without growing a joined string,
   // whose repeated appends and indexing would be quadratic.
   private line: string
-  // Length of the lines before `line`, for error offsets.
-  private offset = 0
+  private lineNumber: number
+  // A missing delimiter at EOF is reported on the last line with content.
+  private lastContentLine: number
   private readonly anchors: Map<string, unknown>
   private readonly merges: MergeBudget
   // Returns the next line of the collection, without its indentation or comment removal.
@@ -578,9 +585,12 @@ class FlowParser {
     merges: MergeBudget,
     nextLine: (quoted: boolean) => string | undefined,
     blockDepth: number,
-    comment: boolean
+    comment: boolean,
+    lineNumber: number
   ) {
     this.line = input
+    this.lineNumber = lineNumber
+    this.lastContentLine = lineNumber
     this.anchors = anchors
     this.merges = merges
     this.nextLine = nextLine
@@ -607,7 +617,10 @@ class FlowParser {
       this.afterJsonNode = true
       return collection
     }
-    if (character === "\"" || character === "'") return parseScalar(this.readQuoted(character))
+    if (character === "\"" || character === "'") {
+      const line = this.lineNumber
+      return parseScalar(this.readQuoted(character), line)
+    }
     if (character === "*") {
       this.index++
       const name = this.readUntil(isFlowAliasEnd)
@@ -629,7 +642,7 @@ class FlowParser {
     if (character === "!") return this.parseTaggedValue(false)
     const text = this.readPlain(isFlowPlainEnd)
     this.plainText = text
-    return parseScalar(text)
+    return parseScalar(text, this.lineNumber)
   }
 
   // A tag, optionally followed by an anchor, then the node it applies to.
@@ -666,17 +679,17 @@ class FlowParser {
       const next = this.line.charCodeAt(this.index + 1)
       if (this.index + 1 >= this.line.length || isWhiteCode(next) || isFlowIndicatorCode(next)) this.fail(flowDashError)
     }
-    const start = this.offset + this.index
+    const startLine = this.lineNumber
     const raw = this.readUntil(stop, true)
     const text = trimWhite(foldFlowLines(raw))
-    if (invalidPlainStart.test(text)) throw new SyntaxError(`${plainStartError(text)} at flow offset ${start}`)
+    if (invalidPlainStart.test(text)) failAtLine(plainStartError(text), startLine)
     // YAML 1.2.2 §7.3.3: `?` directly before a `:` starts a plain scalar. Checked in the source,
     // since the separating `:` is not part of the text.
     if (isExplicitKey(text) && !(raw === "?" && this.peek() === ":")) this.fail(explicitKeyError)
     // YAML 1.2.2 §7.3.3 (ns-plain-safe-in): a plain scalar in a flow collection cannot contain a
     // flow indicator. `,`, `]` and `}` end it, and `[` or `{` inside it fails.
     if (/[[{]/.test(text)) {
-      throw new SyntaxError(`A flow plain scalar cannot contain '[' or '{' at flow offset ${start}`)
+      failAtLine("A flow plain scalar cannot contain '[' or '{'", startLine)
     }
     return text
   }
@@ -711,13 +724,13 @@ class FlowParser {
   // one-entry mapping. Like any implicit key, its key is on one line.
   private parseSequenceEntry(): unknown {
     const start = this.index
-    const offset = this.offset
+    const line = this.lineNumber
     const collection = this.peek() === "[" || this.peek() === "{"
     const value = this.parseValue()
     this.skipWhitespace()
     if (this.peek() !== ":") return value
     if (collection) this.fail("A flow collection cannot be a mapping key")
-    if (this.offset !== offset) this.fail("A flow sequence pair must start on the line of its key")
+    if (this.lineNumber !== line) this.fail("A flow sequence pair must start on the line of its key")
     // Read again as a key, which converts differently from a value and rejects properties.
     this.index = start
     if (this.blockDepth + ++this.depth > maxDepth) this.fail(depthError)
@@ -755,6 +768,8 @@ class FlowParser {
   // YAML 1.2.2 §7.4: a key followed by `,` or the end of the collection has an empty value.
   private parseMappingEntry(mapping: MappingBuilder): void {
     const fail = (message: string) => this.fail(message)
+    this.skipWhitespace()
+    const line = this.lineNumber
     const text = this.parseKey()
     this.skipWhitespace()
     let value: unknown = null
@@ -763,12 +778,11 @@ class FlowParser {
       value = this.parseValue()
     }
     if (isMergeKey(text)) mapping.merge(value, fail)
-    else mapping.set(parseKey(text), value, fail)
+    else mapping.set(parseKey(text, line), value, fail)
   }
 
   // Return source text for the same key conversion used in block mappings.
   private parseKey(): string {
-    this.skipWhitespace()
     const character = this.peek()
     if (isPropertyIndicatorCode(character.charCodeAt(0))) this.fail(keyPropertyError)
     if (character === "\"" || character === "'") return this.readQuoted(character)
@@ -787,7 +801,7 @@ class FlowParser {
 
   // Read a quoted scalar one line at a time to keep scanning linear.
   private readQuoted(quote: string): string {
-    const startOffset = this.offset + this.index
+    const startLine = this.lineNumber
     const pieces: Array<string> = []
     let start = this.index
     let from = start + 1
@@ -807,7 +821,7 @@ class FlowParser {
       pieces.push(this.line.slice(start))
       // An escape at the end of the line consumes the next line's "\n".
       const skipped = quote === "\"" && endsWithEscape(this.line) ? 1 : 0
-      if (!this.nextChunk("quoted")) throw new SyntaxError(`Unterminated quoted scalar at flow offset ${startOffset}`)
+      if (!this.nextChunk("quoted")) failAtLine("Unterminated quoted scalar", startLine)
       start = 0
       from = skipped
     }
@@ -868,9 +882,10 @@ class FlowParser {
   private nextChunk(mode: "quoted" | "plain" | "token"): boolean {
     const next = this.nextLine(mode === "quoted")
     if (next === undefined) return false
-    this.offset += this.line.length
+    this.lineNumber++
     this.comment = false
     this.line = `\n${mode === "quoted" ? next : this.stripComment(next, mode === "plain")}`
+    if (!isSeparationOnly(this.line)) this.lastContentLine = this.lineNumber
     this.index = 0
     return true
   }
@@ -905,7 +920,7 @@ class FlowParser {
   }
 
   private fail(message: string): never {
-    throw new SyntaxError(`${message} at flow offset ${this.offset + this.index}`)
+    return failAtLine(message, this.index === this.line.length ? this.lastContentLine : this.lineNumber)
   }
 }
 
@@ -967,10 +982,6 @@ const nodeProperties = (
       return { anchor, tag, rest }
     }
   }
-}
-
-const throwSyntaxError = (message: string): never => {
-  throw new SyntaxError(message)
 }
 
 class YamlParser {
@@ -1107,7 +1118,7 @@ class YamlParser {
     indent: number,
     first?: { readonly text: string; readonly separator: number; readonly line: Line }
   ): YamlRecord {
-    this.enterCollection()
+    this.enterCollection(first?.line ?? this.lines[this.index])
     const mapping = new MappingBuilder(this.merges)
     if (first !== undefined) this.parseMappingEntry(mapping, first.text, first.separator, indent, first.line)
     while (true) {
@@ -1140,7 +1151,7 @@ class YamlParser {
       ? this.parseBlockValue(indent, true)
       : this.parseNodeValue(rawValue, indent, true)
     if (isMergeKey(key)) mapping.merge(value, fail)
-    else mapping.set(parseKey(key), value, fail)
+    else mapping.set(parseKey(key, line.number), value, fail)
   }
 
   // The key's source text, from `raw` before the `:` separator.
@@ -1164,7 +1175,7 @@ class YamlParser {
     indent: number,
     first?: { readonly text: string; readonly separator: number; readonly line: Line }
   ): Array<unknown> {
-    this.enterCollection()
+    this.enterCollection(first?.line ?? this.lines[this.index])
     const output: Array<unknown> = []
     if (first !== undefined) output.push(this.parseSequenceEntry(first.text, first.separator, indent, first.line))
     while (true) {
@@ -1200,8 +1211,8 @@ class YamlParser {
       : this.parseMapping(indent + offset, { text: item, separator: itemSeparator, line })
   }
 
-  private enterCollection(): void {
-    if (++this.depth > maxDepth) throw new SyntaxError(depthError)
+  private enterCollection(line: Line): void {
+    if (++this.depth > maxDepth) this.fail(line, depthError)
   }
 
   // `outer` holds properties from a previous line that belong to this node.
@@ -1211,7 +1222,8 @@ class YamlParser {
     allowIndentless = false,
     outer?: { readonly anchor: string | undefined; readonly tag: string | undefined }
   ): unknown {
-    const fail = throwSyntaxError
+    const line = this.lines[this.index - 1]
+    const fail = (message: string) => this.fail(line, message)
     const own = nodeProperties(rawValue, fail)
     if (outer?.anchor !== undefined && own.anchor !== undefined) fail("Multiple anchors on one node")
     if (outer?.tag !== undefined && own.tag !== undefined) fail("Multiple tags on one node")
@@ -1251,12 +1263,13 @@ class YamlParser {
 
   private parseValue(value: string, parentIndent: number, allowIndentless: boolean): unknown {
     const text = trimWhiteEnd(value)
+    const line = this.lines[this.index - 1]
     if (text.length === 0) return this.parseBlockValue(parentIndent, allowIndentless)
-    if (text.startsWith("!")) throw new SyntaxError("Multiple tags on one node")
-    if (isExplicitKey(text)) throw new SyntaxError(explicitKeyError)
+    if (text.startsWith("!")) this.fail(line, "Multiple tags on one node")
+    if (isExplicitKey(text)) this.fail(line, explicitKeyError)
     // YAML 1.2.2 §8.2.1: a block sequence never starts after a key or an anchor on the same line.
     if (isSequenceEntry(text)) {
-      throw new SyntaxError("A block sequence cannot start on the same line as a mapping key or anchor")
+      this.fail(line, "A block sequence cannot start on the same line as a mapping key or anchor")
     }
     const first = text.charCodeAt(0)
     if ((first === 124 || first === 62) && /^[|>](?:[1-9]?[+-]?|[+-]?[1-9]?)$/.test(text)) {
@@ -1265,7 +1278,7 @@ class YamlParser {
     if (value.startsWith("\"") || value.startsWith("'")) return this.parseQuotedValue(value, parentIndent)
     if (text.startsWith("*")) {
       const name = trimWhite(text.slice(1))
-      if (!this.anchors.has(name)) throw new SyntaxError(`Unknown YAML alias '*${name}'`)
+      if (!this.anchors.has(name)) this.fail(line, `Unknown YAML alias '*${name}'`)
       return this.anchors.get(name)
     }
     // The untrimmed value keeps an escaped trailing space before a quoted line break.
@@ -1306,7 +1319,8 @@ class YamlParser {
         return next.raw.slice(next.indent)
       },
       this.depth,
-      this.lines[this.index - 1].comment
+      this.lines[this.index - 1].comment,
+      this.lines[this.index - 1].number
     ).parse()
   }
 
@@ -1341,11 +1355,13 @@ class YamlParser {
       terminated = comment !== -1
     }
     this.plainText = output
-    return parseScalar(output)
+    return parseScalar(output, first.number)
   }
 
   private parseQuotedValue(value: string, parentIndent: number): unknown {
     const quote = value[0]
+    const startLine = this.lines[this.index - 1]
+    let currentLine = startLine
     let output = quote
     let line = value.slice(1)
     while (true) {
@@ -1353,9 +1369,9 @@ class YamlParser {
       if (end !== -1) {
         const rest = line.slice(end + 1)
         if (!isSeparationOnly(rest) && !/^[ \t]+#/.test(rest)) {
-          throw new SyntaxError("Unexpected content after quoted YAML scalar")
+          this.fail(currentLine, "Unexpected content after quoted YAML scalar")
         }
-        return parseScalar(output + line.slice(0, end + 1))
+        return parseScalar(output + line.slice(0, end + 1), startLine.number)
       }
       if (quote === "\"" && endsWithEscape(line)) {
         output += line.slice(0, -1)
@@ -1365,7 +1381,8 @@ class YamlParser {
         output += trimFoldedEnd(line, quote) + foldLineBreak(blankLines)
       }
       const next = this.lineAt(this.index++)
-      if (next === undefined) throw new SyntaxError("Unterminated quoted YAML scalar")
+      if (next === undefined) this.fail(startLine, "Unterminated quoted YAML scalar")
+      currentLine = next
       this.rejectTabIndent(next)
       if (!isSeparationOnly(next.raw) && next.indent <= parentIndent) {
         this.fail(next, "Invalid quoted scalar indentation")
@@ -1476,7 +1493,7 @@ class YamlParser {
   }
 
   private fail(line: Line, message: string): never {
-    throw new SyntaxError(`${message} at line ${line.number}`)
+    return failAtLine(message, line.number)
   }
 }
 
