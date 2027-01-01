@@ -148,6 +148,8 @@ export const touchRectOf = (
   n: NativeNode
 ): ReadonlyArray<number> | undefined => {
   let rect: ReadonlyArray<number> | undefined
+  // Text inside text has no layout of its own, so native measures it as zeros.
+  while (n.kind.text === true && n.parent?.kind.text === true) n = n.parent
   if (n.shadow !== undefined) {
     n.host.ui.measure(n.shadow, (_x, _y, width, height, pageX, pageY) => {
       rect = [pageX, pageY, width, height]
