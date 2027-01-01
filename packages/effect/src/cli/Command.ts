@@ -1889,19 +1889,15 @@ const getOutOfScopeGlobalFlagErrors = (
   flagMap: Record<string, ReadonlyArray<string>>,
   commandPath: ReadonlyArray<string>
 ): ReadonlyArray<CliError.UnrecognizedOption> => {
-  const activeSet = new Set(activeFlags)
+  const activeNames = new Set(activeFlags.flatMap((flag) => Param.extractSingleParams(flag.flag)).map((s) => s.name))
   const errors: Array<CliError.UnrecognizedOption> = []
   const seen = new Set<string>()
 
   for (const flag of allFlags) {
-    if (activeSet.has(flag)) {
-      continue
-    }
-
     const singles = Param.extractSingleParams(flag.flag)
     for (const single of singles) {
       const entries = flagMap[single.name]
-      if (!entries || entries.length === 0) {
+      if (!entries || entries.length === 0 || activeNames.has(single.name)) {
         continue
       }
       const option = `--${single.name}`
@@ -2127,12 +2123,11 @@ export const runWith = <const Name extends string, Input, E, R, ContextInput>(
       const allFlags = getGlobalFlagsForCommandTree(command, builtIns)
 
       // 2. Extract global flag tokens
-      const allFlagParams = allFlags.flatMap((f) => Param.extractSingleParams(f.flag))
-      const globalRegistry = Parser.createFlagRegistry(allFlagParams.filter(Param.isFlagParam))
       const { flagMap, tokens, remainder, errors: globalFlagErrors } = Parser.consumeGlobalFlags(
         lexedTokens,
         command,
-        globalRegistry
+        builtIns,
+        allFlags
       )
       const emptyArgs: Param.ParsedArgs = { flags: flagMap, arguments: [] }
 

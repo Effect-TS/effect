@@ -29,10 +29,12 @@ import * as Effect from "../../Effect.ts"
 import * as Option from "../../Option.ts"
 import * as CliError from "../CliError.ts"
 import type { Command, Environment, ParsedTokens } from "../Command.ts"
+import type * as GlobalFlag from "../GlobalFlag.ts"
 import * as Param from "../Param.ts"
 import * as Primitive from "../Primitive.ts"
 import { suggest } from "./auto-suggest.ts"
 import { toImpl } from "./command.ts"
+import { dedupeGlobalFlags } from "./help.ts"
 import { type LexResult, splitCluster, type Token } from "./lexer.ts"
 
 /* ========================================================================== */
@@ -631,6 +633,9 @@ const extractContextFlagParams = (command: Command.Any): ReadonlyArray<FlagParam
   return singles.filter(Param.isFlagParam)
 }
 
+const createGlobalFlagRegistry = (...flags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>): FlagRegistry =>
+  createFlagRegistry(flags.flatMap((flag) => Param.extractSingleParams(flag.flag)))
+
 const resolveFromRegistries = (
   token: FlagToken,
   registries: ReadonlyArray<FlagRegistry>
@@ -688,19 +693,24 @@ const localFlagWouldPrecedeSubcommand = (
  * level. This lets commands reuse a global flag name, for example a subcommand
  * with its own `--version <value>` flag overriding the built-in global
  * `--version` action.
+ *
+ * Flags of the commands selected so far take precedence over the rest of the
+ * tree, because sibling commands can declare the same flag name.
  * @internal
  */
 export const consumeGlobalFlags = (
   tokens: ReadonlyArray<Token>,
   command: Command.Any,
-  registry: FlagRegistry
+  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any>>,
+  allFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
 ): {
   flagMap: FlagMap
   tokens: ReadonlyArray<Token>
   remainder: ReadonlyArray<Token>
   errors: ReadonlyArray<CliError.InvalidValue>
 } => {
-  const flagMap = createEmptyFlagMap(registry.params)
+  const treeRegistries = allFlags.map((flag) => createGlobalFlagRegistry(flag))
+  const flagMap = createEmptyFlagMap(treeRegistries.flatMap((registry) => registry.params))
   const splitTokens: Array<Token> = []
   const remainder: Array<Token> = []
   const errors: Array<CliError.InvalidValue> = []
@@ -708,12 +718,15 @@ export const consumeGlobalFlags = (
   const consumeLevel = (
     tokens: ReadonlyArray<Token>,
     command: Command.Any,
+    inheritedGlobals: ReadonlyArray<GlobalFlag.GlobalFlag<any>>,
     ignoredRegistries: ReadonlyArray<FlagRegistry>
   ): void => {
+    const activeGlobals = dedupeGlobalFlags([...inheritedGlobals, ...toImpl(command).globalFlags])
+    const globalRegistries = [createGlobalFlagRegistry(...activeGlobals), ...treeRegistries]
     const localRegistry = createFlagRegistry(extractFlagParams(command))
     const inheritedRegistry = createFlagRegistry(extractContextFlagParams(command))
     const subIndex = buildSubcommandIndex(command.subcommands)
-    const registries = [...ignoredRegistries, inheritedRegistry, localRegistry, registry]
+    const registries = [...ignoredRegistries, inheritedRegistry, localRegistry, ...globalRegistries]
     const cursor = makeCursor(tokens, registries, splitTokens)
     let awaitingFirstValue = true
 
@@ -732,7 +745,7 @@ export const consumeGlobalFlags = (
         }
 
         const local = resolveFlag(token, localRegistry)
-        const global = resolveFlag(token, registry)
+        const global = resolveFromRegistries(token, globalRegistries)
         if (local !== undefined) {
           if (
             global === undefined || !awaitingFirstValue ||
@@ -763,7 +776,7 @@ export const consumeGlobalFlags = (
         const sub = subIndex.get(token.value)
         if (sub !== undefined) {
           remainder.push(token)
-          return consumeLevel(cursor.rest(), sub, [...ignoredRegistries, inheritedRegistry])
+          return consumeLevel(cursor.rest(), sub, activeGlobals, [...ignoredRegistries, inheritedRegistry])
         }
         awaitingFirstValue = false
       }
@@ -772,7 +785,7 @@ export const consumeGlobalFlags = (
     }
   }
 
-  consumeLevel(tokens, command, [])
+  consumeLevel(tokens, command, builtIns, [])
   return { flagMap, tokens: splitTokens, remainder, errors }
 }
 
