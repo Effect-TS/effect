@@ -25,7 +25,7 @@ const a = { id: "a", title: "A", copies: 1 }
 const b = { id: "b", title: "B", copies: 2 }
 const held = { ...a, copies: 0, title: "Confirmed" }
 const hold = QueryEntity.patch(Album, "a", { copies: (n) => n - 1 })
-
+const albumA = QueryEntity.record(Album, "a")
 const confirmed = QueryEntity.set(Album, held)
 
 class Detail extends Query.Service<Detail>()("Detail", {
@@ -51,6 +51,8 @@ class Catalog extends Query.Service<Catalog>()("Catalog", {
   clearOnInvalidate: true,
   persist: true
 }) {}
+const detailLayer = Detail.toLayer(() => Effect.succeed(a))
+const searchLayer = Search.toLayer(({ q }) => Effect.succeed([{ id: q, copies: q === "a" ? 1 : 2 }]))
 const first = { page: 1 }
 const second = { page: 2 }
 const persistence = QueryPersistence.layerKvs({ prefix: "shop", maxAge: "7 days" })
@@ -71,8 +73,8 @@ const Shop = Component.define({
   message: Schema.Literals(["hold", "fail", "done", "failed"]),
   queries: {
     detail: { query: Detail, args: () => ({}) },
-    search: { query: Search, args: () => ({ q: "A" }) },
-    other: { query: Search, args: () => ({ q: "B" }) },
+    search: { query: Search, args: () => ({ q: "a" }) },
+    other: { query: Search, args: () => ({ q: "b" }) },
     available: { query: Available, args: () => ({}) }
   }
 }).make({
@@ -113,14 +115,9 @@ const save = Effect.fnUntraced(function*(options: {
     invalidates: () => options.invalidates ? [options.invalidates] : [],
     writes: () => options.write ? [options.write] : []
   }) {}
+  const ignore = () => Component.noop
   const Editor = Component.define({ name: "Editor", model: Schema.Null, message: Schema.Never }).make({
-    init: ($) =>
-      $.set(null).run(
-        Save.make().pipe(Command.match({
-          onFailure: () => Component.noop,
-          onSuccess: () => Component.noop
-        }))
-      ),
+    init: ($) => $.set(null).run(Save.make().pipe(Command.match({ onFailure: ignore, onSuccess: ignore }))),
     update: {},
     view: (h) => h.text("")
   })
@@ -135,8 +132,8 @@ describe("QueryEntity", () => {
   it.effect("traces rollback and confirmation on each reader, then waits for replacement membership", () => {
     let sold = false
     const layers = Layer.mergeAll(
-      Detail.toLayer(() => Effect.succeed(a)),
-      Search.toLayer(({ q }) => Effect.succeed([{ id: q.toLowerCase(), copies: q === "A" ? 1 : 2 }])),
+      detailLayer,
+      searchLayer,
       Available.toLayer(() => Effect.as(Effect.sleep(10), [sold ? b : a])),
       Hold.toLayer(Effect.fnUntraced(function*({ fail }) {
         yield* Effect.sleep(10)
@@ -166,18 +163,19 @@ describe("QueryEntity", () => {
       assert.strictEqual(root.text(), "0/0/B/done")
       const encoder = MessageLog.makeEncoder()
       const log = root.log().map((entry) => Schema.decodeUnknownSync(MessageLog.Wire)(encoder.encode(entry)))
-      const runs = log.filter((e) => e._tag === "CommandStarted")
-      for (const [i, phase] of (["rollback", "write"] as const).entries()) {
-        for (const step of ["optimistic", phase]) {
-          const changed = log.flatMap((e) =>
-            e._tag === "QueryChanged" && e.run?.phase === step &&
-              e.run.issued.seq === runs[i].issued.seq && e.run.issued.index === runs[i].issued.index ?
-              [e.name] :
-              []
-          )
-          assert.deepStrictEqual([...new Set(changed)].sort(), ["available", "detail", "search"])
-        }
+      const [failed, succeeded] = log.filter((e) => e._tag === "CommandStarted")
+      const changed = log.flatMap((e) =>
+        e._tag === "QueryChanged" && e.run ? [[e.name, e.run.phase, e.run.issued]] : []
+      )
+      for (const name of ["available", "detail", "search"]) {
+        assert.includeDeepMembers(changed, [
+          [name, "optimistic", failed.issued],
+          [name, "rollback", failed.issued],
+          [name, "optimistic", succeeded.issued],
+          [name, "write", succeeded.issued]
+        ])
       }
+      assert.isFalse(changed.some(([name]) => name === "other"))
       const replay = Story.fromLog(Shop, log)
       assert.isUndefined(replay.divergence)
       assert.strictEqual(replay.model, "done")
@@ -188,7 +186,7 @@ describe("QueryEntity", () => {
     class Reserve extends Command.Service<Reserve>()("Reserve", {
       error: Schema.String,
       optimistic: () => [hold],
-      invalidates: () => [QueryEntity.record(Album, "a")]
+      invalidates: () => [albumA]
     }) {}
     const Page = Component.define({
       name: "Page",
@@ -254,14 +252,6 @@ describe("QueryEntity", () => {
     assert.strictEqual(first.name, "old")
   })
 
-  it("identifies a record whose Schema has checks before and after it is annotated", () => {
-    const valid = Schema.makeFilter((row: { readonly copies: number }) => row.copies >= 0)
-    const Checked = QueryEntity.make("Checked", { schema: Schema.Struct(Album.fields).check(valid), key: "id" })
-    class Stock extends Query.Service<Stock>()("Stock", { success: Checked.check(valid), staleTime: 0 }) {}
-    const patch = QueryEntity.patch(Checked, "a", { copies: (n) => n - 1 })
-    assert.deepStrictEqual(Query.applyPatches([patch], Stock, {}, a), { ...a, copies: 0 })
-  })
-
   it.effect("a search opened mid-hold sees both patches, then just the confirmed selection after rollback", () =>
     Effect.gen(function*() {
       const args = { q: "a" }
@@ -293,7 +283,7 @@ describe("QueryEntity", () => {
     }).pipe(Effect.provide(Layer.mergeAll(
       cacheLayer,
       Detail.toLayer(() => Effect.succeed({ ...a, copies: 3 })),
-      Search.toLayer(() => Effect.succeed([{ id: "a", copies: 1 }]))
+      searchLayer
     ))))
 
   it.effect("rolling back B leaves A's confirmation and the catalog's original expiry intact", () =>
@@ -309,12 +299,14 @@ describe("QueryEntity", () => {
     }).pipe(Effect.provide(Layer.merge(cacheLayer, Available.toLayer(() => Effect.succeed([a, b]))))))
 
   it.effect("an older album write preserves a newer artist rename on both albums", () => {
+    // A schema check on either side of the annotation must preserve identity.
+    const named = Schema.makeFilter((artist: { readonly name: string }) => artist.name.length > 0)
     const Artist = QueryEntity.make("Artist", {
-      schema: Schema.Struct({ id: Schema.String, name: Schema.String }),
+      schema: Schema.Struct({ id: Schema.String, name: Schema.String }).check(named),
       key: "id"
     })
     const Disc = QueryEntity.make("Disc", {
-      schema: Schema.Struct({ ...Album.fields, artist: Artist }),
+      schema: Schema.Struct({ ...Album.fields, artist: Artist.check(named) }),
       key: "id"
     })
     class Discs extends Query.Service<Discs>()("Discs", { success: Schema.Array(Disc), staleTime: "1 minute" }) {}
@@ -333,25 +325,28 @@ describe("QueryEntity", () => {
     }).pipe(Effect.provide(Layer.merge(cacheLayer, Discs.toLayer(() => Effect.succeed(discs)))))
   })
 
-  it.effect("only expires cold responses that contain the invalidated record", () =>
+  it.effect("record invalidation expires only matching results, including searches still loading", () =>
     Effect.gen(function*() {
-      const request = yield* Effect.all([Search.get({ q: "a" }), Search.get({ q: "b" })], { concurrency: "unbounded" })
-        .pipe(Effect.forkScoped({ startImmediately: true }))
-      yield* TestClock.adjust(1)
-      yield* Query.invalidate(QueryEntity.record(Album, "a"))
+      const matching = { q: "a" }
+      const other = { q: "b" }
+      yield* Detail.get({})
+      yield* Search.prefetch(matching)
+      yield* Search.prefetch(other)
+      yield* Query.invalidate(albumA)
       yield* TestClock.adjust(10)
-      yield* Fiber.join(request)
-      assert.isTrue((yield* TestQuery.entry(Search, { q: "a" }))!.stale)
-      assert.isFalse((yield* TestQuery.entry(Search, { q: "b" }))!.stale)
-    }).pipe(Effect.provide(Layer.merge(
+      assert.isTrue((yield* TestQuery.entry(Detail, {}))!.stale)
+      assert.isTrue((yield* TestQuery.entry(Search, matching))!.stale)
+      assert.isFalse((yield* TestQuery.entry(Search, other))!.stale)
+    }).pipe(Effect.provide(Layer.mergeAll(
       TestQuery.layer(),
+      detailLayer,
       Search.toLayer(({ q }) => Effect.as(Effect.sleep(10), [{ id: q, copies: 1 }]))
     ))))
 
   it.effect("record invalidation clears only matching persisted pages across reloads", () =>
     Effect.gen(function*() {
       yield* Effect.all([Catalog.get(first), Catalog.get(second), Detail.get({})]).pipe(Effect.provide(session))
-      yield* Query.invalidate(QueryEntity.record(Album, "a")).pipe(Effect.provide(session))
+      yield* Query.invalidate(albumA).pipe(Effect.provide(session))
       yield* Effect.gen(function*() {
         assert.deepStrictEqual(yield* Catalog.peek(first), AsyncResult.initial())
         assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Catalog.peek(second)), [b])
@@ -359,28 +354,30 @@ describe("QueryEntity", () => {
       }).pipe(Effect.provide(session))
     }).pipe(
       Effect.provide(Catalog.toLayer(({ page }) => Effect.succeed([page === 1 ? a : b]))),
-      Effect.provide(Detail.toLayer(() => Effect.succeed(a))),
+      Effect.provide(detailLayer),
       Effect.provide(KeyValueStore.layerMemory)
     ))
 
   it.effect("a write clears obsolete hydration and invalidation clears a different persisted copy", () =>
     Effect.gen(function*() {
+      const Page = Component.define({ name: "Page", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: {},
+        view: (h) => h.text("")
+      })
+      const prefetch = Layer.effectDiscard(Effect.all([Catalog.prefetch(first), Detail.prefetch({})]))
+      const { state } = yield* Renderer.prerender(Component.provide(Page, prefetch), {}).pipe(
+        Effect.provide(Catalog.toLayer(() => Effect.succeed([b]))),
+        Effect.provide(detailLayer)
+      )
       yield* Catalog.get(first).pipe(Effect.provide(session))
       const hydrated = Layer.effect(
         Query.Cache,
         Effect.gen(function*() {
           let cache: Query.Cache["Service"]
-          const Page = Component.define({ name: "Page", model: Schema.Null, message: Schema.Never }).make({
-            init: () => null,
-            update: {},
-            view: (h) => h.text("")
-          }).pipe(Component.provide(Layer.effectDiscard(Query.Cache.useSync((c) => (cache = c)))))
+          const client = Component.provide(Page, Layer.effectDiscard(Query.Cache.useSync((c) => (cache = c))))
           const { host } = yield* TestHost.TestHost
-          const root = yield* Renderer.hydrate(Page, {
-            props: {},
-            container: host.createElement("root", {}),
-            state: { "~query": { Catalog: [[JSON.stringify(first), 0, [b], 0]], Detail: [["{}", 0, a, 0]] } }
-          })
+          const root = yield* Renderer.hydrate(client, { props: {}, container: host.createElement("root", {}), state })
           yield* TestHost.settle
           yield* root.adopted
           return cache!
@@ -390,14 +387,13 @@ describe("QueryEntity", () => {
         assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Catalog.peek(first)), [b])
         yield* save({ write: confirmed })
         assert.deepStrictEqual(yield* Detail.peek({}), AsyncResult.initial())
-        yield* Query.invalidate(QueryEntity.record(Album, "a"))
+        yield* Query.invalidate(albumA)
         assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Catalog.peek(first)), [b])
-      }).pipe(Effect.provide(hydrated))
+      }).pipe(Effect.provide(hydrated), Effect.provide(TestHost.layer()))
       assert.deepStrictEqual(yield* Catalog.peek(first).pipe(Effect.provide(session)), AsyncResult.initial())
     }).pipe(
       Effect.provide(Catalog.toLayer(() => Effect.succeed([a]))),
-      Effect.provide(KeyValueStore.layerMemory),
-      Effect.provide(TestHost.layer())
+      Effect.provide(KeyValueStore.layerMemory)
     ))
 
   it.effect("a write during refetch cannot restore a cleared page, even after a failed refresh", () => {
@@ -410,7 +406,7 @@ describe("QueryEntity", () => {
         yield* TestClock.adjust("1 minute")
         yield* Effect.flip(Catalog.get(first))
         yield* Catalog.changes(second).pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }))
-        yield* Query.invalidate(QueryEntity.record(Album, "a"))
+        yield* Query.invalidate(albumA)
         yield* save({ write: QueryEntity.set(Album, { ...b, title: "Renamed" }) })
       }).pipe(Effect.scoped, Effect.provide(session))
       yield* Effect.gen(function*() {
@@ -498,7 +494,7 @@ describe("QueryEntity", () => {
       Effect.provide(Layer.mergeAll(
         Router.make({ routes, history }),
         Detail.toLayer(() => Effect.as(Effect.sleep(10), a)),
-        Search.toLayer(() => Effect.succeed([{ id: "a", copies: 1 }])),
+        searchLayer,
         Available.toLayer(() => Effect.succeed([a])),
         Hold.toLayer(() => Effect.never)
       )),
@@ -506,30 +502,19 @@ describe("QueryEntity", () => {
     )
   })
 
-  it.effect("invalidates exact records, refetches uncovered fields and ignores earlier answers", () =>
+  it.effect("a partial write leaves only the larger selection stale and survives older answers", () =>
     Effect.gen(function*() {
-      const detail = TestQuery.entry(Detail, {})
-      const cards = TestQuery.entry(Search, { q: "cards" })
-      const unrelated = TestQuery.entry(Search, { q: "other" })
+      const args = { q: "a" }
       yield* Detail.get({})
-      yield* Search.get({ q: "cards" })
-      yield* Search.get({ q: "other" })
+      yield* Search.get(args)
       yield* save({ write: Detail.set({}, a), invalidates: Detail, delay: 10 })
       yield* save({ write: QueryEntity.set(Album, a), delay: 10 })
       yield* save({ write: QueryEntity.set(Card, { id: "a", copies: 0 }) })
-      assert.isTrue((yield* detail)!.stale)
-      assert.isFalse((yield* cards)!.stale)
-      assert.deepStrictEqual(AsyncResult.getOrThrow((yield* detail)!.stored), { ...a, copies: 0 })
-      yield* Query.invalidate(QueryEntity.record(Album, "a"))
-      assert.isTrue((yield* cards)!.stale)
-      assert.isFalse((yield* unrelated)!.stale)
+      assert.isTrue((yield* TestQuery.entry(Detail, {}))!.stale)
+      assert.isFalse((yield* TestQuery.entry(Search, args))!.stale)
       yield* tick
-      assert.strictEqual(AsyncResult.getOrThrow((yield* detail)!.stored).copies, 0)
-    }).pipe(Effect.provide(Layer.mergeAll(
-      cacheLayer,
-      Detail.toLayer(() => Effect.succeed(a)),
-      Search.toLayer(({ q }) => Effect.succeed([{ id: q === "cards" ? "a" : "b", copies: 1 }]))
-    ))))
+      assert.deepStrictEqual(AsyncResult.getOrThrow(yield* Detail.peek({})), { ...a, copies: 0 })
+    }).pipe(Effect.provide(Layer.mergeAll(cacheLayer, detailLayer, searchLayer))))
 
   it.effect("reports a record inside an unsupported wrapper at registration", () => {
     class ById extends Query.Service<ById>()("ById", {
