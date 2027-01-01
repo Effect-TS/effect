@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { Effect, Scope } from "effect"
+import { Effect } from "effect"
 import { EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import { ActiveTeardowns } from "effect/cluster/internal/activeTeardowns"
 
@@ -9,26 +9,22 @@ const address = EntityAddress.make({
   entityId: EntityId.make("1")
 })
 
-it("tracks one activation, not others at the same address", () => {
+it("releases entity keys so membership returns to baseline", () => {
   const teardowns = new ActiveTeardowns()
-  const activation = Scope.makeUnsafe()
-  teardowns.acquireActivation(activation)
-  assert.isTrue(teardowns.isActive(address, activation))
-  assert.isFalse(teardowns.isActive(address, Scope.makeUnsafe()))
-  assert.isFalse(teardowns.isActive(address, undefined))
-  teardowns.releaseActivation(activation)
-  assert.isFalse(teardowns.isActive(address, activation))
+  teardowns.acquireEntity(address)
+  assert.isTrue(teardowns.isActive(address))
+  teardowns.releaseEntity(address)
+  assert.isFalse(teardowns.isActive(address))
 })
 
 it("refcounts overlapping acquires", () => {
   const teardowns = new ActiveTeardowns()
-  const activation = Scope.makeUnsafe()
-  teardowns.acquireActivation(activation)
-  teardowns.acquireActivation(activation)
-  teardowns.releaseActivation(activation)
-  assert.isTrue(teardowns.isActive(address, activation))
-  teardowns.releaseActivation(activation)
-  assert.isFalse(teardowns.isActive(address, activation))
+  teardowns.acquireEntity(address)
+  teardowns.acquireEntity(address)
+  teardowns.releaseEntity(address)
+  assert.isTrue(teardowns.isActive(address))
+  teardowns.releaseEntity(address)
+  assert.isFalse(teardowns.isActive(address))
 })
 
 it.effect("aroundEntityType restores the key after the effect", () =>
@@ -37,8 +33,8 @@ it.effect("aroundEntityType restores the key after the effect", () =>
     yield* teardowns.aroundEntityType(
       "ActiveTeardownUnit",
       Effect.sync(() => {
-        assert.isTrue(teardowns.isActive(address, undefined))
+        assert.isTrue(teardowns.isActive(address))
       })
     )
-    assert.isFalse(teardowns.isActive(address, undefined))
+    assert.isFalse(teardowns.isActive(address))
   }))

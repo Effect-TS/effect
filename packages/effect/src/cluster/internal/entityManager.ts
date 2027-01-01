@@ -177,7 +177,6 @@ export const make = Effect.fnUntraced(function*<
   }
 ) {
   const config = yield* ShardingConfig
-  const { activeTeardowns } = options
   const snowflakeGen = yield* Snowflake.Generator
   const managerScope = yield* Effect.scope
   const storageEnabled = options.storage !== MessageStorage.noop
@@ -319,8 +318,7 @@ export const make = Effect.fnUntraced(function*<
     yield* Scope.addFinalizer(
       scope,
       Effect.sync(() => {
-        // An entity that was still building never started its own teardown.
-        if (closeLatches.closing) activeTeardowns.releaseActivation(scope)
+        options.activeTeardowns.releaseEntity(address)
         mailboxSeries?.remove()
         residentMailboxes.delete(activeRequests)
       })
@@ -704,7 +702,7 @@ export const make = Effect.fnUntraced(function*<
 
         return server.write
       }),
-      (release) => activeTeardowns.aroundActivation(scope, release)
+      (release) => options.activeTeardowns.aroundEntity(address, release)
     )
 
     function restart(cause: Cause.Cause<unknown>, rebuild: Effect.Effect<void>): Effect.Effect<void> {
@@ -793,7 +791,7 @@ export const make = Effect.fnUntraced(function*<
           activeServers.delete(address.entityId)
         }
         closeLatches.closing = true
-        activeTeardowns.acquireActivation(scope)
+        options.activeTeardowns.acquireEntity(address)
         retired.openUnsafe()
         drainingServers.set(address.entityId, state)
         return Effect.raceFirst(
@@ -909,8 +907,7 @@ export const make = Effect.fnUntraced(function*<
         const server = entities.getUnsafe(message.envelope.address)
         if (server === undefined) {
           return Effect.flatMap(
-            // An activation is interrupted when its shard is released, or when
-            // the map closes.
+            // The map interrupts an activation when it closes.
             Effect.catchCauseIf(
               entities.get(message.envelope.address),
               Cause.hasInterruptsOnly,
@@ -1076,15 +1073,6 @@ export const make = Effect.fnUntraced(function*<
   return identity<EntityManager>({
     interruptShard: (shardId: ShardId, options) =>
       Effect.suspend(function loop(): Effect.Effect<void> {
-        // Release the senders waiting on an entity that is still building, but
-        // do not wait for its builder, which may never finish.
-        entities.cancelPendingUnsafe(
-          (address) => shardId[Equal.symbol](address.shardId),
-          (scope, activation) => {
-            activeTeardowns.acquireActivation(scope)
-            activation.addObserver(() => activeTeardowns.releaseActivation(scope))
-          }
-        )
         const fibers = Arr.empty<Fiber.Fiber<void>>()
         if (options?.force === true) {
           serverCloseLatches.forEach((latches) => {
