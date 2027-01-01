@@ -479,7 +479,8 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) => {
  *   out.
  * - `limit`: the most items drawn. All of them when left out.
  * - `autoHighlight`: typing highlights the first match, so Enter picks
- *   it. False when left out.
+ *   it. When new items drop the highlighted one, the first is highlighted
+ *   instead. False when left out.
  * - `highlightItemOnHover`: moving the pointer highlights the item it's over.
  *   True when left out.
  * - `loopFocus`: the arrow keys go past the ends of the list and around.

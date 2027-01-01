@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
+  "description": "Snake in the terminal, with DevToolsHeadless",
+  "imports": {
+    "#SnakeGameLogic": "snake/SnakeGameLogic",
+    "#domain/*": "snake/domain/*"
+  },
   "scripts": {
     "start": "node --experimental-ffi src/main.ts",
     "start:bun": "bun src/main.ts"
@@ -17,6 +22,8 @@
   },
   "devDependencies": {
     "@effect/vitest": "workspace:*",
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.11",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   }
 }

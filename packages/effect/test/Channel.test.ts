@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { assertExitFailure, assertFailure, assertTrue } from "@effect/vitest/utils"
-import { Cause, Data, Deferred, pipe, Ref } from "effect"
+import { Cause, Context, Data, Deferred, pipe, Ref } from "effect"
 import * as Arr from "effect/Array"
 import * as Channel from "effect/Channel"
 import * as Chunk from "effect/Chunk"
@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Filter from "effect/Filter"
 import * as Latch from "effect/Latch"
+import * as PubSub from "effect/PubSub"
 import type * as Pull from "effect/Pull"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
@@ -936,6 +937,64 @@ describe("Channel", () => {
       }))
   })
 
+  describe("finalizer defect at channel end", () => {
+    const channel: Channel.Channel<readonly [number], string> = Channel.succeed([1] as const).pipe(
+      Channel.ensuring(Effect.die("finalizer"))
+    )
+
+    it.effect("catchCause observes the defect", () =>
+      Effect.gen(function*() {
+        let caught: Cause.Cause<string> | undefined
+        const result = yield* channel.pipe(
+          Channel.catchCause((cause) => {
+            caught = cause
+            return Channel.succeed("recovered")
+          }),
+          Channel.runCollect
+        )
+        assert.deepStrictEqual(result, [[1], "recovered"])
+        assert.deepStrictEqual(caught, Cause.die("finalizer"))
+      }))
+
+    it.effect("fromWritableStream aborts when closeOnDone is false", () =>
+      Effect.gen(function*() {
+        let abortReason: unknown = undefined
+        const exit = yield* channel.pipe(
+          Channel.pipeToOrFail(Channel.fromWritableStream<never, string, number>({
+            evaluate: () =>
+              new WritableStream({
+                abort(reason) {
+                  abortReason = reason
+                }
+              }),
+            onError: String,
+            closeOnDone: false
+          })),
+          Channel.runDrain,
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.die("finalizer"))
+        assert.deepStrictEqual(abortReason, Cause.die("finalizer"))
+      }))
+
+    it.live("fromTransformStream fails when closeOnDone is false", () =>
+      Effect.gen(function*() {
+        const exit = yield* channel.pipe(
+          Channel.pipeToOrFail(
+            Channel.fromTransformStream<never, number, number, string>({
+              evaluate: () => new TransformStream(),
+              onError: String,
+              closeOnDone: false
+            }).pipe(Channel.catchCause(() => Channel.succeed("recovered")))
+          ),
+          Channel.runDrain,
+          Effect.timeout("1 second"),
+          Effect.exit
+        )
+        assertExitFailure(exit, Cause.die("finalizer"))
+      }))
+  })
+
   describe("typed recovery with mixed causes", () => {
     class MixedError extends Data.TaggedError("MixedError") {}
     const error = new MixedError()
@@ -996,6 +1055,29 @@ describe("Channel", () => {
             Effect.exit
           )
           assert.isTrue(Exit.isSuccess(exit), name)
+        }
+      }))
+
+    it.effect("unmatched handlers keep the original cause", () =>
+      Effect.gen(function*() {
+        class ReasonError extends Data.TaggedError("ReasonError")<{
+          readonly reason: MixedError | { readonly _tag: "Other" }
+        }> {}
+        const cause = Cause.fromReasons([
+          Cause.makeFailReason(new ReasonError({ reason: error })),
+          Cause.makeInterruptReason(1)
+        ]).pipe(Cause.annotate(
+          Context.make(Cause.StackTrace, { name: "query", stack: () => undefined, parent: undefined })
+        ))
+        const self = Channel.failCause(cause)
+        const unmatched: Record<string, Channel.Channel<unknown, unknown, unknown>> = {
+          catchIf: Channel.catchIf(self, () => false, () => recovered),
+          catchFilter: Channel.catchFilter(self, Result.fail, () => recovered),
+          catchReason: Channel.catchReason(self, "ReasonError", "Other", () => recovered),
+          catchReasons: Channel.catchReasons(self, "ReasonError", { Other: () => recovered })
+        }
+        for (const [name, channel] of Object.entries(unmatched)) {
+          assert.deepStrictEqual(yield* Effect.exit(Channel.runDrain(channel)), Exit.failCause(cause), name)
         }
       }))
 
@@ -1072,6 +1154,65 @@ describe("Channel", () => {
           Effect.exit
         )
         assertExitFailure(exit, Cause.fromReasons<RateLimitError | OtherError>([Cause.makeFailReason(reason), other]))
+      }))
+  })
+
+  describe("runIntoPubSubArray", () => {
+    it.effect("stops pulling and finalizes when the PubSub is shut down", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        let pulled = 0
+        let finalized = false
+        const result = yield* Channel.fromIterableArray([1, 2, 3], 1).pipe(
+          Channel.concat(Channel.end("done")),
+          Channel.mapEffect((chunk) => {
+            pulled++
+            return chunk[0] === 1 ? Effect.as(PubSub.shutdown(pubsub), chunk) : Effect.succeed(chunk)
+          }),
+          Channel.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Channel.runIntoPubSubArray(pubsub)
+        )
+        assert.strictEqual(pulled, 1)
+        assert.strictEqual(finalized, true)
+        assert.isUndefined(result)
+      }))
+
+    it.effect("stops pulling and preserves buffered messages when the PubSub is ended", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        let pulled = 0
+        let finalized = false
+        const result = yield* Channel.fromIterableArray([1, 2, 3], 1).pipe(
+          Channel.concat(Channel.end("done")),
+          Channel.mapEffect((chunk) => {
+            pulled++
+            return chunk[0] === 2 ? Effect.as(PubSub.end(pubsub, 0), chunk) : Effect.succeed(chunk)
+          }),
+          Channel.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          Channel.runIntoPubSubArray(pubsub, { shutdownOnEnd: true })
+        )
+        assert.strictEqual(pulled, 2)
+        assert.strictEqual(finalized, true)
+        assert.isUndefined(result)
+        assert.strictEqual(yield* PubSub.take(subscription), 1)
+        assert.strictEqual(yield* PubSub.take(subscription), 0)
+      }))
+
+    it.effect("discards the done value when the channel completes", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const result = yield* Channel.fromIterableArray([1, 2], 2).pipe(
+          Channel.concat(Channel.end("done")),
+          Channel.runIntoPubSubArray(pubsub)
+        )
+        assert.isUndefined(result)
+        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [1, 2])
       }))
   })
 })

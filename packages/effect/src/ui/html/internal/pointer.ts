@@ -7,6 +7,17 @@ export const pointerTypeOf = (event: Event): Html.PointerType | undefined => {
     : undefined
 }
 
+/** The last `pointerdown`: its pointer, and the nodes it went down in. */
+export interface Press {
+  readonly type: Html.PointerType | undefined
+  readonly path: ReadonlyArray<EventTarget>
+}
+
+export const pressOf = (event: Event): Press => ({
+  type: pointerTypeOf(event) || undefined,
+  path: event.composedPath()
+})
+
 export const modifiers = (event: Event) => {
   const e = event as KeyboardEvent
   return {

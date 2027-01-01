@@ -227,6 +227,46 @@ type Encoded<A> = A extends Option.Option<infer B> ? B | null
 export type InlineEncoded = Encoded<Inline>
 
 /**
+ * A place in the source: its 1-based line, and its UTF-16 offset from the
+ * start of the string passed to the parser.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export interface Point {
+  readonly line: number
+  readonly offset: number
+}
+
+/**
+ * Where a block or list item is in the source. `end` is exclusive, so
+ * `source.slice(start.offset, end.offset)` is the text it covers.
+ *
+ * **Details**
+ *
+ * The parser adds positions when its `positions` option is on. Lines and
+ * offsets count from the start of the source, including a byte order mark and
+ * a frontmatter block.
+ *
+ * - A position starts at the block's first character, such as a list marker or
+ *   an opening fence, after any indentation. Indented code includes its
+ *   indentation.
+ * - A position ends before trailing whitespace and blank lines, so `end.line`
+ *   is the last line with text.
+ * - Inside a quote or list item, the text of a block that spans several lines
+ *   includes the `>` markers and indentation of the lines after its first.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export interface Position {
+  readonly start: Point
+  readonly end: Point
+}
+
+/**
  * Heading depth, `1` through `6`.
  *
  * @stability experimental
@@ -255,6 +295,7 @@ export interface Heading {
   readonly _tag: "Heading"
   readonly level: HeadingLevel
   readonly content: ReadonlyArray<Inline>
+  readonly position?: Position
 }
 
 /**
@@ -267,6 +308,7 @@ export interface Heading {
 export interface Paragraph {
   readonly _tag: "Paragraph"
   readonly content: ReadonlyArray<Inline>
+  readonly position?: Position
 }
 
 /**
@@ -282,6 +324,7 @@ export interface CodeBlock {
   readonly language: Option.Option<string>
   readonly meta: Option.Option<string>
   readonly value: string
+  readonly position?: Position
 }
 
 /**
@@ -297,6 +340,7 @@ export interface ListItem {
   readonly _tag: "ListItem"
   readonly checked: Option.Option<boolean>
   readonly blocks: ReadonlyArray<Block>
+  readonly position?: Position
 }
 
 /**
@@ -312,6 +356,7 @@ export interface List {
   readonly isOrdered: boolean
   readonly startNumber: Option.Option<number>
   readonly items: readonly [ListItem, ...Array<ListItem>]
+  readonly position?: Position
 }
 
 /**
@@ -324,6 +369,7 @@ export interface List {
 export interface Blockquote {
   readonly _tag: "Blockquote"
   readonly blocks: ReadonlyArray<Block>
+  readonly position?: Position
 }
 
 /**
@@ -335,6 +381,7 @@ export interface Blockquote {
  */
 export interface ThematicBreak {
   readonly _tag: "ThematicBreak"
+  readonly position?: Position
 }
 
 /**
@@ -374,6 +421,7 @@ export interface Table {
   readonly alignments: ReadonlyArray<Alignment>
   readonly headerRow: TableRow
   readonly bodyRows: ReadonlyArray<TableRow>
+  readonly position?: Position
 }
 
 /**
@@ -390,6 +438,7 @@ export interface Island {
   readonly name: string
   readonly attributes: Readonly<Record<string, string>>
   readonly blocks: ReadonlyArray<Block>
+  readonly position?: Position
 }
 
 /**
@@ -471,6 +520,10 @@ export const Inline: Schema.Codec<Inline, InlineEncoded> = Schema.suspend(() =>
   ])
 )
 
+const PointSchema = Schema.Struct({ line: Schema.Number, offset: Schema.Number })
+
+const position = Schema.optionalKey(Schema.Struct({ start: PointSchema, end: PointSchema }))
+
 const TableRowSchema = Schema.TaggedStruct("TableRow", {
   cells: Schema.Array(
     Schema.TaggedStruct("TableCell", { content: Schema.Array(Inline) })
@@ -488,13 +541,15 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
   Schema.Union([
     Schema.TaggedStruct("Heading", {
       level: Schema.Literals([1, 2, 3, 4, 5, 6]),
-      content: Schema.Array(Inline)
+      content: Schema.Array(Inline),
+      position
     }),
-    Schema.TaggedStruct("Paragraph", { content: Schema.Array(Inline) }),
+    Schema.TaggedStruct("Paragraph", { content: Schema.Array(Inline), position }),
     Schema.TaggedStruct("CodeBlock", {
       language: OptionalString,
       meta: OptionalString,
-      value: Schema.String
+      value: Schema.String,
+      position
     }),
     Schema.TaggedStruct("List", {
       isOrdered: Schema.Boolean,
@@ -502,23 +557,27 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
       items: Schema.NonEmptyArray(
         Schema.TaggedStruct("ListItem", {
           checked: Schema.OptionFromNullOr(Schema.Boolean),
-          blocks: Schema.Array(Block)
+          blocks: Schema.Array(Block),
+          position
         })
-      )
+      ),
+      position
     }),
-    Schema.TaggedStruct("Blockquote", { blocks: Schema.Array(Block) }),
-    Schema.TaggedStruct("ThematicBreak", {}),
+    Schema.TaggedStruct("Blockquote", { blocks: Schema.Array(Block), position }),
+    Schema.TaggedStruct("ThematicBreak", { position }),
     Schema.TaggedStruct("Table", {
       alignments: Schema.Array(
         Schema.Literals(["None", "Left", "Center", "Right"])
       ),
       headerRow: TableRowSchema,
-      bodyRows: Schema.Array(TableRowSchema)
+      bodyRows: Schema.Array(TableRowSchema),
+      position
     }),
     Schema.TaggedStruct("Island", {
       name: Schema.String,
       attributes: Schema.Record(Schema.String, Schema.String),
-      blocks: Schema.Array(Block)
+      blocks: Schema.Array(Block),
+      position
     })
   ])
 )

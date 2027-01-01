@@ -8,6 +8,7 @@
     "**/node_modules/**",
     "packages/**/ai-docs/**",
     "packages/tools/**",
+    "packages/ui/create/**",
     "packages/effect/src/StandardSchema.ts",
     "packages/**/src/*Generated.ts",
     "packages/**/src/internal/**",

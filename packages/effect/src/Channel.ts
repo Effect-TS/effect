@@ -35,11 +35,12 @@ import * as Context from "./Context.ts"
 import * as Effect from "./Effect.ts"
 import * as Exit from "./Exit.ts"
 import * as Fiber from "./Fiber.ts"
-import type * as Filter from "./Filter.ts"
+import * as Filter from "./Filter.ts"
 import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity as identity_ } from "./Function.ts"
 import * as Count from "./internal/count.ts"
 import {
+  catchFilterHandler,
   ClockRef,
   endSpan,
   findRecoverableError,
@@ -1859,9 +1860,14 @@ export const pullIntoWritableStream = <A, IE, E>(options: {
       return Effect.onError(
         withClose,
         (cause) => {
-          if (Pull.isDoneCause(cause)) return Effect.void
-          const reason = unwrapUpstreamFailure(cause) as Cause.Cause<IE | E>
-          options.onAbort?.(reason)
+          const done = Pull.filterDone(cause)
+          if (Result.isSuccess(done)) return Effect.void
+          // Keep upstream failures from `pipeToOrFail` encoded, as the cause can
+          // still reach the error handlers of the other channel.
+          options.onAbort?.(done.failure)
+          // The writable is outside of any channel, so undo every nested encoding.
+          let reason: Cause.Cause<unknown> = done.failure
+          while (hasUpstreamFailure(reason)) reason = unwrapUpstreamFailure(reason)
           return Effect.promise(() => writer.abort(reason).catch(constVoid))
         }
       )
@@ -4353,13 +4359,15 @@ export const catchCause: {
     return Effect.map(toTransform(self)(upstream, forkedScope), (pull) => {
       let currentPull: Pull.Pull<OutElem | OutElem1, OutErr1, OutDone | OutDone1, Env | Env1> = pull.pipe(
         Effect.catchCause((cause): Pull.Pull<OutElem1, OutErr1, OutDone | OutDone1, Env1> => {
-          if (Pull.isDoneCause(cause)) {
+          const done = Pull.filterDone(cause)
+          // Upstream failures from `pipeToOrFail` bypass the handler.
+          if (Result.isSuccess(done) || hasUpstreamFailure(done.failure)) {
             return Effect.failCause(cause as Cause.Cause<Cause.Done<OutDone>>)
           }
           const toClose = forkedScope
           forkedScope = Scope.forkUnsafe(scope)
-          return Scope.close(toClose, Exit.failCause(cause)).pipe(
-            Effect.andThen(toTransform(f(cause as Cause.Cause<OutErr>))(upstream, forkedScope)),
+          return Scope.close(toClose, Exit.failCause(done.failure)).pipe(
+            Effect.andThen(toTransform(f(done.failure as Cause.Cause<OutErr>))(upstream, forkedScope)),
             Effect.flatMap((childPull) => {
               currentPull = childPull
               return childPull
@@ -5233,25 +5241,7 @@ export const catchIf: {
   InErr & InErr1 & InErr2,
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
-> =>
-  catch_(
-    self,
-    (err): Channel<
-      OutElem1 | OutElem2,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      return predicate(err)
-        ? f(err)
-        : orElse
-        ? orElse(err)
-        : fail(err as any) as any
-    }
-  ))
+> => catchFilter(self, Filter.fromPredicate(predicate), f, orElse) as any)
 
 /**
  * Recovers from typed channel errors selected by a `Filter`.
@@ -5407,26 +5397,7 @@ export const catchFilter: {
   InErr & InErr1 & InErr2,
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
-> =>
-  catch_(
-    self,
-    (err): Channel<
-      OutElem1 | OutElem2,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      const result = filter(err)
-      return Result.isFailure(result)
-        ? orElse
-          ? orElse(result.failure)
-          : fail(result.failure as any) as any
-        : f(result.success)
-    }
-  ))
+> => catchCause(self, catchFilterHandler(failCause, filter, f, orElse) as any) as any)
 
 /**
  * Recovers from tagged channel errors whose `_tag` matches one or more tags.
@@ -5785,27 +5756,15 @@ export const catchReason: {
   InDone & InDone1 & InDone2,
   Env | Env1 | Env2
 > =>
-  catch_(
+  catchIf(
     self,
-    (error): Channel<
-      OutElem1 | Exclude<OutElem2, Types.unassigned>,
-      OutErr1 | OutErr2,
-      OutDone1 | OutDone2,
-      InElem1 & InElem2,
-      InErr1 & InErr2,
-      InDone1 & InDone2,
-      Env1 | Env2
-    > => {
-      if (isTagged(error, errorTag) && hasProperty(error, "reason")) {
-        const reason = error.reason as Types.ExcludeReason<Types.ExtractTag<Types.NoInfer<OutErr>, K>, RK>
-        if (isTagged(reason, reasonTag)) {
-          return f(reason as any, error as any)
-        }
-        return orElse ? orElse(reason, error as any) as any : fail(error) as any
-      }
-      return fail(error) as any
-    }
-  ))
+    ((e: any) =>
+      isTagged(e, errorTag) &&
+      hasProperty(e, "reason") &&
+      (orElse !== undefined || isTagged(e.reason, reasonTag))) as any,
+    (e: any): Channel<any, any, any, any, any, any, any> =>
+      isTagged(e.reason, reasonTag) ? f(e.reason as any, e) : orElse!(e.reason, e)
+  ) as any)
 
 /**
  * Catches multiple reasons within a tagged error using an object of handlers.
@@ -5970,25 +5929,17 @@ export const catchReasons: {
         (...args: Array<any>) => Channel<any, any, any, any, any, any, infer Env1> ? Env1 : never
     }[keyof Cases]
   >
-} = dual((args) => isChannel(args[0]), (self, errorTag, cases, orElse) => {
-  let keys: Set<string>
-  return catch_(self, (error) => {
-    if (
-      isTagged(error, errorTag) &&
-      hasProperty(error, "reason") &&
-      hasProperty(error.reason, "_tag") &&
-      String.isString(error.reason._tag)
-    ) {
-      const reason = error.reason as { readonly _tag: string }
-      keys ??= new Set(Object.keys(cases))
-      if (keys.has(reason._tag)) {
-        return (cases as any)[reason._tag](reason as any, error)
-      }
-      return orElse ? orElse(reason, error) as any : fail(error) as any
-    }
-    return fail(error) as any
-  })
-})
+} = dual((args) => isChannel(args[0]), (self, errorTag, cases, orElse) =>
+  catchIf(
+    self,
+    ((e: any) =>
+      isTagged(e, errorTag) &&
+      hasProperty(e, "reason") &&
+      hasProperty(e.reason, "_tag") &&
+      String.isString(e.reason._tag) &&
+      (orElse !== undefined || Object.hasOwn(cases, e.reason._tag))) as any,
+    (e: any) => Object.hasOwn(cases, e.reason._tag) ? (cases as any)[e.reason._tag](e.reason, e) : orElse!(e.reason, e)
+  ) as any)
 
 /**
  * Promotes nested reason errors into the channel error, replacing the parent error.
@@ -7179,12 +7130,23 @@ export const pipeToOrFail: {
 )
 
 // Upstream failures are hidden from downstream error handlers by encoding them
-// as a `Die(Cause.Done(cause))` defect, which is unwrapped again once the
-// downstream has exited.
+// as a defect holding the cause under this key, which is unwrapped again once
+// the downstream has exited. The symbol is registered globally because the
+// downstream can come from another copy of this module.
+const UpstreamFailure = Symbol.for("effect/Channel/UpstreamFailure")
+
 const isUpstreamFailure = (
   reason: Cause.Reason<unknown>
-): reason is Cause.Die & { readonly defect: Cause.Done<Cause.Cause<unknown>> } =>
-  reason._tag === "Die" && Cause.isDone(reason.defect) && Cause.isCause(reason.defect.value)
+): reason is Cause.Die & { readonly defect: { readonly [UpstreamFailure]: Cause.Cause<unknown> } } => {
+  if (reason._tag !== "Die") {
+    return false
+  }
+  try {
+    return hasProperty(reason.defect, UpstreamFailure) && Cause.isCause(reason.defect[UpstreamFailure])
+  } catch {
+    return false
+  }
+}
 
 /** @internal */
 export const hasUpstreamFailure = (cause: Cause.Cause<unknown>): boolean => cause.reasons.some(isUpstreamFailure)
@@ -7193,16 +7155,16 @@ export const hasUpstreamFailure = (cause: Cause.Cause<unknown>): boolean => caus
 export const upstreamFailureToDefect = <A, E, Done, R>(
   pull: Pull.Pull<A, E, Done, R>
 ): Pull.Pull<A, never, Done, R> =>
-  Effect.catchCause(
-    pull,
-    (cause) => Pull.isDoneCause(cause) ? Effect.failCause(cause) : Effect.die(Cause.Done(cause))
-  ) as Pull.Pull<A, never, Done, R>
+  Effect.catchCause(pull, (cause) => {
+    const done = Pull.filterDone(cause)
+    return Result.isSuccess(done) ? Effect.failCause(cause) : Effect.die({ [UpstreamFailure]: done.failure })
+  }) as Pull.Pull<A, never, Done, R>
 
 /** @internal */
 export const unwrapUpstreamFailure = <E>(cause: Cause.Cause<E>): Cause.Cause<unknown> =>
   hasUpstreamFailure(cause)
     ? Cause.fromReasons(
-      cause.reasons.flatMap((reason) => isUpstreamFailure(reason) ? reason.defect.value.reasons : [reason])
+      cause.reasons.flatMap((reason) => isUpstreamFailure(reason) ? reason.defect[UpstreamFailure].reasons : [reason])
     )
     : cause
 
@@ -9132,6 +9094,11 @@ export const toPubSub: {
  * The channel's output values are published as individual PubSub messages. Use
  * `options.shutdownOnEnd` to shut down the PubSub when channel execution ends.
  *
+ * The effect completes with `void` and discards the done value of the channel. If
+ * the `PubSub` is ended or shut down first, the channel is no longer pulled. A
+ * `PubSub` that was ended is not shut down, so its subscribers still receive
+ * their buffered messages and the final message.
+ *
  * @stability stable
  * @category destructors
  * @since 4.0.0
@@ -9160,11 +9127,34 @@ export const runIntoPubSub: {
     options?: {
       readonly shutdownOnEnd?: boolean | undefined
     } | undefined
-  ) =>
-    runForEach(self, (value) => PubSub.publish(pubsub, value)).pipe(
-      options?.shutdownOnEnd === true ? Effect.ensuring(PubSub.shutdown(pubsub)) : identity_
-    )
+  ) => Effect.asVoid(runWhilePubSubOpen(self, pubsub, (value) => PubSub.publish(pubsub, value), options?.shutdownOnEnd))
 )
+
+/**
+ * Succeeds without a done value if the `PubSub` is closed before the channel
+ * ends.
+ *
+ * @internal
+ */
+export const runWhilePubSubOpen = <OutElem, OutErr, OutDone, Env, A>(
+  self: Channel<OutElem, OutErr, OutDone, unknown, unknown, unknown, Env>,
+  pubsub: PubSub.PubSub<A>,
+  publish: (value: OutElem) => Effect.Effect<boolean>,
+  shutdownOnEnd: boolean | undefined
+): Effect.Effect<OutDone | void, OutErr, Env> =>
+  runWith(self, (pull) =>
+    Effect.whileLoop({
+      while: () => PubSub.isOpenUnsafe(pubsub),
+      body: constant(Effect.flatMap(pull, publish)),
+      step: constVoid
+    })).pipe(
+      shutdownOnEnd === true ? Effect.ensuring(shutdownIfOpen(pubsub)) : identity_
+    )
+
+// Shutting down an ended `PubSub` would interrupt subscribers that still have
+// messages to take.
+const shutdownIfOpen = <A>(pubsub: PubSub.PubSub<A>): Effect.Effect<void> =>
+  Effect.suspend(() => PubSub.isOpenUnsafe(pubsub) ? PubSub.shutdown(pubsub) : Effect.void)
 
 const makePubSub = <A>(
   options: {
@@ -9245,9 +9235,12 @@ export const toPubSubArray: {
     }
   ) {
     const pubsub = yield* makePubSub<OutElem>(options)
-    yield* Effect.forkScoped(runIntoPubSubArray(self, pubsub, {
-      shutdownOnEnd: options.shutdownOnEnd !== false
-    }))
+    yield* Effect.forkScoped(runWhilePubSubOpen(
+      self,
+      pubsub,
+      (value) => PubSub.publishAll(pubsub, value),
+      options.shutdownOnEnd !== false
+    ))
     return pubsub
   })
 )
@@ -9262,6 +9255,11 @@ export const toPubSubArray: {
  * PubSub message. Use `options.shutdownOnEnd` to shut down the PubSub when
  * channel execution ends.
  *
+ * The effect completes with `void` and discards the done value of the channel. If
+ * the `PubSub` is ended or shut down first, the channel is no longer pulled. A
+ * `PubSub` that was ended is not shut down, so its subscribers still receive
+ * their buffered messages and the final message.
+ *
  * @stability stable
  * @category destructors
  * @since 4.0.0
@@ -9274,14 +9272,14 @@ export const runIntoPubSubArray: {
     } | undefined
   ): <OutErr, OutDone, Env>(
     self: Channel<Arr.NonEmptyReadonlyArray<OutElem>, OutErr, OutDone, unknown, unknown, unknown, Env>
-  ) => Effect.Effect<OutDone, OutErr, Env>
+  ) => Effect.Effect<void, OutErr, Env>
   <OutElem, OutErr, OutDone, Env>(
     self: Channel<Arr.NonEmptyReadonlyArray<OutElem>, OutErr, OutDone, unknown, unknown, unknown, Env>,
     pubsub: PubSub.PubSub<OutElem>,
     options?: {
       readonly shutdownOnEnd?: boolean | undefined
     } | undefined
-  ): Effect.Effect<OutDone, OutErr, Env>
+  ): Effect.Effect<void, OutErr, Env>
 } = dual(
   (args) => isChannel(args[0]),
   <OutElem, OutErr, OutDone, Env>(
@@ -9291,8 +9289,8 @@ export const runIntoPubSubArray: {
       readonly shutdownOnEnd?: boolean | undefined
     } | undefined
   ) =>
-    runForEach(self, (value) => PubSub.publishAll(pubsub, value)).pipe(
-      options?.shutdownOnEnd === true ? Effect.ensuring(PubSub.shutdown(pubsub)) : identity_
+    Effect.asVoid(
+      runWhilePubSubOpen(self, pubsub, (value) => PubSub.publishAll(pubsub, value), options?.shutdownOnEnd)
     )
 )
 
@@ -9356,8 +9354,9 @@ export const toPubSubTake: {
     }
   ) {
     const pubsub = yield* makePubSub<Take.Take<OutElem, OutErr, OutDone>>(options)
-    yield* runForEach(self, (value) => PubSub.publish(pubsub, value)).pipe(
-      Effect.onExit((exit) => PubSub.end(pubsub, exit)),
+    yield* runWhilePubSubOpen(self, pubsub, (value) => PubSub.publish(pubsub, value), false).pipe(
+      // Without a done value the `PubSub` is already closed and ignores the exit
+      Effect.onExit((exit) => PubSub.end(pubsub, exit as Exit.Exit<OutDone, OutErr>)),
       Effect.forkScoped
     )
     return pubsub

@@ -1,0 +1,25 @@
+body {
+  margin: 0;
+  font: 1rem/1.5 system-ui, sans-serif;
+  color: #192739;
+  background: #f7f9fc;
+}
+
+main {
+  max-width: 24rem;
+  margin: 20vh auto;
+  padding: 0 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  font: inherit;
+  border: 1px solid #748297;
+  border-radius: 0.5rem;
+  outline-color: #285ccd;
+}

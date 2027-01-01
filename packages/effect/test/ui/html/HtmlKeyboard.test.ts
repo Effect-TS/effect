@@ -16,6 +16,7 @@ describe("HtmlKeyboard.shortcuts", () => {
     meta: false,
     composing: false,
     repeat: false,
+    pressedElsewhere: false,
     editable: false,
     selectionStart: null,
     selectionEnd: null,

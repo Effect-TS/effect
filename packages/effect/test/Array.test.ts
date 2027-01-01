@@ -146,6 +146,15 @@ describe("Array", () => {
       deepStrictEqual(pipe(new Set([1, 2, 3, 4]), Arr.take(10)), [1, 2, 3, 4])
     })
 
+    it("take stops reading after n elements", () => {
+      const source = function*() {
+        yield 1
+        throw new Error("read too far")
+      }
+      deepStrictEqual(Arr.take(source(), 0), [])
+      deepStrictEqual(Arr.take(source(), 1), [1])
+    })
+
     it("takeRight", () => {
       deepStrictEqual(pipe(Arr.empty(), Arr.takeRight(0)), [])
       deepStrictEqual(pipe([1, 2], Arr.takeRight(0)), [])

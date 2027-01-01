@@ -4,8 +4,8 @@ import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { DirectionProvider, Menu, MenuEvents, type MenuItem, MenuTrigger } from "effect/ui/kit"
-import { byId, container, holdExits, inIframe, mouse, popovers, tick } from "./utils/document.ts"
+import { Dialog, DirectionProvider, Menu, MenuEvents, type MenuItem, MenuTrigger } from "effect/ui/kit"
+import { byId, click, container, holdExits, inIframe, mouse, popovers, press, tick } from "./utils/document.ts"
 
 type Rect = {
   readonly x: number
@@ -88,7 +88,8 @@ const Config = Schema.Struct({
   rtlRoot: Schema.Boolean,
   rtlShare: Schema.Boolean,
   topLayer: Schema.optional(Schema.Boolean),
-  shareCloseDelay: Schema.optional(Schema.Number)
+  shareCloseDelay: Schema.optional(Schema.Number),
+  dialog: Schema.optional(Schema.Boolean)
 })
 type Config = typeof Config.Type
 
@@ -102,7 +103,8 @@ const Message = UiSchema.TaggedEnum({
   Picked: { menu: Schema.String, value: Schema.String },
   RequestedQuery: { query: Schema.String },
   ChangedModal: { modal: Schema.Boolean },
-  RemovedItem: { value: Schema.String }
+  RemovedItem: { value: Schema.String },
+  RequestedCloseDialog: { reason: Schema.String }
 })
 
 const Submenu = Html.component({
@@ -188,10 +190,14 @@ const Page = Html.component({
     }),
     RequestedQuery: ($, { query }) => ({ ...$.model, query }),
     ChangedModal: ($, { modal }) => ({ ...$.model, modal }),
-    RemovedItem: ($, { value }) => ({ ...$.model, removed: [...$.model.removed, value] })
+    RemovedItem: ($, { value }) => ({ ...$.model, removed: [...$.model.removed, value] }),
+    RequestedCloseDialog: ($, { reason }) => ({
+      ...$.model,
+      log: [...$.model.log, "RequestedCloseDialog " + reason]
+    })
   },
-  view: (h, model) =>
-    DirectionProvider(h, {
+  view: (h, model) => {
+    const content = DirectionProvider(h, {
       props: { direction: h.props.rtlRoot ? "rtl" : "ltr" },
       view: () =>
         Menu(h, {
@@ -339,6 +345,24 @@ const Page = Html.component({
             )
         })
     })
+    return h.props.dialog
+      ? Dialog(h, {
+        props: { open: true },
+        onEmit: {
+          RequestedOpen: () => undefined,
+          RequestedClose: ({ reason }) => Message.RequestedCloseDialog({ reason }),
+          Settled: () => undefined
+        },
+        view: (dialog) =>
+          h.div(
+            dialog.portal(h.div)?.children(
+              dialog.backdrop(h.div.attr("id", "backdrop")),
+              dialog.popup(h.div).children(content)
+            )
+          )
+      })
+      : content
+  }
 })
 
 const mountPage = Effect.fnUntraced(function*(
@@ -1222,6 +1246,107 @@ describe("Menu in a document", { concurrent: false }, () => {
         "root RequestedOpen list-navigation",
         "root Picked copy",
         "root RequestedClose item-press"
+      ])
+    }))
+
+  it.effect("in a modal dialog, a press outside closes only a non-modal menu", () =>
+    Effect.gen(function*() {
+      const { log, root } = yield* mountPage({ dialog: true })
+      root.send(Message.ChangedModal({ modal: false }))
+      yield* tick
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      assert.isTrue(shown("positioner"))
+      const backdrop = byId("backdrop")
+      press(backdrop, "mouse")
+      yield* tick
+      backdrop.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          composed: true,
+          detail: 1,
+          pointerType: "mouse"
+        })
+      )
+      yield* tick
+      assert.isFalse(shown("positioner"))
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen list-navigation",
+        "root RequestedClose outside-press"
+      ])
+      click(backdrop, "mouse")
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen list-navigation",
+        "root RequestedClose outside-press",
+        "RequestedCloseDialog outside-press"
+      ])
+    }))
+
+  it.effect("focus follows the pointer out of a submenu, so Enter doesn't pick the item it left", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      mousedown(byId("trigger"))
+      yield* tick
+      const share = item("share")
+      const email = item("email")
+      hover(share)
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      mouse(share, "mouseleave")
+      hover(email)
+      yield* tick
+      assert.strictEqual(document.activeElement, email)
+      mouse(email, "mouseleave")
+      yield* tick
+      assert.strictEqual(document.activeElement, popupOf("share-positioner"))
+      hover(share)
+      yield* tick
+      assert.isTrue(share.hasAttribute("data-highlighted"))
+      assert.isFalse(email.hasAttribute("data-highlighted"))
+      assert.strictEqual(document.activeElement, share)
+      keydown(share, "Enter")
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, email)
+      mouse(share, "mouseleave", 0, 4)
+      rest(share, 4)
+      yield* tick
+      assert.strictEqual(document.activeElement, email)
+      assert.isTrue(email.hasAttribute("data-highlighted"))
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen trigger-press",
+        "share RequestedOpen trigger-hover"
+      ])
+    }))
+
+  it.effect("returns focus to a filtered parent menu when the pointer moves onto a submenu trigger, and closes the submenu when filtered out", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ filter: true })
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      keydown(document.activeElement!, "End")
+      yield* tick
+      keydown(document.activeElement!, "ArrowRight")
+      yield* tick
+      const share = item("share")
+      const email = item("email")
+      const input = item("input") as HTMLInputElement
+      hover(share)
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      assert.isTrue(share.hasAttribute("data-highlighted"))
+      assert.isFalse(email.hasAttribute("data-highlighted"))
+      assert.strictEqual(document.activeElement, input)
+      input.value = "pa"
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+      yield* tick
+      assert.isFalse(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, input)
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen list-navigation",
+        "share RequestedOpen list-navigation",
+        "share RequestedClose none"
       ])
     }))
 })

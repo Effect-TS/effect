@@ -165,6 +165,55 @@ describe("Prompt.Date", () => {
 
       assert.deepStrictEqual(result, new Date(2024, 0, 5, 12))
     }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("clamps the day to the last day of a shorter month", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 0, 31, 12)
+      yield* TestTerminal.inputKey("up")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "MM-DD" }))
+
+      assert.deepStrictEqual(result, new Date(2024, 1, 29, 12))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("preserves the day while retyping a leap year", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 1, 29, 12)
+      yield* TestTerminal.inputText("2024\n")
+
+      const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "YYYY-MM-DD" }))
+
+      assert.deepStrictEqual(result, new Date(2024, 1, 29, 12))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("uses the updated day after moving from the day field", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 0, 1, 12)
+      yield* TestTerminal.inputText("5")
+      yield* TestTerminal.inputKey("tab")
+      yield* TestTerminal.inputKey("up")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD-MM" }))
+
+      assert.deepStrictEqual(result, new Date(2024, 1, 5, 12))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("uses the updated day when the prompt runs again", () =>
+    Effect.gen(function*() {
+      const initial = new Date(2024, 0, 1, 12)
+      const prompt = Prompt.Date({ message: "When", initial, dateMask: "MM-DD" })
+      yield* TestTerminal.inputKey("tab")
+      yield* TestTerminal.inputText("5\n")
+      yield* Prompt.run(prompt)
+      yield* TestTerminal.inputKey("up")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(prompt)
+
+      assert.deepStrictEqual(result, new Date(2024, 1, 5, 12))
+    }).pipe(Effect.provide(TestLayer)))
 })
 
 describe("Prompt.succeed", () => {

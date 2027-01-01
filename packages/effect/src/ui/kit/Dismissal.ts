@@ -12,7 +12,9 @@
  * share this stack. They claim every reason, even when configured to ignore
  * it, such as an outside press with `disablePointerDismissal`. An open
  * `Tooltip`, `PreviewCard`, `NavigationMenu` or root `Menu` joins it for
- * `escape-key` only, so Escape closes it before the dialog around it.
+ * `escape-key` only, so Escape closes it before the dialog around it. An open
+ * `Autocomplete`, `Combobox`, `DatePicker`, `Menu`, `NavigationMenu`,
+ * `PreviewCard` or `Select` takes an `outside-press` the same way.
  * A modal dialog still traps Tab while a custom layer inside it is open.
  *
  * Each event selects the topmost layer that accepts its reason. Closing

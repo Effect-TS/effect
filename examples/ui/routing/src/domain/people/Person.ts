@@ -1,7 +1,7 @@
 import { Array, Schema } from "effect"
 
 export const Person = Schema.Struct({
-  id: Schema.Number,
+  id: Schema.Finite,
   name: Schema.String,
   role: Schema.String
 })

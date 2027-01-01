@@ -1,5 +1,6 @@
 import { run } from "../../../../../ui/devtools/test/browser/run.mts"
 import { focusRings, ringed } from "./focus-rings.mts"
+import { checkTriggerLabel } from "./trigger-label.mts"
 
 await run("select", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
@@ -137,4 +138,30 @@ await run("select", async ({ browser, expect, failures, url }) => {
       edge
     )
   }
+
+  await page.goto(url + "select.html?label")
+  await checkTriggerLabel(page, expect)
+
+  await page.goto(url + "select.html?wrap&shadow")
+  const trigger = page.locator("#trigger")
+  const expanded = () => trigger.getAttribute("aria-expanded")
+  await trigger.click()
+  await banana().click()
+  const picked = await expanded()
+  expect(picked === "false", "Picking an option inside a wrapping label leaves the popup closed", picked)
+
+  // The modal blocker covers the label text and disappears on press, before the click.
+  const text = await page.locator("label").boundingBox()
+  await trigger.click()
+  await banana().waitFor()
+  await page.mouse.move(text.x + 4, text.y + text.height / 2)
+  await page.mouse.down()
+  await banana().waitFor({ state: "hidden", timeout: 2000 })
+  await page.mouse.up()
+  const released = await expanded()
+  expect(
+    released === "false",
+    "Pressing outside closes the popup immediately and the wrapping label doesn't reopen it",
+    released
+  )
 }, { root: import.meta.dirname })

@@ -106,8 +106,6 @@ const compression = NodeHttpCompression.make({
   }
 })
 
-const clampBytes = (value: number, max: number) => Math.min(max, Math.max(0, Math.trunc(value) || 0))
-
 /**
  * Creates the Node `HttpPlatform`, serving file responses from Node readable
  * streams and adding MIME type and content-length headers when needed.
@@ -136,9 +134,7 @@ export const make = Platform.make({
       statusText
     })
   },
-  fileWebResponse(file, status, statusText, headers, options) {
-    const offset = clampBytes(options?.offset ?? 0, file.size)
-    const length = clampBytes(options?.bytesToRead ?? Infinity, file.size - offset)
+  fileWebResponse(file, status, statusText, headers, { bytesToRead: length, offset }) {
     return ServerResponse.raw(
       lazyReadable(() => {
         if (length === 0) return Readable.from([])

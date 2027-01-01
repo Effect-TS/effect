@@ -1462,6 +1462,115 @@ describe("Atom", { concurrent: false }, () => {
     assert.strictEqual(count, 2)
   })
 
+  it("rebuilds an observed diamond atom once with consistent values on unbatched set", () => {
+    const registry = AtomRegistry.make()
+    const price = Atom.make(10)
+    const net = Atom.map(price, (p) => p)
+    const tax = Atom.map(Atom.map(price, (p) => p), (p) => p / 10)
+    let rebuilds = 0
+    const label = Atom.make((get) => {
+      rebuilds += 1
+      return `${get(price)}: net ${get(net)}, tax ${get(tax)}`
+    })
+    const seen: Array<string> = []
+    registry.subscribe(label, (value) => seen.push(value))
+    assert.strictEqual(registry.get(label), "10: net 10, tax 1")
+    assert.strictEqual(rebuilds, 1)
+
+    registry.set(price, 20)
+    assert.deepStrictEqual(seen, ["20: net 20, tax 2"])
+    assert.strictEqual(rebuilds, 2)
+  })
+
+  it("does not rebuild an atom when its withEquality dependency is unchanged on unbatched set", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const parity = Atom.make((get) => ({ odd: get(source) % 2 === 1 })).pipe(
+      Atom.withEquality<{ odd: boolean }>((a, b) => a.odd === b.odd)
+    )
+    let rebuilds = 0
+    const label = Atom.make((get) => {
+      rebuilds += 1
+      return get(parity).odd ? "odd" : "even"
+    })
+    const summary = Atom.make((get) => `${get(source)} is ${get(label)}`)
+    registry.mount(summary)
+
+    registry.set(source, 3)
+    assert.strictEqual(registry.get(summary), "3 is odd")
+    assert.strictEqual(rebuilds, 1)
+
+    registry.set(source, 4)
+    assert.strictEqual(registry.get(summary), "4 is even")
+    assert.strictEqual(rebuilds, 2)
+  })
+
+  it("does not rebuild a dependency that an atom stops reading in the same update", () => {
+    const registry = AtomRegistry.make()
+    const user = Atom.make<string | null>("admin")
+    const isAdmin = Atom.map(Atom.map(user, (name) => name), (name) => name === "admin")
+    const secret = Atom.map(user, (name) => {
+      if (name !== "admin") throw new Error("forbidden")
+      return "secret"
+    })
+    const page = Atom.make((get) => get(isAdmin) ? get(secret) : "sign in")
+    const seen: Array<string> = []
+    registry.subscribe(page, (value) => seen.push(value))
+
+    registry.set(user, null)
+    registry.set(user, "admin")
+    assert.deepStrictEqual(seen, ["sign in", "secret"])
+  })
+
+  it("lets a listener read fresh derived values immediately after writing during an update", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const doubled = Atom.map(source, (n) => n * 2)
+    const tripled = Atom.map(source, (n) => n * 3)
+    const pair = Atom.make((get) => [get(doubled), get(tripled)] as const)
+    let readInListener: readonly [number, number] | undefined
+    const seen: Array<readonly [number, number]> = []
+
+    registry.subscribe(source, (n) => {
+      if (n === 1) {
+        registry.set(source, 2)
+        readInListener = registry.get(pair)
+      }
+    })
+    registry.subscribe(pair, (value) => seen.push(value))
+
+    registry.set(source, 1)
+    assert.deepStrictEqual(readInListener, [4, 6])
+    assert.deepStrictEqual(seen, [[4, 6]])
+  })
+
+  it("stops retrying a failed dependency when multiple dependents recover from it", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    let reads = 0
+    const checked = Atom.map(source, (n) => {
+      if (n === 1 && ++reads < 100) throw new Error("boom")
+      return n
+    })
+    const recovering = () =>
+      Atom.make((get) => {
+        try {
+          return get(checked)
+        } catch {
+          return -1
+        }
+      })
+    const first = recovering()
+    const second = recovering()
+    registry.mount(first)
+    registry.mount(second)
+
+    assert.throws(() => registry.set(source, 1), "boom")
+    assert.strictEqual(registry.get(first), -1)
+    assert.strictEqual(registry.get(second), -1)
+    assert.isBelow(reads, 100)
+  })
+
   it.each([false, true])(
     "does not rebuild a remounted atom in a batch when its withEquality dependency is unchanged (mountFirst: %s)",
     (mountFirst) => {
@@ -1648,6 +1757,57 @@ describe("Atom", { concurrent: false }, () => {
     expect(count).toEqual(3)
     expect(r.get(derived)).toEqual("2b")
     expect(count).toEqual(3)
+  })
+
+  it("reads and updates see earlier writes through observed derived atoms in a batch", () => {
+    const registry = AtomRegistry.make()
+    const count = Atom.make(1)
+    const doubled = Atom.map(count, (n) => n * 2)
+    const total = Atom.writable((get) => get(doubled), (ctx, value: number) => ctx.setSelf(value))
+    registry.mount(total)
+
+    Atom.batch(() => {
+      registry.set(count, 2)
+      assert.strictEqual(registry.get(total), 4)
+      registry.set(count, 3)
+      registry.update(total, (n) => n + 10)
+    })
+    assert.strictEqual(registry.get(total), 16)
+  })
+
+  it("reads in a batch do not rebuild an atom when its withEquality dependency is unchanged", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(1)
+    const parity = Atom.make((get) => ({ odd: get(source) % 2 === 1 })).pipe(
+      Atom.withEquality<{ odd: boolean }>((a, b) => a.odd === b.odd)
+    )
+    let builds = 0
+    const label = Atom.make((get) => {
+      builds++
+      return get(parity).odd ? "odd" : "even"
+    })
+    registry.mount(label)
+
+    Atom.batch(() => {
+      registry.set(source, 3)
+      assert.strictEqual(registry.get(label), "odd")
+    })
+    assert.strictEqual(builds, 1)
+  })
+
+  it("runs a function atom once when its dependent is written between two calls in a batch", () => {
+    const registry = AtomRegistry.make()
+    const calls: Array<number> = []
+    const save = Atom.fn((n: number) => Effect.sync(() => calls.push(n)))
+    const status = Atom.writable((get) => get(save)._tag as string, (ctx, value: string) => ctx.setSelf(value))
+    registry.mount(status)
+
+    Atom.batch(() => {
+      registry.set(save, 1)
+      registry.set(status, "edited")
+      registry.set(save, 2)
+    })
+    assert.deepStrictEqual(calls, [2])
   })
 
   it("notifies listeners after batch commit", async () => {

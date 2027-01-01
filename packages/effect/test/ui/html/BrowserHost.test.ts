@@ -1897,7 +1897,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       }).pipe(Effect.scoped))
 
     clicksWhenConnected("x-clicks-on-connect")
-    const LogPage = Component.define({
+    const LogPage = Html.component({
       name: "Page",
       model: Schema.Array(Schema.String),
       message: Schema.String
@@ -2201,6 +2201,22 @@ describe("BrowserHost", { concurrent: false }, () => {
           "pen -1 click 1"
         ])
       }).pipe(Effect.scoped))
+
+    it.effect("mouseup reports a press outside the button even without a click handler", () =>
+      Effect.gen(function*() {
+        const Page = logPage((h) =>
+          h.button.on("mouseup", ({ pressedElsewhere }) => pressedElsewhere ? "outside" : "inside")
+        )
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Page, {}, app)
+        const button = app.querySelector("button")!
+        for (const target of [app, button]) {
+          target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }))
+          button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }))
+        }
+        yield* tick
+        assert.deepStrictEqual(root.model(), ["outside", "inside"])
+      }))
 
     it.effect("a handler a render takes away no longer gets the event: the next element out does", () =>
       Effect.gen(function*() {
@@ -2839,6 +2855,59 @@ describe("BrowserHost", { concurrent: false }, () => {
               fire(text, "keyup", { key: "Enter" })
             })
           ).toEqual(["el:Enter:false", "el:Enter:false"])
+        }).pipe(Effect.scoped))
+
+      it.effect("a keyup reports pressedElsewhere by where its key went down, even without a code or once that element is gone", () =>
+        Effect.gen(function*() {
+          const Released = Html.component({
+            name: "PressedElsewhere",
+            model: Schema.Struct({ pressed: Schema.Boolean, log: Schema.Array(Schema.String) }),
+            message: Schema.String
+          }).make({
+            init: () => ({ pressed: false, log: [] }),
+            update: ($, entry) =>
+              entry === "down"
+                ? { ...$.model, pressed: true }
+                : { ...$.model, log: [...$.model.log, entry] },
+            // The first press removes the field it went down in, and adds the form's keyup handler.
+            view: (h, { pressed }) => {
+              const form = h.form.on("keydown", () => "down")
+              return h.div(
+                h.button.children("Outside"),
+                (pressed
+                  ? form.on("keyup", ({ key, pressedElsewhere }) => `${key}:${pressedElsewhere}`)
+                  : form).children(
+                    h.input.attr("name", "kept"),
+                    !pressed && h.input.attr("name", "removed")
+                  )
+              )
+            }
+          })
+          const app = yield* container
+          const root = yield* BrowserHost.mountEffect(Released, {}, app)
+          yield* tick
+          const outside = app.querySelector("button")!
+          const field = app.querySelector("[name=kept]")!
+          const fire = (target: Element, type: string, key: string, code: string) =>
+            target.dispatchEvent(new KeyboardEvent(type, { bubbles: true, key, code }))
+          fire(app.querySelector("[name=removed]")!, "keydown", "Tab", "Tab")
+          yield* tick
+          expect(app.querySelector("[name=removed]")).toBe(null)
+          fire(field, "keyup", "Tab", "Tab")
+          for (const code of ["Enter", ""]) {
+            fire(outside, "keydown", "Enter", code)
+            fire(field, "keyup", "Enter", code)
+            fire(field, "keydown", "Enter", code)
+            fire(field, "keyup", "Enter", code)
+          }
+          yield* tick
+          expect(root.model()?.log).toEqual([
+            "Tab:false",
+            "Enter:true",
+            "Enter:false",
+            "Enter:true",
+            "Enter:false"
+          ])
         }).pipe(Effect.scoped))
 
       it.effect("a composing field's value isn't written until compositionend, including inside shadow DOM", () =>

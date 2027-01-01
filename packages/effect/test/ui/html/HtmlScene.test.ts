@@ -246,11 +246,11 @@ describe("HtmlScene", () => {
         `compositionend {"value":"Ada"}`,
         `change {"value":"Ada","checked":false,"files":[],"composing":false,"inputType":"","selectionStart":null,"selectionEnd":null}`,
         `change {"value":"Ada","checked":false,"files":[],"composing":false,"inputType":"insertReplacementText","selectionStart":null,"selectionEnd":null}`,
-        `keydown {"key":"a","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"editable":true,"selectionStart":null,"selectionEnd":null}`,
-        `keydown {"key":"∑","code":"KeyW","shift":false,"ctrl":false,"alt":true,"meta":false,"composing":true,"repeat":true,"editable":false,"selectionStart":1,"selectionEnd":3}`,
-        `keydown {"key":" ","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"editable":false,"selectionStart":null,"selectionEnd":null}`,
-        `keydown {"key":"g","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"editable":true,"selectionStart":null,"selectionEnd":null}`,
-        `keydown {"key":"g","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"editable":false,"selectionStart":null,"selectionEnd":null}`
+        `keydown {"key":"a","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"pressedElsewhere":false,"editable":true,"selectionStart":null,"selectionEnd":null}`,
+        `keydown {"key":"∑","code":"KeyW","shift":false,"ctrl":false,"alt":true,"meta":false,"composing":true,"repeat":true,"pressedElsewhere":false,"editable":false,"selectionStart":1,"selectionEnd":3}`,
+        `keydown {"key":" ","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"pressedElsewhere":false,"editable":false,"selectionStart":null,"selectionEnd":null}`,
+        `keydown {"key":"g","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"pressedElsewhere":false,"editable":true,"selectionStart":null,"selectionEnd":null}`,
+        `keydown {"key":"g","code":"","shift":false,"ctrl":false,"alt":false,"meta":false,"composing":false,"repeat":false,"pressedElsewhere":false,"editable":false,"selectionStart":null,"selectionEnd":null}`
       ]
     )
   })
@@ -661,7 +661,8 @@ describe("HtmlScene", () => {
                 h.button.attr("type", "button").disabled(model.includes("off"))
                   .on("click", "a").children("A")
               ),
-              h.button.attrs({ type: "button", id: "b" }).on("click", "b")
+              h.button.attrs({ type: "button", id: "b" })
+                .on("click", ({ pressedElsewhere }) => pressedElsewhere ? "b from label" : "b")
                 .children("B"),
               h.label.prop("htmlFor", "b").children(
                 // Its click replaces it.
@@ -678,7 +679,7 @@ describe("HtmlScene", () => {
         scene.click("Disable")
           .click("Text")
           .click("Link")
-          .expect(log).toHaveText("off|up|text|b|link")
+          .expect(log).toHaveText("off|up|text|b from label|link")
       }))
 
     it.effect("skips child-only press handlers when the parent handles click, and honors unconditional child cancellation", () =>

@@ -522,7 +522,8 @@ export const fromEffect = <A, E, R>(
  * **Details**
  *
  * When the upstream stream ends, the sink ends the queue and completes with
- * `void`.
+ * `void`. If the queue is ended or shut down first, the sink stops consuming
+ * input and completes with `void`.
  *
  * @stability stable
  * @category constructors
@@ -532,9 +533,7 @@ export const fromQueue = <A>(
   queue: Queue.Queue<A, Cause.Done>
 ): Sink<void, A> =>
   fromTransform((upstream) =>
-    upstream.pipe(
-      Effect.flatMap((arr) => Queue.offerAll(queue, arr)),
-      Effect.forever({ disableYield: true }),
+    writeWhileOpen(upstream, (arr) => Queue.offerAll(queue, arr), () => queue.state._tag === "Open").pipe(
       Pull.catchDone((_) => {
         Queue.endUnsafe(queue)
         return endVoid
@@ -547,7 +546,9 @@ export const fromQueue = <A>(
  *
  * **Details**
  *
- * The sink completes with `void` when the upstream stream ends.
+ * The sink completes with `void` when the upstream stream ends. If the `PubSub`
+ * is ended or shut down first, the sink stops consuming input and completes with
+ * `void`.
  *
  * @stability stable
  * @category constructors
@@ -555,7 +556,32 @@ export const fromQueue = <A>(
  */
 export const fromPubSub = <A>(
   pubsub: PubSub.PubSub<A>
-): Sink<void, A> => forEachArray((arr) => PubSub.publishAll(pubsub, arr))
+): Sink<void, A> =>
+  fromTransform((upstream) =>
+    writeWhileOpen(upstream, (arr) => PubSub.publishAll(pubsub, arr), () => PubSub.isOpenUnsafe(pubsub)).pipe(
+      Pull.catchDone(() => endVoid)
+    )
+  )
+
+// Checks the target after each write, not before each pull: `Stream.transduce`
+// would rerun a sink that ends without pulling forever.
+const writeWhileOpen = <In>(
+  upstream: Pull.Pull<NonEmptyReadonlyArray<In>>,
+  write: (input: NonEmptyReadonlyArray<In>) => Effect.Effect<unknown>,
+  isOpen: () => boolean
+): Pull.Pull<End<void>> => {
+  let open = true
+  return Effect.flatMap(
+    Effect.whileLoop({
+      while: () => open,
+      body: constant(Effect.flatMap(upstream, write)),
+      step() {
+        open = isOpen()
+      }
+    }),
+    () => endVoid
+  )
+}
 
 /**
  * A sink that immediately ends with the specified value.

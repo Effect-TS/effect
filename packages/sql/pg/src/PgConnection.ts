@@ -90,6 +90,14 @@ export type TypeId = "~@effect/sql-pg/PgConnection"
  * unpinned multiplexed connection cannot be interrupted because cancellation
  * could affect another fiber's query.
  *
+ * **Gotchas**
+ *
+ * Unsupported `url` query parameters are ignored without an error, including
+ * `channel_binding`. SCRAM channel binding is not implemented, so
+ * `channel_binding=require` is not enforced and does not enable TLS. Use
+ * `sslmode=require` or `ssl: true`, which verify the server's certificate and
+ * hostname by default.
+ *
  * @stability unstable
  * @category models
  * @since 4.0.0

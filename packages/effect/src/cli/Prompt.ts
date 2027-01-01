@@ -999,13 +999,15 @@ export const Date = (options: DateOptions): Prompt<globalThis.Date> => {
   }
   const dateParts = makeDateParts(opts.dateMask, opts.initial, opts.locales)
   const initialCursorPosition = dateParts.findIndex((part) => !part.isToken())
-  const initialState: DateState = {
+  // Computed on each run, because a previous run may have edited `initial`.
+  const initialState = Effect.sync((): DateState => ({
     dateParts,
     typed: "",
     cursor: initialCursorPosition,
     value: opts.initial,
+    day: opts.initial.getDate(),
     error: Option.none()
-  }
+  }))
   return Custom(initialState, {
     render: handleDateRender(opts),
     process: handleDateProcess(opts),
@@ -1712,6 +1714,11 @@ interface DateState {
   readonly typed: string
   readonly cursor: number
   readonly value: globalThis.Date
+  /**
+   * The day of the month when the current part was entered. Month and year edits
+   * start from it, so passing through a shorter month does not lose the day.
+   */
+  readonly day: number
   readonly dateParts: ReadonlyArray<DatePart>
   readonly error: Option.Option<string>
 }
@@ -1784,14 +1791,14 @@ const renderDateSubmission = Effect.fnUntraced(function*(state: DateState, optio
 })
 
 const processUp = (state: DateState) => {
-  state.dateParts[state.cursor].increment()
+  state.dateParts[state.cursor].increment(state.day)
   return Action.NextFrame({
     state: { ...state, typed: "" }
   })
 }
 
 const processDown = (state: DateState) => {
-  state.dateParts[state.cursor].decrement()
+  state.dateParts[state.cursor].decrement(state.day)
   return Action.NextFrame({
     state: { ...state, typed: "" }
   })
@@ -1804,6 +1811,7 @@ const processDateCursorLeft = (state: DateState) => {
       state: {
         ...state,
         typed: "",
+        day: state.value.getDate(),
         cursor: state.dateParts.indexOf(previous.value)
       }
     })
@@ -1818,6 +1826,7 @@ const processDateCursorRight = (state: DateState) => {
       state: {
         ...state,
         typed: "",
+        day: state.value.getDate(),
         cursor: state.dateParts.indexOf(next.value)
       }
     })
@@ -1832,14 +1841,14 @@ const processDateNext = (state: DateState) => {
     onSome: (next) => state.dateParts.indexOf(next)
   })
   return Action.NextFrame({
-    state: { ...state, typed: "", cursor }
+    state: { ...state, typed: "", day: state.value.getDate(), cursor }
   })
 }
 
 const defaultDateProcessor = (value: string, state: DateState) => {
   if (/\d/.test(value)) {
     const typed = state.typed + value
-    state.dateParts[state.cursor].setValue(typed)
+    state.dateParts[state.cursor].setValue(typed, state.day)
     return Action.NextFrame({
       state: { ...state, typed }
     })
@@ -1986,17 +1995,17 @@ abstract class DatePart {
   /**
    * Increments this date part.
    */
-  abstract increment(): void
+  abstract increment(day: number): void
 
   /**
    * Decrements this date part.
    */
-  abstract decrement(): void
+  abstract decrement(day: number): void
 
   /**
    * Sets the current value of this date part to the provided value.
    */
-  abstract setValue(value: string): void
+  abstract setValue(value: string, day: number): void
 
   /**
    * Returns `true` if this `DatePart` is a `Token`, `false` otherwise.
@@ -2180,18 +2189,26 @@ class Day extends DatePart {
   }
 }
 
+// Limits `day` to the last day of the target month, so the date cannot roll over
+// into the following month.
+const setYearMonth = (date: globalThis.Date, year: number, month: number, day: number): void => {
+  const lastDay = new globalThis.Date(0)
+  lastDay.setUTCFullYear(year, month + 1, 0)
+  date.setFullYear(year, month, Math.min(day, lastDay.getUTCDate()))
+}
+
 class Month extends DatePart {
-  increment(): void {
-    this.date.setMonth(this.date.getMonth() + 1)
+  increment(day: number): void {
+    setYearMonth(this.date, this.date.getFullYear(), this.date.getMonth() + 1, day)
   }
 
-  decrement(): void {
-    this.date.setMonth(this.date.getMonth() - 1)
+  decrement(day: number): void {
+    setYearMonth(this.date, this.date.getFullYear(), this.date.getMonth() - 1, day)
   }
 
-  setValue(value: string): void {
+  setValue(value: string, day: number): void {
     const month = globalThis.Number.parseInt(value.slice(-2)) - 1
-    this.date.setMonth(month < 0 ? 0 : month)
+    setYearMonth(this.date, this.date.getFullYear(), month < 0 ? 0 : month, day)
   }
 
   override toString() {
@@ -2210,16 +2227,16 @@ class Month extends DatePart {
 }
 
 class Year extends DatePart {
-  increment(): void {
-    this.date.setFullYear(this.date.getFullYear() + 1)
+  increment(day: number): void {
+    setYearMonth(this.date, this.date.getFullYear() + 1, this.date.getMonth(), day)
   }
 
-  decrement(): void {
-    this.date.setFullYear(this.date.getFullYear() - 1)
+  decrement(day: number): void {
+    setYearMonth(this.date, this.date.getFullYear() - 1, this.date.getMonth(), day)
   }
 
-  setValue(value: string): void {
-    this.date.setFullYear(globalThis.Number.parseInt(value.slice(-4)))
+  setValue(value: string, day: number): void {
+    setYearMonth(this.date, globalThis.Number.parseInt(value.slice(-4)), this.date.getMonth(), day)
   }
 
   override toString() {

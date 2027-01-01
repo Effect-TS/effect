@@ -10604,6 +10604,84 @@ pointed message
         deepStrictEqual(schema.cases.A, A)
         deepStrictEqual(schema.cases.B, B)
       })
+
+      it("preserves helpers after annotate, annotateKey, check, and rebuild", () => {
+        const A = Schema.Struct({ type: Schema.tag("A"), a: Schema.String })
+        const B = Schema.Struct({ type: Schema.tag("B"), b: Schema.Number })
+        const union = Schema.Union([A, B])
+        const schema = union.pipe(Schema.toTaggedUnion("type"))
+        const annotated = schema.annotate({ description: "annotated" })
+        const keyAnnotated = annotated.annotateKey({ description: "key" })
+        const checked = schema.check(Schema.makeFilter((value) => value.type === "A"))
+        const rebuilt = schema.rebuild(SchemaAST.annotate(schema.ast, { description: "rebuilt" }))
+
+        strictEqual(schema, union)
+        strictEqual(Schema.resolveAnnotations(annotated)?.description, "annotated")
+        strictEqual(Schema.resolveAnnotationsKey(keyAnnotated)?.description, "key")
+        strictEqual(Schema.resolveAnnotations(rebuilt)?.description, "rebuilt")
+        assertTrue(Schema.is(schema)({ type: "B", b: 1 }))
+        assertFalse(Schema.is(checked)({ type: "B", b: 1 }))
+
+        for (const variant of [annotated, keyAnnotated, checked, rebuilt]) {
+          strictEqual(variant.tag, "type")
+          deepStrictEqual(variant.discriminants, ["A", "B"])
+          strictEqual(variant.cases.A, A)
+          strictEqual(variant.cases.B, B)
+          assertTrue(variant.isAnyOf(["A"])({ type: "A", a: "x" }))
+          assertFalse(variant.isAnyOf(["A"])({ type: "B", b: 1 }))
+          assertTrue(variant.guards.A({ type: "A", a: "x" }))
+          assertFalse(variant.guards.A({ type: "B", b: 1 }))
+          strictEqual(variant.match({ type: "A", a: "x" }, { A: (x) => x.a, B: (x) => String(x.b) }), "x")
+          strictEqual(variant.matchOrElse({ type: "B", b: 1 }, { A: (x) => x.a }, (x) => x.b), 1)
+          deepStrictEqual(variant.members, [A, B])
+        }
+      })
+
+      it("retagging keeps a custom rebuild and replaces the previous tag", () => {
+        const base = Schema.Union([Schema.Struct({ type: Schema.tag("A"), kind: Schema.tag("B") })])
+        let calls = 0
+        class Custom extends base {
+          static record() {
+            calls++
+          }
+          static override rebuild(ast: typeof base.ast) {
+            this.record()
+            return super.rebuild(ast)
+          }
+        }
+        const tagged = Custom.pipe(Schema.toTaggedUnion("type"), Schema.toTaggedUnion("kind"))
+        // The first rebuild returns a plain union, so the second must not run the override.
+        const schema = tagged.annotate({}).annotateKey({})
+
+        strictEqual(calls, 1)
+        strictEqual(schema.tag, "kind")
+        deepStrictEqual(schema.discriminants, ["B"])
+      })
+
+      it("keeps overridden members and helpers consistent after rebuilding", () => {
+        const A = Schema.Struct({ type: Schema.tag("A"), a: Schema.String })
+        const Never = A.check(Schema.makeFilter(() => false))
+        class Custom extends Schema.Union([A]) {
+          static override readonly members = [Never] as const
+        }
+        const schema = Custom.pipe(Schema.toTaggedUnion("type")).annotate({})
+
+        strictEqual(schema.members[0], Never)
+        strictEqual(schema.cases.A, Never)
+        assertFalse(schema.guards.A({ type: "A", a: "x" }))
+      })
+
+      it("keeps the other fields of a custom union after rebuilding", () => {
+        const { ast, members } = Schema.Union([Schema.Struct({ type: Schema.tag("A") })])
+        const custom = Schema.make<Schema.Union<typeof members> & { readonly custom: string }>(ast, {
+          members,
+          custom: "custom"
+        })
+        const schema = custom.pipe(Schema.toTaggedUnion("type")).annotate({})
+
+        strictEqual((schema as any).custom, "custom")
+        deepStrictEqual(schema.discriminants, ["A"])
+      })
     })
 
     describe("TaggedUnion", () => {
