@@ -33,6 +33,7 @@ const PoolClock = Symbol()
 const Failures = Symbol()
 const ResizePending = Symbol()
 const Acquiring = Symbol()
+const Releasing = Symbol()
 const ReturnLease = Symbol()
 
 interface PoolImpl<A, E> extends Pool<A, E> {
@@ -44,6 +45,8 @@ interface PoolImpl<A, E> extends Pool<A, E> {
   /** Whether a borrower forked a resize that has not read the target yet. */
   [ResizePending]: boolean
   [Acquiring]: number
+  /** Permits are held while items are released, so shutdown can wait for all of them. */
+  readonly [Releasing]: Semaphore.Semaphore
 }
 
 interface PoolItemImpl<A, E> extends PoolItem<A, E> {
@@ -435,6 +438,7 @@ export const makeWithStrategy = <A, E, R>(options: {
       [Failures]: 0,
       [ResizePending]: false,
       [Acquiring]: 0,
+      [Releasing]: Semaphore.makeUnsafe(Number.MAX_SAFE_INTEGER),
       config,
       state,
       pipe() {
@@ -460,18 +464,20 @@ export const makeWithStrategy = <A, E, R>(options: {
 const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
   if (self.state.isShuttingDown) return
   self.state.isShuttingDown = true
-  const size = self.state.items.size
-  const semaphore = Semaphore.makeUnsafe(size)
+  const releasing = (self as PoolImpl<A, E>)[Releasing]
+  // A release only fails when logging its failure does. Report that at the end,
+  // so it does not skip the other items or the wait.
+  const exits: Array<Exit.Exit<void>> = []
   for (const item of self.state.items) {
     if (item.refCount > 0) {
-      item.finalizer = Effect.tap(item.finalizer, semaphore.release(1))
+      item.finalizer = Effect.ensuring(item.finalizer, releasing.release(1))
       self.state.invalidated.add(item)
-      yield* semaphore.take(1)
+      yield* releasing.take(1)
     } else {
       self.state.items.delete(item)
       removeAvailable(self, item)
       self.state.invalidated.delete(item)
-      yield* item.finalizer
+      exits.push(yield* Effect.exit(item.finalizer))
     }
   }
   if (self.state.waiters.size > 0) {
@@ -479,7 +485,10 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
     self.state.waiters.clear()
     for (const notify of waiters) notify()
   }
-  yield* semaphore.take(size)
+  // Give the permits back, so an `invalidate` that raced with the shutdown can
+  // still finish.
+  yield* releasing.withPermits(Number.MAX_SAFE_INTEGER)(Effect.void)
+  yield* internal.exitAsVoidAll(exits)
 })
 
 /**
@@ -702,7 +711,8 @@ const makeReturnLease = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): () => Ef
   return () => {
     const state = self.state
     item.refCount--
-    state.usage--
+    // A reserved item counts as fully used until the reservation ends.
+    if (!reservations.has(item)) state.usage--
     if (item.refCount === 0) {
       item.idleSince = (self as PoolImpl<A, E>)[PoolClock].currentTimeMillisUnsafe()
     }
@@ -828,7 +838,13 @@ const failureRecipient = <A, E>(self: Pool<A, E>) =>
   firstHealthyAvailable(self) === undefined ? firstSleepingWaiter(self) : undefined
 
 // Reservations prevent reuse without extending the lifetime of borrowed items.
+// A reserved item adds `concurrency` to `State.usage`, however many leases it has.
 const reservations = new WeakMap<PoolItem<unknown, unknown>, number>()
+
+// Leaves only the item's open leases counted in `State.usage`.
+const endReservation = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): void => {
+  if (reservations.delete(item)) self.state.usage -= self.config.concurrency - item.refCount
+}
 
 /** Adds a freshly acquired item, which has no use behind it, at the back. */
 const addAvailable = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): void => {
@@ -916,7 +932,7 @@ export const invalidate: {
     for (const poolItem of self.state.items) {
       if (poolItem.exit._tag === "Success" && poolItem.exit.value === item) {
         poolItem.disableReclaim = true
-        return Effect.uninterruptible(invalidatePoolItem(self, poolItem))
+        return invalidatePoolItem(self, poolItem)
       }
     }
     return Effect.void
@@ -945,8 +961,10 @@ export const reserve: {
         if (self.config.concurrency === 1) return Effect.undefined
         for (const poolItem of self.state.items) {
           if (poolItem.exit._tag !== "Success" || poolItem.exit.value !== item) continue
+          // An invalidated item is already out of circulation.
+          if (self.state.invalidated.has(poolItem)) return Effect.undefined
           const existing = reservations.get(poolItem)
-          if (existing === undefined) self.state.usage += self.config.concurrency - 1
+          if (existing === undefined) self.state.usage += self.config.concurrency - poolItem.refCount
           reservations.set(poolItem, (existing ?? 0) + 1)
           removeAvailable(self, poolItem)
           // Borrowers already queued sized the pool for the capacity this just
@@ -958,20 +976,15 @@ export const reserve: {
       }),
       (poolItem) =>
         core.withFiber((fiber) => {
-          if (poolItem === undefined) return internal.void
-          const remaining = (reservations.get(poolItem) ?? 1) - 1
-          if (remaining > 0) {
-            reservations.set(poolItem, remaining)
+          const count = poolItem && reservations.get(poolItem)
+          // Invalidating the item already ended its reservations.
+          if (poolItem === undefined || count === undefined) return internal.void
+          if (count > 1) {
+            reservations.set(poolItem, count - 1)
             return internal.void
           }
-          reservations.delete(poolItem)
-          self.state.usage -= self.config.concurrency - 1
-          if (
-            !self.state.isShuttingDown &&
-            self.state.items.has(poolItem) &&
-            !self.state.invalidated.has(poolItem) &&
-            poolItem.refCount < self.config.concurrency
-          ) {
+          endReservation(self, poolItem)
+          if (!self.state.isShuttingDown && poolItem.refCount < self.config.concurrency) {
             addAvailableFront(self, poolItem)
             wakeWaiters(self, fiber, self.config.concurrency - poolItem.refCount)
           }
@@ -1034,11 +1047,14 @@ export const stats = <A, E>(self: Pool<A, E>): Effect.Effect<Stats> =>
     }
   })
 
+// Shutdown cannot see an item that has left the pool. The permit makes it wait
+// for the release, which must not be interrupted before it starts.
 const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): Effect.Effect<void> =>
-  Effect.suspend(() => {
-    if (!self.state.items.has(poolItem)) {
-      return Effect.void
-    } else if (poolItem.refCount === 0) {
+  Effect.uninterruptible((self as PoolImpl<A, E>)[Releasing].withPermit(Effect.suspend(() => {
+    if (!self.state.items.has(poolItem)) return Effect.void
+    // The item is never reused, so it no longer needs to be held back.
+    endReservation(self, poolItem)
+    if (poolItem.refCount === 0) {
       self.state.items.delete(poolItem)
       removeAvailable(self, poolItem)
       self.state.invalidated.delete(poolItem)
@@ -1056,7 +1072,7 @@ const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): E
     return Effect.asVoid(
       Effect.forkIn(Effect.interruptible(resize(self)), self.state.scope, { startImmediately: true })
     )
-  })
+  })))
 
 // `failures` is the failure count when a borrower requested the resize or the
 // previous pass ran. Startup and invalidation refills omit it.

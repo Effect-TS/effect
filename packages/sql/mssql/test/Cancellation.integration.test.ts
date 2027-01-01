@@ -1,21 +1,15 @@
 import { MssqlClient } from "@effect/sql-mssql"
 import { assert, it } from "@effect/vitest"
-import { Effect, Fiber, Redacted } from "effect"
+import { Effect, Fiber } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
-import { MssqlContainer } from "./utils.ts"
+import { MssqlDatabase } from "./utils.ts"
 
-it.layer(MssqlContainer.layer, { timeout: "90 seconds" })((it) => {
+it.layer(MssqlDatabase.layer, { timeout: "90 seconds" })((it) => {
   it.effect("can query after interrupting a request in a single-connection pool", () =>
     Effect.gen(function*() {
-      const container = yield* MssqlContainer
+      const database = yield* MssqlDatabase
       const client = yield* MssqlClient.make({
-        server: container.getHost(),
-        port: container.getPort(),
-        database: container.getDatabase(),
-        username: container.getUsername(),
-        password: Redacted.make(container.getPassword()),
-        encrypt: !("Deno" in globalThis),
-        trustServer: true,
+        ...database,
         minConnections: 1,
         maxConnections: 1
       })

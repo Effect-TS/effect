@@ -62,8 +62,9 @@ to `true` skips new runs, which keeps a bad release on `staging`.
 
 The job moves dist-tags with npm trusted publishing over OIDC, so no npm token
 is stored anywhere. It runs in the `npm-promote` environment with
-`id-token: write` and npm 11.21.0 or later. `effect` and every `@effect/*`
-package need two trusted publisher configurations:
+`id-token: write` and npm 11.21.0 or later. Every public workspace package,
+including unscoped ones such as `create-effect-ui`, needs two trusted publisher
+configurations:
 
 - `release.yml`: publishing allowed, "Allow npm dist-tag" off.
 - `npm-promote.yml` in environment `npm-promote`: publishing not allowed,

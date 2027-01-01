@@ -1313,11 +1313,12 @@ export const getOption: {
  * {@link makeUnsafe}) and none of `that`'s keys is in that map. Otherwise
  * `self` is copied, so a replaced service is not kept alive.
  *
- * As an exception, when `that` is `self`, or still extends the map and overlays
- * of `self`, the result shares `that`'s storage. A service in the shared map is
- * then kept alive even if `that` replaces it. A context derived from `self`
- * with {@link add} stops extending it when an overlay of `self` is replaced,
- * `maxDepth` is exceeded, or repeated reads flatten either context.
+ * As an exception, when both contexts still share the same non-empty underlying
+ * map, such as two contexts derived from one parent with {@link add}, the
+ * result shares that map if the combined overlays have at most `maxDepth`
+ * distinct keys. A service in the shared map is then kept alive even if `self`
+ * or `that` replaces it. Contexts stop sharing a map when `maxDepth` is
+ * exceeded or repeated reads flatten either context.
  *
  * **Example** (Merging two contexts)
  *
@@ -1355,11 +1356,33 @@ export const merge: {
   // reference. Overlays from older copies of Effect can hold replaced services,
   // so those contexts are copied. Older copies may also not know every
   // fiber-cached key and leave a stale root on either side, so use a new one.
-  if (impl.base === other.base && other.depth <= impl.maxDepth && !isContext(other.cacheRoot)) {
+  if (impl.base === other.base && !isContext(other.cacheRoot)) {
     let overlay = other.overlay
     while (overlay !== undefined && overlay !== impl.overlay) overlay = overlay.parent
-    if (overlay === impl.overlay) {
+    if (overlay === impl.overlay && other.depth <= impl.maxDepth) {
       return makeOverlay(undefined, other.base, other.overlay, other.depth, impl.maxDepth)
+    }
+    // Both sides grew separately from the same map, so combine only their
+    // overlays. The code below handles an empty map as cheaply, and can keep the
+    // cache root or return `self`.
+    if (impl.base.size > 0) {
+      const overlays = new Map<string, any>()
+      applyOverlays(overlays, impl.overlay)
+      // `that` has every service in the shared map, so it wins over these
+      overlays.forEach((_, key) => {
+        if (impl.base.has(key)) overlays.delete(key)
+      })
+      applyOverlays(overlays, other.overlay)
+      if (overlays.size <= impl.maxDepth) {
+        overlay = undefined
+        overlays.forEach((value, key) => {
+          overlay = { key, value, parent: overlay }
+        })
+        return makeOverlay(undefined, impl.base, overlay, overlays.size, impl.maxDepth)
+      }
+      const map = new Map(impl.base)
+      overlays.forEach((value, key) => map.set(key, value))
+      return makeFlat(undefined, map, impl.maxDepth)
     }
   }
   const right = that.mapUnsafe

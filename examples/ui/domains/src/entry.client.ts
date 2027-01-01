@@ -12,7 +12,7 @@ const Main = Layer.effectDiscard(Effect.gen(function*() {
     App,
     Router.props(AppRoute),
     document.getElementById("app")!,
-    JSON.parse(document.getElementById("state")!.textContent!)
+    JSON.parse(document.getElementById("state")!.textContent)
   )
   yield* root.adopted
   document.dispatchEvent(new Event(bootstrapConfig.readyEvent))

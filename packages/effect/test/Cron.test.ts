@@ -878,6 +878,38 @@ describe("Cron", () => {
       }
     })
 
+    it("next and prev visit every occurrence around a spring-forward gap", () => {
+      // Europe/Berlin skips local 02:00-02:59 on 2026-03-29; 02:30 resolves to 03:30 (01:30Z).
+      // Pacific/Chatham skips local 02:45-03:44 on 2022-09-25; 03:00 resolves to 04:00 (14:15Z)
+      // and 03:50 exists (14:05Z).
+      // Australia/Lord_Howe skips local 02:00-02:29 on 2021-10-03; 02:13 resolves to 02:43 (15:43Z)
+      // and 02:30 exists (15:30Z).
+      const cases: Array<[string, string, string, Array<string>]> = [
+        [daily, "Europe/Berlin", "2026-03-29T01:10:00Z", ["2026-03-29T01:30:00Z", "2026-03-30T00:30:00Z"]],
+        ["0 0,50 3 * * *", "Pacific/Chatham", "2022-09-24T12:00:00Z", [
+          "2022-09-24T14:05:00Z",
+          "2022-09-24T14:15:00Z",
+          "2022-09-25T13:15:00Z"
+        ]],
+        ["0 13,30 2 * * *", "Australia/Lord_Howe", "2021-10-02T13:00:00Z", [
+          "2021-10-02T15:30:00Z",
+          "2021-10-02T15:43:00Z",
+          "2021-10-03T15:13:00Z"
+        ]]
+      ]
+
+      for (const onDstOverlap of ["earlier", "later", "both"] as const) {
+        for (const [expr, tz, from, expected] of cases) {
+          const cron = Cron.parseUnsafe(expr, tz, { onDstOverlap })
+          const sequence = Cron.sequence(cron, new Date(from))
+          const dates = expected.map((date) => new Date(date))
+          const label = `${expr} ${tz} ${onDstOverlap}`
+          deepStrictEqual(expected.map(() => sequence.next().value), dates, `next ${label}`)
+          deepStrictEqual(dates.slice(1).map((date) => prev(cron, date)), dates.slice(0, -1), `prev ${label}`)
+        }
+      }
+    })
+
     it("sequence with both visits every instant of the fold in order", () => {
       const cron = Cron.parseUnsafe(every5, "Europe/Berlin", { onDstOverlap: "both" })
       const sequence = Cron.sequence(cron, new Date("2026-10-25T00:55:00Z"))

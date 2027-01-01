@@ -133,6 +133,11 @@ export const PgClient = Context.Service<PgClient, PgClient & Client.SqlClient>("
  * @since 4.0.0
  */
 export interface PgClientConfig<R = never> {
+  /**
+   * A `postgres://` or `postgresql://` connection URL. Unsupported query
+   * parameters, including `channel_binding`, are ignored. See
+   * {@link PgConnection.Config}.
+   */
   readonly url?: Redacted.Redacted | undefined
 
   readonly host?: string | undefined

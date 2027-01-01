@@ -28,13 +28,22 @@
  * isolation level, which must also be READ COMMITTED on MySQL before 8.0.20
  * and on MariaDB, or it can deadlock with a concurrent reply.
  *
+ * On PostgreSQL, the server ends the storage's transactions once their runner
+ * has been unresponsive for `ShardingConfig.shardLockExpiration`, so a frozen
+ * runner does not keep its row locks. The storage replaces
+ * `idle_in_transaction_session_timeout` for the transactions it begins and keeps
+ * a running `ClusterSchema.WithTransaction` handler's transaction alive. A
+ * caller's own transactions keep their settings.
+ *
  * @stability unstable
  * @since 4.0.0
  */
 // eslint-disable effect/no-bigint-literals
 import * as Arr from "../Array.ts"
 import * as Digest from "../crypto/Digest.ts"
+import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Fiber from "../Fiber.ts"
 import { identity } from "../Function.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -42,7 +51,7 @@ import * as Migrator from "../sql/Migrator.ts"
 import * as SqlClient from "../sql/SqlClient.ts"
 import type { Row } from "../sql/SqlConnection.ts"
 import { isSqlError, SqlError, UnknownError } from "../sql/SqlError.ts"
-import type { Fragment } from "../sql/Statement.ts"
+import type { Fragment, Statement } from "../sql/Statement.ts"
 import { PersistenceError } from "./ClusterError.ts"
 import type * as EntityAddress from "./EntityAddress.ts"
 import type * as Envelope from "./Envelope.ts"
@@ -51,7 +60,7 @@ import * as MessageStorage from "./MessageStorage.ts"
 import { SaveResultEncoded } from "./MessageStorage.ts"
 import type * as Reply from "./Reply.ts"
 import * as ShardId from "./ShardId.ts"
-import type { ShardingConfig } from "./ShardingConfig.ts"
+import { ShardingConfig } from "./ShardingConfig.ts"
 import * as Snowflake from "./Snowflake.ts"
 
 const withTracerDisabled = Effect.withTracerEnabled(false)
@@ -70,6 +79,10 @@ const withTracerDisabled = Effect.withTracerEnabled(false)
  * The optional `prefix` controls the table names for messages, replies, and
  * migrations; when omitted, `cluster` is used.
  *
+ * On PostgreSQL, `shardLockExpiration` bounds how long an unresponsive runner's
+ * transactions keep their row locks. When omitted, they are not bounded; the
+ * layers use the value from `ShardingConfig`.
+ *
  * **Gotchas**
  *
  * Changing `prefix` after deployment points the runtime at a different set of
@@ -84,6 +97,7 @@ const withTracerDisabled = Effect.withTracerEnabled(false)
  */
 export const makeEncoded: (options?: {
   readonly prefix?: string | undefined
+  readonly shardLockExpiration?: Duration.Input | undefined
 }) => Effect.Effect<
   MessageStorage.Encoded,
   never,
@@ -104,6 +118,10 @@ export const makeEncoded: (options?: {
  * The optional `prefix` controls the message and reply table names; when omitted,
  * `cluster` is used.
  *
+ * On PostgreSQL, `shardLockExpiration` bounds how long an unresponsive runner's
+ * transactions keep their row locks. When omitted, they are not bounded; the
+ * layers use the value from `ShardingConfig`.
+ *
  * **Gotchas**
  *
  * Run `layerMigrations` separately with the same prefix before using the driver.
@@ -119,6 +137,7 @@ export const makeEncoded: (options?: {
  */
 export const makeEncodedStorage: (options?: {
   readonly prefix?: string | undefined
+  readonly shardLockExpiration?: Duration.Input | undefined
 }) => Effect.Effect<
   MessageStorage.Encoded,
   never,
@@ -126,6 +145,7 @@ export const makeEncodedStorage: (options?: {
 > = Effect.fnUntraced(function*(
   options?: {
     readonly prefix?: string | undefined
+    readonly shardLockExpiration?: Duration.Input | undefined
   }
 ) {
   const sql = (yield* SqlClient.SqlClient).withoutTransforms()
@@ -137,6 +157,56 @@ export const makeEncodedStorage: (options?: {
   const messageKindAckChunk = sql.literal(String(messageKind.AckChunk))
   const messageKindInterrupt = sql.literal(String(messageKind.Interrupt))
   const replyKindWithExit = sql.literal(String(replyKind.WithExit))
+
+  // A frozen or partitioned runner's session stays open, so its transactions
+  // would keep their row locks. Have PostgreSQL end the session once it has been
+  // idle in a transaction for shardLockExpiration. In milliseconds, capped to
+  // the largest value PostgreSQL accepts; 0 disables it.
+  const idleTimeout = options?.shardLockExpiration === undefined || sql.driver === "pglite" ? 0 : Math.min(
+    Math.ceil(Duration.toMillis(Duration.fromInputUnsafe(options.shardLockExpiration))),
+    2147483647
+  )
+  // Not set_config, as a SELECT would stop a handler from setting its
+  // transaction's isolation level.
+  const setIdleTimeout = idleTimeout <= 0 ? undefined : sql.onDialectOrElse({
+    pg: () => sql`SET LOCAL idle_in_transaction_session_timeout = ${sql.literal(String(idleTimeout))}`,
+    orElse: () => undefined
+  })
+  // SET LOCAL in a savepoint outlives it, so leave enclosing transactions alone.
+  const whenTopLevel = <A, E, R, B, E2, R2>(
+    onTopLevel: Effect.Effect<A, E, R>,
+    onNested: Effect.Effect<B, E2, R2>
+  ): Effect.Effect<A | B, E | E2, R | R2> =>
+    Effect.flatMap(
+      Effect.serviceOption(sql.transactionService),
+      (transaction): Effect.Effect<A | B, E | E2, R | R2> =>
+        Option.isSome(transaction) && transaction.value[1] === 0 ? onTopLevel : onNested
+    )
+  // Runs the first statement of a transaction, setting its idle timeout in the
+  // same round trip.
+  const firstStatement = <A extends object>(
+    statement: Statement<A>
+  ): Effect.Effect<ReadonlyArray<A>, SqlError> =>
+    setIdleTimeout === undefined
+      ? statement
+      : whenTopLevel(Effect.map(sql.batch([setIdleTimeout, statement]), (results) => results[1]), statement)
+  // Handlers can be idle for longer than the timeout, so run a statement
+  // regularly while the runner is responsive. SHOW takes no snapshot, so a
+  // handler can still set its isolation level. It is uninterruptible, as
+  // cancelling it could end the session before the commit.
+  const keepAlive = Effect.sleep(idleTimeout / 3).pipe(
+    Effect.andThen(Effect.uninterruptible(Effect.ignore(sql`SHOW idle_in_transaction_session_timeout`))),
+    Effect.forever,
+    withTracerDisabled
+  )
+  const withIdleTimeout = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError, R> =>
+    setIdleTimeout === undefined ? effect : whenTopLevel(
+      Effect.andThen(
+        withTracerDisabled(setIdleTimeout),
+        Effect.acquireUseRelease(Effect.forkChild(keepAlive), () => effect, Fiber.interrupt)
+      ),
+      effect
+    )
 
   const messagesTable = table("messages")
   const messagesTableSql = sql(messagesTable)
@@ -364,8 +434,7 @@ export const makeEncodedStorage: (options?: {
   // Runs an insert that reports whether it stored the row, returning the
   // existing row with the same message_id when it did not
   const insertUnlessExists = (
-    insert: (row: MessageRow, message_id: string) => Effect.Effect<boolean, SqlError>,
-    lock?: Fragment
+    insert: (row: MessageRow, message_id: string) => Effect.Effect<boolean, SqlError>
   ) =>
   (row: MessageRow, message_id: string): Effect.Effect<ReadonlyArray<Row>, SqlError> => {
     // deleteProcessed can delete the existing row before it is read, so insert
@@ -374,7 +443,7 @@ export const makeEncodedStorage: (options?: {
       Effect.flatMap(
         insert(row, message_id),
         (inserted) =>
-          inserted ? Effect.succeed([]) : Effect.flatMap(selectByMessageId(message_id, lock), (rows) => {
+          inserted ? Effect.succeed([]) : Effect.flatMap(selectByMessageId(message_id), (rows) => {
             if (rows.length > 0) return Effect.succeed(rows)
             if (attempt < maxInsertAttempts) return loop(attempt + 1)
             return Effect.fail(
@@ -395,28 +464,27 @@ export const makeEncodedStorage: (options?: {
     row: MessageRow,
     message_id: string
   ) => Effect.Effect<ReadonlyArray<Row>, SqlError> = sql.onDialectOrElse({
-    pg: () =>
-      insertUnlessExists((row) =>
-        Effect.map(
-          sql`
-            INSERT INTO ${messagesTableSql} ${sql.insert(row)}
-            ON CONFLICT (message_id) DO NOTHING
-            RETURNING id
-          `,
-          (rows) => rows.length > 0
+    // Not INSERT IGNORE, which also ignores a taken id and truncates values that
+    // are too long. MySQL may report either key when both are taken, so look for
+    // the message_id whichever one failed.
+    mysql: () => (row, message_id) => {
+      // At MySQL's default REPEATABLE READ, a plain SELECT reads the
+      // transaction's snapshot and misses a row committed after it began.
+      const lock = sql.literal("LOCK IN SHARE MODE")
+      const loop = (attempt: number): Effect.Effect<ReadonlyArray<Row>, SqlError> =>
+        sql`INSERT INTO ${messagesTableSql} ${sql.insert(row)}`.pipe(
+          Effect.as<ReadonlyArray<Row>>([]),
+          Effect.catchIf(
+            (error) => error.reason._tag === "UniqueViolation",
+            (error) =>
+              Effect.flatMap(selectByMessageId(message_id, lock), (rows) => {
+                if (rows.length > 0) return Effect.succeed(rows)
+                return attempt < maxInsertAttempts ? loop(attempt + 1) : Effect.fail(error)
+              })
+          )
         )
-      ),
-    mysql: () =>
-      insertUnlessExists(
-        (row) =>
-          Effect.map(
-            sql`INSERT IGNORE INTO ${messagesTableSql} ${sql.insert(row)}`.raw,
-            (result: any) => result.affectedRows > 0
-          ),
-        // At MySQL's default REPEATABLE READ, a plain SELECT reads the
-        // transaction's snapshot and misses a row committed after it began.
-        sql.literal("LOCK IN SHARE MODE")
-      ),
+      return loop(1)
+    },
     mssql: () =>
       insertUnlessExists((row, message_id) =>
         Effect.map(
@@ -431,12 +499,18 @@ export const makeEncodedStorage: (options?: {
           (rows) => rows.length > 0
         )
       ),
-    // SQLite has a single writer, so no delete can run between read and insert
-    orElse: () => (row, message_id) =>
-      selectByMessageId(message_id).pipe(
-        Effect.tap(sql`INSERT OR IGNORE INTO ${messagesTableSql} ${sql.insert(row)}`),
-        sql.withTransaction,
-        Effect.retry({ times: 3 })
+    // Not RETURNING id, as libSQL throws on integers above 2^53 by default, after
+    // the row is stored.
+    orElse: () =>
+      insertUnlessExists((row) =>
+        Effect.map(
+          sql`
+            INSERT INTO ${messagesTableSql} ${sql.insert(row)}
+            ON CONFLICT (message_id) DO NOTHING
+            RETURNING 1 AS inserted
+          `,
+          (rows) => rows.length > 0
+        )
       )
   })
 
@@ -491,7 +565,9 @@ export const makeEncodedStorage: (options?: {
   // An mssql claim reads replies while it holds message locks, so mssql
   // writers also write a request's other messages before its replies.
   const lockRequest = (requestId: string, filter: Fragment = emptyFragment) =>
-    sql`SELECT 1 FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${filter} ${forUpdate}`
+    firstStatement(
+      sql`SELECT 1 FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${filter} ${forUpdate}`
+    )
   // mssql can scan the clustered index on small tables and deadlock on other
   // requests' rows, so these statements force the request_id indexes
   const markAcksProcessed: (requestId: string) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
@@ -506,6 +582,33 @@ export const makeEncodedStorage: (options?: {
         UPDATE ${messagesTableSql} SET processed = ${sqlTrue}
         WHERE processed = ${sqlFalse} AND request_id = ${requestId} AND kind = ${messageKindAckChunk}
       `
+  })
+  // Runs in clearReplies' transaction, after lockRequest
+  const deleteReplies: (requestId: string) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    mssql: () => (requestId) =>
+      sql`
+        DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
+        WHERE r.request_id = ${requestId}
+      `,
+    // Deleting by request_id takes gap locks that deadlock with replies to
+    // other requests, so find the ids unlocked and delete by unique id. In a
+    // caller's transaction that read may use an older snapshot and miss
+    // replies, so delete by request_id there.
+    mysql: () => (requestId) =>
+      Effect.flatMap(
+        Effect.serviceOption(sql.transactionService),
+        (transaction) =>
+          Option.isSome(transaction) && transaction.value[1] > 0
+            ? sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${requestId}`
+            : Effect.flatMap(
+              sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${repliesTableSql} WHERE request_id = ${requestId}`,
+              (rows) =>
+                rows.length === 0 ? Effect.void : sql`
+                DELETE FROM ${repliesTableSql} WHERE id IN (${sql.literal(rows.map((row) => String(row.id)).join(","))})
+              `.unprepared
+            )
+      ).pipe(Effect.provideService(SqlClient.SafeIntegers, true)),
+    orElse: () => (requestId) => sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${requestId}`
   })
   const deleteRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
     // Messages before replies: see lockRequest
@@ -557,14 +660,14 @@ export const makeEncodedStorage: (options?: {
       `,
     orElse: () => (address) =>
       Effect.andThen(
-        sql`
+        firstStatement(sql`
           DELETE FROM ${repliesTableSql}
           WHERE request_id IN (
             SELECT id FROM ${messagesTableSql}
             WHERE entity_type = ${address.entityType}
             AND entity_id = ${address.entityId}
           )
-        `,
+        `),
         sql`
           DELETE FROM ${messagesTableSql}
           WHERE entity_type = ${address.entityType}
@@ -603,13 +706,13 @@ export const makeEncodedStorage: (options?: {
           `.unprepared
       ),
     orElse: () => (eligible, limit) =>
-      sql<{ id: string | bigint }>`
+      firstStatement(sql<{ id: string | bigint }>`
         SELECT ${idColumn} FROM ${messagesTableSql} ${skipLockedHint}
         WHERE ${eligible}
         ORDER BY last_reply_id ASC
         ${limitFragment(limit)}
         ${forUpdateSkipLocked}
-      `
+      `)
   })
 
   // mssql only limits with OFFSET/FETCH, which requires the ORDER BY that
@@ -662,6 +765,7 @@ export const makeEncodedStorage: (options?: {
   type UnprocessedFilters = ReturnType<typeof unprocessedFilters>
 
   const getUnprocessedMessagesForDialect = sql.onDialectOrElse({
+    // One autocommit statement, not a transaction, so it needs no idle timeout.
     pg: () => (shardIds: ReadonlyArray<string>, now: number, filters: UnprocessedFilters) =>
       sql<MessageJoinRow>`
         WITH messages AS (
@@ -856,10 +960,12 @@ export const makeEncodedStorage: (options?: {
         // Lock and check the current reply before mutating any of the request family.
         const current = yield* lockRequest(id, stamped)
         if (expectedReplyId !== undefined && current.length === 0) return
-        yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id} AND kind = ${messageKindInterrupt} ${stamped}`
+        // Acknowledgements are always deleted, because their chunks are.
+        yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id}
+          AND (kind = ${messageKindAckChunk} OR (kind = ${messageKindInterrupt} ${stamped}))`
         yield* sql`UPDATE ${messagesTableSql} SET processed = ${sqlFalse}, last_reply_id = NULL, last_read = NULL
           WHERE request_id = ${id} ${stamped}`
-        yield* sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
+        yield* deleteReplies(id)
       },
       sql.withTransaction,
       PersistenceError.refail,
@@ -1070,7 +1176,7 @@ export const makeEncodedStorage: (options?: {
       ),
 
     withTransaction: (effect) =>
-      sql.withTransaction(effect).pipe(
+      sql.withTransaction(withIdleTimeout(effect)).pipe(
         Effect.catchIf(isSqlError, Effect.die)
       )
   }
@@ -1081,12 +1187,19 @@ export const makeEncodedStorage: (options?: {
  * Creates a SQL-backed `MessageStorage` implementation, running its migrations
  * and using the optional table prefix.
  *
+ * **Details**
+ *
+ * On PostgreSQL, `shardLockExpiration` bounds how long an unresponsive runner's
+ * transactions keep their row locks. When omitted, they are not bounded; the
+ * layers use the value from `ShardingConfig`.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const make: (options?: {
   readonly prefix?: string | undefined
+  readonly shardLockExpiration?: Duration.Input | undefined
 }) => Effect.Effect<
   MessageStorage.MessageStorage["Service"],
   never,
@@ -1509,7 +1622,11 @@ export const layerStorage = (options: {
 }): Layer.Layer<MessageStorage.MessageStorage, never, SqlClient.SqlClient | ShardingConfig | Digest.Digest> =>
   Layer.effect(
     MessageStorage.MessageStorage,
-    Effect.flatMap(makeEncodedStorage(options), MessageStorage.makeEncoded)
+    Effect.gen(function*() {
+      const { shardLockExpiration } = yield* ShardingConfig
+      const encoded = yield* makeEncodedStorage({ ...options, shardLockExpiration })
+      return yield* MessageStorage.makeEncoded(encoded)
+    })
   ).pipe(
     Layer.provide(Snowflake.layerGenerator)
   )

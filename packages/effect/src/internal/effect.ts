@@ -1140,6 +1140,31 @@ export const suspend: <A, E, R>(
   }
 })
 
+/**
+ * Passes `exit` to the next continuation in the current step, even if the fiber
+ * was interrupted during that step. The interrupt then applies at the next step.
+ *
+ * Use it when the current step took something, such as a queued message, that an
+ * interrupt would otherwise lose. Call only within `withFiber` or a primitive's
+ * `evaluate`, and return the result.
+ *
+ * @internal
+ */
+export const deliverExit = <A, E>(
+  exit: Exit.Exit<A, E>,
+  fiber: FiberImpl
+): Effect.Effect<A, E> => {
+  const primitive = exit as any
+  if (!fiber._deferredInterrupt) return primitive[evaluate](fiber)
+  fiber._deferredInterrupt = false
+  try {
+    return primitive[evaluate](fiber)
+  } finally {
+    // Leaving an uninterruptible region checks for the interrupt itself.
+    if (fiber.interruptible) fiber._deferredInterrupt = true
+  }
+}
+
 /** @internal */
 export const fromOption: <
   Arg extends Option.Option<unknown> | LazyArg<unknown>,
@@ -3143,6 +3168,38 @@ export const catchIf: {
     catchFilter(self, Filter.fromPredicate(predicate), f, orElse) as any
 )
 
+/**
+ * Shared by `Effect.catchFilter` and `Channel.catchFilter`.
+ *
+ * @internal
+ */
+export const catchFilterHandler = <E, EB, X, B, C, D>(
+  failCause: (cause: Cause.Cause<any>) => D,
+  filter: Filter.Filter<E, EB, X>,
+  f: (e: EB) => B,
+  orElse: ((e: X) => C) | undefined
+) =>
+(cause: Cause.Cause<E>): B | C | D => {
+  const error = findRecoverableError(cause)
+  if (Result.isFailure(error)) return failCause(error.failure)
+  const result = filter(error.success)
+  if (Result.isSuccess(result)) return f(result.success)
+  if (orElse) return orElse(result.failure)
+  if (cause.reasons.length === 1 && Object.is(result.failure, error.success)) return failCause(cause)
+  const reasons: Array<Cause.Reason<X>> = []
+  let first = true
+  for (const reason of cause.reasons) {
+    if (!isFailReason(reason)) {
+      reasons.push(reason)
+      continue
+    }
+    const rejected = first ? result : filter(reason.error)
+    first = false
+    if (Result.isFailure(rejected)) reasons.push(new Fail(rejected.failure, reason.annotations))
+  }
+  return failCause(causeFromReasons(reasons))
+}
+
 /** @internal */
 export const catchFilter: {
   <E, EB, A2, E2, R2, X, A3 = unassigned, E3 = never, R3 = never>(
@@ -3166,28 +3223,7 @@ export const catchFilter: {
     f: (e: EB) => Effect.Effect<A2, E2, R2>,
     orElse?: ((e: X) => Effect.Effect<A3, E3, R3>) | undefined
   ): Effect.Effect<A | A2 | A3, E2 | E3, R | R2 | R3> =>
-    new OnFailureImpl(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
-      const error = findRecoverableError(cause)
-      if (Result.isFailure(error)) return failCause(error.failure)
-      const result = filter(error.success)
-      if (Result.isSuccess(result)) return f(result.success)
-      if (orElse) return orElse(result.failure)
-      if (cause.reasons.length === 1 && Object.is(result.failure, error.success)) {
-        return failCause(cause as any as Cause.Cause<E3>)
-      }
-      const reasons: Array<Cause.Reason<any>> = []
-      let first = true
-      for (const reason of cause.reasons) {
-        if (!isFailReason(reason)) {
-          reasons.push(reason)
-          continue
-        }
-        const rejected = first ? result : filter(reason.error)
-        first = false
-        if (Result.isFailure(rejected)) reasons.push(new Fail(rejected.failure, reason.annotations))
-      }
-      return failCause(causeFromReasons(reasons))
-    })
+    new OnFailureImpl(self, catchFilterHandler(failCause, filter, f, orElse) as any)
 )
 
 /** @internal */

@@ -49,6 +49,9 @@ import * as MarkdownParser from "./MarkdownParser.ts"
  * `parseFrontmatter` replaces the flat `key: value` format for every file, as
  * in `MarkdownParser.Options`. It runs only at build time.
  *
+ * `positions` adds the source position of every block and list item to the
+ * emitted document, for example to link a section to its lines in a repository.
+ *
  * **Gotchas**
  *
  * Parsed fields are emitted with `JSON.stringify`, so `parseFrontmatter`
@@ -65,6 +68,7 @@ export interface Options {
     | MarkdownParser.FrontmatterDefinition
     | ReadonlyArray<FrontmatterRule>
     | undefined
+  readonly positions?: boolean | undefined
   readonly parseFrontmatter?: MarkdownParser.Options["parseFrontmatter"]
 }
 
@@ -155,11 +159,11 @@ export interface TransformResult {
  * @since 4.2.0
  */
 export const markdown = (options: Options = {}): Plugin => {
-  const { frontmatter, inlineIslands, islands, parseFrontmatter } = options
+  const { frontmatter, inlineIslands, islands, parseFrontmatter, positions } = options
   const rules = isRules(frontmatter)
   const staticOptions: MarkdownParser.Options = rules
-    ? { islands, inlineIslands, parseFrontmatter }
-    : { islands, inlineIslands, parseFrontmatter, frontmatter }
+    ? { islands, inlineIslands, parseFrontmatter, positions }
+    : { islands, inlineIslands, parseFrontmatter, positions, frontmatter }
   checkOptions(staticOptions)
   const optionsFor = rules ? selectByPath(frontmatter, staticOptions) : undefined
   let root = path.resolve()

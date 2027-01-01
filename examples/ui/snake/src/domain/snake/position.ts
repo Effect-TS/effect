@@ -5,8 +5,8 @@ import type * as Direction from "./direction.ts"
 export const GRID_SIZE = 20
 
 export const Position = Schema.Struct({
-  x: Schema.Number,
-  y: Schema.Number
+  x: Schema.Finite,
+  y: Schema.Finite
 })
 
 export const equivalence = Schema.toEquivalence(Position)

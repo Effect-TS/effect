@@ -92,7 +92,12 @@ describe("HttpPlatform", () => {
       { name: "returns an empty body at EOF", offset: 4, bytesToRead: undefined, expected: [] },
       { name: "returns an empty body past EOF", offset: 9, bytesToRead: undefined, expected: [] },
       { name: "clamps bytesToRead at EOF", offset: 4, bytesToRead: 10, expected: [] },
-      { name: "clamps bytesToRead past EOF", offset: 9, bytesToRead: 10, expected: [] }
+      { name: "clamps bytesToRead past EOF", offset: 9, bytesToRead: 10, expected: [] },
+      { name: "clamps a negative offset", offset: -6, bytesToRead: undefined, expected: [1, 2, 3, 4] },
+      { name: "truncates a fractional offset", offset: 1.5, bytesToRead: undefined, expected: [2, 3, 4] },
+      { name: "truncates fractional bytesToRead", offset: 1, bytesToRead: 2.5, expected: [2, 3] },
+      { name: "treats NaN offset as zero", offset: NaN, bytesToRead: undefined, expected: [1, 2, 3, 4] },
+      { name: "treats NaN bytesToRead as zero", offset: 1, bytesToRead: NaN, expected: [] }
     ]
   ) {
     it.effect(`fileWebResponse ${name}`, () =>

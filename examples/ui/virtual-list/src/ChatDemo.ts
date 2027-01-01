@@ -10,13 +10,13 @@ const reserve = 2000
 
 const ChatMessage = UiSchema.TaggedEnum({
   ApproachedStart: {},
-  LoadedOlder: { before: Schema.Number },
+  LoadedOlder: { before: Schema.Finite },
   ClickedSend: {}
 })
 
 class LoadOlder extends Command.Service<LoadOlder>()(
   "virtual-list/LoadOlder",
-  { args: { before: Schema.Number }, success: ChatMessage, mode: "switch" }
+  { args: { before: Schema.Finite }, success: ChatMessage, mode: "switch" }
 ) {
   static readonly layer = this.toLayer(({ before }) =>
     Effect.sleep(Duration.millis(500)).pipe(
@@ -26,8 +26,8 @@ class LoadOlder extends Command.Service<LoadOlder>()(
 }
 
 const ChatModel = Schema.Struct({
-  start: Schema.Number,
-  sent: Schema.Number,
+  start: Schema.Finite,
+  sent: Schema.Finite,
   loading: Schema.Boolean
 })
 
@@ -101,7 +101,7 @@ const ChatDemoNoDeps = Html.component({
                     return virtualList.item({
                       element: h.li
                         .class("message")
-                        .key(ids[index]!),
+                        .key(ids[index]),
                       index
                     }).children(
                       h.strong.children("Message " + number),

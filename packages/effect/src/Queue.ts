@@ -745,7 +745,8 @@ export const offer: {
  * @since 4.0.0
  */
 export const offerUnsafe = <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): boolean => {
-  if (self.state._tag !== "Open") {
+  // A new offer never overtakes the ones already waiting.
+  if (self.state._tag !== "Open" || self.state.offers.size > 0) {
     return false
   } else if (self.messages.length >= self.capacity) {
     if (self.capacity <= 0 && self.state.takers.size > (self.strategy === "sliding" ? 0 : self.messages.length)) {
@@ -863,7 +864,7 @@ export const offerAll: {
  * @since 4.0.0
  */
 export const offerAllUnsafe = <A, E>(self: Enqueue<A, E>, messages: Iterable<A>): Array<A> => {
-  if (self.state._tag !== "Open") {
+  if (self.state._tag !== "Open" || self.state.offers.size > 0) {
     return Arr.fromIterable(messages)
   } else if (
     self.capacity === Number.POSITIVE_INFINITY ||
@@ -1604,8 +1605,11 @@ export const peek = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
     if (self.messages.length > 0 && self.messages.head) {
       return internalEffect.succeed(self.messages.head.array[self.messages.head.offset])
     }
-    // Pending offers on a rendezvous queue are not visible to peek.
-    return internalEffect.andThen(awaitTake(self, () => self.messages.length > 0), peek(self))
+    if (canTakeOffer(self)) {
+      const entry: Queue.OfferEntry<A> = self.state.offers.values().next().value!
+      return internalEffect.succeed(entry._tag === "Single" ? entry.message : entry.remaining[entry.offset])
+    }
+    return internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), peek(self))
   })
 
 /**
@@ -2019,7 +2023,7 @@ const exitTrue = core.exitSucceed(true)
 const exitFailDone = core.exitFail(core.Done()) as Failure<never, Done>
 const exitInterrupt = internalEffect.exitInterrupt() as Failure<never, never>
 
-const releaseTakers = <A, E>(self: Enqueue<A, E>) => {
+const releaseTakers = <A, E>(self: Enqueue<A, E> | Dequeue<A, E>) => {
   if (self.state._tag === "Done" || self.state.takers.size === 0) {
     return
   }
@@ -2027,13 +2031,14 @@ const releaseTakers = <A, E>(self: Enqueue<A, E>) => {
     if (!taker.ready()) continue
     self.state.takers.delete(taker)
     taker.resume(internalEffect.exitVoid)
-    if (self.messages.length === 0) {
+    // The remaining takers can still take directly from pending offers.
+    if (self.messages.length === 0 && !canTakeOffer(self)) {
       break
     }
   }
 }
 
-const scheduleReleaseTaker = <A, E>(self: Enqueue<A, E>) => {
+const scheduleReleaseTaker = <A, E>(self: Enqueue<A, E> | Dequeue<A, E>) => {
   if (self.scheduleRunning || self.state._tag === "Done" || self.state.takers.size === 0) {
     return
   }
@@ -2075,8 +2080,13 @@ const suspendTake: <A, E>(f: () => Effect<A, E>) => Effect<A, E> = core.makePrim
 // Whether a take of at least `min` messages can complete without waiting.
 // A closing queue receives no more messages, so any remainder satisfies `min`.
 const canTake = <A, E>(self: Dequeue<A, E>, min: number): boolean =>
-  self.messages.length >= (self.state._tag === "Closing" ? 1 : Math.min(min, self.capacity || 1)) ||
-  (self.capacity <= 0 && self.state._tag !== "Done" && self.state.offers.size > 0)
+  self.messages.length >= (self.state._tag === "Closing" ? 1 : Math.min(min, Math.max(self.capacity, 1))) ||
+  canTakeOffer(self)
+
+// At zero capacity nothing moves pending offers into the buffer, so takes read
+// them directly.
+const canTakeOffer = <A, E>(self: Enqueue<A, E> | Dequeue<A, E>): boolean =>
+  self.capacity <= 0 && self.state._tag !== "Done" && self.state.offers.size > 0
 
 // The readiness check and the taker registration run in one step, so no
 // message can arrive between them. Wake-ups resume with void and the caller
@@ -2155,11 +2165,10 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
       self.state.offers.delete(entry)
       entry.resume(exitTrue)
     } else {
-      for (; entry.offset < entry.remaining.length; entry.offset++) {
-        if (n === 0) return false
-        MutableList.append(self.messages, entry.remaining[entry.offset])
-        n--
+      for (; n > 0 && entry.offset < entry.remaining.length; n--) {
+        MutableList.append(self.messages, entry.remaining[entry.offset++])
       }
+      if (entry.offset < entry.remaining.length) break
       self.state.offers.delete(entry)
       entry.resume(core.exitSucceed([]))
     }
@@ -2169,6 +2178,8 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
       return Pull.isDoneCause(state.exit.cause)
     }
   }
+  // A resumed producer may be waiting to take the messages that were just moved.
+  scheduleReleaseTaker(self)
   return false
 }
 
