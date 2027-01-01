@@ -312,7 +312,7 @@ export interface Update extends InstanceBase {
    * Only a component that reads shared state has them.
    */
   readonly shared?: Component.SharedRecord | undefined
-  /** The source instance of each external read in `shared`, by local name. */
+  /** The source number of each external read in `shared`, by local name. */
   readonly sources?: SharedBound["sources"] | undefined
   /**
    * The reports `update` read as `$.collected`: what `Story.fromLog` gives
@@ -403,8 +403,9 @@ export interface QueryChanged extends InstanceBase {
 }
 
 /**
- * The values and source numbers of a reader's external shared reads, by
- * local name, when it first binds or moves to another source.
+ * The source number of each external read by local name, recorded when
+ * a reader first binds or switches sources. Each number refers to the
+ * first `SharedChanged` for that source.
  *
  * @stability experimental
  * @category models
@@ -412,18 +413,20 @@ export interface QueryChanged extends InstanceBase {
  */
 export interface SharedBound extends InstanceBase {
   readonly _tag: "SharedBound"
-  readonly shared: Component.SharedRecord
   readonly sources: { readonly [name: string]: number }
 }
 
-interface SharedSource extends Omit<InstanceBase, "component"> {
-  readonly component: { readonly definition: Pick<Component.SharedKey.Any, "name" | "sharesSchema"> }
+interface SharedSource extends Base {
+  /** The sequence number of the source's first SharedChanged in this session. */
+  readonly source: number
+  readonly name: string
+  /** The selected member of a family. */
+  readonly arg?: unknown
 }
 
 /**
- * A new value delivered to all readers bound to this source's `instance`.
- * The path names the shared key. Each family member and registry has its
- * own source while it has readers.
+ * The initial value or a change delivered to all readers of a shared source.
+ * Each family member and registry has its own source while it has readers.
  *
  * @stability experimental
  * @category models
@@ -431,11 +434,12 @@ interface SharedSource extends Omit<InstanceBase, "component"> {
  */
 export interface SharedChanged extends SharedSource {
   readonly _tag: "SharedChanged"
+  readonly sharesSchema: Component.SharedKey.Any["sharesSchema"]
   readonly value: unknown
 }
 
 /**
- * The last reader left a source that logged a change. Its retained value
+ * The last reader left a source. Its retained value
  * can be discarded.
  *
  * @stability experimental
@@ -962,7 +966,7 @@ export interface FetchStarted extends Base {
 }
 
 /**
- * An entry about a component instance or an external shared source.
+ * An entry about a component instance.
  *
  * @stability experimental
  * @category models
@@ -975,8 +979,6 @@ export type InstanceEntry =
   | PropsChanged
   | QueryChanged
   | SharedBound
-  | SharedChanged
-  | SharedReleased
   | LayerPending
   | LayerReady
   | LayerFailed
@@ -996,13 +998,13 @@ export type InstanceEntry =
   | SubscriptionStopped
 
 /**
- * Any log entry: one about the tree, or one about an instance.
+ * A log entry about the tree, an external shared source or a component instance.
  *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export type Entry = SessionStarted | FetchStarted | InstanceEntry
+export type Entry = SessionStarted | FetchStarted | SharedChanged | SharedReleased | InstanceEntry
 
 /**
  * A ring buffer log whose entries can be read back.
@@ -1155,6 +1157,12 @@ const InstanceWire = {
   component: Schema.String,
   excluded: Schema.optionalKey(Schema.Boolean)
 }
+const SharedSourceWire = {
+  ...BaseWire,
+  source: Schema.Number,
+  name: Schema.String,
+  arg: Schema.optionalKey(Schema.Json)
+}
 const SourcesWire = Schema.Record(Schema.String, Schema.Number)
 const IssuedWire = Schema.Struct({ seq: Schema.Number, index: Schema.Number })
 const CommandWire = Schema.Struct({
@@ -1220,7 +1228,7 @@ const RunWire = {
  *
  * Models, messages, props and events are encoded through the component's
  * Schemas, and a send's message through its provider's `receives`.
- * Shared values in `SharedBound`, `SharedChanged` and `Update` use the
+ * Shared values in `SharedChanged` and `Update` use the
  * provider's `schema`, or structural encoding without one, and a
  * provider's reports through its `collects.schema`. Command
  * args and a mount's args are encoded through the definition's `args`
@@ -1327,14 +1335,13 @@ export const Wire = Schema.Union([
   Schema.TaggedStruct("PropsChanged", { ...InstanceWire, props: Schema.Json }),
   Schema.TaggedStruct("SharedBound", {
     ...InstanceWire,
-    shared: Schema.Json,
     sources: SourcesWire
   }),
   Schema.TaggedStruct("SharedChanged", {
-    ...InstanceWire,
+    ...SharedSourceWire,
     value: Schema.optionalKey(Schema.Json)
   }),
-  Schema.TaggedStruct("SharedReleased", InstanceWire),
+  Schema.TaggedStruct("SharedReleased", SharedSourceWire),
   Schema.TaggedStruct("QueryChanged", {
     ...InstanceWire,
     name: Schema.String,
@@ -1628,7 +1635,7 @@ export const makeEncoder = (options?: {
   }
   // Every reader of a source logs the same value.
   const structuralOnce = cacheObject((value: unknown) => structural(value))
-  const encodeRead = (key: SharedSource["component"]["definition"], value: unknown) =>
+  const encodeRead = (key: Pick<Component.SharedKey.Any, "name" | "sharesSchema">, value: unknown) =>
     key.sharesSchema === undefined
       ? structuralOnce(value)
       : encodeWith(key.sharesSchema, `${key.name}.shares`, value, true) as Schema.Json
@@ -1772,19 +1779,24 @@ export const makeEncoder = (options?: {
           return {
             _tag: entry._tag,
             ...instanceBase(entry),
-            sources: entry.sources,
-            shared: encodeShared(entry.component, entry.shared)
+            sources: entry.sources
           }
         case "SharedChanged":
-          return {
-            _tag: entry._tag,
-            ...instanceBase(entry),
-            ...(entry.value === undefined
-              ? undefined
-              : { value: cap(encodeRead(entry.component.definition, entry.value)) })
+        case "SharedReleased": {
+          const source = {
+            ...base(entry),
+            source: entry.source,
+            name: entry.name,
+            ...(entry.arg === undefined ? undefined : { arg: cap(structuralOnce(entry.arg)) })
           }
-        case "SharedReleased":
-          return { _tag: entry._tag, ...instanceBase(entry) }
+          return entry._tag === "SharedReleased"
+            ? { _tag: entry._tag, ...source }
+            : {
+              _tag: entry._tag,
+              ...source,
+              ...(entry.value === undefined ? undefined : { value: cap(encodeRead(entry, entry.value)) })
+            }
+        }
         case "QueryChanged": {
           const schema = (entry.component["~queries"] as componentQueries.Bound | undefined)
             ?.logSchema
@@ -1934,7 +1946,7 @@ const base = (entry: Base) => ({
 const boundaryOf = (entry: { readonly boundary?: number | undefined }) =>
   entry.boundary === undefined ? undefined : { boundary: entry.boundary }
 
-const instanceBase = (entry: InstanceBase | SharedSource) => ({
+const instanceBase = (entry: InstanceBase) => ({
   ...base(entry),
   path: entry.path,
   instance: entry.instance,
@@ -2700,6 +2712,8 @@ export const socket = (url: string, options?: {
               const length = jsonLength(encoded)
               const owner = "instance" in encoded
                 ? encoded.session + "/" + encoded.instance
+                : encoded._tag === "SharedChanged" || encoded._tag === "SharedReleased"
+                ? encoded.session + "/s" + encoded.source
                 : encoded.session
               const slot = slotOf(encoded)
               if (encoded._tag === "Unmounted") pending.delete(owner)

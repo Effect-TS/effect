@@ -44,6 +44,7 @@ import * as AtomRegistry from "../reactivity/AtomRegistry.ts"
 import * as Schema from "../Schema.ts"
 import * as Command from "./Command.ts"
 import type * as Component from "./Component.ts"
+import { sharedEqual } from "./internal/equal.ts"
 import { follow } from "./internal/fork.ts"
 import * as Kernel from "./internal/kernel.ts"
 import { noop } from "./internal/noop.ts"
@@ -107,7 +108,7 @@ export interface Writable<in out Name extends string, in out R, in out W> extend
  *
  * `name` names the provider in the log and in `Story`'s `shared` step, and
  * prefixes the Commands `${name}.set` and `${name}.refresh`. `schema`
- * encodes the value in `SharedBound`, `SharedChanged` and a reader's `Update`.
+ * encodes the value in `SharedChanged` and a reader's `Update`.
  * The log records each change even without `onChange`. Without a schema, and always for the
  * `set` args (an Atom may take a different type from the one it reads),
  * values are encoded as `MessageLog.structural` does.
@@ -224,11 +225,10 @@ export interface WritableFamily<
  * member, as `$.props` holds the old props.
  *
  * `family` must return the same Atom for an equal argument, as
- * `Atom.family` does. `set(arg, value)` and `refresh(arg)` put `arg` in
- * their args, encoded as `MessageLog.structural` does, so the log shows
- * which member was written. A reader lists a family at most once: to read
- * two members, share the `Atom.family` again under another name. Otherwise
- * it behaves as `share`.
+ * `Atom.family` does. The log encodes the member argument with
+ * `MessageLog.structural` for reads, `set(arg, value)` and `refresh(arg)`.
+ * A reader lists a family at most once. To read two members, share the
+ * `Atom.family` again under another name. Otherwise it behaves as `share`.
  *
  * **Example** (One view per todo, picked by id)
  *
@@ -307,7 +307,8 @@ export const family: {
       at.model = reader.model
       at.props = reader.props
       try {
-        at.atom = family(at.select(reader.model, reader.props))
+        at.arg = at.select(reader.model, reader.props)
+        at.atom = family(at.arg)
       } catch (error) {
         at.atom = failed(reader, error)
       }
@@ -359,7 +360,8 @@ export const family: {
         throw twice(definition.name)
       }
       return family((entries[0] as any).select(model, props))
-    }
+    },
+    (reader) => picks.get(reader)!.arg
   )
   key.family = family
   key.set = (arg: unknown, value: unknown) => SetAtom.make({ arg, value })
@@ -371,6 +373,7 @@ interface Pick {
   readonly select: (model: unknown, props: unknown) => unknown
   model: unknown
   props: unknown
+  arg?: unknown
   atom: Atom.Atom<any> | undefined
 }
 
@@ -394,7 +397,8 @@ const keyFor = (
     definition: Component.Definition.Any,
     model: unknown,
     props: unknown
-  ) => Atom.Atom<any>
+  ) => Atom.Atom<any>,
+  argOf?: (reader: Kernel.Instance) => unknown
 ): Component.SharedKey.Any & Record<string, unknown> => {
   // One provider per tree, registry and Atom, kept while it has a reader.
   const providers = new WeakMap<
@@ -460,7 +464,7 @@ const keyFor = (
       if (provider === undefined) {
         // Opened here rather than in `bindAll`, so an Atom that throws fails this reader, not its parent.
         try {
-          provider = providerIn(key, reader.tree, registry, atom, byAtom)
+          provider = providerIn(key, reader.tree, registry, atom, byAtom, argOf?.(reader))
         } catch (error) {
           return failed(reader, error)
         }
@@ -500,17 +504,16 @@ const providerIn = (
   tree: Kernel.Tree,
   registry: AtomRegistry.AtomRegistry,
   atom: Atom.Atom<any>,
-  providers: Map<Atom.Atom<any>, Kernel.Instance>
+  providers: Map<Atom.Atom<any>, Kernel.Instance>,
+  arg: unknown
 ): Kernel.Instance => {
   const providing: sharedRun.Providing = {
     value: registry.get(atom),
     readers: new Readers(() => {
       close()
       providers.delete(atom)
-      // Without a logged change there is no value to release.
-      if (providing.seq !== undefined) tree.log?.(provider, { _tag: "SharedReleased" })
+      if (providing.source !== undefined) tree.log?.(provider, { _tag: "SharedReleased", name: key.name, arg })
     }),
-    source: { definition: key },
     seq: undefined,
     round: false,
     collected: noReports,
@@ -521,14 +524,16 @@ const providerIn = (
     path: key.name,
     closed: false,
     providing,
-    component: {
-      definition: { name: key.name, shares: () => registry.get(atom) }
-    }
+    component: { definition: key }
   } as unknown as Kernel.Instance
-  const close = registry.subscribe(
-    atom,
-    () => follow(tree)(() => sharedRun.sync(provider, undefined, undefined))
-  )
+  const record = (value: unknown) =>
+    tree.log?.(provider, { _tag: "SharedChanged", name: key.name, arg, sharesSchema: key.sharesSchema, value })
+  const close = registry.subscribe(atom, (value) => {
+    if (!sharedEqual(providing.value, value)) {
+      follow(tree)(() => sharedRun.deliver(provider, value, record(value)))
+    }
+  })
+  providing.source = record(providing.value) ?? undefined
   return provider
 }
 

@@ -107,7 +107,6 @@ const keyOf = (entry: Entry): string | undefined => {
       return "state"
     case "PropsChanged":
       return "props"
-    case "SharedChanged":
     case "SharedBound":
       return "shared"
     case "QueryChanged":
@@ -138,6 +137,9 @@ const carryQueries = (
   }
   return queries === undefined ? entry : { ...entry, queries } as Entry
 }
+
+const bindingStep = (entry: Entry) =>
+  entry._tag === "SharedReleased" || entry._tag === "SharedChanged" && entry.source === entry.seq
 
 const makeSession = (size: number) => {
   const base = new Map<number, Held>()
@@ -175,10 +177,10 @@ const makeSession = (size: number) => {
   }
   const exclude = (entry: Entry & { readonly instance: number }) => {
     let kept = coalesced.get(entry.instance)
-    if (entry._tag === "Unmounted" || entry._tag === "SharedReleased") {
-      // An instance or source that came and went between shown entries leaves no
+    if (entry._tag === "Unmounted") {
+      // An instance that came and went between shown entries leaves no
       // trace, but for a mount a shown entry caused or one Clear folded.
-      if (entry.instance > settled && !base.has(entry.instance) && !shared.hasSource(entry.instance)) {
+      if (entry.instance > settled && !base.has(entry.instance)) {
         const mount = kept?.get("mount")
         if (kept !== undefined) {
           for (const replaced of kept.values()) {
@@ -213,13 +215,23 @@ const makeSession = (size: number) => {
     const states = new Map(base)
     const reads = new Shared(shared)
     for (const entry of entries.values()) {
-      if (entry.seq <= seq) {
-        apply(states, entry, reads)
+      if (entry.seq > seq) break
+      apply(states, entry, reads)
+      reads.apply(entry)
+    }
+    // A bind logs its source openings and releases before the reader's
+    // binding. Complete just that group when selecting a mount or source.
+    const selected = entries.get(seq)
+    if (selected?._tag === "Mounted" || selected !== undefined && bindingStep(selected)) {
+      let next = seq + 1
+      let entry = entries.get(next)
+      while (entry !== undefined && bindingStep(entry)) {
         reads.apply(entry)
-      } else if (
-        // A mounted reader's first binding follows its Mounted.
-        entry._tag === "SharedBound" && states.has(entry.instance) && reads.get(entry.instance) === undefined
-      ) reads.apply(entry)
+        entry = entries.get(++next)
+      }
+      if (entry?._tag === "SharedBound" && (selected._tag !== "Mounted" || selected.instance === entry.instance)) {
+        reads.apply(entry)
+      }
     }
     return { states, reads }
   }
@@ -281,6 +293,10 @@ const makeSession = (size: number) => {
       for (const entry of entries.values()) {
         if (entry.seq <= seq) continue
         switch (entry._tag) {
+          case "SharedChanged":
+          case "SharedReleased":
+            reads.apply(entry)
+            break
           case "Mounted":
           case "Waiting":
             if (
@@ -297,7 +313,11 @@ const makeSession = (size: number) => {
             break
           case "SharedBound":
             if (later.delete(entry.instance)) {
-              byPath.set(entry.path, { ...byPath.get(entry.path)!, shared: entry.shared } as BrowserHost.Recorded)
+              reads.apply(entry)
+              byPath.set(
+                entry.path,
+                { ...byPath.get(entry.path)!, shared: reads.get(entry.instance) } as BrowserHost.Recorded
+              )
             }
             break
           case "Update":

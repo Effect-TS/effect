@@ -137,9 +137,19 @@ export const make = (
       }
     }
     if (!log.enabled) return
-    const instance = numberOf(inst)
     const cause = origin
     const next = number()
+    if (draft._tag === "SharedChanged" || draft._tag === "SharedReleased") {
+      const providing = inst.providing as Providing
+      // A source is identified by its first value, independent of component numbering.
+      const source = providing.source ?? next
+      for (const reader of providing.readers) {
+        if (reader.rendered !== undefined) causes.set(reader, next)
+      }
+      log.record({ ...draft, ...stamp(cause, next), source } as MessageLog.SharedChanged | MessageLog.SharedReleased)
+      return next
+    }
+    const instance = numberOf(inst)
     const entry: Record<string, unknown> = {
       ...draft,
       ...stamp(cause, next),
@@ -176,29 +186,14 @@ export const make = (
         seqs.set(inst, next)
         break
       }
-      case "SharedChanged":
-      case "SharedReleased": {
-        const providing = inst.providing as Providing
-        // The synthetic provider's own component closes over the registry.
-        entry.component = providing.source
-        // The last delivery before a render is the value the reader will draw.
-        for (const reader of providing.readers) {
-          if (reader.rendered !== undefined) causes.set(reader, next)
-        }
-        break
-      }
       case "SharedBound": {
         const reading = inst.reading as Reading
         const sources: Record<string, number> = {}
-        const shared: Record<string, unknown> = {}
         for (const read of readsOf((inst.component as unknown as Component.Any).definition)) {
-          if (read.key["~provider"] === undefined) continue
-          const provider = reading.providers.get(read.key)!
-          sources[read.name] = numberOf(provider)
-          shared[read.name] = (provider.providing as Providing).value
+          const source = (reading.providers.get(read.key)?.providing as Providing | undefined)?.source
+          if (source !== undefined) sources[read.name] = source
         }
         entry.sources = reading.sources = sources
-        entry.shared = shared
         inputChanged(inst, origin)
         break
       }

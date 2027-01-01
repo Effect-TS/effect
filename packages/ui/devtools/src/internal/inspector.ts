@@ -6,10 +6,7 @@ import { isRun, nameOf, reasonTone } from "./read.ts"
 import { Shared } from "./shared.ts"
 
 type Entry = MessageLog.WireEntry
-type InstanceEntry = Exclude<
-  Entry,
-  { readonly _tag: "SessionStarted" | "FetchStarted" }
->
+type InstanceEntry = Extract<Entry, { readonly instance: number }>
 type Source = Extract<Entry, { readonly _tag: "Update" }>["source"]
 type Mutable<A> = { -readonly [K in keyof A]: A[K] }
 
@@ -169,7 +166,6 @@ const slotOf = (entry: Entry): string | undefined => {
     case "Update":
       return "state"
     case "SharedBound":
-    case "SharedChanged":
       return "shared"
   }
 }
@@ -559,7 +555,7 @@ const makeSession = (
       refresh(owner)
     }
     ended.delete(seq)
-    if (!("instance" in entry) || entry._tag === "SharedChanged" || entry._tag === "SharedReleased") return
+    if (!("instance" in entry)) return
     const inst = instances.get(entry.instance)!
     inst.buffered--
     if (seq === inst.lastActive) {
@@ -658,7 +654,7 @@ const makeSession = (
         const instance = entry.instance
         hidden.add(entry.seq)
         const slot = slotOf(entry)
-        const gone = entry._tag === "Unmounted" || entry._tag === "SharedReleased"
+        const gone = entry._tag === "Unmounted"
         const fleeting = gone && instance > settled
         let kept = coalesced.get(instance)
         const discard = (replaced: Entry) => {
@@ -692,9 +688,7 @@ const makeSession = (
         link(entry.seq, "causedBy", entry.causedBy)
       }
       if (entry._tag === "SessionStarted") app = entry.app
-      else if (entry._tag !== "FetchStarted" && entry._tag !== "SharedChanged" && entry._tag !== "SharedReleased") {
-        track(entry)
-      }
+      else if ("instance" in entry) track(entry)
       if (transient && !endsHeld(entry.seq)) return evict(entry.seq, entry)
       for (const [seq, oldest] of entries) {
         if (entries.size - hidden.size <= size) break

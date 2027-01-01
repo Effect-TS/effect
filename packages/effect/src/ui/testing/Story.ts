@@ -1092,6 +1092,8 @@ export interface Replay<
  * its result, so props from the parent and loads that settled after the last
  * message are in the result too. `SharedBound` and `SharedChanged` entries
  * also track external reads before the first message and after the last.
+ * If a ring buffer dropped a source's last value before a reader mounted,
+ * the read is absent until the next `SharedChanged` or reader `Update`.
  *
  * A path that mounted more than once is replayed instance by instance, each
  * from its own entries, and the result is the state of the last one.

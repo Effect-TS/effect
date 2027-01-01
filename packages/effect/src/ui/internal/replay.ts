@@ -144,7 +144,7 @@ export const replayLog = <
 ): Replay<Model, Msg, Events, any, any> => {
   // The entries that carry an instance's state, each with its component.
   type Stateful = Extract<MessageLog.Entry | MessageLog.Wire, {
-    _tag: "Update" | "Mounted" | "QueryChanged" | "PropsChanged" | "SharedBound" | "SharedChanged" | "Unmounted"
+    _tag: "Update" | "Mounted" | "QueryChanged" | "PropsChanged" | "SharedBound" | "Unmounted"
   }>
   const stateful = entries.filter((entry): entry is Stateful =>
     entry._tag === "Update" || entry._tag === "Mounted" ||
@@ -163,9 +163,10 @@ export const replayLog = <
       `${label}: the log has no entry for ${component.definition.name}`
     )
   }
-  const all = entries.filter((entry): entry is Stateful | Layer | Ended =>
-    "path" in entry &&
-    (isLayer(entry) || entry._tag === "SharedChanged" || entry.path === path && ownTags.has(entry._tag))
+  type Source = Extract<MessageLog.Entry | MessageLog.Wire, { _tag: "SharedChanged" | "SharedReleased" }>
+  const all = entries.filter((entry): entry is Stateful | Layer | Ended | Source =>
+    entry._tag === "SharedChanged" || entry._tag === "SharedReleased" ||
+    "path" in entry && (isLayer(entry) || entry.path === path && ownTags.has(entry._tag))
   )
   // The replay starts at the first Model. Props and query results written before it are in that Update's record, or
   // belong to an earlier mount.
@@ -251,14 +252,13 @@ export const replayLog = <
       : decodeWith(entry, `shared "${read.name}"`, schema, value)
   }
   const sharedOf = (
-    wire: Extract<MessageLog.Wire, { _tag: "Update" | "SharedBound" }>
+    wire: Extract<MessageLog.Wire, { _tag: "Update" }>
   ): Component.SharedRecord | undefined => {
     const encoded = wire.shared as Component.SharedRecord | undefined
     if (encoded === undefined) return undefined
     checkShared(wire, encoded)
     const out: { [name: string]: unknown } = {}
     for (const read of reads) {
-      if (wire._tag === "SharedBound" && !Object.hasOwn(wire.sources, read.name)) continue
       const value = Object.hasOwn(encoded, read.name) ? encoded[read.name] : undefined
       out[read.name] = decodeRead(wire, read, value)
     }
@@ -410,43 +410,59 @@ export const replayLog = <
     })
     return out
   }
-  // Before the first Model, only what the Layers logged counts: the slots read it from there on.
-  for (let index = 0; index < start; index++) {
-    const entry = all[index]!
-    if (isLayer(entry)) layers.set(entry.instance, entry)
+  // A late reader can bind to a source opened before its first Model.
+  type Change = Extract<Source, { _tag: "SharedChanged" }>
+  const changes = new Map<number, Change>()
+  const applyRead = (state: State, read: sharedReads.Read, entry: Change) => {
+    let value = entry.value
+    if (!("sharesSchema" in entry)) {
+      checkShared(entry, value)
+      value = decodeRead(entry, read, value)
+    }
+    state.shared = { ...state.shared, [read.name]: value }
   }
-  for (const entry of all.slice(start + 1)) {
+  for (let index = 0; index < all.length; index++) {
+    const entry = all[index]!
     if (isLayer(entry)) {
       layers.set(entry.instance, entry)
       continue
     }
-    if (entry._tag === "Unmounted") {
-      states.delete(entry.instance)
+    if (entry._tag === "SharedReleased") {
+      changes.delete(entry.source)
       continue
     }
     if (entry._tag === "SharedChanged") {
-      for (const state of states.values()) {
-        if (state.sources === undefined) continue
-        for (const read of reads) {
-          if (state.sources[read.name] !== entry.instance) continue
-          let value = entry.value
-          if (typeof entry.component === "string") {
-            checkShared(entry, value)
-            value = decodeRead(entry, read, value)
+      changes.set(entry.source, entry)
+      if (index > start) {
+        for (const state of states.values()) {
+          for (const read of reads) {
+            if (state.sources?.[read.name] === entry.source) applyRead(state, read, entry)
           }
-          state.shared = { ...state.shared, [read.name]: value }
         }
       }
+      continue
+    }
+    if (index <= start) continue
+    if (entry._tag === "Unmounted") {
+      states.delete(entry.instance)
       continue
     }
     const state = states.get(entry.instance)
     if (entry._tag === "SharedBound") {
       if (state !== undefined) {
+        const previous = state.sources
         state.sources = entry.sources
-        const shared = typeof entry.component === "string"
-          ? sharedOf(entry as Extract<MessageLog.Wire, { _tag: "SharedBound" }>)
-          : entry.shared as Component.SharedRecord
-        state.shared = { ...state.shared, ...shared }
+        for (const read of reads) {
+          const source = entry.sources[read.name]
+          if (source === previous?.[read.name]) continue
+          const change = changes.get(source)
+          if (change !== undefined) applyRead(state, read, change)
+          else if (state.shared !== undefined) {
+            const shared = { ...state.shared }
+            delete shared[read.name]
+            state.shared = shared
+          }
+        }
       }
       continue
     }

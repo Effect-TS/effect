@@ -540,16 +540,17 @@ describe("DevToolsServer", { concurrent: false }, () => {
               name: "note",
               result: note("c")
             },
-            { _tag: "SharedBound", ...base(9), shared: { count: 0 }, sources: { count: 2 } },
             {
               _tag: "SharedChanged",
-              ...base(10),
-              path: "Count",
-              instance: 2,
-              component: { definition: Count },
-              value: 2,
-              excluded: true
+              seq: 9,
+              session: "s",
+              at: 0,
+              source: 9,
+              name: Count.name,
+              sharesSchema: Count.sharesSchema,
+              value: 2
             },
+            { _tag: "SharedBound", ...base(10), sources: { count: 9 } },
             { _tag: "Placed", ...base(11) }
           ] as ReadonlyArray<MessageLog.Entry>
         ) log.record(entry)

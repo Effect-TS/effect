@@ -250,7 +250,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
         update: () => true,
         view: (h, open) => open ? Reader(h, { key: "reader" }) : h.button.on("click", Message.Opened()).children("Open")
       }).pipe(Component.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry)))
-      const services = yield* Layer.build(DevTools.layer({ size: 5 }))
+      const services = yield* Layer.build(DevTools.layer({ size: 6 }))
       yield* BrowserHost.mountEffect(Live, {}, app).pipe(Effect.provide(services))
       yield* settle
       yield* click(app.querySelector("button")!)
@@ -265,9 +265,9 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(HtmlLocator.getByRole(root, "button", { name: "Time travel" }))
       const shown = () => app.nextElementSibling?.querySelector("output")?.textContent
       assert.strictEqual(shown(), "0")
-      yield* click(oldest(root, /SharedBound/))
+      yield* click(oldest(root, /SharedChanged/))
       assert.strictEqual(shown(), "0")
-      assert.match(text(root.querySelector(".details")), /count.*0/)
+      assert.match(text(root.querySelector(".details")), /Count.*0/)
       for (const value of [1, 2]) {
         yield* click(entry(root, /SharedChanged/)[3 - value]!)
         assert.strictEqual(shown(), String(value))
@@ -276,6 +276,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
       // The reader's mount and binding have both left the buffer.
       registry.set(count, 4)
       registry.set(count, 5)
+      registry.set(count, 6)
       yield* settle
       yield* click(oldest(root, /SharedChanged/))
       assert.strictEqual(shown(), "1")

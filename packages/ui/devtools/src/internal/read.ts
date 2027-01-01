@@ -27,9 +27,7 @@ const updateTags: ReadonlySet<string> = new Set([
   "Update",
   "Failed",
   "QueryChanged",
-  "SharedBound",
-  "SharedChanged",
-  "SharedReleased"
+  "SharedChanged"
 ])
 const commandTags: ReadonlySet<string> = new Set([
   "CommandStarted",
@@ -147,7 +145,6 @@ export const tagOf = (value: unknown): string | undefined =>
     : undefined
 
 export const nameOf = (path: string): string => {
-  if (!path.startsWith("/")) return path
   const boundary = path.lastIndexOf("]/")
   if (boundary !== -1) return path.slice(boundary + 2)
   const bracket = path.indexOf("[")
@@ -177,7 +174,11 @@ export const labelOf = (entry: Entry): Label => {
       }
     case "SharedChanged":
     case "SharedReleased":
-      return { text: entry._tag, detail: "#" + entry.instance }
+      return {
+        text: entry._tag,
+        detail: entry.name + (entry.arg === undefined ? "" : "(" + JSON.stringify(entry.arg) + ")") + " #" +
+          entry.source
+      }
     case "QueryChanged":
       return { text: "QueryChanged", detail: entry.name }
     case "Failed":
