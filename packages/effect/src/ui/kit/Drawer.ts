@@ -1452,7 +1452,7 @@ const TrackSwipeAreaArgs = {
 type TrackSwipeAreaArgs = Schema.Struct<typeof TrackSwipeAreaArgs>["Type"]
 
 interface AreaGesture {
-  readonly pointer: number | null
+  readonly touchId: number | null
   readonly start: Point
   readonly velocity: Velocity
   moved: number
@@ -1511,11 +1511,11 @@ const TrackSwipeArea = Mount.makeStream(
         const begin = (
           point: Point,
           time: number,
-          pointer: number | null
+          touchId: number | null
         ): AreaGesture | null => {
           if (args.disabled || args.open || gesture !== null) return null
           const g: AreaGesture = {
-            pointer,
+            touchId,
             start: point,
             velocity: velocity(),
             moved: 0,
@@ -1557,7 +1557,7 @@ const TrackSwipeArea = Mount.makeStream(
           const g = begin(
             { x: event.clientX, y: event.clientY },
             event.timeStamp,
-            event.pointerId
+            null
           )
           if (g === null) return
           if (event.cancelable) event.preventDefault()
@@ -1571,18 +1571,26 @@ const TrackSwipeArea = Mount.makeStream(
         const onTouchStart = (event: TouchEvent) => {
           const first = event.touches[0]
           if (first === undefined || event.touches.length > 1) return
-          begin({ x: first.clientX, y: first.clientY }, event.timeStamp, null)
+          begin({ x: first.clientX, y: first.clientY }, event.timeStamp, first.identifier)
         }
         const onTouchMove = (event: TouchEvent) => {
           const g = gesture
-          const point = event.touches[0]
-          if (g === null || g.pointer !== null || point === undefined) return
+          if (g === null || g.touchId === null) return
+          const point = Array.from(event.changedTouches).find((touch) => touch.identifier === g.touchId)
+          if (point === undefined) return
           move(g, { x: point.clientX, y: point.clientY }, event.timeStamp)
           if (g.started && event.cancelable) event.preventDefault()
         }
-        const onTouchEnd = (event: Event) => {
+        const onTouchEnd = (event: TouchEvent) => {
           const g = gesture
-          if (g !== null && g.pointer === null) release(g, event.timeStamp)
+          if (
+            g !== null && g.touchId !== null &&
+            Array.from(event.changedTouches).some((touch) => touch.identifier === g.touchId)
+          ) release(g, event.timeStamp)
+        }
+        const onBlur = (event: Event) => {
+          const g = gesture
+          if (g !== null && g.touchId !== null) release(g, event.timeStamp)
         }
         const listening = new AbortController()
         const { signal } = listening
@@ -1599,9 +1607,11 @@ const TrackSwipeArea = Mount.makeStream(
             })
             node.addEventListener("touchend", onTouchEnd, { signal })
             node.addEventListener("touchcancel", onTouchEnd, { signal })
-            document.defaultView?.addEventListener("blur", onTouchEnd, {
-              signal
-            })
+            // Opening the modal can block touch releases from reaching the
+            // original swipe area. Finish the tracked touch before that guard.
+            document.defaultView?.addEventListener("touchend", onTouchEnd, { capture: true, signal })
+            document.defaultView?.addEventListener("touchcancel", onTouchEnd, { capture: true, signal })
+            document.defaultView?.addEventListener("blur", onBlur, { signal })
           }),
           () =>
             Effect.sync(() => {
