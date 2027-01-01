@@ -395,7 +395,7 @@ const commit = (
   writes: ReadonlyArray<Query.Write>,
   entries: () => ReadonlyArray<Entry>,
   skippedEntries: Set<Entry>,
-  save: (entry: Entry, success: Success, existingOnly: boolean) => void,
+  save: (entry: Entry, success: Success) => void,
   publish: (entry: Entry, covered: boolean) => void
 ) => {
   const sets = writes.filter((w) => w._tag === "RecordSet")
@@ -454,8 +454,7 @@ const commit = (
     // Replace the visible copy without settling the request or renewing its timers.
     const success = AsyncResult.success(value, previous)
     entry.result = withSuccess(result, success)
-    // A refresh may still be pending or have failed after invalidation removed the saved result.
-    save(entry, success, entry.def.clearOnInvalidate === true && (entry.invalidated || result._tag === "Failure"))
+    save(entry, success)
     publish(entry, covered && !skipped && !entry.patches.some((p) => p.run === run))
   }
 }

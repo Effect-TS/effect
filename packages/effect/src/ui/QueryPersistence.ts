@@ -249,10 +249,9 @@ export const layerKvs = (options: {
             return undefined
           }
         },
-        save: (def, argsKey, result, report, existingOnly) => {
+        save: (def, argsKey, result, report) => {
           if (result._tag !== "Success" || !persisted(def)) return
           const key = keyOf(def.name, argsKey)
-          if (existingOnly && !saved.has(key)) return
           let value: unknown
           let tags = def.tags
           try {

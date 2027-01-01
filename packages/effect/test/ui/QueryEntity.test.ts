@@ -146,12 +146,14 @@ describe("QueryEntity", () => {
       }))
     )
     return Effect.gen(function*() {
-      const root = yield* TestHost.mount(Shop, {})
+      const shop = Component.provide(Shop, Layer.succeed(Query.Cache, yield* Query.Cache))
+      const root = yield* TestHost.mount(shop, {})
       yield* tick
       root.send("fail")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "0/0/A/ready")
-      const late = yield* TestHost.mount(Shop, {})
+      // A reader that mounts mid-hold is told which Command patched its first result.
+      const late = yield* TestHost.mount(shop, {})
       yield* TestHost.settle
       assert.isTrue(late.log().some((e) => e._tag === "QueryChanged" && e.run?.phase === "optimistic"))
       yield* tick
@@ -179,7 +181,7 @@ describe("QueryEntity", () => {
       const replay = Story.fromLog(Shop, log)
       assert.isUndefined(replay.divergence)
       assert.strictEqual(replay.model, "done")
-    }).pipe(Effect.provide(layers), Effect.provide(TestHost.layer()))
+    }).pipe(Effect.provide(layers), Effect.provide(cacheLayer))
   })
 
   it("a Story rolls back a failed hold and waits for the invalidated record on retry", () => {

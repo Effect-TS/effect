@@ -405,8 +405,7 @@ export interface Persistence {
     def: ReturnType<typeof Query.defOf>,
     argsKey: string,
     result: AsyncResult.AsyncResult<any, any>,
-    report: (problem: Query.Problem.Any) => void,
-    existingOnly: boolean
+    report: (problem: Query.Problem.Any) => void
   ) => void
   /** Without delay. By name: a hydrated entry's query may not have registered yet. */
   readonly remove: (query: string, argsKey: string) => void

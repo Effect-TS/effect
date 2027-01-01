@@ -324,8 +324,8 @@ export interface Service<
   prefetch(args: Args["Type"]): Effect.Effect<void, never, Self | Cache>
   /**
    * Marks one entry, or every entry of the query when called without
-   * arguments, stale. A watched entry refetches at once, a fetch in flight is
-   * restarted, and any other entry refetches the next time it's asked for.
+   * arguments, stale. Watched entries refetch immediately. Idle entries
+   * wait for the next read unless `refetchOnInvalidate` is enabled.
    */
   invalidate(args?: Args["Type"]): Effect.Effect<void, never, Cache>
   /**
@@ -434,9 +434,14 @@ export declare namespace Service {
  *   It overrides the cache's default of 5 minutes.
  * - `refetchInterval` polls an entry while it's watched.
  * - `tags` lists the invalidation tags the query belongs to.
- * - `clearOnInvalidate: true` drops idle entries and their persisted results
- *   on invalidation so the next watch starts at `Initial`. Watched entries,
- *   optimistic patches and routine background refreshes keep their values.
+ * - `clearOnInvalidate: true` clears idle results and their persisted values
+ *   on invalidation. A watch sees `Initial` until the new result arrives.
+ *   Watched entries, optimistic patches and routine refreshes keep their values.
+ * - `refetchOnInvalidate: true` starts a request for each matching idle entry
+ *   using its cached arguments. By default idle entries wait for the next
+ *   read. A watcher joins a running request. After it settles, normal
+ *   freshness rules apply, so `staleTime: 0` allows another fetch on watch.
+ *   Both invalidation options default to `false` and work independently.
  * - `persist` saves the query's Successes and restores them after a reload,
  *   stale, when the app provides `QueryPersistence.layerKvs`. Without that
  *   Layer it does nothing.
@@ -459,6 +464,14 @@ export declare namespace Service {
  *
  * **Gotchas**
  *
+ * - For idle refetches, provide the query above pages that unmount. If its
+ *   `toLayer` scope closes during an idle refetch, the oldest remaining
+ *   provider that read the entry takes over. With none left, the next
+ *   watcher fetches. A direct `Layer.succeed` fetcher must be safe to use
+ *   without scoped dependencies.
+ * - A broad tag can refetch pages nobody revisits. Use narrow tags or a
+ *   shorter `idleTimeToLive`. Invalidation requests don't extend the idle
+ *   deadline. Eviction interrupts them.
  * - The definition throws on a negative constant `staleTime` or `idleTimeToLive`, and
  *   on a constant `refetchInterval` that is zero, negative or a bare number
  *   under 1000.
@@ -557,6 +570,7 @@ export const Service: <Self>() => <
         >
         | undefined
       readonly clearOnInvalidate?: boolean | undefined
+      readonly refetchOnInvalidate?: boolean | undefined
       readonly tags?: ReadonlyArray<Tag> | undefined
       readonly persist?: boolean | undefined
       readonly reactivityKeys?:
@@ -581,6 +595,7 @@ export const Service: <Self>() => <
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly refetchInterval?: RefetchInterval<any, any, any> | undefined
     readonly clearOnInvalidate?: boolean | undefined
+    readonly refetchOnInvalidate?: boolean | undefined
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
@@ -1036,6 +1051,7 @@ export interface InfiniteOptions<Args, Page, Item, Cursor, E> extends HostRefetc
   readonly idleTimeToLive?: Duration.Input | undefined
   readonly refetchInterval?: RefetchInterval<Args, ReadonlyArray<Page>, E> | undefined
   readonly clearOnInvalidate?: boolean | undefined
+  readonly refetchOnInvalidate?: boolean | undefined
   readonly tags?: ReadonlyArray<Tag> | undefined
   readonly persist?: boolean | undefined
   readonly reactivityKeys?: ((args: Args) => Reactivity.KeysInput) | undefined
@@ -1064,6 +1080,9 @@ export interface InfiniteOptions<Args, Page, Item, Cursor, E> extends HostRefetc
  *   list has ended. It must be pure. The cursor is never stored.
  * - Attach the fetcher with `toLayer`; it takes `(args, cursor)`, with `None`
  *   for the first page.
+ * - `refetchOnInvalidate: true` also refetches idle lists while their service
+ *   is live. Each list makes one request per page it held, stopping early if
+ *   it ends.
  * - The other options are a query's. A `staleTime` function receives the
  *   Success holding all pages and the arguments. Freshness counts from the
  *   last load that started at the first page. Appending a page keeps that
@@ -1316,7 +1335,8 @@ export interface StreamService<
   prefetch(args: Args["Type"]): Effect.Effect<void, never, Self | Cache>
   /**
    * Closes the stream of one entry, or of every entry of the query when
-   * called without arguments. A watched entry opens a new one at once.
+   * called without arguments. Watched entries reopen immediately, as do
+   * idle entries with `refetchOnInvalidate` and a live provider.
    */
   invalidate(args?: Args["Type"]): Effect.Effect<void, never, Cache>
   /**
@@ -1381,9 +1401,13 @@ export interface StreamService<
  *   `refetchOnVisibility` and `refetchOnConnectivity` control whether a
  *   watched stream that ended or failed reopens on those signals.
  * - The stream stays open while the entry exists: it closes when the entry
- *   is collected, `idleTimeToLive` after it was last watched or asked for.
+ *   is collected, `idleTimeToLive` after its last watcher leaves. An entry
+ *   that was never watched counts from when it was last asked for.
  * - `invalidate` closes the stream, waits for its cleanup, and a watched
- *   entry or one with a waiting `get` opens a new one.
+ *   entry or one with a waiting `get` opens a new one. With
+ *   `refetchOnInvalidate: true`, idle entries also reopen while their
+ *   provider is live. Eviction or provider disposal closes the stream.
+ *   Set `clearOnInvalidate: true` to hide the old element until the next one.
  * - `reactivityKeys` has the same effect as calling `invalidate(args)` when a
  *   matching key is published. Use it for changes the stream can't observe
  *   (such as a session or filter change); to rerun a read on publication
@@ -1481,6 +1505,7 @@ export const StreamService: <Self>() => <
       readonly error?: Error | undefined
       readonly idleTimeToLive?: Duration.Input | undefined
       readonly clearOnInvalidate?: boolean | undefined
+      readonly refetchOnInvalidate?: boolean | undefined
       readonly tags?: ReadonlyArray<Tag> | undefined
       readonly persist?: boolean | undefined
       readonly reactivityKeys?:
@@ -1505,6 +1530,7 @@ export const StreamService: <Self>() => <
     readonly error?: Schema.Top | undefined
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly clearOnInvalidate?: boolean | undefined
+    readonly refetchOnInvalidate?: boolean | undefined
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
@@ -1705,9 +1731,10 @@ export type Target = Query.Any | EntryTarget | Tag | RecordTarget
  *
  * **Details**
  *
- * A watched entry that is hit refetches at once, a fetch in flight is
- * restarted, and any other entry refetches the next time it's asked for. An
- * entry hit by several targets is invalidated once. On a per-request server
+ * Matching watched entries refetch immediately. Idle entries refetch on
+ * demand unless the query enables `refetchOnInvalidate` and its provider
+ * is still live. A new invalidation supersedes a running request. An entry
+ * hit by several targets is invalidated once. On a per-request server
  * cache it does nothing and reports `InvalidateIgnored`.
  *
  * **Gotchas**
@@ -2807,6 +2834,7 @@ interface QueryDef {
   readonly refetchEdges: number
   readonly idleMs: number | undefined
   readonly clearOnInvalidate: boolean | undefined
+  readonly refetchOnInvalidate: boolean | undefined
   /** The constant form in milliseconds (`Infinity` is no interval), or the function form. */
   readonly refetchInterval:
     | number
@@ -2917,6 +2945,7 @@ const makeDef = (
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly refetchInterval?: RefetchInterval<any, any, any> | undefined
     readonly clearOnInvalidate?: boolean | undefined
+    readonly refetchOnInvalidate?: boolean | undefined
     readonly tags?: ReadonlyArray<{ readonly name: string }> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
@@ -3006,6 +3035,7 @@ const makeDef = (
       (options.refetchOnConnectivity === false ? 0 : connectivityEdge),
     idleMs,
     clearOnInvalidate: options.clearOnInvalidate,
+    refetchOnInvalidate: options.refetchOnInvalidate,
     refetchInterval,
     tags: (options.tags ?? []).map((tag) => tag.name),
     reactivityKeys: options.reactivityKeys,
@@ -3251,7 +3281,7 @@ interface FetchEvent {
   readonly query: string
   readonly logKey: string
   readonly trigger: Trigger
-  /** True when this start replaces an interrupted fetch. It keeps the trigger. */
+  /** True when this start replaces an interrupted fetch. */
   readonly restart: boolean
   /** The entry was hydrated and the fetch-free window is still open. */
   readonly inWindow: boolean
@@ -4317,6 +4347,8 @@ interface Waiter {
 }
 
 interface FetchRec {
+  /** An invalidation can keep an earlier trigger. Only pending replacements can coalesce. */
+  invalidation: "pending" | "running" | undefined
   readonly trigger: Trigger
   readonly build: Build
   fiber: Fiber.Fiber<any, any> | undefined
@@ -4354,11 +4386,6 @@ interface Shared {
   build: Build
   readonly callers: Set<Waiter>
   fiber: Fiber.Fiber<any, any> | undefined
-}
-
-interface Idle {
-  expiresAt: number
-  cancel: () => void
 }
 
 /** @internal */
@@ -4404,16 +4431,21 @@ export interface Entry {
   /** The lifetime computed for this settle, unchanged by list appends. */
   staleMs: number
   invalidated: boolean
+  /** Invalidated since the last Success. Restoring saved data doesn't set it, and a Failure doesn't clear it. */
+  obsolete: boolean
   removed: boolean
   readonly watchers: Set<Watcher>
   /** Pending `get` callers of the stored fetch. */
   readonly waiters: Set<Waiter>
   fetch: FetchRec | undefined
+  /** Open providers in read order, up to the first direct provider, which never closes. */
+  builds?: Set<Build> | undefined
+  direct?: Build | undefined
   /** A stream query's open stream, after its first element. It keeps the entry fresh. */
   live?: FetchRec | undefined
   /** Restarts since the last settle. */
   restarts: number
-  /** A list's walk a patch dropped: the walk that starts once nothing holds it is its restart. */
+  /** The next fetch that isn't an append is a restart. A list's walk dropped by a patch leaves it set until release. */
   heldRestart: boolean
   /**
    * A prefetch joined the fetch in flight. It and the fetches that restart it outlive their watchers, until one
@@ -4425,7 +4457,11 @@ export interface Entry {
    * is fresh for `staleTime` like a Success, so that watcher reads it instead of fetching again.
    */
   handoff: boolean
-  idle: Idle | undefined
+  idleCancel: (() => void) | undefined
+  /** Last unsubscribe sets the deadline even when a fetch or patch delays the timer. */
+  idleDeadline: number | undefined
+  /** Set once the last watcher leaves. From then on only another unsubscribe moves the deadline. */
+  wasWatched: boolean
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
   intervalDue: number | undefined
@@ -4448,7 +4484,7 @@ export interface Entry {
   reached: number
   /** Hydrated, and nothing has fetched or written it since. Only means something while the window is open. */
   hydrated: boolean
-  /** The latest fetch ran `clearSuccess`. If it fails, a list keeps no pages. */
+  /** The latest fetch ran `clearSuccess`. The server tells the client to drop what it saved. */
   cleared: boolean
   /** A record change landed during the fetch: invalidate the entry once it settles. */
   recheck?: true | undefined
@@ -4822,13 +4858,13 @@ interface CacheEnv {
     args: unknown,
     argsKey?: string
   ) => Entry
-  readonly buildOf: (fetcher: Fetcher) => Build
+  readonly buildOf: (fetcher: Fetcher, entry: Entry) => Build
   readonly survivingBuild: (entry: Entry) => Build | undefined
   readonly logKeyOf: (entry: Entry) => string
   readonly isStale: (entry: Entry) => boolean
   readonly hasLive: (entry: Entry) => boolean
   readonly inWindow: (entry: Entry) => boolean
-  readonly cancelIdle: (entry: Entry) => void
+  readonly resetIdle: (entry: Entry) => void
   readonly emit: (entry: Entry) => void
   /** Runs `f` one scheduler step later. */
   readonly defer: (f: () => void) => void
@@ -4845,7 +4881,6 @@ interface CacheEnv {
     entry: Entry,
     trigger: Trigger,
     build: Build,
-    restart: boolean,
     append?: boolean,
     parent?: queryCore.SpanContext | undefined,
     watcher?: string | undefined
@@ -4862,7 +4897,7 @@ interface CacheEnv {
   readonly save: (entry: Entry, result: Settled) => void
   /** Removes the entry's saved Success. */
   readonly removeSaved: (entry: Entry) => void
-  readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger) => boolean
+  readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>, fetch: FetchRec) => boolean
   readonly markDefect: (
     entry: Entry,
     cause: Cause.Cause<any>
@@ -5095,7 +5130,7 @@ const listStart = (
   watcher?: string | undefined
 ): void => {
   const held = listHeldPages(entry).length
-  const append = entry.result?._tag === "Success" && entry.target === held + 1
+  let append = entry.result?._tag === "Success" && entry.target === held + 1
   if (append && !listHasMoreOf(entry)) {
     if (!env.isStale(entry)) {
       entry.target = undefined
@@ -5103,9 +5138,9 @@ const listStart = (
       env.emit(entry)
       return env.afterQuiet(entry)
     }
-    return env.startFetch(entry, trigger, build, false, false, parent, watcher)
+    append = false
   }
-  env.startFetch(entry, trigger, build, false, append, parent, watcher)
+  env.startFetch(entry, trigger, build, append, parent, watcher)
 }
 
 /** Keep the first trigger's watcher, even when absent; later requests only join. */
@@ -5214,7 +5249,8 @@ const listOps: ListOps = {
       const error = out.cause === undefined
         ? undefined
         : Cause.findErrorOption(out.cause)
-      if (fetch.append && !entry.cleared) {
+      // With no pages held, a cleared list included, a failure keeps no partial walk.
+      if (fetch.append && held > 0) {
         if (failed === undefined && previous?._tag === "Success") {
           entry.result = AsyncResult.success(pages, {
             timestamp: previous.timestamp
@@ -5226,7 +5262,7 @@ const listOps: ListOps = {
           entry.moreError = { error: error.value }
         }
       } else if (
-        failed === undefined || (!entry.cleared && out.failedAt! >= held && out.failedAt! > 0)
+        failed === undefined || (held > 0 && out.failedAt! >= held)
       ) {
         env.store(
           entry,
@@ -5238,7 +5274,7 @@ const listOps: ListOps = {
         }
         stored = true
       } else {
-        stored = env.storeFailure(entry, out.cause!, fetch.trigger)
+        stored = env.storeFailure(entry, out.cause!, fetch)
       }
       const server = entry.result
       getExit = server?._tag === "Success"
@@ -5281,7 +5317,7 @@ const listOps: ListOps = {
       return constVoid
     }
     const entry = env.ensureEntry(registered, args)
-    const build = env.buildOf(fetcher)
+    const build = env.buildOf(fetcher, entry)
     const result = entry.result
     if (env.settleOnce && result !== undefined) {
       resume(
@@ -5293,9 +5329,9 @@ const listOps: ListOps = {
     }
     const waiter: MoreWaiter = { build, resume }
     entry.moreWaiters.add(waiter)
-    env.cancelIdle(entry)
     const held = listHeldPages(entry).length
     const fetch = entry.fetch
+    if (fetch === undefined) env.resetIdle(entry)
     if (fetch !== undefined) {
       if (!fetch.append) entry.target = Math.max(entry.target ?? held, held + 1)
     } else if (
@@ -5425,6 +5461,8 @@ const liveOps: LiveOps = {
           entry.kept = false
           env.store(entry, result)
           entry.fetch = undefined
+          // The first element settles the invalidation even though the stream stays open.
+          fetch.invalidation = undefined
           if (!env.settleOnce) entry.live = fetch
           env.resumeAll(entry.waiters, Exit.succeed(value))
           env.afterFetch(entry, true, undefined)
@@ -5677,6 +5715,7 @@ const buildCache = (
       settledAt: saved === undefined ? 0 : now(),
       staleMs: 0,
       invalidated: saved !== undefined,
+      obsolete: false,
       removed: false,
       watchers: new Set(),
       waiters: new Set(),
@@ -5685,7 +5724,9 @@ const buildCache = (
       heldRestart: false,
       kept: false,
       handoff: false,
-      idle: undefined,
+      idleCancel: undefined,
+      idleDeadline: undefined,
+      wasWatched: false,
       interval: undefined,
       intervalDue: undefined,
       intervalCancel: undefined,
@@ -5722,7 +5763,7 @@ const buildCache = (
     entry.removed = true
     entry.offReactivity?.()
     dropFetch(entry)
-    cancelIdle(entry)
+    entry.idleCancel?.()
     stopInterval(entry)
     const byKey = index.get(entry.def.name)
     if (byKey !== undefined && byKey.get(entry.argsKey) === entry) {
@@ -5762,7 +5803,7 @@ const buildCache = (
   })
 
   // -- builds -----------------------------------------------------------------
-  const buildOf = (fetcher: Fetcher): Build => {
+  const buildOf = (fetcher: Fetcher, entry?: Entry): Build => {
     let build = (fetcher as { readonly [BuildTypeId]?: Build })[BuildTypeId]
     if (build === undefined) {
       build = fakeBuilds.get(fetcher)
@@ -5775,11 +5816,14 @@ const buildCache = (
         }
         fakeBuilds.set(fetcher, build)
       }
-      return build
-    }
-    if (!build.closed && !attached.has(build)) {
+      if (entry?.def.refetchOnInvalidate) entry.direct ??= build
+    } else if (!build.closed) {
       attached.add(build)
       build.listeners.add(buildClosed)
+      if (entry?.def.refetchOnInvalidate && !entry.direct) {
+        entry.builds ??= new Set()
+        entry.builds.add(build)
+      }
     }
     return build
   }
@@ -5787,6 +5831,14 @@ const buildCache = (
     for (const { build } of owners) {
       if (!build.closed) return build
     }
+  }
+  const idleBuild = (entry: Entry): Build | undefined => {
+    if (entry.builds) {
+      for (const build of entry.builds) {
+        if (!build.closed) return build
+      }
+    }
+    return entry.direct
   }
   /** The build the cache uses when it asks itself: the earliest live watcher's, then a waiter's. */
   const survivingBuild = (entry: Entry): Build | undefined =>
@@ -5933,40 +5985,15 @@ const buildCache = (
   }
 
   // -- idle timer -------------------------------------------------------------
-  const cancelIdle = (entry: Entry): void => {
-    if (entry.idle !== undefined) {
-      entry.idle.cancel()
-      entry.idle = undefined
-    }
-  }
-  // A live patch blocks collection. A patch held after success doesn't. A stream still opening doesn't either.
-  const idleEligible = (entry: Entry): boolean =>
+  const isIdle = (entry: Entry): boolean =>
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
-    entry.moreWaiters.size === 0 &&
-    (entry.fetch === undefined || entry.def.live !== undefined) &&
-    !hasLive(entry)
+    entry.moreWaiters.size === 0
+  const idleEligible = (entry: Entry): boolean =>
+    // An opening stream buys no more time, nor does an invalidation refetch once a deadline is set.
+    isIdle(entry) && !hasLive(entry) &&
+    (entry.fetch === undefined || entry.def.live !== undefined ||
+      (entry.fetch.invalidation !== undefined && entry.idleDeadline !== undefined))
   const idleTtl = (entry: Entry): number => entry.def.idleMs ?? defaultIdleMs
-  // Built like `RcMap`'s: an `expiresAt` a reset moves, and a sleep that goes round again.
-  const startIdle = (entry: Entry): void => {
-    cancelIdle(entry)
-    // The server starts no idle timers.
-    if (settleOnce) return
-    const ttl = idleTtl(entry)
-    if (ttl === Infinity) return
-    if (ttl <= 0) return removeEntry(entry)
-    const idle: Idle = { expiresAt: now() + ttl, cancel: () => {} }
-    entry.idle = idle
-    const sleep = (ms: number): void => {
-      idle.cancel = timer(ms, () => {
-        if (entry.idle !== idle) return
-        const remaining = idle.expiresAt - now()
-        if (remaining > 0) return sleep(remaining)
-        entry.idle = undefined
-        if (idleEligible(entry)) removeEntry(entry)
-      })
-    }
-    sleep(ttl)
-  }
   /** Called whenever the entry may have gone quiet: removes a cold one, starts the timer on a settled one. */
   const afterQuiet = (entry: Entry): void => {
     // Called after the entry's emission, so a run's wait ends after its watchers have seen the settle.
@@ -5975,10 +6002,21 @@ const buildCache = (
     if (entry.result === undefined && entry.fetch === undefined) {
       return removeEntry(entry)
     }
-    if (entry.idle === undefined) startIdle(entry)
+    const ttl = idleTtl(entry)
+    if (settleOnce || ttl === Infinity) return
+    const time = now()
+    const remaining = (entry.idleDeadline ??= time + ttl) - time
+    if (remaining <= 0) return removeEntry(entry)
+    // Only removal cancels the timer. It wakes to check again, as the entry can be in use or its deadline later.
+    entry.idleCancel ??= timer(remaining, () => {
+      entry.idleCancel = undefined
+      afterQuiet(entry)
+    })
   }
   const resetIdle = (entry: Entry): void => {
-    if (entry.idle !== undefined) entry.idle.expiresAt = now() + idleTtl(entry)
+    if (entry.idleDeadline !== undefined && !entry.wasWatched) {
+      entry.idleDeadline = now() + idleTtl(entry)
+    }
   }
 
   // -- interval ---------------------------------------------------------------
@@ -6127,7 +6165,7 @@ const buildCache = (
       isStale,
       hasLive,
       inWindow,
-      cancelIdle,
+      resetIdle,
       emit,
       defer,
       emitFetch,
@@ -6150,21 +6188,20 @@ const buildCache = (
     entry: Entry,
     trigger: Trigger,
     build: Build,
-    restart: boolean,
     append = false,
     parent?: queryCore.SpanContext | undefined,
-    watcher?: string | undefined
+    watcher?: string | undefined,
+    invalidation = trigger === "invalidation"
   ): void => {
-    if (entry.heldRestart && !append) {
-      entry.heldRestart = false
-      restart = true
-    }
+    const restart = entry.heldRestart && !append
+    if (restart) entry.heldRestart = false
     // A stream still open closes: its successor waits for its cleanup.
     if (entry.live !== undefined) dropFetch(entry)
     // A stream's span lasts as long as the stream, so it never joins a Command's trace.
     const effectiveParent = (entry.def.live === undefined ? parent : undefined) ??
       requestParent
     const fetch: FetchRec = {
+      invalidation: invalidation ? "pending" : undefined,
       trigger,
       build,
       fiber: undefined,
@@ -6174,7 +6211,8 @@ const buildCache = (
     }
     entry.fetch = fetch
     entry.cleared = false
-    if (!idleEligible(entry)) cancelIdle(entry)
+    // An ordinary fetch of an entry nobody has watched earns a new idle lifetime, counted from its settle.
+    if (!restart && !invalidation && !entry.wasWatched) entry.idleDeadline = undefined
     const live = entry.def.live
     let body: () => Effect.Effect<any, any> = live === undefined
       ? () => build.fetcher(entry.args)
@@ -6202,7 +6240,10 @@ const buildCache = (
     // its cleanup. The wait is uninterruptible, so a chain of restarts still ends in order.
     const key = drainKey(entry)
     const previous = draining.get(key)
-    const run = traced(entry.def, trigger, body, effectiveParent)
+    const run = traced(entry.def, trigger, () => {
+      if (invalidation) fetch.invalidation = "running"
+      return body()
+    }, effectiveParent)
     const fiber = runFork(Effect.provideService(
       Effect.andThen(
         previous === undefined
@@ -6241,12 +6282,13 @@ const buildCache = (
    * Interrupts the fetch without settling anything, and without waiting for its cleanup: the entry's next fetch,
    * the build's close and the cache's disposal wait for that. The caller restarts or reverts.
    */
-  const dropFetch = (entry: Entry, fetch = entry.fetch ?? entry.live): void => {
+  const dropFetch = (entry: Entry): void => {
+    const fiber = (entry.fetch ?? entry.live)?.fiber
     entry.fetch = undefined
     entry.live = undefined
-    if (fetch?.fiber === undefined) return
-    draining.set(drainKey(entry), fetch.fiber)
-    fetch.fiber.interruptUnsafe()
+    if (fiber === undefined) return
+    draining.set(drainKey(entry), fiber)
+    fiber.interruptUnsafe()
   }
   /**
    * One fetch per entry: a caller that finds one in flight joins it. Under a
@@ -6258,7 +6300,8 @@ const buildCache = (
     trigger: Trigger,
     build: Build,
     parent?: queryCore.SpanContext | undefined,
-    watcher?: string | undefined
+    watcher?: string | undefined,
+    invalidation?: boolean
   ): void => {
     if (entry.fetch !== undefined || disposed || !fetches || offServer(entry.def)) return
     if (settleOnce && entry.result !== undefined) return
@@ -6267,7 +6310,7 @@ const buildCache = (
       if (parent !== undefined) entry.deferredParent = parent
       return
     }
-    startFetch(entry, trigger, build, false, false, parent, watcher)
+    startFetch(entry, trigger, build, false, parent, watcher, invalidation)
   }
   /** Ten restarts in a row with no settle between are reported, once. */
   const countRestart = (entry: Entry): void => {
@@ -6285,9 +6328,9 @@ const buildCache = (
       )
     }
   }
-  const save = (entry: Entry, result: Settled, existingOnly = false): void => {
-    if (persistence === undefined) return
-    persistence.save(entry.def, entry.argsKey, result, report, existingOnly)
+  const save = (entry: Entry, result: Settled): void => {
+    if (persistence === undefined || (entry.obsolete && entry.def.clearOnInvalidate)) return
+    persistence.save(entry.def, entry.argsKey, result, report)
     if (!visibility.get()) persistence.flush()
   }
   const removeSaved = (entry: Entry): void => {
@@ -6295,9 +6338,10 @@ const buildCache = (
   }
   /** A settle or a stored write: patches held after success are confirmed and go. */
   const store = (entry: Entry, result: Settled): void => {
+    entry.invalidated = false
+    if (result._tag === "Success") entry.obsolete = false
     save(entry, result)
     setResult(entry, result, now())
-    entry.invalidated = false
     entry.restarts = 0
     entry.heldRestart = false
     entry.hydrated = false
@@ -6309,10 +6353,15 @@ const buildCache = (
    * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry only
    * holds a Failure with no previous Success on the server, or as a prefetch's handoff to its first watcher.
    */
-  const storeFailure = (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger): boolean => {
+  const storeFailure = (entry: Entry, cause: Cause.Cause<any>, fetch: FetchRec): boolean => {
     const previous = queryCore.successOf(entry.result)
     const handoff = entry.watchers.size === 0 && !settleOnce && !previous
-    if (handoff && trigger !== "prefetch") return false
+    // A clearing invalidation can restart a prefetch with its original trigger. The next watcher must retry.
+    if (
+      handoff && (fetch.trigger !== "prefetch" || (fetch.invalidation !== undefined && entry.def.clearOnInvalidate))
+    ) {
+      return false
+    }
     store(entry, AsyncResult.failure(cause, { previousSuccess: previous && Option.some(previous) }))
     entry.handoff = handoff
     return true
@@ -6382,35 +6431,59 @@ const buildCache = (
     } else if (Cause.hasDies(exit.cause)) {
       defect = markDefect(entry, exit.cause)
     } else if (Cause.hasFails(exit.cause)) {
-      stored = storeFailure(entry, failsOnly(exit.cause), fetch.trigger)
+      stored = storeFailure(entry, failsOnly(exit.cause), fetch)
     }
     // Otherwise interrupted, such as by the fetcher itself: a revert, never a Failure.
     resumeAll(entry.waiters, callerExit(exit))
     afterFetch(entry, stored, defect)
   }
   /**
-   * Interrupts the fetch and restarts it with its trigger, under a surviving build or else its own, which is all
-   * a prefetch has. With no open build the entry reverts.
+   * Restarts under a watcher or waiter, then the oldest idle provider for an invalidation.
+   * Otherwise the fetch keeps its own build or reverts if it closed. A live patch holds the restart until its release.
    */
   const replaceFetch = (
     entry: Entry,
-    fetch: FetchRec,
-    parent: queryCore.SpanContext | undefined
+    parent: queryCore.SpanContext | undefined,
+    invalidating = false
   ): void => {
-    dropFetch(entry, fetch)
+    const fetch = (entry.fetch ?? entry.live)!
+    dropFetch(entry)
+    const invalidation = invalidating || fetch.invalidation !== undefined
     const build = survivingBuild(entry) ??
+      (invalidation && isIdle(entry) ? idleBuild(entry) : undefined) ??
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
-    countRestart(entry)
-    startFetch(entry, fetch.trigger, build, true, false, parent, fetch.watcher)
+    const held = hasLive(entry)
+    // On release a held list walk restarts from its first page. A dropped append stays a held load more.
+    if (!held || (entry.def.list !== undefined && !fetch.append)) {
+      countRestart(entry)
+      entry.heldRestart = true
+    }
+    if (!held) {
+      const trigger = invalidating && entry.def.refetchOnInvalidate ? "invalidation" : fetch.trigger
+      return startFetch(entry, trigger, build, false, parent, fetch.watcher, invalidation)
+    }
+    holdBack(entry, fetch.trigger, fetch.watcher)
+    entry.deferredParent ??= fetch.parent
+    // The patch's command may be queued behind a waiting `get`, so those get a caller-only fetch.
+    const waiters = Array.from(entry.waiters)
+    const waiting = openBuild(waiters)
+    if (waiting === undefined) {
+      resumeAll(entry.waiters, Exit.interrupt())
+    } else {
+      entry.waiters.clear()
+      startShared(entry, waiting, waiters, true)
+    }
+    emit(entry)
   }
   function buildClosed(build: Build): void {
     attached.delete(build)
     if (disposed) return
     for (const entry of allEntries()) {
+      entry.builds?.delete(build)
       const fetch = entry.fetch ?? entry.live
       if (fetch !== undefined && fetch.build === build) {
-        replaceFetch(entry, fetch, fetch.parent)
+        replaceFetch(entry, fetch.parent)
       }
     }
     for (const shared of Array.from(sharedFetches)) {
@@ -6548,7 +6621,7 @@ const buildCache = (
     watchOptions
   ) => {
     const entry = ensureEntry(register(def), args)
-    const build = buildOf(fetcher)
+    const build = buildOf(fetcher, entry)
     const first = entry.watchers.size === 0
     // A fresh handed-off Failure is read like a hydrated one. A stale one goes, as if never stored.
     const handoff = entry.handoff && !isStale(entry)
@@ -6595,7 +6668,6 @@ const buildCache = (
       active: true
     }
     entry.watchers.add(watcher)
-    cancelIdle(entry)
     if (first && holds === 0) scheduleInterval(entry)
     return {
       logKey: () => logKeyOf(entry),
@@ -6610,6 +6682,8 @@ const buildCache = (
         watcher.active = false
         entry.watchers.delete(watcher)
         if (entry.watchers.size > 0) return
+        entry.idleDeadline = now() + idleTtl(entry)
+        entry.wasWatched = true
         stopInterval(entry)
         entry.moreError = undefined
         if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {
@@ -6626,13 +6700,8 @@ const buildCache = (
   }
   /** Interrupts an unwatched entry's fetch unless a `get` waits on it or a prefetch keeps it. */
   const abandonFetch = (entry: Entry): boolean => {
-    const fetch = entry.fetch
-    if (
-      entry.watchers.size > 0 || fetch === undefined ||
-      fetch.trigger !== "watch" || entry.kept ||
-      entry.waiters.size > 0 || entry.moreWaiters.size > 0
-    ) return false
-    dropFetch(entry, fetch)
+    if (!isIdle(entry) || entry.fetch?.trigger !== "watch" || entry.kept) return false
+    dropFetch(entry)
     revert(entry)
     return true
   }
@@ -6760,7 +6829,6 @@ const buildCache = (
         }
       } else {
         entry.waiters.add(waiter)
-        cancelIdle(entry)
         // During a list's append, the walk it waits for is owed.
         if (entry.fetch?.append) entry.owed ??= "get"
         // A reconnecting stream's next element answers it.
@@ -6809,6 +6877,7 @@ const buildCache = (
             ), "caller")
       }
       const entry = ensureEntry(registered, args, argsKey)
+      const build = buildOf(fetcher, entry)
       const result = entry.result
       const reconnecting = entry.live?.reconnecting
       if (
@@ -6818,12 +6887,13 @@ const buildCache = (
         resetIdle(entry)
         return settledEffect(result)
       }
-      return waitForFetch(entry, buildOf(fetcher), !reconnecting && hasLive(entry))
+      return waitForFetch(entry, build, !reconnecting && hasLive(entry))
     })
 
   const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited) => {
     if (disposed) return undefined
     const entry = ensureEntry(register(def), args)
+    const build = buildOf(fetcher, entry)
     // Nothing under a live patch.
     if (hasLive(entry)) return undefined
     // A list that holds pages, stale ones included, isn't loaded again.
@@ -6838,7 +6908,7 @@ const buildCache = (
     if (entry.fetch !== undefined) entry.kept = true
     // A stream query's idle deadline runs while its stream opens, so it counts from the latest request.
     resetIdle(entry)
-    ensureFetch(entry, "prefetch", buildOf(fetcher))
+    ensureFetch(entry, "prefetch", build)
     afterQuiet(entry)
     if (awaited !== true || !owesRefetch(entry)) return undefined
     let quiet = prefetchAwaits.get(entry)
@@ -6932,14 +7002,25 @@ const buildCache = (
     parent?: queryCore.SpanContext | undefined
   ): void => {
     entry.touched = ++queryCore.sequence.last
-    if (cause === "invalidation" && entry.def.clearOnInvalidate === true) {
+    const invalidation = cause === "invalidation"
+    const idle = invalidation && isIdle(entry)
+    const running = entry.def.live === undefined ? entry.fetch?.build : undefined
+    // A prefetch in flight restarts under its own build, even without `refetchOnInvalidate`.
+    const owner = idle ? idleBuild(entry) ?? (running?.closed ? undefined : running) : undefined
+    if (invalidation) entry.obsolete = true
+    if (invalidation && entry.def.clearOnInvalidate === true) {
       // Optimistic patches keep their in-memory base until the confirming
       // fetch, but an older persisted Success must not survive this invalidation.
       removeSaved(entry)
-      if (entry.patches.length === 0 && idleEligible(entry)) return removeEntry(entry)
+      if (idle && entry.patches.length === 0) {
+        if (owner === undefined) return removeEntry(entry)
+        // The next walk still loads as many pages as the list held.
+        if (entry.def.list) entry.target = Math.max(entry.target ?? 0, entry.def.list.ops.heldPages(entry).length)
+        entry.result = undefined
+        entry.handoff = false
+      }
     }
-    // A never-fetched entry is a no-op.
-    if (entry.result === undefined && entry.fetch === undefined) return
+    if (entry.result === undefined && entry.fetch === undefined && owner === undefined) return
     if (entry.result !== undefined) entry.invalidated = true
     // Under a live patch the refetch waits for the last live owner.
     if (hasLive(entry)) {
@@ -6956,14 +7037,15 @@ const buildCache = (
     if (entry.live !== undefined) dropFetch(entry)
     // In flight: interrupted and restarted, watched or not.
     if (entry.fetch !== undefined) {
-      return replaceFetch(entry, entry.fetch, parent)
-    }
-    if (entry.watchers.size > 0 || entry.waiters.size > 0) {
-      const build = survivingBuild(entry)
+      if (invalidation && entry.def.refetchOnInvalidate && entry.fetch.invalidation === "pending") return
+      replaceFetch(entry, parent, invalidation)
+    } else {
+      const build = owner ?? survivingBuild(entry)
       if (build !== undefined) {
-        ensureFetch(entry, trigger, build, parent, deferredWatcher)
+        ensureFetch(entry, owner ? cause : trigger, build, parent, deferredWatcher, invalidation)
       }
     }
+    if (idle && entry.fetch !== undefined) afterQuiet(entry)
   }
   const invalidate: CacheInternals["invalidate"] = (...targets) =>
     Effect.withFiberSucceed((fiber) => {
@@ -7011,7 +7093,10 @@ const buildCache = (
       // An invalidation held back by the patch closes an open stream now, watched or not.
       if (deferred !== undefined && entry.live !== undefined) dropFetch(entry)
       // `get`s that joined a reconnecting stream wait for its successor.
-      if (entry.fetch === undefined && (entry.watchers.size > 0 || entry.waiters.size > 0)) {
+      const read = entry.watchers.size > 0 || entry.waiters.size > 0
+      if (deferred !== undefined && entry.obsolete && !read) {
+        invalidateEntry(entry, "invalidation", deferredParent)
+      } else if (entry.fetch === undefined && read) {
         if (isStale(entry) || (intervalElapsed(entry) && !paused())) {
           const build = survivingBuild(entry)
           if (build !== undefined) {
@@ -7021,7 +7106,8 @@ const buildCache = (
               build,
               deferredParent,
               // Without a deferred trigger, this watcher belongs to a window-held loadMore.
-              deferred === undefined ? undefined : deferredWatcher
+              deferred === undefined ? undefined : deferredWatcher,
+              entry.obsolete || deferred === undefined
             )
           }
         } else if (
@@ -7070,12 +7156,11 @@ const buildCache = (
     fresh: boolean,
     parent?: queryCore.SpanContext | undefined
   ): void => {
-    const fetch = entry.fetch
     store(entry, AsyncResult.success(value, { timestamp: now() }))
-    if (!fresh) entry.invalidated = true
+    if (!fresh) entry.invalidated = entry.obsolete = true
     // A fetch that began before the write would overwrite it with older data.
-    if (fetch !== undefined) replaceFetch(entry, fetch, parent)
-    if (entry.idle !== undefined) startIdle(entry)
+    if (entry.fetch !== undefined) replaceFetch(entry, parent)
+    resetIdle(entry)
     emit(entry)
     afterQuiet(entry)
   }
@@ -7122,7 +7207,7 @@ const buildCache = (
       if (entry.patches.some((patch) => !patch.run.done && patch.run !== run)) {
         // Under another run's live patch it isn't stored, and the entry goes stale.
         entry.touched = ++queryCore.sequence.last
-        if (entry.result !== undefined) entry.invalidated = true
+        if (entry.result !== undefined) entry.invalidated = entry.obsolete = true
         holdBack(entry, "invalidation", undefined)
         entry.deferredParent = run.span
         continue
@@ -7228,31 +7313,9 @@ const buildCache = (
           patchProblem(entry, PatchMutated, " changed the value it was given. A patch must return a new value.")
         }
       }
-      // No stored fetch runs on an entry with a live patch. `get` callers waiting on it get a caller-only fetch.
-      const fetch = entry.fetch
-      if (fetch !== undefined) {
-        dropFetch(entry, fetch)
-        holdBack(entry, fetch.trigger, fetch.watcher)
-        entry.deferredParent ??= fetch.parent
-        // A patch restarts a list's walk from the first page, once nothing holds it. A dropped append is a held
-        // load more, not a restart.
-        if (entry.def.list !== undefined && !fetch.append) {
-          countRestart(entry)
-          entry.heldRestart = true
-        }
-        if (entry.waiters.size > 0) {
-          const waiters = Array.from(entry.waiters)
-          entry.waiters.clear()
-          const build = openBuild(waiters)
-          if (build === undefined) {
-            for (const waiter of waiters) waiter.resume(Exit.interrupt())
-          } else {
-            startShared(entry, build, waiters, true)
-          }
-        }
-      }
-      cancelIdle(entry)
-      emit(entry)
+      // No stored fetch runs under a live patch, which also delays eviction. Its release checks the original deadline.
+      if (entry.fetch !== undefined) replaceFetch(entry, entry.fetch.parent)
+      else emit(entry)
     }
     // The handle's closures keep this scope, and with it each encoded response.
     planned.clear()
