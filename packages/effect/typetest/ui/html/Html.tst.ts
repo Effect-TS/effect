@@ -71,10 +71,10 @@ describe("Html", () => {
     expect(h.input.props).type.not.toBeCallableWith({ innerHTML: "" })
     expect(h.svg.prop).type.not.toBeCallableWith("innerHTML", "")
     expect(h.path.props).type.not.toBeCallableWith({ outerHTML: "" })
-    expect(h.div.prop("title", "").props({ tabIndex: 0 })).type.not.toRaiseError()
-    expect(h.div.class("prose").pipe(unsafe)).type.toBe<View.Element<Msg>>()
     expect(h.svg.pipe(unsafe)).type.toBe<View.Element<Msg>>()
-    expect(h.div.onMount(LogUp()).pipe(unsafe)).type.toBe<View.Element<Msg, Logger>>()
+    expect(h.div.prop("title", "").props({ tabIndex: 0 }).onMount(LogUp()).pipe(unsafe)).type.toBe<
+      View.Element<Msg, Logger>
+    >()
     expect(unsafe).type.not.toBeCallableWith(h.input)
     expect(unsafe).type.not.toBeCallableWith(h.iframe)
     expect(unsafe).type.not.toBeCallableWith(h.select.value("b"))

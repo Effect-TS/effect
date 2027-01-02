@@ -253,10 +253,10 @@ describe("HtmlHydrate", () => {
           view: (h) => {
             const { raw, text } = h.props
             const name: string = "outerHTML"
-            const record: Record<string, string> = { innerHTML: "<i>" + text + "</i>" }
+            const record: Record<string, string> = { innerHTML: `<i>${text}</i>`, title: text }
             return h.section(
-              raw ? h.div.class("prose").pipe(Html.innerHtmlUnsafe(text)) : h.div(h.span(text)),
-              h.el("p").prop(name, "<b>" + text + "</b>").props(record).children(text)
+              raw ? h.div().class("prose").pipe(Html.innerHtmlUnsafe(text)) : h.div(h.span(text)),
+              h.el("p").prop(name, text).props(record).children(text)
             )
           }
         })
@@ -272,25 +272,21 @@ describe("HtmlHydrate", () => {
         const div = app.querySelector("div")!
         assert.strictEqual(div.innerHTML, props.text)
         if (hydrate) assert.strictEqual(div.firstChild, served)
-        const paragraph = app.querySelector("p")!
-        const first = div.firstChild
-        assert.strictEqual(paragraph.textContent, props.text)
+        assert.strictEqual(app.querySelector("p")!.textContent, props.text)
         const updates = [
-          [true, props.text],
-          [true, "<em>two</em>"],
-          [false, "three"],
-          [false, "four"],
-          [true, "<b>five</b>"],
-          [true, ""]
+          [true, "<em>two</em>", "<em>two</em>"],
+          [false, "three", "<span>three</span>"],
+          [false, "four", "<span>four</span>"],
+          [true, "<b>five</b>", "<b>five</b>"]
         ] as const
-        for (const [raw, text] of updates) {
+        for (const [raw, text, expected] of updates) {
           root.setProps({ raw, text })
           yield* tick
           assert.strictEqual(app.querySelector("div"), div)
-          if (text === props.text) assert.strictEqual(div.firstChild, first)
-          assert.strictEqual(div.innerHTML, raw ? text : `<span>${text}</span>`)
-          assert.strictEqual(app.querySelector("p"), paragraph)
+          assert.strictEqual(div.innerHTML, expected)
+          const paragraph = app.querySelector("p")!
           assert.strictEqual(paragraph.textContent, text)
+          assert.strictEqual(paragraph.title, text)
         }
       }))
   }

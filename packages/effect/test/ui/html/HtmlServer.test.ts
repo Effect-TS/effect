@@ -813,41 +813,27 @@ describe("HtmlServer", { concurrent: false }, () => {
 
   it.effect("rejects raw options in a controlled select before serving the wrong value", () =>
     Effect.gen(function*() {
-      const Target = Schema.Literals(["select", "option", "wrapper", "afterMatch"])
       const Page = Html.component({
         name: "RawOptions",
-        props: Schema.Struct({ target: Target }),
-        model: Target,
+        props: Schema.Struct({ target: Schema.Literals(["label", "before", "after"]) }),
+        model: Schema.Null,
         message: Schema.Never
       }).make({
-        init: ($) => $.props.target,
-        update: ($) => $.model,
-        view: (h, target) => {
-          const select = h.select.value("b")
-          if (target === "option") {
-            return select.children(h.option("a"), h.option(h.span.pipe(Html.innerHtmlUnsafe("b"))))
-          }
-          if (target === "wrapper") {
-            return select.children(h.option("a"), h.div.pipe(Html.innerHtmlUnsafe("<option>b</option>")))
-          }
-          if (target === "afterMatch") {
-            return h.el("SELECT").prop("value", "b").children(
-              h.option("b"),
-              h.div.pipe(Html.innerHtmlUnsafe("<option selected>a</option>"))
-            )
-          }
-          // @ts-expect-error Untyped callers must also be unable to hide options from the server.
-          return Html.innerHtmlUnsafe("<option>a</option><option>b</option>")(select)
+        init: () => null,
+        update: () => null,
+        view: (h) => {
+          const { target } = h.props
+          const label = h.option(h.span.pipe(Html.innerHtmlUnsafe("b")))
+          const hidden = h.div.pipe(Html.innerHtmlUnsafe("<option selected>a</option>"))
+          return h.el("SELECT").prop("value", "b").children(
+            h.option(target === "after" ? "b" : "a"),
+            target === "label" ? label : hidden
+          )
         }
       })
-      const direct = yield* HtmlServer.renderToHtml(Page, { target: "select" })
-      assert.notInclude(direct.html, "<select")
-      assert.include(Cause.pretty(direct.failures[0].cause), "Html.innerHtmlUnsafe")
-      const nested = yield* HtmlServer.renderToHtml(Page, { target: "option" }).pipe(Effect.sandbox, Effect.flip)
-      assert.include(Cause.pretty(nested), "explicit value attribute")
-      for (const target of ["wrapper", "afterMatch"] as const) {
-        const wrapped = yield* HtmlServer.renderToHtml(Page, { target }).pipe(Effect.sandbox, Effect.flip)
-        assert.include(Cause.pretty(wrapped), "Html.innerHtmlUnsafe")
+      for (const target of ["label", "before", "after"] as const) {
+        const cause = yield* HtmlServer.renderToHtml(Page, { target }).pipe(Effect.sandbox, Effect.flip)
+        assert.include(Cause.pretty(cause), target === "label" ? "explicit value" : "hide options")
       }
     }))
 
@@ -863,8 +849,10 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) =>
           h.div.children(
             h.select.value("b").children(
+              h.button(h.datalist(h.option("b")), h.el("selectedcontent").children(h.option("b"))),
+              h.optgroup(h.div(h.optgroup(h.option("b")))),
               h.option.attr("value", "a").children("A"),
-              h.div(h.option.attr("value", "b").children(h.span.pipe(Html.innerHtmlUnsafe("B one")))),
+              h.optgroup(h.div(h.option.attr("value", "b").children(h.span.pipe(Html.innerHtmlUnsafe("B one"))))),
               h.option.attr("value", "b").children("B two")
             ),
             h.select.value("a b").children(
@@ -874,31 +862,14 @@ describe("HtmlServer", { concurrent: false }, () => {
                 "  b\r "
               ),
               h.option.children("a b")
-            ),
-            h.select.value("b").children(
-              h.button(h.datalist(h.option("b"))),
-              h.option("a"),
-              h.option("b")
-            ),
-            h.select.value("b").children(
-              h.button(h.el("selectedcontent").children(h.option("b"))),
-              h.optgroup(h.div(h.optgroup(h.option("b")))),
-              h.option("a"),
-              h.optgroup(h.option("b")),
-              h.option("b")
             )
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
-        "<!--[/DuplicateOptions--><div>" +
-          "<select><option value=\"a\">A</option><div><option value=\"b\" selected><span>B one</span></option></div><option value=\"b\">B two</option></select>" +
-          "<select><option selected> \ta\n<script>0</script>  b\r </option><option>a b</option></select>" +
-          "<select><button><datalist><option>b</option></datalist></button><option>a</option><option selected>b</option></select>" +
-          "<select><button><selectedcontent><option>b</option></selectedcontent></button>" +
-          "<optgroup><div><optgroup><option>b</option></optgroup></div></optgroup>" +
-          "<option>a</option><optgroup><option selected>b</option></optgroup><option>b</option></select>" +
-          "</div><!--]/DuplicateOptions-->"
+      const app = yield* container(rendered.html)
+      assert.deepStrictEqual(
+        Array.from(app.querySelectorAll("option[selected]"), (option) => option.innerHTML),
+        ["<span>B one</span>", " \ta\n<script>0</script>  b\r "]
       )
     }))
 

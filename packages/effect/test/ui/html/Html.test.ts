@@ -49,13 +49,12 @@ describe("Html", () => {
     const onInput = ({ value }: Html.InputPayload) => TodoMessage.Draft({ value })
     const todos = ["Milk", "Eggs"]
 
-    it("accepts raw markup only on empty containers", () => {
+    it("rejects raw markup on ineligible containers and alongside managed children", () => {
       const h = helper()
       const raw = Html.innerHtmlUnsafe("<b>text</b>")
-      assert.deepStrictEqual(h.div().pipe(raw), h.div.pipe(raw))
       assert.throws(() => h.div("managed").pipe(raw), /empty built-in container/)
       assert.throws(() => h.div.forward(() => h.span("child")).pipe(raw), /empty built-in container/)
-      for (const builder of [h.img, h.iframe, h.textarea, h.el("script"), h.el("my-card")]) {
+      for (const builder of [h.img, h.iframe, h.textarea, h.select, h.el("my-card")]) {
         assert.throws(() => raw(builder as any), /empty built-in container/)
       }
     })

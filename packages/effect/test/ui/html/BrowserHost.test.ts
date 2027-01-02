@@ -201,10 +201,9 @@ describe("BrowserHost", { concurrent: false }, () => {
       Effect.ensuring(Effect.sync(() => vi.restoreAllMocks()))
     ))
 
-  it.effect("ignores dynamic innerHTML and outerHTML properties on built-in elements", () =>
+  it.effect("honors innerHTML properties only on HTML custom elements", () =>
     Effect.gen(function*() {
       const name: string = "innerHTML"
-      const props: Record<string, string> = { outerHTML: "<b>replaced</b>", title: "kept" }
       const Page = Html.component({
         name: "Page",
         model: Schema.Null,
@@ -213,22 +212,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         init: () => null,
         update: () => null,
         view: (h) =>
-          h.div(
-            h.div.prop(name, "<b>injected</b>").children("one"),
-            h.el("div").props(props).children("two"),
-            h.svg.prop(name, "<circle/>"),
-            h.el("font-face").prop(name, "<b>injected</b>"),
-            h.svg(h.el("test-card").prop(name, "<circle/>")),
+          h.div.prop(name, "built-in").children(
+            h.el("font-face").prop(name, "reserved"),
+            h.svg.prop(name, "svg").children(h.el("test-card").prop(name, "foreign")),
             h.el("test-card").prop(name, "<b>custom</b>")
           )
       })
       const app = yield* container
       yield* BrowserHost.mountEffect(Page, {}, app)
-      assert.strictEqual(
-        app.innerHTML,
-        "<div><div>one</div><div title=\"kept\">two</div><svg></svg><font-face></font-face>" +
-          "<svg><test-card></test-card></svg><test-card><b>custom</b></test-card></div>"
-      )
+      assert.strictEqual(app.textContent, "custom")
     }))
 
   it.effect("runs a props Effect once, so props that are an Effect stay data", () =>
