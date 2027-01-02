@@ -389,7 +389,10 @@ export const plugin = (options?: Options): Plugin => {
             printUrls.call(server)
             const urls = server.resolvedUrls
             const address = urls?.local[0] ?? urls?.network[0]
-            if (address) server.config.logger.info("Effect UI Workbench: " + new URL("__workbench/", address).href)
+            // Vite adds a trailing slash to config.base but keeps the raw base in resolvedUrls.
+            if (address) {
+              server.config.logger.info("Effect UI Workbench: " + new URL(base + "__workbench/", address).href)
+            }
           }
         }
         server.middlewares.use((req, res, next) => {
