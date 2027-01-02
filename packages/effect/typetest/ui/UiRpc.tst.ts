@@ -47,8 +47,11 @@ describe("QueryService", () => {
       ...target,
       tag: "GetTodo",
       refetchOnVisibility: false,
-      staleTime: (success, args) => {
-        expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
+      staleTime: (result, args) => {
+        expect(result).type.toBe<
+          | AsyncResult.Success<Todo, TodoNotFound | UiRpc.UiRpcError>
+          | AsyncResult.Failure<Todo, TodoNotFound | UiRpc.UiRpcError>
+        >()
         expect(args).type.toBe<{ readonly id: number; readonly full?: boolean }>()
         return 0
       }
