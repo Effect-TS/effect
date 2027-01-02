@@ -94,6 +94,12 @@ const transportError = new HttpClientError.HttpClientError({
 const encodeError = new HttpClientError.HttpClientError({
   reason: new HttpClientError.EncodeError({ request: classifiedRequest })
 })
+const unsupportedError = new HttpClientError.HttpClientError({
+  reason: new HttpClientError.UnsupportedError({ request: classifiedRequest, description: "no upgrades" })
+})
+const redirectError = new HttpClientError.HttpClientError({
+  reason: new HttpClientError.RedirectError({ request: classifiedRequest })
+})
 const failures = (...errors: ReadonlyArray<unknown>) =>
   Exit.failCause(Cause.fromReasons(errors.map((error) => Cause.makeFailReason(error))))
 
@@ -129,6 +135,8 @@ const classifierCases: ReadonlyArray<{
     outcome: "Ignored"
   },
   { name: "an EncodeError", exit: () => Exit.fail(encodeError), outcome: "Ignored" },
+  { name: "an UnsupportedError", exit: () => Exit.fail(unsupportedError), outcome: "Ignored" },
+  { name: "a RedirectError", exit: () => Exit.fail(redirectError), outcome: "Ignored" },
   { name: "a defect", exit: () => Exit.die(new Error("caller bug")), outcome: "Ignored" },
   {
     name: "an unknown typed error",
@@ -755,6 +763,22 @@ Missing key
         strictEqual(error.message, "Transport error (GET http://test/path?token=REDACTED&sig=sig-visible)")
       }).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])))
 
+    it.effect("redacts unsupported requests and refused redirects", () =>
+      Effect.gen(function*() {
+        const request = HttpClientRequest.get("http://user:password@test/path?token=token-secret", {
+          headers: { dpop: "proof-secret" }
+        })
+        for (
+          const reason of [
+            new HttpClientError.UnsupportedError({ request, description: "no upgrades" }),
+            new HttpClientError.RedirectError({ request })
+          ]
+        ) {
+          const error = new HttpClientError.HttpClientError({ reason })
+          assert.notMatch(error.message + JSON.stringify(error), /password|secret/)
+        }
+      }).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])))
+
     it.effect("redacts query params using the redacted names active when the error is created", () =>
       Effect.gen(function*() {
         const request = HttpClientRequest.get("http://test/path?token=token-secret")
@@ -903,18 +927,31 @@ Missing key
         assert.strictEqual(response, recovered)
       }))
 
-    it.effect("preserves credential and baggage headers on same-origin redirects", () =>
+    it.effect("returns the redirect response when redirects are suppressed", () =>
+      Effect.gen(function*() {
+        const { client, requests } = yield* makeRedirectClient(302, "/destination")
+        const response = yield* client.get("https://origin.test/start").pipe(
+          Effect.provideService(HttpClient.SuppressRedirects, true)
+        )
+
+        assert.strictEqual(response.status, 302)
+        assert.strictEqual((yield* Ref.get(requests)).length, 1)
+      }))
+
+    it.effect("preserves credential and baggage headers on same-origin redirects, without the DPoP proof", () =>
       Effect.gen(function*() {
         const { client, requests } = yield* makeRedirectClient(302, "https://origin.test/destination")
         yield* client.get("https://origin.test/start", {
           headers: {
             Authorization: "Bearer secret",
             Baggage: "tenant=acme",
-            Cookie: "session=secret"
+            Cookie: "session=secret",
+            DPoP: "proof"
           }
         })
 
         const redirected = (yield* Ref.get(requests))[1]
+        assert.isUndefined(redirected.headers.dpop)
         assert.strictEqual(redirected.headers.authorization, "Bearer secret")
         assert.strictEqual(redirected.headers.baggage, "tenant=acme")
         assert.strictEqual(redirected.headers.cookie, "session=secret")
@@ -928,6 +965,7 @@ Missing key
             Authorization: "Bearer secret",
             Baggage: "tenant=acme",
             Cookie: "session=secret",
+            DPoP: "proof",
             "Proxy-Authorization": "Basic secret",
             "X-Test": "retained"
           }
@@ -938,6 +976,7 @@ Missing key
         assert.isUndefined(redirected.headers.baggage)
         assert.isUndefined(redirected.headers.cookie)
         assert.isUndefined(redirected.headers["proxy-authorization"])
+        assert.isUndefined(redirected.headers.dpop)
         assert.strictEqual(redirected.headers["x-test"], "retained")
       }))
 
@@ -1086,6 +1125,21 @@ Missing key
           const error = yield* Effect.flip(client.execute(classifiedRequest))
           strictEqual(attempts, 3)
           strictEqual(error, transportError)
+        })
+    )
+
+    it.effect.each([unsupportedError, redirectError])(
+      "does not retry $reason._tag",
+      (failure) =>
+        Effect.gen(function*() {
+          let attempts = 0
+          const client = HttpClient.make(() => {
+            attempts++
+            return Effect.fail(failure)
+          }).pipe(HttpClient.retryTransient({ times: 2 }))
+
+          strictEqual(yield* Effect.flip(client.execute(classifiedRequest)), failure)
+          strictEqual(attempts, 1)
         })
     )
 

@@ -100,6 +100,22 @@ describe("NativeHttpClient", () => {
       }))
   })
 
+  it("fails without sending a request when redirects are suppressed", async () => {
+    let sent = 0
+    await run("ios", async () => {
+      sent++
+      return new Response("")
+    }, (client) =>
+      Effect.gen(function*() {
+        const error = yield* client.get("https://api.test/token").pipe(
+          Effect.provideService(HttpClient.SuppressRedirects, true),
+          Effect.flip
+        )
+        assert.strictEqual(error.reason._tag, "UnsupportedError")
+        assert.strictEqual(sent, 0)
+      }))
+  })
+
   it("reads whole bodies, as text or as exact bytes, and sends request bodies", async () => {
     const bytes = new Uint8Array([0xff, 0, 1])
     await run(

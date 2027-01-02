@@ -148,13 +148,17 @@ describe("BrowserHttpClient", () => {
       }]
     }))))
 
-  it.effect("rejects an upgrade request before sending it", () => {
+  it.effect("rejects an upgrade or a request without redirects before sending it", () => {
     let hits = 0
     return Effect.gen(function*() {
-      const error = yield* HttpClient.execute(
-        HttpClientRequest.post("http://localhost:8080/attach").pipe(HttpClientRequest.upgrade("tcp"))
-      ).pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "TransportError")
+      const request = HttpClientRequest.post("http://localhost:8080/attach")
+      const upgrade = yield* Effect.flip(HttpClient.execute(HttpClientRequest.upgrade(request, "tcp")))
+      assert.strictEqual(upgrade.reason._tag, "UnsupportedError")
+      const redirect = yield* HttpClient.execute(request).pipe(
+        Effect.provideService(HttpClient.SuppressRedirects, true),
+        Effect.flip
+      )
+      assert.strictEqual(redirect.reason._tag, "UnsupportedError")
       assert.strictEqual(hits, 0)
     }).pipe(Effect.provide(layer({
       post: ["http://localhost:8080/attach", (request) => {

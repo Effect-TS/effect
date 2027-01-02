@@ -105,6 +105,8 @@ const kinds: { readonly [K in Kind]: null } = {
   TransportError: null,
   EncodeError: null,
   InvalidUrlError: null,
+  UnsupportedError: null,
+  RedirectError: null,
   StatusCodeError: null,
   DecodeError: null,
   EmptyBodyError: null,

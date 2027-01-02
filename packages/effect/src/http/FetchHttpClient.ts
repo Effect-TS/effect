@@ -6,7 +6,7 @@
  * runtimes, and Node.js environments where `globalThis.fetch` is available, or
  * anywhere a compatible fetch function can be supplied.
  *
- * Requests with an `Upgrade` header fail with `TransportError` before anything
+ * Requests with an `Upgrade` header fail with `UnsupportedError` before anything
  * is sent because fetch cannot hand over the connection.
  *
  * @stability unstable
@@ -19,6 +19,7 @@ import * as Stream from "../Stream.ts"
 import * as Headers from "./Headers.ts"
 import * as HttpClient from "./HttpClient.ts"
 import * as HttpClientError from "./HttpClientError.ts"
+import type * as HttpClientRequest from "./HttpClientRequest.ts"
 import * as HttpClientResponse from "./HttpClientResponse.ts"
 
 /**
@@ -74,7 +75,9 @@ export const StreamBodyFallback = Context.Reference<"error" | "buffer">(
  * **Details**
  *
  * Request-specific method, headers, body, and abort signal are supplied by the client when a request is executed.
+ * `HttpClient.SuppressRedirects` overrides `redirect` when it is `true`.
  *
+ * @see {@link HttpClient.SuppressRedirects} for refusing redirects with any client
  * @see {@link HttpClient.followRedirects} for following redirects in the client, which needs `{ redirect: "manual" }` here
  *
  * @stability unstable
@@ -106,18 +109,25 @@ const detectStreamBodySupport = () => {
   }
 }
 
+const unsupported = (request: HttpClientRequest.HttpClientRequest, description: string) =>
+  Effect.fail(
+    new HttpClientError.HttpClientError({
+      reason: new HttpClientError.UnsupportedError({ request, description })
+    })
+  )
+
 const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fiber) => {
   if (request.headers.upgrade !== undefined) {
-    return Effect.fail(
-      new HttpClientError.HttpClientError({
-        reason: new HttpClientError.TransportError({
-          request,
-          description: "fetch cannot send an HTTP upgrade request"
-        })
-      })
-    )
+    return unsupported(request, "fetch cannot send an HTTP upgrade request")
   }
-  const fetch = Context.getOrUndefined(fiber.context, Fetch)
+  const customFetch = Context.getOrUndefined(fiber.context, Fetch)
+  // Resolved once, so the function checked below is the one that sends the request
+  const fetch = customFetch ?? globalThis.fetch
+  const suppressRedirects = fiber.getRef(HttpClient.SuppressRedirects)
+  // React Native's built-in fetch is an XMLHttpRequest polyfill that ignores `redirect`
+  if (suppressRedirects && (fetch as { readonly polyfill?: unknown } | undefined)?.polyfill === true) {
+    return unsupported(request, "This fetch is a polyfill that cannot refuse redirects")
+  }
   const options: globalThis.RequestInit = Context.getOrUndefined(fiber.context, RequestInit) ?? {}
   let headers = options.headers
     ? Headers.merge(Headers.fromInput(options.headers as Headers.Input), request.headers)
@@ -128,7 +138,7 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
   let uploadController: AbortController | undefined
   const stopUpload = Effect.sync(() => uploadController?.abort())
   const send = (body: BodyInit | undefined) =>
-    Effect.map(
+    Effect.flatMap(
       Effect.tryPromise({
         try: () => {
           const init: any = {
@@ -139,7 +149,8 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
             duplex: typeof ReadableStream !== "undefined" && body instanceof ReadableStream ? "half" : undefined,
             signal: uploadController ? AbortSignal.any([signal, uploadController.signal]) : signal
           }
-          return fetch ? fetch(url, init) : globalThis.fetch(url, init)
+          if (suppressRedirects) init.redirect = "manual"
+          return customFetch ? customFetch(url, init) : fetch.call(globalThis, url, init)
         },
         catch: (cause) =>
           new HttpClientError.HttpClientError({
@@ -150,13 +161,19 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
           })
       }),
       (response) => {
+        // Browsers hide the response to a redirect that fetch did not follow
+        if (suppressRedirects && response.type === "opaqueredirect") {
+          return Effect.fail(
+            new HttpClientError.HttpClientError({ reason: new HttpClientError.RedirectError({ request }) })
+          )
+        }
         const original = HttpClientResponse.fromWeb(request, response)
-        if (!uploadController) return original
+        if (!uploadController) return Effect.succeed(original)
         if (response.body === null) uploadController.abort()
         // Finishing or releasing either response reader ends the upload, not
         // merely receiving headers. Keep the original response and its caches,
         // and inherit its Web source so `toWeb` hands over the original body.
-        return Object.create(original, {
+        return Effect.succeed<HttpClientResponse.HttpClientResponse>(Object.create(original, {
           ...Object.fromEntries(
             (["arrayBuffer", "text", "json", "formData", "urlParamsBody"] as const).map((key) => [key, {
               get: () =>
@@ -164,7 +181,7 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
             }])
           ),
           stream: { get: () => Stream.ensuring(original.stream, stopUpload) }
-        }) as HttpClientResponse.HttpClientResponse
+        }))
       }
     ).pipe(Effect.onError(() => stopUpload))
   switch (request.body._tag) {
@@ -236,7 +253,8 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
  * Fetch behavior comes from the runtime's implementation, so CORS, cookies,
  * redirects, abort handling, and streaming support can vary by platform.
  * `fetch` follows redirects itself by default, so `HttpClient.followRedirects`
- * has no effect unless `RequestInit` sets `redirect: "manual"`. Trace
+ * has no effect unless `RequestInit` sets `redirect: "manual"`. Set
+ * `HttpClient.SuppressRedirects` to refuse redirects instead. Trace
  * propagation is on by default, and a browser preflight fails unless the
  * target allows `b3` and `traceparent`. Stream request bodies are sent as Web
  * streams with `duplex: "half"` when the runtime supports it; see

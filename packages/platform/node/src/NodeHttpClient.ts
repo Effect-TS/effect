@@ -212,6 +212,8 @@ export const makeUndici = Effect.gen(function*() {
       Effect.flatMap(({ body, headers }): Effect.Effect<UndiciResponseSource, Error.HttpClientError> => {
         const options = {
           ...fiber.getRef(UndiciOptions),
+          // turns off a redirect interceptor on the dispatcher
+          ...(fiber.getRef(Client.SuppressRedirects) ? { maxRedirections: 0 } : undefined),
           method: request.method,
           headers,
           origin: url.origin,

@@ -21,6 +21,8 @@
  *   other body, such as a `Blob`, fails with an `EncodeError`.
  * - A response body streams once: after `stream`, the other readers fail.
  * - `cookies` is always empty: native keeps them.
+ * - Native always follows redirects, so a request fails with an
+ *   `UnsupportedError` when `HttpClient.SuppressRedirects` is `true`.
  *
  * **Example** (NDJSON RPC over HTTP)
  *
@@ -168,6 +170,16 @@ const convert = (body: any): object | undefined =>
     : undefined
 
 const client = HttpClient.make((request, url, signal, fiber) => {
+  if (fiber.getRef(HttpClient.SuppressRedirects)) {
+    return Effect.fail(
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.UnsupportedError({
+          request,
+          description: "React Native's Networking module can't refuse redirects"
+        })
+      })
+    )
+  }
   const transportError = (cause: unknown) =>
     new HttpClientError.HttpClientError({
       reason: new HttpClientError.TransportError({ request, cause })

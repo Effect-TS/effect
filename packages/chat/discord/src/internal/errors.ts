@@ -122,6 +122,7 @@ export const reasonForRestError = (error: unknown, options: { readonly write: bo
         return transport(options.write, "transport", error)
       case "EncodeError":
       case "InvalidUrlError":
+      case "UnsupportedError":
         return new InvalidRequest({ detail: String(reason._tag), cause: error })
       default:
         return invalidResponse(options.write, String(reason._tag), error)

@@ -8,8 +8,12 @@
  * XHR response type, an overridable `XMLHttpRequest` constructor service, and
  * the `layerXMLHttpRequest` layer.
  *
- * Requests with an `Upgrade` header fail with `TransportError` before anything
+ * Requests with an `Upgrade` header fail with `UnsupportedError` before anything
  * is sent because neither fetch nor XMLHttpRequest can hand over the connection.
+ *
+ * When `HttpClient.SuppressRedirects` is `true`, fetch fails a redirected
+ * request with `RedirectError`. XMLHttpRequest cannot refuse redirects, so every
+ * request fails with `UnsupportedError` before anything is sent.
  *
  * @stability unstable
  * @since 4.0.0
@@ -138,13 +142,15 @@ const makeXhrRequest = () => new globalThis.XMLHttpRequest()
 const makeXmlHttpRequest = HttpClient.make(
   (request, url, signal, fiber) =>
     Effect.suspend(() => {
-      if (request.headers.upgrade !== undefined) {
+      const unsupported = request.headers.upgrade !== undefined
+        ? "XMLHttpRequest cannot send an HTTP upgrade request"
+        : fiber.getRef(HttpClient.SuppressRedirects)
+        ? "XMLHttpRequest cannot refuse redirects"
+        : undefined
+      if (unsupported !== undefined) {
         return Effect.fail(
           new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({
-              request,
-              description: "XMLHttpRequest cannot send an HTTP upgrade request"
-            })
+            reason: new HttpClientError.UnsupportedError({ request, description: unsupported })
           })
         )
       }

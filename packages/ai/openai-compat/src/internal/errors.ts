@@ -71,7 +71,9 @@ export const mapHttpClientError = dual<
   switch (reason._tag) {
     case "TransportError":
     case "EncodeError":
-    case "InvalidUrlError": {
+    case "InvalidUrlError":
+    case "UnsupportedError":
+    case "RedirectError": {
       return Effect.fail(AiError.make({
         module: "OpenAiClient",
         method,

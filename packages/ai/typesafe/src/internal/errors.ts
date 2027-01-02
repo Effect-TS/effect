@@ -50,6 +50,8 @@ export const mapHttpClientError = Effect.fnUntraced(
       case "TransportError":
       case "EncodeError":
       case "InvalidUrlError":
+      case "UnsupportedError":
+      case "RedirectError":
         reason = AiError.NetworkError.fromHttpClientError(
           error as HttpClientError.HttpClientError & { readonly reason: typeof source }
         )

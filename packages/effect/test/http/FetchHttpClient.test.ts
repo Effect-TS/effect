@@ -123,6 +123,38 @@ describe("FetchHttpClient", { concurrent: false }, () => {
       assert.deepStrictEqual(calls, ["first", "second", "override"])
     }).pipe(Effect.provide(FetchHttpClient.layer)))
 
+  it.effect("refuses redirects with a polyfilled fetch before sending", () =>
+    Effect.gen(function*() {
+      const error = yield* HttpClient.get("https://example.test/").pipe(
+        Effect.provideService(
+          FetchHttpClient.Fetch,
+          Object.assign(makeFetch(() => assert.fail("fetch must not be called")), { polyfill: true })
+        ),
+        Effect.provideService(HttpClient.SuppressRedirects, true),
+        Effect.flip
+      )
+      assert.strictEqual(error.reason._tag, "UnsupportedError")
+    }).pipe(Effect.provide(FetchHttpClient.layer)))
+
+  it.effect("fails with RedirectError when a browser hides the suppressed redirect", () =>
+    Effect.gen(function*() {
+      const error = yield* HttpClient.get("https://example.test/").pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "follow" }),
+        Effect.provideService(
+          FetchHttpClient.Fetch,
+          makeFetch(async (_input, init) =>
+            // Only a browser makes these, with status 0 and no headers.
+            init?.redirect === "manual"
+              ? Object.defineProperty(Response.error(), "type", { value: "opaqueredirect" })
+              : new Response("followed")
+          )
+        ),
+        Effect.provideService(HttpClient.SuppressRedirects, true),
+        Effect.flip
+      )
+      assert.strictEqual(error.reason._tag, "RedirectError")
+    }).pipe(Effect.provide(FetchHttpClient.layer)))
+
   describe("streaming request bodies", () => {
     it.effect("rejects unsupported streaming without sending the request", () =>
       Effect.gen(function*() {

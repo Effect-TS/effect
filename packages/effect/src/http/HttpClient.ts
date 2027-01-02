@@ -1759,9 +1759,9 @@ const requestOrigin = (request: HttpClientRequest.HttpClientRequest): string =>
  * - Success: any other response, including other 4xx, since the dependency
  *   answered.
  * - Ignored: status 429 (left to `withRateLimiter`), `EncodeError`,
- *   `InvalidUrlError`, `DecodeError`, `EmptyBodyError`, unknown typed errors
- *   and defects. HttpClient errors are typed, so a defect here is a bug in
- *   the caller.
+ *   `InvalidUrlError`, `UnsupportedError`, `RedirectError`, `DecodeError`,
+ *   `EmptyBodyError`, unknown typed errors and defects. HttpClient errors are
+ *   typed, so a defect here is a bug in the caller.
  *
  * When a cause holds several errors, a failure beats a success and a success
  * beats an ignored outcome. A failure carries the longest `Retry-After` it
@@ -2209,7 +2209,51 @@ export const withBaggage = <E, R>(self: HttpClient.With<E, R>): HttpClient.With<
         return header === "" ? request : HttpClientRequest.setHeader(request, "baggage", header)
       }))
 
-const crossOriginHeaders = ["authorization", "proxy-authorization", "cookie", "baggage"]
+/**
+ * Context reference that stops HTTP clients from following redirects when set
+ * to `true`.
+ *
+ * **When to use**
+ *
+ * Use to keep a request that carries a credential from being sent on to
+ * another server.
+ *
+ * **Details**
+ *
+ * It can only turn redirects off. The default, `false`, leaves redirects to the
+ * transport. When it is `true`:
+ *
+ * - `fetch`, undici and `node:http` return the `3xx` response.
+ * - `fetch` in a browser hides that response, so the request fails with a
+ *   `RedirectError`.
+ * - `XMLHttpRequest` and React Native cannot refuse a redirect, so the request
+ *   fails with an `UnsupportedError` before anything is sent.
+ * - `followRedirects` returns the `3xx` response instead of following it.
+ *
+ * **Example** (Refusing redirects for a token request)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { HttpClient } from "effect/http"
+ *
+ * const program = HttpClient.post("https://auth.example.com/token").pipe(
+ *   Effect.provideService(HttpClient.SuppressRedirects, true)
+ * )
+ * ```
+ *
+ * @see {@link followRedirects} for following redirects in the client
+ *
+ * @stability unstable
+ * @category redirects
+ * @since 4.3.0
+ */
+export const SuppressRedirects = Context.Reference<boolean>("effect/http/HttpClient/SuppressRedirects", {
+  defaultValue: () => false
+})
+
+// A DPoP proof is only valid for one method and URL
+const sameOriginHeaders = ["dpop"]
+const crossOriginHeaders = ["authorization", "proxy-authorization", "cookie", "baggage", "dpop"]
 
 /**
  * Enables following HTTP redirects up to a specified number of times.
@@ -2220,7 +2264,10 @@ const crossOriginHeaders = ["authorization", "proxy-authorization", "cookie", "b
  * `maxRedirects` (default `10`) times. When the limit is reached or the
  * `Location` header is not a valid URL, the last redirect response is returned.
  * Redirects to another origin drop the `authorization`,
- * `proxy-authorization`, `cookie` and `baggage` headers.
+ * `proxy-authorization`, `cookie` and `baggage` headers. Every redirect drops
+ * the `dpop` header, because a DPoP proof is only valid for one method and URL.
+ *
+ * When `SuppressRedirects` is `true`, redirect responses are returned as is.
  *
  * **Gotchas**
  *
@@ -2264,7 +2311,7 @@ export const followRedirects: {
         request: Effect.Effect<HttpClientRequest.HttpClientRequest, E, R>,
         redirects: number
       ): Effect.Effect<HttpClientResponse.HttpClientResponse, E, R> =>
-        Effect.suspend(() => {
+        Effect.withFiber((fiber) => {
           let currentRequest: HttpClientRequest.HttpClientRequest | undefined
           return Effect.flatMap(
             self.postprocess(Effect.map(request, (request) => {
@@ -2274,7 +2321,7 @@ export const followRedirects: {
             (response) => {
               if (
                 response.status < 300 || response.status >= 400 || !response.headers.location ||
-                redirects >= (maxRedirects ?? 10)
+                redirects >= (maxRedirects ?? 10) || fiber.getRef(SuppressRedirects)
               ) {
                 return Effect.succeed(response)
               }
@@ -2303,9 +2350,10 @@ export const followRedirects: {
                 url.href,
                 UrlParams.empty,
                 hash,
-                url.origin === new URL(response.request.url).origin
-                  ? nextRequest.headers
-                  : Headers.removeMany(nextRequest.headers, crossOriginHeaders),
+                Headers.removeMany(
+                  nextRequest.headers,
+                  url.origin === new URL(response.request.url).origin ? sameOriginHeaders : crossOriginHeaders
+                ),
                 nextRequest.body
               )
               // Abort the discarded response to release its connection without reading the body
