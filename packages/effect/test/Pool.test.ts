@@ -343,6 +343,34 @@ describe("Pool", () => {
       assert.isAbove(acquired, 0)
     }))
 
+  it.effect("shutdown releases an item acquired while the pool is being made", () =>
+    Effect.gen(function*() {
+      let acquired = 0
+      let released = 0
+      const acquire = Effect.acquireRelease(
+        Effect.sync(() => {
+          acquired++
+        }),
+        () =>
+          Effect.sync(() => {
+            released++
+          })
+      )
+      // Vary the budget so that construction yields at each of its steps.
+      for (let maxOps = 1; maxOps <= 40; maxOps++) {
+        const scope = yield* Scope.make()
+        const making = yield* Pool.make({ acquire, size: 1 }).pipe(
+          Scope.provide(scope),
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, maxOps),
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* Scope.close(scope, Exit.void)
+        yield* Fiber.join(making)
+        strictEqual(released, acquired, `maxOps: ${maxOps}`)
+      }
+      assert.isAbove(acquired, 0)
+    }))
+
   it.effect("releases an acquisition that dies before its item is available", () =>
     Effect.gen(function*() {
       const clock = yield* Clock.Clock

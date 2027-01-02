@@ -15,7 +15,7 @@ import * as Context from "./Context.ts"
 import * as Duration from "./Duration.ts"
 import * as Effect from "./Effect.ts"
 import type * as Exit from "./Exit.ts"
-import * as Fiber from "./Fiber.ts"
+import type * as Fiber from "./Fiber.ts"
 import { constant, dual, identity } from "./Function.ts"
 import * as core from "./internal/core.ts"
 import * as internal from "./internal/effect.ts"
@@ -446,17 +446,13 @@ export const makeWithStrategy = <A, E, R>(options: {
       }
     }
     yield* Scope.addFinalizer(scope, shutdown(self))
+    // Forking into the scope leaves no gap in which a close could run `shutdown`
+    // without first interrupting these fibers.
     if (config.minSize > 0) {
-      yield* Effect.tap(
-        Effect.forkDetach(restore(resize(self)), { startImmediately: true }),
-        (fiber) => Scope.addFinalizer(scope, Fiber.interrupt(fiber))
-      )
+      yield* Effect.forkIn(restore(resize(self)), scope, { startImmediately: true })
     }
     if (options.strategy !== strategyNoop) {
-      yield* Effect.tap(
-        Effect.forkDetach(restore(options.strategy.run(self))),
-        (fiber) => Scope.addFinalizer(scope, Fiber.interrupt(fiber))
-      )
+      yield* Effect.forkIn(restore(options.strategy.run(self)), scope)
     }
     return self
   }))
