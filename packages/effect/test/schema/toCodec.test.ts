@@ -1,5 +1,6 @@
 import { assert } from "@effect/vitest"
 import {
+  ByteSize,
   Cause,
   DateTime,
   Duration,
@@ -748,6 +749,17 @@ describe("Serializers", () => {
             a: new Date("2021-01-01")
           })
           await decoding.succeed({}, {})
+        })
+
+        it("optionalKey(ByteSize)", async () => {
+          const schema = Schema.Struct({
+            a: Schema.optionalKey(Schema.ByteSize)
+          })
+          const asserts = new TestSchema.Asserts(Schema.toCodecJson(schema))
+
+          const encoding = asserts.encoding()
+          await encoding.succeed({ a: ByteSize.bytes(1500) }, { a: "1500" })
+          await encoding.succeed({}, {})
         })
 
         it("optional(Date)", async () => {
@@ -2345,6 +2357,17 @@ Expected "Infinity" | "-Infinity" | "NaN"`
             a: new Date("2021-01-01")
           })
           await decoding.succeed({}, {})
+        })
+
+        it("optionalKey(Redacted(Number))", async () => {
+          const schema = Schema.Struct({
+            a: Schema.optionalKey(Schema.Redacted(Schema.Number))
+          })
+          const asserts = new TestSchema.Asserts(Schema.toCodecStringTree(schema))
+
+          const encoding = asserts.encoding()
+          await encoding.succeed({ a: Redacted.make(1) }, { a: "1" })
+          await encoding.succeed({}, {})
         })
 
         it("optional(Date)", async () => {
