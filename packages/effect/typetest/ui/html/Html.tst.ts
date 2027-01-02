@@ -77,6 +77,9 @@ describe("Html", () => {
     expect(h.div.onMount(LogUp()).pipe(unsafe)).type.toBe<View.Element<Msg, Logger>>()
     expect(unsafe).type.not.toBeCallableWith(h.input)
     expect(unsafe).type.not.toBeCallableWith(h.iframe)
+    expect(unsafe).type.not.toBeCallableWith(h.select.value("b"))
+    expect(unsafe).type.not.toBeCallableWith(h.optgroup)
+    expect(unsafe).type.not.toBeCallableWith(h.option)
     expect(unsafe).type.not.toBeCallableWith(h.textarea)
     const Card = Html.customElement({
       tag: "test-card",

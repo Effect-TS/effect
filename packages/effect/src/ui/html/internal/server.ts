@@ -333,6 +333,10 @@ const write = (tape: ReadonlyArray<any>): string => {
         content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const svg = namespace === SvgContent
         const html = elements.htmlOf(props) ?? ""
+        // An option's implicit value depends on text we can't read inside raw markup.
+        if (html !== "" && text !== undefined) {
+          throw new Error("Html.innerHtmlUnsafe inside a controlled option requires an explicit value attribute")
+        }
         const plain = plainAttributes(tag, attrs, props, svg)
         if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
           out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props, svg))}>${html}`

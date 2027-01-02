@@ -1086,7 +1086,10 @@ export const makeHost = (
     },
     setProp(node, name, value) {
       const element = node as any
-      if ((name === "innerHTML" || name === "outerHTML") && !isCustomTag(element.localName)) return
+      if (
+        (name === "innerHTML" || name === "outerHTML") &&
+        (element.namespaceURI !== HTML || !isCustomTag(element.localName))
+      ) return
       if (name === "popoverSource") {
         const id = typeof value === "string" ? value : undefined
         if (id === popoverSources.get(node)) return

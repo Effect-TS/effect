@@ -1849,10 +1849,12 @@ export const svgTags = elements.svgTags
  */
 export type SvgTag = typeof svgTags[number]
 
-type HtmlContainer = Exclude<ContainerTag, "iframe"> | SvgTag
+const noInnerHtml = ["iframe", "optgroup", "option", "select"] as const
+type HtmlContainer = Exclude<ContainerTag, typeof noInnerHtml[number]> | SvgTag
 
 const canContainHtml = (tag: string): boolean =>
-  tag !== "iframe" && (containerTags.includes(tag as ContainerTag) || svgTags.includes(tag as SvgTag))
+  !noInnerHtml.includes(tag as typeof noInnerHtml[number]) &&
+  (containerTags.includes(tag as ContainerTag) || svgTags.includes(tag as SvgTag))
 
 /**
  * Finishes an empty built-in HTML or SVG container with the supplied markup
@@ -1876,6 +1878,11 @@ const canContainHtml = (tag: string): boolean =>
  * The server emits the string verbatim. Supply well-formed markup valid
  * inside this container and sanitize untrusted input first. The renderer's
  * URL checks do not apply inside the string.
+ *
+ * Use managed children for `select`, `optgroup` and `option`. The server
+ * needs to see the options to mark the selected one. If an option contains
+ * raw markup in a descendant, give the option an explicit `value` attribute
+ * so the server need not infer it from the text.
  *
  * @stability experimental
  * @category combinators
@@ -2684,10 +2691,8 @@ export const customElement = <
   config: CustomElementConfig<Tag, P, E>
 ): CustomElementBinding<Tag, P, E> => {
   const { tag } = config
-  if (!/^[a-z][^A-Z\s]*-[^A-Z\s]*$/.test(tag)) {
-    throw new Error(
-      `Html.customElement: "${tag}" isn't a custom element name, which starts with a lowercase letter and holds a hyphen and no uppercase letter`
-    )
+  if (!elements.isCustomTag(tag)) {
+    throw new Error(`Html.customElement: "${tag}" isn't a valid custom element name`)
   }
   const properties = config.properties ?? ({} as P)
   const events = config.events ?? ({} as E)

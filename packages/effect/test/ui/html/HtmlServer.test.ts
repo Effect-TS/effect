@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, expect, it } from "@effect/vitest"
 import {
+  Cause,
   Clock,
   Context,
   Deferred,
@@ -810,6 +811,30 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     }))
 
+  it.effect("rejects raw options in a controlled select before serving the wrong value", () =>
+    Effect.gen(function*() {
+      const Page = Html.component({
+        name: "RawOptions",
+        props: Schema.Struct({ nested: Schema.Boolean }),
+        model: Schema.Boolean,
+        message: Schema.Never
+      }).make({
+        init: ($) => $.props.nested,
+        update: ($) => $.model,
+        view: (h, nested) => {
+          const select = h.select.value("b")
+          return nested
+            ? select.children(h.option("a"), h.option(h.span.pipe(Html.innerHtmlUnsafe("b"))))
+            : Html.innerHtmlUnsafe("<option>a</option><option>b</option>")(select as any)
+        }
+      })
+      const direct = yield* HtmlServer.renderToHtml(Page, { nested: false })
+      assert.notInclude(direct.html, "<select")
+      assert.include(Cause.pretty(direct.failures[0].cause), "Html.innerHtmlUnsafe")
+      const nested = yield* HtmlServer.renderToHtml(Page, { nested: true }).pipe(Effect.sandbox, Effect.flip)
+      assert.include(Cause.pretty(nested), "explicit value attribute")
+    }))
+
   it.effect("selects only the first matching option in a controlled select", () =>
     Effect.gen(function*() {
       const Page = Html.component({
@@ -823,7 +848,7 @@ describe("HtmlServer", { concurrent: false }, () => {
           h.div.children(
             h.select.value("b").children(
               h.option.attr("value", "a").children("A"),
-              h.option.attr("value", "b").children("B one"),
+              h.option.attr("value", "b").children(h.span.pipe(Html.innerHtmlUnsafe("B one"))),
               h.option.attr("value", "b").children("B two")
             ),
             h.select.value("a b").children(
@@ -839,7 +864,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
       expect(rendered.html).toBe(
         "<!--[/DuplicateOptions--><div>" +
-          "<select><option value=\"a\">A</option><option value=\"b\" selected>B one</option><option value=\"b\">B two</option></select>" +
+          "<select><option value=\"a\">A</option><option value=\"b\" selected><span>B one</span></option><option value=\"b\">B two</option></select>" +
           "<select><option selected> \ta\n<script>0</script>  b\r </option><option>a b</option></select>" +
           "</div><!--]/DuplicateOptions-->"
       )

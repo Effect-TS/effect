@@ -217,6 +217,8 @@ describe("BrowserHost", { concurrent: false }, () => {
             h.div.prop(name, "<b>injected</b>").children("one"),
             h.el("div").props(props).children("two"),
             h.svg.prop(name, "<circle/>"),
+            h.el("font-face").prop(name, "<b>injected</b>"),
+            h.svg(h.el("test-card").prop(name, "<circle/>")),
             h.el("test-card").prop(name, "<b>custom</b>")
           )
       })
@@ -224,7 +226,8 @@ describe("BrowserHost", { concurrent: false }, () => {
       yield* BrowserHost.mountEffect(Page, {}, app)
       assert.strictEqual(
         app.innerHTML,
-        "<div><div>one</div><div title=\"kept\">two</div><svg></svg><test-card><b>custom</b></test-card></div>"
+        "<div><div>one</div><div title=\"kept\">two</div><svg></svg><font-face></font-face>" +
+          "<svg><test-card></test-card></svg><test-card><b>custom</b></test-card></div>"
       )
     }))
 

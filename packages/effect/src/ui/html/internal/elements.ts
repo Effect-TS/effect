@@ -36,7 +36,13 @@ export const svgTags = [
   "foreignObject"
 ] as const
 
-/** @internal */
-export const isCustomTag = (tag: string): boolean => tag.includes("-")
+/**
+ * Hyphenated SVG and MathML names are reserved even in the HTML namespace.
+ *
+ * @internal
+ */
+export const isCustomTag = (tag: string): boolean =>
+  tag.includes("-") && /^[a-z]/.test(tag) && !/[A-Z\t\n\f\r \0/>]/.test(tag) &&
+  !/^(annotation-xml|color-profile|font-face(-src|-uri|-format|-name)?|missing-glyph)$/.test(tag)
 
 export { asciiLower, attributeName } from "../../internal/attributeName.ts"
