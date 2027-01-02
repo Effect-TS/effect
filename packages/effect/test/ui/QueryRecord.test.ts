@@ -1282,3 +1282,82 @@ it("rejects hidden identity and revision fields before installing a patch", () =
     assert.throws(() => QR.patch(definition, ["tenant", "A"], changes), TypeError, field)
   }
 })
+
+it.effect("retains a new instructor learned during an optimistic deletion when deletion fails", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const deletion = yield* issue(QR.remove(Course, "A"))
+    const teacher = { id: "V", name: "June" }
+    yield* Query.invalidate(GetDetail)
+    yield* GetDetail.get(id).pipe(
+      Effect.provide(GetDetail.toLayer(() => Effect.succeed(new Detail({ ...a, teacher, version: 2 }))))
+    )
+    assert.deepStrictEqual((yield* view(Schedule, {})).map((row) => row.id), ["B"])
+    deletion.failure()
+    const rows = yield* view(Schedule, {})
+    assert.deepStrictEqual(rows.map((row) => row.id), ["A", "B"])
+    assert.deepStrictEqual(rows[0].teacher, teacher)
+    assert.strictEqual(rows[0].version, 2)
+  }).pipe(Effect.provide(services)))
+
+it.effect("releases nested records when a pending observation is replaced or deletion succeeds", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const deletion = yield* issue(QR.remove(Course, "A"))
+    const observe = (id: string, version: number) =>
+      QR.observe(Course, Detail, new Detail({ ...a, teacher: { id, name: "June" }, version }))
+    yield* observe("V", 2)
+    yield* observe("W", 3)
+    assert.isTrue(Option.isNone(yield* QR.peek(Instructor, Staff, "V")))
+    assert.isTrue(Option.isSome(yield* QR.peek(Instructor, Staff, "W")))
+    deletion.success()
+    assert.isTrue(Option.isNone(yield* QR.peek(Instructor, Staff, "W")))
+  }).pipe(Effect.provide(services)))
+
+it.effect("requires recreation to exceed the revision observed during deletion", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const deletion = yield* issue(QR.remove(Course, "A"))
+    yield* VersionedSeats.get({}).pipe(
+      Effect.provide(VersionedSeats.toLayer(() => Effect.succeed({ ...id, seats: 0, version: 4 })))
+    )
+    deletion.success()
+    assert.isTrue(Option.isNone(yield* QR.peek(Course, Detail, "A")))
+    const read = (version: number) =>
+      GetDetail.get(id).pipe(
+        Effect.provide(GetDetail.toLayer(() => Effect.succeed(new Detail({ ...a, version }))))
+      )
+    assert.strictEqual((yield* Effect.exit(read(2)))._tag, "Failure")
+    assert.strictEqual((yield* Effect.exit(read(4)))._tag, "Failure")
+    assert.isTrue(Option.isNone(yield* QR.peek(Course, Detail, "A")))
+    assert.strictEqual((yield* read(5)).version, 5)
+  }).pipe(Effect.provide(services)))
+
+it.effect("keeps a void reservation ahead of a delayed response to an earlier rename", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const rename = yield* issue(QR.patch(Course, "A", { title: "Jazz" }))
+    const reservation = yield* issue(reserve)
+    reservation.success()
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+    rename.success(QR.set(Course, Detail, new Detail({ ...a, title: "Jazz", version: 2 })))
+    const [row] = yield* view(Schedule, {})
+    assert.strictEqual(row.title, "Jazz")
+    assert.strictEqual(row.seats, 1)
+    assert.isTrue((yield* TestQuery.entry(Schedule, {}))!.stale)
+    yield* GetDetail.get(id).pipe(
+      Effect.provide(GetDetail.toLayer(() => Effect.succeed(new Detail({ ...row, seats: 0, version: 3 }))))
+    )
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 0)
+    assert.isFalse((yield* TestQuery.entry(Schedule, {}))!.stale)
+  }).pipe(Effect.provide(services)))
+
+it.effect("allows reuse after an identical non-authoritative observation", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const seen = yield* watch(Schedule, {})
+    yield* QR.observe(Course, Availability, { ...id, seats: 2, version: 1 })
+    assert.lengthOf(seen, 0)
+    yield* GetCard.get(id)
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+  }).pipe(Effect.provide(services)))

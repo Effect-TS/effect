@@ -118,6 +118,7 @@ interface Row {
   readonly subscribers: Map<string, Set<Binding>>
   readonly pending: Map<number, Array<Patch>>
   readonly parked: Map<string, Offer>
+  pins: number
   floor?: Revision | undefined
   barrier: number
   removed: boolean
@@ -146,6 +147,7 @@ interface Binding {
 interface Offer {
   readonly row: Row
   readonly values: Map<string, any>
+  readonly children?: Map<string, Array<Row>> | undefined
   readonly start: number
   readonly at: number
   readonly expires: number
@@ -230,12 +232,14 @@ const revisionOf = ({ row, values }: Offer): Revision | undefined =>
 // Check ordering before displacing either a confirmed fact or a waiting read.
 // Elements of one stream are ordered, but keep its original start against writes.
 const ordered = (
-  { observation, source, start, write }: Offer,
+  { observation, promotion, source, start, write }: Offer,
   old: Fact,
   rev: Revision | undefined,
   newer: boolean
 ) => {
-  if (!write && old.predicted && old.commit > start) return false
+  // A promoted change has no server revision to compare. Even a versioned
+  // Command issued before settlement cannot establish what happened after it.
+  if (old.predicted && old.commit > start && !promotion) return false
   // A partial response can advance the floor ahead of this field. Conversely,
   // a pending sibling can hold the floor behind an already observed field.
   if (rev !== undefined && old.revision !== undefined) {
@@ -345,6 +349,7 @@ const makeStore = (host: Host) => {
           subscribers: new Map(),
           pending: new Map(),
           parked: new Map(),
+          pins: 0,
           barrier: group.compactedAt,
           removed: false,
           ...history(group, key)
@@ -355,7 +360,7 @@ const makeStore = (host: Host) => {
     return row
   }
   const collect = (row: Row) => {
-    if (row.members.size || row.pending.size || family(row.record).rows.get(row.key) !== row) return
+    if (row.members.size || row.pending.size || row.pins || family(row.record).rows.get(row.key) !== row) return
     // Keep only the ordering floor after eviction. An overlapping read can
     // outlive the last request holding these facts.
     const group = family(row.record)
@@ -369,7 +374,6 @@ const makeStore = (host: Host) => {
     }
     group.rows.delete(row.key)
     row.facts.clear()
-    row.parked.clear()
   }
   const clear = (entry: Entry, revoke = false) => {
     const binding = bindings.get(entry)
@@ -595,6 +599,13 @@ const makeStore = (host: Host) => {
       if (event !== "change") change.event = event
       return change
     }
+    // Parked links own their children until the replacement or rollback
+    // has been rendered and the new reader dependencies are installed.
+    let released: Array<Row> | undefined
+    const unpark = (row: Row, key: string, offer: Offer) => {
+      row.parked.delete(key)
+      for (const child of offer.children?.get(key) ?? []) (released ??= []).push(child)
+    }
     const remove = (row: Row) => {
       if (row.barrier > source || row.removed) {
         observed.add(row)
@@ -606,7 +617,12 @@ const makeStore = (host: Host) => {
       row.barrier = ++sequence.last
       row.facts.clear()
       row.pending.clear()
-      row.parked.clear()
+      // A revision withheld from readers still belongs to this generation.
+      for (const [key, offer] of row.parked) {
+        const rev = revisionOf(offer)
+        if (rev !== undefined && (row.floor === undefined || rev > row.floor)) row.floor = rev
+        unpark(row, key, offer)
+      }
     }
     const stale = (offer: Offer) => {
       if (offer.source) {
@@ -661,7 +677,9 @@ const makeStore = (host: Host) => {
               }
               if (previous !== undefined && (rev === undefined || rev <= previous)) continue
               if (rev === undefined && start < prior.start) continue
+              unpark(row, key, prior)
             }
+            for (const child of offer.children?.get(key) ?? []) child.pins++
             row.parked.set(key, offer)
           }
           if (record.revision && rev !== undefined) held.add(record.revision)
@@ -679,6 +697,9 @@ const makeStore = (host: Host) => {
         const same = old && Equal.equals(old.value, value)
         if (held.has(key) && old) continue
         const identity = record.keys.includes(key)
+        // Observations carry no request TTL. Mere corroboration must not
+        // replace the evidence (or source token) of a reusable field.
+        if (offer.observation && same && (identity || rev === old.revision)) continue
         // Keys are revision-independent, but a late read must still respect
         // the observation time and deadline of the winning response.
         if (identity && old && !write && old.commit > start) continue
@@ -756,17 +777,22 @@ const makeStore = (host: Host) => {
           return deleted
         }
         const values = new Map<string, any>()
+        let children: Map<string, Array<Row>> | undefined
         for (const field of shape.fields) {
           if (!Object.hasOwn(value, field.key)) {
             if (!field.optional) return missing
             values.set(field.key, absent)
             continue
           }
+          const offset = offers.length
           const next = field.walk(value[field.key], visit)
           if (next === missing || next === deleted && !field.optional) return next
+          if (row.pending.size && offset < offers.length) {
+            ;(children ??= new Map()).set(field.key, offers.slice(offset).map((o) => o.row))
+          }
           values.set(field.key, next === deleted ? absent : next)
         }
-        offers.push({ ...meta, row, values, creation })
+        offers.push({ ...meta, row, values, children, creation })
         return { record, id, generation: row.barrier }
       }
       visit.splitting = true
@@ -824,12 +850,16 @@ const makeStore = (host: Host) => {
         if (binding !== supplier && !supplied.has(binding) && !deferred?.has(binding.entry)) host.emit(binding.entry)
       }
       for (const entry of retry) host.trace(entry, source, "refetch", Array.from(changed))
+      for (const child of released ?? []) {
+        child.pins--
+        collect(child)
+      }
       for (const row of affected.keys()) collect(row)
       for (const row of observed) collect(row)
       if (!coordinated && action !== "restore") { for (const entry of retry) host.invalidate(entry) }
       return retry
     }
-    return { split, accept, flush, touch, remove, remember, retry, supplied }
+    return { split, accept, flush, touch, remove, remember, retry, supplied, unpark }
   }
 
   const ingest = (
@@ -955,7 +985,7 @@ const makeStore = (host: Host) => {
         const released = new Map<Offer, Map<string, any>>()
         for (const [key, offer] of row.parked) {
           if (pendingField(row, key)) continue
-          row.parked.delete(key)
+          tx.unpark(row, key, offer)
           if (offer.source?.entry.removed) continue
           // A void success has no comparable revision. A read that predates
           // its promotion cannot certify the revision either.
