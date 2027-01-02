@@ -332,6 +332,9 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(HtmlLocator.getByRole(root, "button", { name: "Time travel" }))
       assert.strictEqual(app.nextElementSibling?.querySelector("span")?.textContent, "0")
       assert.strictEqual(app.nextElementSibling?.querySelector("output")?.textContent, "1")
+      yield* click(entry(root, /SharedChanged/)[1]!)
+      assert.strictEqual(app.nextElementSibling?.querySelector("span")?.textContent, "1")
+      assert.strictEqual(app.nextElementSibling?.querySelector("output")?.textContent, "1")
     }))
 
   it.live("aligns exclusion across encodeKeys, disables paint on excluded links, and keeps evicted baselines", () =>
