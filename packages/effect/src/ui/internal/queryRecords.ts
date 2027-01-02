@@ -229,10 +229,19 @@ const revisionOf = ({ row, values }: Offer): Revision | undefined =>
 
 // Check ordering before displacing either a confirmed fact or a waiting read.
 // Elements of one stream are ordered, but keep its original start against writes.
-const ordered = ({ observation, source, start, write }: Offer, old: Fact, newer: boolean) => {
-  if (write) return newer || old.writeStart <= start
-  if (old.predicted && old.commit > start) return false
-  if (newer) return true
+const ordered = (
+  { observation, source, start, write }: Offer,
+  old: Fact,
+  rev: Revision | undefined,
+  newer: boolean
+) => {
+  if (!write && old.predicted && old.commit > start) return false
+  // A partial response can advance the floor ahead of this field. Conversely,
+  // a pending sibling can hold the floor behind an already observed field.
+  if (rev !== undefined && old.revision !== undefined) {
+    if (rev !== old.revision) return rev > old.revision
+  } else if (newer) return true
+  if (write) return old.writeStart <= start
   if (observation && old.writeStart > 0) return false
   return old.commit <= start || (source?.entry.live && !old.write && old.start === start)
 }
@@ -636,8 +645,9 @@ const makeStore = (host: Host) => {
         for (const [key, value] of values) {
           if (!pendingField(row, key) || record.keys.includes(key)) continue
           const old = facts.get(key)
-          if (old && !ordered(offer, old, newer)) continue
-          if (row.parked.has(key) || !old || !Equal.equals(old.value, value)) defer = true
+          // The first known input is the base for the prediction itself.
+          if (!old || !ordered(offer, old, rev, newer)) continue
+          if (row.parked.has(key) || !Equal.equals(old.value, value)) defer = true
           held.add(key)
         }
         if (!defer) held.clear()
@@ -679,16 +689,19 @@ const makeStore = (host: Host) => {
             stale(offer)
             continue
           }
-          if (!ordered(offer, old, newer)) {
+          if (!ordered(offer, old, rev, newer)) {
             if (!same) {
               stale(offer)
               if (offer.source?.entry.live) retry.add(offer.source.entry)
             }
             continue
           }
-          // Only current evidence is stronger than this read. A matching
-          // value at an older revision still needs the new source's token.
-          if (same && rev === undefined && old.revision !== undefined && old.revision === row.floor && !old.predicted) {
+          // Keep current evidence, including a revision waiting on another
+          // field. An older value still needs the new source's token.
+          if (
+            same && rev === undefined && old.revision !== undefined && !old.predicted &&
+            (row.floor === undefined || old.revision >= row.floor)
+          ) {
             // Keep the stronger revision and its deadline, but order even a
             // no-op confirmation against older Commands and overlapping reads.
             if (write) facts.set(key, { ...old, start, commit: ++sequence.last, writeStart: start, write: true })
@@ -710,14 +723,14 @@ const makeStore = (host: Host) => {
         facts.set(key, {
           value: same ? old.value : value,
           observedFloor: row.floor,
-          revision: held.size ? undefined : rev,
+          revision: rev,
           at: offer.at,
           expires: offer.expires,
           start,
           commit,
           writeStart: Math.max(old?.writeStart ?? 0, write ? start : 0),
           write: !!write,
-          predicted: !!promotion || held.has(key),
+          predicted: !!promotion,
           sources
         })
       }

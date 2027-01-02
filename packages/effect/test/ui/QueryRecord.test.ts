@@ -614,6 +614,16 @@ it.effect("equal observations preserve both requests without certifying a versio
     assert.lengthOf(yield* TestQuery.fetches, 3)
   }).pipe(Effect.provide(services)))
 
+it.effect("rollback keeps the first base received during an unseeded prediction fresh", () =>
+  Effect.gen(function*() {
+    const run = yield* issue(reserve)
+    yield* Schedule.get({})
+    run.failure()
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 2)
+    yield* GetCard.get(id)
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+  }).pipe(Effect.provide(services)))
+
 it.effect("an unseeded prediction uses the arriving base once and settles with the authoritative projection", () =>
   Effect.gen(function*() {
     const run = yield* issue(reserve)
@@ -1228,3 +1238,47 @@ it.effect("diagnoses an unsupported placement even when the projection also has 
     const [problem] = yield* TestQuery.expectProblem("InvalidSharing")
     assert.include(problem.message, "$.selected")
   }).pipe(Effect.provide(services)))
+
+it.effect("keeps the newest title when revisions arrive out of order during a reservation", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const reservation = yield* issue(reserve)
+    yield* QR.observe(Course, Detail, new Detail({ ...a, version: 4, seats: 0, title: "Newest" }))
+    yield* QR.observe(Course, Card, { ...id, seats: 0, title: "Newest" })
+    yield* QR.observe(Course, Detail, new Detail({ ...a, version: 3, seats: 1, title: "Older" }))
+    const [pending] = yield* view(Schedule, {})
+    assert.strictEqual(pending.title, "Newest")
+    reservation.failure()
+    const [row] = yield* view(Schedule, {})
+    assert.deepStrictEqual([row.version, row.seats, row.title], [4, 0, "Newest"])
+    assert.isFalse((yield* TestQuery.entry(Schedule, {}))!.stale)
+  }).pipe(Effect.provide(services)))
+
+it.effect("admits a delayed v2 detail title after v2 availability advanced the floor", () =>
+  Effect.gen(function*() {
+    const cache = yield* makeCache()
+    const started = yield* Deferred.make<void>()
+    const response = yield* Deferred.make<Detail>()
+    const read = yield* cache.get(Query.defOf(GetDetail), id, () =>
+      Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response)), undefined).pipe(Effect.forkScoped)
+    yield* Deferred.await(started)
+    yield* cache.get(Query.defOf(Schedule), {}, () =>
+      Effect.succeed([a]), undefined)
+    yield* cache.get(Query.defOf(VersionedSeats), {}, () =>
+      Effect.succeed({ ...id, seats: 1, version: 2 }), undefined)
+    yield* Deferred.succeed(response, new Detail({ ...a, seats: 1, version: 2, title: "Jazz" }))
+    const actual = yield* Fiber.join(read)
+    assert.deepStrictEqual([actual.version, actual.seats, actual.title], [2, 1, "Jazz"])
+  }))
+
+it("rejects hidden identity and revision fields before installing a patch", () => {
+  const definition = QR.make<{ tenant: string; id: string; version: number; title: string }>()("Course", {
+    id: ["tenant", "id"],
+    idSchema: Schema.Tuple([Schema.String, Schema.String]),
+    revision: "version"
+  })
+  for (const field of ["tenant", "id", "version"]) {
+    const changes = { title: "Jazz", [field]: "other" }
+    assert.throws(() => QR.patch(definition, ["tenant", "A"], changes), TypeError, field)
+  }
+})

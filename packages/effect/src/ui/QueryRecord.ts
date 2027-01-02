@@ -180,7 +180,7 @@ type Linked<A, R extends Any> = A extends null | undefined ? A :
 type Value<R extends Any, K extends keyof Fields<R>> = K extends keyof RefsOf<R> ? Linked<Fields<R>[K], RefsOf<R>[K]>
   : Fields<R>[K]
 type Changes<R extends Any> = {
-  readonly [K in Exclude<keyof Fields<R>, Names<R[typeof contract]["key"]> | Version<R>>]?:
+  readonly [K in keyof Fields<R>]?: K extends Names<R[typeof contract]["key"]> | Version<R> ? never :
     | Value<R, K>
     | ((previous: Value<R, K>) => Value<R, K>)
     | ({} extends Pick<Fields<R>, K> ? typeof absent : never)
@@ -188,6 +188,10 @@ type Changes<R extends Any> = {
 
 /**
  * Predicts changes to known fields for the lifetime of a Command. Transforms must be pure because outstanding predictions replay in issue order.
+ *
+ * **Gotchas**
+ *
+ * Throws a `TypeError` if the changes include an identity field or the revision field.
  *
  * @stability experimental
  * @category constructors
@@ -198,11 +202,17 @@ export const patch = <R extends Any, P extends Readonly<Record<string, unknown>>
   id: NoInfer<Id<R>>,
   changes: NoInfer<P>
 ): Records.Patch => {
+  const fields = { ...changes }
+  for (const key of Object.keys(fields)) {
+    if (record.keys.includes(key) || key === record.revision) {
+      throw new TypeError(`Cannot patch ${record.name}.${key}`)
+    }
+  }
   const descriptor: Records.PatchData = {
     _tag: "RecordPatch",
     record,
     id,
-    changes
+    changes: fields
   }
   return descriptor as Records.Patch
 }

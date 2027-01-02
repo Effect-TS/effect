@@ -103,3 +103,14 @@ it("requires checked record descriptors in Command writes and optimistic patches
   ).type.not.toBeAssignableTo<Query.Write>()
   expect({ ...patch, changes: { name: 42 } }).type.not.toBeAssignableTo<Query.Patch>()
 })
+
+it("rejects identity and revision fields in named patch payloads", () => {
+  const edited = { id: "U", name: "June" }
+  expect(QR.patch).type.not.toBeCallableWith(Staff, "T", edited)
+  const moved = { room: "Main", tenant: "other" }
+  const rekeyed = { room: "Main", key: id }
+  const revised = { room: "Main", revision: 2n }
+  expect(QR.patch).type.not.toBeCallableWith(Row, ["tenant", id], moved)
+  expect(QR.patch).type.not.toBeCallableWith(Row, ["tenant", id], rekeyed)
+  expect(QR.patch).type.not.toBeCallableWith(Row, ["tenant", id], revised)
+})
