@@ -617,9 +617,12 @@ export const appendUrl: {
   (self: HttpClientRequest, path: string): HttpClientRequest
 } = dual(2, (self: HttpClientRequest, path: string): HttpClientRequest => {
   if (path === "") return self
+  const suffixIndex = self.url.search(/[?#]/)
+  const base = suffixIndex === -1 ? self.url : self.url.slice(0, suffixIndex)
+  const suffix = suffixIndex === -1 ? "" : self.url.slice(suffixIndex)
   return makeWith(
     self.method,
-    joinSegments(self.url, path),
+    joinSegments(base, path) + suffix,
     self.urlParams,
     self.hash,
     self.headers,

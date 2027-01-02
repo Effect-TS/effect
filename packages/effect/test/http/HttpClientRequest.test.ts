@@ -241,6 +241,26 @@ describe("HttpClientRequest", () => {
 
       strictEqual(request.url, "base")
     })
+
+    it.each([
+      ["https://example.test/base?tenant=abc", "/v1/traces", "https://example.test/base/v1/traces?tenant=abc"],
+      ["base/?tenant=a%2Fb#frag?x=1", "/users", "base/users?tenant=a%2Fb#frag?x=1"],
+      ["base#section", "users", "base/users#section"],
+      ["?tenant=abc", "/users", "/users?tenant=abc"]
+    ])("appends a path before the query or fragment in %s", (url, path, expected) => {
+      strictEqual(HttpClientRequest.get(url).pipe(HttpClientRequest.appendUrl(path)).url, expected)
+    })
+
+    it("preserves separate params and hash", () => {
+      const request = HttpClientRequest.get("base?tenant=raw#raw", {
+        urlParams: { q: "param" },
+        hash: "structured"
+      }).pipe(HttpClientRequest.appendUrl("/users"))
+
+      strictEqual(request.url, "base/users?tenant=raw#raw")
+      deepStrictEqual([...request.urlParams], [["q", "param"]])
+      assertSome(request.hash, "structured")
+    })
   })
 
   describe("bodyFormDataRecord", () => {

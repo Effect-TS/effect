@@ -88,6 +88,22 @@ describe("OtlpProxy", () => {
       assert.deepStrictEqual(request.body._tag === "Uint8Array" && request.body.body, new Uint8Array([1, 2, 3]))
     }))
 
+  it.effect("preserves a raw query on the configured baseUrl", () =>
+    Effect.gen(function*() {
+      const upstream = makeUpstream()
+      const response = yield* serve(
+        OtlpProxy.layer({ baseUrl: "https://otlp.example/base?tenant=abc" }),
+        upstream.client,
+        post("/v1/traces", new Uint8Array([1]))
+      )
+
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(upstream.requests.length, 1)
+      const request = upstream.requests[0]
+      assert.strictEqual(request.url, "https://otlp.example/base/v1/traces?tenant=abc")
+      assert.strictEqual(request.urlParams.params.length, 0)
+    }))
+
   it.effect("returns the upstream status and body with only content-type and retry-after headers", () =>
     Effect.gen(function*() {
       const upstream = makeUpstream(() =>
