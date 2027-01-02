@@ -136,6 +136,16 @@ describe("FetchHttpClient", { concurrent: false }, () => {
       assert.strictEqual(error.reason._tag, "UnsupportedError")
     }).pipe(Effect.provide(FetchHttpClient.layer)))
 
+  it.effect("fails with TransportError when suppressing redirects without a global fetch", () =>
+    Effect.gen(function*() {
+      vi.stubGlobal("fetch", undefined)
+      const error = yield* HttpClient.get("https://example.test/").pipe(
+        Effect.provideService(HttpClient.SuppressRedirects, true),
+        Effect.flip
+      )
+      assert.strictEqual(error.reason._tag, "TransportError")
+    }).pipe(Effect.provide(FetchHttpClient.layer)))
+
   it.effect("fails with RedirectError when a browser hides the suppressed redirect", () =>
     Effect.gen(function*() {
       const error = yield* HttpClient.get("https://example.test/").pipe(
@@ -187,6 +197,33 @@ describe("FetchHttpClient", { concurrent: false }, () => {
         )
 
         assert.strictEqual(yield* response.text, "hello")
+      }))
+
+    it.effect("sends with the checked global fetch when it is replaced while buffering", () =>
+      Effect.gen(function*() {
+        const FetchHttpClient = yield* loadUnsupportedRuntime()
+        vi.stubGlobal(
+          "fetch",
+          makeFetch(async function(this: unknown) {
+            assert.strictEqual(this, globalThis)
+            return new Response("checked")
+          })
+        )
+        const polyfill = Object.assign(makeFetch(async () => new Response("replaced")), { polyfill: true })
+        const response = yield* HttpClientRequest.post("https://example.test/upload").pipe(
+          HttpClientRequest.bodyStream(
+            Stream.fromEffect(Effect.sync(() => {
+              vi.stubGlobal("fetch", polyfill)
+              return new Uint8Array([1])
+            }))
+          ),
+          HttpClient.execute,
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideService(FetchHttpClient.StreamBodyFallback, "buffer"),
+          Effect.provideService(HttpClient.SuppressRedirects, true)
+        )
+
+        assert.strictEqual(yield* response.text, "checked")
       }))
 
     it.effect("keeps supported request bodies streaming with duplex half", () =>

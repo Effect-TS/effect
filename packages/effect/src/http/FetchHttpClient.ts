@@ -120,10 +120,12 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
   if (request.headers.upgrade !== undefined) {
     return unsupported(request, "fetch cannot send an HTTP upgrade request")
   }
-  const fetch = Context.getOrUndefined(fiber.context, Fetch)
+  const customFetch = Context.getOrUndefined(fiber.context, Fetch)
+  // Resolved once, so the function checked below is the one that sends the request
+  const fetch = customFetch ?? globalThis.fetch
   const suppressRedirects = fiber.getRef(HttpClient.SuppressRedirects)
   // React Native's built-in fetch is an XMLHttpRequest polyfill that ignores `redirect`
-  if (suppressRedirects && ((fetch ?? globalThis.fetch) as { readonly polyfill?: unknown }).polyfill === true) {
+  if (suppressRedirects && (fetch as { readonly polyfill?: unknown } | undefined)?.polyfill === true) {
     return unsupported(request, "This fetch is a polyfill that cannot refuse redirects")
   }
   const options: globalThis.RequestInit = Context.getOrUndefined(fiber.context, RequestInit) ?? {}
@@ -148,7 +150,7 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
             signal: uploadController ? AbortSignal.any([signal, uploadController.signal]) : signal
           }
           if (suppressRedirects) init.redirect = "manual"
-          return fetch ? fetch(url, init) : globalThis.fetch(url, init)
+          return customFetch ? customFetch(url, init) : fetch.call(globalThis, url, init)
         },
         catch: (cause) =>
           new HttpClientError.HttpClientError({
