@@ -79,7 +79,7 @@
  * `by` attributes containing blocked URLs, and the entire `values` attribute
  * if any semicolon-separated item is blocked. These animation checks apply
  * regardless of `attributeName`. Scheme checks ignore case, ASCII controls
- * and spaces. Relative URLs and other schemes pass through unchanged.
+ * and spaces; relative URLs and other schemes pass through unchanged.
  *
  * The renderers never write attributes whose names start with `on` in any
  * casing. This applies to HTML, SVG, custom elements and head tags. Use
@@ -1127,11 +1127,9 @@ type AttributeValues<A> = {
 type Keys<A> = A extends unknown ? keyof A : never
 
 type InvalidAttributes<A> = {
-  readonly [
-    K in Keys<A> as K extends keyof AriaAttributes ? never
-      : K extends `aria-${string}` | `on${string}` ? K
-      : never
-  ]: K extends `on${string}` ? { readonly [P in elements.EventAttributeHint]: never } : never
+  readonly [K in Keys<A> & string as K extends elements.AttributeName<K> ? never : K]: K extends `on${string}`
+    ? Record<elements.EventAttributeHint, never>
+    : never
 }
 
 // ---------------------------------------------------------------------------

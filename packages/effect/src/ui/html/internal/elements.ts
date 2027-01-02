@@ -2,6 +2,7 @@
 
 import type { AriaAttributes } from "../Html.ts"
 
+// `Html.ts` declarations reference these types, so `@internal` would strip them from the published types.
 export type EventAttributeHint = "Use .on(event, message) for events"
 
 export type AttributeName<Name extends string> = Name extends `on${string}` ? EventAttributeHint
