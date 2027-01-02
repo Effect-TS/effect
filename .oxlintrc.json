@@ -51,6 +51,17 @@
       }]
     }
   }, {
+    // effect/ui/charts is pure math that runs in any host, so it imports nothing outside its own directory.
+    "files": ["packages/effect/src/ui/charts/**"],
+    "rules": {
+      "eslint/no-restricted-imports": ["error", {
+        "patterns": [{
+          "regex": "^(\\.\\./|[^.])",
+          "message": "effect/ui/charts imports nothing outside its own directory, so it runs on the server and in any host."
+        }]
+      }]
+    }
+  }, {
     // DOM instanceof checks fail across windows; use internal/dom.ts guards for nodes.
     "files": ["packages/effect/src/ui/kit/**"],
     "rules": {
