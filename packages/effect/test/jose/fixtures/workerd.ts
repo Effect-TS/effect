@@ -38,9 +38,6 @@ const resolve = () => runtime.runPromiseExit(Jwks.Jwks.use((jwks) => jwks.resolv
 export default {
   async fetch(request: Request): Promise<Response> {
     switch (new URL(request.url).pathname) {
-      case "/build":
-        await runtime.context()
-        return new Response("built")
       case "/abandon":
         // Responds while its fetch is in flight, which ends the work it started
         await new Promise<void>((started) => {
@@ -51,6 +48,7 @@ export default {
       case "/requests":
         return Response.json(requests)
       case "/finalizers":
+        await runtime.context()
         return Response.json(finalizers())
     }
     const exit = await resolve()

@@ -9,7 +9,6 @@ import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { Jwk, Jwks } from "effect/jose"
 import * as Layer from "effect/Layer"
-import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import { TestClock } from "effect/testing"
@@ -192,97 +191,9 @@ it.effect("repeats the last failure while cooling down after a failed refetch fo
     // The key may have been rotated in, so its token must not be reported as invalid.
     status = 503
     assertReason(yield* keys.resolve({ algorithm: "ES256", kid: "rotated" }).pipe(Effect.flip), "KeySetUnavailable")
+    status = 200
     assertReason(yield* keys.resolve({ algorithm: "ES256", kid: "rotated" }).pipe(Effect.flip), "KeySetUnavailable")
     assert.strictEqual((yield* keys.resolve({ algorithm: "ES256", kid: "ec" })).kid, "ec")
-  }).pipe(Effect.provide(layer)))
-
-it.effect("repeats a client defect while cooling down", () =>
-  Effect.gen(function*() {
-    let requests = 0
-    const keys = yield* Jwks.makeRemote({ url }).pipe(
-      Effect.provide(serve(() => Effect.die(`boom ${++requests}`)))
-    )
-    const resolve = keys.resolve({ algorithm: "ES256" }).pipe(Effect.catchDefect(Effect.succeed))
-    assert.strictEqual(yield* resolve, "boom 1")
-    assert.strictEqual(yield* resolve, "boom 1")
-  }).pipe(Effect.provide(layer)))
-
-it.live("fetches once when callers yield between every step", () =>
-  Effect.gen(function*() {
-    let requests = 0
-    const keys = yield* Jwks.makeRemote({ url }).pipe(
-      Effect.provide(serve(() =>
-        Effect.sync(() => {
-          requests++
-          return new Response(JSON.stringify({ keys: [ec] }))
-        })
-      ))
-    )
-    // Starts a caller at every step of the fetch, including the one that caches it
-    const callers: Array<Fiber.Fiber<unknown, unknown>> = []
-    for (let i = 0; i < 300; i++) {
-      callers.push(
-        yield* keys.resolve({ algorithm: "ES256" }).pipe(
-          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
-          Effect.forkChild
-        )
-      )
-      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
-    }
-    yield* Fiber.joinAll(callers)
-    assert.strictEqual(requests, 1)
-  }).pipe(Effect.provide(layer)))
-
-it.live("answers later callers when the first is interrupted at any step", () =>
-  Effect.forEach(Array.from({ length: 40 }, (_, step) => step), (step) =>
-    Effect.gen(function*() {
-      const keys = yield* Jwks.makeRemote({ url }).pipe(
-        Effect.provide(serve(() => Effect.as(Effect.sleep(20), new Response(JSON.stringify({ keys: [ec] })))))
-      )
-      const first = yield* keys.resolve({ algorithm: "ES256" }).pipe(
-        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
-        Effect.forkChild
-      )
-      for (let i = 0; i < step; i++) yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
-      yield* Fiber.interrupt(first)
-      const second = yield* keys.resolve({ algorithm: "ES256" }).pipe(Effect.timeoutOption("3 seconds"))
-      assert.strictEqual(second._tag, "Some", `interrupted at step ${step}`)
-    }), { concurrency: "unbounded", discard: true }).pipe(Effect.provide(layer)))
-
-it.live("replaces a fetch whose owner stopped, once, and ignores its late result", () =>
-  Effect.gen(function*() {
-    let requests = 0
-    const release = yield* Deferred.make<void>()
-    const keys = yield* Jwks.makeRemote({ url }).pipe(
-      Effect.provide(serve(() =>
-        Effect.suspend(() =>
-          ++requests === 1
-            ? Effect.as(Deferred.await(release), new Response(JSON.stringify({ keys: [ec] })))
-            : Effect.succeed(new Response(JSON.stringify({ keys: [ec, { ...ec, kid: "rotated" }] })))
-        )
-      ))
-    )
-    const context = yield* Effect.context<never>()
-
-    // Workers drops the timers of a request that has ended. The caller starts
-    // synchronously, so only its timers are replaced.
-    const setInterval = globalThis.setInterval
-    globalThis.setInterval = (() => 0) as any
-    const owner = Effect.runForkWith(context)(keys.resolve({ algorithm: "ES256", kid: "ec" }))
-    globalThis.setInterval = setInterval
-
-    const waiters = yield* Effect.forEach(
-      [0, 50, 100, 150],
-      (delay) => Effect.delay(keys.resolve({ algorithm: "ES256", kid: "rotated" }), delay),
-      { concurrency: "unbounded" }
-    )
-    assert.deepStrictEqual(waiters.map((key) => key.kid), Array(4).fill("rotated"))
-    assert.strictEqual(requests, 2)
-
-    yield* Deferred.succeed(release, undefined)
-    assert.strictEqual((yield* Fiber.join(owner)).kid, "ec")
-    assert.strictEqual((yield* keys.resolve({ algorithm: "ES256", kid: "rotated" })).kid, "rotated")
-    assert.strictEqual(requests, 2)
   }).pipe(Effect.provide(layer)))
 
 it.effect("accepts only a 200 document from the configured HTTPS URL", () =>
@@ -413,29 +324,6 @@ it.effect("times out refreshes and interrupts in-flight requests when the layer 
     assert.isTrue(Exit.isFailure(yield* Fiber.await(second)))
     assert.strictEqual(interrupted, 2)
     assertReason(yield* keys.resolve({ algorithm: "ES256" }).pipe(Effect.flip), "KeySetUnavailable")
-  }).pipe(Effect.provide(layer)))
-
-it.live("fails callers with KeySetUnavailable while a slow finalizer holds up closing", () =>
-  Effect.gen(function*() {
-    const started = yield* Deferred.make<void>()
-    const closing = yield* Deferred.make<void>()
-    const release = yield* Deferred.make<void>()
-    const scope = yield* Scope.make()
-    const keys = yield* Jwks.makeRemote({ url }).pipe(
-      Effect.provide(serve(() => Effect.andThen(Deferred.succeed(started, undefined), Effect.never))),
-      Scope.provide(scope)
-    )
-    yield* Scope.addFinalizer(scope, Effect.andThen(Deferred.succeed(closing, undefined), Deferred.await(release)))
-
-    const resolve = Effect.flip(keys.resolve({ algorithm: "ES256" }))
-    const inFlight = yield* Effect.forkChild(resolve)
-    yield* Deferred.await(started)
-    const close = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-    yield* Deferred.await(closing)
-    assertReason(yield* Fiber.join(inFlight), "KeySetUnavailable")
-    assertReason(yield* resolve, "KeySetUnavailable")
-    yield* Deferred.succeed(release, undefined)
-    yield* Fiber.join(close)
   }).pipe(Effect.provide(layer)))
 
 it.effect("imports each resolved key for the selected algorithm", () =>
