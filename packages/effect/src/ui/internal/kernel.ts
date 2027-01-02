@@ -56,6 +56,10 @@ export interface Host<N = any> {
       attrs: Readonly<Record<string, string>>
     ) => Readonly<Record<string, string>>)
     | undefined
+  /** Reconcile opaque contents after old children leave and before new ones enter. */
+  readonly patchContent?:
+    | ((node: N, previous: Readonly<Record<string, unknown>>, props: Readonly<Record<string, unknown>>) => void)
+    | undefined
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
   readonly form?: ((node: N) => void) | undefined
@@ -1729,6 +1733,7 @@ const setProps = (
   node: unknown,
   props: Readonly<Record<string, unknown>>
 ): void => {
+  host.patchContent?.(node, View.noFields, props)
   for (const name in props) host.setProp(node, name, props[name])
 }
 
@@ -2064,7 +2069,12 @@ const patchElement = (
   const views = view.children
   const olds = rec.kids
   if (dev && views.length > 1) checkKeys(inst.path, views)
-  if (olds === undefined) {
+  if (olds === undefined || views.length === 0) {
+    if (olds !== undefined) {
+      removeAll(inst, node, olds)
+      rec.kids = undefined
+    }
+    if (prev.props !== view.props) host.patchContent?.(node, prev.props, view.props)
     if (views.length > 0) {
       const kids: Array<Rec> = new Array(views.length)
       for (let index = 0; index < views.length; index++) {
@@ -2072,9 +2082,6 @@ const patchElement = (
       }
       rec.kids = kids
     }
-  } else if (views.length === 0) {
-    removeAll(inst, node, olds)
-    rec.kids = undefined
   } else if (views.length === 1 && olds.length === 1) {
     const old = olds[0]!
     const next = views[0]!

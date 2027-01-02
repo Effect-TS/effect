@@ -1,5 +1,12 @@
 /** Shared HTML element rules for the browser host and server serializer. */
 
+/** A string property or a record passed to a builder cannot supply this key. */
+export const innerHtml = Symbol()
+
+/** @internal */
+export const htmlOf = (props: Readonly<Record<string, unknown>>): string | undefined =>
+  (props as { readonly [innerHtml]?: string })[innerHtml]
+
 /** @internal */
 export const svgTags = [
   "svg",
@@ -29,7 +36,13 @@ export const svgTags = [
   "foreignObject"
 ] as const
 
-/** @internal */
-export const isCustomTag = (tag: string): boolean => tag.includes("-")
+/**
+ * Hyphenated SVG and MathML names are reserved even in the HTML namespace.
+ *
+ * @internal
+ */
+export const isCustomTag = (tag: string): boolean =>
+  tag.includes("-") && /^[a-z]/.test(tag) && !/[A-Z\t\n\f\r \0/>]/.test(tag) &&
+  !/^(annotation-xml|color-profile|font-face(-src|-uri|-format|-name)?|missing-glyph)$/.test(tag)
 
 export { asciiLower, attributeName } from "../../internal/attributeName.ts"

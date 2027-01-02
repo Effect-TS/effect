@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, expect, it } from "@effect/vitest"
 import {
+  Cause,
   Clock,
   Context,
   Deferred,
@@ -810,6 +811,25 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     }))
 
+  it.effect("rejects raw options in a controlled select before serving the wrong value", () =>
+    Effect.gen(function*() {
+      for (const target of ["label", "before", "after"]) {
+        const Page = Html.component({ name: "RawOptions", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: () => null,
+          view: (h) =>
+            h.el("SELECT").prop("value", "b").children(
+              h.option(target === "after" ? "b" : "a"),
+              target === "label"
+                ? h.option(h.span.pipe(Html.innerHtmlUnsafe("b")))
+                : h.div.pipe(Html.innerHtmlUnsafe("<option selected>a</option>"))
+            )
+        })
+        const cause = yield* HtmlServer.renderToHtml(Page, {}).pipe(Effect.sandbox, Effect.flip)
+        assert.include(Cause.pretty(cause), target === "label" ? "explicit value" : "hide options")
+      }
+    }))
+
   it.effect("selects only the first matching option in a controlled select", () =>
     Effect.gen(function*() {
       const Page = Html.component({
@@ -822,8 +842,10 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) =>
           h.div.children(
             h.select.value("b").children(
+              h.button(h.datalist(h.option("b")), h.el("selectedcontent").children(h.option("b"))),
+              h.optgroup(h.div(h.optgroup(h.option("b")))),
               h.option.attr("value", "a").children("A"),
-              h.option.attr("value", "b").children("B one"),
+              h.optgroup(h.div(h.option.attr("value", "b").children(h.span.pipe(Html.innerHtmlUnsafe("B one"))))),
               h.option.attr("value", "b").children("B two")
             ),
             h.select.value("a b").children(
@@ -837,11 +859,10 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
-        "<!--[/DuplicateOptions--><div>" +
-          "<select><option value=\"a\">A</option><option value=\"b\" selected>B one</option><option value=\"b\">B two</option></select>" +
-          "<select><option selected> \ta\n<script>0</script>  b\r </option><option>a b</option></select>" +
-          "</div><!--]/DuplicateOptions-->"
+      const app = yield* container(rendered.html)
+      assert.deepStrictEqual(
+        Array.from(app.querySelectorAll("option[selected]"), (option) => option.innerHTML),
+        ["<span>B one</span>", " \ta\n<script>0</script>  b\r "]
       )
     }))
 

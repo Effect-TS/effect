@@ -6,12 +6,12 @@
  */
 // @vitest-environment happy-dom
 /// <reference types="vitest/importMeta" />
-import type { Html } from "effect/ui/html"
+import { Html } from "effect/ui/html"
 
 // Pass plain text straight to .children. Effect UI creates text nodes in the
-// browser and escapes the text on the server. Neither Pagefind nor Shiki
-// needs prop("innerHTML"). Today it injects HTML on browser mount, renders
-// nothing on the server and leaves the element empty after hydration.
+// browser and escapes the text on the server. Prefer structured views when
+// the producer exposes matches, tokens or a tree. Built-in elements ignore
+// innerHTML and outerHTML in prop and props.
 //
 // Pagefind escapes only < and > in decoded page text, then wraps each match in
 // <mark>. Split before decoding so even &lt;mark&gt; in the page stays text.
@@ -62,10 +62,20 @@ export const HighlightedCode = <Msg>(h: Html.H<Msg>, tokens: ReadonlyArray<Token
 // (pre, code, span) and properties (class, style). Accept only classes and
 // style values from the trusted palette. Render text leaves as strings.
 
+// A CMS may supply only HTML. Sanitize untrusted input before it reaches
+// this view, including URLs. Effect UI emits the string verbatim on the
+// server, so it must be valid markup for this container. The renderer's
+// URL checks do not apply inside it.
+//
+// Set attributes, events and refs first. The result is a finished element
+// whose entire contents belong to the CMS. Pass the same HTML on both
+// sides so hydration can keep the server nodes without rewriting them.
+export const ArticleBody = <Msg>(h: Html.H<Msg>, sanitizedHtml: string) =>
+  h.div.class("prose").pipe(Html.innerHtmlUnsafe(sanitizedHtml))
+
 if (import.meta.vitest) {
   const { assert, it } = await import("@effect/vitest")
   const { Effect, Schema } = await import("effect")
-  const { Html } = await import("effect/ui/html")
   const { ssr } = await import("effect/ui/html/testing")
   const { TestHost } = await import("effect/ui/testing")
 

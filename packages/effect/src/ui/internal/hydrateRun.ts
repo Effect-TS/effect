@@ -73,6 +73,7 @@ const methods = [
   "createElement",
   "createText",
   "setAttr",
+  "patchContent",
   "setProp",
   "made",
   "insert"

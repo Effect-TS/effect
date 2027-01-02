@@ -239,6 +239,58 @@ const Gated = Component.provide(
 )
 
 describe("HtmlHydrate", () => {
+  it.effect("switches between raw HTML and managed children after mount and hydration", () =>
+    Effect.gen(function*() {
+      const Body = Html.component({
+        name: "Body",
+        props: Schema.Struct({ raw: Schema.Boolean, text: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: () => null,
+        view: (h) => {
+          const { raw, text } = h.props
+          const name: string = "outerHTML"
+          const record: Record<string, string> = { innerHTML: `<i>${text}</i>`, title: text }
+          return h.section(
+            raw ? h.div().class("prose").pipe(Html.innerHtmlUnsafe(text)) : h.div(h.span(text)),
+            h.el("p").prop(name, text).props(record).children(text)
+          )
+        }
+      })
+      const props = { raw: true, text: "<em>one</em>" }
+      const page = yield* HtmlServer.renderToHtml(Body, props)
+      assert.include(page.html, "<div class=\"prose\"><em>one</em></div><p>&lt;em&gt;one&lt;/em&gt;</p>")
+      const updates = [
+        [true, "<em>two</em>", "<em>two</em>"],
+        [false, "three", "<span>three</span>"],
+        [false, "four", "<span>four</span>"],
+        [true, "<b>five</b>", "<b>five</b>"]
+      ] as const
+      for (const hydrate of [false, true]) {
+        const app = yield* container(hydrate ? page.html : "")
+        const served = app.querySelector("em")
+        const root = hydrate
+          ? yield* HtmlHydrate.hydrateEffect(Body, props, app, page.state)
+          : yield* BrowserHost.mountEffect(Body, props, app)
+        yield* root.adopted
+        const div = app.querySelector("div")!
+        assert.strictEqual(div.innerHTML, props.text)
+        if (hydrate) assert.strictEqual(div.firstChild, served)
+        assert.strictEqual(app.querySelector("p")!.textContent, props.text)
+        for (const [raw, text, expected] of updates) {
+          root.setProps({ raw, text })
+          yield* tick
+          assert.strictEqual(app.querySelector("div"), div)
+          assert.strictEqual(div.innerHTML, expected)
+          const paragraph = app.querySelector("p")!
+          assert.strictEqual(paragraph.textContent, text)
+          assert.strictEqual(paragraph.title, text)
+        }
+      }
+    }))
+
   it.effect("adopts the fallback the server showed for a child that failed to start", () =>
     Effect.gen(function*() {
       const Boom = Html.component({

@@ -30,6 +30,7 @@ import {
   userProp,
   written
 } from "./internal/dom.ts"
+import { htmlOf } from "./internal/elements.ts"
 import * as late from "./internal/late.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
@@ -667,6 +668,12 @@ const between = (
         return base.setAttr(node, name, value, served ?? undefined)
       }
       base.setAttr(node, name, value)
+    },
+    patchContent(node, previous, props) {
+      const entry = building(node)
+      if (entry === undefined || entry.written) return base.patchContent!(node, previous, props)
+      // Adopt the whole subtree without walking or rewriting it.
+      if (htmlOf(props) !== undefined) entry.last = node.lastChild ?? undefined
     },
     setProp(node, name, value) {
       const entry = building(node)
