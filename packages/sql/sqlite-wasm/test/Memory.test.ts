@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Effect, Exit, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 
@@ -48,5 +48,22 @@ describe("Memory", () => {
       const snapshot = yield* SqliteClient.makeMemory({})
       yield* snapshot.import(yield* sql.export)
       assert.deepStrictEqual(yield* snapshot`SELECT * FROM child`, [])
+    }).pipe(Effect.provide(Reactivity.layer)))
+
+  it.effect.skipIf(!isBun)("fails streams with SqlError", () =>
+    Effect.gen(function*() {
+      const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-wasm"))
+      const sql = yield* SqliteClient.makeMemory({})
+
+      const invalid = yield* sql`SELEC 1`.stream.pipe(Stream.runDrain, Effect.flip)
+      assert.instanceOf(invalid, SqlError)
+      assert.strictEqual(invalid.reason.operation, "stream")
+
+      // The second row fails while the statement is being read.
+      const malformed = yield* sql`SELECT json(v) FROM (SELECT '1' AS v UNION ALL SELECT '{')`.stream.pipe(
+        Stream.runDrain,
+        Effect.flip
+      )
+      assert.instanceOf(malformed, SqlError)
     }).pipe(Effect.provide(Reactivity.layer)))
 })

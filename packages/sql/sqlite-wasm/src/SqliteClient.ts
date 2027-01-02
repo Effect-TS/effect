@@ -17,6 +17,7 @@
 import * as WaSqlite from "@effect/wa-sqlite"
 import SQLiteESMFactory from "@effect/wa-sqlite/dist/wa-sqlite.mjs"
 import { MemoryVFS } from "@effect/wa-sqlite/src/examples/MemoryVFS.js"
+import * as Cause from "effect/Cause"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
@@ -246,12 +247,14 @@ export const makeMemory = (
             }
           }
           return Stream.suspend(() => Stream.fromIteratorSucceed(stream()[Symbol.iterator]())).pipe(
+            Stream.catchCauseFilter(
+              Cause.findDefect,
+              (defect) =>
+                Stream.fail(new SqlError({ reason: classifyError(defect, "Failed to execute statement", "stream") }))
+            ),
             transformRows
               ? Stream.mapArray((chunk) => transformRows(chunk) as any)
-              : identity,
-            Stream.mapError((cause) =>
-              new SqlError({ reason: classifyError(cause, "Failed to execute statement", "stream") })
-            )
+              : identity
           )
         },
         export: Effect.try({
