@@ -126,6 +126,57 @@ describe("UiRpc", () => {
     )
   })
 
+  it.effect("a server: false derived query stays off the server render and the client fetches it once", () => {
+    const client = Layer.succeed(TodosClient, {
+      Health: () => Effect.succeed("up"),
+      Echo: (text: string) => Effect.succeed(text)
+    } as any)
+    class LiveEcho extends UiRpc.QueryService<LiveEcho>()("todos/LiveEcho", {
+      group: TodoRpcs,
+      client: TodosClient,
+      tag: "Echo",
+      staleTime: Infinity,
+      server: false
+    }) {}
+    const App = Html.component({
+      name: "App",
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: {
+        health: { query: Health, args: () => ({}) },
+        live: { query: LiveEcho, args: () => ({ payload: "live" }) }
+      }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        h.p(
+          AsyncResult.isSuccess(h.queries.health) ? h.queries.health.value : h.queries.health._tag,
+          " · ",
+          AsyncResult.isSuccess(h.queries.live) ? h.queries.live.value : h.queries.live._tag
+        )
+    })
+    return Effect.gen(function*() {
+      const rendered = yield* ssr(App, {})
+      assert.include(rendered.html, "<p>up · Initial</p>")
+      assert.deepStrictEqual(Object.keys(rendered.state["~query"] ?? {}), ["Health"])
+      assert.deepStrictEqual(rendered.misses, [])
+      assert.deepStrictEqual(
+        rendered.serverLog.filter((entry) => entry._tag === "FetchStarted").map((entry) => entry.query),
+        ["Health"]
+      )
+      yield* TestHost.settle
+      assert.strictEqual(rendered.container.querySelector("p")!.textContent, "up · live")
+      assert.deepStrictEqual(
+        rendered.root.fetches().map((entry) => [entry.query, entry.inWindow]),
+        [["todos/LiveEcho", false]]
+      )
+    }).pipe(
+      Effect.provide(Layer.mergeAll(Health.layer, LiveEcho.layer).pipe(Layer.provide(client))),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
   it.effect("a flat client receives the payload and the request's headers, ignoring a reused stream option", () => {
     class Flat extends Context.Service<Flat, RpcClient.RpcClient.Flat<TodoRpcs>>()("Flat") {}
     class Echo extends UiRpc.QueryService<Echo>()("Echo", {

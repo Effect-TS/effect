@@ -51,6 +51,7 @@ describe("QueryService", () => {
       ...target,
       endpoint: "get",
       refetchOnVisibility: false,
+      server: false,
       staleTime: (result, args) => {
         expect(result).type.toBe<
           | AsyncResult.Success<typeof Todo.Type, TodoNotFound | HttpApiClientError.HttpApiClientError>

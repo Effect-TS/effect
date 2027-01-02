@@ -47,6 +47,7 @@ describe("QueryService", () => {
       ...target,
       tag: "GetTodo",
       refetchOnVisibility: false,
+      server: false,
       staleTime: (result, args) => {
         expect(result).type.toBe<
           | AsyncResult.Success<Todo, TodoNotFound | UiRpc.UiRpcError>
@@ -190,7 +191,8 @@ describe("StreamService", () => {
     class WatchTodo extends UiRpc.StreamService<WatchTodo>()("WatchTodo", {
       ...target,
       tag: "WatchTodo",
-      refetchOnConnectivity: false
+      refetchOnConnectivity: false,
+      server: false
     }) {}
     expect(WatchTodo.changes({ id: 1 })).type.toBe<
       Stream.Stream<
