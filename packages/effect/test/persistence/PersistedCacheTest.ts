@@ -28,6 +28,24 @@ export const suiteWith = <R>(
   timeout: Duration.Input = "60 seconds"
 ) =>
   testApi.layer(layer, { timeout })(`PersistedCache (${storeId})`, (it) => {
+    it.effect("does not persist interrupted lookups", () =>
+      Effect.gen(function*() {
+        let invocations = 0
+        const cache = yield* PersistedCache.make((req: TTLRequest) =>
+          Effect.suspend(() =>
+            ++invocations === 1 ? Effect.interrupt : Effect.succeed(new User({ id: req.id, name: "John" }))
+          ), {
+          storeId: "interrupted",
+          timeToLive: () => 5000,
+          inMemoryTTL: () => 0
+        })
+
+        yield* Effect.exit(cache.get(new TTLRequest({ id: 1 })))
+        const user = yield* cache.get(new TTLRequest({ id: 1 }))
+
+        assert.deepStrictEqual(user, new User({ id: 1, name: "John" }))
+      }))
+
     it.effect("smoke test", () =>
       Effect.gen(function*() {
         const persistence = yield* Persistence.Persistence

@@ -1349,7 +1349,7 @@ export const persisted: {
             const prevComplete = entry.completeUnsafe
             entry.completeUnsafe = function(exit) {
               completed.add(entry)
-              toPersist.set(entry.request, exit as any)
+              if (!Exit.hasInterrupts(exit)) toPersist.set(entry.request, exit as any)
               prevComplete(exit)
             }
             leftover.push(entry)
