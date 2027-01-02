@@ -953,6 +953,26 @@ describe("PubSub", () => {
       assert.deepStrictEqual(second.pollUnsafe(), Exit.succeed([2, 3, 4]))
     }))
 
+  it.effect("takeBetween delivers returned messages before the final one when a waiting take is interrupted", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const subscription = yield* PubSub.subscribe(pubsub)
+      const batch = yield* Effect.forkChild(PubSub.takeBetween(subscription, 3, 3), { startImmediately: true })
+      yield* PubSub.publishAll(pubsub, [1, 2])
+      const first = yield* Effect.forkChild(
+        Effect.gen(function*() {
+          const message = yield* PubSub.take(subscription)
+          second.interruptUnsafe()
+          yield* PubSub.end(pubsub, 0)
+          return [message, yield* PubSub.take(subscription), yield* PubSub.take(subscription)]
+        }),
+        { startImmediately: true }
+      )
+      const second = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+      yield* Fiber.interrupt(batch)
+      assert.deepStrictEqual(yield* Fiber.join(first), [1, 2, 0])
+    }))
+
   it.effect("takeBetween hands returned messages to a take that is still registering", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {

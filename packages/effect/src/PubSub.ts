@@ -315,7 +315,6 @@ export interface Subscription<out A> extends Pipeable {
   readonly shutdownFlag: MutableRef.MutableRef<boolean>
   readonly strategy: PubSub.Strategy<any>
   readonly replayWindow: PubSub.ReplayWindow<A>
-  readonly returned: MutableList.MutableList<any>
   readonly ended: MutableRef.MutableRef<Option.Option<any>>
 }
 
@@ -1339,7 +1338,8 @@ const unsubscribe = <A>(self: Subscription<A>): Effect.Effect<void> =>
             self.subscribers.delete(self.subscription)
             self.subscription.unsubscribe()
             self.replayWindow.close()
-            MutableList.clear(self.returned)
+            const returned = getReturned(self)
+            if (returned) MutableList.clear(returned)
             self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
           })
         ),
@@ -1389,8 +1389,9 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
     if (self.replayWindow.remaining > 0) {
       return internalEffect.deliverExit(core.exitSucceed(self.replayWindow.take()!), fiber)
     }
-    if (self.returned.length > 0) {
-      return internalEffect.deliverExit(core.exitSucceed(MutableList.take(self.returned) as A), fiber)
+    const returned = getReturned(self)
+    if (returned && returned.length > 0 && self.pollers.length === 0) {
+      return internalEffect.deliverExit(core.exitSucceed(MutableList.take(returned) as A), fiber)
     }
     const message = self.pollers.length === 0
       ? self.subscription.poll()
@@ -1459,7 +1460,10 @@ const takeAvailable = <A>(
   held: HeldMessages<A> | undefined
 ): Effect.Effect<Array<A>> => {
   taken = appendAll(taken, self.replayWindow.takeN(max - taken.length))
-  if (self.returned.length > 0) taken = appendAll(taken, MutableList.takeN(self.returned, max - taken.length))
+  const returned = getReturned(self)
+  if (returned && self.pollers.length === 0) {
+    taken = appendAll(taken, MutableList.takeN(returned, max - taken.length))
+  }
   const polled = self.pollers.length === 0 && taken.length < max
     ? self.subscription.pollUpTo(max - taken.length)
     : []
@@ -1467,10 +1471,10 @@ const takeAvailable = <A>(
     taken = appendAll(taken, polled)
     self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
   }
-  if (taken.length < min && Option.isSome(self.ended.current) && self.subscription.isEmpty()) {
+  if (taken.length < min && onlyFinalMessageLeft(self)) {
     // Only the final message is left. Add its copies in the step that delivers
     // them, as an interruption must not return them to the subscription.
-    while (taken.length < min) taken.push(self.ended.current.value)
+    while (taken.length < min) taken.push(Option.getOrThrow(self.ended.current))
   }
   if (taken.length >= min) {
     // Deliver in the step that removed the messages, as an interruption before
@@ -1512,18 +1516,54 @@ const returnHeldMessages: <A>(held: HeldMessages<A>) => Effect.Effect<never> = c
   }
 })
 
+// Messages returned by interrupted takes, which are read before those of the
+// backing subscription. They are stored on the waiting takes, as these belong to
+// the same subscription and the field is not part of the `Subscription` type.
+interface Pollers<A> extends MutableList.MutableList<Deferred.Deferred<A>> {
+  returned?: MutableList.MutableList<A>
+}
+
+const getReturned = <A>(self: Subscription<A>): MutableList.MutableList<A> | undefined =>
+  (self.pollers as Pollers<A>).returned
+
+const returnedSize = (self: Subscription<any>): number => getReturned(self)?.length ?? 0
+
+const onlyFinalMessageLeft = (self: Subscription<any>): boolean =>
+  Option.isSome(self.ended.current) && self.subscription.isEmpty() && returnedSize(self) === 0
+
 const returnMessages = <A>(self: Subscription<A>, messages: Array<A>): void => {
   if (messages.length === 0 || self.shutdownFlag.current) return
-  // A resumed take can publish, take or end the `PubSub` right away. Reserve the
-  // waiting takes and store the other messages first, to keep the order.
-  const pollers = MutableList.takeN(self.pollers, messages.length)
-  MutableList.prependAllUnsafe(self.returned, messages.slice(pollers.length), true)
-  let delivered = 0
-  for (const poller of pollers) {
-    // An earlier take can interrupt a later one, which then rejects its message.
-    if (Deferred.doneUnsafe(poller, Exit.succeed(messages[delivered]))) delivered++
+  const returned = (self.pollers as Pollers<A>).returned ??= MutableList.make<A>()
+  MutableList.prependAllUnsafe(returned, messages, true)
+  handOffReturned(self, returned)
+}
+
+const handOffReturned = <A>(self: Subscription<A>, returned: MutableList.MutableList<A>): void => {
+  // A resumed take can publish to or end the `PubSub` right away. Hide the other
+  // waiting takes from it, so that they receive the returned messages first.
+  removeSubscribers(self.subscribers, self.subscription, self.pollers)
+  try {
+    while (returned.length > 0 && self.pollers.length > 0) {
+      const poller = MutableList.take(self.pollers) as Deferred.Deferred<A>
+      Deferred.doneUnsafe(poller, Exit.succeed(MutableList.take(returned) as A))
+    }
+  } finally {
+    if (self.pollers.length > 0) {
+      // Messages are only left if a fiber observer threw.
+      if (returned.length > 0) handOffReturned(self, returned)
+      else resumePollers(self)
+    }
   }
-  returnMessages(self, messages.slice(delivered, pollers.length))
+}
+
+// Registers the waiting takes again, and delivers what they missed meanwhile.
+const resumePollers = <A>(self: Subscription<A>): void => {
+  addSubscribers(self.subscribers, self.subscription, self.pollers)
+  self.strategy.completePollersUnsafe(self.pubsub, self.subscribers, self.subscription, self.pollers)
+  while (self.pollers.length > 0 && onlyFinalMessageLeft(self)) {
+    const poller = MutableList.take(self.pollers) as Deferred.Deferred<A>
+    Deferred.doneUnsafe(poller, Exit.succeed(Option.getOrThrow(self.ended.current)))
+  }
 }
 
 // Avoids copying `that` when `self` is empty.
@@ -1539,16 +1579,13 @@ const pollForItem = <A>(self: Subscription<A>) =>
   internalEffect.callbackNoSignal<A>((resume) => {
     if (self.shutdownFlag.current) return resume(Effect.interrupt)
     // Other takers may still be waiting for messages buffered before the end.
-    if (Option.isSome(self.ended.current) && self.subscription.isEmpty()) {
-      return resume(Effect.succeed(self.ended.current.value))
+    if (onlyFinalMessageLeft(self)) {
+      return resume(Effect.succeed(Option.getOrThrow(self.ended.current)))
     }
     const deferred = Deferred.makeUnsafe<A>()
-    let set = self.subscribers.get(self.subscription)
-    if (!set) {
-      set = new Set()
-      self.subscribers.set(self.subscription, set)
-    }
-    set.add(self.pollers)
+    // Returned messages are being handed out, which registers the remaining takes
+    // when it is done.
+    if (returnedSize(self) === 0) addSubscribers(self.subscribers, self.subscription, self.pollers)
     MutableList.append(self.pollers, deferred)
     // When others are waiting, any available messages are already being handed
     // out. Doing so here too would grow the stack with every waiter.
@@ -1562,11 +1599,7 @@ const pollForItem = <A>(self: Subscription<A>) =>
     }
     if (deferred.effect) return resume(deferred.effect)
     deferred.resumes = [resume]
-    return Effect.sync(() => {
-      // Reject messages from a hand-off that already reserved this take.
-      deferred.effect = Effect.interrupt
-      MutableList.remove(self.pollers, deferred)
-    })
+    return Effect.sync(() => MutableList.remove(self.pollers, deferred))
   }, self)
 
 /**
@@ -1730,7 +1763,7 @@ export const remaining = <A>(self: Subscription<A>): Effect.Effect<number> =>
   Effect.suspend(() =>
     self.shutdownFlag.current
       ? Effect.interrupt
-      : Effect.succeed(self.subscription.size() + self.replayWindow.remaining + self.returned.length)
+      : Effect.succeed(self.subscription.size() + self.replayWindow.remaining + returnedSize(self))
   )
 
 /**
@@ -1767,7 +1800,7 @@ export const remainingUnsafe = <A>(self: Subscription<A>): Option.Option<number>
   if (self.shutdownFlag.current) {
     return Option.none()
   }
-  return Option.some(self.subscription.size() + self.replayWindow.remaining + self.returned.length)
+  return Option.some(self.subscription.size() + self.replayWindow.remaining + returnedSize(self))
 }
 
 // -----------------------------------------------------------------------------
@@ -1782,10 +1815,11 @@ const addSubscribers = <A>(
   subscription: PubSub.BackingSubscription<A>,
   pollers: MutableList.MutableList<Deferred.Deferred<A>>
 ) => {
-  if (!subscribers.has(subscription)) {
-    subscribers.set(subscription, new Set())
+  let set = subscribers.get(subscription)
+  if (!set) {
+    set = new Set()
+    subscribers.set(subscription, set)
   }
-  const set = subscribers.get(subscription)!
   set.add(pollers)
 }
 
@@ -2571,8 +2605,6 @@ class SubscriptionImpl<in out A> implements Subscription<A> {
   readonly shutdownFlag: MutableRef.MutableRef<boolean>
   readonly strategy: PubSub.Strategy<A>
   readonly replayWindow: PubSub.ReplayWindow<A>
-  // Messages returned by interrupted takes, which are read before newer ones.
-  readonly returned = MutableList.make<A>()
   readonly ended: MutableRef.MutableRef<Option.Option<A>>
 
   constructor(
