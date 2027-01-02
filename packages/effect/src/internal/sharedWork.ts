@@ -1,7 +1,9 @@
 import * as Cause from "../Cause.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
+import * as Fiber from "../Fiber.ts"
 import type * as Scope from "../Scope.ts"
+import * as effect from "./effect.ts"
 
 const interval = 250
 const maxMissed = 4
@@ -11,6 +13,7 @@ interface Entry<A, E> {
   exit: Exit.Exit<A, E> | undefined
   // The run that replaced this one after its owner stopped ticking
   next: Entry<A, E> | undefined
+  readonly fiber: Fiber.Fiber<A, E>
   readonly waiters: Set<() => void>
 }
 
@@ -38,29 +41,40 @@ export const make = <A, E>(options: {
 }) => {
   let current: Entry<A, E> | undefined
 
-  // Must run uninterruptibly, so an entry always has a fiber that settles it
-  const start = (work: Effect.Effect<A, E>): Effect.Effect<Entry<A, E>> =>
-    Effect.suspend(() => {
-      const entry: Entry<A, E> = { tick: 0, exit: undefined, next: undefined, waiters: new Set() }
-      const timer = setInterval(() => entry.tick++, interval)
-      ;(timer as any).unref?.()
-      if (current !== undefined) current.next = entry
-      current = entry
-      return Effect.map(Effect.forkIn(work, options.scope, { uninterruptible: false }), (fiber) => {
-        // Unlike `Effect.onExit`, an observer also sees a fiber that a closed
-        // scope interrupts before it starts
-        fiber.addObserver((exit) => {
-          clearInterval(timer)
-          entry.exit = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? options.closed : exit
-          if (current === entry) {
-            current = undefined
-            options.onExit(entry.exit)
-          }
-          entry.waiters.forEach((resume) => resume())
-        })
-        return entry
-      })
+  // Synchronous, so no yield or interruption can come between a caller's
+  // decision to start, the claim, and the fork that settles it
+  const start = (work: Effect.Effect<A, E>): Entry<A, E> => {
+    const fiber = effect.forkUnsafe(effect.getCurrentFiber()!, work, false, true)
+    const entry: Entry<A, E> = { tick: 0, exit: undefined, next: undefined, fiber, waiters: new Set() }
+    let restored = false
+    const timer = setInterval(() => {
+      entry.tick++
+      // Replaced, but alive after all, so the scope must interrupt it again
+      if (entry.next !== undefined && !restored) {
+        restored = true
+        Fiber.runIn(fiber, options.scope)
+      }
+    }, interval)
+    ;(timer as any).unref?.()
+    if (current !== undefined) {
+      current.next = entry
+      // The fiber of an ended request never exits, so it cannot do this itself
+      effect.scopeRemoveFinalizerUnsafe(options.scope, current.fiber)
+    }
+    current = entry
+    fiber.addObserver((exit) => {
+      clearInterval(timer)
+      entry.exit = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? options.closed : exit
+      if (current === entry) {
+        current = undefined
+        options.onExit(entry.exit)
+      }
+      entry.waiters.forEach((resume) => resume())
     })
+    // Interrupts the fiber before it starts if the scope is closed
+    Fiber.runIn(fiber, options.scope)
+    return entry
+  }
 
   // Resolves when the entry has an exit, or its owner stops ticking
   const settled = (entry: Entry<A, E>) =>
@@ -87,15 +101,18 @@ export const make = <A, E>(options: {
       })
     })
 
-  const run = (work: Effect.Effect<A, E>): Effect.Effect<A, E> =>
-    Effect.uninterruptibleMask((restore) => {
-      const wait = (entry: Entry<A, E>): Effect.Effect<A, E> =>
-        Effect.flatMap(restore(settled(entry)), () => {
-          if (entry.exit !== undefined) return entry.exit
-          return entry.next !== undefined ? wait(entry.next) : Effect.flatMap(start(work), wait)
-        })
-      return Effect.suspend(() => current !== undefined ? wait(current) : Effect.flatMap(start(work), wait))
-    })
+  /**
+   * `skip` can answer without the work. It is called in the same step as the
+   * claim, so what it decides on cannot change before the work starts.
+   */
+  const run = <B = never>(
+    work: Effect.Effect<A, E>,
+    skip?: () => Effect.Effect<B, E> | undefined
+  ): Effect.Effect<A | B, E> => {
+    const wait = (entry: Entry<A, E>): Effect.Effect<A, E> =>
+      Effect.flatMap(settled(entry), () => entry.exit ?? wait(entry.next ?? start(work)))
+    return Effect.suspend((): Effect.Effect<A | B, E> => skip?.() ?? wait(current ?? start(work)))
+  }
 
   return { run, isPending: () => current !== undefined }
 }

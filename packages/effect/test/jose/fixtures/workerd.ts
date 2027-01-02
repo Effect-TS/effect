@@ -1,8 +1,10 @@
+import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import { Jwks } from "effect/jose"
 import * as Layer from "effect/Layer"
 import * as ManagedRuntime from "effect/ManagedRuntime"
+import type * as Scope from "effect/Scope"
 import { es256PublicJwk } from "../utils.ts"
 
 let requests = 0
@@ -14,9 +16,18 @@ const fetch: any = async () => {
   return Response.json({ keys: [es256PublicJwk] })
 }
 
+let scope: Scope.Scope
+const finalizers = () => scope.state._tag === "Open" ? scope.state.finalizers?.size ?? 1 : 0
+
 // The isolate, and so this key set, is shared by every request
 const runtime = ManagedRuntime.make(
-  Jwks.layerRemote({ url: "https://issuer.example/keys" }).pipe(
+  Layer.effect(
+    Jwks.Jwks,
+    Effect.gen(function*() {
+      scope = yield* Effect.scope
+      return yield* Jwks.makeRemote({ url: "https://issuer.example/keys", timeToLive: 1 })
+    })
+  ).pipe(
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))
   )
@@ -39,6 +50,8 @@ export default {
         return new Response("abandoned")
       case "/requests":
         return Response.json(requests)
+      case "/finalizers":
+        return Response.json(finalizers())
     }
     const exit = await resolve()
     return new Response(Exit.isSuccess(exit) ? "resolved" : String(exit.cause))

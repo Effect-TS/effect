@@ -54,9 +54,16 @@ describe("Jwks.makeRemote on workerd", () => {
   it.live("fetches again when the request that started the fetch has ended", () =>
     Effect.gen(function*() {
       const get = yield* makeWorker
-      assert.strictEqual(yield* get("/abandon"), "abandoned")
-      const later = yield* Effect.all([get("/a"), get("/b")], { concurrency: 2 })
-      assert.deepStrictEqual(later, ["resolved", "resolved"])
-      assert.strictEqual(yield* get("/requests"), "2")
+      const finalizers = yield* get("/finalizers")
+      for (const requests of ["2", "4"]) {
+        assert.strictEqual(yield* get("/abandon"), "abandoned")
+        const later = yield* Effect.all([get("/a"), get("/b")], { concurrency: 2 })
+        assert.deepStrictEqual(later, ["resolved", "resolved"])
+        assert.strictEqual(yield* get("/requests"), requests)
+        // The ended request's fiber never exits, so the scope must not keep it
+        assert.strictEqual(yield* get("/finalizers"), finalizers)
+        // Lets the key set expire
+        yield* Effect.sleep(30)
+      }
     }), 30_000)
 })

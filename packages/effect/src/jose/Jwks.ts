@@ -387,7 +387,7 @@ export const makeRemote = Effect.fnUntraced(function*(
   // and retries after a failure. It repeats the last failure, if there was one,
   // and otherwise returns `undefined`.
   const refresh = (now: number, stale?: Snapshot) =>
-    Effect.suspend((): Effect.Effect<Snapshot | undefined, JoseError.JoseError> => {
+    shared.run(fetch, (): Effect.Effect<Snapshot | undefined, JoseError.JoseError> | undefined => {
       if (closed) return closedExit
       if (cache !== undefined && cache !== stale && cache.expiresAt > now) return Effect.succeed(cache)
       if (
@@ -395,7 +395,6 @@ export const makeRemote = Effect.fnUntraced(function*(
       ) {
         return lastFailure ?? Effect.succeed(undefined)
       }
-      return shared.run(fetch)
     })
 
   const resolve = (selection: Selection) =>
