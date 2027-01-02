@@ -219,7 +219,9 @@ export const makeUndici = Effect.gen(function*() {
           body,
           // leave timeouts to Effect.timeout etc
           headersTimeout: 60 * 60 * 1000,
-          bodyTimeout: 0
+          bodyTimeout: 0,
+          // Turns off a dispatcher's redirect interceptor.
+          ...(fiber.getRef(Client.FollowRedirectsEnabled) ? undefined : { maxRedirections: 0 })
         }
         if (request.headers.upgrade !== undefined) {
           return dispatchUpgrade(dispatcher, request, signal, {

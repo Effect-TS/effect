@@ -155,6 +155,16 @@ const makeXmlHttpRequest = HttpClient.make(
           })
         )
       }
+      if (!fiber.getRef(HttpClient.FollowRedirectsEnabled)) {
+        return Effect.fail(
+          new HttpClientError.HttpClientError({
+            reason: new HttpClientError.TransportError({
+              request,
+              description: "XMLHttpRequest cannot send a request without following redirects"
+            })
+          })
+        )
+      }
       const xhr = Context.getOrElse(
         fiber.context,
         XMLHttpRequest,

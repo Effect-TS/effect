@@ -251,6 +251,16 @@ const client = HttpClient.make((request, url, signal, fiber) => {
       }
     })
   if (signal.aborted) return Effect.fail(transportError(signal.reason))
+  if (!fiber.getRef(HttpClient.FollowRedirectsEnabled)) {
+    return Effect.fail(
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request,
+          description: "React Native cannot send a request without following redirects"
+        })
+      })
+    )
+  }
   const body = request.body
   if (body._tag !== "Stream") {
     const data = convert(
