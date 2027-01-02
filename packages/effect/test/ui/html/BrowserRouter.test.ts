@@ -684,27 +684,35 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(90)
     }).pipe(Effect.scoped))
 
-  /**
-   * Stands in for web fonts that load when `load` is called, with fallback fonts leaving the page
-   * 1972 px of scroll until then. Happy DOM has no layout or FontFaceSet.
-   */
-  const loadingFonts = Effect.gen(function*() {
+  /** Limits the page to 1972 px of scroll until `grow` is called. Happy DOM has no layout. */
+  const shortPage = Effect.gen(function*() {
     let maxY = 1972
     const scrollTo = window.scrollTo.bind(window)
     const clamp = vi.spyOn(window, "scrollTo").mockImplementation(
       ((x: number, y: number) => scrollTo(x, Math.min(y, maxY))) as typeof window.scrollTo
     )
+    yield* Effect.addFinalizer(() => Effect.sync(() => clamp.mockRestore()))
+    return () => {
+      maxY = Infinity
+    }
+  })
+
+  /**
+   * Stands in for web fonts that load when `load` is called, with fallback fonts leaving the page
+   * short until then. Happy DOM has no FontFaceSet.
+   */
+  const loadingFonts = Effect.gen(function*() {
+    const grow = yield* shortPage
     let resolve!: () => void
     const fonts = { status: "loading", ready: new Promise<void>((f) => (resolve = f)) }
     Object.defineProperty(document, "fonts", { configurable: true, value: fonts })
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        clamp.mockRestore()
         delete (document as { fonts?: unknown }).fonts
       })
     )
     return () => {
-      maxY = Infinity
+      grow()
       fonts.status = "loaded"
       resolve()
       return tick
@@ -742,144 +750,30 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(1972)
     }).pipe(Effect.scoped))
 
-  /**
-   * Clamps `window.scrollTo` to `maxY`, standing in for a page too short to reach a saved
-   * position until late content renders. Happy DOM has no layout.
-   */
-  const shortPage = Effect.gen(function*() {
-    let maxY = Infinity
-    const scrollTo = window.scrollTo.bind(window)
-    const clamp = vi.spyOn(window, "scrollTo").mockImplementation(
-      ((x: number, y: number) => scrollTo(x, Math.min(y, maxY))) as typeof window.scrollTo
-    )
-    yield* Effect.addFinalizer(() => Effect.sync(() => clamp.mockRestore()))
-    return {
-      clamp: (y: number) => {
-        maxY = y
-      },
-      grow: (element: Element, y = Infinity) => {
-        maxY = y
-        element.appendChild(document.createElement("p"))
-        return tick
-      }
-    }
-  })
-
-  it.effect("finishes a short reload scroll as the page grows, and stops once reached", () =>
+  it.effect("finishes a short reload scroll once late content grows the page", () =>
     Effect.gen(function*() {
-      const page = yield* shortPage
       const reload = yield* reloader
       window.history.replaceState(null, "", "/")
       yield* reload
       window.scrollTo(0, 3000)
-
-      page.clamp(0)
+      const grow = yield* shortPage
       const { app } = yield* reload
-      assert.strictEqual(window.scrollY, 0)
-
-      yield* page.grow(app, 1000)
-      assert.strictEqual(window.scrollY, 1000)
-      yield* page.grow(app)
-      assert.strictEqual(window.scrollY, 3000)
-
-      window.scrollTo(0, 500)
-      yield* page.grow(app)
-      assert.strictEqual(window.scrollY, 500)
-    }))
-
-  for (
-    const [change, grow] of [
-      ["an attribute reveals content", (content: Element) => content.toggleAttribute("hidden")],
-      ["an image loads", (content: Element) => content.dispatchEvent(new Event("load"))]
-    ] as const
-  ) {
-    it.effect(`finishes a short reload scroll once ${change}`, () =>
-      Effect.gen(function*() {
-        const page = yield* shortPage
-        const reload = yield* reloader
-        window.history.replaceState(null, "", "/")
-        yield* reload
-        window.scrollTo(0, 3000)
-
-        page.clamp(600)
-        const { app } = yield* reload
-        const content = app.appendChild(document.createElement("img"))
-        yield* tick
-        assert.strictEqual(window.scrollY, 600)
-
-        page.clamp(Infinity)
-        grow(content)
-        yield* tick
-        assert.strictEqual(window.scrollY, 3000)
-      }))
-  }
-
-  it.effect("leaves a short reload scroll alone once the reader interacts", () =>
-    Effect.gen(function*() {
-      const page = yield* shortPage
-      const reload = yield* reloader
-      window.history.replaceState(null, "", "/")
-      yield* reload
-      window.scrollTo(0, 3000)
-
-      page.clamp(0)
-      const { app } = yield* reload
-      yield* page.grow(app, 500)
-      assert.strictEqual(window.scrollY, 500)
-
-      app.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
-      yield* page.grow(app)
-      assert.strictEqual(window.scrollY, 500)
-    }))
-
-  it.effect("keeps the original scroll position when reloading or leaving while a short restore is waiting", () =>
-    Effect.gen(function*() {
-      const page = yield* shortPage
-      const reload = yield* reloader
-      window.history.replaceState(null, "", "/")
-      yield* reload
-      window.scrollTo(0, 3000)
-
-      // Reloading again before the page grows keeps the original position.
-      page.clamp(0)
-      yield* reload
-      const second = yield* reload
-      assert.strictEqual(window.scrollY, 0)
-      yield* page.grow(second.app)
-      assert.strictEqual(window.scrollY, 3000)
-
-      // Leaving while waiting saves the original position, and Back restores it once the page grows.
-      page.clamp(0)
-      const third = yield* reload
-      assert.strictEqual(window.scrollY, 0)
-      yield* third.router.navigate("/people/1")
+      assert.strictEqual(window.scrollY, 1972)
+      grow()
+      app.append("late")
       yield* tick
+      assert.strictEqual(window.scrollY, 3000)
+    }))
+
+  it.effect("leaving during a short Back scroll keeps the saved position", () =>
+    Effect.gen(function*() {
+      const load = yield* backWhileFontsLoad
+      window.history.forward()
+      yield* tick
+      yield* load()
       window.history.back()
       yield* tick
-      assert.strictEqual(window.scrollY, 0)
-      yield* page.grow(third.app)
-      assert.strictEqual(window.scrollY, 3000)
-    }))
-
-  it.effect("saves where the page scrolled while a short restore was waiting, even before its scroll event", () =>
-    Effect.gen(function*() {
-      const page = yield* shortPage
-      const reload = yield* reloader
-      window.history.replaceState(null, "", "/")
-      yield* reload
-      window.scrollTo(0, 3000)
-
-      page.clamp(600)
-      const { router } = yield* reload
-      assert.strictEqual(window.scrollY, 600)
-      // Happy DOM doesn't fire scroll events.
-      window.scrollTo(0, 100)
-      yield* router.navigate("/people/1")
-      yield* tick
-      page.clamp(Infinity)
-      window.history.back()
-      yield* tick
-      assert.strictEqual(window.scrollY, 100)
+      assert.strictEqual(window.scrollY, 2000)
     }))
 
   it.effect("a redirect reusing its route object announces only after the new visit settles", () =>

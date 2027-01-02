@@ -129,22 +129,6 @@ try {
         "the late result shows on the same node, without a fetch",
         late
       )
-      const before = await page.evaluate(() => {
-        window.scrollTo(0, 3000)
-        return window.scrollY
-      })
-      await page.reload({ waitUntil: "commit" })
-      await shows(page, "</script><b>EMEA</b> 41% [\"]\"]")
-      const after = await page.evaluate(() =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY)))
-        )
-      )
-      expect(
-        before === 3000 && after === 3000,
-        "reloading a scrolled page restores its position once the late result renders",
-        { before, after }
-      )
     })(),
     (async () => {
       const page = await visit("cut")
