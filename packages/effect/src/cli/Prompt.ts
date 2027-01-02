@@ -4130,6 +4130,7 @@ const handleToggleProcess = (input: Terminal.UserInput, state: ToggleState) => {
       return activate
     }
     case " ":
+    case "space":
     case "tab": {
       return state ? deactivate : activate
     }

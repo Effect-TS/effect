@@ -775,6 +775,16 @@ describe("Prompt.Toggle", () => {
       assert.isTrue(frames.some((frame) => frame.includes("on off")))
       assert.isFalse(frames.some((frame) => frame.includes("onoff")))
     }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("switches state with the space bar", () =>
+    Effect.gen(function*() {
+      yield* TestTerminal.inputKey("space")
+      yield* TestTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.Toggle({ message: "Enabled" }))
+
+      assert.isTrue(result)
+    }).pipe(Effect.provide(TestLayer)))
 })
 
 describe("Prompt.AutoComplete", () => {
