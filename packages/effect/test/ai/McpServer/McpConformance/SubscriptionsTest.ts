@@ -368,12 +368,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                       }
                       return new Proxy(target.subscription, {
                         get(backing, backingProperty, backingReceiver) {
-                          if (backingProperty !== "poll") {
+                          if (backingProperty !== "isEmpty") {
                             return Reflect.get(backing, backingProperty, backingReceiver)
                           }
                           return () => {
                             Deferred.doneUnsafe(waitingForEvent, Effect.void)
-                            return backing.poll()
+                            return backing.isEmpty()
                           }
                         }
                       })
