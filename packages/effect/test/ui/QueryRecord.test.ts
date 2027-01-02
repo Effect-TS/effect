@@ -1361,3 +1361,109 @@ it.effect("allows reuse after an identical non-authoritative observation", () =>
     yield* GetCard.get(id)
     assert.lengthOf(yield* TestQuery.fetches, 1)
   }).pipe(Effect.provide(services)))
+
+it.effect("reconciles a newer revision after its supplying request expires", () =>
+  Effect.gen(function*() {
+    class Short extends Query.Service<Short>()("Short", {
+      success: Availability,
+      staleTime: 1000,
+      idleTimeToLive: 1,
+      sharing: { projections: [QR.project(Course, Availability)] }
+    }) {}
+    yield* Schedule.get({})
+    const reservation = yield* issue(reserve)
+    yield* Short.get({}).pipe(
+      Effect.provide(Short.toLayer(() => Effect.succeed({ ...id, seats: 0, version: 3 })))
+    )
+    yield* TestClock.adjust(10)
+    assert.strictEqual((yield* Short.peek({}))._tag, "Initial")
+    reservation.success(confirm(1, 2))
+    const [row] = yield* view(Schedule, {})
+    assert.deepStrictEqual([row.seats, row.version], [0, 3])
+  }).pipe(Effect.provide(services)))
+
+for (const returned of [false, true]) {
+  it.effect(
+    "an earlier rename cannot undo a reservation without a comparable revision, returned card = " + returned,
+    () =>
+      Effect.gen(function*() {
+        yield* Schedule.get({})
+        const reservation = yield* issue(reserve)
+        if (returned) reservation.success(QR.set(Course, Card, { ...id, title: a.title, seats: 1 }))
+        else reservation.success()
+        yield* QR.observe(Course, Detail, new Detail({ ...a, version: 2, title: "Earlier rename" }))
+        const [row] = yield* view(Schedule, {})
+        assert.strictEqual(row.seats, 1)
+        assert.isTrue((yield* TestQuery.entry(Schedule, {}))!.stale)
+      }).pipe(Effect.provide(services))
+  )
+}
+
+it.effect("rejects a read started before a void reservation settled on an empty cache", () =>
+  Effect.gen(function*() {
+    const reservation = yield* issue(reserve)
+    const started = yield* Deferred.make<void>()
+    const response = yield* Deferred.make<Detail>()
+    const reader = yield* GetDetail.get(id).pipe(
+      Effect.provide(
+        GetDetail.toLayer(() => Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response)))
+      ),
+      Effect.forkScoped
+    )
+    yield* Deferred.await(started)
+    reservation.success()
+    yield* Deferred.succeed(response, a)
+    assert.strictEqual((yield* Fiber.await(reader))._tag, "Failure")
+    const current = yield* GetDetail.get(id).pipe(
+      Effect.provide(GetDetail.toLayer(() => Effect.succeed(new Detail({ ...a, seats: 1, version: 2 }))))
+    )
+    assert.strictEqual(current.seats, 1)
+    assert.lengthOf(yield* TestQuery.fetches, 2)
+  }).pipe(Effect.provide(services)))
+
+it.effect("keeps a missing seat count unresolved without discarding a cached title", () =>
+  Effect.gen(function*() {
+    const Title = Schema.Struct({ id: Schema.String, title: Schema.String })
+    class Titles extends Query.Service<Titles>()("Titles", {
+      staleTime: 1000,
+      success: Title,
+      sharing: { projections: [QR.project(Course, Title)] }
+    }) {}
+    yield* Titles.get({}).pipe(Effect.provide(Titles.toLayer(() => Effect.succeed(a))))
+    const reservation = yield* issue(reserve)
+    reservation.success()
+    yield* QR.observe(Course, Detail, new Detail({ ...a, title: "Earlier rename", version: 2 }))
+    assert.strictEqual((yield* view(Titles, {})).title, "Earlier rename")
+    assert.isTrue(Option.isNone(yield* QR.peek(Course, Card, "A")))
+    const current = yield* GetDetail.get(id).pipe(
+      Effect.provide(GetDetail.toLayer(() => Effect.succeed(new Detail({ ...a, seats: 1, version: 3 }))))
+    )
+    assert.strictEqual(current.seats, 1)
+    assert.isFalse((yield* TestQuery.entry(GetDetail, id))!.stale)
+  }).pipe(Effect.provide(services)))
+
+it.effect("revalidates a mounted detail when its first response predates a void success", () =>
+  Effect.gen(function*() {
+    const reservation = yield* issue(reserve)
+    const started = yield* Deferred.make<void>()
+    const response = yield* Deferred.make<Detail>()
+    let calls = 0
+    const cache = Query.internals(yield* Query.Cache)
+    const handle = cache.watch(
+      Query.defOf(GetDetail),
+      id,
+      () =>
+        ++calls === 1
+          ? Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response))
+          : Effect.succeed(new Detail({ ...a, seats: 1, version: 2 })),
+      () => {},
+      undefined
+    )
+    yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+    yield* Deferred.await(started)
+    reservation.success()
+    yield* Deferred.succeed(response, a)
+    yield* TestClock.adjust(1)
+    assert.strictEqual(calls, 2)
+    assert.strictEqual((yield* view(GetDetail, id)).seats, 1)
+  }).pipe(Effect.provide(services)))

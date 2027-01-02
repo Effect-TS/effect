@@ -105,7 +105,6 @@ interface Fact {
   // Read evidence can change without superseding the last issued write.
   readonly writeStart: number
   readonly write: boolean
-  readonly predicted: boolean
   readonly sources: WeakSet<object> | undefined
 }
 interface Row {
@@ -118,6 +117,8 @@ interface Row {
   readonly subscribers: Map<string, Set<Binding>>
   readonly pending: Map<number, Array<Patch>>
   readonly parked: Map<string, Offer>
+  // Void successes have a settlement position even without a known value.
+  unresolved?: Map<string, number> | undefined
   pins: number
   floor?: Revision | undefined
   barrier: number
@@ -126,7 +127,7 @@ interface Row {
 interface Family {
   readonly record: Entity
   readonly rows: Map<string, Row>
-  readonly fences: Map<string, Pick<Row, "barrier" | "removed" | "floor">>
+  readonly fences: Map<string, Pick<Row, "barrier" | "removed" | "floor" | "unresolved">>
   readonly deletions: Map<number, { bits: bigint; floor: Revision | undefined }>
   compactedAt: number
   readonly policies: Map<string, boolean>
@@ -188,8 +189,8 @@ const release = (binding: Binding) => {
 
 // A versionless response can certify its own request only until a newer
 // revision arrives. A different request must prove every mutable field.
-const compatible = (row: Row, fact: Fact, binding: Binding | undefined): boolean =>
-  !fact.predicted && (row.record.revision === undefined ||
+const compatible = (row: Row, key: string, fact: Fact, binding: Binding | undefined): boolean =>
+  !row.unresolved?.has(key) && (row.record.revision === undefined ||
     (fact.revision !== undefined ?
       fact.revision === row.floor :
       binding !== undefined && fact.sources?.has(binding.token) === true && fact.observedFloor === row.floor))
@@ -233,18 +234,22 @@ const revisionOf = ({ row, values }: Offer): Revision | undefined =>
 // Elements of one stream are ordered, but keep its original start against writes.
 const ordered = (
   { observation, promotion, source, start, write }: Offer,
-  old: Fact,
+  old: Fact | undefined,
   rev: Revision | undefined,
-  newer: boolean
+  newer: boolean,
+  settled: number | undefined
 ) => {
-  // A promoted change has no server revision to compare. Even a versioned
-  // Command issued before settlement cannot establish what happened after it.
-  if (old.predicted && old.commit > start && !promotion) return false
+  // A void success has no comparable revision. An observation has no
+  // trustworthy start, and an overlapping read or write can predate it.
+  if (settled !== undefined && (observation || start < settled && !promotion)) return false
+  if (!old) return true
   // A partial response can advance the floor ahead of this field. Conversely,
   // a pending sibling can hold the floor behind an already observed field.
   if (rev !== undefined && old.revision !== undefined) {
     if (rev !== old.revision) return rev > old.revision
-  } else if (newer) return true
+  } else if (newer && !old.writeStart) return true
+  // A higher record floor cannot order a response against an unversioned
+  // write to this field. Fall back to issue and settlement positions.
   if (write) return old.writeStart <= start
   if (observation && old.writeStart > 0) return false
   return old.commit <= start || (source?.entry.live && !old.write && old.start === start)
@@ -366,11 +371,11 @@ const makeStore = (host: Host) => {
     const group = family(row.record)
     let barrier = row.barrier
     for (const fact of row.facts.values()) {
-      if (fact.writeStart || fact.predicted || fact.revision === undefined) barrier = Math.max(barrier, fact.commit)
+      if (fact.writeStart || fact.revision === undefined) barrier = Math.max(barrier, fact.commit)
     }
-    if (barrier > group.compactedAt || row.floor !== undefined || row.removed) {
+    if (barrier > group.compactedAt || row.floor !== undefined || row.removed || row.unresolved?.size) {
       if (group.fences.size >= maxFences) compact(group)
-      group.fences.set(row.key, { floor: row.floor, removed: row.removed, barrier })
+      group.fences.set(row.key, { floor: row.floor, removed: row.removed, barrier, unresolved: row.unresolved })
     }
     group.rows.delete(row.key)
     row.facts.clear()
@@ -450,7 +455,7 @@ const makeStore = (host: Host) => {
         if (!fact) return missing
         oldest = Math.min(oldest, fact.at)
         expires = Math.min(expires, fact.expires)
-        if (!record.keys.includes(key) && !compatible(row, fact, binding)) expires = -Infinity
+        if (!record.keys.includes(key) && !compatible(row, key, fact, binding)) expires = -Infinity
         let value = fact.value
         if (optimistic) {
           for (const patches of row.pending.values()) {
@@ -616,6 +621,7 @@ const makeStore = (host: Host) => {
       row.removed = true
       row.barrier = ++sequence.last
       row.facts.clear()
+      row.unresolved = undefined
       row.pending.clear()
       // A revision withheld from readers still belongs to this generation.
       for (const [key, offer] of row.parked) {
@@ -647,6 +653,7 @@ const makeStore = (host: Host) => {
         // already has links stamped with the deletion barrier.
         if (write) row.barrier = ++sequence.last
         facts.clear()
+        row.unresolved = undefined
         touch(row)
       } else if (rev !== undefined && floor !== undefined && rev < floor) {
         for (const [key, value] of values) if (!Equal.equals(value, facts.get(key)?.value)) stale(offer)
@@ -662,7 +669,7 @@ const makeStore = (host: Host) => {
           if (!pendingField(row, key) || record.keys.includes(key)) continue
           const old = facts.get(key)
           // The first known input is the base for the prediction itself.
-          if (!old || !ordered(offer, old, rev, newer)) continue
+          if (!old || !ordered(offer, old, rev, newer, row.unresolved?.get(key))) continue
           if (row.parked.has(key) || !Equal.equals(old.value, value)) defer = true
           held.add(key)
         }
@@ -703,24 +710,28 @@ const makeStore = (host: Host) => {
         // Keys are revision-independent, but a late read must still respect
         // the observation time and deadline of the winning response.
         if (identity && old && !write && old.commit > start) continue
-        if (old && !identity) {
-          const equalRevision = rev !== undefined && rev === old.revision
-          if (!same && equalRevision && !old.predicted) {
+        if (!identity) {
+          const settled = row.unresolved?.get(key)
+          const equalRevision = rev !== undefined && rev === old?.revision
+          if (!same && equalRevision && settled === undefined) {
             problem(record.name + " has conflicting data at the same revision")
             stale(offer)
             continue
           }
-          if (!ordered(offer, old, rev, newer)) {
+          if (!ordered(offer, old, rev, newer, settled)) {
             if (!same) {
               stale(offer)
-              if (offer.source?.entry.live) retry.add(offer.source.entry)
+              // An in-flight first read had no dependency to invalidate at
+              // settlement. A mounted reader needs a new, ordered request.
+              const entry = offer.source?.entry
+              if (entry && (entry.live || settled !== undefined && entry.watchers.size)) retry.add(entry)
             }
             continue
           }
           // Keep current evidence, including a revision waiting on another
           // field. An older value still needs the new source's token.
           if (
-            same && rev === undefined && old.revision !== undefined && !old.predicted &&
+            same && !promotion && rev === undefined && old.revision !== undefined && settled === undefined &&
             (row.floor === undefined || old.revision >= row.floor)
           ) {
             // Keep the stronger revision and its deadline, but order even a
@@ -741,6 +752,8 @@ const makeStore = (host: Host) => {
           sources.add(offer.source.token)
         }
         const commit = ++sequence.last
+        if (promotion) (row.unresolved ??= new Map()).set(key, commit)
+        else row.unresolved?.delete(key)
         facts.set(key, {
           value: same ? old.value : value,
           observedFloor: row.floor,
@@ -751,7 +764,6 @@ const makeStore = (host: Host) => {
           commit,
           writeStart: Math.max(old?.writeStart ?? 0, write ? start : 0),
           write: !!write,
-          predicted: !!promotion,
           sources
         })
       }
@@ -971,9 +983,7 @@ const makeStore = (host: Host) => {
             const change = tx.remember(row)
             change.before.delete(key)
             change.fields.add(key)
-            // Keep displaying the last value, but require post-settlement
-            // evidence even for readers that arrive after invalidation.
-            if (old) row.facts.set(key, { ...old, predicted: true, commit: ++sequence.last })
+            ;(row.unresolved ??= new Map()).set(key, ++sequence.last)
             for (const reader of row.readers.get(key) ?? []) tx.retry.add(reader.entry)
           } else values.set(key, predict(patch, key, old.value))
         }
@@ -986,12 +996,9 @@ const makeStore = (host: Host) => {
         for (const [key, offer] of row.parked) {
           if (pendingField(row, key)) continue
           tx.unpark(row, key, offer)
-          if (offer.source?.entry.removed) continue
-          // A void success has no comparable revision. A read that predates
-          // its promotion cannot certify the revision either.
-          const fact = row.facts.get(key)
-          if (fact?.predicted && fact.commit > offer.start) {
-            if (offer.source) tx.retry.add(offer.source.entry)
+          // A read that predates a void success cannot certify its revision.
+          if ((row.unresolved?.get(key) ?? 0) > offer.start) {
+            if (offer.source && !offer.source.entry.removed) tx.retry.add(offer.source.entry)
             continue
           }
           let values = released.get(offer)
@@ -1012,8 +1019,11 @@ const makeStore = (host: Host) => {
               ) values.set(key, value)
             }
           }
-          tx.accept({ ...offer, values })
-          if (offer.source && !blocked.has(offer) && !covered.has(row)) tx.retry.add(offer.source.entry)
+          // The pending layer owns the evidence. An expired request can no
+          // longer be credited with the result or scheduled for revalidation.
+          const source = offer.source?.entry.removed ? undefined : offer.source
+          tx.accept({ ...offer, values, source })
+          if (source && !blocked.has(offer) && !covered.has(row)) tx.retry.add(source.entry)
         }
       }
     }
@@ -1070,7 +1080,7 @@ const makeStore = (host: Host) => {
         for (const key of keys) {
           if (row.record.keys.includes(key)) continue
           const fact = row.facts.get(key)
-          if (!fact || !compatible(row, fact, b)) return true
+          if (!fact || !compatible(row, key, fact, b)) return true
         }
       }
       return false
