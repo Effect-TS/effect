@@ -105,58 +105,64 @@ describe("KeyValueStore / layerFileSystem", () => {
       Effect.provide(NodeFileSystem.layer)
     ))
 
-  it.effect("applies mode to written files and directoryMode to created directories", () =>
-    Effect.gen(function*() {
-      const fs = yield* FileSystem.FileSystem
-      const directory = `${yield* fs.makeTempDirectoryScoped()}/store`
-      const permissions = (path: string) => Effect.map(fs.stat(path), (info) => info.mode & 0o777)
+  it.effect.skipIf(process.platform === "win32")(
+    "applies mode to written files and directoryMode to created directories",
+    () =>
+      Effect.gen(function*() {
+        const fs = yield* FileSystem.FileSystem
+        const directory = `${yield* fs.makeTempDirectoryScoped()}/store`
+        const permissions = (path: string) => Effect.map(fs.stat(path), (info) => info.mode & 0o777)
 
-      yield* Effect.gen(function*() {
-        const store = yield* KeyValueStore.KeyValueStore
-        assert.strictEqual(yield* permissions(directory), 0o700)
+        yield* Effect.gen(function*() {
+          const store = yield* KeyValueStore.KeyValueStore
+          assert.strictEqual(yield* permissions(directory), 0o700)
 
-        yield* fs.writeFileString(`${directory}/existing`, "old")
-        yield* fs.chmod(`${directory}/existing`, 0o644)
-        yield* store.set("existing", "value")
-        yield* store.set("new", new Uint8Array([1]))
-        assert.strictEqual(yield* permissions(`${directory}/existing`), 0o600)
-        assert.strictEqual(yield* permissions(`${directory}/new`), 0o600)
+          yield* fs.writeFileString(`${directory}/existing`, "old")
+          yield* fs.chmod(`${directory}/existing`, 0o644)
+          yield* store.set("existing", "value")
+          yield* store.set("new", new Uint8Array([1]))
+          assert.strictEqual(yield* permissions(`${directory}/existing`), 0o600)
+          assert.strictEqual(yield* permissions(`${directory}/new`), 0o600)
 
-        yield* store.clear
-        assert.strictEqual(yield* permissions(directory), 0o700)
-      }).pipe(
-        Effect.provide(
-          KeyValueStore.layerFileSystem(directory, { mode: 0o600, directoryMode: 0o700 }).pipe(
-            Layer.provide(platformLayer)
+          yield* store.clear
+          assert.strictEqual(yield* permissions(directory), 0o700)
+        }).pipe(
+          Effect.provide(
+            KeyValueStore.layerFileSystem(directory, { mode: 0o600, directoryMode: 0o700 }).pipe(
+              Layer.provide(platformLayer)
+            )
           )
         )
-      )
-    }).pipe(
-      Effect.provide(NodeFileSystem.layer)
-    ))
-
-  it.effect("keeps default permissions without options", () =>
-    Effect.gen(function*() {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped()
-      const permissions = (path: string) => Effect.map(fs.stat(path), (info) => info.mode & 0o777)
-      yield* fs.makeDirectory(`${root}/default`)
-      yield* fs.writeFileString(`${root}/default/file`, "")
-
-      yield* Effect.gen(function*() {
-        const store = yield* KeyValueStore.KeyValueStore
-        yield* store.set("new", "value")
-        yield* fs.writeFileString(`${root}/store/existing`, "old")
-        yield* fs.chmod(`${root}/store/existing`, 0o640)
-        yield* store.set("existing", "value")
       }).pipe(
-        Effect.provide(KeyValueStore.layerFileSystem(`${root}/store`).pipe(Layer.provide(platformLayer)))
+        Effect.provide(NodeFileSystem.layer)
       )
+  )
 
-      assert.strictEqual(yield* permissions(`${root}/store`), yield* permissions(`${root}/default`))
-      assert.strictEqual(yield* permissions(`${root}/store/new`), yield* permissions(`${root}/default/file`))
-      assert.strictEqual(yield* permissions(`${root}/store/existing`), 0o640)
-    }).pipe(
-      Effect.provide(NodeFileSystem.layer)
-    ))
+  it.effect.skipIf(process.platform === "win32")(
+    "keeps default permissions without options",
+    () =>
+      Effect.gen(function*() {
+        const fs = yield* FileSystem.FileSystem
+        const root = yield* fs.makeTempDirectoryScoped()
+        const permissions = (path: string) => Effect.map(fs.stat(path), (info) => info.mode & 0o777)
+        yield* fs.makeDirectory(`${root}/default`)
+        yield* fs.writeFileString(`${root}/default/file`, "")
+
+        yield* Effect.gen(function*() {
+          const store = yield* KeyValueStore.KeyValueStore
+          yield* store.set("new", "value")
+          yield* fs.writeFileString(`${root}/store/existing`, "old")
+          yield* fs.chmod(`${root}/store/existing`, 0o640)
+          yield* store.set("existing", "value")
+        }).pipe(
+          Effect.provide(KeyValueStore.layerFileSystem(`${root}/store`).pipe(Layer.provide(platformLayer)))
+        )
+
+        assert.strictEqual(yield* permissions(`${root}/store`), yield* permissions(`${root}/default`))
+        assert.strictEqual(yield* permissions(`${root}/store/new`), yield* permissions(`${root}/default/file`))
+        assert.strictEqual(yield* permissions(`${root}/store/existing`), 0o640)
+      }).pipe(
+        Effect.provide(NodeFileSystem.layer)
+      )
+  )
 })

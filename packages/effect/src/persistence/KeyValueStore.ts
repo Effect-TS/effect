@@ -425,7 +425,10 @@ const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
  * - `directoryMode` applies when the layer creates the directory, and when
  *   `clear` recreates it. A directory that already exists is not changed.
  *
- * **Example** (Storing secrets that only the current user can read)
+ * These modes only restrict access on file systems that enforce POSIX mode
+ * bits. On Windows, access depends on ACLs, which these options do not change.
+ *
+ * **Example** (Storing secrets with owner-only POSIX permissions)
  *
  * ```ts import.meta.vitest
  * import { KeyValueStore } from "effect/persistence"
