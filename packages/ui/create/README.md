@@ -11,7 +11,7 @@ bun create effect-ui
 
 Choose a directory, then **Starter app** or **Example** and a package manager. The CLI writes the project and installs its dependencies.
 
-The starter has one component in `src/App.ts`, plain CSS, a Story test and a DevTools workbench at `/__workbench/` during development. The examples cover browser, terminal and native apps. Terminal scripts use Node.js 26.4+ or Bun. Android needs the Android SDK and a JDK. iOS and macOS need a Mac with Xcode and CocoaPods.
+The starter has one component in `src/App.ts`, plain CSS, Story, Scene and Play tests, and a DevTools workbench at `/__workbench/` during development. The examples cover browser, terminal and native apps. Terminal scripts use Node.js 26.4+ or Bun. Android needs the Android SDK and a JDK. iOS and macOS need a Mac with Xcode and CocoaPods.
 
 To skip the prompts, pass the choices as arguments or use `--yes`. Non-interactive runs use the same defaults.
 
@@ -35,7 +35,7 @@ pnpm create effect-ui my-app --example routing --package-manager pnpm
 
 Each project includes the following files and scripts.
 
-- `typecheck`, `lint` and `format` scripts, plus `test` when the project includes tests.
+- `typecheck`, `lint` and `format` scripts, plus `test` when the project includes tests. `check` runs them all except `format`.
 - A README with launch commands, files to edit and checks for your project.
 - `.oxlintrc.json`: the rules Effect itself is linted with, and the Effect rules of [`@effect/tsgo`](https://github.com/Effect-TS/tsgo).
 - `dprint.json`: Effect's formatting, which puts each step of a long `pipe` or method chain on its own line.

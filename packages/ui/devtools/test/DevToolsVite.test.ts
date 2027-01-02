@@ -42,19 +42,24 @@ describe("DevToolsVite", () => {
       res: Http.ServerResponse,
       next: (error?: unknown) => void
     ) => void
-    const serve = (plugin: DevToolsVite.Plugin) => {
+    const serve = (plugin: DevToolsVite.Plugin, rawBase = "/demo/") => {
       const middlewares: Array<Middleware> = []
       const transformed: Array<string> = []
-      plugin.configResolved({ base: "/app/" })
-      plugin.configureServer({
-        config: { logger: { info: () => {}, warn: () => {} } },
+      plugin.configResolved({ base: "/demo/" })
+      const logs: Array<string> = []
+      const server: DevToolsVite.DevServer = {
+        printUrls: () => logs.push("Vite"),
+        resolvedUrls: { local: [`http://localhost:5174${rawBase}`], network: [] },
+        config: { logger: { info: (line) => logs.push(line), warn: () => {} } },
         httpServer: null,
         middlewares: { use: (handler) => middlewares.push(handler) },
         transformIndexHtml: async (url, html) => {
           transformed.push(url)
           return html
         }
-      })
+      }
+      plugin.configureServer(server)
+      server.printUrls!()
       // The page served, or `undefined` when the request is passed on.
       const get = (url: string) =>
         new Promise<string | undefined>((resolve, reject) =>
@@ -64,16 +69,20 @@ describe("DevToolsVite", () => {
             (error) => error === undefined ? resolve(undefined) : reject(error)
           )
         )
-      return { middlewares, transformed, get }
+      return { middlewares, transformed, get, logs }
     }
 
-    assert.lengthOf(serve(DevToolsVite.plugin()).middlewares, 0)
+    const plain = serve(DevToolsVite.plugin())
+    assert.lengthOf(plain.middlewares, 0)
+    assert.deepStrictEqual(plain.logs, ["Vite"])
 
     const plugin = DevToolsVite.plugin({
       workbench: { cases: "/src/**/*.cases.ts", setup: "/src/styles.css" }
     })
     const server = serve(plugin)
-    const page = await server.get("/app/__workbench/TodoItem/saved?bare")
+    assert.deepStrictEqual(server.logs, ["Vite", "Effect UI Workbench: http://localhost:5174/demo/__workbench/"])
+    assert.deepStrictEqual(serve(plugin, "/demo").logs, server.logs)
+    const page = await server.get("/demo/__workbench/TodoItem/saved?bare")
     assert.deepStrictEqual(server.transformed, [
       "/__workbench/TodoItem/saved?bare"
     ])
@@ -83,12 +92,12 @@ describe("DevToolsVite", () => {
     assert.include(entry, "/src/**/*.cases.ts")
 
     assert.isUndefined(await server.get("/__workbench/TodoItem/saved"))
-    assert.isUndefined(await server.get("/app/about"))
+    assert.isUndefined(await server.get("/demo/about"))
 
     const tags = await plugin.transformIndexHtml()
     assert.deepStrictEqual(
       tags.filter((tag) => tag.tag === "script").map((tag) => tag.attrs.src),
-      ["/app/@effect-ui/devtools", "/app/@effect-ui/hot"]
+      ["/demo/@effect-ui/devtools", "/demo/@effect-ui/hot"]
     )
   })
 

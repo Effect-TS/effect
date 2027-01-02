@@ -152,6 +152,7 @@ const readTemplate = (options: Context, name: string): Template => {
     lint: "effect-tsgo oxlint && dprint check",
     format: "dprint fmt"
   })
+  scripts.check = [scripts.typecheck, scripts.lint, scripts.test].filter(Boolean).join(" && ")
 
   if (target === "terminal" && "@effect/ui-devtools" in dependencies) scripts.devtools = "effect-ui-devtools"
   checkDependencies(options, name, files, manifest)
@@ -367,15 +368,14 @@ const sharedFiles = (root: string, target: Target): Record<string, string> => {
     indentWidth: base.indentWidth,
     lineWidth: examples.lineWidth,
     newLineKind: base.newLineKind,
-    exec: {
-      ...examples.exec,
-      cwd: "${configDir}",
+    effect: {
+      importGroups: false,
       // As in examples/dprint.json, tests keep their chains as written.
       associations: ["**/*.{ts,tsx}", "!**/*.test.{ts,tsx}"]
     },
     typescript: base.typescript,
     excludes: [...outputs.map((output) => `**/${output}`), "**/*.tsbuildinfo"],
-    plugins: [...examples.plugins, ...base.plugins]
+    plugins: ["npm:@effect/dprint@0.1.0", ...base.plugins]
   }
 
   // The repository's rules, minus its private `effect/` plugin, plus @effect/tsgo's.
@@ -408,8 +408,7 @@ const sharedFiles = (root: string, target: Target): Record<string, string> => {
   return {
     ".gitignore": [...outputs, "*.tsbuildinfo", ".DS_Store"].join("\n") + "\n",
     ".oxlintrc.json": json(oxlint),
-    "dprint.json": json(dprint),
-    "scripts/stack-chains.mjs": read(Path.join(root, "scripts/stack-chains.mjs"))
+    "dprint.json": json(dprint)
   }
 }
 
@@ -430,7 +429,7 @@ This app is built with Effect UI (\`effect/ui\`). The installed \`effect\` packa
 
 Read them before writing Effect UI code, rather than relying on other sources.
 
-After a change, run \`typecheck\` and \`lint\`.${
-    tests ? " Run `test` to check behavior." : ""
-  } Use \`format\` to fix formatting.
+After a change, run \`check\` for ${
+    tests ? "types, lint and tests" : "types and lint"
+  }. Use \`format\` to fix formatting.
 `

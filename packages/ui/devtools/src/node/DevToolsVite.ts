@@ -157,6 +157,14 @@ export interface TransformContext {
  * @since 4.2.0
  */
 export interface DevServer {
+  printUrls?: (() => void) | undefined
+  readonly resolvedUrls?:
+    | {
+      readonly local: ReadonlyArray<string>
+      readonly network: ReadonlyArray<string>
+    }
+    | null
+    | undefined
   readonly config: {
     readonly logger: {
       readonly info: (message: string) => void
@@ -374,6 +382,19 @@ export const plugin = (options?: Options): Plugin => {
       // Registered here, not in a returned hook, so it runs before the app's
       // catch-all, such as HtmlServerVite's.
       if (workbench !== undefined) {
+        // Vite resolves the port and base URL when it starts listening.
+        const printUrls = server.printUrls
+        if (printUrls) {
+          server.printUrls = () => {
+            printUrls.call(server)
+            const urls = server.resolvedUrls
+            const address = urls?.local[0] ?? urls?.network[0]
+            // Vite adds a trailing slash to config.base but keeps the raw base in resolvedUrls.
+            if (address) {
+              server.config.logger.info("Effect UI Workbench: " + new URL(base + "__workbench/", address).href)
+            }
+          }
+        }
         server.middlewares.use((req, res, next) => {
           // This middleware runs before Vite strips the base path.
           const url = underBase(base, req.url ?? "/")
