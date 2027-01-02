@@ -27,34 +27,31 @@ const decode = (text: string) => text.replaceAll("&lt;", "<").replaceAll("&gt;",
 // these ordinary nodes when both sides use the same model.
 export const Excerpt = <Msg>(h: Html.H<Msg>, excerpt: string) =>
   h.p.children(
-    excerpt.split(/<\/?mark>/).map((part, index) => index % 2 === 1 ? h.mark.children(decode(part)) : decode(part))
+    excerpt.split(/<\/?mark>/).map(decode).map((text, index) => index % 2 === 1 ? h.mark.children(text) : text)
   )
 
 // At build time, call Shiki's `codeToTokens(source, { lang, theme })`.
 // For each token, look up its color and font style in a palette of distinct
-// styles from the trusted theme. Save [token.content, paletteIndex] per line
-// and emit the palette as a small stylesheet, e.g. .t1 { color: #8250df }.
+// styles from the trusted theme. Save [token.content, paletteIndex] in one flat
+// list, with ["\n", 0] between lines, and emit the palette as a small
+// stylesheet, e.g. .t1 { color: #8250df }.
 // Keep index 0 for the theme's default style. The <pre> sets it once, so those
 // tokens need no span.
 // Token text is already plain text. Never interpolate it into the CSS.
 type Token = readonly [text: string, paletteIndex: number]
-type Lines = ReadonlyArray<ReadonlyArray<Token>>
 
-const codeBlock = <Msg>(h: Html.H<Msg>, lines: Lines) =>
+const codeBlock = <Msg>(h: Html.H<Msg>, tokens: ReadonlyArray<Token>) =>
   h.pre.class("t0").children(
     h.code.children(
-      lines.flatMap((line, index) => [
-        index > 0 && "\n",
-        ...line.map(([text, paletteIndex]) =>
-          paletteIndex === 0 ? text : h.span.class(`t${paletteIndex}`).children(text)
-        )
-      ])
+      tokens.map(([text, paletteIndex]) => paletteIndex === 0 ? text : h.span.class(`t${paletteIndex}`).children(text))
     )
   )
 
-// Keep the same lines reference between renders so h.lazy can skip rebuilding
-// and patching the block. The node count still grows with the token count.
-export const HighlightedCode = <Msg>(h: Html.H<Msg>, lines: Lines) => h.lazy(codeBlock, lines)
+// Import the tokens as a module constant. The reference then stays the same, so
+// h.lazy can skip rebuilding and patching the block. In the model, they would
+// also be sent a second time in the hydration state. The node count still grows
+// with the token count.
+export const HighlightedCode = <Msg>(h: Html.H<Msg>, tokens: ReadonlyArray<Token>) => h.lazy(codeBlock, tokens)
 
 // In a trial on a 140-line TypeScript file with a span for every token, classes
 // roughly halved the HTML (26.7 KB vs 51.7 KB with inline styles) and needed no
@@ -81,7 +78,7 @@ if (import.meta.vitest) {
       }).make({
         init: () => "<img src=x onerror=alert(1)> <mark>&lt;T&gt;</mark> <script> &#13; &amp; <mark id=x>",
         update: ($) => $.model,
-        view: (h, model) => Excerpt(h, model)
+        view: Excerpt
       })
       // `ssr` renders on the server, hydrates in a fresh document and fails if
       // hydration rebuilds any server node.
