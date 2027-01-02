@@ -320,8 +320,8 @@ describe("Query lists", () => {
   it.effect("an opted-out edge during append owes a walk only when a poll is due", () => {
     const sizes: Array<number> = []
     const { ListMessages, provide } = makeList({
-      staleTime: ({ value }) => {
-        sizes.push(value.length)
+      staleTime: (result) => {
+        if (result._tag === "Success") sizes.push(result.value.length)
         return 0
       },
       refetchOnVisibility: false,
@@ -431,7 +431,7 @@ describe("Query lists", () => {
   })
 
   it.effect("a Fail on a held page is a Failure over the held pages, and past them the pages swap in with an append error", () => {
-    const { ListMessages, db, provide } = makeList()
+    const { ListMessages, db, provide } = makeList({ staleTime: (result) => result._tag === "Failure" ? 10 : 0 })
     return Effect.gen(function*() {
       const w = yield* watch(ListMessages.changes(room))
       yield* advance(10)
@@ -442,6 +442,7 @@ describe("Query lists", () => {
       yield* ListMessages.invalidate(room)
       yield* advance(20)
       assert.strictEqual(w.seen.at(-1), "Failure(nope1) over a0,a1")
+      assert.isFalse((yield* TestQuery.entry(ListMessages, room))?.stale)
 
       db.fail = new Set([2])
       db.version = "b"
@@ -460,6 +461,7 @@ describe("Query lists", () => {
       yield* advance(10)
       assert.deepStrictEqual(yield* Fiber.await(again), Exit.fail("nope2"))
       assert.strictEqual(w.seen.at(-1), "b0,b1")
+      assert.isTrue((yield* TestQuery.entry(ListMessages, room))?.stale)
       db.fail.clear()
       yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* advance(10)
