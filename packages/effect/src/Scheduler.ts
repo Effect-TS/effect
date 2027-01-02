@@ -313,48 +313,11 @@ class MixedSchedulerDispatcher implements SchedulerDispatcher {
    * @since 2.0.0
    */
   flush() {
-    while (this.flushBatch()) {
-      // keep going until no batch is left
+    while (this.buckets.length > 0) {
+      this.running?.()
+      this.running = undefined
+      this.runTasks()
     }
-  }
-
-  /**
-   * Runs the tasks queued so far, but not the ones they schedule. Returns
-   * `false` if there were none.
-   *
-   * @internal
-   */
-  flushBatch(): boolean {
-    if (this.buckets.length === 0) return false
-    this.running?.()
-    this.running = undefined
-    this.runTasks()
-    return true
-  }
-}
-
-/**
- * The scheduler of a `runSync` call. Fibers share one dispatcher until the call
- * ends, so that flushing it also runs child fibers. Dispatchers made later, by
- * fibers that outlive the call, are independent.
- *
- * @internal
- */
-export class RunSyncScheduler extends MixedScheduler {
-  dispatcher: MixedSchedulerDispatcher | undefined = undefined
-  private ended = false
-
-  constructor() {
-    super("sync")
-  }
-
-  override makeDispatcher() {
-    return this.ended ? super.makeDispatcher() : (this.dispatcher ??= super.makeDispatcher())
-  }
-
-  end() {
-    this.ended = true
-    this.dispatcher = undefined
   }
 }
 

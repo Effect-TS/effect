@@ -71,6 +71,37 @@ describe("Scheduler", () => {
     assert.strictEqual(turns, 10)
   })
 
+  it("runSyncExit does not resume detached fibers after the root exits", async () => {
+    let resumed = false
+    const fiber = Effect.runSync(
+      Effect.yieldNow.pipe(
+        Effect.andThen(Effect.sync(() => {
+          resumed = true
+        })),
+        Effect.forkDetach({ startImmediately: true })
+      )
+    )
+
+    await Effect.runPromise(Fiber.interrupt(fiber))
+    assert.isFalse(resumed)
+  })
+
+  it("runSyncExit keeps other fibers running when an observer throws", async () => {
+    const work = Effect.andThen(Effect.yieldNow, Effect.succeed(1))
+    let fiber: Fiber.Fiber<number> | undefined
+
+    assert.throws(() =>
+      Effect.runSyncExit(Effect.gen(function*() {
+        const throwing = yield* Effect.forkDetach(work)
+        fiber = yield* Effect.forkDetach(work)
+        throwing.addObserver(() => {
+          throw new Error("boom")
+        })
+        return yield* Fiber.join(fiber)
+      })), "boom")
+    assert.strictEqual(await Effect.runPromise(Fiber.join(fiber!)), 1)
+  })
+
   it("runSyncExit does not schedule timers after yielding", () => {
     const setImmediate = vi.spyOn(globalThis, "setImmediate").mockImplementation(() => {
       throw new Error("setImmediate is not supported")
