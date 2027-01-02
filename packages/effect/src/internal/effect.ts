@@ -1165,6 +1165,20 @@ export const deliverExit = <A, E>(
   }
 }
 
+/**
+ * Resumes a suspended fiber and runs the first step of `effect` before the
+ * scheduler can yield. If `effect` is an `Exit` holding a value taken from
+ * somewhere, such as a queued message, an interrupt during that yield would
+ * lose it.
+ *
+ * @internal
+ */
+export const resumeNow = <A, E>(effect: Effect.Effect<A, E>, fiber: FiberImpl): void => {
+  // As after an automatic yield, the first instruction skips the yield check.
+  fiber._autoYielded = true
+  fiber.evaluate(effect as any)
+}
+
 /** @internal */
 export const fromOption: <
   Arg extends Option.Option<unknown> | LazyArg<unknown>,
