@@ -18,8 +18,11 @@ class GetUser extends Query.Service<GetUser>()(
     args: { id: Schema.String },
     success: User,
     error: NotFound,
-    staleTime: (success, args) => {
-      expect(success).type.toBe<AsyncResult.Success<User, NotFound>>()
+    staleTime: (result, args) => {
+      expect(result).type.toBe<
+        | AsyncResult.Success<User, NotFound>
+        | AsyncResult.Failure<User, NotFound>
+      >()
       expect(args).type.toBe<{ readonly id: string }>()
       return "30 seconds"
     },
@@ -49,7 +52,11 @@ class Count extends Query.Service<Count>()("Count", {
   args: Schema.String,
   success: Schema.Number,
   error: Schema.Never,
-  staleTime: 0
+  staleTime: (result, args) => {
+    expect(result).type.toBe<AsyncResult.Success<number, never>>()
+    expect(args).type.toBe<string>()
+    return 0
+  }
 }) {}
 
 declare const failingBuild: Effect.Effect<
@@ -218,8 +225,11 @@ class ListUsers extends Query.InfiniteService<ListUsers>()(
     error: NotFound,
     cursor: Schema.Number,
     next: (lastPage) => lastPage.next === null ? Option.none() : Option.some(lastPage.next),
-    staleTime: (success, args) => {
-      expect(success).type.toBe<AsyncResult.Success<ReadonlyArray<typeof Page.Type>, NotFound>>()
+    staleTime: (result, args) => {
+      expect(result).type.toBe<
+        | AsyncResult.Success<ReadonlyArray<typeof Page.Type>, NotFound>
+        | AsyncResult.Failure<ReadonlyArray<typeof Page.Type>, NotFound>
+      >()
       expect(args).type.toBe<{ readonly team: string }>()
       return "1 minute"
     },
