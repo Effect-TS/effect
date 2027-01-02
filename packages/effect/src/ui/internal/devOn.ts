@@ -61,7 +61,8 @@ export const checkPaths = (
 }
 
 const placedBy = new WeakMap<Instance, ReadonlySet<string>>()
-const authors = new Set<Instance>()
+// Scheduled checks can be dropped when their tree is frozen. Do not retain that tree.
+const authors = new WeakSet<Instance>()
 
 export const checkPlaced = (author: Instance): void => {
   authors.delete(author)
