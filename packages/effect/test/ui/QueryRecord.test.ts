@@ -1775,3 +1775,35 @@ it.effect("keeps a new assignment visible through an older request title patch",
     assigning.failure()
     editing.failure()
   }).pipe(Effect.provide(services)))
+
+it.effect("publishes deletion to a watched detail whose request patch introduces the reference", () =>
+  Effect.gen(function*() {
+    yield* GetDetail.get(id)
+    const seen = yield* watch(GetDetail, id)
+    const editing = yield* issue(GetDetail.patch(id, (d) => new Detail({ ...d, assistant: b.teacher })))
+    const deleting = yield* issue(QR.remove(Instructor, "U"))
+    deleting.failure()
+    ;(yield* issue()).success(QR.removed(Instructor, "U"))
+    assert.deepStrictEqual(
+      seen.map((result) => (result as AsyncResult.Success<Detail>).value.assistant),
+      [b.teacher, null, b.teacher, null]
+    )
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+    editing.failure()
+  }).pipe(Effect.provide(services)))
+
+it.effect("applies request patches only to visible successes during optimistic deletion", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    yield* GetDetail.get(id)
+    const other = { id: "B" }
+    yield* GetDetail.get(other)
+    const deleting = yield* issue(QR.remove(Course, "A"))
+    const edit = (d: Detail) => new Detail({ ...d, title: d.title + "!" })
+    const editing = yield* issue(GetDetail.patch(id, edit), GetDetail.patchAll(edit))
+    assert.strictEqual((yield* TestQuery.entry(GetDetail, id))!.view._tag, "Initial")
+    assert.strictEqual((yield* view(GetDetail, other)).title, "Piano!")
+    deleting.failure()
+    assert.strictEqual((yield* view(GetDetail, id)).title, "Piano")
+    editing.failure()
+  }).pipe(Effect.provide(services)))

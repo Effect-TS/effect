@@ -7457,8 +7457,23 @@ const buildCache = (
       }
       return hit
     }
-    // A patch over an entry with no Success isn't registered, silently.
+    // A stored Success can be hidden by a pending deletion. Only register
+    // patches that have a visible value to transform at issue time.
     const planned: Array<{ readonly entry: Entry; readonly patch: Patch }> = []
+    const values = new Map<Entry, unknown>()
+    const before = new Map<Entry, { readonly encoded: unknown } | undefined>()
+    const plan = (entry: Entry, patch: Patch) => {
+      if (!values.has(entry)) {
+        const server = entry.result
+        if (server?._tag !== "Success") return
+        const { result } = patchedViewOf(entry, server)
+        if (result._tag !== "Success") return
+        // Materialized: an encoding can share parts with the value, such as under `Schema.Any`.
+        before.set(entry, materializedEncoding(() => entry.def.codec().encodeSuccess(server.value)))
+        values.set(entry, result.value)
+      }
+      planned.push({ entry, patch })
+    }
     let recordStart: number | undefined
     for (const patch of optimistic) {
       if (patch._tag === "RecordPatch") {
@@ -7469,35 +7484,14 @@ const buildCache = (
       const def = register(defOf(patch.query))
       if (patch._tag === "Patch") {
         const entry = lookup(def, argsKeyOf(patch))
-        if (entry !== undefined && entry.result?._tag === "Success") {
-          planned.push({ entry, patch })
-        }
+        if (entry !== undefined) plan(entry, patch)
       } else {
-        for (const entry of index.get(def.name)?.values() ?? []) {
-          if (entry.result?._tag === "Success") planned.push({ entry, patch })
-        }
+        for (const entry of index.get(def.name)?.values() ?? []) plan(entry, patch)
       }
     }
     // First application is all-or-nothing: a throw here leaves nothing registered.
-    const values = new Map<Entry, unknown>()
-    const before = new Map<Entry, { readonly encoded: unknown } | undefined>()
     const invalid = new Set<Entry>()
     for (const { entry, patch } of planned) {
-      if (!values.has(entry)) {
-        const server = (entry.result as AsyncResult.Success<any, any>).value
-        // Materialized: an encoding can share parts with the value, such as under `Schema.Any`.
-        before.set(
-          entry,
-          materializedEncoding(() => entry.def.codec().encodeSuccess(server))
-        )
-        values.set(
-          entry,
-          (patchedViewOf(entry, entry.result!) as {
-            readonly result: AsyncResult.Success<any, any>
-          })
-            .result.value
-        )
-      }
       const next = applyPatch(
         patch,
         entry.def.name,

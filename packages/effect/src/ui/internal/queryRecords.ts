@@ -132,6 +132,9 @@ interface Family {
   // A declared root is known before the first response. Index it independently
   // of rendered dependencies so cold requests neither pin nor acquire facts.
   readonly roots: Map<string, Set<Entry>>
+  // Local drafts depend on deletion and recreation without owning any facts
+  // or subscribing to field changes and membership rules.
+  readonly drafts: Map<string, Set<Binding>>
   readonly fences: Map<string, Pick<Row, "barrier" | "removed" | "floor" | "unresolved">>
   readonly deletions: Map<number, { bits: bigint; floor: Revision | undefined }>
   compactedAt: number
@@ -143,6 +146,7 @@ interface Binding {
   readonly walk: Walk
   readonly root: Root | undefined
   readonly deps: Map<Row, Set<string>>
+  draftKeys?: Map<Family, Set<string>> | undefined
   readonly rules: Array<Set<Binding>>
   token: object
   skeleton: any
@@ -187,7 +191,20 @@ const index = <K, V>(map: Map<K, Set<V>>, key: K): Set<V> => {
   return values
 }
 
+const releaseDraft = (binding: Binding) => {
+  if (!binding.draftKeys) return
+  for (const [group, keys] of binding.draftKeys) {
+    for (const key of keys) {
+      const readers = group.drafts.get(key)!
+      readers.delete(binding)
+      if (!readers.size) group.drafts.delete(key)
+    }
+  }
+  binding.draftKeys = undefined
+}
+
 const release = (binding: Binding) => {
+  releaseDraft(binding)
   for (const [row, fields] of binding.deps) {
     row.members.delete(binding)
     for (const set of row.subscribers.values()) set.delete(binding)
@@ -284,6 +301,7 @@ const makeStore = (host: Host) => {
           record,
           rows: new Map(),
           roots: new Map(),
+          drafts: new Map(),
           fences: new Map(),
           deletions: new Map(),
           compactedAt: 0,
@@ -623,6 +641,7 @@ const makeStore = (host: Host) => {
   // field indexes and matching subscriptions contribute work to this commit.
   const transaction = (source: number, action: string, supplier?: Binding) => {
     const dirty = new Set<Binding>()
+    let drafts: Set<Binding> | undefined
     const observed = new Set<Row>()
     const supplied = new Set<Binding>()
     const affected = new Map<Row, { before: Map<string, Fact>; fields: Set<string>; event: Rule<any>["event"] }>()
@@ -632,6 +651,9 @@ const makeStore = (host: Host) => {
       const readers = key === undefined ? row.members : row.readers.get(key)
       if (readers) { for (const binding of readers) dirty.add(binding) }
       if (key !== undefined) changed.add(key)
+      else {
+        for (const binding of family(row.record).drafts.get(row.key) ?? []) (drafts ??= new Set()).add(binding)
+      }
     }
     const remember = (row: Row, event: Rule<any>["event"] = "change") => {
       let change = affected.get(row)
@@ -911,6 +933,8 @@ const makeStore = (host: Host) => {
         if (out.value === deleted) binding.skeleton = missing
         if (deferred && binding.optimistic === deleted) holdRunning(deferred, entry)
       }
+      // Only the patch mask needs replaying for a draft-only reference.
+      if (drafts) { for (const binding of drafts) dirty.add(binding) }
       for (const binding of dirty) {
         host.trace(binding.entry, source, binding === supplier && binding.stale ? "stale" : action, Array.from(changed))
         if (binding !== supplier && !supplied.has(binding) && !deferred?.has(binding.entry)) host.emit(binding.entry)
@@ -1138,16 +1162,20 @@ const makeStore = (host: Host) => {
     return retry
   }
 
-  const maskValue = (walk: Walk, root: Root | undefined, value: any, start: number, prior?: any) => {
+  const maskValue = (walk: Walk, root: Root | undefined, value: any, start: number, prior?: any, binding?: Binding) => {
     const mask: Visit = (shape, input, previous) => {
       const record = shape.record!
       const group = family(record)
       const key = record.key(record.identity(input))
       const row = group.rows.get(key)
       const mark = row ?? history(group, key)
-      if (mark?.removed || row && Array.from(row.pending.values()).some((ps) => ps.some((p) => !p.changes))) {
-        return deleted
+      if (mark?.removed) return deleted
+      // Subscribe before hiding a pending deletion so rollback can restore it.
+      if (binding && !row?.members.has(binding)) {
+        index(group.drafts, key).add(binding)
+        index(binding.draftKeys ??= new Map(), group).add(key)
       }
+      if (row && Array.from(row.pending.values()).some((ps) => ps.some((p) => !p.changes))) return deleted
       // An older draft cannot introduce or edit a replacement. A reference
       // already present in the masked input still belongs to the current view.
       if (start < (mark?.barrier ?? group.compactedAt)) {
@@ -1195,7 +1223,10 @@ const makeStore = (host: Host) => {
       return false
     },
     optimistic: (entry: Entry, server: AsyncResult.AsyncResult<any, any>) => {
-      const value = bindings.get(entry)?.optimistic
+      const binding = bindings.get(entry)
+      if (!binding) return
+      releaseDraft(binding)
+      const value = binding.optimistic
       if (value === undefined || server._tag === "Initial") return
       if (server._tag === "Failure") {
         return AsyncResult.failure(server.cause, {
@@ -1208,8 +1239,8 @@ const makeStore = (host: Host) => {
       return unavailable(value) ? AsyncResult.initial(server.waiting) : AsyncResult.success(value, server)
     },
     maskPatch: (entry: Entry, value: any, start: number, previous: any) => {
-      const { walk, root } = bindings.get(entry)!
-      return maskValue(walk, root, value, start, previous)
+      const binding = bindings.get(entry)!
+      return maskValue(binding.walk, binding.root, value, start, previous, binding)
     },
     mask: (def: Entry["def"], root: Root | undefined, value: any, start: number) =>
       maskValue(planFor(def, root), root, value, start),
