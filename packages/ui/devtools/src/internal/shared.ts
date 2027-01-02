@@ -44,10 +44,14 @@ export class Shared {
 
   get(instance: number): unknown {
     const sources = this.bindings.get(instance)
-    if (sources === undefined) return undefined
+    return sources === undefined ? undefined : this.resolve(sources)
+  }
+
+  resolve(sources: MessageLog.SharedBound["sources"], changes?: ReadonlyMap<number, unknown>) {
     const shared: Record<string, unknown> = {}
     for (const [name, source] of Object.entries(sources)) {
-      if (this.values.has(source)) shared[name] = this.values.get(source)
+      const values = changes?.has(source) ? changes : this.values
+      if (values.has(source)) shared[name] = values.get(source)
     }
     return shared
   }

@@ -220,20 +220,20 @@ const makeSession = (size: number) => {
       reads.apply(entry)
     }
     const selected = entries.get(seq)
-    // Layers, init commands and hosted providers can log before the reader
-    // binds. Only borrow its first binding and the sources opened for it.
+    // A Layer can change an already open source before the first binding.
+    // Only the mounting reader sees those later values at this entry.
     if (selected?._tag === "Mounted" || selected?._tag === "LayerPending" && selected.status === "Pending") {
+      const changes = new Map<number, unknown>()
       for (let next = seq + 1; next <= last; next++) {
         const entry = entries.get(next)
         if (entry === undefined) break
+        if (entry._tag === "SharedChanged") changes.set(entry.source, entry.value)
         if (!("instance" in entry) || entry.instance !== selected.instance) continue
         if (entry._tag === "SharedBound") {
-          for (const source of Object.values(entry.sources)) {
-            if (source <= seq) continue
-            const opened = entries.get(source)
-            if (opened?._tag === "SharedChanged") reads.apply(opened)
+          const held = states.get(entry.instance)
+          if (held !== undefined) {
+            states.set(entry.instance, { ...held, shared: reads.resolve(entry.sources, changes) })
           }
-          reads.apply(entry)
           break
         }
         if (keyOf(entry) !== undefined || entry._tag === "Unmounted" || entry._tag === "Failed") break
@@ -298,7 +298,7 @@ const makeSession = (size: number) => {
       for (const instance of Array.from(states.keys()).sort((a, b) => a - b)) {
         const { path, unmounted, ...recorded } = states.get(instance)!
         if (unmounted === undefined) {
-          byPath.set(path, { ...recorded, shared: reads.get(instance) } as BrowserHost.Recorded)
+          byPath.set(path, { ...recorded, shared: recorded.shared ?? reads.get(instance) } as BrowserHost.Recorded)
         }
       }
       // A render can log child mounts after the selected entry, even when their
@@ -349,7 +349,7 @@ const makeSession = (size: number) => {
       if (seq < floor) return "outside"
       const { states, reads } = fold(seq)
       const held = states.get(instance)
-      if (held === undefined || held.unmounted !== undefined) return held
+      if (held === undefined || held.unmounted !== undefined || held.shared !== undefined) return held
       return { ...held, shared: reads.get(instance) }
     }
   }

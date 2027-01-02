@@ -289,6 +289,50 @@ describe("DevTools overlay", { concurrent: false }, () => {
       assert.strictEqual(shown(), "1")
     }).pipe(Effect.scoped))
 
+  it.live("time travel to a child's mount paints the shared value its Layer changed before binding", () =>
+    Effect.gen(function*() {
+      const count = Atom.make(0)
+      const registry = AtomRegistry.make()
+      const reader = {
+        model: Schema.Null,
+        message: Schema.Never,
+        reads: { count: UiAtom.share(count, { name: "Count", schema: Schema.Number }) }
+      }
+      const Child = Component.provide(
+        Html.component({ name: "Child", ...reader }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.output(String(h.reads.count))
+        }),
+        () => {
+          registry.set(count, 1)
+          return Layer.empty
+        }
+      )
+      const Parent = Html.component({ name: "Parent", ...reader }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.div(h.span.children(String(h.reads.count)), Child(h, { key: "child" }))
+      })
+      const app = document.body.appendChild(document.createElement("div"))
+      yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
+      const services = yield* Layer.build(
+        Layer.merge(DevTools.layer(), Layer.succeed(AtomRegistry.AtomRegistry, registry))
+      )
+      yield* BrowserHost.mountEffect(Parent, {}, app).pipe(Effect.provide(services))
+      yield* settle
+      assert.strictEqual(app.querySelector("output")?.textContent, "1")
+      registry.set(count, 2)
+      yield* settle
+      assert.strictEqual(app.querySelector("output")?.textContent, "2")
+      const root = overlay()
+      yield* open(root)
+      yield* click(entry(root, /Mounted$/)[0]!)
+      yield* click(HtmlLocator.getByRole(root, "button", { name: "Time travel" }))
+      assert.strictEqual(app.nextElementSibling?.querySelector("span")?.textContent, "0")
+      assert.strictEqual(app.nextElementSibling?.querySelector("output")?.textContent, "1")
+    }))
+
   it.live("aligns exclusion across encodeKeys, disables paint on excluded links, and keeps evicted baselines", () =>
     Effect.gen(function*() {
       const EncodedMessage = Schema.Union([
