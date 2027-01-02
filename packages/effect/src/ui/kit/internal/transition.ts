@@ -27,6 +27,16 @@ export const whenFinished = (
   )
 }
 
+// A closing element leaves the page a frame after its exit animation ends.
+// Without a fill, it would show in full again for that frame.
+export const holdExitEnd = (node: Element): void => {
+  for (const animation of node.getAnimations?.({ subtree: true }) ?? []) {
+    if (finite(animation) && animation.effect?.getComputedTiming().fill === "none") {
+      animation.effect.updateTiming({ fill: "forwards" })
+    }
+  }
+}
+
 export type TransitionStatus = "starting" | "ending" | null
 
 export const statusOf = (
@@ -80,14 +90,15 @@ export const settling = (
   let generation = 0
   const settle = (open: boolean) => {
     const mine = ++generation
-    frame(() =>
+    frame(() => {
+      if (!open && mine === generation) holdExitEnd(node)
       whenFinished(
         () => [element()],
         frame,
         () => mine === generation && node.isConnected,
         () => done(open)
       )
-    )
+    })
   }
   const cancel = () => {
     generation++

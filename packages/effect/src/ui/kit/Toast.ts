@@ -238,7 +238,7 @@ import {
   SwipeVelocityType
 } from "./internal/swipe.ts"
 import { keepOnTop, layered } from "./internal/topLayer.ts"
-import { frameOf, whenFinished } from "./internal/transition.ts"
+import { frameOf, holdExitEnd, whenFinished } from "./internal/transition.ts"
 
 /**
  * The content of a toast, as a sender posts it in `RequestedAdd`.
@@ -515,7 +515,10 @@ const follow = (node: HTMLElement, options: SwipeOptions, report: Report) => {
 const exit = (node: HTMLElement, report: Report) => {
   const frame = frameOf(node.ownerDocument.defaultView)
   let live = true
-  frame(() => whenFinished(() => [node], frame, () => live, () => report({ _tag: "FinishedExit" })))
+  frame(() => {
+    if (live) holdExitEnd(node)
+    whenFinished(() => [node], frame, () => live, () => report({ _tag: "FinishedExit" }))
+  })
   return () => {
     live = false
   }
