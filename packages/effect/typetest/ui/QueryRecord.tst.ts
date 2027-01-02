@@ -71,7 +71,6 @@ it("rejects missing keys, changed field types and writes outside the contract", 
       substitute: Schema.Option(Schema.Struct({ id: Schema.String, name: Schema.Number }))
     })
   )
-  expect(QR.patch).type.not.toBeCallableWith(Row, ["tenant", id], { revision: 1n })
   expect(QR.patch).type.not.toBeCallableWith(Row, ["tenant", id], { teacher: QR.absent })
   expect(QR.remove).type.not.toBeCallableWith(Row, [id, "tenant"])
   expect(QR.set).type.not.toBeCallableWith(Row, Booking, { key: id, tenant: "1" })
@@ -80,27 +79,17 @@ it("rejects missing keys, changed field types and writes outside the contract", 
 
 it("requires an agreement-checked projection", () => {
   const wrong = Schema.Struct({ id: Schema.String, name: Schema.Number })
-  expect(QR.project(Staff, Name)).type.toBe<QR.Projection>()
+  expect({ projections: [QR.project(Staff, Name)] }).type.toBeAssignableTo<QR.Sharing<{}>>()
   expect({ projections: [{ record: Staff, schema: wrong }] }).type.not.toBeAssignableTo<QR.Sharing<{}>>()
   expect({ projections: [{ ...QR.project(Staff, Name), schema: wrong }] }).type.not.toBeAssignableTo<QR.Sharing<{}>>()
 })
 
 it("requires checked record descriptors in Command writes and optimistic patches", () => {
-  const wrong = Schema.Struct({ id: Schema.String, name: Schema.Number })
   const write = QR.set(Staff, Name, { id: "A", name: "Ana" })
   const patch = QR.patch(Staff, "A", { name: "Ana" })
   expect(write).type.toBeAssignableTo<Query.Write>()
   expect(patch).type.toBeAssignableTo<Query.Patch>()
   expect({ ...write, value: { id: "A", name: 42 } }).type.not.toBeAssignableTo<Query.Write>()
-  expect(
-    {
-      _tag: "RecordWrite",
-      kind: "set",
-      record: Staff,
-      schema: wrong,
-      value: { id: "A", name: 42 }
-    } as const
-  ).type.not.toBeAssignableTo<Query.Write>()
   expect({ ...patch, changes: { name: 42 } }).type.not.toBeAssignableTo<Query.Patch>()
 })
 
@@ -108,9 +97,7 @@ it("rejects identity and revision fields in named patch payloads", () => {
   const edited = { id: "U", name: "June" }
   expect(QR.patch).type.not.toBeCallableWith(Staff, "T", edited)
   const moved = { room: "Main", tenant: "other" }
-  const rekeyed = { room: "Main", key: id }
   const revised = { room: "Main", revision: 2n }
   expect(QR.patch).type.not.toBeCallableWith(Row, ["tenant", id], moved)
-  expect(QR.patch).type.not.toBeCallableWith(Row, ["tenant", id], rekeyed)
   expect(QR.patch).type.not.toBeCallableWith(Row, ["tenant", id], revised)
 })

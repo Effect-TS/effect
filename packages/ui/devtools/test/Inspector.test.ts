@@ -1,5 +1,4 @@
 import { Inspector } from "@effect/ui-devtools"
-import * as Read from "@effect/ui-devtools/internal/read"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Redacted, Schema } from "effect"
 import { Atom, AtomRegistry } from "effect/reactivity"
@@ -61,37 +60,6 @@ const load = (capture: Capture, size?: number) => {
 }
 
 describe("Inspector", () => {
-  it("links record changes and refetches to the same command without displaying data", () => {
-    const command = frames("closed").find((entry) => entry._tag === "CommandStarted")!
-    const change = Schema.decodeUnknownSync(MessageLog.Wire)({
-      ...command,
-      _tag: "QueryChanged",
-      name: "schedule",
-      result: "private",
-      record: { source: 7, action: "confirm", fields: ["seats"] }
-    })
-    assert.strictEqual(change._tag, "QueryChanged")
-    if (change._tag !== "QueryChanged") return
-    assert.strictEqual(Read.labelOf({ ...command, recordSource: 7 }).detail, "started #7")
-    assert.strictEqual(Read.labelOf(change).detail, "schedule · confirm #7 · seats")
-    assert.strictEqual(
-      Read.labelOf({
-        ...change,
-        _tag: "FetchStarted",
-        query: "Open",
-        logKey: "private",
-        source: 8,
-        recordCause: 7,
-        stored: true,
-        inWindow: false,
-        restart: false,
-        empty: false,
-        trigger: "invalidation"
-      }).detail,
-      "Open #8 from #7"
-    )
-  })
-
   it.effect("preserves readable Atom values alongside placeholders that prevent replay", () =>
     Effect.gen(function*() {
       const count = Atom.make(0)

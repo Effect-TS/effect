@@ -3,7 +3,7 @@ import { DevTools } from "@effect/ui-devtools"
 import { afterEach, assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
 import { Atom, AtomRegistry } from "effect/reactivity"
-import { Command, Component, Feature, MessageLog, UiAtom, UiSchema } from "effect/ui"
+import { Command, Component, Feature, MessageLog, Query, QueryRecord as QR, UiAtom, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { type Capture, play } from "./fixtures/TwoEditors.ts"
@@ -226,6 +226,52 @@ describe("DevTools overlay", { concurrent: false }, () => {
     localStorage.clear()
     sessionStorage.clear()
   })
+
+  it.live("links a record change and its refetch to the same Command without exposing values", () =>
+    Effect.gen(function*() {
+      const Row = Schema.Struct({ id: Schema.String, title: Schema.String })
+      const Course = QR.make<typeof Row.Type>()("Course", { id: "id", idSchema: Schema.String })
+      class Schedule extends Query.Service<Schedule>()("Schedule", {
+        success: Row,
+        staleTime: Infinity,
+        sharing: { projections: [QR.project(Course, Row)] }
+      }) {}
+      class Search extends Query.Service<Search>()("Search", {
+        success: Schema.Number,
+        staleTime: Infinity,
+        sharing: { refetchOn: [QR.onChanged(Course, ["title"], { scope: "query" })] }
+      }) {}
+      class Rename extends Command.Service<Rename>()("Rename", {
+        writes: () => [QR.set(Course, Row, { id: token, title: "Private title" })]
+      }) {}
+      const App = Html.component({
+        name: "Schedule",
+        model: Schema.Null,
+        message: Schema.Null,
+        queries: { schedule: { query: Schedule, args: () => ({}) }, count: { query: Search, args: () => ({}) } }
+      }).make({
+        init: () => null,
+        update: ($) => $.run(Rename.make()),
+        view: (h) => h.button.on("click", null).children(h.queries.schedule._tag)
+      }).pipe(Component.provide([
+        Schedule.toLayer(() => Effect.succeed({ id: token, title: "Original" })),
+        Search.toLayer(() => Effect.succeed(1)),
+        Rename.toLayer(() => Effect.succeed(Component.noop))
+      ]))
+      const app = document.body.appendChild(document.createElement("div"))
+      yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
+      yield* BrowserHost.mountEffect(App, {}, app).pipe(Effect.provide(yield* Layer.build(DevTools.layer())))
+      const root = overlay()
+      yield* open(root)
+      yield* click(HtmlLocator.getByRole(root, "button", { name: "Everything" }))
+      yield* click(HtmlLocator.getByRole(app, "button", { name: "Success" }))
+      const source = text(oldest(root, /Rename started #/)).match(/#\d+/)![0]
+      const change = text(oldest(root, /schedule · confirm/))
+      assert.include(change, "confirm " + source + " · title")
+      assert.notInclude(change, token)
+      assert.notInclude(change, "Private title")
+      assert.include(text(oldest(root, /Search #\d+ from/)), "from " + source)
+    }))
 
   it.live("time travel shows each reader's first Atom value and keeps changes after eviction", () =>
     Effect.gen(function*() {
