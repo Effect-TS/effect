@@ -443,10 +443,11 @@ export const makeHandlers = (
         })
       }
       const presence = yield* context.registrationPresence
-      const eventsScope = yield* Scope.fork(yield* Effect.scope)
-      // Ignore changes emitted before this subscription, even if delivery was deferred.
-      const listChangeRevision = context.getListChangeRevision?.() ?? 0
-      const events = yield* Scope.provide(context.subscribeServerNotifications, eventsScope)
+      const requestedResources = presence.resources ? request.notifications.resourceSubscriptions : undefined
+      const invocation = requestedResources === undefined ? undefined : yield* getInvocation
+      const allowedResources = requestedResources === undefined || invocation === undefined
+        ? undefined
+        : yield* Effect.filter(requestedResources, (uri) => core.resources.canSubscribe(uri, invocation))
       const honored = {
         ...(presence.tools && request.notifications.toolsListChanged === true
           ? { toolsListChanged: true }
@@ -457,8 +458,8 @@ export const makeHandlers = (
         ...(presence.resources && request.notifications.resourcesListChanged === true
           ? { resourcesListChanged: true }
           : {}),
-        ...(presence.resources && request.notifications.resourceSubscriptions !== undefined
-          ? { resourceSubscriptions: request.notifications.resourceSubscriptions }
+        ...(allowedResources !== undefined
+          ? { resourceSubscriptions: allowedResources }
           : {})
       }
       const subscriptionMetadata = { "io.modelcontextprotocol/subscriptionId": requestId }
@@ -467,6 +468,10 @@ export const makeHandlers = (
         MAX_PENDING_SUBSCRIPTION_NOTIFICATIONS
       )
       const overflowed = yield* Deferred.make<void>()
+      const eventsScope = yield* Scope.fork(yield* Effect.scope)
+      // Ignore changes emitted before this subscription, even if delivery was deferred.
+      const listChangeRevision = context.getListChangeRevision?.() ?? 0
+      const events = yield* Scope.provide(context.subscribeServerNotifications, eventsScope)
       yield* Effect.gen(function*() {
         while (true) {
           const event = yield* PubSub.take(events)
@@ -519,7 +524,18 @@ export const makeHandlers = (
       })
       const deliver = Effect.forever(
         Queue.take(pending).pipe(
-          Effect.flatMap((notification) => sendNotification(McpSchema.protocolVersion, client.id, notification))
+          Effect.flatMap((notification) => {
+            if (notification.tag !== McpSchema.ResourceUpdatedNotification._tag || invocation === undefined) {
+              return sendNotification(McpSchema.protocolVersion, client.id, notification)
+            }
+            const uri = (notification.payload as typeof McpSchema.ResourceUpdatedNotification.payloadSchema.Type).uri
+            return core.resources.canSubscribe(uri, invocation).pipe(
+              Effect.catch(() => Effect.succeed(false)),
+              Effect.flatMap((visible) =>
+                visible ? sendNotification(McpSchema.protocolVersion, client.id, notification) : Effect.void
+              )
+            )
+          })
         )
       )
       const didOverflow = yield* Effect.raceAll([
