@@ -192,9 +192,9 @@ export interface ParsedArgs {
  * @category models
  * @since 4.0.0
  */
-export type FallbackPrompt<A, R = never> =
-  | Prompt.Prompt<A>
-  | Effect.Effect<Prompt.Prompt<A>, CliError.CliError, Environment | R>
+export type FallbackPrompt<A, R = never, RPrompt = R> =
+  | Prompt.Prompt<A, RPrompt>
+  | Effect.Effect<Prompt.Prompt<A, RPrompt>, CliError.CliError, Environment | R>
 
 /**
  * Leaf parameter that reads one named argument or flag with a primitive parser.
@@ -1575,17 +1575,19 @@ export const withFallbackConfig: {
  * @since 4.0.0
  */
 export const withFallbackPrompt: {
-  <B, R2 = never>(
-    prompt: FallbackPrompt<B, R2>
-  ): <Kind extends ParamKind, A, R>(self: Param<Kind, A, R>) => Param<Kind, A | B, R | Exclude<R2, Environment>>
-  <Kind extends ParamKind, A, B, R = never, R2 = never>(
+  <B, R2 = never, RPrompt = never>(
+    prompt: FallbackPrompt<B, R2, RPrompt>
+  ): <Kind extends ParamKind, A, R>(
+    self: Param<Kind, A, R>
+  ) => Param<Kind, A | B, R | Exclude<R2 | RPrompt, Environment>>
+  <Kind extends ParamKind, A, B, R = never, R2 = never, RPrompt = never>(
     self: Param<Kind, A, R>,
-    prompt: FallbackPrompt<B, R2>
-  ): Param<Kind, A | B, R | Exclude<R2, Environment>>
-} = dual(2, <Kind extends ParamKind, A, B, R, R2 = never>(
+    prompt: FallbackPrompt<B, R2, RPrompt>
+  ): Param<Kind, A | B, R | Exclude<R2 | RPrompt, Environment>>
+} = dual(2, <Kind extends ParamKind, A, B, R, R2 = never, RPrompt = never>(
   self: Param<Kind, A, R>,
-  prompt: FallbackPrompt<B, R2>
-): Param<Kind, A | B, R | R2> => {
+  prompt: FallbackPrompt<B, R2, RPrompt>
+): Param<Kind, A | B, R | R2 | RPrompt> => {
   const runPrompt = Effect.fnUntraced(function*(
     error: CliError.MissingOption | CliError.MissingArgument,
     args: ParsedArgs

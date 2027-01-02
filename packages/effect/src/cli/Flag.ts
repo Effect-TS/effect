@@ -890,16 +890,16 @@ export const withFallbackConfig: {
  * @since 4.0.0
  */
 export const withFallbackPrompt: {
-  <B, R2 = never>(
-    prompt: Param.FallbackPrompt<B, R2>
-  ): <A, R>(self: Flag<A, R>) => Flag<A | B, R | Exclude<R2, Environment>>
-  <A, B, R = never, R2 = never>(
+  <B, R2 = never, RPrompt = never>(
+    prompt: Param.FallbackPrompt<B, R2, RPrompt>
+  ): <A, R>(self: Flag<A, R>) => Flag<A | B, R | Exclude<R2 | RPrompt, Environment>>
+  <A, B, R = never, R2 = never, RPrompt = never>(
     self: Flag<A, R>,
-    prompt: Param.FallbackPrompt<B, R2>
-  ): Flag<A | B, R | Exclude<R2, Environment>>
+    prompt: Param.FallbackPrompt<B, R2, RPrompt>
+  ): Flag<A | B, R | Exclude<R2 | RPrompt, Environment>>
 } = dual(
   2,
-  <A, B, R = never, R2 = never>(self: Flag<A, R>, prompt: Param.FallbackPrompt<B, R2>) =>
+  <A, B, R = never, R2 = never, RPrompt = never>(self: Flag<A, R>, prompt: Param.FallbackPrompt<B, R2, RPrompt>) =>
     Param.withFallbackPrompt(self, prompt)
 )
 
