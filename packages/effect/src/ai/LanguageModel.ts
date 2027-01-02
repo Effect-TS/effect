@@ -1307,6 +1307,17 @@ export const make: (params: {
       collectToolApprovals(providerOptions.prompt.content)
     const hasPendingApprovals = approved.length > 0 || denied.length > 0
 
+    // Strip already-resolved approval artifacts before any early returns
+    // (undefined or empty toolkit). When pending approvals exist, stripping
+    // runs once below after pre-resolved results are appended.
+    if (!hasPendingApprovals && (allResolved.length > 0 || allDenied.length > 0)) {
+      providerOptions.prompt = stripResolvedApprovals(
+        providerOptions.prompt,
+        allResolved,
+        allDenied
+      )
+    }
+
     // If there is no toolkit, the generated content can be returned immediately
     if (Predicate.isUndefined(options.toolkit)) {
       // But first check if we have pending approvals that require a toolkit
@@ -1414,7 +1425,7 @@ export const make: (params: {
 
     // Strip all resolved approval artifacts (both current and from previous
     // rounds) in a single pass before sending to the provider.
-    if (allResolved.length > 0 || allDenied.length > 0) {
+    if (hasPendingApprovals && (allResolved.length > 0 || allDenied.length > 0)) {
       providerOptions.prompt = stripResolvedApprovals(
         providerOptions.prompt,
         allResolved,
@@ -1579,6 +1590,17 @@ export const make: (params: {
     )
     const hasPendingApprovals = pendingApproved.length > 0 || pendingDenied.length > 0
 
+    // Strip already-resolved approval artifacts before any early returns
+    // (undefined or empty toolkit). When pending approvals exist, stripping
+    // runs once below after pre-resolved results are appended.
+    if (!hasPendingApprovals && (allResolved.length > 0 || allDenied.length > 0)) {
+      providerOptions.prompt = stripResolvedApprovals(
+        providerOptions.prompt,
+        allResolved,
+        allDenied
+      )
+    }
+
     // If there is no toolkit, return immediately
     if (Predicate.isUndefined(options.toolkit)) {
       // But first check if we have pending approvals that require a toolkit
@@ -1732,7 +1754,7 @@ export const make: (params: {
 
     // Strip all resolved approval artifacts (both current and from previous
     // rounds) in a single pass before sending to the provider.
-    if (allResolved.length > 0 || allDenied.length > 0) {
+    if (hasPendingApprovals && (allResolved.length > 0 || allDenied.length > 0)) {
       providerOptions.prompt = stripResolvedApprovals(
         providerOptions.prompt,
         allResolved,
