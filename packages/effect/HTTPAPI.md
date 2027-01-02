@@ -3168,6 +3168,52 @@ const RequireAuthLayer = Layer.effect(
 )
 ```
 
+## Handling Errors from Handlers
+
+By default, a handler may only fail with the errors declared by its endpoint or its middleware. To let handlers fail with an error that a middleware turns into a response, list it in `handles`. The implementation must catch every error it lists, and endpoints without the middleware still reject it.
+
+The second argument of a middleware implementation contains the `endpoint`, the `group` and `mergedAnnotations`, which holds the annotations of the API, the group and the endpoint. The endpoint's value wins over the group's, and the group's wins over the API's.
+
+**Example** (Rendering an error raised by handlers)
+
+```ts
+import { Context, Data, Effect, Layer, Schema } from "effect"
+import { HttpServerResponse } from "effect/http"
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware } from "effect/http-api"
+
+class PlanRequired extends Data.TaggedError("PlanRequired") {}
+
+// An annotation that names the plan an endpoint needs
+class Plan extends Context.Service<Plan, string>()("Plan") {}
+
+class Billing extends HttpApiMiddleware.Service<Billing, {
+  handles: PlanRequired
+}>()("Billing") {}
+
+const BillingLayer = Layer.succeed(Billing)((effect, { mergedAnnotations }) =>
+  Effect.catchTag(effect, "PlanRequired", () => {
+    const plan = Context.getOrElse(mergedAnnotations, Plan, () => "basic")
+    return Effect.succeed(HttpServerResponse.text(`Requires the ${plan} plan`, { status: 402 }))
+  })
+)
+
+const Api = HttpApi.make("api").add(
+  HttpApiGroup.make("reports").add(
+    HttpApiEndpoint.get("export", "/export", { success: Schema.String })
+      .annotate(Plan, "pro")
+      .middleware(Billing)
+  )
+)
+
+const ReportsLayer = HttpApiBuilder.group(
+  Api,
+  "reports",
+  (handlers) => handlers.handle("export", () => Effect.fail(new PlanRequired()))
+).pipe(Layer.provide(BillingLayer))
+```
+
+`handles` cannot be combined with `security`.
+
 # Security
 
 The `HttpApiSecurity` module lets you declare how an endpoint is protected. These declarations show up in the generated OpenAPI spec and are enforced at runtime through middleware.
@@ -3331,6 +3377,61 @@ class Authorization extends HttpApiMiddleware.Service<Authorization, {
   }
 ) {}
 ```
+
+## Describing Security without HttpApiSecurity
+
+A middleware that authenticates requests itself, without `security`, can describe what it enforces with `openApiSecurity`. This only affects the generated OpenAPI document, and cannot be combined with `security`.
+
+- `schemes` declares the security schemes by name, as `HttpApiSecurity` values or as plain OpenAPI objects. Use plain objects for `oauth2` and `openIdConnect`.
+- `requirements` receives the merged annotations of the API, the group and the endpoint, and returns the alternatives that let a request in. Without it, each scheme is an alternative.
+
+| Access            | `requirements` returns                    |
+| ----------------- | ----------------------------------------- |
+| All of the scopes | `[{ sso: ["read", "write"] }]`            |
+| Any of the scopes | `[{ sso: ["read"] }, { sso: ["write"] }]` |
+| Both schemes      | `[{ sso: ["read"], apiKey: [] }]`         |
+| Optional          | `[{ sso: ["read"] }, {}]`                 |
+
+**Example** (Describing OAuth scopes set with an annotation)
+
+```ts
+import { Context, Schema } from "effect"
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, OpenApi } from "effect/http-api"
+
+class Scopes extends Context.Service<Scopes, ReadonlyArray<string>>()("Scopes") {}
+
+class Authorization extends HttpApiMiddleware.Service<Authorization>()("Authorization", {
+  openApiSecurity: {
+    schemes: {
+      sso: {
+        type: "oauth2",
+        flows: {
+          authorizationCode: {
+            authorizationUrl: "https://idp.example.com/authorize",
+            tokenUrl: "https://idp.example.com/token",
+            // Scopes that are missing here are added with an empty description
+            scopes: { "reports:read": "Read reports" }
+          }
+        }
+      }
+    },
+    requirements: (annotations) => [{ sso: Context.getOrElse(annotations, Scopes, () => []) }]
+  }
+}) {}
+
+const Api = HttpApi.make("api").add(
+  HttpApiGroup.make("reports").add(
+    HttpApiEndpoint.get("list", "/reports", { success: Schema.String })
+      .annotate(Scopes, ["reports:read"])
+      .middleware(Authorization)
+  )
+)
+
+console.log(OpenApi.fromApi(Api).paths["/reports"].get?.security)
+// [ { sso: [ "reports:read" ] } ]
+```
+
+When middleware is stacked, a request must satisfy all of them: requirements are combined, and the scopes of a shared scheme are merged.
 
 ## Setting HttpApiSecurity cookies
 

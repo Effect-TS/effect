@@ -205,7 +205,7 @@ export const handler = <
   f: HttpApiEndpoint.HandlerWithIdentifier<
     HttpApiGroup.EndpointsWithIdentifier<Groups, GroupIdentifier>,
     EndpointIdentifier,
-    HttpApiEndpoint.MiddlewareError<
+    HandlerMiddlewareError<
       HttpApiEndpoint.WithIdentifier<
         HttpApiGroup.EndpointsWithIdentifier<Groups, GroupIdentifier>,
         EndpointIdentifier
@@ -216,7 +216,7 @@ export const handler = <
 ): HttpApiEndpoint.HandlerWithIdentifier<
   HttpApiGroup.EndpointsWithIdentifier<Groups, GroupIdentifier>,
   EndpointIdentifier,
-  HttpApiEndpoint.MiddlewareError<
+  HandlerMiddlewareError<
     HttpApiEndpoint.WithIdentifier<
       HttpApiGroup.EndpointsWithIdentifier<Groups, GroupIdentifier>,
       EndpointIdentifier
@@ -224,6 +224,11 @@ export const handler = <
   >,
   R
 > => f
+
+/** The errors a handler may fail with because of the endpoint's middleware. */
+type HandlerMiddlewareError<Endpoint> =
+  | HttpApiEndpoint.MiddlewareError<Endpoint>
+  | HttpApiEndpoint.MiddlewareHandles<Endpoint>
 
 const HandlersTypeId = "~effect/http-api/HttpApiBuilder/Handlers"
 
@@ -268,13 +273,13 @@ export interface GroupService {
 type HandleAllEntry<Endpoint extends HttpApiEndpoint.Constraint> =
   | HttpApiEndpoint.Handler<
     Endpoint,
-    HttpApiEndpoint.MiddlewareError<Endpoint>,
+    HandlerMiddlewareError<Endpoint>,
     unknown
   >
   | {
     readonly handler: HttpApiEndpoint.Handler<
       Endpoint,
-      HttpApiEndpoint.MiddlewareError<Endpoint>,
+      HandlerMiddlewareError<Endpoint>,
       unknown
     >
     readonly options?: HandlerOptions | undefined
@@ -305,7 +310,7 @@ type HandleAllRequirements<
     HandlersByIdentifier[Identifier]
   > extends HttpApiEndpoint.Handler<
     EndpointsByIdentifier[Identifier],
-    HttpApiEndpoint.MiddlewareError<EndpointsByIdentifier[Identifier]>,
+    HandlerMiddlewareError<EndpointsByIdentifier[Identifier]>,
     infer R1
   > ? HandlerRequirements<EndpointsByIdentifier[Identifier], R1> :
     never
@@ -366,7 +371,7 @@ export interface Handlers<
     identifier: Identifier & NotHandledIdentifier<Identifier, HandledIdentifiers>,
     handler: HttpApiEndpoint.Handler<
       EndpointsByIdentifier[Identifier],
-      HttpApiEndpoint.MiddlewareError<EndpointsByIdentifier[Identifier]>,
+      HandlerMiddlewareError<EndpointsByIdentifier[Identifier]>,
       R1
     >,
     options?: { readonly uninterruptible?: boolean | undefined } | undefined
@@ -400,7 +405,7 @@ export interface Handlers<
     identifier: Identifier & NotHandledIdentifier<Identifier, HandledIdentifiers>,
     handler: HttpApiEndpoint.HandlerRaw<
       EndpointsByIdentifier[Identifier],
-      HttpApiEndpoint.MiddlewareError<EndpointsByIdentifier[Identifier]>,
+      HandlerMiddlewareError<EndpointsByIdentifier[Identifier]>,
       R1
     >,
     options?: { readonly uninterruptible?: boolean | undefined } | undefined
@@ -540,7 +545,12 @@ export const endpoint = <
     HttpApiEndpoint.HandlerWithIdentifier<
       HttpApiGroup.Endpoints<HttpApiGroup.WithIdentifier<Groups, GroupIdentifier>>,
       EndpointIdentifier,
-      never,
+      HandlerMiddlewareError<
+        HttpApiEndpoint.WithIdentifier<
+          HttpApiGroup.Endpoints<HttpApiGroup.WithIdentifier<Groups, GroupIdentifier>>,
+          EndpointIdentifier
+        >
+      >,
       R
     >
   >
@@ -973,6 +983,7 @@ function handlerToHttpEffect(
   const effect = applyMiddleware(
     group,
     endpoint,
+    annotations,
     context,
     Effect.gen(function*() {
       const fiber = Fiber.getCurrent()!
@@ -1096,10 +1107,11 @@ export function handlerToRoute(
 const applyMiddleware = <Group extends HttpApiGroup.Constraint, A extends Effect.Effect<any, any, any>>(
   group: Group,
   endpoint: HttpApiEndpoint.Top,
+  mergedAnnotations: Context.Context<never>,
   context: Context.Context<any>,
   handler: A
 ) => {
-  const options = { group, endpoint }
+  const options = { group, endpoint, mergedAnnotations }
   for (const key_ of endpoint.middlewares) {
     const key = key_ as HttpApiMiddleware.AnyService
     const service = Context.getUnsafe(context, key)
@@ -1136,6 +1148,7 @@ const makeSecurityMiddleware = (
   const middleware = Effect.fnUntraced(function*(handler: Effect.Effect<any, any, any>, options: {
     readonly group: HttpApiGroup.Top
     readonly endpoint: HttpApiEndpoint.Top
+    readonly mergedAnnotations: Context.Context<never>
   }) {
     handler = Effect.mapError(handler, (error) => new HandlerError(error))
     let lastResult: Result.Result<any, any> | undefined
@@ -1145,7 +1158,8 @@ const makeSecurityMiddleware = (
         middleware(handler, {
           credential,
           endpoint: options.endpoint,
-          group: options.group
+          group: options.group,
+          mergedAnnotations: options.mergedAnnotations
         })))
       if (Result.isFailure(result)) {
         if (isHandlerError(result.failure)) {

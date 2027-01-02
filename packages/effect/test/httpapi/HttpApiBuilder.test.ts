@@ -2,6 +2,7 @@ import { assert, describe, it, vi } from "@effect/vitest"
 import {
   Cause,
   Context,
+  Data,
   DateTime,
   Effect,
   type Exit,
@@ -2122,6 +2123,53 @@ it.layer(TestServices)("HttpApiBuilder middleware order", (it) => {
 
       assert.strictEqual(yield* client.test.get(), "user-1")
       assert.deepStrictEqual(calls, ["Auth", "NeedsUser(user-1)"])
+    }))
+})
+
+it.layer(TestServices)("HttpApiBuilder middleware handled errors", (it) => {
+  it.effect("passes handler errors and merged annotations to the middleware", () =>
+    Effect.gen(function*() {
+      class Plan extends Context.Service<Plan, string>()("Plan") {}
+      class PlanRequired extends Data.TaggedError("PlanRequired") {}
+      class Billing extends HttpApiMiddleware.Service<Billing, { handles: PlanRequired }>()("Billing") {}
+      class Auth extends HttpApiMiddleware.Service<Auth>()("Auth", {
+        security: { bearer: HttpApiSecurity.bearer }
+      }) {}
+
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("test").add(
+          HttpApiEndpoint.get("fromApi", "/api", { success: Schema.String }),
+          HttpApiEndpoint.get("fromEndpoint", "/endpoint", { success: Schema.String }).annotate(Plan, "endpoint")
+        ).middleware(Auth).middleware(Billing)
+      ).annotate(Plan, "api")
+      const GroupLayer = HttpApiBuilder.group(Api, "test", (handlers) =>
+        handlers
+          .handle("fromApi", () => Effect.fail(new PlanRequired()))
+          .handle("fromEndpoint", () => Effect.fail(new PlanRequired())))
+      const seenByAuth: Array<string> = []
+      const AuthLayer = Layer.succeed(Auth)({
+        bearer: (effect, { mergedAnnotations }) => {
+          seenByAuth.push(Context.getOrElse(mergedAnnotations, Plan, () => "none"))
+          return effect
+        }
+      })
+      const BillingLayer = Layer.succeed(Billing)((effect, { mergedAnnotations }) =>
+        Effect.catchTag(effect, "PlanRequired", () =>
+          Effect.succeed(
+            HttpServerResponse.text(Context.getOrElse(mergedAnnotations, Plan, () => "none"), { status: 402 })
+          ))
+      )
+
+      const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(
+        Effect.provide(GroupLayer),
+        Effect.provide([AuthLayer, BillingLayer])
+      )
+      const fromApi = yield* client.test.fromApi({ responseMode: "response-only" })
+      const fromEndpoint = yield* client.test.fromEndpoint({ responseMode: "response-only" })
+
+      assert.deepStrictEqual([fromApi.status, yield* fromApi.text], [402, "api"])
+      assert.deepStrictEqual([fromEndpoint.status, yield* fromEndpoint.text], [402, "endpoint"])
+      assert.deepStrictEqual(seenByAuth, ["api", "endpoint"])
     }))
 })
 

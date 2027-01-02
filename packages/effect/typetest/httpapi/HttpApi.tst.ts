@@ -1,8 +1,24 @@
 import { Schema } from "effect"
-import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSecurity, OpenApi } from "effect/http-api"
 import { describe, expect, it } from "tstyche"
 
 describe("HttpApi", () => {
+  it("does not infer annotation types from the value", () => {
+    const api = HttpApi.make("api")
+    const group = HttpApiGroup.make("group")
+
+    expect(api.annotate).type.toBeCallableWith(OpenApi.Title, "title")
+    expect(api.annotate).type.not.toBeCallableWith(OpenApi.Title, undefined)
+    expect(group.annotate).type.not.toBeCallableWith(OpenApi.Title, undefined)
+    expect(group.annotateEndpoints).type.not.toBeCallableWith(OpenApi.Title, undefined)
+    expect(HttpApiSecurity.annotate).type.not.toBeCallableWith(OpenApi.Description, undefined)
+    expect(HttpApiSecurity.annotate).type.not.toBeCallableWith(
+      HttpApiSecurity.bearer,
+      OpenApi.Description,
+      undefined
+    )
+  })
+
   describe("groups", () => {
     it("preserves group types by identifier", () => {
       const User = Schema.Struct({

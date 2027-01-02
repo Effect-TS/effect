@@ -18,6 +18,7 @@ import * as InternalRecord from "../internal/record.ts"
 import { type Pipeable, pipeArguments } from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Record from "../Record.ts"
+import type { NoInfer } from "../Types.ts"
 import type * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
 import type * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
 
@@ -107,7 +108,7 @@ export interface HttpApiGroup<
   /**
    * Add an annotation to an `HttpApiGroup`.
    */
-  annotate<I, S>(key: Context.Key<I, S>, value: S): HttpApiGroup<Id, Endpoints, TopLevel>
+  annotate<I, S>(key: Context.Key<I, S>, value: NoInfer<S>): HttpApiGroup<Id, Endpoints, TopLevel>
 
   /**
    * Merges the provided context into every endpoint currently in the group.
@@ -125,7 +126,7 @@ export interface HttpApiGroup<
    *
    * Endpoints added after this method is called do not have this annotation.
    */
-  annotateEndpoints<I, S>(key: Context.Key<I, S>, value: S): HttpApiGroup<Id, Endpoints, TopLevel>
+  annotateEndpoints<I, S>(key: Context.Key<I, S>, value: NoInfer<S>): HttpApiGroup<Id, Endpoints, TopLevel>
 }
 
 /**

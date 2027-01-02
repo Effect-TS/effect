@@ -13,7 +13,7 @@ import * as Context from "../Context.ts"
 import { dual } from "../Function.ts"
 import { type Pipeable, pipeArguments } from "../Pipeable.ts"
 import type { Redacted } from "../Redacted.ts"
-import type { Covariant } from "../Types.ts"
+import type { Covariant, NoInfer } from "../Types.ts"
 
 const TypeId = "~effect/http-api/HttpApiSecurity"
 
@@ -249,8 +249,8 @@ export const annotateMerge: {
  * @since 4.0.0
  */
 export const annotate: {
-  <I, S>(service: Context.Key<I, S>, value: S): <A extends HttpApiSecurity>(self: A) => A
-  <A extends HttpApiSecurity, I, S>(self: A, service: Context.Key<I, S>, value: S): A
+  <I, S>(service: Context.Key<I, S>, value: NoInfer<S>): <A extends HttpApiSecurity>(self: A) => A
+  <A extends HttpApiSecurity, I, S>(self: A, service: Context.Key<I, S>, value: NoInfer<S>): A
 } = dual(
   3,
   <A extends HttpApiSecurity, I, S>(self: A, service: Context.Key<I, S>, value: S): A =>
