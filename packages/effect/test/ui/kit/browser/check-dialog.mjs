@@ -295,24 +295,23 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     expect(restored.join() === "pointerdown,click", "The embedded document takes presses after close", { tag, restored })
   }
 
-  // Check focus while the opening event is still bubbling. Desktop browsers
-  // cannot tell us whether iOS shows its keyboard.
-  await touch.goto(url + "dialog.html?marked&inPlace&holdExit")
-  await touch.evaluate(() => {
+  // Observe focus during each opening event, before a later frame can move it.
+  await touch.goto(url + "dialog.html?inPlaceSearch&holdExit")
+  const during = await touch.evaluateHandle(() => {
+    const focus = {}
     addEventListener("keydown", (event) => {
-      if (event.key === "k") globalThis.shortcutFocus = document.activeElement.id
+      if (event.key === "k") focus.shortcut = document.activeElement.id
     })
-    addEventListener("click", () => (globalThis.tapFocus = document.activeElement.id))
+    addEventListener("click", () => (focus.tap = document.activeElement.id))
+    return focus
   })
   await touch.getByRole("textbox").press("Control+k")
-  const shortcut = await touch.evaluate(() => shortcutFocus)
-  expect(shortcut === "search", "The shortcut moves focus from the page input to Search", shortcut)
   await touch.keyboard.press("Escape")
-  // `holdExit` keeps the portal mounted, so the tap reopens the same dialog.
-  await reaches(() => document.activeElement.id !== "search", undefined, touch)
+  // Wait for focus to leave Search while holdExit keeps the dialog mounted.
+  await touch.waitForFunction(() => document.activeElement.id !== "search")
   await touch.getByText("Open").tap()
-  const tap = await touch.evaluate(() => tapFocus)
-  expect(tap === "search", "Search has focus during the tap that reopens the dialog", tap)
+  const ids = await during.jsonValue()
+  expect(ids.shortcut === "search" && ids.tap === "search", "Search has focus during Ctrl+K and the tap to reopen", ids)
   await touch.close()
 
   // A closed root hides where an event came from, so these need its own tree.

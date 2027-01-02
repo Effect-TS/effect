@@ -5,9 +5,11 @@ import { Dialog, ScrollArea } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
 const scrollArea = search.has("scrollArea")
-const marked = search.has("marked")
-const startsClosed = scrollArea || marked
+const inPlaceSearch = search.has("inPlaceSearch")
+const startsClosed = scrollArea || inPlaceSearch
 const Message = UiSchema.TaggedEnum({ Opened: {}, RequestedClose: {}, MadeModal: {} })
+
+const openSearch = HtmlKeyboard.shortcuts([{ key: "k", ctrl: true, whileTyping: true, message: Message.Opened() }])
 
 const Page = Html.component({
   name: "Page",
@@ -25,7 +27,7 @@ const Page = Html.component({
     Dialog(h, {
       props: {
         open: model.open,
-        topLayer: !search.has("inPlace"),
+        topLayer: !inPlaceSearch,
         holdExit: search.has("holdExit"),
         modal: model.modal || "trap-focus"
       },
@@ -56,13 +58,7 @@ const Page = Html.component({
             )
           )
           : h.div(
-            marked
-              ? h.input.on(
-                "keydown",
-                HtmlKeyboard.shortcuts([{ key: "k", ctrl: true, whileTyping: true, message: Message.Opened() }]),
-                { preventDefault: true }
-              )
-              : undefined,
+            inPlaceSearch ? h.input.on("keydown", openSearch, { preventDefault: true }) : undefined,
             startsClosed ? h.button.on("click", Message.Opened()).children("Open") : undefined,
             dialog.portal(h.div)?.children(
               dialog.popup(h.div).children(
@@ -83,7 +79,7 @@ const Page = Html.component({
                   })
                   : undefined,
                 h.input,
-                marked ? dialog.initialFocus(h.input.attr("id", "search")) : undefined,
+                inPlaceSearch ? dialog.initialFocus(h.input.attr("id", "search")) : undefined,
                 // Preserve the check's iframes across renders in a shadow root.
                 h.div,
                 h.button.on("click", Message.MadeModal())
