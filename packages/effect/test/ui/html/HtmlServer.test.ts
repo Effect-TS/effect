@@ -874,6 +874,18 @@ describe("HtmlServer", { concurrent: false }, () => {
                 "  b\r "
               ),
               h.option.children("a b")
+            ),
+            h.select.value("b").children(
+              h.button(h.datalist(h.option("b"))),
+              h.option("a"),
+              h.option("b")
+            ),
+            h.select.value("b").children(
+              h.button(h.el("selectedcontent").children(h.option("b"))),
+              h.optgroup(h.div(h.optgroup(h.option("b")))),
+              h.option("a"),
+              h.optgroup(h.option("b")),
+              h.option("b")
             )
           )
       })
@@ -882,6 +894,10 @@ describe("HtmlServer", { concurrent: false }, () => {
         "<!--[/DuplicateOptions--><div>" +
           "<select><option value=\"a\">A</option><div><option value=\"b\" selected><span>B one</span></option></div><option value=\"b\">B two</option></select>" +
           "<select><option selected> \ta\n<script>0</script>  b\r </option><option>a b</option></select>" +
+          "<select><button><datalist><option>b</option></datalist></button><option>a</option><option selected>b</option></select>" +
+          "<select><button><selectedcontent><option>b</option></selectedcontent></button>" +
+          "<optgroup><div><optgroup><option>b</option></optgroup></div></optgroup>" +
+          "<option>a</option><optgroup><option selected>b</option></optgroup><option>b</option></select>" +
           "</div><!--]/DuplicateOptions-->"
       )
     }))

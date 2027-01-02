@@ -219,6 +219,23 @@ const plainAttributes = (
 interface ControlledSelect {
   /** Cleared after the first match. Later markup could still hide a selected option. */
   value: string | undefined
+  /** Depth of the outermost open optgroup in this select, or zero outside a group. */
+  groupDepth: number
+}
+
+/** Follow the HTML list of options. A nested select starts its own list and void elements skip children. */
+const optionList = (select: ControlledSelect, name: string, depth: number): ControlledSelect | undefined => {
+  switch (name) {
+    case "option":
+    case "datalist":
+    case "selectedcontent":
+    case "template":
+      return undefined
+    case "optgroup":
+      if (select.groupDepth !== 0) return undefined
+      select.groupDepth = depth
+  }
+  return select
 }
 
 /**
@@ -300,7 +317,7 @@ const write = (tape: ReadonlyArray<any>): string => {
    * is kept. Nothing of an element is read there.
    */
   let skips = false
-  /** The controlled select whose options are being written, outside the options' labels. */
+  /** The controlled select whose list of options is being traversed. */
   let select: ControlledSelect | undefined
   /** How the parser reads the innermost open element's children. */
   let content = HtmlContent
@@ -338,12 +355,15 @@ const write = (tape: ReadonlyArray<any>): string => {
         const namespace = namespaceOf(content, name)
         content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const svg = namespace === SvgContent
+        let inside: ControlledSelect | undefined = select !== undefined && namespace === HtmlContent
+          ? optionList(select, name, depth)
+          : select
         const html = elements.htmlOf(props) ?? ""
         if (html !== "") {
           if (text !== undefined) {
             throw new Error("Html.innerHtmlUnsafe inside a controlled option requires an explicit value attribute")
           }
-          if (select !== undefined) {
+          if (inside !== undefined) {
             throw new Error("Html.innerHtmlUnsafe cannot hide options inside a controlled select")
           }
         }
@@ -378,11 +398,9 @@ const write = (tape: ReadonlyArray<any>): string => {
           ? "text"
           : undefined
         const value = kind === "void" ? undefined : props.value
-        const inside: ControlledSelect | undefined = name === "select"
-          ? value === undefined ? undefined : { value: String(value) }
-          : name === "option" || name === "template"
-          ? undefined
-          : select
+        if (name === "select") {
+          inside = value === undefined ? undefined : { value: String(value), groupDepth: 0 }
+        }
         if (
           kind === undefined && option === undefined &&
           inside === select && !newlineTags.has(tag)
@@ -412,6 +430,7 @@ const write = (tape: ReadonlyArray<any>): string => {
       case Close: {
         const tag: string = tape[at++]
         content = contents.pop()!
+        if (select?.groupDepth === depth) select.groupDepth = 0
         const open = frame
         if (open === undefined || open.depth !== depth) {
           depth--
