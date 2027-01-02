@@ -593,6 +593,20 @@ describe("Client", { concurrent: false }, () => {
       assert.strictEqual(metadata.remainingPages, 0)
     }))
 
+  it.effect("passes the rate of a backup to SQLite", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient
+      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
+
+      const metadata = yield* sql.backup(sql.config.filename + ".backup", { rate: 2_147_483_647 })
+      assert(metadata.totalPages > 0)
+      assert.strictEqual(metadata.remainingPages, 0)
+
+      const error = yield* Effect.flip(sql.backup(sql.config.filename + ".backup", { rate: 1.5 }))
+      assert.instanceOf(error, SqlError)
+      assert.strictEqual(error.reason.operation, "backup")
+    }))
+
   it.effect("retries enabling WAL while the database is locked", () =>
     Effect.gen(function*() {
       const { filename, unlock } = yield* makeLockedDatabase
