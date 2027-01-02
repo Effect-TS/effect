@@ -14,6 +14,7 @@
     "packages/**/src/internal/**",
     "packages/**/src/**/internal/**",
     "packages/**/benchmark/**",
+    "packages/tla/**",
     "packages/**/test/**"
   ],
   "output": ".data/jsdocs.json"

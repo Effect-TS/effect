@@ -1286,6 +1286,24 @@ importers:
         specifier: workspace:^
         version: link:../../effect
 
+  packages/tla:
+    devDependencies:
+      '@engine262/engine262':
+        specifier: 0.0.1-647dc4ad005057984782ed2047ff3d85b3679392
+        version: 0.0.1-647dc4ad005057984782ed2047ff3d85b3679392(ws@8.23.1)
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      '@typescript/typescript6':
+        specifier: 6.0.2
+        version: 6.0.2
+      effect:
+        specifier: workspace:^
+        version: link:../effect
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@edge-runtime/vm@5.0.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
+
   packages/tools/ai-codegen:
     dependencies:
       '@effect/openapi-generator':
@@ -3134,6 +3152,15 @@ packages:
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
+
+  '@engine262/engine262@0.0.1-647dc4ad005057984782ed2047ff3d85b3679392':
+    resolution: {integrity: sha512-P5wHExd4WvFEBzgvWAX5NEa5rxjVYmM/qzTw5H/ZQizZh7IsyHulhZljvwpsIW/jXs0VJRJnghjUMiHvr0mgqQ==}
+    hasBin: true
+    peerDependencies:
+      ws: ^8.18.0
+    peerDependenciesMeta:
+      ws:
+        optional: true
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -5819,6 +5846,10 @@ packages:
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [win32]
+
+  '@typescript/typescript6@6.0.2':
+    resolution: {integrity: sha512-mbCddXd+jm7hfx7w2YU64/Av4/NqqeG3GoRZgxPcgoTxYjhrcfJRw9ULch71SS4G+Q3bOXFhRvPqjguN0Hyp5w==}
+    hasBin: true
 
   '@typespec/ts-http-runtime@0.3.11':
     resolution: {integrity: sha512-KZlacW7zFdcIOAcpNiV5U9fy0Tfgw7xdEc4rVyuUtQS+UR1Sn32PXuAz+AJ70Y0yzTWh62/pEEpFmWUJl6YySw==}
@@ -12323,6 +12354,10 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
+  '@engine262/engine262@0.0.1-647dc4ad005057984782ed2047ff3d85b3679392(ws@8.23.1)':
+    optionalDependencies:
+      ws: 8.23.1
+
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
 
@@ -14876,6 +14911,10 @@ snapshots:
 
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
+
+  '@typescript/typescript6@6.0.2':
+    dependencies:
+      '@typescript/old': typescript@6.0.3
 
   '@typespec/ts-http-runtime@0.3.11(supports-color@10.2.2)':
     dependencies:

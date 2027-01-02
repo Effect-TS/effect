@@ -1,0 +1,17 @@
+{
+  "name": "@effect/tla",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prove": "node proofs/run.ts",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@engine262/engine262": "0.0.1-647dc4ad005057984782ed2047ff3d85b3679392",
+    "@types/node": "^26.6.11",
+    "effect": "workspace:^",
+    "@typescript/typescript6": "6.0.2",
+    "vitest": "5.1.2"
+  }
+}
