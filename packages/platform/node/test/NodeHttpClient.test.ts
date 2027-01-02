@@ -22,6 +22,7 @@ import {
   UrlParams
 } from "effect/http"
 import * as Layer from "effect/Layer"
+import type * as NetAddress from "effect/net/NetAddress"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import type * as Socket from "effect/socket/Socket"
@@ -181,6 +182,8 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
     }))
   ),
   HttpRouter.route("GET", "/redirected", Effect.succeed(HttpServerResponse.text("redirected"))),
+  HttpRouter.route("GET", "/redirect-twice", Effect.succeed(HttpServerResponse.redirect("/redirect"))),
+  HttpRouter.route("GET", "/redirect-fragment", Effect.succeed(HttpServerResponse.redirect("/redirected#section"))),
   HttpRouter.route("HEAD", "/todos", Effect.succeed(HttpServerResponse.empty({ status: 200 }))),
   HttpRouter.route(
     "POST",
@@ -446,6 +449,39 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
         expect(response.status).toBe(200)
       }).pipe(Effect.provide(localServerTestLayer)))
   })
+})
+
+describe("NodeHttpClient undici response url", () => {
+  const redirecting = Layer.effect(
+    NodeClient.Dispatcher,
+    Effect.map(
+      NodeClient.makeDispatcher,
+      (dispatcher) => dispatcher.compose(Undici.interceptors.redirect({ maxRedirections: 5 }))
+    )
+  )
+
+  it.effect.each([
+    { name: "no redirect", dispatcher: redirecting, path: "/text?a=1", expected: "/text?a=1" },
+    { name: "one redirect", dispatcher: redirecting, path: "/redirect", expected: "/redirected" },
+    { name: "two redirects", dispatcher: redirecting, path: "/redirect-twice", expected: "/redirected" },
+    {
+      name: "a location with a fragment",
+      dispatcher: redirecting,
+      path: "/redirect-fragment",
+      expected: "/redirected"
+    },
+    { name: "a plain Agent", dispatcher: NodeClient.layerDispatcher, path: "/redirect", expected: "/redirect" }
+  ])("$name", ({ dispatcher, expected, path }) =>
+    Effect.gen(function*() {
+      const server = yield* HttpServer.HttpServer
+      const response = yield* HttpClient.get(path)
+      assert.strictEqual(response.url, `http://127.0.0.1:${(server.address as NetAddress.InetAddress).port}${expected}`)
+    }).pipe(Effect.provide(LocalServerRoutes.pipe(
+      Layer.provideMerge(HttpServer.layerTestClient),
+      Layer.provide(NodeClient.layerUndiciNoDispatcher),
+      Layer.provide(dispatcher),
+      Layer.provideMerge(NodeHttpServer.layer(Http.createServer, { port: 0 }))
+    ))))
 })
 
 it.live("followRedirects releases redirect response bodies with a single socket", () =>
