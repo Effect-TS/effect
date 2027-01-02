@@ -5637,6 +5637,20 @@ describe("Stream", () => {
         assert.deepStrictEqual(exit, Exit.die("release defect"))
       }))
 
+    it.effect("partitionQueue - lets the source close its parallel scope", () =>
+      Effect.gen(function*() {
+        const scope = yield* Scope.make("parallel")
+        const closed = yield* Deferred.make<void>()
+        yield* Scope.close(scope, Exit.void).pipe(
+          Effect.ensuring(Deferred.succeed(closed, undefined)),
+          Stream.fromEffect,
+          Stream.partitionQueue(Result.succeed),
+          Scope.provide(scope)
+        )
+        yield* TestClock.adjust("1 second")
+        assert.isTrue(yield* Deferred.isDone(closed))
+      }))
+
     it.effect("partitionQueue - values", () =>
       Effect.gen(function*() {
         const { result1, result2 } = yield* pipe(

@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Filter from "effect/Filter"
+import { identity } from "effect/Function"
 import * as Latch from "effect/Latch"
 import * as PubSub from "effect/PubSub"
 import type * as Pull from "effect/Pull"
@@ -1206,18 +1207,36 @@ describe("Channel", () => {
           assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
         }))
 
-      it.effect(`${name} - ends when an element closes its scope`, () =>
-        Effect.gen(function*() {
-          const scope = yield* Scope.make()
-          const pull = yield* Channel.toPullScoped(
-            apply(Channel.succeed(1), (n) => Effect.as(Scope.close(scope, Exit.void), n)),
-            scope
-          )
-          const fiber = yield* Effect.forkChild(pull)
-          yield* TestClock.adjust("1 second")
-          const exit = fiber.pollUnsafe()
-          assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit))
-        }))
+      for (
+        const [how, strategy, wrap] of [
+          ["closes its scope", "sequential", identity],
+          ["closes its parallel scope", "parallel", identity],
+          ["closes its scope in a race", "sequential", Effect.race(Effect.never)],
+          ["closes its scope with a timeout", "sequential", Effect.timeoutOption("1 minute")],
+          [
+            "closes its scope in a concurrent loop",
+            "sequential",
+            (close: Effect.Effect<void>) => Effect.all([close, Effect.void], { concurrency: 2 })
+          ]
+        ] as ReadonlyArray<
+          [string, "sequential" | "parallel", (close: Effect.Effect<void>) => Effect.Effect<unknown>]
+        >
+      ) {
+        it.effect(`${name} - ends when an element ${how}`, () =>
+          Effect.gen(function*() {
+            const scope = yield* Scope.make(strategy)
+            // A parallel scope only forks its finalizers if it has several
+            yield* Scope.addFinalizer(scope, Effect.void)
+            const pull = yield* Channel.toPullScoped(
+              apply(Channel.succeed(1), (n) => Effect.as(wrap(Scope.close(scope, Exit.void)), n)),
+              scope
+            )
+            const fiber = yield* Effect.forkChild(pull)
+            yield* TestClock.adjust("1 second")
+            const exit = fiber.pollUnsafe()
+            assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit))
+          }))
+      }
 
       for (const failed of [true, false]) {
         it.effect(`${name} - releases the source last when its scope closes ${failed ? "after" : "before"} a failure`, () =>

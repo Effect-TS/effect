@@ -604,6 +604,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   declare _autoYielded: boolean
   declare _running: boolean
   declare _deferredInterrupt: boolean
+  // The fiber that waits for this one before it exits. Unset for detached fibers.
   declare _parent: FiberImpl<any, any> | undefined
   declare _asyncContext: AsyncContext | undefined
 
@@ -952,7 +953,9 @@ export const fiberChildren = (fiber: Fiber.Fiber<any, any>): ReadonlySet<Fiber.F
 }
 
 /**
- * Whether a fiber is one of `fibers`, or a descendant of one.
+ * Whether a fiber is one of `fibers`, or one that they wait for before they
+ * exit: their children, and the fibers of races, concurrent loops and parallel
+ * finalizers.
  *
  * @internal
  */
@@ -1907,6 +1910,7 @@ export const raceAll = <Eff extends Effect.Effect<any, any, any>>(
         // Register the fiber before it runs, so a race it settles during its
         // first step interrupts it.
         const fiber = new FiberImpl(parent.context)
+        fiber._parent = parent as FiberImpl
         fibers.add(fiber)
         fiber.addObserver((exit) => {
           fibers.delete(fiber)
@@ -1947,6 +1951,7 @@ export const raceAllFirst = <Eff extends Effect.Effect<any, any, any>>(
         // Register the fiber before it runs, so a race it settles during its
         // first step interrupts it.
         const fiber = new FiberImpl(parent.context)
+        fiber._parent = parent as FiberImpl
         fibers.add(fiber)
         fiber.addObserver((exit) => {
           fibers.delete(fiber)
@@ -4225,7 +4230,7 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
       if (eff != null && effectIsExit(eff)) {
         exits.push(eff)
       } else {
-        const fiber = forkUnsafe(parent, eff, true, true, "inherit")
+        const fiber = forkAwaitedUnsafe(parent, eff)
         fibers.push(fiber)
         exits.push(fiber)
       }
@@ -5405,7 +5410,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
             }
             // The mapper may have failed a sibling before returning this effect.
             if (terminal) break
-            const fiber = forkUnsafe(parent, eff, true, true, "inherit")
+            const fiber = forkAwaitedUnsafe(parent, eff)
             if (fiber._exit) {
               record(item, fiber._exit, i)
               continue
@@ -5802,6 +5807,20 @@ export const forkUnsafe = <FA, FE, A, E, R>(
     child.yieldNow(effect as any, 0, false, parentRuntime.currentDispatcher)
   }
   return child
+}
+
+// Starts a fiber that `parent` itself waits for, so it isn't added to the
+// children of `parent`. It is still linked to `parent`, so that cleanup it runs
+// can tell that waiting for `parent` would deadlock.
+const forkAwaitedUnsafe = <A, E, R>(
+  parent: Fiber.Fiber<any, any>,
+  effect: Effect.Effect<A, E, R>
+): FiberImpl<A, E> => {
+  const parentRuntime = parent as FiberImpl
+  const fiber = new FiberImpl<A, E>(parentRuntime.context, parentRuntime.interruptible, parentRuntime)
+  fiber._parent = parentRuntime
+  fiber.evaluate(effect as any)
+  return fiber
 }
 
 /** @internal */
