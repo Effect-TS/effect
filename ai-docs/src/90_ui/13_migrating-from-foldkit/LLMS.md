@@ -119,8 +119,8 @@ rows. A child the view leaves out loses its state.
 3. Extend the generated `src/main.ts` with platform Layers such as
    `FetchHttpClient.layer` and, for routed apps, `BrowserRouter.layer`. See
    [the browser entry](../01_basics/10_entry-module.ts). Provide domain Layers
-   near their consumers. Add test Layers and keep the generated Story test as
-   the first smoke test. Run `pnpm dev` on a separate port.
+   near their consumers. Add test Layers and keep the generated Story, Scene
+   and Play tests as the first smoke tests. Run `pnpm dev` on a separate port.
 4. Configure CI to run `pnpm install --frozen-lockfile`, `pnpm typecheck`,
    `pnpm lint`, `pnpm test` and `pnpm build` on the new project.
 
