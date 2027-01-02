@@ -58,6 +58,14 @@ interface PoolItemImpl<A, E> extends PoolItem<A, E> {
 }
 
 /**
+ * The releases the current fiber runs inside of. A release can close its own
+ * pool, so shutdown gives up the permits of these instead of waiting for them.
+ */
+const CurrentReleases = Context.Reference<
+  ReadonlyArray<{ readonly pool: Pool<any, any>; readonly releasePermit: Effect.Effect<void> }>
+>("effect/Pool/CurrentReleases", { defaultValue: () => [] })
+
+/**
  * A `Pool<A, E>` is a pool of items of type `A`, each of which may be
  * associated with the acquisition and release of resources. An attempt to get
  * an item `A` from a pool may fail with an error of type `E`.
@@ -480,6 +488,10 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
     const waiters = Array.from(self.state.waiters)
     self.state.waiters.clear()
     for (const notify of waiters) notify()
+  }
+  // Waiting for a release that is itself waiting for this shutdown would deadlock.
+  for (const release of yield* CurrentReleases) {
+    if (release.pool === self) yield* release.releasePermit
   }
   // Give the permits back, so an `invalidate` that raced with the shutdown can
   // still finish.
@@ -1043,10 +1055,26 @@ export const stats = <A, E>(self: Pool<A, E>): Effect.Effect<Stats> =>
     }
   })
 
+// Runs a release that holds a `Releasing` permit, which the caller has taken.
+// The permit is returned when the release ends, or when it closes the pool.
+const releaseWithPermit = <A, E>(self: Pool<A, E>, release: Effect.Effect<void>): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    let held = true
+    const releasePermit = Effect.suspend(() => {
+      if (!held) return Effect.void
+      held = false
+      return Effect.asVoid((self as PoolImpl<A, E>)[Releasing].release(1))
+    })
+    return Effect.ensuring(
+      Effect.updateService(release, CurrentReleases, (releases) => [...releases, { pool: self, releasePermit }]),
+      releasePermit
+    )
+  })
+
 // Shutdown cannot see an item that has left the pool. The permit makes it wait
 // for the release, which must not be interrupted before it starts.
 const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): Effect.Effect<void> =>
-  Effect.uninterruptible((self as PoolImpl<A, E>)[Releasing].withPermit(Effect.suspend(() => {
+  Effect.suspend(() => {
     if (!self.state.items.has(poolItem)) return Effect.void
     // The item is never reused, so it no longer needs to be held back.
     endReservation(self, poolItem)
@@ -1068,7 +1096,10 @@ const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): E
     return Effect.asVoid(
       Effect.forkIn(Effect.interruptible(resize(self)), self.state.scope, { startImmediately: true })
     )
-  })))
+  }).pipe(
+    (release) => Effect.andThen((self as PoolImpl<A, E>)[Releasing].take(1), releaseWithPermit(self, release)),
+    Effect.uninterruptible
+  )
 
 // `failures` is the failure count when a borrower requested the resize or the
 // previous pass ran. Startup and invalidation refills omit it.
@@ -1189,16 +1220,16 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         }
         // Do not let cleanup delay a replacement acquisition. Shutdown waits for
         // this fiber, and then for the permit it took. The cleanup is not forked
-        // into the pool scope, as a closed scope would skip it.
-        const releasing = impl[Releasing]
+        // into the pool scope, as a closed scope would skip it. It does not start
+        // immediately, as a close from it must find this fiber in the pool scope.
         const cleanup = Effect.andThen(
-          Effect.ensuring(item.finalizer, releasing.release(1)),
+          releaseWithPermit(self, item.finalizer),
           Effect.forkIn(onAcquire, self.state.scope, { startImmediately: true })
         )
         return Effect.as(
           Effect.andThen(
-            releasing.take(1),
-            Effect.forkDetach(cleanup, { startImmediately: true, uninterruptible: true })
+            impl[Releasing].take(1),
+            Effect.forkDetach(cleanup, { uninterruptible: true })
           ),
           item
         )
