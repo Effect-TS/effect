@@ -55,6 +55,11 @@ const changes = [
   QR.onCreated(Course),
   QR.onRemoved(Course)
 ]
+class Lookup extends Query.Service<Lookup>()("Lookup", {
+  success: Staff,
+  sharing: { projections: [QR.project(Instructor, Staff)] },
+  staleTime: 1000
+}) {}
 class Schedule extends Query.Service<Schedule>()("Schedule", {
   success: Schema.Array(Detail),
   staleTime: 1000,
@@ -679,11 +684,6 @@ it.effect("appends a page without resubmitting the first and walks both cursors 
 
 it.effect("retains the latest issued unversioned Command through an equal read and a stale observation", () =>
   Effect.gen(function*() {
-    class Lookup extends Query.Service<Lookup>()("Lookup", {
-      success: Staff,
-      sharing: { projections: [QR.project(Instructor, Staff)] },
-      staleTime: 1000
-    }) {}
     yield* Schedule.get({})
     const older = yield* issue()
     const newer = yield* issue()
@@ -1186,3 +1186,45 @@ it.effect("an unchanged late response cannot shorten a fresh schedule's identity
     assert.strictEqual(card.title, a.title)
     assert.strictEqual(calls, 0)
   }))
+
+for (const newestFirst of [false, true]) {
+  it.effect(`retains unchanged seats with a held title when v4 arrives ${newestFirst ? "first" : "last"}`, () =>
+    Effect.gen(function*() {
+      yield* Schedule.get({})
+      const changes = yield* issue(reserve, QR.patch(Course, "A", { title: "Predicted" }))
+      const older = QR.observe(Course, Availability, { ...id, seats: 0, version: 3 })
+      const newer = QR.observe(Course, Detail, new Detail({ ...a, title: "Jazz", version: 4 }))
+      yield* (newestFirst ? newer : older)
+      yield* (newestFirst ? older : newer)
+      changes.failure()
+      const [row] = yield* view(Schedule, {})
+      assert.deepStrictEqual([row.seats, row.title, row.version], [2, "Jazz", 4])
+    }).pipe(Effect.provide(services)))
+}
+
+it.effect("retains an eligible post-write read when a stale observation arrives during a pending rename", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const confirmed = yield* issue()
+    confirmed.success(QR.set(Instructor, Staff, { ...tutor, name: "May" }))
+    const rename = yield* issue(QR.patch(Instructor, "T", { name: "Predicted" }))
+    yield* Lookup.get({}).pipe(Effect.provide(Lookup.toLayer(() => Effect.succeed({ ...tutor, name: "June" }))))
+    yield* QR.observe(Instructor, Staff, tutor)
+    rename.failure()
+    assert.strictEqual((yield* view(Schedule, {}))[0].teacher.name, "June")
+  }).pipe(Effect.provide(services)))
+
+it.effect("diagnoses an unsupported placement even when the projection also has a supported placement", () =>
+  Effect.gen(function*() {
+    class Mixed extends Query.Service<Mixed>()("Mixed", {
+      success: Schema.Struct({ primary: Card, selected: Schema.Union([Card, Schema.String]) }),
+      staleTime: 1000,
+      sharing: { projections: [cards] }
+    }) {}
+    const cache = Query.internals(yield* Query.Cache)
+    const read = () => Effect.succeed({ primary: a, selected: a })
+    const result = yield* Effect.exit(cache.get(Query.defOf(Mixed), {}, read, undefined))
+    assert.strictEqual(result._tag, "Failure")
+    const [problem] = yield* TestQuery.expectProblem("InvalidSharing")
+    assert.include(problem.message, "$.selected")
+  }).pipe(Effect.provide(services)))

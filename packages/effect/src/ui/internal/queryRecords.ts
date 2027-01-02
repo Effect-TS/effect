@@ -227,6 +227,16 @@ const pendingField = (row: Row, key: string) => {
 const revisionOf = ({ row, values }: Offer): Revision | undefined =>
   row.record.revision ? values.get(row.record.revision) : undefined
 
+// Check ordering before displacing either a confirmed fact or a waiting read.
+// Elements of one stream are ordered, but keep its original start against writes.
+const ordered = ({ observation, source, start, write }: Offer, old: Fact, newer: boolean) => {
+  if (write) return newer || old.writeStart <= start
+  if (old.predicted && old.commit > start) return false
+  if (newer) return true
+  if (observation && old.writeStart > 0) return false
+  return old.commit <= start || (source?.entry.live && !old.write && old.start === start)
+}
+
 const predict = (patch: Patch, key: string, current: any) => {
   if (!patch.changes) return deleted
   if (!Object.hasOwn(patch.changes, key)) return current
@@ -620,15 +630,23 @@ const makeStore = (host: Host) => {
       const newer = rev !== undefined && (row.floor === undefined || rev > row.floor)
       const held = new Set<string>()
       if (!write && row.pending.size) {
+        // Quarantine the revision together with all pending fields it
+        // certifies, including values that match the pre-Command base.
+        let defer = false
         for (const [key, value] of values) {
-          if (pendingField(row, key) && !Equal.equals(facts.get(key)?.value, value)) {
-            held.add(key)
-            // The floor cannot advance until settlement. Order competing
-            // responses against the best evidence waiting for this field.
+          if (!pendingField(row, key) || record.keys.includes(key)) continue
+          const old = facts.get(key)
+          if (old && !ordered(offer, old, newer)) continue
+          if (row.parked.has(key) || !old || !Equal.equals(old.value, value)) defer = true
+          held.add(key)
+        }
+        if (!defer) held.clear()
+        if (held.size) {
+          for (const key of held) {
             const prior = row.parked.get(key)
             if (prior) {
               const previous = revisionOf(prior)
-              if (rev !== undefined && rev === previous && !Equal.equals(prior.values.get(key), value)) {
+              if (rev !== undefined && rev === previous && !Equal.equals(prior.values.get(key), values.get(key))) {
                 problem(record.name + " has conflicting data at the same revision")
               }
               if (previous !== undefined && (rev === undefined || rev <= previous)) continue
@@ -636,8 +654,6 @@ const makeStore = (host: Host) => {
             }
             row.parked.set(key, offer)
           }
-        }
-        if (held.size) {
           if (record.revision && rev !== undefined) held.add(record.revision)
           stale(offer)
         }
@@ -663,14 +679,7 @@ const makeStore = (host: Host) => {
             stale(offer)
             continue
           }
-          // Stream elements from the same subscription are ordered with each
-          // other. Keep the subscription's original start against writes.
-          const overlaps = write ? old.writeStart > start : old.commit > start &&
-            !(offer.source?.entry.live && !old.write && old.start === start)
-          if (
-            (!newer && (overlaps || (offer.observation && old.writeStart > 0))) ||
-            (old.predicted && old.commit > start && !write)
-          ) {
+          if (!ordered(offer, old, newer)) {
             if (!same) {
               stale(offer)
               if (offer.source?.entry.live) retry.add(offer.source.entry)

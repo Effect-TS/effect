@@ -1,6 +1,7 @@
 /** @internal */
 import * as Option from "../../Option.ts"
 import * as Schema from "../../Schema.ts"
+import * as SchemaAST from "../../SchemaAST.ts"
 import type { Entity, Projection } from "./queryRecords.ts"
 import { holdsRedacted } from "./schemaRedact.ts"
 
@@ -96,6 +97,22 @@ export const compile = (
   const unused = new Set(wanted.keys())
   if (wanted.size !== projections.length) throw new Error("duplicate projection")
   const stack = new Set<Schema.Top>()
+  // A descriptor can occur more than once. Before treating an unsupported
+  // container as opaque, check its type side even for already used descriptors.
+  const requested = new Set(projections.map(({ schema }) => SchemaAST.getContextOwner(schema.ast)))
+  const checked = new Set<SchemaAST.AST>()
+  const checkLeaf = (ast: SchemaAST.AST, path: string) => {
+    if (checked.has(ast)) return
+    if (requested.has(SchemaAST.getContextOwner(ast))) throw new Error(path + " contains an unsupported projection")
+    checked.add(ast)
+    if (ast._tag === "Suspend") checkLeaf(ast.thunk(), path)
+    else if ("recur" in ast) {
+      ast.recur((child) => {
+        checkLeaf(child, path)
+        return child
+      })
+    }
+  }
   const visit = (schema: Node, path: string, target?: Entity): Walk => {
     if (stack.has(schema)) throw new Error(path + " is recursive")
     const match = wanted.get(schema)
@@ -134,6 +151,7 @@ export const compile = (
     }
     if (!schema.fields || (ast._tag !== "Objects" && ast._tag !== "Declaration")) {
       if (record) throw new Error(path + " is not a supported projection")
+      if (requested.size) checkLeaf(ast, path)
       return leaf
     }
     stack.add(schema)
