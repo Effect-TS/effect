@@ -915,18 +915,29 @@ it.effect("checks revision compatibility again on a previously bound SSR card", 
     assert.strictEqual(yield* cache.get(card, id, () => Effect.die("unexpected refetch"), undefined), next)
   }))
 
-it.effect("preserves a pending row's identity when a different instructor changes", () =>
-  Effect.gen(function*() {
-    yield* Schedule.get({})
-    const run = yield* issue(reserve)
-    const before = yield* view(Schedule, {})
-    ;(yield* issue()).success(QR.set(Instructor, Staff, { id: "U", name: "May" }))
-    const after = yield* view(Schedule, {})
-    assert.strictEqual(after[1].teacher.name, "May")
-    assert.strictEqual(after[0].seats, 1)
-    assert.strictEqual(after[0], before[0])
-    run.failure()
-  }).pipe(Effect.provide(services)))
+for (const predictRename of [false, true]) {
+  it.effect(
+    "preserves unrelated rows across a nested change and rollback, predict rename = " + predictRename,
+    () =>
+      Effect.gen(function*() {
+        yield* Schedule.get({})
+        const run = yield* issue(reserve)
+        const before = yield* view(Schedule, {})
+        const rename = predictRename ? yield* issue(QR.patch(Instructor, "U", { name: "May" })) : yield* issue()
+        const pending = yield* view(Schedule, {})
+        rename.success(QR.set(Instructor, Staff, { id: "U", name: "May" }))
+        const after = yield* view(Schedule, {})
+        assert.strictEqual(after[1].teacher.name, "May")
+        assert.strictEqual(after[0].seats, 1)
+        assert.strictEqual(after[0], before[0])
+        if (predictRename) assert.strictEqual(after[1], pending[1])
+        run.failure()
+        const restored = yield* view(Schedule, {})
+        assert.strictEqual(restored[0].seats, 2)
+        assert.strictEqual(restored[1], after[1])
+      }).pipe(Effect.provide(services))
+  )
+}
 
 it.effect("keeps a confirmed reservation ahead of an unversioned read across corroboration and eviction", () =>
   Effect.gen(function*() {
@@ -988,3 +999,17 @@ it.effect("keeps unrelated keys readable when many deleted keys compact into the
     const result = yield* cache.get(Query.defOf(Schedule), {}, () => Effect.succeed(rows), undefined)
     assert.deepStrictEqual(result, rows.slice(2))
   }))
+
+it.effect("orders an equal unversioned Command result against an older Command", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const seen = yield* watch(Schedule, {})
+    const older = yield* issue()
+    const newer = yield* issue()
+    newer.success(QR.set(Course, Card, { ...id, title: a.title, seats: 2 }))
+    older.success(QR.set(Course, Card, { ...id, title: a.title, seats: 1 }))
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 2)
+    assert.isFalse((yield* TestQuery.entry(Schedule, {}))!.stale)
+    assert.lengthOf(seen, 0)
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+  }).pipe(Effect.provide(services)))

@@ -84,3 +84,22 @@ it("requires an agreement-checked projection", () => {
   expect({ projections: [{ record: Staff, schema: wrong }] }).type.not.toBeAssignableTo<QR.Sharing<{}>>()
   expect({ projections: [{ ...QR.project(Staff, Name), schema: wrong }] }).type.not.toBeAssignableTo<QR.Sharing<{}>>()
 })
+
+it("requires checked record descriptors in Command writes and optimistic patches", () => {
+  const wrong = Schema.Struct({ id: Schema.String, name: Schema.Number })
+  const write = QR.set(Staff, Name, { id: "A", name: "Ana" })
+  const patch = QR.patch(Staff, "A", { name: "Ana" })
+  expect(write).type.toBeAssignableTo<Query.Write>()
+  expect(patch).type.toBeAssignableTo<Query.Patch>()
+  expect({ ...write, value: { id: "A", name: 42 } }).type.not.toBeAssignableTo<Query.Write>()
+  expect(
+    {
+      _tag: "RecordWrite",
+      kind: "set",
+      record: Staff,
+      schema: wrong,
+      value: { id: "A", name: 42 }
+    } as const
+  ).type.not.toBeAssignableTo<Query.Write>()
+  expect({ ...patch, changes: { name: 42 } }).type.not.toBeAssignableTo<Query.Patch>()
+})

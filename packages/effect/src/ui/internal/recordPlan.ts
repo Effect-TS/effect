@@ -13,7 +13,7 @@ export const deleted = Symbol("deleted")
 export interface Shape {
   readonly record?: Entity | undefined
   readonly fields: ReadonlyArray<Field>
-  readonly make: (values: any, previous: any) => any
+  readonly make: (values: any, previous: any, alternate?: any) => any
 }
 
 export interface Field {
@@ -22,57 +22,61 @@ export interface Field {
   readonly optional: boolean
 }
 
-export type Visit = ((shape: Shape, value: any, previous: any) => any) & { splitting?: boolean }
-export type Walk = (input: any, visit: Visit, previous?: any) => any
+export type Visit = ((shape: Shape, value: any, previous: any, alternate?: any) => any) & { splitting?: boolean }
+export type Walk = (input: any, visit: Visit, previous?: any, alternate?: any) => any
 
 const leaf: Walk = (value) => value
 
-export const object = (shape: Shape, input: any, visit: Visit, previous?: any): any => {
+export const object = (shape: Shape, input: any, visit: Visit, previous?: any, alternate?: any): any => {
   const out: Record<string, unknown> = Object.create(null)
   for (const { key, walk, optional } of shape.fields) {
     if (!Object.hasOwn(input, key)) {
       if (optional) continue
       return missing
     }
-    const value = walk(input[key], visit, previous?.[key])
+    const value = walk(input[key], visit, previous?.[key], alternate?.[key])
     if (value === deleted && optional) continue
     if (value === missing || value === deleted) return value
     out[key] = value
   }
-  return shape.make(out, previous)
+  return shape.make(out, previous, alternate)
 }
 
 const array = (child: Walk): Walk => {
   // The request's skeleton keeps deleted positions. Remember where survivors
   // landed so a subsequent deletion or field update reuses the correct row.
   const positions = new WeakMap<ReadonlyArray<unknown>, Array<number>>()
-  return (input, visit, previous) => {
+  return (input, visit, previous, alternate) => {
     const prior = positions.get(previous)
+    const other = alternate && positions.get(alternate)
     const out = []
     let shifted: Array<number> | undefined
     let same = previous != null
+    let sameAlternate = alternate != null
     for (let i = 0; i < input.length; i++) {
-      const next = child(input[i], visit, previous?.[prior?.[i] ?? i])
+      const next = child(input[i], visit, previous?.[prior?.[i] ?? i], alternate?.[other?.[i] ?? i])
       if (next === missing) return missing
       if (next === deleted) continue
       if (i !== out.length) (shifted ??= [])[i] = out.length
       if (next !== previous?.[out.length]) same = false
+      if (next !== alternate?.[out.length]) sameAlternate = false
       out.push(next)
     }
     if (same && previous.length === out.length) return previous
+    if (sameAlternate && alternate.length === out.length) return alternate
     if (shifted) positions.set(out, shifted)
     return out
   }
 }
 
-const option = (child: Walk): Walk => (input, visit, previous) => {
+const option = (child: Walk): Walk => (input, visit, previous, alternate) => {
   if (Option.isNone(input)) return input
-  const next = child(input.value, visit, previous?.value)
-  return next === missing ? missing : next === deleted ?
-    Option.none() :
-    previous?._tag === "Some" && previous.value === next
-    ? previous
-    : Option.some(next)
+  const next = child(input.value, visit, previous?.value, alternate?.value)
+  if (next === missing) return missing
+  if (next === deleted) return Option.none()
+  if (previous?._tag === "Some" && previous.value === next) return previous
+  if (alternate?._tag === "Some" && alternate.value === next) return alternate
+  return Option.some(next)
 }
 
 interface Node extends Schema.Top {
@@ -110,9 +114,9 @@ export const compile = (
         const walk = visit(types[0], path, record)
         if (walk === leaf || schema.members.length === 1) return walk
         const empty = schema.members.some((s) => s.ast._tag === "Null") ? null : undefined
-        return (input, f, p) => {
+        return (input, f, p, a) => {
           if (input == null) return input
-          const next = walk(input, f, p)
+          const next = walk(input, f, p, a)
           return next === deleted ? empty : next
         }
       }
@@ -151,16 +155,17 @@ export const compile = (
     if (record && !record.keys.every((k) => Object.hasOwn(schema.fields!, k))) {
       throw new Error(path + " lacks its identity")
     }
+    const matches = (values: any, previous: any) =>
+      previous && Object.keys(previous).length === Object.keys(values).length &&
+      fields.every(({ key }) =>
+        values[key] === previous[key] && Object.hasOwn(values, key) === Object.hasOwn(previous, key)
+      )
     const shape: Shape = {
       record,
       fields,
-      make: (values, previous) => {
-        if (
-          previous && Object.keys(previous).length === Object.keys(values).length &&
-          fields.every(({ key }) =>
-            values[key] === previous[key] && Object.hasOwn(values, key) === Object.hasOwn(previous, key)
-          )
-        ) return previous
+      make: (values, previous, alternate) => {
+        if (matches(values, previous)) return previous
+        if (matches(values, alternate)) return alternate
         try {
           const out = schema.make(values)
           return Object.keys(out as object).every((key) => Object.hasOwn(values, key)) ? out : missing
@@ -169,9 +174,9 @@ export const compile = (
         }
       }
     }
-    if (record) return (input, f, p) => f(shape, input, p)
+    if (record) return (input, f, p, a) => f(shape, input, p, a)
     // During splitting, child references are not valid domain objects.
-    return (input, f, p) => object(f.splitting ? { fields, make: (values) => values } : shape, input, f, p)
+    return (input, f, p, a) => object(f.splitting ? { fields, make: (values) => values } : shape, input, f, p, a)
   }
   const walk = visit(root, "$")
   if (unused.size) throw new Error("unused or unsupported projection at $")

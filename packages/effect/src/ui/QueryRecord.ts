@@ -197,12 +197,15 @@ export const patch = <R extends Any, P extends Readonly<Record<string, unknown>>
   record: R & { readonly [patchType]: P },
   id: NoInfer<Id<R>>,
   changes: NoInfer<P>
-): Records.Patch => ({
-  _tag: "RecordPatch",
-  record,
-  id,
-  changes
-})
+): Records.Patch => {
+  const descriptor: Records.PatchData = {
+    _tag: "RecordPatch",
+    record,
+    id,
+    changes
+  }
+  return descriptor as Records.Patch
+}
 
 /**
  * Hides a record at every placement until the Command settles. A successful void Command confirms the deletion.
@@ -211,12 +214,15 @@ export const patch = <R extends Any, P extends Readonly<Record<string, unknown>>
  * @category constructors
  * @since 4.2.4
  */
-export const remove = <R extends Any>(record: R, id: NoInfer<Id<R>>): Records.Patch => ({
-  _tag: "RecordPatch",
-  record,
-  id,
-  changes: undefined
-})
+export const remove = <R extends Any>(record: R, id: NoInfer<Id<R>>): Records.Patch => {
+  const descriptor: Records.PatchData = {
+    _tag: "RecordPatch",
+    record,
+    id,
+    changes: undefined
+  }
+  return descriptor as Records.Patch
+}
 
 /**
  * Confirms a projection returned by a Command. Supply `unchangedSince` only when the server guarantees all omitted fields have stayed unchanged since that revision.
@@ -232,7 +238,17 @@ export const set = <R extends Any, P extends Schema.Top>(
   options?: {
     readonly unchangedSince: Version<R> extends keyof Fields<R> ? NoInfer<Fields<R>[Version<R>]> : never
   }
-): Records.Write => ({ _tag: "RecordWrite", record, schema, value, kind: "set", base: options?.unchangedSince })
+): Records.Write => {
+  const descriptor: Records.WriteData = {
+    _tag: "RecordWrite",
+    record,
+    schema,
+    value,
+    kind: "set",
+    base: options?.unchangedSince
+  }
+  return descriptor as Records.Write
+}
 
 /**
  * Confirms creation, allowing a previously deleted identity to be used again.
@@ -245,7 +261,10 @@ export const created = <R extends Any, P extends Schema.Top>(
   record: R,
   schema: Checked<R, P>,
   value: NoInfer<P["Type"]>
-): Records.Write => ({ _tag: "RecordWrite", record, schema, value, kind: "created" })
+): Records.Write => {
+  const descriptor: Records.WriteData = { _tag: "RecordWrite", record, schema, value, kind: "created" }
+  return descriptor as Records.Write
+}
 
 /**
  * Confirms deletion of an identity in a Command's writes.
@@ -254,12 +273,15 @@ export const created = <R extends Any, P extends Schema.Top>(
  * @category constructors
  * @since 4.2.4
  */
-export const removed = <R extends Any>(record: R, id: NoInfer<Id<R>>): Records.Write => ({
-  _tag: "RecordWrite",
-  record,
-  id,
-  kind: "removed"
-})
+export const removed = <R extends Any>(record: R, id: NoInfer<Id<R>>): Records.Write => {
+  const descriptor: Records.WriteData = {
+    _tag: "RecordWrite",
+    record,
+    id,
+    kind: "removed"
+  }
+  return descriptor as Records.Write
+}
 
 /**
  * Subscribes a server-owned result to confirmed field changes. Query scope covers potential entrants and empty results. Member scope only covers referenced records.

@@ -69,13 +69,20 @@ export interface Policy {
   readonly refetchOn?: ReadonlyArray<Rule<any>> | undefined
   readonly reuse?: ((args: any) => Root) | undefined
 }
-export interface Patch {
+// Object spreads lose private members, so replacing a checked payload
+// requires going back through a typed QueryRecord constructor.
+declare class CommandCheck {
+  private readonly checked: void
+}
+export type Patch = PatchData & CommandCheck
+export type Write = WriteData & CommandCheck
+export interface PatchData {
   readonly _tag: "RecordPatch"
   readonly record: Entity
   readonly id: unknown
   readonly changes: Readonly<Record<string, any>> | undefined
 }
-export type Write =
+export type WriteData =
   & { readonly _tag: "RecordWrite"; readonly record: Entity }
   & (
     | { readonly kind: "removed"; readonly id: unknown }
@@ -363,11 +370,18 @@ const makeStore = (host: Host) => {
 
   // Recompose using per-field evidence, including each outgoing edge. A missing
   // fact is never interpreted as an optional key, an empty container or a null.
-  const render = (binding: Binding | undefined, walk: Walk, skeleton: any, optimistic = false, previous?: any) => {
+  const render = (
+    binding: Binding | undefined,
+    walk: Walk,
+    skeleton: any,
+    optimistic = false,
+    previous?: any,
+    alternate?: any
+  ) => {
     let expires = Infinity
     let oldest = Infinity
     let patched = false
-    const visit: Visit = (shape, link, prior) => {
+    const visit: Visit = (shape, link, prior, base) => {
       const record = shape.record!
       if (link.record !== record) return missing
       // Revisiting a deleted list position must not recreate an unowned row.
@@ -416,14 +430,14 @@ const makeStore = (host: Host) => {
           }
         }
         if (value === absent && field.optional) continue
-        const next = field.walk(value, visit, prior?.[key])
+        const next = field.walk(value, visit, prior?.[key], base?.[key])
         if (next === deleted && field.optional) continue
         if (next === missing || next === deleted) return next
         out[key] = next
       }
-      return shape.make(out, prior)
+      return shape.make(out, prior, base)
     }
-    const value = skeleton === missing ? missing : walk(skeleton, visit, previous)
+    const value = skeleton === missing ? missing : walk(skeleton, visit, previous, alternate)
     return { value, expires, oldest, patched }
   }
 
@@ -432,13 +446,15 @@ const makeStore = (host: Host) => {
     const old = Array.from(binding.deps.keys())
     release(binding)
     const prior = previousSuccess(entry)?.value
-    const result = render(binding, walk, skeleton, false, supplied ? undefined : prior)
-    if (prior !== result.value) changeResult(entry, result.value)
+    // Each view can reuse matching branches from the other. This keeps a
+    // prediction stable on confirmation and unrelated rows stable on rollback.
     const previous = binding.optimistic
+    const result = render(binding, walk, skeleton, false, supplied ? undefined : prior, previous)
+    if (prior !== result.value) changeResult(entry, result.value)
     binding.optimistic = undefined
     if (Array.from(binding.deps.keys()).some((row) => row.pending.size)) {
       try {
-        const predicted = render(binding, walk, skeleton, true, previous ?? result.value)
+        const predicted = render(binding, walk, skeleton, true, previous, result.value)
         if (predicted.patched) binding.optimistic = predicted.value
       } catch {
         problem(entry.def.name + " rejected a record patch")
@@ -645,6 +661,9 @@ const makeStore = (host: Host) => {
           // Only current evidence is stronger than this read. A matching
           // value at an older revision still needs the new source's token.
           if (same && rev === undefined && old.revision !== undefined && old.revision === row.floor && !old.predicted) {
+            // Keep the stronger revision and its deadline, but order even a
+            // no-op confirmation against older Commands and overlapping reads.
+            if (write) facts.set(key, { ...old, start, commit: ++sequence.last, writeStart: start, write: true })
             continue
           }
         }
