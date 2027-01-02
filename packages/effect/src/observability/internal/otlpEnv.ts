@@ -8,7 +8,8 @@ const exporterList = (path: string) =>
     Config.map((_) => _.map((_) => _.toLowerCase().trim()).filter((_) => _ !== ""))
   )
 
-const headersRecord = (path: string) => Config.Record(Schema.String, Schema.StringFromUriComponent, path)
+const headersRecord = (path: string) =>
+  Config.Record(Schema.String, Schema.StringFromUriComponent, path, { trim: true })
 
 export const headers = (signal: Signal) =>
   headersRecord(`OTEL_EXPORTER_OTLP_${signal}_HEADERS`).pipe(
