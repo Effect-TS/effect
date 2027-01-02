@@ -1065,6 +1065,36 @@ describe("PubSub", () => {
       assert.strictEqual(yield* PubSub.take(subscription), 0)
     }))
 
+  it.effect("end resumes every waiting take when fiber observers throw", () =>
+    Effect.gen(function*() {
+      const throwOnExit = (fiber: Fiber.Fiber<number>) =>
+        fiber.addObserver(() => {
+          throw new Error("boom")
+        })
+      for (const source of ["returned", "published"]) {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const batch = yield* Effect.forkChild(PubSub.takeBetween(subscription, 4, 4), { startImmediately: true })
+        if (source === "returned") yield* PubSub.publishAll(pubsub, [1, 2, 3])
+        else yield* Fiber.interrupt(batch)
+        const ender = yield* Effect.forkChild(
+          PubSub.take(subscription).pipe(Effect.andThen(PubSub.end(pubsub, 0))),
+          { startImmediately: true }
+        )
+        const takers: Array<Fiber.Fiber<number>> = []
+        for (let i = 0; i < 4; i++) {
+          takers.push(yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true }))
+        }
+        throwOnExit(takers[0])
+        throwOnExit(takers[2])
+        if (source === "returned") yield* Fiber.interrupt(batch)
+        else yield* PubSub.publishAll(pubsub, [1, 2, 3])
+        assert.deepStrictEqual(takers.map((fiber) => fiber.pollUnsafe()), [2, 3, 0, 0].map((n) => Exit.succeed(n)))
+        assert.isTrue(Exit.hasDies(yield* Fiber.await(ender)))
+        assert.strictEqual(pubsub.subscribers.size, 0)
+      }
+    }))
+
   it.effect("takeBetween does not return the final message when interrupted", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<number>()

@@ -949,33 +949,44 @@ export const endUnsafe: {
 } = dual(2, <A>(self: PubSub<A>, value: A): boolean => {
   if (self.shutdownFlag.current || Option.isSome(self.ended.current)) return false
   MutableRef.set(self.ended, Option.some(value))
+  // Thrown by fiber observers. Every waiting fiber must still be resumed, as
+  // nothing else will do so once the PubSub has ended.
+  const errors: Array<unknown> = []
   if (self.strategy instanceof BackPressureStrategy) {
     for (const [_, deferred, last] of MutableList.takeAll(self.strategy.publishers)) {
-      if (last) Deferred.doneUnsafe(deferred, Exit.succeed(false))
+      if (!last) continue
+      try {
+        Deferred.doneUnsafe(deferred, Exit.succeed(false))
+      } catch (error) {
+        errors.push(error)
+      }
     }
   }
-  // A subscriber resumed by an ongoing publish can end the PubSub before the
-  // others were notified, so deliver buffered messages first. Subscribers still
-  // waiting afterwards have nothing buffered.
-  for (const pollersSet of self.subscribers.values()) {
-    for (const pollers of pollersSet as Set<Pollers<A>>) {
-      // Finish a delivery that is resuming the caller, instead of waiting for it.
-      pollers.delivering = false
-      deliverReturned(pollers)
-    }
-  }
-  self.strategy.completeSubscribersUnsafe(self.pubsub, self.subscribers)
   const exit = Exit.succeed(value)
-  for (const pollersSet of self.subscribers.values()) {
-    for (const pollers of pollersSet) {
+  for (const [subscription, pollersSet] of self.subscribers) {
+    for (const pollers of pollersSet as Set<Pollers<A>>) {
       let poller: Poller<A> | MutableList.Empty
       while ((poller = MutableList.take(pollers)) !== MutableList.Empty) {
-        poller.final = true
-        Deferred.doneUnsafe(poller, exit)
+        try {
+          // A subscriber resumed by an ongoing delivery can end the PubSub before
+          // the others were notified, so deliver the remaining messages first.
+          if (returnedSize(pollers) > 0) {
+            Deferred.doneUnsafe(poller, Exit.succeed(MutableList.take(pollers.returned!) as A))
+          } else if (!subscription.isEmpty()) {
+            Deferred.doneUnsafe(poller, Exit.succeed(subscription.poll() as A))
+            self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
+          } else {
+            poller.final = true
+            Deferred.doneUnsafe(poller, exit)
+          }
+        } catch (error) {
+          errors.push(error)
+        }
       }
     }
   }
   self.subscribers.clear()
+  if (errors.length > 0) throw errors[0]
   return true
 })
 
