@@ -131,7 +131,7 @@ import { rightToLeft, watchDirectionWhile } from "./internal/direction.ts"
 import { field, validator } from "./internal/field.ts"
 import { input } from "./internal/formInputs.ts"
 import { keyed } from "./internal/list.ts"
-import { frameOf, whenFinished } from "./internal/transition.ts"
+import { frameOf, holdExitEnd, whenFinished } from "./internal/transition.ts"
 import * as ListNavigation from "./ListNavigation.ts"
 
 const itemSchema = <S extends Schema.Codec<string, string>>(value: S) =>
@@ -344,14 +344,15 @@ const TrackIndicator = Mount.makeStream(
       }
       const leave = () => {
         const mine = ++generation
-        frame(() =>
+        frame(() => {
+          if (mine === generation) holdExitEnd(node)
           whenFinished(
             () => [node],
             frame,
             () => mine === generation && node.isConnected,
             () => send(RadioGroupMessage.EndedIndicator({ value: current.value }))
           )
-        )
+        })
       }
       const onChange = (next: typeof TrackIndicatorArgs.Type) => {
         const previous = current

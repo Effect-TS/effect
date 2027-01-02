@@ -695,6 +695,33 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.include(log(), "Settled a false")
     }))
 
+  it.effect("an exit animation without a fill holds its end until the popup is gone", () =>
+    Effect.gen(function*() {
+      const animation = (fill: FillMode, endTime = 200) => {
+        const timing = { fill, endTime }
+        return {
+          effect: {
+            getComputedTiming: () => timing,
+            updateTiming: (next: OptionalEffectTiming) => Object.assign(timing, next)
+          },
+          finished: new Promise(() => {})
+        }
+      }
+      const exit = animation("none")
+      const transition = animation("backwards")
+      const looping = animation("none", Infinity)
+      const fills = () => [exit, transition, looping].map((_) => _.effect.getComputedTiming().fill)
+      const original = Element.prototype.getAnimations
+      Element.prototype.getAnimations = () => [exit, transition, looping] as unknown as Array<Animation>
+      yield* Effect.addFinalizer(() => Effect.sync(() => (Element.prototype.getAnimations = original)))
+      yield* mountPage({ modal: false })
+      yield* tick
+      assert.deepStrictEqual(fills(), ["none", "backwards", "none"])
+      byId("page").focus()
+      yield* tick
+      assert.deepStrictEqual(fills(), ["forwards", "backwards", "none"])
+    }))
+
   it.effect("a detached trigger reports how it was pressed, points at the dialog, and gets focus back", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({
