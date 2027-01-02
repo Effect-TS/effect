@@ -957,12 +957,17 @@ export const endUnsafe: {
   // A subscriber resumed by an ongoing publish can end the PubSub before the
   // others were notified, so deliver buffered messages first. Subscribers still
   // waiting afterwards have nothing buffered.
+  for (const pollersSet of self.subscribers.values()) {
+    for (const pollers of pollersSet as Set<Pollers<A>>) {
+      // Finish a delivery that is resuming the caller, instead of waiting for it.
+      pollers.delivering = false
+      deliverReturned(pollers)
+    }
+  }
   self.strategy.completeSubscribersUnsafe(self.pubsub, self.subscribers)
   const exit = Exit.succeed(value)
   for (const pollersSet of self.subscribers.values()) {
     for (const pollers of pollersSet) {
-      // Custom strategies may not have delivered these.
-      deliverReturned(pollers)
       let poller: Poller<A> | MutableList.Empty
       while ((poller = MutableList.take(pollers)) !== MutableList.Empty) {
         poller.final = true
@@ -1338,9 +1343,15 @@ const unsubscribe = <A>(self: Subscription<A>): Effect.Effect<void> =>
       return interruptAll(MutableList.takeAll(self.pollers), state.id).pipe(
         Effect.ensuring(
           Effect.sync(() => {
+            const pollers: Pollers<A> = self.pollers
             self.subscribers.delete(self.subscription)
+            if (pollers.delegated) {
+              for (const subscription of self.subscribers.keys()) {
+                removeSubscribers(self.subscribers, subscription, pollers)
+              }
+            }
             self.subscription.unsubscribe()
-            ;(self.pollers as Pollers<A>).returned = undefined
+            pollers.returned = undefined
             self.replayWindow.close()
             self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
           })
@@ -1519,7 +1530,14 @@ const collectBatch: <A>(batch: Batch<A>) => Effect.Effect<Array<A>> = core.makeP
     batch.taken = []
     const pollers: Pollers<any> = self.pollers
     MutableList.prependAllUnsafe(pollers.returned ??= MutableList.make(), taken, true)
-    deliverReturned(pollers)
+    try {
+      deliverReturned(pollers)
+    } finally {
+      // Messages published during the delivery were held back until its end.
+      if (pollers.length > 0 && !pollers.delivering && !self.subscription.isEmpty()) {
+        self.strategy.completeSubscribersUnsafe(self.pubsub, self.subscribers)
+      }
+    }
   }
 })
 
@@ -1545,11 +1563,7 @@ const removePoller = core.makePrimitive<
   op: "PubSubRemovePoller",
   [core.contAll]() {
     const { deferred, self } = this[core.args]
-    if (deferred.effect) return
-    MutableList.remove(self.pollers, deferred)
-    if (self.pollers.length === 0) {
-      removeSubscribers(self.subscribers, self.subscription, self.pollers)
-    }
+    if (!deferred.effect) MutableList.remove(self.pollers, deferred)
   }
 })
 
@@ -1564,17 +1578,35 @@ interface Poller<A> extends Deferred.Deferred<A> {
 // the backing subscription that the `Atomic` created, not a wrapper around it.
 interface Pollers<A> extends MutableList.MutableList<Deferred.Deferred<A>> {
   returned?: MutableList.MutableList<A> | undefined
+  // Whether `deliverReturned` is running.
+  delivering?: boolean
+  // The backing subscription that the `Atomic` created, and whether a take has
+  // waited through a handle with another one. Only then can `subscribers` hold
+  // this list under other keys.
+  subscription?: PubSub.BackingSubscription<A>
+  delegated?: boolean
 }
 
 const returnedSize = (pollers: Pollers<any>): number => pollers.returned ? pollers.returned.length : 0
 
 // Hands returned messages to waiting takes one at a time, as a resumed take can
-// interrupt the next one, take more messages, or publish.
+// interrupt the next one, take more messages, or publish. Nested calls leave the
+// rest to the running one, instead of growing the stack with every message.
 const deliverReturned = <A>(pollers: Pollers<A>): void => {
+  if (pollers.delivering) return
+  pollers.delivering = true
+  const errors: Array<unknown> = []
   while (pollers.length > 0 && returnedSize(pollers) > 0) {
     const poller = MutableList.take(pollers) as Deferred.Deferred<A>
-    Deferred.doneUnsafe(poller, Exit.succeed(MutableList.take(pollers.returned!) as A))
+    try {
+      Deferred.doneUnsafe(poller, Exit.succeed(MutableList.take(pollers.returned!) as A))
+    } catch (error) {
+      // Thrown by a fiber observer. The other takes must still be resumed.
+      errors.push(error)
+    }
   }
+  pollers.delivering = false
+  if (errors.length > 0) throw errors[0]
 }
 
 const pollForItem = <A>(
@@ -1589,8 +1621,10 @@ const pollForItem = <A>(
       deferred.final = true
       return resume(Effect.succeed(self.ended.current.value))
     }
-    addSubscribers(self.subscribers, self.subscription, self.pollers)
-    MutableList.append(self.pollers, deferred)
+    const pollers: Pollers<A> = self.pollers
+    if (self.subscription !== pollers.subscription) pollers.delegated = true
+    addSubscribers(self.subscribers, self.subscription, pollers)
+    MutableList.append(pollers, deferred)
     // Before running the strategy, which can throw.
     fiber._stack.push(removePoller({ self, deferred }))
     // When others are waiting, any available messages are already being handed
@@ -1844,18 +1878,27 @@ const makeSubscriptionUnsafe = <A>(
   subscribers: PubSub.Subscribers<A>,
   strategy: PubSub.Strategy<A>,
   ended: MutableRef.MutableRef<Option.Option<A>>
-): Subscription<A> =>
-  new SubscriptionImpl(
+): Subscription<A> => {
+  const subscription = pubsub.subscribe()
+  const pollers: Pollers<A> = {
+    ...MutableList.make<Deferred.Deferred<A>>(),
+    returned: undefined,
+    delivering: false,
+    subscription,
+    delegated: false
+  }
+  return new SubscriptionImpl(
     pubsub,
     subscribers,
-    pubsub.subscribe(),
-    MutableList.make<Deferred.Deferred<A>>(),
+    subscription,
+    pollers,
     Latch.makeUnsafe(false),
     MutableRef.make(false),
     strategy,
     pubsub.replayWindow(),
     ended
   )
+}
 
 class BoundedPubSubArb<in out A> implements PubSub.Atomic<A> {
   array: Array<A>
@@ -3023,9 +3066,10 @@ const strategyCompletePollersUnsafe = <A>(
   pubsub: PubSub.Atomic<A>,
   subscribers: PubSub.Subscribers<A>,
   subscription: PubSub.BackingSubscription<A>,
-  pollers: MutableList.MutableList<Deferred.Deferred<A>>
+  pollers: Pollers<A>
 ): void => {
-  deliverReturned(pollers)
+  // Newer messages follow once the returned ones are delivered.
+  if (pollers.delivering) return
   let keepPolling = true
   while (keepPolling && !subscription.isEmpty()) {
     const poller = MutableList.take(pollers)
