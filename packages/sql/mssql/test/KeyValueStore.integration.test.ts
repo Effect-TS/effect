@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect"
 import * as KeyValueStoreTest from "effect-test/persistence/KeyValueStoreTest"
 import { KeyValueStore, Persistence } from "effect/persistence"
 import { SqlClient } from "effect/sql"
-import { MssqlContainer } from "./utils.ts"
+import { MssqlDatabase } from "./utils.ts"
 
 // Pin a case-insensitive key collation even when the server default is binary.
 const layerKvs = (table: string) =>
@@ -17,7 +17,7 @@ const layerKvs = (table: string) =>
       )
     `
     return KeyValueStore.layerSql({ table })
-  })).pipe(Layer.provide(MssqlContainer.layerClient))
+  })).pipe(Layer.provide(MssqlDatabase.layerClient))
 
 KeyValueStoreTest.suite("sql-mssql-ci", layerKvs("effect_key_value_store_ci"))
 

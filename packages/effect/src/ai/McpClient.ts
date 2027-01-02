@@ -29,6 +29,7 @@ import * as Predicate from "../Predicate.ts"
 import type * as ChildProcess from "../process/ChildProcess.ts"
 import { ChildProcessSpawner } from "../process/ChildProcessSpawner.ts"
 import * as Queue from "../Queue.ts"
+import * as Result from "../Result.ts"
 import type * as Rpc from "../rpc/Rpc.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
@@ -36,6 +37,7 @@ import * as Stream from "../Stream.ts"
 import * as McpApps from "./internal/mcpApps.ts"
 import { BASE64_SENTINEL_PREFIX, BASE64_SENTINEL_SUFFIX } from "./internal/mcpProtocol.ts"
 import * as McpSkills from "./internal/mcpSkills.ts"
+import * as SkillMarkdown from "./internal/skillMarkdown.ts"
 import {
   ClosedError,
   ConfigurationError,
@@ -679,8 +681,9 @@ export const make: (options: {
       if (uri !== skill.uri) return result
       // Verified bytes can still carry other frontmatter than the listing, and
       // hosts must not load a skill whose two descriptions differ.
-      const frontmatter = McpSkills.parseFrontmatter("text" in content ? content.text : decoder.decode(bytes))
-      return frontmatter !== undefined && Equal.equals(frontmatter, skill.frontmatter)
+      const parsed = SkillMarkdown.parse("text" in content ? content.text : decoder.decode(bytes))
+      if (Result.isFailure(parsed)) return yield* invalid(`MCP skill ${uri}: ${parsed.failure}`)
+      return Equal.equals(parsed.success.frontmatter, skill.frontmatter)
         ? result
         : yield* invalid(`The frontmatter of ${uri} differs from the frontmatter listed for the MCP skill`)
     },

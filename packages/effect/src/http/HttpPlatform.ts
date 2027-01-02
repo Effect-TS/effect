@@ -78,10 +78,10 @@ export const make: (impl: {
     status: number,
     statusText: string | undefined,
     headers: Headers.Headers,
-    options?: {
-      readonly bytesToRead?: number | undefined
+    options: {
+      readonly bytesToRead: number
       readonly chunkSize?: number | undefined
-      readonly offset?: number | undefined
+      readonly offset: number
     }
   ) => Response.HttpServerResponse
 }) => Effect.Effect<
@@ -133,12 +133,17 @@ export const make: (impl: {
             "last-modified": new Date(file.lastModified).toUTCString()
           })
         )
+        const offset = clampBytes(options?.offset ?? 0, file.size)
         return impl.fileWebResponse(
           file,
           options?.status ?? 200,
           options?.statusText,
           headers,
-          options
+          {
+            offset,
+            bytesToRead: clampBytes(options?.bytesToRead ?? Infinity, file.size - offset),
+            chunkSize: options?.chunkSize
+          }
         )
       })
     }
@@ -149,6 +154,8 @@ const optionHeaders = (options: Response.Options.WithContentType | undefined): H
   const headers = options?.headers ? Headers.fromInput(options.headers) : Headers.empty
   return options?.contentType ? Headers.set(headers, "content-type", options.contentType) : headers
 }
+
+const clampBytes = (value: number, max: number) => Math.min(max, Math.max(0, Math.trunc(value) || 0))
 
 const fileResponseSize = (input: ByteSize.Input, field: string): Effect.Effect<ByteSize.ByteSize, PlatformError> => {
   const size = ByteSize.fromInput(input)
@@ -209,12 +216,8 @@ export const layer = Layer.effect(HttpPlatform)(
         )
       },
       fileWebResponse(file, status, statusText, headers, options) {
-        const offset = Math.min(Math.max(options?.offset ?? 0, 0), file.size)
-        const available = file.size - offset
-        const contentLength = options?.bytesToRead === undefined
-          ? available
-          : Math.min(Math.max(options.bytesToRead, 0), available)
-        const chunkSize = options?.chunkSize !== undefined ? Math.max(1, options.chunkSize) : Infinity
+        const { bytesToRead: contentLength, offset } = options
+        const chunkSize = options.chunkSize !== undefined ? Math.max(1, options.chunkSize) : Infinity
         const end = offset + contentLength
         const stream = end <= offset
           ? Stream.empty

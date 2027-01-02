@@ -11,8 +11,7 @@ const isNode = typeof process !== "undefined" &&
   !isDeno &&
   !isBun
 const integrationTestsEnabled = process.env.EFFECT_INTEGRATION_TESTS === "1"
-// Set EFFECT_MSSQL_INTEGRATION_TESTS=0 to skip only the MSSQL integration tests.
-const mssqlIntegrationTestsDisabled = integrationTestsEnabled && process.env.EFFECT_MSSQL_INTEGRATION_TESTS === "0"
+const mssqlGlobalSetup = path.join(import.meta.dirname, "packages/sql/mssql/vitest.globalSetup.ts")
 const clusterTestsEnabled = process.env.EFFECT_CLUSTER_TESTS === "1"
 // Set EFFECT_UI_TESTS=0 to skip the effect/ui suites, so CI can run them in a
 // process of their own and keep each run's memory within its runner.
@@ -95,8 +94,6 @@ export default defineConfig({
       reportsDirectory: "coverage",
       exclude
     },
-    // The shared cluster storage suites run MSSQL alongside the other databases.
-    ...(mssqlIntegrationTestsDisabled ? { testNamePattern: /^(?!.*Sql(?:Message|Runner)Storage > mssql > )/ } : {}),
     projects: [
       ...project("scripts", "scripts", true, { test: { include: ["**/*.test.ts"] } }),
       // Node reuses workers across effect test files, which skips re-importing
@@ -216,7 +213,13 @@ export default defineConfig({
         }
       }),
       ...project("@effect/platform-deno", "packages/platform/deno", isDeno),
-      ...project("@effect/platform-node", "packages/platform/node", isNode),
+      ...project(
+        "@effect/platform-node",
+        "packages/platform/node",
+        isNode,
+        // The cluster storage suites run on the SQL Server of @effect/sql-mssql.
+        integrationTestsEnabled ? { test: { globalSetup: [mssqlGlobalSetup] } } : {}
+      ),
       ...project(
         "cluster-integration",
         "packages/platform/node",
@@ -245,7 +248,7 @@ export default defineConfig({
         "@effect/sql-mssql",
         "packages/sql/mssql",
         true,
-        mssqlIntegrationTestsDisabled ? { test: { exclude: [...exclude, "**/*.integration.test.{ts,tsx}"] } } : {}
+        integrationTestsEnabled ? { test: { globalSetup: [mssqlGlobalSetup] } } : {}
       ),
       ...project(
         "@effect/sql-mysql2",

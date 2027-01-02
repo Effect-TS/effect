@@ -1,11 +1,11 @@
 import { assert, it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
 import * as SqlClient from "effect/sql/SqlClient"
-import { MssqlContainer } from "./utils.ts"
+import { MssqlDatabase } from "./utils.ts"
 
 // One connection, so the statement after the interruption runs on the
 // connection whose request was cancelled.
-it.layer(MssqlContainer.layerClientWith({ maxConnections: 1 }), {
+it.layer(MssqlDatabase.layerClientWith({ maxConnections: 1 }), {
   timeout: "120 seconds",
   excludeTestServices: true
 })("MssqlClient (integration)", (it) => {
