@@ -1,5 +1,6 @@
 import { Context, Effect, Schema, SchemaGetter, Stream } from "effect"
 import { Tool, Toolkit } from "effect/ai"
+import { Rpc, RpcGroup } from "effect/rpc"
 import { describe, expect, it } from "tstyche"
 
 class Decoder extends Context.Service<Decoder, { readonly value: number }>()("test/ToolkitDecoder") {}
@@ -146,5 +147,19 @@ describe("Toolkit", () => {
 
     expect(flagged.toLayer).type.toBeCallableWith({ Flagged: () => Effect.void })
     expect(flagged.toLayer).type.not.toBeCallableWith({})
+  })
+
+  it("fromRpcGroup keeps rpc schemas and rejects streaming rpcs", () => {
+    const Get = Rpc.make("Get", { payload: { id: Schema.String }, success: Schema.Number, error: Schema.String })
+    const List = Rpc.make("List", { success: Schema.Boolean })
+    const Watch = Rpc.make("Watch", { success: Schema.String, stream: true })
+
+    const toolkit = Toolkit.fromRpcGroup(RpcGroup.make(Get, List))
+    expect<Tool.Parameters<typeof toolkit.tools.Get>>().type.toBe<{ readonly id: string }>()
+    expect<Tool.Success<typeof toolkit.tools.Get>>().type.toBe<number>()
+    expect<Tool.Failure<typeof toolkit.tools.Get>>().type.toBe<string>()
+    expect<Tool.Success<typeof toolkit.tools.List>>().type.toBe<boolean>()
+    expect(Toolkit.fromRpcGroup).type.not.toBeCallableWith(RpcGroup.make(Get, Watch))
+    expect(Toolkit.fromRpcGroup).type.toBeCallableWith(RpcGroup.make(Get, Watch).omit("Watch"))
   })
 })
