@@ -12,9 +12,9 @@ import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Exit, Layer, Option, PubSub, Schedule, Schema, SchemaGetter, Scope } from "effect"
 import { McpClient, McpProtocol } from "effect/ai"
 import { HttpRouter } from "effect/http"
-import { AsyncResult } from "effect/reactivity"
+import { AsyncResult, Atom } from "effect/reactivity"
 import * as Socket from "effect/socket/Socket"
-import { Command, MessageLog, Query, UiSchema } from "effect/ui"
+import { Command, MessageLog, Query, UiAtom, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { createServer, request } from "node:http"
@@ -149,7 +149,9 @@ class Touch extends Command.Service<Touch>()("notes/Touch", {
   args: { id: Schema.String },
   success: Schema.Void
 }) {}
+const Count = UiAtom.share(Atom.make(0), { name: "Count", schema: Schema.Number })
 const Note = Html.component({
+  reads: { count: Count },
   name: "Note",
   props: Schema.Struct({ id: Schema.String }),
   model: Schema.Struct({}),
@@ -538,7 +540,18 @@ describe("DevToolsServer", { concurrent: false }, () => {
               name: "note",
               result: note("c")
             },
-            { _tag: "Placed", ...base(9) }
+            {
+              _tag: "SharedChanged",
+              seq: 9,
+              session: "s",
+              at: 0,
+              source: 9,
+              name: Count.name,
+              sharesSchema: Count.sharesSchema,
+              value: 2
+            },
+            { _tag: "SharedBound", ...base(10), sources: { count: 9 } },
+            { _tag: "Placed", ...base(11) }
           ] as ReadonlyArray<MessageLog.Entry>
         ) log.record(entry)
 
@@ -546,7 +559,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const [session] = yield* agent.call<ReadonlyArray<any>>(
           "list_sessions"
         ).pipe(
-          Effect.filterOrFail(([session]) => session?.last === 9),
+          Effect.filterOrFail(([session]) => session?.last === 11),
           Effect.retry(Schedule.spaced("10 millis")),
           Effect.timeout("5 seconds")
         )
@@ -556,6 +569,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const state = yield* agent.call("get_state", { instance: 1 })
         assert.deepStrictEqual(state.props, { id: "c" })
         assert.strictEqual(state.queries.note[2], "Note c")
+        assert.deepStrictEqual(state.shared, { count: 2 })
       }).pipe(Effect.scoped),
     30_000
   )

@@ -198,6 +198,39 @@ describe("toStandardSchemaV1", () => {
     ])
   })
 
+  it("validates synchronously when concurrent fibers yield", () => {
+    // Exceeds the operations a fiber can run before it yields by itself
+    const Item = Schema.NonEmptyString.pipe(Schema.decode({
+      decode: SchemaGetter.transformEffect((s: string) =>
+        Effect.as(Effect.forEach(Array.from({ length: 5000 }), () => Effect.void), s)
+      ),
+      encode: SchemaGetter.passthrough()
+    }))
+    const standardSchema = Schema.toStandardSchemaV1(
+      Schema.Struct({ a: Item, b: Item.check(Schema.isMaxLength(1)) }),
+      { parseOptions: { concurrency: 2 } }
+    )
+    expectSyncSuccess(standardSchema, { a: "a", b: "b" }, { a: "a", b: "b" })
+    expectSyncFailure(standardSchema, { a: "", b: "bb" }, [
+      {
+        message: "Expected a value with a length of at least 1",
+        path: ["a"]
+      },
+      {
+        message: "Expected a value with a length of at most 1",
+        path: ["b"]
+      }
+    ])
+  })
+
+  it("returns a promise when a concurrent field is asynchronous", async () => {
+    const standardSchema = Schema.toStandardSchemaV1(
+      Schema.Struct({ a: AsyncString, b: AsyncString }),
+      { parseOptions: { concurrency: 2 } }
+    )
+    await expectAsyncSuccess(standardSchema, { a: "a", b: "b" }, { a: "a", b: "b" })
+  })
+
   describe("missing dependencies", () => {
     class MagicNumber extends Context.Service<MagicNumber, number>()("MagicNumber") {}
 

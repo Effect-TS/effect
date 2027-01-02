@@ -471,6 +471,7 @@ export class Instance implements Drawer {
   declare reselect: (() => void) | undefined
   declare providing: Provided | undefined
   declare reading: unknown
+  declare recordedShared: { readonly [name: string]: unknown } | undefined
   declare bound: Bound | undefined
   /** The providers it hosts: started with it, at paths its children can't take, and drawn nowhere. */
   declare hosted: Array<Instance> | undefined

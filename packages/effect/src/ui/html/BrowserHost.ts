@@ -956,7 +956,7 @@ export const defineElement = <
 /**
  * An instance's state as a tool recorded it from the `MessageLog`: the
  * Model of a `Mounted` or `Update` entry, for a component with queries
- * its query results, and the props of its `Mounted` or latest
+ * its query results, its recorded shared reads, and the props of its `Mounted` or latest
  * `PropsChanged` entry.
  *
  * **Details**
@@ -974,6 +974,7 @@ export const defineElement = <
 export interface Recorded {
   readonly model: unknown
   readonly queries?: Component.Results | undefined
+  readonly shared?: Component.SharedRecord | undefined
   readonly props?: unknown
 }
 

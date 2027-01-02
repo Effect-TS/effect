@@ -6048,14 +6048,51 @@ export const runPromise: <A, E>(
     | undefined
 ) => Promise<A> = runPromiseWith(Context.empty())
 
+/**
+ * Runs the root and its child fibers until the root exits, or every fiber waits
+ * for something asynchronous.
+ *
+ * @internal
+ */
+export const runForkSyncWith = <R>(context: Context.Context<R>) => {
+  const runFork = runForkWith(context)
+  return <A, E>(effect: Effect.Effect<A, E, R>): FiberImpl<A, E> => {
+    // Every fiber has its own dispatcher, which runs in a microtask. Runs are also
+    // kept here, so the call can do them first. Those it leaves, because the root
+    // exited or a run threw, still happen in their microtasks.
+    const runs = new Set<() => void>()
+    const scheduler = new Scheduler.MixedScheduler("sync", (f) => {
+      const run = () => {
+        if (runs.delete(run)) f()
+      }
+      runs.add(run)
+      Promise.resolve().then(run)
+      return () => runs.delete(run)
+    })
+    const fiber = runFork(effect, { scheduler }) as FiberImpl<A, E>
+    do {
+      // Leave runs added along the way for the next round, so a fiber that keeps
+      // yielding can't starve a root on another scheduler
+      let remaining = runs.size
+      for (const run of runs) {
+        if (fiber._exit || remaining-- === 0) break
+        run()
+      }
+      // Starts fibers the root forked just before it exited, and resumes a root
+      // that yielded to another scheduler. Otherwise the root is in `runs`, and
+      // flushing it here would starve the other fibers while it keeps yielding.
+      if (fiber._exit || fiber.cache.scheduler !== scheduler) fiber._dispatcher?.flush()
+    } while (!fiber._exit && runs.size > 0)
+    return fiber
+  }
+}
+
 /** @internal */
 export const runSyncExitWith = <R>(context: Context.Context<R>) => {
-  const runFork = runForkWith(context)
+  const runForkSync = runForkSyncWith(context)
   return <A, E>(effect: Effect.Effect<A, E, R>): Exit.Exit<A, E> => {
     if (effectIsExit(effect)) return effect
-    const scheduler = new Scheduler.MixedScheduler("sync")
-    const fiber = runFork(effect, { scheduler }) as FiberImpl<A, E>
-    fiber._dispatcher?.flush()
+    const fiber = runForkSync(effect)
     return fiber._exit ?? exitDie(new AsyncFiberError(fiber))
   }
 }

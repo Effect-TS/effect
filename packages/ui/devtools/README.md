@@ -64,7 +64,9 @@ Use `BrowserHost.instanceAt` to look up one node, or `BrowserHost.instancesAt` f
 
 ### Time travel
 
-**Time travel**, at the top of a selected entry, opens the time travel slider at that entry and paints the page as it was there. The root's container is hidden and an `inert` copy is painted beside it from each instance's Model, query results and props at that point, while the live app keeps running unseen. The header reads _Paused at #n_ with a **Resume** button, and a slider moves the painted page through the timeline's rows, as filtered, that it can show. Selecting another entry while paused paints that one. When it belongs to another root, that root is paused and the first one comes back. Resume, or Follow latest, removes the copy and shows the live page again, as does unmounting the paused root.
+**Time travel**, at the top of a selected entry, opens the time travel slider at that entry and paints the page as it was there. The root's container is hidden and an `inert` copy is painted beside it from each instance's Model, query results, shared Atom reads and props at that point, while the live app keeps running unseen. The header reads _Paused at #n_ with a **Resume** button, and a slider moves the painted page through the timeline's rows, as filtered, that it can show. Selecting another entry while paused paints that one. When it belongs to another root, that root is paused and the first one comes back. Resume, or Follow latest, removes the copy and shows the live page again, as does unmounting the paused root.
+
+`SharedChanged` shows the shared key, the selected family member when applicable, and the initial value or a subsequent change. Each value is recorded once for all readers of that source, even without an `onChange` message. In **Everything**, `SharedBound` maps local read names to source numbers and `SharedReleased` marks the last reader leaving. The copy uses the recorded values without subscribing to the Atom.
 
 The copy runs no Command, Subscription, query or Layer build, and takes no events. A provided Layer isn't built in the copy, so a feature slot whose service comes from one shows its fallback, and the bar lists the path of each instance that shows one. An instance with no recorded state at that entry starts from `init`, and the bar lists it too. With the panel closed, the launcher shows the Paused badge and Resume. A modal dialog or an auto popover in the copy shows as a manual popover, so the copy never blocks the panel or closes the live page's popovers, and the panel stays above it.
 
@@ -121,7 +123,7 @@ Without Vite, run `effect-ui-devtools [--port <n>] [--size <n>] [--dispatch] [--
 | `count_entries`      | entries by entry and message `_tag`                                                           |
 | `get_entry`          | one entry's Wire frame                                                                        |
 | `get_chain`          | the causal chain the panel shows                                                              |
-| `get_state`          | an instance's Model, props and query results, now or at an entry                              |
+| `get_state`          | an instance's Model, props, shared reads and query results, now or at an entry                |
 | `diff_state`         | what an entry changed in its instance's Model                                                 |
 | `show_entry`         | paints the page at an entry, as Time travel does                                              |
 | `resume`             | shows the live page again                                                                     |
@@ -224,7 +226,7 @@ for (const session of inspector.sessions()) {
 }
 ```
 
-`session.state(instance)` gives a mounted instance's current Model and props, encoded, even after its entries leave the buffer.
+`session.state(instance)` gives a mounted instance's current Model, props and external shared reads, encoded, even after its entries leave the buffer.
 
 The inspector reads Wire frames only, and the overlay shows only what it reads, so a `Schema.Redacted` value reaches them, and a copied frame, as the encoder's placeholder. The raw entries the overlay keeps to paint the page stay in memory and are only handed to the app's own views. A Subscription's key and deps and the message text of an error have no Schema to mark them, and are sent in clear: see `MessageLog.Wire`.
 

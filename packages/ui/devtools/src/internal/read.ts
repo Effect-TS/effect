@@ -26,7 +26,8 @@ export type Filter = "messages" | "commands" | "all"
 const updateTags: ReadonlySet<string> = new Set([
   "Update",
   "Failed",
-  "QueryChanged"
+  "QueryChanged",
+  "SharedChanged"
 ])
 const commandTags: ReadonlySet<string> = new Set([
   "CommandStarted",
@@ -166,6 +167,18 @@ export const labelOf = (entry: Entry): Label => {
       return { text: "SessionStarted", detail: entry.app }
     case "FetchStarted":
       return { text: "FetchStarted", detail: entry.query }
+    case "SharedBound":
+      return {
+        text: entry._tag,
+        detail: Object.entries(entry.sources).map(([name, id]) => name + " #" + id).join(", ")
+      }
+    case "SharedChanged":
+    case "SharedReleased":
+      return {
+        text: entry._tag,
+        detail: entry.name + (entry.arg === undefined ? "" : "(" + JSON.stringify(entry.arg) + ")") + " #" +
+          entry.source
+      }
     case "QueryChanged":
       return { text: "QueryChanged", detail: entry.name }
     case "Failed":
