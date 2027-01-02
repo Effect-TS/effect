@@ -215,6 +215,12 @@ const plainAttributes = (
   return out
 }
 
+/** Shared across wrappers so a match stays selected when the wrapper closes. */
+interface ControlledSelect {
+  /** Cleared after the first match. Later markup could still hide a selected option. */
+  value: string | undefined
+}
+
 /**
  * An open element whose end needs more than its closing tag. Most elements
  * have none.
@@ -227,7 +233,7 @@ interface Frame {
   /** The enclosing element's text so far, when this one gathers its own. */
   readonly text: string | undefined
   readonly gathers: boolean
-  readonly selectValue: string | undefined
+  readonly select: ControlledSelect | undefined
   readonly kind: "void" | "text" | undefined
   readonly value: unknown
   /** An option whose value is its text: its attributes, written once the text is known. */
@@ -294,8 +300,8 @@ const write = (tape: ReadonlyArray<any>): string => {
    * is kept. Nothing of an element is read there.
    */
   let skips = false
-  /** The value of the select the options being written belong to, cleared once an option matches it. */
-  let selectValue: string | undefined
+  /** The controlled select whose options are being written, outside the options' labels. */
+  let select: ControlledSelect | undefined
   /** How the parser reads the innermost open element's children. */
   let content = HtmlContent
   /** Parent contexts to restore on close, including for elements skipped during writing. */
@@ -333,12 +339,16 @@ const write = (tape: ReadonlyArray<any>): string => {
         content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const svg = namespace === SvgContent
         const html = elements.htmlOf(props) ?? ""
-        // An option's implicit value depends on text we can't read inside raw markup.
-        if (html !== "" && text !== undefined) {
-          throw new Error("Html.innerHtmlUnsafe inside a controlled option requires an explicit value attribute")
+        if (html !== "") {
+          if (text !== undefined) {
+            throw new Error("Html.innerHtmlUnsafe inside a controlled option requires an explicit value attribute")
+          }
+          if (select !== undefined) {
+            throw new Error("Html.innerHtmlUnsafe cannot hide options inside a controlled select")
+          }
         }
-        const plain = plainAttributes(tag, attrs, props, svg)
-        if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
+        const plain = plainAttributes(name, attrs, props, svg)
+        if (namespace !== HtmlContent || (select === undefined && !framed.has(name))) {
           out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props, svg))}>${html}`
           // Read for nothing: every element's `value` is read once, whether or not its tag writes it.
           void props.value
@@ -348,16 +358,16 @@ const write = (tape: ReadonlyArray<any>): string => {
         let option: Map<string, string> | undefined
         if (plain !== undefined) out += `${plain}>`
         else {
-          const attributes = elementAttributes(tag, attrs, props, svg)
+          const attributes = elementAttributes(name, attrs, props, svg)
           if (
-            tag === "option" && selectValue !== undefined &&
+            name === "option" && select?.value !== undefined &&
             !Object.hasOwn(props, "selected")
           ) {
             const value = attributes.get("value")
             if (value === undefined) option = attributes
-            else if (value === selectValue) {
+            else if (value === select.value) {
               attributes.set("selected", "")
-              selectValue = undefined
+              select.value = undefined
             }
           }
           if (option === undefined) out += `${written(attributes)}>`
@@ -368,14 +378,14 @@ const write = (tape: ReadonlyArray<any>): string => {
           ? "text"
           : undefined
         const value = kind === "void" ? undefined : props.value
-        const inside = tag === "select" && value !== undefined
-          ? String(value)
-          : tag === "option" || tag === "optgroup"
-          ? selectValue
-          : undefined
+        const inside: ControlledSelect | undefined = name === "select"
+          ? value === undefined ? undefined : { value: String(value) }
+          : name === "option" || name === "template"
+          ? undefined
+          : select
         if (
           kind === undefined && option === undefined &&
-          inside === selectValue && !newlineTags.has(tag)
+          inside === select && !newlineTags.has(tag)
         ) {
           out += html
           break
@@ -387,7 +397,7 @@ const write = (tape: ReadonlyArray<any>): string => {
           before: out,
           text,
           gathers,
-          selectValue,
+          select,
           kind,
           value,
           option
@@ -396,7 +406,7 @@ const write = (tape: ReadonlyArray<any>): string => {
         bare = true
         skips = kind !== undefined
         if (gathers) text = ""
-        selectValue = inside
+        select = inside
         break
       }
       case Close: {
@@ -415,9 +425,9 @@ const write = (tape: ReadonlyArray<any>): string => {
         else {
           let before = open.before
           if (open.option !== undefined) {
-            if (optionValue(text!) === selectValue) {
+            if (optionValue(text!) === open.select!.value) {
               open.option.set("selected", "")
-              selectValue = undefined
+              open.select!.value = undefined
             }
             before += `${written(open.option)}>`
           }
@@ -441,7 +451,7 @@ const write = (tape: ReadonlyArray<any>): string => {
             ? open.text
             : open.text + text
         }
-        if (open.option === undefined) selectValue = open.selectValue
+        select = open.select
         bare = false
         break
       }

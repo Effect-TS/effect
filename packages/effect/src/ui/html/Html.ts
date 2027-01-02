@@ -1879,10 +1879,10 @@ const canContainHtml = (tag: string): boolean =>
  * inside this container and sanitize untrusted input first. The renderer's
  * URL checks do not apply inside the string.
  *
- * Use managed children for `select`, `optgroup` and `option`. The server
- * needs to see the options to mark the selected one. If an option contains
- * raw markup in a descendant, give the option an explicit `value` attribute
- * so the server need not infer it from the text.
+ * Use managed children for `select`, `optgroup` and `option`. In a controlled
+ * select, the server rejects raw markup in wrappers that could hide options.
+ * To use raw markup inside an option's label, give the option an explicit
+ * `value` attribute so the server need not infer it from the text.
  *
  * @stability experimental
  * @category combinators
@@ -1890,7 +1890,7 @@ const canContainHtml = (tag: string): boolean =>
  */
 export const innerHtmlUnsafe =
   (html: string) => <Msg, R>(builder: View.ElementBuilder<Msg, R, any, any, HtmlContainer>): View.Element<Msg, R> => {
-    if (!(builder instanceof Element) || builder.content !== undefined || !canContainHtml(builder.tag)) {
+    if (!(builder instanceof Element) || builder.content?.length || !canContainHtml(builder.tag)) {
       throw new Error("Html.innerHtmlUnsafe requires an empty built-in container")
     }
     const view = View.build(builder, [])

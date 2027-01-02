@@ -813,26 +813,42 @@ describe("HtmlServer", { concurrent: false }, () => {
 
   it.effect("rejects raw options in a controlled select before serving the wrong value", () =>
     Effect.gen(function*() {
+      const Target = Schema.Literals(["select", "option", "wrapper", "afterMatch"])
       const Page = Html.component({
         name: "RawOptions",
-        props: Schema.Struct({ nested: Schema.Boolean }),
-        model: Schema.Boolean,
+        props: Schema.Struct({ target: Target }),
+        model: Target,
         message: Schema.Never
       }).make({
-        init: ($) => $.props.nested,
+        init: ($) => $.props.target,
         update: ($) => $.model,
-        view: (h, nested) => {
+        view: (h, target) => {
           const select = h.select.value("b")
-          if (nested) return select.children(h.option("a"), h.option(h.span.pipe(Html.innerHtmlUnsafe("b"))))
+          if (target === "option") {
+            return select.children(h.option("a"), h.option(h.span.pipe(Html.innerHtmlUnsafe("b"))))
+          }
+          if (target === "wrapper") {
+            return select.children(h.option("a"), h.div.pipe(Html.innerHtmlUnsafe("<option>b</option>")))
+          }
+          if (target === "afterMatch") {
+            return h.el("SELECT").prop("value", "b").children(
+              h.option("b"),
+              h.div.pipe(Html.innerHtmlUnsafe("<option selected>a</option>"))
+            )
+          }
           // @ts-expect-error Untyped callers must also be unable to hide options from the server.
           return Html.innerHtmlUnsafe("<option>a</option><option>b</option>")(select)
         }
       })
-      const direct = yield* HtmlServer.renderToHtml(Page, { nested: false })
+      const direct = yield* HtmlServer.renderToHtml(Page, { target: "select" })
       assert.notInclude(direct.html, "<select")
       assert.include(Cause.pretty(direct.failures[0].cause), "Html.innerHtmlUnsafe")
-      const nested = yield* HtmlServer.renderToHtml(Page, { nested: true }).pipe(Effect.sandbox, Effect.flip)
+      const nested = yield* HtmlServer.renderToHtml(Page, { target: "option" }).pipe(Effect.sandbox, Effect.flip)
       assert.include(Cause.pretty(nested), "explicit value attribute")
+      for (const target of ["wrapper", "afterMatch"] as const) {
+        const wrapped = yield* HtmlServer.renderToHtml(Page, { target }).pipe(Effect.sandbox, Effect.flip)
+        assert.include(Cause.pretty(wrapped), "Html.innerHtmlUnsafe")
+      }
     }))
 
   it.effect("selects only the first matching option in a controlled select", () =>
@@ -848,7 +864,7 @@ describe("HtmlServer", { concurrent: false }, () => {
           h.div.children(
             h.select.value("b").children(
               h.option.attr("value", "a").children("A"),
-              h.option.attr("value", "b").children(h.span.pipe(Html.innerHtmlUnsafe("B one"))),
+              h.div(h.option.attr("value", "b").children(h.span.pipe(Html.innerHtmlUnsafe("B one")))),
               h.option.attr("value", "b").children("B two")
             ),
             h.select.value("a b").children(
@@ -864,7 +880,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
       expect(rendered.html).toBe(
         "<!--[/DuplicateOptions--><div>" +
-          "<select><option value=\"a\">A</option><option value=\"b\" selected><span>B one</span></option><option value=\"b\">B two</option></select>" +
+          "<select><option value=\"a\">A</option><div><option value=\"b\" selected><span>B one</span></option></div><option value=\"b\">B two</option></select>" +
           "<select><option selected> \ta\n<script>0</script>  b\r </option><option>a b</option></select>" +
           "</div><!--]/DuplicateOptions-->"
       )
