@@ -21,7 +21,6 @@ import { fiberEnterUninterruptibleUnsafe, type FiberImpl, scopeRemoveFinalizerUn
 import * as Layer from "./Layer.ts"
 import { hasProperty } from "./Predicate.ts"
 import * as Scope from "./Scope.ts"
-import type { Mutable } from "./Types.ts"
 
 const TypeId = "~effect/ManagedRuntime"
 
@@ -359,6 +358,8 @@ export const make = <R, ER>(
   let buildFiber: Fiber.Fiber<Context.Context<R>, ER> | undefined
   let disposed: Deferred.Deferred<void> | undefined
   const contextEffect = Effect.withFiber<Context.Context<R>, ER>((fiber) => {
+    // Checked on every run, so references taken before disposal are rejected too.
+    if (disposed) return Effect.die("ManagedRuntime disposed")
     if (!buildFiber) {
       buildFiber = Effect.runFork(
         Effect.tap(
@@ -385,7 +386,7 @@ export const make = <R, ER>(
     [TypeId]: TypeId,
     memoMap,
     scope,
-    contextEffect: contextEffect,
+    contextEffect,
     cachedContext: undefined,
     context() {
       return self.cachedContext === undefined ?
@@ -415,7 +416,6 @@ export const make = <R, ER>(
         disposingFibers.add(current)
         scopeRemoveFinalizerUnsafe(fiberScope, current)
       }
-      ;(self as Mutable<ManagedRuntime<R, ER>>).contextEffect = Effect.die("ManagedRuntime disposed")
       self.cachedContext = undefined
       return Scope.close(self.scope, Exit.void).pipe(
         Effect.provideService(DisposingRuntimes, new Set(fiber.getRef(DisposingRuntimes)).add(self)),
