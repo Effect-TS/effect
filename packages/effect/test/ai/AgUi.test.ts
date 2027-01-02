@@ -76,6 +76,39 @@ describe("AgUi", () => {
       )
     })
 
+    it("replays empty tool arguments as an empty object and preserves empty results", () => {
+      assert.deepStrictEqual(
+        AgUi.toPrompt(decodeInput({
+          threadId: "thread-1",
+          runId: "run-1",
+          messages: [
+            {
+              id: "1",
+              role: "assistant",
+              toolCalls: [
+                { id: "call-1", type: "function", function: { name: "GetTime", arguments: "" } },
+                { id: "call-2", type: "function", function: { name: "GetWeather", arguments: "{bad" } }
+              ]
+            },
+            { id: "2", role: "tool", toolCallId: "call-1", content: "" }
+          ]
+        })),
+        Prompt.make([
+          {
+            role: "assistant",
+            content: [
+              { type: "tool-call", id: "call-1", name: "GetTime", params: {} },
+              { type: "tool-call", id: "call-2", name: "GetWeather", params: "{bad" }
+            ]
+          },
+          {
+            role: "tool",
+            content: [{ type: "tool-result", id: "call-1", name: "GetTime", isFailure: false, result: "" }]
+          }
+        ])
+      )
+    })
+
     it("keeps the failure marker of tool results emitted by fromStreamParts", () => {
       assert.deepStrictEqual(
         AgUi.toPrompt(decodeInput({
