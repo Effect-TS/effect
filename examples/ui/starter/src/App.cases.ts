@@ -3,7 +3,8 @@ import { Case } from "effect/ui/testing"
 import { App, AppMessage, Greeting } from "./App.ts"
 import { Greeter } from "./Greeter.ts"
 
-// Skip the browser delay in the workbench and Play.
+// Effect.void lets the greeter respond immediately. The loading case uses
+// Effect.never to keep the request pending.
 const layer = Greeter.layer(Effect.void)
 const ada = AppMessage.ChangedName({ name: "Ada" })
 
