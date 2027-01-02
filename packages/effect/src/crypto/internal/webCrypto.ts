@@ -5,7 +5,11 @@ import { WebCrypto } from "../WebCrypto.ts"
 
 /** @internal */
 export const subtleUnavailable = (): Error =>
-  new Error("crypto.subtle is unavailable; browsers expose it only in secure contexts")
+  new Error(
+    globalThis.isSecureContext === false
+      ? "crypto.subtle is unavailable on insecure pages; serve the page over HTTPS or from localhost"
+      : "crypto.subtle is unavailable; provide an implementation with WebCrypto.layer"
+  )
 
 /** @internal */
 export const fail = (
@@ -106,7 +110,7 @@ const reasonFor = (
 
 /**
  * Runs `f` on the `subtle` of a `Crypto` object in `module.layerWebCrypto`,
- * dying when it is missing, as in an insecure browser context. Exceptions go
+ * dying with {@link subtleUnavailable} when it is missing. Exceptions go
  * through `onError`, which defaults to {@link webCryptoError}.
  *
  * @internal

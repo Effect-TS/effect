@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as WebCrypto from "effect/crypto/WebCrypto"
@@ -136,6 +136,27 @@ describe("SecureRandom", () => {
       assert.strictEqual((yield* random.randomBytes(200_000)).length, 200_000)
       assert.strictEqual(chunks.reduce((total, chunk) => total + chunk, 0), 200_000)
     }).pipe(Effect.provide(SecureRandom.layerWebCrypto), Effect.provide(WebCrypto.layer(crypto)))
+  })
+
+  it.effect("layerWebCrypto dies without getRandomValues, pointing to WebCrypto.layer", () =>
+    Effect.gen(function*() {
+      const random = yield* SecureRandom.SecureRandom
+      const exit = yield* Effect.exit(random.uuidV4())
+      assertDies(exit)
+      assert.include(String(Exit.isFailure(exit) && Cause.squash(exit.cause)), "WebCrypto.layer")
+    }).pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+      // The reference default in a runtime without `crypto`, such as React Native.
+      Effect.provide(WebCrypto.layer(undefined as unknown as Crypto))
+    ))
+
+  it("synchronous functions point to globalThis.crypto when it is missing", () => {
+    vi.stubGlobal("crypto", undefined)
+    try {
+      assert.throws(() => SecureRandom.randomHexUnsafe(32), /polyfill on globalThis\.crypto/)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("provides synchronous functions over globalThis.crypto", () => {

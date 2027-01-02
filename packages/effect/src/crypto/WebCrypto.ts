@@ -9,10 +9,15 @@
  *
  * **Gotchas**
  *
- * Browsers expose `crypto.subtle` only in secure contexts. Elsewhere, every
- * operation that needs it dies with "crypto.subtle is unavailable". Layers
- * still build, and `SecureRandom` and the pure TypeScript algorithms, such as
- * MD5, keep working.
+ * Without `crypto.subtle`, layers still build, but every operation that needs
+ * it dies. Pure TypeScript algorithms, such as MD5, keep working.
+ *
+ * - Browsers expose `crypto.subtle` only on pages served over HTTPS or from
+ *   localhost. `SecureRandom` also works on other pages.
+ * - Some runtimes, such as React Native, have no `crypto` at all. Provide an
+ *   implementation with {@link layer}. The `*Unsafe` functions of
+ *   `SecureRandom` do not read the reference, so they need a polyfill on
+ *   `globalThis.crypto`.
  *
  * @stability unstable
  * @since 4.0.0
