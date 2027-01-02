@@ -115,7 +115,10 @@ export function make({
         return
       } else if (index !== state.index) {
         if (state.index > 0) {
-          if (state.isFile) {
+          if (state.state === State.headers) {
+            // the previous part ended before its headers did
+            return stop(errInvalidDisposition)
+          } else if (state.isFile) {
             state.onChunk(null)
           } else {
             onField(
