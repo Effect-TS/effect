@@ -5011,6 +5011,12 @@ describe("Stream", () => {
         strictEqual(result, "error")
       }))
 
+    it.effect("sink that fails while a chunk is waiting for it", () =>
+      Effect.gen(function*() {
+        const exit = yield* Stream.make(1).pipe(Stream.tapSink(Sink.fail("error")), Stream.runHead, Effect.exit)
+        deepStrictEqual(exit, Exit.fail("error"))
+      }))
+
     it.effect("sink that fails after end-of-stream", () =>
       Effect.gen(function*() {
         const sink = Sink.collect<number>().pipe(Sink.mapEffect(() => Effect.fail("sink-end-failure")))
