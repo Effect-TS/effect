@@ -111,8 +111,8 @@
  * When a focused toast closes, focus moves to the next toast, or the
  * previous toast if none follows. Tab and Shift+Tab skip closing toasts in
  * the direction of travel. With no toast to move to, focus returns to its
- * previous position on the page. If that position is unavailable, focus
- * leaves the viewport so the stack can collapse.
+ * previous position on the page. If that position is unavailable or in a
+ * closing toast, focus leaves the viewport so the stack can collapse.
  *
  * **Timers**
  *
@@ -601,7 +601,8 @@ const TrackViewport = Mount.makeStream(
         // press, while it's still in the page.
         let previous: HTMLElement | null = null
         const restore = (): boolean => {
-          if (previous === null || !previous.isConnected) return false
+          // A closing toast, in any provider, would pass focus straight back.
+          if (!previous?.isConnected || previous.closest(`[${rootAttr}][data-ending-style]`)) return false
           if (previous === document.body) {
             focusedElement()?.blur()
           } else previous.focus({ preventScroll: true })

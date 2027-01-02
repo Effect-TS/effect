@@ -175,3 +175,9 @@ it("case insensitive routes containing İ keep parameter and wildcard offsets al
     "*": "Dir/File"
   })
 })
+
+it("case insensitive raw paths with upper-case non-ASCII letters", () => {
+  const router = make()
+  router.on("GET", "/É/:name/posts", true)
+  assert.deepStrictEqual(router.find("GET", "/É/İa/posts")?.params, { name: "İa" })
+})

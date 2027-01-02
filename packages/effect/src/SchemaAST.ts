@@ -5350,7 +5350,7 @@ export interface ConstructorDescriptor {
 export function getConstructorDescriptor(ast: AST): ConstructorDescriptor | undefined {
   if (!isDeclaration(ast)) return undefined
   const getDescriptor = ast.annotations?.[InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]
-  return Predicate.isFunction(getDescriptor) ? getDescriptor(ast.typeParameters) : undefined
+  return Predicate.isFunction(getDescriptor) ? getDescriptor(ast.typeParameters, ast) : undefined
 }
 
 /**

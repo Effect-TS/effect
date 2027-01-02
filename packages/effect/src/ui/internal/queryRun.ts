@@ -3,7 +3,7 @@ import * as Context from "../../Context.ts"
 import * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
 import type * as Fiber from "../../Fiber.ts"
-import type * as AsyncResult from "../../reactivity/AsyncResult.ts"
+import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Component from "../Component.ts"
 import type * as Query from "../Query.ts"
 import { defer } from "./due.ts"
@@ -412,6 +412,12 @@ const watch = (
       readonly patched: boolean
       readonly more: unknown
     } | undefined
+    const write = (snapshot: unknown) =>
+      follow(inst.tree)(() => {
+        Kernel.renderAbove(inst)
+        if (running.released || inst.closed) return
+        writeResult(inst, state, running.marker.entry, snapshot, [], logKey, running.handle?.trace())
+      })
     const send = (
       result: AsyncResult.AsyncResult<any, any>,
       patched: boolean,
@@ -433,22 +439,12 @@ const watch = (
         run.changes.add(at.argsKey)
         return requestKeyed(inst, state)
       }
-      follow(inst.tree)(() => {
-        Kernel.renderAbove(inst)
-        if (running.released || inst.closed) return
-        const entry = running.marker.entry
-        writeResult(
-          inst,
-          state,
-          entry,
-          result._tag === "Initial"
-            ? bound.empty[entry.name]
-            : bound.snapshot(entry, at, result, patched, more),
-          [],
-          logKey,
-          running.handle?.trace()
-        )
-      })
+      const entry = running.marker.entry
+      write(
+        result._tag === "Initial"
+          ? bound.empty[entry.name]
+          : bound.snapshot(entry, at, result, patched, more)
+      )
     }
     const go = (ctx: Context.Context<any>) => {
       if (inst.closed || running.released) return
@@ -482,8 +478,17 @@ const watch = (
       const fold = () => {
         const current = handle.patchedView()
         if (current.result._tag !== "Initial") {
-          send(current.result, current.patched, handle.more())
+          return send(current.result, current.patched, handle.more())
         }
+        // The cache dropped this instance's stored value: keep it, waiting, as changed args do.
+        const { entry } = running.marker
+        const stored = loaded().snapshotData((inst.results as componentQueries.Results)[entry.name])
+        if (stored?.argsKey !== at.argsKey) return
+        write(
+          entry.dropPrevious || stored.result?._tag !== "Success"
+            ? bound.empty[entry.name]
+            : bound.snapshot(entry, at, AsyncResult.waiting(stored.result), stored.patched, { _tag: "Loading" })
+        )
       }
       if (folds !== undefined) folds.push(fold)
       else fold()

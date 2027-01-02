@@ -876,7 +876,7 @@ describe("Html", () => {
     >()
   })
 
-  it("role and ARIA attributes are checked by name and value, other names take any string", () => {
+  it("checks role and ARIA attributes and rejects literal lowercase on* names", () => {
     const panel = new Html.Element<Msg>("div")
     const open = false as boolean
     const name = "data-x" as string
@@ -888,7 +888,8 @@ describe("Html", () => {
         .attr("data-state", "open")
         .attr(name, "x")
         .attr("constructor", "widget")
-        .attrs({ role: "switch", "aria-checked": undefined, "x-custom": "1" })
+        .attr("ONLOAD", "ignored")
+        .attrs({ role: "switch", "aria-checked": undefined, "x-custom": "1", OnClick: "ignored" })
         .attrs({} as Record<string, string>)
     ).type.toBe<Html.Element<Msg>>()
     expect(panel.attr).type.not.toBeCallableWith("role", "tab-panel")
@@ -898,6 +899,11 @@ describe("Html", () => {
     expect(panel.attrs).type.not.toBeCallableWith(
       {} as { id: string } | { id: string; "aria-expaned": string }
     )
+    expect(panel.attr).type.not.toBeCallableWith("onerror", "ignored")
+    expect(panel.attrs).type.not.toBeCallableWith({ id: "a", onclick: "ignored" })
+    const widget = Html.customElement({ tag: "x-widget" })({} as Html.H<Msg>)
+    expect(widget.attr).type.not.toBeCallableWith("once", "yes")
+    expect(widget.attrs).type.not.toBeCallableWith({ "on-tap": "yes" })
   })
 
   it("ref Commands add nothing to a component's requirements", () => {

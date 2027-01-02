@@ -53,6 +53,10 @@ export const constructionCases = {
     inputs: [{}, { value: "1" }, { value: 2 }]
   },
   declaration: { schema: Schema.ReadonlySet(Schema.Number), inputs: [new Set([1]), new Set(["bad"]), null] },
+  constructorInput: {
+    schema: Schema.Struct({ url: Schema.URL.pipe(Schema.withConstructorInput(Schema.URLFromString)) }),
+    inputs: [{ url: "https://a.com" }, { url: new URL("https://a.com") }, { url: "invalid" }, { url: 1 }]
+  },
   empty: { schema: Schema.Struct({}), inputs: [{}, 1, [], null] }
 } satisfies Record<string, { readonly schema: Schema.Constraint; readonly inputs: ReadonlyArray<unknown> }>
 

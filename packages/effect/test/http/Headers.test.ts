@@ -102,6 +102,21 @@ describe("Headers", () => {
     assertNone(Headers.get(headers, "missing"))
   })
 
+  it("redacts credential headers by default when inspected", () => {
+    const headers = Headers.fromInput({
+      "Authorization": "secret",
+      "Proxy-Authorization": "secret",
+      "DPoP": "secret",
+      "Cookie": "secret",
+      "Set-Cookie": "secret",
+      "X-Api-Key": "secret",
+      "Accept": "text/html"
+    })
+    const json = JSON.stringify(headers)
+    assertFalse(json.includes("secret"))
+    assertTrue(json.includes("text/html"))
+  })
+
   it("redacts each header independently with a global pattern", () => {
     const result = Headers.redact(
       Headers.fromInput({ "x-secret-one": "one", "x-secret-two": "two" }),

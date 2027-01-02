@@ -285,6 +285,42 @@ describe("Pool", () => {
       strictEqual(result, 0)
     }))
 
+  it.effect("shutdown waits for a borrower holding a newly acquired item", () =>
+    Effect.gen(function*() {
+      let released = false
+      const scope = yield* Scope.make()
+      const pool = yield* Pool.make({
+        acquire: Effect.acquireRelease(Effect.void, () => Effect.sync(() => (released = true))),
+        size: 1
+      }).pipe(
+        Scope.provide(scope),
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)
+      )
+      // Borrow the item before the acquiring fiber finishes.
+      while ((yield* Pool.stats(pool)).idle === 0) yield* Effect.yieldNow
+      yield* Effect.scoped(Effect.gen(function*() {
+        yield* Pool.get(pool)
+        yield* Effect.forkDetach(Scope.close(scope, Exit.void), { startImmediately: true })
+        for (let i = 0; i < 20; i++) yield* Effect.yieldNow
+        assert.isFalse(released)
+      }))
+      assert.isTrue(released)
+    }))
+
+  it.effect("releases an item whose acquisition closes the pool", () =>
+    Effect.gen(function*() {
+      let released = false
+      const scope = yield* Scope.make()
+      yield* Pool.make({
+        acquire: Effect.andThen(
+          Effect.acquireRelease(Effect.void, () => Effect.sync(() => (released = true))),
+          Scope.close(scope, Exit.void)
+        ),
+        size: 1
+      }).pipe(Scope.provide(scope))
+      assert.isTrue(released)
+    }))
+
   it.effect("acquire one item", () =>
     Effect.gen(function*() {
       const count = yield* Ref.make(0)

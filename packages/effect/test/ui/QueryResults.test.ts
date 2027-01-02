@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Option, Redacted, Schema } from "effect"
+import { type Duration, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Command, Component, MessageLog, Query, UiSchema } from "effect/ui"
@@ -305,7 +305,7 @@ describe("Query results", () => {
   })
 
   // Users 9 and 8 do not exist, so their fetches fail.
-  const switchUsers = (dropPrevious: boolean, ids: ReadonlyArray<string>) => {
+  const switchUsers = (dropPrevious: boolean, ids: ReadonlyArray<string>, pause: Duration.Input = 0) => {
     const app = makeApp({ dropPrevious })
     return run(
       app.layer,
@@ -319,6 +319,7 @@ describe("Query results", () => {
           texts.push(root.text())
           yield* load
           texts.push(root.text())
+          yield* TestClock.adjust(pause)
         }
         return texts
       })
@@ -343,6 +344,48 @@ describe("Query results", () => {
       switchUsers(true, ["2"]),
       (texts) => assert.deepStrictEqual(texts, ["a=Ann", "a=loading", "a=Bea"])
     ))
+
+  // Six minutes is past the default idleTimeToLive, so the cache drops the disabled query's entry.
+  it.effect("args re-enabled after their entry is gone keep the last Success, waiting, but not a Failure", () =>
+    Effect.gen(function*() {
+      assert.deepStrictEqual(
+        yield* switchUsers(false, ["", "1"], "6 minutes"),
+        ["a=Ann", "a=idle", "a=idle", "a=Ann…", "a=Ann"]
+      )
+      assert.deepStrictEqual(
+        (yield* switchUsers(false, ["9", "", "9"])).slice(2),
+        ["a=failed", "a=idle", "a=idle", "a=loading", "a=failed"]
+      )
+    }))
+
+  it.effect("dropPrevious: args re-enabled after their entry is gone open as Initial, waiting", () =>
+    Effect.map(
+      switchUsers(true, ["", "1"], "6 minutes"),
+      (texts) => assert.deepStrictEqual(texts, ["a=Ann", "a=idle", "a=idle", "a=loading", "a=Ann"])
+    ))
+
+  it.effect("args re-enabled after their entry is gone keep a patched Success marked as patched", () => {
+    const app = makeApp()
+    return run(
+      app.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(app.List, { cards: ["a:1"] })
+        yield* load
+        Locator.fire(root.get(Locator.text("a=Ann", { exact: true })), "click")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "a=Bob~")
+        root.send(app.ListMessage.Set({ cards: ["a:"] }))
+        yield* TestHost.settle
+        yield* TestClock.adjust("6 minutes")
+        // The rename settled while the query was disabled, so this instance never saw its outcome.
+        root.send(app.ListMessage.Set({ cards: ["a:1"] }))
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "a=Bob~…")
+        yield* load
+        assert.strictEqual(root.text(), "a=Bob")
+      })
+    )
+  })
 
   it.effect("new args interrupt the old args' fetch, unless another watcher still needs it", () => {
     const app = makeApp()

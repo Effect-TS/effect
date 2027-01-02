@@ -48,9 +48,7 @@ export const attributes = (
   const out: Array<readonly [string, string]> = []
   for (const [key, value] of Object.entries(entry.attributes)) {
     const normalized = name(key)
-    if (
-      value !== undefined && normalized !== undefined && normalized !== "nonce" && !normalized.startsWith("on")
-    ) out.push([key, value])
+    if (value !== undefined && normalized !== undefined && normalized !== "nonce") out.push([key, value])
   }
   return out
 }

@@ -179,6 +179,23 @@ it.effect("refetches an expired key set at once when timeToLive is shorter than 
     assert.strictEqual(requests, 3)
   }))
 
+it.effect("repeats the last failure while cooling down after a failed refetch for an unknown kid", () =>
+  Effect.gen(function*() {
+    let status = 200
+    const keys = yield* Jwks.makeRemote({ url, cooldown: 10 }).pipe(
+      Effect.provide(serve(() => Effect.sync(() => new Response(JSON.stringify({ keys: [ec] }), { status }))))
+    )
+    yield* keys.resolve({ algorithm: "ES256", kid: "ec" })
+    yield* TestClock.adjust(11)
+
+    // The key may have been rotated in, so its token must not be reported as invalid.
+    status = 503
+    assertReason(yield* keys.resolve({ algorithm: "ES256", kid: "rotated" }).pipe(Effect.flip), "KeySetUnavailable")
+    status = 200
+    assertReason(yield* keys.resolve({ algorithm: "ES256", kid: "rotated" }).pipe(Effect.flip), "KeySetUnavailable")
+    assert.strictEqual((yield* keys.resolve({ algorithm: "ES256", kid: "ec" })).kid, "ec")
+  }).pipe(Effect.provide(layer)))
+
 it.effect("accepts only a 200 document from the configured HTTPS URL", () =>
   Effect.gen(function*() {
     const resolve = (client: Layer.Layer<HttpClient.HttpClient>, options?: Partial<Jwks.RemoteOptions>) =>
