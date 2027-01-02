@@ -4087,7 +4087,7 @@ packages:
     resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
 
   '@jsr/db__redis@0.43.0':
-    resolution: {integrity: sha512-Nx7kFPx+NhmY/+1NvI42yuDuwCV2tWn1fRBtvrrxKDoUNN1RsWt3sHPGBxuw2GjjFnTwW3ZBGgV/Oxkh6Y59HA==, tarball: https://npm.jsr.io/~/11/@jsr/db__redis/0.43.0.tgz}
+    resolution: {integrity: sha512-42NjEVoL4RgVkU3cOLRE3nCEk65GCSSuwCeWVTBv9bbhKrMAfhwXcq4YAxOiz3gh/ub/bYvYSpm4tUsY8mkwew==}
 
   '@jsr/std__assert@1.0.19':
     resolution: {integrity: sha512-VEQTJ4bjk7Vn4T0AUKwdfBvyhNBxR1vw1ONF+sE0RNZk97I5mGaSuRJthN60wnKshexNpHB6WUoFWISZ4FBZVw==}
