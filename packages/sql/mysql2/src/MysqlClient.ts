@@ -53,7 +53,7 @@ const mysqlErrnoFromCause = (cause: unknown): number | undefined => {
   return typeof errno === "number" ? errno : undefined
 }
 
-const mysqlConnectionErrorCodes = new Set([1040, 1042, 1043, 1129, 1130, 1203])
+const mysqlConnectionErrorCodes = new Set([1040, 1042, 1043, 1053, 1129, 1130, 1203, 4031])
 const mysqlAuthorizationErrorCodes = new Set([1044, 1142, 1143, 1227])
 const mysqlSyntaxErrorCodes = new Set([1054, 1064, 1146])
 const mysqlConstraintErrorCodes = new Set([1022, 1048, 1169, 1216, 1217, 1451, 1452, 1557])
@@ -143,6 +143,11 @@ const classifyError = (
     if (errno === 3024) {
       return new StatementTimeoutError(props)
     }
+  }
+  // mysql2 marks an error as fatal when the connection could not be opened or
+  // can no longer be used. Such an error often has no `code` or `errno`.
+  if (typeof cause === "object" && cause !== null && "fatal" in cause && cause.fatal === true) {
+    return new ConnectionError(props)
   }
   return new UnknownError(props)
 }
@@ -657,8 +662,27 @@ function queryStream(
     const release = Effect.suspend(() => {
       if (!owned) return Effect.void
       owned = false
+      ;(conn as any).off("error", onConnectionError)
       return permit.release(1)
     })
+    const settle = () => {
+      if (statement.settle()) Effect.runSync(release)
+    }
+    const classify = (cause: unknown) => classifyError(cause, "Failed to stream statement", "stream")
+    const fail = (cause: unknown) => emit.fail(new SqlError({ reason: classify(cause) }))
+    // mysql2 reports a lost connection on the connection only, because a
+    // streamed command has no callback to pass the error to. The connection is
+    // destroyed first: until mysql2 has closed it, a `ROLLBACK` that follows
+    // the failure would be queued on it and might never be answered.
+    const onConnectionError = (cause: unknown) => {
+      destroy(conn)
+      // While the consumer is behind, mysql2 pauses the connection and holds
+      // back packets it has received. They may contain the rest of the result.
+      while (!statement.settled && (conn as any)._paused) conn.resume()
+      if (statement.settled) return
+      settle()
+      fail(cause)
+    }
     // Taking the permit also installs the cleanup, so once the command starts
     // below there is no point at which interruption could leave it running.
     yield* Effect.acquireRelease(
@@ -679,23 +703,21 @@ function queryStream(
         ),
       { interruptible: true }
     )
+    conn.on("error", onConnectionError)
     const command = (conn as any).query(sql, params)
     query = command.stream()
     // The command, unlike its stream, reports when the server is done with the
     // statement, even after the stream has been destroyed.
-    const settle = () => {
-      if (statement.settle()) Effect.runSync(release)
-    }
     command.once("end", settle)
-    command.once("error", settle)
+    command.once("error", (cause: unknown) => {
+      // The server is closing the connection, so nothing else may run on it.
+      if (classify(cause)._tag === "ConnectionError") destroy(conn)
+      settle()
+    })
 
     let buffer: Array<any> = []
     let taskPending = false
-    query.on(
-      "error",
-      (cause: unknown) =>
-        emit.fail(new SqlError({ reason: classifyError(cause, "Failed to stream statement", "stream") }))
-    )
+    query.on("error", fail)
     query.on("data", (row: any) => {
       buffer.push(row)
       if (!taskPending) {

@@ -43,6 +43,8 @@ describe("MysqlClient SqlError classification", { concurrent: false }, () => {
     Effect.gen(function*() {
       const cases = [
         [1040, "ConnectionError"],
+        [1053, "ConnectionError"],
+        [4031, "ConnectionError"],
         [1045, "AuthenticationError"],
         [1142, "AuthorizationError"],
         [1064, "SqlSyntaxError"],
@@ -56,6 +58,20 @@ describe("MysqlClient SqlError classification", { concurrent: false }, () => {
       for (const [errno, expectedTag] of cases) {
         const tag = yield* connectFailureReasonTag(errno)
         assert.strictEqual(tag, expectedTag)
+      }
+    }))
+
+  it.effect("maps errors that end the connection to ConnectionError", () =>
+    Effect.gen(function*() {
+      const causes = [
+        { code: "ECONNREFUSED", errno: -111, fatal: true },
+        { code: "PROTOCOL_CONNECTION_LOST", fatal: true },
+        // "Can't add new command when connection is in closed state"
+        { fatal: true }
+      ]
+      for (const cause of causes) {
+        const reason = yield* connectFailureReason(cause)
+        assert.strictEqual(reason._tag, "ConnectionError")
       }
     }))
 
