@@ -9,6 +9,7 @@ import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { Jwk, Jwks } from "effect/jose"
 import * as Layer from "effect/Layer"
+import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import { TestClock } from "effect/testing"
@@ -178,6 +179,74 @@ it.effect("refetches an expired key set at once when timeToLive is shorter than 
     assertReason(yield* keys.resolve({ algorithm: "ES256", kid: "unknown" }).pipe(Effect.flip), "KeyNotFound")
     assert.strictEqual(requests, 3)
   }))
+
+it.effect("repeats the last failure while cooling down after a failed refetch for an unknown kid", () =>
+  Effect.gen(function*() {
+    let status = 200
+    const keys = yield* Jwks.makeRemote({ url, cooldown: 10 }).pipe(
+      Effect.provide(serve(() => Effect.sync(() => new Response(JSON.stringify({ keys: [ec] }), { status }))))
+    )
+    yield* keys.resolve({ algorithm: "ES256", kid: "ec" })
+    yield* TestClock.adjust(11)
+
+    // The key may have been rotated in, so its token must not be reported as invalid.
+    status = 503
+    assertReason(yield* keys.resolve({ algorithm: "ES256", kid: "rotated" }).pipe(Effect.flip), "KeySetUnavailable")
+    assertReason(yield* keys.resolve({ algorithm: "ES256", kid: "rotated" }).pipe(Effect.flip), "KeySetUnavailable")
+    assert.strictEqual((yield* keys.resolve({ algorithm: "ES256", kid: "ec" })).kid, "ec")
+  }).pipe(Effect.provide(layer)))
+
+it.live("answers later callers when the first is interrupted at any step", () =>
+  Effect.forEach(Array.from({ length: 40 }, (_, step) => step), (step) =>
+    Effect.gen(function*() {
+      const keys = yield* Jwks.makeRemote({ url }).pipe(
+        Effect.provide(serve(() => Effect.as(Effect.sleep(20), new Response(JSON.stringify({ keys: [ec] })))))
+      )
+      const first = yield* keys.resolve({ algorithm: "ES256" }).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+        Effect.forkChild
+      )
+      for (let i = 0; i < step; i++) yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
+      yield* Fiber.interrupt(first)
+      const second = yield* keys.resolve({ algorithm: "ES256" }).pipe(Effect.timeoutOption("3 seconds"))
+      assert.strictEqual(second._tag, "Some", `interrupted at step ${step}`)
+    }), { concurrency: "unbounded", discard: true }).pipe(Effect.provide(layer)))
+
+it.live("replaces a fetch whose owner stopped, once, and ignores its late result", () =>
+  Effect.gen(function*() {
+    let requests = 0
+    const release = yield* Deferred.make<void>()
+    const keys = yield* Jwks.makeRemote({ url }).pipe(
+      Effect.provide(serve(() =>
+        Effect.suspend(() =>
+          ++requests === 1
+            ? Effect.as(Deferred.await(release), new Response(JSON.stringify({ keys: [ec] })))
+            : Effect.succeed(new Response(JSON.stringify({ keys: [ec, { ...ec, kid: "rotated" }] })))
+        )
+      ))
+    )
+    const context = yield* Effect.context<never>()
+
+    // Workers drops the timers of a request that has ended. The caller starts
+    // synchronously, so only its timers are replaced.
+    const setInterval = globalThis.setInterval
+    globalThis.setInterval = (() => 0) as any
+    const owner = Effect.runForkWith(context)(keys.resolve({ algorithm: "ES256", kid: "ec" }))
+    globalThis.setInterval = setInterval
+
+    const waiters = yield* Effect.forEach(
+      [0, 50, 100, 150],
+      (delay) => Effect.delay(keys.resolve({ algorithm: "ES256", kid: "rotated" }), delay),
+      { concurrency: "unbounded" }
+    )
+    assert.deepStrictEqual(waiters.map((key) => key.kid), Array(4).fill("rotated"))
+    assert.strictEqual(requests, 2)
+
+    yield* Deferred.succeed(release, undefined)
+    assert.strictEqual((yield* Fiber.join(owner)).kid, "ec")
+    assert.strictEqual((yield* keys.resolve({ algorithm: "ES256", kid: "rotated" })).kid, "rotated")
+    assert.strictEqual(requests, 2)
+  }).pipe(Effect.provide(layer)))
 
 it.effect("accepts only a 200 document from the configured HTTPS URL", () =>
   Effect.gen(function*() {

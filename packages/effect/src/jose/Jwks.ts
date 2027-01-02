@@ -13,14 +13,13 @@
  * @stability unstable
  * @since 4.1.1
  */
-import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
-import * as Deferred from "../Deferred.ts"
 import type * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as HttpClient from "../http/HttpClient.ts"
+import * as sharedWork from "../internal/sharedWork.ts"
 import * as Layer from "../Layer.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
@@ -283,9 +282,9 @@ const readUrl = (input: string) => {
  * The key set is fetched on first use and reused until `timeToLive` passes.
  * Concurrent callers share one request. A selection that finds no key fetches
  * the set again, at most once per `cooldown`, so rotated keys are picked up
- * without letting unknown `kid`s drive a request per token. A failed fetch
- * fails every caller until `cooldown` passes; there is no fallback to an
- * expired set.
+ * without letting unknown `kid`s drive a request per token. Until `cooldown`
+ * passes after a failed fetch, a selection that needs the set again fails with
+ * the same error; there is no fallback to an expired set.
  *
  * Only a 200 response from the configured URL is accepted, so a redirected
  * key set is rejected. The check runs on the response, so it cannot stop a
@@ -321,20 +320,19 @@ export const makeRemote = Effect.fnUntraced(function*(
   const importKey = makeImporter()
 
   let cache: Snapshot | undefined
-  let pending: Deferred.Deferred<Snapshot, JoseError.JoseError> | undefined
   let lastAttempt = -Infinity
-  let lastFailed = false
+  let lastFailure: Exit.Exit<Snapshot, JoseError.JoseError> | undefined
   let closed = false
 
   const closedExit = Exit.fail(unavailable("The key set scope is closed"))
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       closed = true
-      if (pending !== undefined) Deferred.doneUnsafe(pending, closedExit)
     })
   )
 
   const fetch = Effect.gen(function*() {
+    lastAttempt = yield* Clock.currentTimeMillis
     const response = yield* client.get(url.href, { headers: { accept: "application/json" } })
     if (response.status !== 200) {
       return yield* unavailable(`The key set endpoint responded with status ${response.status}`)
@@ -372,53 +370,48 @@ export const makeRemote = Effect.fnUntraced(function*(
     })
   )
 
-  // Returns `undefined` while cooling down, which applies only to unknown-key
-  // refetches (`stale` lacked the key) and retries after a failure.
+  const shared = sharedWork.make<Snapshot, JoseError.JoseError>({
+    scope,
+    closed: closedExit,
+    onExit(exit) {
+      if (Exit.isSuccess(exit)) {
+        cache = exit.value
+        lastFailure = undefined
+      } else {
+        lastFailure = exit
+      }
+    }
+  })
+
+  // Cooling down applies only to unknown-key refetches (`stale` lacked the key)
+  // and retries after a failure. It repeats the last failure, if there was one,
+  // and otherwise returns `undefined`.
   const refresh = (now: number, stale?: Snapshot) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.suspend((): Effect.Effect<Snapshot | undefined, JoseError.JoseError> => {
-        if (closed) return closedExit
-        if (cache !== undefined && cache !== stale && cache.expiresAt > now) return Effect.succeed(cache)
-        if (pending !== undefined) return restore(Deferred.await(pending))
-        if ((stale !== undefined || lastFailed) && now - lastAttempt < cooldown) return Effect.succeed(undefined)
-        lastAttempt = now
-        const result = pending = Deferred.makeUnsafe<Snapshot, JoseError.JoseError>()
-        return fetch.pipe(
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              pending = undefined
-              lastFailed = Exit.isFailure(exit)
-              if (Exit.isSuccess(exit)) cache = exit.value
-              Deferred.doneUnsafe(
-                result,
-                Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? closedExit : exit
-              )
-            })
-          ),
-          Effect.forkIn(scope, { uninterruptible: false }),
-          Effect.andThen(restore(Deferred.await(result)))
-        )
-      })
-    )
+    Effect.suspend((): Effect.Effect<Snapshot | undefined, JoseError.JoseError> => {
+      if (closed) return closedExit
+      if (cache !== undefined && cache !== stale && cache.expiresAt > now) return Effect.succeed(cache)
+      if (
+        !shared.isPending() && (stale !== undefined || lastFailure !== undefined) && now - lastAttempt < cooldown
+      ) {
+        return lastFailure ?? Effect.succeed(undefined)
+      }
+      return shared.run(fetch)
+    })
 
   const resolve = (selection: Selection) =>
     Effect.flatMap(Clock.currentTimeMillis, (now): Effect.Effect<PublicKey, JoseError.JoseError> => {
       if (closed) return closedExit
       const lookup = (snapshot: Snapshot) => importKey(candidates(snapshot.keys, selection), selection.algorithm)
-      const current = cache
-      if (current !== undefined && current.expiresAt > now) {
+      const current = cache !== undefined && cache.expiresAt > now ? cache : undefined
+      if (current !== undefined) {
         const found = candidates(current.keys, selection)
         if (found.length > 0) return importKey(found, selection.algorithm)
-        // An unknown key may have been rotated in. Refetch, unless cooling down.
-        return Effect.flatMap(
-          refresh(now, current),
-          (snapshot) => snapshot === undefined ? fail(new JoseError.KeyNotFound()) : lookup(snapshot)
-        )
       }
-      return Effect.flatMap(refresh(now), (snapshot) =>
-        snapshot === undefined
-          ? Effect.fail(unavailable("The key set is cooling down after a failed fetch"))
-          : lookup(snapshot))
+      // An unknown key may have been rotated in. Refetch, unless cooling down.
+      return Effect.flatMap(
+        refresh(now, current),
+        (snapshot) => snapshot === undefined ? fail(new JoseError.KeyNotFound()) : lookup(snapshot)
+      )
     })
 
   return Jwks.of({ resolve })
