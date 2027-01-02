@@ -107,12 +107,13 @@ export const toPrompt = (input: AgUiSchema.RunAgentInput, options?: {
           content.push({ type: "text", text: message.content })
         }
         for (const toolCall of message.toolCalls ?? []) {
+          const args = toolCall.function.arguments
           toolNames.set(toolCall.id, toolCall.function.name)
           content.push({
             type: "tool-call",
             id: toolCall.id,
             name: toolCall.function.name,
-            params: parseJson(toolCall.function.arguments)
+            params: args === "" ? {} : parseJson(args)
           })
         }
         if (content.length > 0) {
