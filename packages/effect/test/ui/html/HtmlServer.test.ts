@@ -167,9 +167,13 @@ const hydrateRows = Effect.fnUntraced(
 )
 
 describe("HtmlServer", { concurrent: false }, () => {
-  it.effect("drops unsafe attribute names on the server, fresh client and hydrated client", () =>
+  it.effect("drops unsafe attribute names and preserves srcdoc on the server, fresh client and hydrated client", () =>
     Effect.gen(function*() {
+      const srcdoc = "<p>Hi</p>"
+      const handlers: Record<string, string> = { onerror: "ignored", ONLOAD: "ignored", OnClick: "ignored" }
       const names = [
+        "onBegin",
+        "once",
         "",
         "x onclick",
         "x\tonclick",
@@ -201,61 +205,21 @@ describe("HtmlServer", { concurrent: false }, () => {
               (element, name) => element.attr(name, remove ? undefined : "alert(1)"),
               element
             )
+          const name: string = remove ? "onerror" : "data-on"
           return h.div.children(
-            unsafe(h.div.attr("data-safe", remove ? "updated" : "a\"<&"))
+            unsafe(h.div.attrs(handlers).attr("data-safe", remove ? "updated" : "a\"<&"))
               .children("hi"),
-            unsafe(h.el("x-safe")),
-            unsafe(h.el("svg"))
+            unsafe(h.el("x-safe").attrs(handlers).prop("scrollTop", 0)),
+            unsafe(h.el("svg").attrs(handlers)),
+            h.iframe.attr("srcdoc", srcdoc).attr(name, "yes")
           )
         }
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
-        "<!--[/SafeAttributes--><div><div data-safe=\"a&quot;&lt;&amp;\">hi</div><x-safe></x-safe><svg></svg></div><!--]/SafeAttributes-->"
-      )
-      for (const hydrate of [false, true]) {
-        const app = yield* container(hydrate ? rendered.html : "")
-        const before = app.firstElementChild
-        const root = yield* (hydrate
-          ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
-          : BrowserHost.mountEffect(Page, {}, app))
-        if (hydrate) expect(app.firstElementChild).toBe(before)
-        const elements = app.firstElementChild!.children
-        const attributeNames = () => Array.from(elements, (element) => element.getAttributeNames())
-        expect(attributeNames()).toEqual([["data-safe"], [], []])
-        expect(elements[0]!.getAttribute("data-safe")).toBe("a\"<&")
-        expect(app.querySelector("script")).toBeNull()
-        root.send(true)
-        yield* tick
-        expect(attributeNames()).toEqual([["data-safe"], [], []])
-        expect(elements[0]!.getAttribute("data-safe")).toBe("updated")
-      }
-    }).pipe(Effect.scoped))
-
-  it.effect("drops on* attributes but keeps srcdoc on the server, fresh client and hydrated client", () =>
-    Effect.gen(function*() {
-      const handlers: Record<string, string> = { onerror: "ignored", ONLOAD: "ignored", OnClick: "ignored" }
-      const srcdoc = "<p>Hi</p>"
-      const Page = Html.component({
-        name: "Handlers",
-        model: Schema.String,
-        message: Schema.String
-      }).make({
-        init: () => "data-on",
-        update: (_, message) => message,
-        view: (h, name) =>
-          h.div.children(
-            h.img.attr(name, "yes").attrs({ ONLOAD: "ignored", OnClick: "ignored" }),
-            h.el("svg").children(h.el("animate").attrs(handlers).attr("onBegin" as string, name)),
-            h.el("x-foo").attrs(handlers).attr("once" as string, name).prop("scrollTop", 0),
-            h.iframe.attr("srcdoc", srcdoc)
-          )
-      })
-      const rendered = yield* HtmlServer.renderToHtml(Page, {})
       assert.strictEqual(
         rendered.html,
-        "<!--[/Handlers--><div><img data-on=\"yes\"><svg><animate></animate></svg><x-foo></x-foo>" +
-          "<iframe srcdoc=\"&lt;p&gt;Hi&lt;/p&gt;\"></iframe></div><!--]/Handlers-->"
+        "<!--[/SafeAttributes--><div><div data-safe=\"a&quot;&lt;&amp;\">hi</div><x-safe></x-safe><svg></svg>" +
+          "<iframe srcdoc=\"&lt;p&gt;Hi&lt;/p&gt;\" data-on=\"yes\"></iframe></div><!--]/SafeAttributes-->"
       )
       for (const hydrate of [false, true]) {
         const app = yield* container(hydrate ? rendered.html : "")
@@ -264,16 +228,20 @@ describe("HtmlServer", { concurrent: false }, () => {
           ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
           : BrowserHost.mountEffect(Page, {}, app))
         if (hydrate) assert.strictEqual(app.firstElementChild, before)
-        const names = () =>
-          Array.from(app.querySelectorAll("img, animate, x-foo"), (element) => element.getAttributeNames())
+        const elements = app.firstElementChild!.children
+        const attributeNames = () => Array.from(elements, (element) => element.getAttributeNames())
+        const initial = [["data-safe"], [], [], ["srcdoc", "data-on"]]
+        assert.deepStrictEqual(attributeNames(), initial)
+        assert.strictEqual(elements[0]!.getAttribute("data-safe"), "a\"<&")
         assert.strictEqual(app.querySelector("iframe")!.getAttribute("srcdoc"), srcdoc)
-        assert.deepStrictEqual(names(), [["data-on"], [], []])
-        root.send("onerror")
+        assert.isNull(app.querySelector("script"))
+        root.send(true)
         yield* tick
-        assert.deepStrictEqual(names(), [[], [], []])
-        root.send("data-on")
+        assert.deepStrictEqual(attributeNames(), [["data-safe"], [], [], ["srcdoc"]])
+        assert.strictEqual(elements[0]!.getAttribute("data-safe"), "updated")
+        root.send(false)
         yield* tick
-        assert.deepStrictEqual(names(), [["data-on"], [], []])
+        assert.deepStrictEqual(attributeNames(), initial)
       }
     }))
 
