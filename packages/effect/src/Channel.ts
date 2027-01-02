@@ -44,6 +44,7 @@ import {
   catchFilterHandler,
   ClockRef,
   endSpan,
+  fiberChildren,
   findRecoverableError,
   ignoreCauseLogger,
   scopeAddFinalizerUnsafe,
@@ -508,25 +509,35 @@ export const DefaultChunkSize: number = 4096
 // `source` is the source shared by all producers. Producers that can use its
 // resources hold it with `retain` and `release`, and it is only closed once none
 // of them do.
+//
+// Children of a producer can use the same resources, but are only interrupted
+// when its fiber exits. That is too late for a source that closes before then, so
+// they are interrupted first.
 const makeProducers = <A, E>(queue: Queue.Enqueue<A, E>, source?: SourceScope) => {
   const interruptible = new Set<Fiber.Fiber<unknown, unknown>>()
   // Closes the source of each producer that isn't there to do it when the queue
   // fails, because it waits on an offer or has already exited.
-  const idle = new Map<Fiber.Fiber<unknown, unknown>, Effect.Effect<void>>()
+  const idle = new Map<Fiber.Fiber<unknown, unknown>, (fiber: Fiber.Fiber<unknown, unknown>) => Effect.Effect<void>>()
   let failed = false
   let users = 0
   let unused: Latch.Latch | undefined
-  const closeSource = (exit: Exit.Exit<unknown, unknown>) =>
-    Effect.suspend(() => {
-      if (users === 0) return source!.close(exit)
+  // Call this on the fiber that pulls the source, once it has stopped pulling.
+  const closeSource = (fiber: Fiber.Fiber<unknown, unknown>, exit: Exit.Exit<unknown, unknown>) => {
+    // Copied now, as `failCause` can run the returned effect in another child of
+    // this fiber, which must not interrupt itself.
+    const running = fiberChildren(fiber)
+    const children = running && Array.from(running)
+    const close = children ? Effect.andThen(Fiber.interruptAll(children), source!.close(exit)) : source!.close(exit)
+    return Effect.suspend(() => {
+      if (users === 0) return close
       unused ??= Latch.makeUnsafe()
-      return Effect.andThen(unused.await, source!.close(exit))
+      // The users can depend on the children, so those are interrupted last
+      return Effect.andThen(unused.await, close)
     })
-  // Runs an effect that is interrupted when the queue fails. It must add elements
-  // with `offer`, so that waiting offers are not withdrawn.
-  const run = <B, E2, R>(
+  }
+  const runWithExit = <B, E2, R>(
     effect: Effect.Effect<B, E2, R>,
-    onExit?: (exit: Exit.Exit<B, E2>, fiber: Fiber.Fiber<unknown, unknown>) => Effect.Effect<void> | undefined
+    onExit: (exit: Exit.Exit<B, E2>, fiber: Fiber.Fiber<unknown, unknown>) => Effect.Effect<void> | undefined
   ): Effect.Effect<B, E2, R> =>
     Effect.withFiber((fiber) => {
       const open = queue.state._tag === "Open"
@@ -534,7 +545,7 @@ const makeProducers = <A, E>(queue: Queue.Enqueue<A, E>, source?: SourceScope) =
       return Effect.onExitPrimitive(open ? effect : Effect.interrupt, (exit) => {
         interruptible.delete(fiber)
         idle.delete(fiber)
-        return onExit && onExit(exit, fiber)
+        return onExit(exit, fiber)
       })
     })
   const interrupt = Effect.withFiber((fiber) => {
@@ -542,15 +553,27 @@ const makeProducers = <A, E>(queue: Queue.Enqueue<A, E>, source?: SourceScope) =
     return Effect.void
   })
   return {
-    run,
+    // Runs an effect that is interrupted when the queue fails. It must add elements
+    // with `offer`, so that waiting offers are not withdrawn. `onExit` runs once
+    // the children of the fiber have exited.
+    run: <B, E2, R>(effect: Effect.Effect<B, E2, R>, onExit?: () => void): Effect.Effect<B, E2, R> =>
+      runWithExit(effect, (_, fiber) => {
+        const children = fiberChildren(fiber)
+        if (children) return onExit ? Effect.map(Fiber.interruptAll(children), onExit) : Fiber.interruptAll(children)
+        if (onExit) onExit()
+        return undefined
+      }),
     // Interrupts all producers at once, without waiting for them.
     interrupt,
     // Runs the effect that pulls `source`, which is closed when the queue fails,
     // even if the effect exited before that.
     runSource: <E2, R>(effect: Effect.Effect<never, E2, R>): Effect.Effect<never, E2, R> =>
-      run(effect, (exit, fiber) => {
-        if (queue.state._tag !== "Open") return failed ? closeSource(Exit.interrupt()) : undefined
-        idle.set(fiber, closeSource(exit._tag === "Failure" ? Pull.doneExitFromCause(exit.cause) : exit))
+      runWithExit(effect, (exit, fiber) => {
+        if (queue.state._tag !== "Open") return failed ? closeSource(fiber, Exit.interrupt()) : undefined
+        idle.set(
+          fiber,
+          constant(closeSource(fiber, exit._tag === "Failure" ? Pull.doneExitFromCause(exit.cause) : exit))
+        )
         return undefined
       }),
     closeSource,
@@ -559,12 +582,15 @@ const makeProducers = <A, E>(queue: Queue.Enqueue<A, E>, source?: SourceScope) =
     },
     release: () => {
       if (--users === 0 && unused) unused.openUnsafe()
-      return undefined
     },
     // Offers right away when called, and only tracks the fiber if it has to wait.
     // `scope` is the scope of the source that produces the elements.
     offer: (scope: Scope.Closeable) => {
-      const close = Scope.close(scope, Exit.interrupt())
+      const closeScope = Scope.close(scope, Exit.interrupt())
+      const close = (fiber: Fiber.Fiber<unknown, unknown>) => {
+        const children = fiberChildren(fiber)
+        return children ? Effect.andThen(Fiber.interruptAll(children), closeScope) : closeScope
+      }
       return (value: A): Effect.Effect<void> =>
         Queue.offerUnsafe(queue, value) ? Effect.void : Effect.withFiber((fiber) => {
           interruptible.delete(fiber)
@@ -585,7 +611,7 @@ const makeProducers = <A, E>(queue: Queue.Enqueue<A, E>, source?: SourceScope) =
         failed = true
         if (idle.size === 0) return interrupt
         // The queue has already failed, so finalizer failures are discarded.
-        const closeIdle = Effect.forEach(Array.from(idle.values()), (close) => Effect.ignoreCause(close), {
+        const closeIdle = Effect.forEach(Array.from(idle), ([fiber, close]) => Effect.ignoreCause(close(fiber)), {
           concurrency: "unbounded",
           discard: true
         })
@@ -2465,7 +2491,9 @@ const mapEffectConcurrent = <
           // The failure is only emitted once the consumer has taken the elements
           // before it. Close the source as soon as none of them is being mapped.
           Effect.tapCause((cause) =>
-            Pull.isDoneCause(cause) ? Effect.void : producers.closeSource(Exit.failCause(cause))
+            Pull.isDoneCause(cause)
+              ? Effect.void
+              : Effect.withFiber((fiber) => producers.closeSource(fiber, Exit.failCause(cause)))
           ),
           producers.runSource,
           Effect.catchCause((cause) =>

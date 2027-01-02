@@ -1077,6 +1077,83 @@ describe("Channel", () => {
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
       }))
 
+    // The child starts right away, so that it is interrupted in `use`.
+    const withChild = <A, E>(child: Effect.Effect<unknown>, effect: Effect.Effect<A, E>) =>
+      Effect.andThen(Effect.forkChild(child, { startImmediately: true }), effect)
+    const failLater = Effect.delay(Effect.fail("boom"), "20 millis")
+
+    for (
+      const [name, makeChannel] of [
+        ["mapEffect unordered - children of an interrupted mapper", ({ source, use }) =>
+          Channel.mapEffect(
+            source([1, 2, 3]),
+            (n) => n === 1 ? Effect.succeed(n) : n === 2 ? withChild(use, Effect.never) : failLater,
+            { concurrency: 4, unordered: true }
+          )],
+        ["mapEffect unordered - children of a failed mapper", ({ source, use }) =>
+          Channel.mapEffect(
+            source([1, 2]),
+            (n) => n === 1 ? Effect.succeed(n) : withChild(use, failLater),
+            { concurrency: 3, unordered: true }
+          )],
+        ["mergeAll - children of an interrupted inner channel", ({ source, use }) =>
+          Channel.mergeAll(
+            source<Channel.Channel<number, string>>([
+              Channel.succeed(1),
+              Channel.fromEffect(withChild(use, Effect.never)),
+              Channel.fromEffect(failLater)
+            ]),
+            { concurrency: 4 }
+          )],
+        ["mergeAll - children of a failed inner channel", ({ source, use }) =>
+          Channel.mergeAll(
+            source<Channel.Channel<number, string>>([
+              Channel.succeed(1),
+              Channel.fromEffect(withChild(use, failLater))
+            ]),
+            { concurrency: 3 }
+          )],
+        ["mergeAll - children of a failed outer source", ({ source, use }) =>
+          Channel.mergeAll(
+            source([1, 2]).pipe(
+              Channel.mapEffect((n) => n === 1 ? Effect.succeed(Channel.succeed(n)) : withChild(use, failLater))
+            ),
+            { concurrency: 3 }
+          )]
+      ] as ReadonlyArray<
+        readonly [string, (resource: ReturnType<typeof makeResource>) => Channel.Channel<number, string>]
+      >
+    ) {
+      it.effect(`${name} exit before the source is released`, () =>
+        Effect.gen(function*() {
+          const resource = makeResource()
+          const pull = yield* pullOnce(makeChannel(resource))
+          assert.deepStrictEqual(resource.events, ["cleanup", "release"])
+          assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+        }))
+    }
+
+    it.effect("mergeAll - children of a waiting inner channel exit before the source is released", () =>
+      Effect.gen(function*() {
+        const { events, source, use } = makeResource()
+        let n = 0
+        const pull = yield* pullOnce(
+          Channel.mergeAll(
+            source<Channel.Channel<number, string>>([
+              Channel.fromPull(
+                Effect.succeed(Effect.suspend(() => ++n === 2 ? withChild(use, Effect.succeed(n)) : Effect.succeed(n)))
+              ),
+              Channel.fromEffect(failLater)
+            ]),
+            { concurrency: 3, bufferSize: 0 }
+          )
+        )
+        assert.deepStrictEqual(events, ["cleanup", "release"])
+        // The waiting offer is still emitted.
+        assert.strictEqual(yield* pull, 2)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
     it.effect("mergeAll - interrupts inner channels at once when its scope closes", () =>
       Effect.gen(function*() {
         const { events, use } = makeResource()

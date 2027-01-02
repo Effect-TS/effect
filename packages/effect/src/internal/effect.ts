@@ -941,6 +941,16 @@ const fiberInterruptChildren = <A, E>(fiber: FiberImpl<A, E>, exit: Exit.Exit<A,
   return flatMap(fiberInterruptAll(fiber._children), () => exit)
 }
 
+/**
+ * The running children of a fiber, or `undefined` if it has none.
+ *
+ * @internal
+ */
+export const fiberChildren = (fiber: Fiber.Fiber<any, any>): ReadonlySet<Fiber.Fiber<any, any>> | undefined => {
+  const children = (fiber as FiberImpl<any, any>)._children
+  return children !== undefined && children.size > 0 ? children : undefined
+}
+
 /** @internal */
 export const fiberAwait = <A, E>(
   self: Fiber.Fiber<A, E>
