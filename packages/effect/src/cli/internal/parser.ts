@@ -442,7 +442,7 @@ const invalidNegatedFlagValue = (
   new CliError.InvalidValue({
     option: spec.name,
     value,
-    expected: `omit the value and use ${token.raw} by itself to set --${spec.name} to false`,
+    expected: `omit the value and use --${getFlagName(token)} by itself to set --${spec.name} to false`,
     kind: "flag"
   })
 
