@@ -787,6 +787,23 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement?.id, "card-link")
     }))
 
+  it.effect("locks scrolling when the browser has no scrollbarGutter", () =>
+    Effect.gen(function*() {
+      const original = window.getComputedStyle
+      window.getComputedStyle = (element, pseudo) => {
+        const style = original.call(window, element, pseudo)
+        return element === document.documentElement
+          ? Object.create(style, { scrollbarGutter: { value: undefined } })
+          : style
+      }
+      try {
+        yield* mountPage({})
+        assert.strictEqual(document.body.style.overflowY, "hidden")
+      } finally {
+        window.getComputedStyle = original
+      }
+    }))
+
   it.effect("a modal hides the page without making it inert, leaves live regions exposed and locks scrolling until close", () =>
     Effect.gen(function*() {
       yield* holdExits
