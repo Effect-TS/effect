@@ -102,6 +102,22 @@ describe("Scheduler", () => {
     assert.strictEqual(await Effect.runPromise(Fiber.join(fiber!)), 1)
   })
 
+  it("runSyncExit resumes a root on another scheduler while a child fiber keeps yielding", () => {
+    let turns = 0
+    const exit = Effect.runSyncExit(Effect.gen(function*() {
+      yield* Effect.sync(() => turns++).pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ times: 99 }),
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Effect.provideService(Effect.yieldNow, Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))
+      return turns
+    }))
+
+    assert.isTrue(Exit.isSuccess(exit))
+    assert.isBelow(turns, 100)
+  })
+
   it("runSyncExit does not schedule timers after yielding", () => {
     const setImmediate = vi.spyOn(globalThis, "setImmediate").mockImplementation(() => {
       throw new Error("setImmediate is not supported")

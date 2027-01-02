@@ -6067,14 +6067,17 @@ export const runSyncExitWith = <R>(context: Context.Context<R>) => {
     })
     const fiber = runFork(effect, { scheduler }) as FiberImpl<A, E>
     do {
-      // Also visits the runs added along the way
+      // Leave runs added along the way for the next round, so a fiber that keeps
+      // yielding can't starve a root on another scheduler
+      let remaining = runs.size
       for (const run of runs) {
-        if (fiber._exit) break
+        if (fiber._exit || remaining-- === 0) break
         run()
       }
       // Starts fibers the root forked just before it exited, and resumes a root
-      // that yielded to another scheduler
-      fiber._dispatcher?.flush()
+      // that yielded to another scheduler. Otherwise the root is in `runs`, and
+      // flushing it here would starve the other fibers while it keeps yielding.
+      if (fiber._exit || fiber.cache.scheduler !== scheduler) fiber._dispatcher?.flush()
     } while (!fiber._exit && runs.size > 0)
     return fiber._exit ?? exitDie(new AsyncFiberError(fiber))
   }
