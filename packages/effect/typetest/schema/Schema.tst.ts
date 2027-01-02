@@ -1807,6 +1807,15 @@ describe("Schema", () => {
       expect(schema.make).type.toBe<(input: number | URL, options?: Schema.MakeOptions | undefined) => URL>()
     })
 
+    it("should infer the target when reused", () => {
+      const fromString = Schema.withConstructorInput(Schema.URLFromString)
+
+      expect(Schema.URL.pipe(fromString).make).type.toBe<
+        (input: string | URL, options?: Schema.MakeOptions | undefined) => URL
+      >()
+      expect(fromString).type.not.toBeCallableWith(Schema.Date)
+    })
+
     it("should reject unsupported schemas and codecs", () => {
       class A extends Schema.Class<A>("A")({ a: Schema.String }) {}
 

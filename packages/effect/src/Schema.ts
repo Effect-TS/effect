@@ -38,7 +38,7 @@ import type * as Equivalence from "./Equivalence.ts"
 import * as Exit_ from "./Exit.ts"
 import type { Formatter } from "./Formatter.ts"
 import { format, formatPropertyKey } from "./Formatter.ts"
-import { identity } from "./Function.ts"
+import { constFalse, identity } from "./Function.ts"
 import type * as Graph_ from "./Graph.ts"
 import * as HashMap_ from "./HashMap.ts"
 import * as HashSet_ from "./HashSet.ts"
@@ -6013,9 +6013,9 @@ export interface withConstructorInput<S extends Constraint, From extends Constra
  *
  * **Details**
  *
- * Values that already belong to the declared type are kept as they are. Any
- * other input is decoded with the codec, and the result is validated against
- * the schema. Type guards, decoding, and encoding are unchanged.
+ * Input that the schema and its checks already accept doesn't go through the
+ * codec. Any other input is decoded with the codec, and the result is validated
+ * against the schema. Type guards, decoding, and encoding are unchanged.
  *
  * Only declarations without type parameters are supported. Applying the
  * combinator again replaces the previous codec.
@@ -6044,24 +6044,31 @@ export interface withConstructorInput<S extends Constraint, From extends Constra
  * @category constructors
  * @since 4.3.0
  */
-export function withConstructorInput<
-  S extends Constraint & { readonly ast: SchemaAST.Declaration; readonly "~type.parameters": readonly [] },
-  From extends Constraint & { readonly Type: S["Type"]; readonly DecodingServices: never }
->(from: From) {
-  return (schema: S): withConstructorInput<S, From> => {
-    const { checks } = schema.ast
-    // Drop any previous conversion so that the last codec wins.
-    const base = SchemaAST.annotate(SchemaAST.replaceChecks(schema.ast, undefined), {
-      [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: undefined
-    })
-    const type = SchemaAST.toType(base)
-    const passthrough = SchemaTransformation.passthrough<any>()
-    const descriptor: SchemaAST.ConstructorDescriptor = {
-      isConstructed: SchemaParser._is(type),
-      link: new SchemaAST.Link(SchemaAST.decodeTo(from.ast, type, passthrough), passthrough)
+export function withConstructorInput<From extends Constraint & { readonly DecodingServices: never }>(from: From) {
+  const decode = SchemaParser.decodeUnknownEffect(from)
+  return <S extends Constraint & { readonly ast: SchemaAST.Declaration; readonly "~type.parameters": readonly [] }>(
+    schema: S & ([From["Type"]] extends [S["Type"]] ? unknown : never)
+  ): withConstructorInput<S, From> => {
+    const getDescriptor = (_: unknown, self: SchemaAST.Declaration): SchemaAST.ConstructorDescriptor => {
+      // Parsing ignores the descriptor, so this runs the declaration's own parser and checks.
+      const parse = SchemaParser.run<S["Type"], never>(self)
+      const construct = new SchemaAST.Declaration(
+        [],
+        () => (input, _, options) =>
+          Effect.catchEager(parse(input, options), (issue) =>
+            Effect.flatMapEager(
+              // A failed check says more about a value of the declared type than the codec rejecting it.
+              Effect.mapErrorEager(decode(input, options), (error) => issue._tag === "Composite" ? issue : error),
+              (value) => parse(value, options)
+            ))
+      )
+      return { isConstructed: constFalse, link: new SchemaAST.Link(construct, SchemaTransformation.passthrough()) }
     }
-    const ast = SchemaAST.annotate(base, { [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: () => descriptor })
-    return InternalMake.makeWrapper(SchemaAST.replaceChecks(ast, checks), schema)
+    // Annotations go on the last check when there is one, but the descriptor belongs to the declaration.
+    const ast = SchemaAST.annotate(SchemaAST.replaceChecks(schema.ast, undefined), {
+      [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: getDescriptor
+    })
+    return InternalMake.makeWrapper(SchemaAST.replaceChecks(ast, schema.ast.checks), schema)
   }
 }
 /**
