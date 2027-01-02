@@ -6595,7 +6595,7 @@ export const mergeAll: {
           : Math.max(1, concurrency)
         const semaphore = switch_ ? undefined : Semaphore.makeUnsafe(concurrencyN)
         const doneLatch = yield* Latch.make(true)
-        const fibers = new Map<Fiber.Fiber<any, any>, Scope.Closeable>()
+        const fibers = new Map<Scope.Closeable, Fiber.Fiber<any, any>>()
 
         const queue = yield* Queue.bounded<OutElem, OutErr | OutErr1 | Cause.Done<OutDone>>(
           bufferSize
@@ -6609,36 +6609,37 @@ export const mergeAll: {
 
         const sourceScope = Scope.forkUnsafe(scope)
         const sourcePull = yield* toTransform(channels)(upstream, sourceScope)
-        const pull = producers.run(
-          semaphore
-            ? Effect.suspend(() =>
-              fibers.size < concurrencyN
-                ? Effect.flatMap(semaphore.take(1), () => sourcePull)
-                // Pull the next channel while waiting for a permit
-                : Effect.map(
-                  Effect.all([sourcePull, semaphore.take(1)], { concurrency: 2 }),
-                  ([channel]) => channel
-                )
-            )
-            : sourcePull,
-          sourceScope
-        )
+        const pull = semaphore
+          ? Effect.suspend(() =>
+            fibers.size < concurrencyN
+              ? Effect.flatMap(semaphore.take(1), () => sourcePull)
+              // Pull the next channel while waiting for a permit
+              : Effect.map(
+                Effect.all([sourcePull, semaphore.take(1)], { concurrency: 2 }),
+                ([channel]) => channel
+              )
+          )
+          : sourcePull
+        // The scope of an inner channel that has no worker yet
+        let pendingScope: Scope.Closeable | undefined
 
         yield* Effect.gen(function*() {
           while (true) {
             const channel = yield* pull
-            const childScope = Scope.forkUnsafe(workerScope)
+            const childScope = pendingScope = Scope.forkUnsafe(workerScope)
             const childPull = yield* toTransform(channel)(upstream, childScope)
 
             while (fibers.size >= concurrencyN) {
-              const [fiber, fiberScope] = Iterable.headUnsafe(fibers)
-              fibers.delete(fiber)
+              const [fiberScope, fiber] = Iterable.headUnsafe(fibers)
+              fibers.delete(fiberScope)
               if (fibers.size === 0) yield* doneLatch.open
-              yield* Fiber.interrupt(fiber)
               // A worker interrupted before it starts never closes its own
               // scope. Finalizer failures of replaced workers are discarded
-              // either way.
-              yield* Effect.ignoreCause(Scope.close(fiberScope, Exit.interrupt()))
+              // either way. A failing sibling must not cut the cleanup short.
+              yield* Effect.uninterruptible(Effect.andThen(
+                Fiber.interrupt(fiber),
+                Effect.ignoreCause(Scope.close(fiberScope, Exit.interrupt()))
+              ))
             }
 
             const fiber = yield* childPull.pipe(
@@ -6649,13 +6650,13 @@ export const mergeAll: {
               Effect.onError(Effect.fnUntraced(function*(cause) {
                 const exit = Pull.doneExitFromCause(cause)
                 const closeExit = yield* Effect.exit(Scope.close(childScope, exit))
-                if (!fibers.has(fiber)) return
+                if (!fibers.has(childScope)) return
                 // Publish usage and finalizer failures before releasing the
                 // permit or opening the latch, so the outer channel cannot
                 // complete ahead of them.
                 const failure = Exit.asVoidAll([exit, closeExit])
                 if (Exit.isFailure(failure)) yield* producers.failCause(failure.cause)
-                fibers.delete(fiber)
+                fibers.delete(childScope)
                 if (semaphore) yield* semaphore.release(1)
                 if (fibers.size === 0) yield* doneLatch.open
               })),
@@ -6663,9 +6664,14 @@ export const mergeAll: {
             )
 
             doneLatch.closeUnsafe()
-            fibers.set(fiber, childScope)
+            fibers.set(childScope, fiber)
+            pendingScope = undefined
           }
         }).pipe(
+          Effect.onError((cause) =>
+            pendingScope ? Scope.close(pendingScope, Pull.doneExitFromCause(cause)) : Effect.void
+          ),
+          (loop) => producers.run(loop, sourceScope),
           Effect.catchCause((cause) => {
             const halt = Pull.filterDone(cause)
             if (Result.isSuccess(halt)) {
@@ -8869,38 +8875,34 @@ export const toPullScoped = <OutElem, OutErr, OutDone, Env>(
   scope: Scope.Scope
 ): Effect.Effect<Pull.Pull<OutElem, OutErr, OutDone, Env>, never, Env> => toTransform(self)(Cause.done(), scope)
 
-// Succeeds without a done value if the target closes before the channel ends.
-const runWhileOpen = <OutElem, OutErr, OutDone, Env>(
-  self: Channel<OutElem, OutErr, OutDone, unknown, unknown, unknown, Env>,
-  isOpen: () => boolean,
-  write: (value: OutElem) => Effect.Effect<unknown>
-): Effect.Effect<OutDone | void, OutErr, Env> =>
-  runWith(self, (pull) =>
-    Effect.whileLoop({
-      while: isOpen,
-      body: constant(Effect.flatMap(pull, write)),
-      step: constVoid
-    }))
-
 const runIntoQueueWith = <OutElem, OutErr, OutDone, Env, A>(
   self: Channel<OutElem, OutErr, OutDone, unknown, unknown, unknown, Env>,
   queue: Queue.Queue<A, OutErr | Cause.Done>,
   offer: (value: OutElem) => Effect.Effect<unknown>
 ): Effect.Effect<void, never, Env> =>
   Effect.uninterruptibleMask((restore) =>
-    // The queue can also be closed by its other users.
-    runWhileOpen(self, () => queue.state._tag === "Open", offer).pipe(
-      restore,
-      Effect.exit,
-      Effect.flatMap((exit) => {
-        if (Exit.isSuccess(exit)) {
-          Queue.endUnsafe(queue)
-        } else {
-          Queue.failCauseUnsafe(queue, exit.cause)
-        }
-        return Effect.void
-      })
-    )
+    runWith(self, (pull) =>
+      Effect.andThen(
+        Effect.whileLoop({
+          while: () => queue.state._tag === "Open",
+          body: constant(Effect.flatMap(pull, offer)),
+          step: constVoid
+        }),
+        // Something else closed the queue, so the channel has no done value for
+        // its finalizers.
+        Effect.interrupt
+      )).pipe(
+        restore,
+        Effect.exit,
+        Effect.flatMap((exit) => {
+          if (Exit.isSuccess(exit)) {
+            Queue.endUnsafe(queue)
+          } else {
+            Queue.failCauseUnsafe(queue, exit.cause)
+          }
+          return Effect.void
+        })
+      )
   )
 
 /**
@@ -9218,9 +9220,14 @@ export const runWhilePubSubOpen = <OutElem, OutErr, OutDone, Env, A>(
   publish: (value: OutElem) => Effect.Effect<boolean>,
   shutdownOnEnd: boolean | undefined
 ): Effect.Effect<OutDone | void, OutErr, Env> =>
-  runWhileOpen(self, () => PubSub.isOpenUnsafe(pubsub), publish).pipe(
-    shutdownOnEnd === true ? Effect.ensuring(shutdownIfOpen(pubsub)) : identity_
-  )
+  runWith(self, (pull) =>
+    Effect.whileLoop({
+      while: () => PubSub.isOpenUnsafe(pubsub),
+      body: constant(Effect.flatMap(pull, publish)),
+      step: constVoid
+    })).pipe(
+      shutdownOnEnd === true ? Effect.ensuring(shutdownIfOpen(pubsub)) : identity_
+    )
 
 // Shutting down an ended `PubSub` would interrupt subscribers that still have
 // messages to take.

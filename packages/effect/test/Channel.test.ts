@@ -15,6 +15,7 @@ import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
 import * as Schedule from "effect/Schedule"
 import * as Scheduler from "effect/Scheduler"
+import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
 
@@ -889,6 +890,32 @@ describe("Channel", () => {
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
       }))
 
+    it.effect("mergeAll - interrupts and finalizes an inner channel that is still starting", () =>
+      Effect.gen(function*() {
+        const { channel } = makeSource()
+        const messages = yield* Queue.unbounded<number>()
+        let finalized: Exit.Exit<unknown, unknown> | undefined
+        const failing = Channel.fromEffect(Effect.andThen(Effect.sleep("25 millis"), Effect.fail("boom")))
+        const starting = Channel.fromTransform((_, scope) =>
+          Scope.addFinalizerExit(scope, (exit) =>
+            Effect.sync(() => {
+              finalized = exit
+            })).pipe(
+              Effect.andThen(Queue.take(messages)),
+              Effect.map(Effect.succeed)
+            )
+        )
+        const pull = yield* pullOnce(
+          Channel.mergeAll(Channel.fromIterable([channel, failing, starting]), { concurrency: 3 })
+        )
+        yield* Queue.offer(messages, 1)
+        yield* TestClock.adjust("1 second")
+        assert.strictEqual(yield* Queue.size(messages), 1)
+        assert.isTrue(finalized !== undefined && Exit.hasInterrupts(finalized))
+        assert.strictEqual(yield* pull, 2)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
     it.effect("mapEffect unordered - finalizes source while it waits for a permit", () =>
       Effect.gen(function*() {
         const { channel, state } = makeSource()
@@ -908,8 +935,17 @@ describe("Channel", () => {
     it.effect("runIntoQueue - stops pulling and finalizes after the queue ends", () =>
       Effect.gen(function*() {
         const { channel, state } = makeSource()
+        let exit: Exit.Exit<unknown> | undefined
         const queue = yield* Queue.bounded<number, Cause.Done>(1)
-        const fiber = yield* Effect.forkChild(Channel.runIntoQueue(channel, queue))
+        const fiber = yield* channel.pipe(
+          Channel.onExit((_) =>
+            Effect.sync(() => {
+              exit = _
+            })
+          ),
+          Channel.runIntoQueue(queue),
+          Effect.forkChild
+        )
         yield* TestClock.adjust("20 millis")
         assert.strictEqual(state.pulled, 2)
         yield* Queue.end(queue)
@@ -918,6 +954,8 @@ describe("Channel", () => {
         yield* TestClock.adjust("1 second")
         assert.isAtMost(state.pulled, 2)
         assert.isTrue(state.finalized)
+        // The channel has no done value to report.
+        assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit))
         assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
       }))
   })
