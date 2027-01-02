@@ -472,6 +472,17 @@ describe("BunHttpServer", () => {
       assert.strictEqual(NetAddress.formatUrlUnsafe(unixServer.address), `unix://${path}`)
     }))
 
+  it.effect("returns the redirect response when redirects are suppressed", () =>
+    Effect.gen(function*() {
+      yield* HttpRouter.addAll([
+        HttpRouter.route("GET", "/redirect", HttpServerResponse.redirect("/redirected")),
+        HttpRouter.route("GET", "/redirected", HttpServerResponse.text("redirected"))
+      ]).pipe(HttpRouter.serve, Layer.build)
+      const get = Effect.map(HttpClient.get("/redirect"), (response) => response.status)
+      assert.strictEqual(yield* get, 200)
+      assert.strictEqual(yield* Effect.provideService(get, HttpClient.SuppressRedirects, true), 302)
+    }).pipe(Effect.provide(BunHttpServer.layerTest)))
+
   it.effect("returns 413 for a body over MaxBodySize", () =>
     Effect.gen(function*() {
       yield* HttpRouter.add(

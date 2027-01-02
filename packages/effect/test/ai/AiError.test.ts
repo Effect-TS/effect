@@ -67,10 +67,16 @@ describe("AiError", () => {
       it("keeps fromRequestError usable as a callback", () => {
         const reasons: ReadonlyArray<HttpClientError.RequestError> = [
           new HttpClientError.TransportError({ request: HttpClientRequest.get("https://example.com/a") }),
-          new HttpClientError.InvalidUrlError({ request: HttpClientRequest.get("https://example.com/b") })
+          new HttpClientError.InvalidUrlError({ request: HttpClientRequest.get("https://example.com/b") }),
+          new HttpClientError.UnsupportedError({
+            request: HttpClientRequest.get("https://example.com/c"),
+            description: "no upgrades"
+          }),
+          new HttpClientError.RedirectError({ request: HttpClientRequest.get("https://example.com/d") })
         ]
         const errors = reasons.map(AiError.NetworkError.fromRequestError)
-        assert.deepStrictEqual(errors.map((error) => error.cause), [undefined, undefined])
+        assert.deepStrictEqual(errors.map((error) => error.cause), [undefined, undefined, undefined, undefined])
+        assert.deepStrictEqual(errors.map((error) => error.isRetryable), [true, false, false, false])
       })
 
       it.effect("round-trips an extension method", () =>

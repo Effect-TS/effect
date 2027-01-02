@@ -310,6 +310,92 @@ export class InvalidUrlError extends ReasonError("InvalidUrlError")<{
 }
 
 /**
+ * Error describing a request that the HTTP client's transport cannot carry out,
+ * such as an HTTP upgrade over `fetch`.
+ *
+ * **Details**
+ *
+ * It is raised before anything is sent, and sending the same request again
+ * fails the same way.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.3.0
+ */
+export class UnsupportedError extends ReasonError("UnsupportedError")<{
+  readonly request: HttpClientRequest.HttpClientRequest
+  readonly cause?: unknown
+  readonly description: string
+}> {
+  /**
+   * Formats the request method and URL for unsupported request error messages.
+   *
+   * @stability unstable
+   * @since 4.3.0
+   */
+  get methodAndUrl() {
+    return formatMethodAndUrl(this)
+  }
+
+  /**
+   * Builds the unsupported request error message from the description and request details.
+   *
+   * @stability unstable
+   * @since 4.3.0
+   */
+  override get message() {
+    return formatMessage(formatReason(this._tag), this.description, this.methodAndUrl)
+  }
+
+  override toJSON(): unknown {
+    return reasonToJSON(this, super.toJSON())
+  }
+}
+
+/**
+ * Error describing a redirect that was refused because
+ * `HttpClient.SuppressRedirects` is `true`.
+ *
+ * **Details**
+ *
+ * It is raised only where the redirect response cannot be read, which is
+ * `fetch` in a browser. Other clients return the `3xx` response.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.3.0
+ */
+export class RedirectError extends ReasonError("RedirectError")<{
+  readonly request: HttpClientRequest.HttpClientRequest
+  readonly cause?: unknown
+  readonly description?: string
+}> {
+  /**
+   * Formats the request method and URL for redirect error messages.
+   *
+   * @stability unstable
+   * @since 4.3.0
+   */
+  get methodAndUrl() {
+    return formatMethodAndUrl(this)
+  }
+
+  /**
+   * Builds the redirect error message from the optional description and request details.
+   *
+   * @stability unstable
+   * @since 4.3.0
+   */
+  override get message() {
+    return formatMessage(formatReason(this._tag), this.description, this.methodAndUrl)
+  }
+
+  override toJSON(): unknown {
+    return reasonToJSON(this, super.toJSON())
+  }
+}
+
+/**
  * Response error for HTTP responses rejected because of their status code.
  *
  * @stability unstable
@@ -428,13 +514,13 @@ export class EmptyBodyError extends ReasonError("EmptyBodyError")<{
 }
 
 /**
- * Union of HTTP client errors that occur before a response is available.
+ * Union of HTTP client errors that occur without a readable response.
  *
  * @stability unstable
  * @category errors
  * @since 4.0.0
  */
-export type RequestError = TransportError | EncodeError | InvalidUrlError
+export type RequestError = TransportError | EncodeError | InvalidUrlError | UnsupportedError | RedirectError
 
 /**
  * Union of HTTP client errors that include an HTTP response.
@@ -470,6 +556,8 @@ export class HttpClientErrorSchema extends Schema.Error<HttpClientErrorSchema>(T
       "DecodeError",
       "TransportError",
       "InvalidUrlError",
+      "UnsupportedError",
+      "RedirectError",
       "StatusCodeError",
       "EmptyBodyError"
     ] satisfies ReadonlyArray<HttpClientErrorReason["_tag"]>

@@ -114,7 +114,11 @@ describe("post", () => {
       [
         [answer(step("errors", "post-unknown-channel")), { tag: "NotFound", detail: "10003", retry: "denied" }],
         [answer(step("errors", "length-2001-ascii")), { tag: "TooLarge", detail: "50035", retry: "denied" }],
-        [Effect.fail(statusCodeError(502)), { tag: "PlatformUnavailable", detail: "http_502", retry: "uncertain" }]
+        [Effect.fail(statusCodeError(502)), { tag: "PlatformUnavailable", detail: "http_502", retry: "uncertain" }],
+        [
+          Effect.fail({ _tag: "HttpClientError", reason: { _tag: "UnsupportedError" } }),
+          { tag: "InvalidRequest", detail: "UnsupportedError", retry: "denied" }
+        ]
       ] as const,
       ([failure, expected]) =>
         withAdapter({ createMessage: () => failure }, (discord, fake) =>

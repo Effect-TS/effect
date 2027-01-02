@@ -54,6 +54,8 @@ export class HttpApiClientError extends Schema.TaggedError<HttpApiClientError>()
       "TransportError",
       "EncodeError",
       "InvalidUrlError",
+      "UnsupportedError",
+      "RedirectError",
       "StatusCodeError",
       "DecodeError",
       "EmptyBodyError",

@@ -69,8 +69,8 @@ const providerMetadataWithDefaults = <Metadata extends ProviderMetadata>() =>
  * **Details**
  *
  * This error is raised when issues arise before receiving an HTTP response,
- * such as network connectivity problems, request encoding issues, or invalid
- * URLs.
+ * such as network connectivity problems, request encoding issues, invalid
+ * URLs, requests the HTTP client does not support, or refused redirects.
  *
  * When created with `NetworkError.fromHttpClientError`, `cause` holds the
  * `HttpClientError` the request failed with. It is stored unchanged, so it
@@ -99,7 +99,7 @@ export class NetworkError extends Schema.Error<NetworkError>(
   "effect/ai/AiError/NetworkError"
 )({
   _tag: Schema.tag("NetworkError"),
-  reason: Schema.Literals(["TransportError", "EncodeError", "InvalidUrlError"]),
+  reason: Schema.Literals(["TransportError", "EncodeError", "InvalidUrlError", "UnsupportedError", "RedirectError"]),
   method: Schema.String,
   url: Schema.String,
   description: Schema.optional(Schema.String),
@@ -114,7 +114,7 @@ export class NetworkError extends Schema.Error<NetworkError>(
   readonly [ReasonTypeId] = ReasonTypeId
 
   /**
-   * Transport errors are retryable; encoding and URL errors are not.
+   * Only transport errors are retryable.
    *
    * @stability unstable
    * @since 4.0.0
@@ -211,6 +211,16 @@ export class NetworkError extends Schema.Error<NetworkError>(
       case "InvalidUrlError": {
         suggestion += "Verify that the URL format is correct and that all required parameters have been provided."
         suggestion += " Check for any special characters that may need encoding."
+        break
+      }
+
+      case "UnsupportedError": {
+        suggestion += "Use an HTTP client that supports this request."
+        break
+      }
+
+      case "RedirectError": {
+        suggestion += "Verify that the URL is the final one, as the server answered with a redirect that was refused."
         break
       }
 

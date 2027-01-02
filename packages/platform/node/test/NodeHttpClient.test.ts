@@ -344,6 +344,13 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
         }).pipe(Effect.provide(localServerTestLayer)))
     }
 
+    it.effect("returns the redirect response when redirects are suppressed", () =>
+      Effect.gen(function*() {
+        const get = Effect.map(HttpClient.get("/redirect"), (response) => response.status)
+        assert.strictEqual(yield* get, name === "fetch" ? 200 : 302)
+        assert.strictEqual(yield* Effect.provideService(get, HttpClient.SuppressRedirects, true), 302)
+      }).pipe(Effect.provide(localServerTestLayer)))
+
     it.effect("local server followRedirects", () =>
       Effect.gen(function*() {
         const client = (yield* HttpClient.HttpClient).pipe(
@@ -451,6 +458,25 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
       }).pipe(Effect.provide(localServerTestLayer)))
   })
 })
+
+it.effect("SuppressRedirects turns off an undici redirect interceptor", () =>
+  Effect.gen(function*() {
+    const get = Effect.map(HttpClient.get("/redirect"), (response) => response.status)
+    assert.strictEqual(yield* get, 200)
+    assert.strictEqual(yield* Effect.provideService(get, HttpClient.SuppressRedirects, true), 302)
+  }).pipe(
+    Effect.provideService(NodeClient.UndiciOptions, { maxRedirections: 5 } as {}),
+    Effect.provide(LocalServerRoutes.pipe(
+      Layer.provideMerge(HttpServer.layerTestClient),
+      Layer.provide(NodeClient.layerUndiciNoDispatcher),
+      Layer.provide(
+        Layer.effect(NodeClient.Dispatcher)(
+          Effect.map(NodeClient.makeDispatcher, (dispatcher) => dispatcher.compose(Undici.interceptors.redirect()))
+        )
+      ),
+      Layer.provideMerge(NodeHttpServer.layer(Http.createServer, { port: 0 }))
+    ))
+  ))
 
 it.live("followRedirects releases redirect response bodies with a single socket", () =>
   Effect.gen(function*() {
@@ -830,7 +856,7 @@ describe("NodeHttpClient upgrade", () => {
         ),
         Effect.flip
       )
-      assert.strictEqual(error.reason._tag, "TransportError")
+      assert.strictEqual(error.reason._tag, "UnsupportedError")
       assert.strictEqual(calls, 0)
     }).pipe(Effect.provide(NodeClient.layerFetch)))
 })
