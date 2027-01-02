@@ -473,7 +473,10 @@ const parseOpenApi = (
           op.querySchemaOptional = queryParameterSchema.optional
         }
 
-        const headerParameterSchema = buildParameterSchema(op.parameters.header)
+        // Incoming header names are lowercase
+        const headerParameterSchema = buildParameterSchema(
+          op.parameters.header.map((parameter) => ({ ...parameter, name: parameter.name.toLowerCase() }))
+        )
         if (headerParameterSchema !== undefined) {
           op.headersSchema = addSchema(`${schemaId}Headers`, headerParameterSchema.schema, op)
           op.headersSchemaOptional = headerParameterSchema.optional
