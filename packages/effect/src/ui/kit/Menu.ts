@@ -3515,14 +3515,15 @@ export const Menu = Html.component({
         })
         .on("keydown", keyMessage(null), { preventDefault: true })
         .on("keyup", ({ key }) => key === " " ? MenuMessage.ReleasedSpace({ action: null }) : undefined)
-        .forward((node) =>
-          listed || inputDrawn
-            ? node.attr("role", "presentation")
-            : menuRole(node).attr(
+        .forward((node) => {
+          const own = node.attr("data-swipe-ignore", node.elementAttrs["data-swipe-ignore"] ?? "")
+          return listed || inputDrawn
+            ? own.attr("role", "presentation")
+            : menuRole(own).attr(
               "aria-labelledby",
-              node.elementAttrs["aria-labelledby"] ?? labelledBy
+              own.elementAttrs["aria-labelledby"] ?? labelledBy
             )
-        ))
+        }))
 
     const list = p.part("div", (b) => {
       listed = true

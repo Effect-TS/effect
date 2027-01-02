@@ -1977,7 +1977,10 @@ export const make = <P, E, V extends string = string>(
               : undefined,
           { preventDefault: true }
         )
-        .forward((node) => inPopup ? labelledBy(node) : node))
+        .forward((node) => {
+          const own = node.attr("data-swipe-ignore", node.elementAttrs["data-swipe-ignore"] ?? "")
+          return inPopup ? labelledBy(own) : own
+        }))
 
     const arrowStyle = Positioning.arrowStyle(side)
     const arrow = p.part("div", (b) =>
