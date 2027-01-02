@@ -4090,7 +4090,7 @@ packages:
     resolution: {integrity: sha512-Nx7kFPx+NhmY/+1NvI42yuDuwCV2tWn1fRBtvrrxKDoUNN1RsWt3sHPGBxuw2GjjFnTwW3ZBGgV/Oxkh6Y59HA==, tarball: https://npm.jsr.io/~/11/@jsr/db__redis/0.43.0.tgz}
 
   '@jsr/std__assert@1.0.19':
-    resolution: {integrity: sha512-pEj6RPkGbqlgRmyKwATp4cUs6+ijxtdrv3bq8v1d2I2CEcMEyPaO8cVKro61wGRDH4cNg8Zx6haztvK/9m7gkA==, tarball: https://npm.jsr.io/~/11/@jsr/std__assert/1.0.19.tgz}
+    resolution: {integrity: sha512-VEQTJ4bjk7Vn4T0AUKwdfBvyhNBxR1vw1ONF+sE0RNZk97I5mGaSuRJthN60wnKshexNpHB6WUoFWISZ4FBZVw==}
 
   '@jsr/std__async@1.5.1':
     resolution: {integrity: sha512-CnOi0uPCTdgy34sxRNcU9TJl3tnxI4V9C6N9JtZWh4xCFFRDx5m42yW+KhAg233TFIFY1zXk6OHfdBc3NultKw==}
