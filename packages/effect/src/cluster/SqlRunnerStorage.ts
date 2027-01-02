@@ -359,6 +359,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     pg: () => {
       if (disableAdvisoryLocks) {
         return (address: string, shardIds: ReadonlyArray<string>) => {
+          if (shardIds.length === 0) return Effect.succeed([])
           const values = shardIds.map((shardId) =>
             sql`(${stringLiteral(shardId)}, ${stringLiteral(address)}, ${sqlNow})`
           )
@@ -370,9 +371,10 @@ const makeStorage = Effect.fnUntraced(function*(options: {
             SET address = ${address}, acquired_at = ${sqlNow}
             WHERE ${locksTableSql}.address = ${address}
               OR ${locksTableSql}.acquired_at < ${lockExpiresAt}
-`.pipe(
-            execWithLockConn,
-            Effect.andThen(acquiredLocks(address, shardIds))
+            RETURNING shard_id
+          `.pipe(
+            execWithLockConnValues,
+            Effect.map((rows) => rows.map((row) => row[0] as string))
           )
         }
       }
@@ -643,11 +645,58 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       Effect.map((held) => shardIds.filter((shardId) => held.includes(shardId)))
     )
 
+  const releasePgShards = (address: string, shardIds: ReadonlyArray<string>) =>
+    shardIds.length === 1
+      ? sql`DELETE FROM ${locksTableSql} WHERE address = ${address} AND shard_id = ${shardIds[0]}`.pipe(
+        execWithLockConn
+      )
+      : sql`
+        WITH locked AS (
+          SELECT shard_id FROM ${locksTableSql}
+          WHERE address = ${address} AND shard_id IN ${stringLiteralArr(shardIds)}
+          ${pgLockOrder} FOR UPDATE
+        )
+        DELETE FROM ${locksTableSql}
+        WHERE address = ${address} AND shard_id IN (SELECT shard_id FROM locked)
+      `.pipe(execWithLockConn)
+
+  // Concurrent PostgreSQL table-lease releases for the same runner join the
+  // release still waiting for the lock connection, turning a burst of departing
+  // shards into one ordered DELETE behind the in-flight operation.
+  const lockReleases = new Map<string, {
+    readonly shardIds: Set<string>
+    readonly fiber: Fiber.Fiber<unknown, SqlError | Cause.TimeoutError>
+  }>()
+  const coalescePgReleases = lockConn !== undefined && disableAdvisoryLocks && sql.onDialectOrElse({
+    pg: () => true,
+    orElse: () => false
+  })
+  const releaseLocks = (address: string, shardId: string) =>
+    Effect.suspend((): Effect.Effect<unknown, SqlError | Cause.TimeoutError> => {
+      const waiting = lockReleases.get(address)
+      if (waiting) {
+        waiting.shardIds.add(shardId)
+        return Fiber.join(waiting.fiber)
+      }
+      const batch = new Set([shardId])
+      let started = false
+      return withLockOperationDeadline(Effect.suspend(() => {
+        started = true
+        lockReleases.delete(address)
+        return releasePgShards(address, Array.from(batch))
+      })).pipe(
+        Effect.forkIn(layerScope, { startImmediately: true }),
+        Effect.flatMap((fiber) => {
+          if (!started && fiber.pollUnsafe() === undefined) lockReleases.set(address, { shardIds: batch, fiber })
+          return Fiber.join(fiber)
+        })
+      )
+    })
+
   const releaseShard = sql.onDialectOrElse({
     pg: () => {
       if (disableAdvisoryLocks) {
-        return (address: string, shardId: string) =>
-          sql`DELETE FROM ${locksTableSql} WHERE address = ${address} AND shard_id = ${shardId}`.pipe(execWithLockConn)
+        return (address: string, shardId: string) => releasePgShards(address, [shardId])
       }
       return (_address: string, shardId: string) =>
         useLockConn(Effect.fnUntraced(function*(conn) {
@@ -792,11 +841,13 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     },
 
     release: (address, shardId) =>
-      withLockOperationDeadline(releaseShard(address, shardId)).pipe(
-        Effect.asVoid,
-        PersistenceError.refail,
-        withTracerDisabled
-      ),
+      (coalescePgReleases
+        ? releaseLocks(address, shardId)
+        : withLockOperationDeadline(releaseShard(address, shardId))).pipe(
+          Effect.asVoid,
+          PersistenceError.refail,
+          withTracerDisabled
+        ),
 
     releaseAll: (address) =>
       withLockOperationDeadline(releaseAllShards(address)).pipe(
