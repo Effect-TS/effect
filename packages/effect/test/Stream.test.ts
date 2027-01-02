@@ -5590,6 +5590,38 @@ describe("Stream", () => {
         deepStrictEqual(result, [[2, 4, 6, 8], [1]])
       }).pipe(Effect.scoped))
 
+    it.effect("partitionEffect - stops the source when the filter fails", () =>
+      Effect.gen(function*() {
+        const input = yield* Queue.unbounded<number>()
+        let finalized = false
+        const [passes, fails] = yield* Stream.fromQueue(input).pipe(
+          Stream.ensuring(Effect.sync(() => {
+            finalized = true
+          })),
+          // `buffer` keeps pulling its source until its scope closes.
+          Stream.buffer({ capacity: 1 }),
+          Stream.partitionEffect((n) => n === 0 ? Effect.fail("boom") : Effect.succeed(Result.succeed(n)))
+        )
+        yield* Queue.offer(input, 1)
+        yield* TestClock.adjust(0)
+        yield* Queue.offer(input, 0)
+        yield* TestClock.adjust(0)
+        yield* Queue.offerAll(input, [2, 3, 4])
+        yield* TestClock.adjust(0)
+        assert.strictEqual(yield* Queue.size(input), 3)
+        assert.isTrue(finalized)
+
+        // Elements offered before the failure are still delivered.
+        const received: Array<number> = []
+        const error = yield* passes.pipe(
+          Stream.runForEach((n) => Effect.sync(() => received.push(n))),
+          Effect.flip
+        )
+        deepStrictEqual(received, [1])
+        strictEqual(error, "boom")
+        strictEqual(yield* Effect.flip(Stream.runDrain(fails)), "boom")
+      }))
+
     it.effect("partitionQueue - values", () =>
       Effect.gen(function*() {
         const { result1, result2 } = yield* pipe(

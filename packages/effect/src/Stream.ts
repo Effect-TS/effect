@@ -4593,7 +4593,10 @@ export const partitionQueue: {
           ended = true
           Queue.failCauseUnsafe(passes, cause)
           Queue.failCauseUnsafe(fails, cause)
-          return Effect.void
+          if (Pull.isDoneCause(cause)) return Effect.void
+          // Stop what the source still runs in the background, without waiting for
+          // the consumers. Closing its scope waits for this fiber, so fork it.
+          return Effect.forkIn(Scope.close(sourceScope, Exit.failCause(cause)), scope, { startImmediately: true })
         }),
         Effect.forkIn(sourceScope)
       )
