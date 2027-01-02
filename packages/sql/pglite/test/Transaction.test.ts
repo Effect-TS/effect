@@ -35,6 +35,24 @@ describe("PgliteClient transactions", () => {
         assert.deepStrictEqual(rows, [])
       }))
 
+    it.effect("fails a transaction whose COMMIT rolls back after a caught error", () =>
+      Effect.gen(function*() {
+        const sql = yield* setup("tx_aborted")
+        let notified = false
+        const error = yield* sql.withTransaction(Effect.gen(function*() {
+          yield* sql.afterCommit(Effect.sync(() => {
+            notified = true
+          }))
+          yield* sql`INSERT INTO tx_aborted (name) VALUES ('hello')`
+          yield* Effect.ignore(sql`SELECT 1 / 0`)
+        })).pipe(Effect.flip)
+
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.strictEqual(error.reason.operation, "commit")
+        assert.isFalse(notified)
+        assert.deepStrictEqual(yield* sql`SELECT * FROM tx_aborted`, [])
+      }))
+
     it.effect("withTransaction with BeginTransaction sets the isolation level", () =>
       Effect.gen(function*() {
         const sql = yield* PgliteClient.PgliteClient
