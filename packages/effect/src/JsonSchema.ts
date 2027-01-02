@@ -1569,6 +1569,7 @@ function draft04Adapter(source: JsonSchema, context: Context): JsonSchema {
         constSchema = { enum: [value] }
         break
       case "required":
+      case "enum":
         if (Array.isArray(value) && value.length === 0) break
         InternalRecord.assignProperty(out, key, value)
         break
@@ -1593,6 +1594,8 @@ function draft04Adapter(source: JsonSchema, context: Context): JsonSchema {
       InternalRecord.assignProperty(out, "enum", constSchema.enum)
     }
   }
+
+  if (Array.isArray(source.enum) && source.enum.length === 0) appendAllOf(out, { not: {} })
 
   convertReference(out, reference, context)
 
