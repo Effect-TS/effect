@@ -306,6 +306,27 @@ describe("Prompt.Int", () => {
 
       assert.strictEqual(value, -7)
     }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("enforces min and max before a custom validate", () =>
+    Effect.gen(function*() {
+      for (const input of ["0", "11", "7", "8"]) {
+        yield* TestTerminal.inputKey("u", { ctrl: true })
+        yield* TestTerminal.inputText(`${input}\n`)
+      }
+
+      const value = yield* Prompt.run(Prompt.Int({
+        message: "Count",
+        min: 1,
+        max: 10,
+        validate: (n) => n % 2 === 0 ? Effect.succeed(n) : Effect.fail("Must be even")
+      }))
+
+      assert.strictEqual(value, 8)
+      const output = toFrames(yield* TestTerminal.output).join("\n")
+      assert.include(output, "0 must be greater than or equal to 1")
+      assert.include(output, "11 must be less than or equal to 10")
+      assert.include(output, "Must be even")
+    }).pipe(Effect.provide(TestLayer)))
 })
 
 describe("Prompt.Number", () => {
@@ -354,6 +375,18 @@ describe("Prompt.Number", () => {
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 7.25)
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("enforces min and max with a custom validate", () =>
+    Effect.gen(function*() {
+      for (const input of ["-0.5", "1.5", "0.25"]) {
+        yield* TestTerminal.inputKey("u", { ctrl: true })
+        yield* TestTerminal.inputText(`${input}\n`)
+      }
+
+      const value = yield* Prompt.run(Prompt.Number({ message: "Rate", min: 0, max: 1, validate: Effect.succeed }))
+
+      assert.strictEqual(value, 0.25)
     }).pipe(Effect.provide(TestLayer)))
 })
 
