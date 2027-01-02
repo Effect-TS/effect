@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Option, Schema, Stream, Tracer } from "effect"
+import { Cause, Effect, Layer, Option, Schema, Stream, Tracer } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Command, Component, Head, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
@@ -1147,4 +1147,73 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       story.loaded("inboxes", { scope: "b" }, "B")
     })
   })
+})
+
+describe("a query under a Layer that fails", { concurrent: false }, () => {
+  class Greeting extends Query.StreamService<Greeting>()("layerFail/Greeting", {
+    success: Schema.String
+  }) {}
+  const Child = Html.component({
+    name: "Child",
+    model: Schema.Struct({}),
+    message: Schema.Never,
+    queries: { greeting: { query: Greeting, args: () => ({}) } }
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) =>
+      h.p(
+        AsyncResult.isSuccess(h.queries.greeting)
+          ? h.queries.greeting.value
+          : "loading"
+      )
+  })
+  const show = (before: Effect.Effect<void>) => {
+    const layer = Greeting.toLayer(() => Stream.succeed("hi")).pipe(
+      Layer.provideMerge(
+        Layer.effectDiscard(
+          Effect.andThen(before, Effect.die(new Error("no database")))
+        )
+      )
+    )
+    const Provided = Component.provide(Child, layer)
+    const messageOf = (cause: Cause.Cause<unknown>) => {
+      const error = Cause.squash(cause)
+      return error instanceof Error ? error.message : String(error)
+    }
+    const App = Html.component({
+      name: "App",
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: {},
+      view: (h) => Provided(h, { fallback: ({ cause }) => h.p(messageOf(cause)) })
+    })
+    return TestHost.mount(App, {}).pipe(
+      Effect.flatMap((root) =>
+        TestHost.settle.pipe(
+          Effect.andThen(
+            Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+          ),
+          Effect.andThen(TestHost.settle),
+          Effect.andThen(Effect.sync(() => root.text()))
+        )
+      )
+    )
+  }
+
+  it.effect("shows its cause when it fails before the query starts", () =>
+    Effect.gen(function*() {
+      const text = yield* show(Effect.void)
+      assert.strictEqual(text, "no database")
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+  it.effect("shows its cause when it fails after the query started", () =>
+    Effect.gen(function*() {
+      const text = yield* show(
+        Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)))
+      )
+      assert.strictEqual(text, "no database")
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })

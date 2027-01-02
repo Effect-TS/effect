@@ -246,7 +246,8 @@ const against = (
     })
     return
   }
-  go(servicesOf(env))
+  // The Layer this instance needs failed. Its placement shows that cause, and
+  // running `go` with the services above would report the query as missing.
 }
 
 /** @internal */
