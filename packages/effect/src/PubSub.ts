@@ -1399,7 +1399,7 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
     if (message === MutableList.Empty) {
       // Register in this step, so that no message can arrive after the empty
       // check. Registering can also receive a message right away.
-      const next = (pollForItem(self) as any)[core.evaluate](fiber)
+      const next = waitForMessage(self, fiber)
       return core.isExit(next) ? internalEffect.deliverExit(next as Exit.Exit<A>, fiber) : next
     }
     self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
@@ -1535,35 +1535,40 @@ const returnMessages = <A>(self: Subscription<A>, messages: Array<A>): void => {
   if (messages.length === 0 || self.shutdownFlag.current) return
   const returned = (self.pollers as Pollers<A>).returned ??= MutableList.make<A>()
   MutableList.prependAllUnsafe(returned, messages, true)
-  handOffReturned(self, returned)
+  resumeWaiting(self, returned)
 }
 
-const handOffReturned = <A>(self: Subscription<A>, returned: MutableList.MutableList<A>): void => {
+// Resumes waiting takes with the returned messages, then with anything that was
+// published or ended meanwhile.
+const resumeWaiting = <A>(self: Subscription<A>, returned: MutableList.MutableList<A>): void => {
   // A resumed take can publish to or end the `PubSub` right away. Hide the other
   // waiting takes from it, so that they receive the returned messages first.
   removeSubscribers(self.subscribers, self.subscription, self.pollers)
-  try {
-    while (returned.length > 0 && self.pollers.length > 0) {
-      const poller = MutableList.take(self.pollers) as Deferred.Deferred<A>
-      Deferred.doneUnsafe(poller, Exit.succeed(MutableList.take(returned) as A))
+  let failure: { readonly error: unknown } | undefined
+  while (self.pollers.length > 0) {
+    const ended = self.ended.current
+    if (returned.length === 0 && self.subscription.isEmpty() && Option.isNone(ended)) {
+      addSubscribers(self.subscribers, self.subscription, self.pollers)
+      break
     }
-  } finally {
-    if (self.pollers.length > 0) {
-      // Messages are only left if a fiber observer threw.
-      if (returned.length > 0) handOffReturned(self, returned)
-      else resumePollers(self)
-    }
-  }
-}
-
-// Registers the waiting takes again, and delivers what they missed meanwhile.
-const resumePollers = <A>(self: Subscription<A>): void => {
-  addSubscribers(self.subscribers, self.subscription, self.pollers)
-  self.strategy.completePollersUnsafe(self.pubsub, self.subscribers, self.subscription, self.pollers)
-  while (self.pollers.length > 0 && onlyFinalMessageLeft(self)) {
     const poller = MutableList.take(self.pollers) as Deferred.Deferred<A>
-    Deferred.doneUnsafe(poller, Exit.succeed(Option.getOrThrow(self.ended.current)))
+    // If a fiber observer throws, the other takes must still be resumed.
+    try {
+      try {
+        const message = returned.length > 0
+          ? MutableList.take(returned)
+          : self.subscription.isEmpty()
+          ? Option.getOrThrow(ended)
+          : self.subscription.poll()
+        Deferred.doneUnsafe(poller, Exit.succeed(message as A))
+      } finally {
+        self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
+      }
+    } catch (error) {
+      failure ??= { error }
+    }
   }
+  if (failure) throw failure.error
 }
 
 // Avoids copying `that` when `self` is empty.
@@ -1575,32 +1580,41 @@ const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
   return self
 }
 
-const pollForItem = <A>(self: Subscription<A>) =>
-  internalEffect.callbackNoSignal<A>((resume) => {
-    if (self.shutdownFlag.current) return resume(Effect.interrupt)
-    // Other takers may still be waiting for messages buffered before the end.
-    if (onlyFinalMessageLeft(self)) {
-      return resume(Effect.succeed(Option.getOrThrow(self.ended.current)))
+// Waits for a message in the current step of the fiber.
+const waitForMessage = <A>(self: Subscription<A>, fiber: FiberImpl): Effect.Effect<A> => {
+  if (self.shutdownFlag.current) return Effect.interrupt
+  // Other takers may still be waiting for messages buffered before the end.
+  if (onlyFinalMessageLeft(self)) {
+    return Effect.succeed(Option.getOrThrow(self.ended.current))
+  }
+  const deferred = Deferred.makeUnsafe<A>()
+  // Returned messages are being handed out, which registers the remaining takes
+  // when it is done.
+  if (returnedSize(self) === 0) addSubscribers(self.subscribers, self.subscription, self.pollers)
+  MutableList.append(self.pollers, deferred)
+  // When others are waiting, any available messages are already being handed
+  // out. Doing so here too would grow the stack with every waiter.
+  if (self.pollers.length === 1) {
+    self.strategy.completePollersUnsafe(
+      self.pubsub,
+      self.subscribers,
+      self.subscription,
+      self.pollers
+    )
+  }
+  if (deferred.effect) return deferred.effect
+  deferred.resumes = [(effect) => fiber.evaluate(effect as any)]
+  fiber.supervisor?.onBlock(fiber, self)
+  // Stop waiting in the step that interrupts the fiber. A finalizer can run after
+  // a yield, and the take would lose a message it receives before that.
+  return fiber.yieldWith(() => {
+    if (!deferred.effect) {
+      deferred.resumes = undefined
+      MutableList.remove(self.pollers, deferred)
     }
-    const deferred = Deferred.makeUnsafe<A>()
-    // Returned messages are being handed out, which registers the remaining takes
-    // when it is done.
-    if (returnedSize(self) === 0) addSubscribers(self.subscribers, self.subscription, self.pollers)
-    MutableList.append(self.pollers, deferred)
-    // When others are waiting, any available messages are already being handed
-    // out. Doing so here too would grow the stack with every waiter.
-    if (self.pollers.length === 1) {
-      self.strategy.completePollersUnsafe(
-        self.pubsub,
-        self.subscribers,
-        self.subscription,
-        self.pollers
-      )
-    }
-    if (deferred.effect) return resume(deferred.effect)
-    deferred.resumes = [resume]
-    return Effect.sync(() => MutableList.remove(self.pollers, deferred))
-  }, self)
+    fiber.supervisor?.onUnblock(fiber)
+  }) as any
+}
 
 /**
  * Takes up to the specified number of messages from the subscription without
