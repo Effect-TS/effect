@@ -28,6 +28,7 @@ export interface Entity {
   readonly revision?: string | undefined
   readonly identity: (input: any) => unknown
   readonly key: (id: unknown) => string
+  /** @internal */
   readonly store: typeof makeStore
 }
 
@@ -283,6 +284,7 @@ const ordered = (
   return old.commit <= start || (source?.entry.live && old.start === start)
 }
 
+/** @internal */
 export type Store = ReturnType<typeof makeStore>
 
 const makeStore = (host: Host) => {
