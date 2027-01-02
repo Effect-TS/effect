@@ -263,10 +263,12 @@ const fillRandom = (
   size: number,
   fix = "provide an implementation with WebCrypto.layer"
 ): Uint8Array => {
+  const bytes = new Uint8Array(size)
+  // Zero bytes need no `crypto`.
+  if (size === 0) return bytes
   if (crypto?.getRandomValues === undefined) {
     throw new Error(`crypto.getRandomValues is unavailable; ${fix}`)
   }
-  const bytes = new Uint8Array(size)
   for (let offset = 0; offset < size; offset += 65_536) {
     crypto.getRandomValues(bytes.subarray(offset, offset + 65_536))
   }

@@ -141,6 +141,7 @@ describe("SecureRandom", () => {
   it.effect("layerWebCrypto dies without getRandomValues, pointing to WebCrypto.layer", () =>
     Effect.gen(function*() {
       const random = yield* SecureRandom.SecureRandom
+      assert.deepStrictEqual(yield* random.randomBytes(0), new Uint8Array(0))
       const exit = yield* Effect.exit(random.uuidV4())
       assertDies(exit)
       assert.include(String(Exit.isFailure(exit) && Cause.squash(exit.cause)), "WebCrypto.layer")
@@ -154,6 +155,8 @@ describe("SecureRandom", () => {
     vi.stubGlobal("crypto", undefined)
     try {
       assert.throws(() => SecureRandom.randomHexUnsafe(32), /polyfill on globalThis\.crypto/)
+      assert.deepStrictEqual(SecureRandom.randomBytesUnsafe(0), new Uint8Array(0))
+      assert.strictEqual(SecureRandom.randomHexUnsafe(0), "")
     } finally {
       vi.unstubAllGlobals()
     }
