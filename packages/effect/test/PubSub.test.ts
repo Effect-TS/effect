@@ -1095,6 +1095,36 @@ describe("PubSub", () => {
       }
     }))
 
+  it.effect("end resumes every waiting take when the backing subscription throws", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const subscription = yield* PubSub.subscribe(pubsub)
+      const first = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+      const second = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+      subscription.subscription.isEmpty = () => false
+      subscription.subscription.poll = () => {
+        throw "boom"
+      }
+      const die = Exit.die("boom")
+      assert.deepStrictEqual(yield* Effect.exit(PubSub.end(pubsub, 0)), die)
+      assert.deepStrictEqual([first.pollUnsafe(), second.pollUnsafe()], [die, die])
+    }))
+
+  it.effect("end notifies the strategy once the PubSub has ended", () =>
+    Effect.gen(function*() {
+      const strategy = new PubSub.DroppingStrategy<number>()
+      const pubsub = yield* PubSub.make({
+        atomicPubSub: () => PubSub.makeAtomicUnbounded<number>(),
+        strategy: () => strategy
+      })
+      const ended: Array<boolean> = []
+      strategy.completeSubscribersUnsafe = () => {
+        ended.push(Option.isSome(pubsub.ended.current))
+      }
+      yield* PubSub.end(pubsub, 0)
+      assert.deepStrictEqual(ended, [true])
+    }))
+
   it.effect("takeBetween does not return the final message when interrupted", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<number>()
