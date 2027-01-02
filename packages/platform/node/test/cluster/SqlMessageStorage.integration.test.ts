@@ -1359,7 +1359,8 @@ describe("SqlMessageStorage", () => {
           yield* save(Date.UTC(2025, 4, 1), { entityType: "TEST" })
           // created before the Snowflake epoch, so its id is negative
           const first = yield* save(Date.UTC(2024, 0, 1))
-          yield* storage.saveReply(yield* makeReply(second))
+          // completed at the Snowflake epoch, so its reply id is zero
+          yield* storage.saveReply(yield* makeReply(second, Snowflake.constEpochMillis))
           yield* storage.saveReply(yield* makeChunkReply(first))
           const expected = [third, second, first].map((request) => String(request.envelope.requestId))
 
@@ -1480,7 +1481,8 @@ describe("SqlMessageStorage", () => {
           const replies = yield* storage.repliesFor([request])
           expect(replies).toHaveLength(1)
 
-          yield* storage.saveReply(yield* makeReply(request))
+          // completed at the Snowflake epoch, so its reply id is zero
+          yield* storage.saveReply(yield* makeReply(request, Snowflake.constEpochMillis))
 
           result = yield* storage.saveRequest(
             yield* makeRequest({

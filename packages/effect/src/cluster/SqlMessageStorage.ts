@@ -350,7 +350,7 @@ export const makeEncodedStorage: (options?: {
               }) :
               undefined)
           },
-          lastSentReply: row.reply_reply_id ?
+          lastSentReply: row.reply_reply_id != null ?
             Option.some(replyFromRow({
               id: row.reply_reply_id,
               kind: row.reply_kind,
@@ -923,7 +923,7 @@ export const makeEncodedStorage: (options?: {
             }
             const row = rows[0]
             const replyKindNum = typeof row.reply_kind === "bigint" ? Number(row.reply_kind) : row.reply_kind
-            const lastReceivedReply: Option.Option<Reply.Encoded> = row.reply_id
+            const lastReceivedReply: Option.Option<Reply.Encoded> = row.reply_id != null
               ? Option.some(
                 replyKindNum === replyKind.WithExit
                   ? {
