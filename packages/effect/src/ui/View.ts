@@ -1594,7 +1594,8 @@ export class ElementBuilder<
   }
   /**
    * Sets an attribute, or removes it with `undefined`. The HTML renderers omit
-   * a URL attribute holding a `javascript:` or `vbscript:` URL; see `Html`.
+   * a URL attribute holding a `javascript:` or `vbscript:` URL. They also omit
+   * names starting with `on` in any casing. See `Html`.
    *
    * @since 4.2.0
    */
@@ -1621,6 +1622,7 @@ export class ElementBuilder<
   }
   /**
    * Sets multiple attributes, removing any whose value is `undefined`.
+   * The HTML renderers omit names starting with `on` in any casing, as for `attr`.
    *
    * @since 4.2.0
    */

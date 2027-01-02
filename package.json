@@ -83,6 +83,7 @@
     "rollup-plugin-bundle-stats": "^4.23.1",
     "rollup-plugin-esbuild": "^6.2.1",
     "rollup-plugin-visualizer": "^7.3.0",
+    "shiki": "^4.6.0",
     "terser": "^5.51.4",
     "tstyche": "^7.2.5",
     "typescript": "^7.0.2",

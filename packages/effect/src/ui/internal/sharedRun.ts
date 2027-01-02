@@ -9,15 +9,20 @@ type Inst = Kernel.Instance
 
 /** @internal */
 export interface Providing extends Kernel.Provided {
+  /** Sequence number of the external source's initial value, when recorded. */
+  source?: number | undefined
   value: unknown
   readonly readers: Set<Inst>
   seq: number | undefined | void
   round: boolean
 }
 
-interface Reading {
+/** @internal */
+export interface Reading {
   readonly providers: Map<Component.SharedKey.Any, Inst>
   readonly seen: Map<Inst, unknown>
+  /** Immutable until a rebind. Updates can reuse the same source numbers. */
+  sources?: Readonly<Record<string, number>> | undefined
 }
 
 interface Shared {
@@ -63,7 +68,12 @@ const sharedOf = (tree: Kernel.Tree): Shared => {
 
 const run = (shared: Shared, idle: boolean): boolean => {
   if (shared.rounds.length > 0) {
-    for (const provider of shared.rounds.splice(0)) round(provider)
+    for (const provider of shared.rounds.splice(0)) {
+      const { seq, source } = provider.providing as Providing
+      // An external delivery causes its readers' messages. A provider's change has its own Update's cause.
+      if (source !== undefined && typeof seq === "number") provider.tree.under!(seq, () => round(provider))
+      else round(provider)
+    }
     return true
   }
   if (!idle) return false
@@ -152,12 +162,15 @@ const absent = (inst: Inst, key: Component.SharedKey.Any): string => {
 }
 
 const bindAll = (inst: Inst): boolean => {
+  let bound = false
   const reading = inst.reading as Reading
   for (const read of readsOf(definitionOf(inst))) {
     const key = read.key
     const was = reading.providers.get(key)
     const provider = key["~provider"]?.(inst) ?? nearest(inst, key)
+    if (inst.closed) return false
     if (provider === was && (provider !== undefined || read.optional)) continue
+    if (key["~provider"] !== undefined) bound = true
     Kernel.markDirty(inst)
     if (was !== undefined) {
       reading.providers.delete(key)
@@ -182,6 +195,7 @@ const bindAll = (inst: Inst): boolean => {
     providing.readers.add(inst)
     if (read.onChange !== undefined) reading.seen.set(provider, providing.value)
   }
+  if (bound) inst.tree.log?.(inst, { _tag: "SharedBound" })
   return true
 }
 
@@ -287,6 +301,13 @@ const refreshValue = (inst: Inst, seq: number | undefined | void): boolean => {
     return false
   }
   if (sharedEqual(providing.value, value)) return true
+  deliver(inst, value, seq)
+  return true
+}
+
+/** @internal */
+export const deliver = (inst: Inst, value: unknown, seq: number | undefined | void): void => {
+  const providing = inst.providing as Providing
   providing.value = value
   providing.seq = seq
   let listened = false
@@ -299,7 +320,6 @@ const refreshValue = (inst: Inst, seq: number | undefined | void): boolean => {
     providing.round = true
     sharedOf(inst.tree).rounds.push(inst)
   }
-  return true
 }
 
 /** @internal */

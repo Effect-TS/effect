@@ -215,6 +215,28 @@ const plainAttributes = (
   return out
 }
 
+/** The list of options being written, which `Frame` restores when an element that changes it closes. */
+interface ControlledSelect {
+  /** One per select, its value cleared after the first match. Later markup could still hide a selected option. */
+  readonly match: { value: string | undefined }
+  /** Whether an optgroup is open. The list skips one nested in another. */
+  readonly grouped: boolean
+}
+
+/** Follow the HTML list of options. A nested select starts its own list and void elements skip children. */
+const optionList = (select: ControlledSelect, name: string): ControlledSelect | undefined => {
+  switch (name) {
+    case "option":
+    case "datalist":
+    case "selectedcontent":
+    case "template":
+      return undefined
+    case "optgroup":
+      return select.grouped ? undefined : { match: select.match, grouped: true }
+  }
+  return select
+}
+
 /**
  * An open element whose end needs more than its closing tag. Most elements
  * have none.
@@ -227,7 +249,7 @@ interface Frame {
   /** The enclosing element's text so far, when this one gathers its own. */
   readonly text: string | undefined
   readonly gathers: boolean
-  readonly selectValue: string | undefined
+  readonly select: ControlledSelect | undefined
   readonly kind: "void" | "text" | undefined
   readonly value: unknown
   /** An option whose value is its text: its attributes, written once the text is known. */
@@ -294,8 +316,8 @@ const write = (tape: ReadonlyArray<any>): string => {
    * is kept. Nothing of an element is read there.
    */
   let skips = false
-  /** The value of the select the options being written belong to, cleared once an option matches it. */
-  let selectValue: string | undefined
+  /** The controlled select whose list of options is being traversed. */
+  let select: ControlledSelect | undefined
   /** How the parser reads the innermost open element's children. */
   let content = HtmlContent
   /** Parent contexts to restore on close, including for elements skipped during writing. */
@@ -332,9 +354,21 @@ const write = (tape: ReadonlyArray<any>): string => {
         const namespace = namespaceOf(content, name)
         content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const svg = namespace === SvgContent
-        const plain = plainAttributes(tag, attrs, props, svg)
-        if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
-          out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props, svg))}>`
+        let inside: ControlledSelect | undefined = select !== undefined && namespace === HtmlContent
+          ? optionList(select, name)
+          : select
+        const html = elements.htmlOf(props) ?? ""
+        if (html !== "") {
+          if (text !== undefined) {
+            throw new Error("Html.innerHtmlUnsafe inside a controlled option requires an explicit value attribute")
+          }
+          if (inside !== undefined) {
+            throw new Error("Html.innerHtmlUnsafe cannot hide options inside a controlled select")
+          }
+        }
+        const plain = plainAttributes(name, attrs, props, svg)
+        if (namespace !== HtmlContent || (select === undefined && !framed.has(name))) {
+          out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props, svg))}>${html}`
           // Read for nothing: every element's `value` is read once, whether or not its tag writes it.
           void props.value
           break
@@ -343,16 +377,16 @@ const write = (tape: ReadonlyArray<any>): string => {
         let option: Map<string, string> | undefined
         if (plain !== undefined) out += `${plain}>`
         else {
-          const attributes = elementAttributes(tag, attrs, props, svg)
+          const attributes = elementAttributes(name, attrs, props, svg)
           if (
-            tag === "option" && selectValue !== undefined &&
+            name === "option" && select?.match.value !== undefined &&
             !Object.hasOwn(props, "selected")
           ) {
             const value = attributes.get("value")
             if (value === undefined) option = attributes
-            else if (value === selectValue) {
+            else if (value === select.match.value) {
               attributes.set("selected", "")
-              selectValue = undefined
+              select.match.value = undefined
             }
           }
           if (option === undefined) out += `${written(attributes)}>`
@@ -363,32 +397,29 @@ const write = (tape: ReadonlyArray<any>): string => {
           ? "text"
           : undefined
         const value = kind === "void" ? undefined : props.value
-        const inside = tag === "select" && value !== undefined
-          ? String(value)
-          : tag === "option" || tag === "optgroup"
-          ? selectValue
-          : undefined
-        if (
-          kind === undefined && option === undefined &&
-          inside === selectValue && !newlineTags.has(tag)
-        ) break
-        const gathers = kind === "text" || option !== undefined
-        frame = {
-          parent: frame,
-          depth,
-          before: out,
-          text,
-          gathers,
-          selectValue,
-          kind,
-          value,
-          option
+        if (name === "select") {
+          inside = value === undefined ? undefined : { match: { value: String(value) }, grouped: false }
         }
-        out = ""
-        bare = true
-        skips = kind !== undefined
-        if (gathers) text = ""
-        selectValue = inside
+        if (kind !== undefined || option !== undefined || inside !== select || newlineTags.has(tag)) {
+          const gathers = kind === "text" || option !== undefined
+          frame = {
+            parent: frame,
+            depth,
+            before: out,
+            text,
+            gathers,
+            select,
+            kind,
+            value,
+            option
+          }
+          out = ""
+          bare = true
+          skips = kind !== undefined
+          if (gathers) text = ""
+          select = inside
+        }
+        out += html
         break
       }
       case Close: {
@@ -407,9 +438,9 @@ const write = (tape: ReadonlyArray<any>): string => {
         else {
           let before = open.before
           if (open.option !== undefined) {
-            if (optionValue(text!) === selectValue) {
+            if (optionValue(text!) === open.select!.match.value) {
               open.option.set("selected", "")
-              selectValue = undefined
+              open.select!.match.value = undefined
             }
             before += `${written(open.option)}>`
           }
@@ -433,7 +464,7 @@ const write = (tape: ReadonlyArray<any>): string => {
             ? open.text
             : open.text + text
         }
-        if (open.option === undefined) selectValue = open.selectValue
+        select = open.select
         bare = false
         break
       }

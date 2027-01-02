@@ -9,6 +9,7 @@ import {
   HttpApiMiddleware,
   HttpApiSchema
 } from "effect/http-api"
+import type { AsyncResult } from "effect/reactivity"
 import { type Command, type Query, UiHttpApi } from "effect/ui"
 import { describe, expect, it } from "tstyche"
 
@@ -51,8 +52,11 @@ describe("QueryService", () => {
       endpoint: "get",
       refetchOnVisibility: false,
       server: false,
-      staleTime: (success, args) => {
-        expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
+      staleTime: (result, args) => {
+        expect(result).type.toBe<
+          | AsyncResult.Success<typeof Todo.Type, TodoNotFound | HttpApiClientError.HttpApiClientError>
+          | AsyncResult.Failure<typeof Todo.Type, TodoNotFound | HttpApiClientError.HttpApiClientError>
+        >()
         expect(args.params).type.toBe<{ readonly id: number }>()
         return 0
       }

@@ -23,3 +23,24 @@ input {
   border-radius: 0.5rem;
   outline-color: #285ccd;
 }
+
+button {
+  margin-top: 1rem;
+  padding: 0.625rem 1.25rem;
+  font: inherit;
+  font-weight: 600;
+  color: white;
+  background: #285ccd;
+  border: none;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+button:disabled {
+  background: #58687e;
+  cursor: default;
+}
+
+[role="alert"] {
+  color: #a02222;
+}

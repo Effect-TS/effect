@@ -296,7 +296,7 @@ import {
   ringFor
 } from "./internal/dom.ts"
 import { type TextFilter, textFilter } from "./internal/filter.ts"
-import { isHover, methodOf, onHover, watchPointerMoves } from "./internal/interaction.ts"
+import { type Handles, isHover, methodOf, onHover, pressable, watchPointerMoves } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
 import { grouped, keyed } from "./internal/list.ts"
 import {
@@ -701,6 +701,11 @@ type Submenu = typeof Submenu.Type
 
 const MenuMessage = UiSchema.TaggedEnum({
   PressedTrigger: {
+    key: Schema.String,
+    triggerId: Schema.NullOr(Schema.String),
+    pointerType: Schema.String
+  },
+  ClickedTrigger: {
     key: Schema.String,
     triggerId: Schema.NullOr(Schema.String),
     pointerType: Schema.String
@@ -2376,26 +2381,6 @@ const triggerAttrs = <B extends Attributed<B>>(
       "data-menu-active": flag(active)
     })
 
-type Handles<Msg> = Html.Element<Msg, any, Html.Events, any, any>
-
-type MsgOf<B> = B extends Handles<infer Msg> ? Msg : never
-
-const pressable = <B extends Handles<any>>(
-  builder: B,
-  press: (pointerType: string) => MsgOf<B>,
-  click: (pointerType: string) => MsgOf<B> = press
-): B =>
-  builder
-    .on(
-      "mousedown",
-      ({ button, pointerType }: Html.PointerPayload) =>
-        button === 0 && pointerType !== "touch" ? press(pointerType) : undefined
-    )
-    .on("click", ({ pointerType }: Html.PointerPayload) =>
-      pointerType === "" || pointerType === "touch"
-        ? click(pointerType)
-        : undefined)
-
 /**
  * The options of one `trigger` part besides its `element`, over the
  * menu's props of the same name: `disabled` turns this trigger off, and
@@ -2481,14 +2466,15 @@ export interface MenuTriggerProps {
  * focus goes back to it when the menu closes.
  *
  * A mouse press sends `onPress` on `mousedown`, as the menu's own trigger
- * does, a touch, Enter or Space on `click`, and ArrowDown or ArrowUp on
- * `keydown` while the menu is closed. Opened with `openMethod`
- * `"keyboard"`, the menu highlights its first enabled item. `onHover` is
- * sent once the pointer has rested on the trigger for `delay` milliseconds,
- * 100 when left out. Each is a message or a function of the press, which carries the
- * trigger's `id`, how the user pressed it and why. Pass the method and the
- * reason to the menu as `openMethod` and `openReason`: a menu opened with
- * `"trigger-hover"` closes when the pointer leaves it and the trigger.
+ * does, a touch, Enter, Space or a press on the trigger's `label` on
+ * `click`, and ArrowDown or ArrowUp on `keydown` while the menu is closed.
+ * Opened with `openMethod` `"keyboard"`, the menu highlights its first
+ * enabled item. `onHover` is sent once the pointer has rested on the trigger
+ * for `delay` milliseconds, 100 when left out. Each is a message or a
+ * function of the press, which carries the trigger's `id`, how the user
+ * pressed it and why. Pass the method and the reason to the menu as
+ * `openMethod` and `openReason`: a menu opened with `"trigger-hover"` closes
+ * when the pointer leaves it and the trigger.
  *
  * Given `onPress`, a `mousedown`, `click` or `keydown` handler of the
  * caller's own throws at render: pass the message as `onPress`. Given
@@ -2801,6 +2787,8 @@ export const Menu = Html.component({
   onPropsChange: (props) => props.open && filteringOf(props) ? MenuMessage.ChangedFilter() : undefined,
   update: {
     PressedTrigger: ($, { key, pointerType, triggerId }) => pressTrigger($, methodOf(pointerType), key, triggerId),
+    ClickedTrigger: ($, { key, pointerType, triggerId }) =>
+      pressTrigger($, methodOf(pointerType), key, triggerId).evolve({ pressing: false }),
     ReleasedTrigger: ($) => $.evolve({ pressing: false }),
     BlurredTrigger: ($) =>
       // An exiting popup still shows its highlight, and its exit end reports it.
@@ -3270,7 +3258,8 @@ export const Menu = Html.component({
         if (options.disabled === true) return item
         const own = pressable(
           item,
-          (pointerType) => MenuMessage.PressedTrigger({ key, triggerId, pointerType })
+          (pointerType) => MenuMessage.PressedTrigger({ key, triggerId, pointerType }),
+          (pointerType) => MenuMessage.ClickedTrigger({ key, triggerId, pointerType })
         )
           .on("mouseup", MenuMessage.ReleasedTrigger())
           .on("blur", MenuMessage.BlurredTrigger())

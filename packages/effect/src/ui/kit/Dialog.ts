@@ -86,6 +86,17 @@
  * where it is unless `modal: true`, which focuses the popup.
  * If the focused element disappears, focus moves to the popup.
  *
+ * To focus a field as early as possible, such as in a search dialog, mark it:
+ * `dialog.initialFocus(h.input)`. It takes focus right after the render that
+ * opens the dialog, without waiting for a frame, as long as the field is drawn
+ * and visible in that render. When the `update` that handles a tap sets
+ * `open`, that is normally before the tap's event ends. Other focus moves wait
+ * for the next frame.
+ *
+ * Early focus lets iOS Safari open its on-screen keyboard on the opening tap,
+ * so the user can type without tapping the field. This was tested in the iOS
+ * 26.3 Simulator, not on a physical iPhone.
+ *
  * As soon as the close starts, focus moves to the `finalFocus` element,
  * unless the dialog closed because focus left it, or because a press outside
  * gave focus to an element of the page. Otherwise, if focus was inside the
@@ -688,6 +699,8 @@ const TrackDialog = Mount.makeStream(
         return false
       }
 
+      const marked = (): HTMLElement | undefined =>
+        [...node.querySelectorAll<HTMLElement>("[autofocus]")].find((element) => !inNested(node, element))
       const focusFirst = (from: Element | null, visible?: boolean) => {
         const root = popup()
         if (from !== root && root.contains(from)) return
@@ -701,14 +714,12 @@ const TrackDialog = Mount.makeStream(
           else (focused as HTMLElement).blur()
           return
         }
-        const marked = Array.from(
-          node.querySelectorAll<HTMLElement>("[autofocus]")
-        ).find((element) => !inNested(node, element))
+        const target = marked()
         if (
-          marked === undefined && current.openMethod !== "touch" &&
+          target === undefined && current.openMethod !== "touch" &&
           tabbables(node, root).some((element) => takes(element, visible))
         ) return
-        handOff(marked ?? root, visible)
+        handOff(target ?? root, visible)
       }
 
       // iOS Safari scrolls the page under `overflow: hidden`, so a modal
@@ -1049,6 +1060,8 @@ const TrackDialog = Mount.makeStream(
       }
       const observer = new MutationObserver(recover)
 
+      // Whether to move focus in. Focus that already `moved` inside stays.
+      const enters = (moved: boolean) => topmost("focus") && !(moved && showsIn(popup(), focusedNow()))
       const opening = (
         from: Element | null,
         ring: boolean | undefined,
@@ -1057,18 +1070,21 @@ const TrackDialog = Mount.makeStream(
         entering = true
         frame(() => {
           entering = false
-          const moved = moves > since && showsIn(popup(), focusedNow())
-          if (current.open && topmost("focus") && !moved) {
-            focusFirst(from, ring)
-          }
+          if (enters(moves > since)) focusFirst(from, ring)
           const focused = focusedNow()
           focusInside = node.contains(focused)
           if (focusInside) lastFocused = focused as HTMLElement
         })
       }
-      // The popup paints once with `data-starting-style`, then drops it so the
-      // enter transition starts on the next frame, apart from the focus frame.
-      const starting = () => {
+      const starting = (ring: boolean | undefined) => {
+        // Focus a marked element right after the host commit, inside the opening
+        // event. In the iOS 26.3 Simulator, Safari's keyboard can stay closed
+        // when focus moves after the tap.
+        queueMicrotask(() => {
+          if (current.initialFocus && enters(true)) handOff(marked(), ring)
+        })
+        // The popup paints once with `data-starting-style`, then drops it so the
+        // enter transition starts on the next frame, apart from the focus frame.
         if (current.open && !current.started) {
           frame(() => send(DialogMessage.RenderedFirstFrame()))
         }
@@ -1183,8 +1199,9 @@ const TrackDialog = Mount.makeStream(
           const focused = focusedNow()
           before = beforeOf(focused) ?? before
           backs.length = 0
-          opening(focused, ringFor(current.openMethod, focused))
-          starting()
+          const ring = ringFor(current.openMethod, focused)
+          opening(focused, ring)
+          starting(ring)
           send(DialogMessage.ShowedPortal())
           page.takeRecords()
           added = new WeakSet()
@@ -1240,7 +1257,7 @@ const TrackDialog = Mount.makeStream(
             attributeFilter: ["class", "style", "hidden"]
           })
           hold()
-          starting()
+          starting(activeRing)
           if (current.mounted) shows()
           else send(DialogMessage.ShowedPortal())
         }).pipe(

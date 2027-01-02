@@ -3924,7 +3924,7 @@ describe("Runtime", () => {
         root.send(Message.Stop())
         yield* TestHost.settle
 
-        assert.strictEqual(MessageLog.wireVersion, 2)
+        assert.strictEqual(MessageLog.wireVersion, 3)
         const encoder = MessageLog.makeEncoder()
         const wire = root.log().map((entry) =>
           Schema.decodeUnknownSync(MessageLog.Wire)(

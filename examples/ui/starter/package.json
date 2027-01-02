@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
-  "description": "A minimal Effect UI web app with plain CSS, a Story test and DevTools",
+  "description": "An Effect UI greeting form with plain CSS, DevTools and Story, Scene and Play tests",
   "scripts": {
     "dev": "vite"
   },

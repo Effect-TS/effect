@@ -178,7 +178,7 @@ const GetChain = read(Tool.make("get_chain", {
 }))
 
 const GetState = read(Tool.make("get_state", {
-  description: "Returns an instance's Model, props and query results now, or as they were at an entry.",
+  description: "Returns an instance's Model, props, shared reads and query results now, or as they were at an entry.",
   parameters: Schema.Struct({
     session: SessionParam,
     instance: Schema.Number,
@@ -672,7 +672,8 @@ export const handlers = (server: Backend) => {
           : "unmounted at #" + held.unmounted,
         model: held.model,
         props: held.props,
-        queries: held.queries
+        queries: held.queries,
+        shared: held.shared
       })
       return ok(yield* fit(state, path))
     }),

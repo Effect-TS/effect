@@ -1,13 +1,14 @@
 import * as Cause from "../../Cause.ts"
+import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as JsonSchema from "../../JsonSchema.ts"
-import * as Scheduler from "../../Scheduler.ts"
 import type * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "../../StandardSchema.ts"
+import { runForkSyncWith } from "../effect.ts"
 import * as InternalToCodec from "./toCodec.ts"
 import * as InternalToJsonSchemaDocument from "./toJsonSchemaDocument.ts"
 import * as InternalToRepresentation from "./toRepresentation.ts"
@@ -33,16 +34,14 @@ export function toStandardSchemaV1<S extends Schema.ConstraintDecoder<unknown>>(
   ) => Effect.Effect<S["Type"], SchemaIssue.Issue>
   const parseOptions: SchemaAST.ParseOptions = { errors: "all", ...options?.parseOptions }
   const formatter = SchemaIssue.makeFormatterStandardSchemaV1(options)
+  const runForkSync = runForkSyncWith(Context.empty())
   const validate: StandardSchemaV1<S["Encoded"], S["Type"]>["~standard"]["validate"] = (value: unknown) => {
-    const scheduler = new Scheduler.MixedScheduler("sync")
-    const fiber = Effect.runFork(
+    const fiber = runForkSync(
       Effect.match(decodeUnknownEffect(value, parseOptions), {
         onFailure: formatter,
         onSuccess: (value): StandardSchemaV1.Result<S["Type"]> => ({ value })
-      }),
-      { scheduler }
+      })
     )
-    fiber.currentDispatcher?.flush()
     const exit = fiber.pollUnsafe()
     if (exit) {
       return makeStandardResult(exit)
