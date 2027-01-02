@@ -69,6 +69,10 @@ for (const example of examples) {
     "--yes"
   ], { stdio: "inherit" })
 
+  if (Fs.existsSync(Path.join(project, "scripts/stack-chains.mjs"))) {
+    failures.push(`${example}: unexpected scripts/stack-chains.mjs`)
+  }
+
   const file = Path.join(project, "package.json")
   const manifest = JSON.parse(Fs.readFileSync(file, "utf8"))
   for (const section of ["dependencies", "devDependencies"]) {
@@ -92,9 +96,10 @@ for (const example of examples) {
 
   if (!step(project, packageManager, ["install"])) continue
   // `check` runs `dprint check` too, so it fails if formatting would change a file.
+  step(project, packageManager, ["run", "check"])
   // The template gives every web app a build. The macOS app bundles its
   // JavaScript, as a Release build does.
-  for (const script of ["check", "build", "bundle"]) {
+  for (const script of ["build", "bundle"]) {
     if (script in manifest.scripts) step(project, packageManager, ["run", script])
   }
   // A new project starts with no warnings either.
