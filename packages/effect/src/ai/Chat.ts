@@ -902,6 +902,9 @@ export const makePersisted = Effect.fnUntraced(function*(options: {
         Effect.map(Option.getOrElse(() => IdGenerator.defaultIdGenerator))
       )
 
+      // Saves are serialized so an older history never overwrites a newer one
+      const saveLock = Semaphore.makeUnsafe(1)
+
       const saveChat = Effect.fnUntraced(
         function*(prevHistory: Prompt.Prompt) {
           // Get the current chat history
@@ -934,7 +937,8 @@ export const makePersisted = Effect.fnUntraced(function*(options: {
             : undefined
           // Save the chat to the backing store
           yield* store.set(chatId, exported as object, timeToLive)
-        }
+        },
+        saveLock.withPermit
       )
 
       const persisted: Persisted = {
