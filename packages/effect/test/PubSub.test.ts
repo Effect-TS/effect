@@ -953,6 +953,46 @@ describe("PubSub", () => {
       assert.deepStrictEqual(second.pollUnsafe(), Exit.succeed([2, 3, 4]))
     }))
 
+  it.effect("takeBetween hands returned messages to a take that is still registering", () =>
+    interruptAtEveryYield((budget) =>
+      Effect.gen(function*() {
+        let onRegister = () => {}
+        class Strategy extends PubSub.DroppingStrategy<number> {
+          override completePollersUnsafe(...args: Parameters<PubSub.PubSub.Strategy<number>["completePollersUnsafe"]>) {
+            onRegister()
+            super.completePollersUnsafe(...args)
+          }
+        }
+        const pubsub = yield* PubSub.make<number>({
+          atomicPubSub: () => PubSub.makeAtomicUnbounded(),
+          strategy: () => new Strategy()
+        })
+        const subscription = yield* PubSub.subscribe(pubsub)
+        yield* PubSub.publish(pubsub, 1)
+        const batch = yield* Effect.forkChild(budget(PubSub.takeBetween(subscription, 2, 2)), {
+          startImmediately: true
+        })
+        onRegister = () => batch.interruptUnsafe()
+        const take = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+        yield* Fiber.interrupt(batch)
+        const exit = take.pollUnsafe()
+        return exit !== undefined && Exit.isSuccess(exit) && exit.value === 1
+      })
+    ))
+
+  it.effect("takeBetween with an infinite minimum keeps the messages of an ended PubSub when interrupted", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const subscription = yield* PubSub.subscribe(pubsub)
+      const fiber = yield* Effect.forkChild(PubSub.takeBetween(subscription, Infinity, Infinity), {
+        startImmediately: true
+      })
+      yield* PubSub.publishAll(pubsub, [1, 2])
+      yield* PubSub.end(pubsub, 0)
+      yield* Fiber.interrupt(fiber)
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 3), [1, 2])
+    }))
+
   it.effect("a take that starts waiting after unsubscribe is interrupted", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {
