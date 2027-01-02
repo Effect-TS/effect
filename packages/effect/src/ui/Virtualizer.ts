@@ -357,13 +357,18 @@ export type Model = typeof Model.Type
  * A rendered item as its host measured it: `top` and `size` along the scroll
  * axis from the start of the first item, and `left` across it.
  *
+ * **Details**
+ *
+ * `top` is `null` for an item with `position: sticky`, which can be away from
+ * its place in the list.
+ *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export const MeasuredItem = Schema.Struct({
   ...ItemRef.fields,
-  top: Schema.Number,
+  top: Schema.NullOr(Schema.Number),
   left: Schema.Number,
   size: Schema.Number
 })
@@ -1015,21 +1020,32 @@ const measured = <M extends Model>(
     changed = true
   }
   if (flow && !lanesChanged) {
-    const rows = new Map<number, { top: number; bottom: number }>()
+    // A row whose items are all sticky keeps an infinite `top`.
+    const rows = new Map<number, { top: number; bottom: number; size: number }>()
     for (const item of items) {
       const index = Math.floor(item.index / lanes)
-      const row = rows.get(index)
+      let row = rows.get(index)
       if (row === undefined) {
-        rows.set(index, { top: item.top, bottom: item.top + item.size })
-      } else {
-        row.top = Math.min(row.top, item.top)
-        row.bottom = Math.max(row.bottom, item.top + item.size)
+        row = { top: Infinity, bottom: -Infinity, size: 0 }
+        rows.set(index, row)
       }
+      row.size = Math.max(row.size, item.size)
+      if (item.top === null) continue
+      row.top = Math.min(row.top, item.top)
+      row.bottom = Math.max(row.bottom, item.top + item.size)
     }
     for (const [index, row] of rows) {
-      const above = rows.get(index - 1)
+      if (row.top === Infinity) continue
+      // Measure across sticky rows to the nearest row above that is in place.
+      let from = index - 1
+      let above = rows.get(from)
+      let between = 0
+      while (above?.top === Infinity) {
+        between += above.size
+        above = rows.get(--from)
+      }
       if (above === undefined) continue
-      const measuredGap = Math.max(0, row.top - above.bottom)
+      const measuredGap = Math.max(0, (row.top - above.bottom - between) / (index - from))
       if (!same(measuredGap, gap)) {
         gap = measuredGap
         changed = true
