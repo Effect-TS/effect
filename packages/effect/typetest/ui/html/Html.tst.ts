@@ -62,6 +62,33 @@ interface Native extends View.Elements {
 }
 
 describe("Html", () => {
+  it("reserves markup properties on built-ins and finishes an eligible container", () => {
+    const h = View.makeHelper<Msg, {}, Html.Elements>({}, Html)
+    const unsafe = Html.innerHtmlUnsafe("<b>hello</b>")
+    expect(h.div.prop).type.not.toBeCallableWith("innerHTML", "")
+    expect(h.div.props).type.not.toBeCallableWith({ title: "ok", outerHTML: "" })
+    expect(h.input.prop).type.not.toBeCallableWith("outerHTML", "")
+    expect(h.input.props).type.not.toBeCallableWith({ innerHTML: "" })
+    expect(h.svg.prop).type.not.toBeCallableWith("innerHTML", "")
+    expect(h.path.props).type.not.toBeCallableWith({ outerHTML: "" })
+    expect(h.svg.pipe(unsafe)).type.toBe<View.Element<Msg>>()
+    expect(h.div.prop("title", "").props({ tabIndex: 0 }).onMount(LogUp()).pipe(unsafe)).type.toBe<
+      View.Element<Msg, Logger>
+    >()
+    expect(unsafe).type.not.toBeCallableWith(h.input)
+    expect(unsafe).type.not.toBeCallableWith(h.iframe)
+    expect(unsafe).type.not.toBeCallableWith(h.select.value("b"))
+    expect(unsafe).type.not.toBeCallableWith(h.optgroup)
+    expect(unsafe).type.not.toBeCallableWith(h.option)
+    expect(unsafe).type.not.toBeCallableWith(h.textarea)
+    const Card = Html.customElement({
+      tag: "test-card",
+      properties: { innerHTML: Schema.String, outerHTML: Schema.String }
+    })
+    expect(Card(h).prop("innerHTML", "").props({ outerHTML: "" })).type.not.toRaiseError()
+    expect(unsafe).type.not.toBeCallableWith(Card(h))
+  })
+
   it("Html.component supplies the HTML vocabulary and Html.H types reusable pure views", () => {
     const Button = <M>(h: Html.H<M>, message: M) => {
       expect(h.props).type.toBe<unknown>()
@@ -849,7 +876,7 @@ describe("Html", () => {
     >()
   })
 
-  it("role and ARIA attributes are checked by name and value, other names take any string", () => {
+  it("checks role and ARIA attributes and rejects literal lowercase on* names", () => {
     const panel = new Html.Element<Msg>("div")
     const open = false as boolean
     const name = "data-x" as string
@@ -861,7 +888,8 @@ describe("Html", () => {
         .attr("data-state", "open")
         .attr(name, "x")
         .attr("constructor", "widget")
-        .attrs({ role: "switch", "aria-checked": undefined, "x-custom": "1" })
+        .attr("ONLOAD", "ignored")
+        .attrs({ role: "switch", "aria-checked": undefined, "x-custom": "1", OnClick: "ignored" })
         .attrs({} as Record<string, string>)
     ).type.toBe<Html.Element<Msg>>()
     expect(panel.attr).type.not.toBeCallableWith("role", "tab-panel")
@@ -871,6 +899,11 @@ describe("Html", () => {
     expect(panel.attrs).type.not.toBeCallableWith(
       {} as { id: string } | { id: string; "aria-expaned": string }
     )
+    expect(panel.attr).type.not.toBeCallableWith("onerror", "ignored")
+    expect(panel.attrs).type.not.toBeCallableWith({ id: "a", onclick: "ignored" })
+    const widget = Html.customElement({ tag: "x-widget" })({} as Html.H<Msg>)
+    expect(widget.attr).type.not.toBeCallableWith("once", "yes")
+    expect(widget.attrs).type.not.toBeCallableWith({ "on-tap": "yes" })
   })
 
   it("ref Commands add nothing to a component's requirements", () => {

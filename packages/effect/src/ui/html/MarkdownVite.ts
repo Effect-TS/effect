@@ -26,18 +26,25 @@
  *   islands: { Counter: Schema.Struct({ label: Schema.optionalKey(Schema.String) }) }
  * })
  *
- * const compiled = plugin.transform("---\ntitle: Hello\n---\n\n::Counter", "/posts/hello.md")
+ * const compiled = await plugin.transform("---\ntitle: Hello\n---\n\n::Counter", "/posts/hello.md")
  * compiled?.code.split("\n")[1] // => 'export const frontmatter = {"title":"Hello"}'
  * ```
  *
  * @stability experimental
  * @since 4.2.0
  */
+import { Buffer } from "node:buffer"
+import { createHash } from "node:crypto"
 import * as path from "node:path"
+import * as Effect from "../../Effect.ts"
 import * as PathFilter from "../../PathFilter.ts"
+import { cssProperty } from "./internal/cssProperty.ts"
 import { checkOptions, hasFrontmatter, parseDocument } from "./internal/markdown.ts"
 import * as Markdown from "./Markdown.ts"
 import * as MarkdownParser from "./MarkdownParser.ts"
+
+type Style = string | Readonly<Record<string, string | undefined>>
+type Lines = ReadonlyArray<ReadonlyArray<readonly [text: string, style: Style]>>
 
 /**
  * Configures the shared island vocabulary and frontmatter validation for
@@ -48,6 +55,13 @@ import * as MarkdownParser from "./MarkdownParser.ts"
  *
  * `parseFrontmatter` replaces the flat `key: value` format for every file, as
  * in `MarkdownParser.Options`. It runs only at build time.
+ *
+ * `highlight` may return lines of text and style pairs synchronously or
+ * asynchronously. Return a class name for your own stylesheet, a record of
+ * trusted CSS declarations for Vite to bundle, or an empty string for plain
+ * text. Property names can be camelCase, as in `.style`, or kebab-case.
+ * Return `undefined` to skip a block. The text must match the code exactly
+ * when lines are joined with a newline.
  *
  * `positions` adds the source position of every block and list item to the
  * emitted document, for example to link a section to its lines in a repository.
@@ -68,6 +82,7 @@ export interface Options {
     | MarkdownParser.FrontmatterDefinition
     | ReadonlyArray<FrontmatterRule>
     | undefined
+  readonly highlight?: ((codeBlock: Markdown.CodeBlock) => Lines | undefined | Promise<Lines | undefined>) | undefined
   readonly positions?: boolean | undefined
   readonly parseFrontmatter?: MarkdownParser.Options["parseFrontmatter"]
 }
@@ -101,11 +116,14 @@ export interface FrontmatterRule {
  */
 export interface Plugin {
   readonly name: string
+  readonly sharedDuringBuild: true
+  readonly resolveId: (source: string) => string | undefined
+  readonly load: (id: string) => string | undefined
   readonly configResolved: (config: { readonly root: string }) => void
   readonly transform: (
     source: string,
     id: string
-  ) => TransformResult | undefined
+  ) => Promise<TransformResult> | undefined
 }
 
 /**
@@ -150,7 +168,7 @@ export interface TransformResult {
  * })
  * plugin.configResolved({ root: "/site" })
  *
- * const compiled = plugin.transform("---\ntitle: About\n---", "/site/src/content/blog/README.md")
+ * const compiled = await plugin.transform("---\ntitle: About\n---", "/site/src/content/blog/README.md")
  * compiled?.code.split("\n")[1] // => 'export const frontmatter = {"title":"About"}'
  * ```
  *
@@ -159,7 +177,7 @@ export interface TransformResult {
  * @since 4.2.0
  */
 export const markdown = (options: Options = {}): Plugin => {
-  const { frontmatter, inlineIslands, islands, parseFrontmatter, positions } = options
+  const { frontmatter, highlight, inlineIslands, islands, parseFrontmatter, positions } = options
   const rules = isRules(frontmatter)
   const staticOptions: MarkdownParser.Options = rules
     ? { islands, inlineIslands, parseFrontmatter, positions }
@@ -167,31 +185,75 @@ export const markdown = (options: Options = {}): Plugin => {
   checkOptions(staticOptions)
   const optionsFor = rules ? selectByPath(frontmatter, staticOptions) : undefined
   let root = path.resolve()
+  const compile = async (source: string, id: string): Promise<TransformResult> => {
+    const { document, frontmatter, problems } = parseDocument(
+      source,
+      optionsFor === undefined ? staticOptions : optionsFor(root, source, id)
+    )
+    if (problems.length > 0) throw new MarkdownParser.ParseError(problems[0])
+    const styles = new Map<string, string>()
+    const result = highlight === undefined ? document : await Effect.runPromise(
+      Markdown.highlight(document, (block) =>
+        Effect.promise(async () => {
+          const lines = await highlight(block)
+          return lines?.map((line) => line.map(([text, style]) => [text, className(style, styles)] as const))
+        }))
+    )
+    const imports = Array.from(styles, ([declarations, name]) => {
+      const css = Buffer.from(`.${name}{${declarations}}`).toString("base64url")
+      return `import "${stylePrefix}${css}.css"\n`
+    }).join("")
+    const fields = frontmatter === undefined ? "undefined" : JSON.stringify(frontmatter.raw)
+    return {
+      code: `${imports}export default ${
+        JSON.stringify(Markdown.encodeDocument(result))
+      }\nexport const frontmatter = ${fields}\n`,
+      map: null
+    }
+  }
+  // Vite transforms each module in both environments. Keep just the latest
+  // source per id and share the in-flight result as well.
+  const cache = new Map<string, { source: string; result: Promise<TransformResult> }>()
   return {
     name: "effect-ui-markdown",
+    sharedDuringBuild: true,
     configResolved(config) {
       root = config.root
     },
+    resolveId(source) {
+      if (source.startsWith(stylePrefix)) return "\0" + source
+    },
+    load(id) {
+      if (id.startsWith("\0" + stylePrefix)) {
+        return Buffer.from(id.slice(stylePrefix.length + 1, -4), "base64url").toString()
+      }
+    },
     transform(source, id) {
-      if (!id.endsWith(".md")) {
-        return undefined
-      }
-      const { document, frontmatter: parsedFrontmatter, problems } = parseDocument(
-        source,
-        optionsFor === undefined ? staticOptions : optionsFor(root, source, id)
-      )
-      if (problems.length > 0) {
-        throw new MarkdownParser.ParseError(problems[0])
-      }
-      const fields = parsedFrontmatter === undefined ? "undefined" : JSON.stringify(parsedFrontmatter.raw)
-      return {
-        code: `export default ${
-          JSON.stringify(Markdown.encodeDocument(document))
-        }\nexport const frontmatter = ${fields}\n`,
-        map: null
-      }
+      if (!id.endsWith(".md")) return
+      const cached = cache.get(id)
+      if (cached?.source === source) return cached.result
+      const result = compile(source, id)
+      cache.set(id, { source, result })
+      result.catch(() => cache.delete(id))
+      return result
     }
   }
+}
+
+const stylePrefix = "virtual:effect/ui/markdown/"
+
+const className = (style: Style, styles: Map<string, string>): string => {
+  if (typeof style === "string") return style
+  const declarations = Object.keys(style).sort()
+    .filter((key) => style[key] !== undefined)
+    .map((key) => `${cssProperty(key)}:${style[key]}`).join(";")
+  if (!declarations) return ""
+  let name = styles.get(declarations)
+  if (name === undefined) {
+    name = "md-" + createHash("sha256").update(declarations).digest("base64url").slice(0, 10)
+    styles.set(declarations, name)
+  }
+  return name
 }
 
 const isRules = (

@@ -10,9 +10,9 @@ const directory = Path.resolve(import.meta.dirname, "..")
 const manifest = JSON.parse(Fs.readFileSync(Path.join(directory, "package.json"), "utf8"))
 
 // Dev dependencies here, so projects get the versions the repository's checks
-// pass with. scripts/stack-chains.mjs needs rolldown.
+// pass with.
 const tools = Object.fromEntries(
-  ["@effect/tsgo", "dprint", "oxlint", "oxlint-tsgolint", "rolldown", "typescript"].map((
+  ["@effect/tsgo", "dprint", "oxlint", "oxlint-tsgolint", "typescript"].map((
     name
   ) => [name, manifest.devDependencies[name]])
 )

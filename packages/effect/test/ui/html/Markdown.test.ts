@@ -102,6 +102,41 @@ const render = (
     { budget: 0 }
   ).pipe(Effect.map(({ html }) => withoutMarkers(html)))
 
+describe("highlight", () => {
+  it.effect("merges adjacent styles while preserving blank lines for custom views", () =>
+    Effect.gen(function*() {
+      const input = parseMarkdown(lines("```ts", "ab", "", "c<&", "```"))
+      const { blocks: [block] } = yield* Markdown.highlight(input, () =>
+        Effect.succeed([[["a", "kw"], ["b", "kw"]], [], [["c", "kw"], ["<&", ""]]]))
+      assert(block._tag === "CodeBlock")
+      assert.deepStrictEqual(block.tokens, { classes: ["kw"], runs: [5, 1, 2, 0] })
+      assert.deepStrictEqual(Markdown.codeLines(block), [[["ab", "kw"]], [], [["c", "kw"], ["<&", ""]]])
+    }))
+
+  it.effect("renders highlighted code nested in a list, quote and island", () =>
+    Effect.gen(function*() {
+      const input = parseMarkdown(lines(":::Note", "> - ```", ">   nested", ">   ```", ":::"), {
+        islands: { Note: Schema.Struct({}) }
+      })
+      const output = yield* Markdown.highlight(input, ({ value }) => Effect.succeed([[[value, "kw"]]]))
+      const html = yield* render(output, { islands: { Note: (h, _, content) => h.aside.children(content) } })
+      assert.include(html, "<code><span class=\"kw\">nested</span></code>")
+    }))
+
+  it.effect("falls back to the entire source for malformed runs", () =>
+    Effect.gen(function*() {
+      for (const runs of [[1, 1, 0, 1, 2, 1], [3, 2], [1, 1]]) {
+        const document = Markdown.decodeDocument({
+          blocks: [{ _tag: "CodeBlock", value: "abc", language: null, meta: null, tokens: { classes: ["kw"], runs } }]
+        })
+        const block = document.blocks[0]
+        assert(block._tag === "CodeBlock")
+        assert.deepStrictEqual(Markdown.codeLines(block), [[["abc", ""]]])
+        assert.strictEqual(yield* render(document), "<div><pre><code>abc</code></pre></div>")
+      }
+    }))
+})
+
 it.layer(TestHost.layer())("view", (it) => {
   it.effect("renders default semantic block, inline, heading, and list elements", () =>
     Effect.gen(function*() {

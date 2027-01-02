@@ -201,6 +201,28 @@ describe("BrowserHost", { concurrent: false }, () => {
       Effect.ensuring(Effect.sync(() => vi.restoreAllMocks()))
     ))
 
+  it.effect("honors innerHTML properties only on HTML custom elements", () =>
+    Effect.gen(function*() {
+      const name: string = "innerHTML"
+      const Page = Html.component({
+        name: "Page",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: () => null,
+        view: (h) =>
+          h.div.prop(name, "built-in").children(
+            h.el("font-face").prop(name, "reserved"),
+            h.svg.prop(name, "svg").children(h.el("test-card").prop(name, "foreign")),
+            h.el("test-card").prop(name, "<b>custom</b>")
+          )
+      })
+      const app = yield* container
+      yield* BrowserHost.mountEffect(Page, {}, app)
+      assert.strictEqual(app.textContent, "custom")
+    }))
+
   it.effect("runs a props Effect once, so props that are an Effect stay data", () =>
     Effect.gen(function*() {
       const Lazy = Component.define({

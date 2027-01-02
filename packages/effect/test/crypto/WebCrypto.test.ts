@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as Digest from "effect/crypto/Digest"
 import * as SecureRandom from "effect/crypto/SecureRandom"
@@ -8,10 +8,12 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import { assertReason, encode, fakeSubtle } from "../utils/crypto.ts"
 
-const assertSubtleUnavailable = <A, E>(exit: Exit.Exit<A, E>) => {
+const assertSubtleUnavailable = <A, E>(exit: Exit.Exit<A, E>, fix: string) => {
   assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause), "expected a defect")
   if (Exit.isFailure(exit)) {
-    assert.include(String(Cause.squash(exit.cause)), "crypto.subtle is unavailable")
+    const message = String(Cause.squash(exit.cause))
+    assert.include(message, "crypto.subtle is unavailable")
+    assert.include(message, fix)
   }
 }
 
@@ -53,8 +55,11 @@ describe("WebCrypto", () => {
       const digest = yield* Digest.Digest
       // MD5 is pure TypeScript, so it keeps working without crypto.subtle.
       assert.strictEqual(yield* digest.digestHex(Digest.md5, encode("abc")), "900150983cd24fb0d6963f7d28e17f72")
-      assertSubtleUnavailable(yield* Effect.exit(digest.digest(Digest.sha256, encode("abc"))))
-      assertSubtleUnavailable(yield* Effect.exit(digest.digestHex(Digest.sha256, encode("abc"))))
+      const exit = Effect.exit(digest.digest(Digest.sha256, encode("abc")))
+      assertSubtleUnavailable(yield* exit, "WebCrypto.layer")
+      assertSubtleUnavailable(yield* Effect.exit(digest.digestHex(Digest.sha256, encode("abc"))), "WebCrypto.layer")
+      vi.stubGlobal("isSecureContext", false)
+      assertSubtleUnavailable(yield* Effect.ensuring(exit, Effect.sync(() => vi.unstubAllGlobals())), "HTTPS")
     }).pipe(
       Effect.provide(Digest.layerWebCrypto),
       // A Crypto object without subtle, as in an insecure browser context.

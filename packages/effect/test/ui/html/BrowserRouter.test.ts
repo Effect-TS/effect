@@ -684,27 +684,35 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(90)
     }).pipe(Effect.scoped))
 
-  /**
-   * Stands in for web fonts that load when `load` is called, with fallback fonts leaving the page
-   * 1972 px of scroll until then. Happy DOM has no layout or FontFaceSet.
-   */
-  const loadingFonts = Effect.gen(function*() {
+  /** Limits the page to 1972 px of scroll until `grow` is called. Happy DOM has no layout. */
+  const shortPage = Effect.gen(function*() {
     let maxY = 1972
     const scrollTo = window.scrollTo.bind(window)
     const clamp = vi.spyOn(window, "scrollTo").mockImplementation(
       ((x: number, y: number) => scrollTo(x, Math.min(y, maxY))) as typeof window.scrollTo
     )
+    yield* Effect.addFinalizer(() => Effect.sync(() => clamp.mockRestore()))
+    return () => {
+      maxY = Infinity
+    }
+  })
+
+  /**
+   * Stands in for web fonts that load when `load` is called, with fallback fonts leaving the page
+   * short until then. Happy DOM has no FontFaceSet.
+   */
+  const loadingFonts = Effect.gen(function*() {
+    const grow = yield* shortPage
     let resolve!: () => void
     const fonts = { status: "loading", ready: new Promise<void>((f) => (resolve = f)) }
     Object.defineProperty(document, "fonts", { configurable: true, value: fonts })
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        clamp.mockRestore()
         delete (document as { fonts?: unknown }).fonts
       })
     )
     return () => {
-      maxY = Infinity
+      grow()
       fonts.status = "loaded"
       resolve()
       return tick
@@ -741,6 +749,32 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* load()
       expect(window.scrollY).toBe(1972)
     }).pipe(Effect.scoped))
+
+  it.effect("finishes a short reload scroll once late content grows the page", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/")
+      yield* reload
+      window.scrollTo(0, 3000)
+      const grow = yield* shortPage
+      const { app } = yield* reload
+      assert.strictEqual(window.scrollY, 1972)
+      grow()
+      app.append("late")
+      yield* tick
+      assert.strictEqual(window.scrollY, 3000)
+    }))
+
+  it.effect("leaving during a short Back scroll keeps the saved position", () =>
+    Effect.gen(function*() {
+      const load = yield* backWhileFontsLoad
+      window.history.forward()
+      yield* tick
+      yield* load()
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.scrollY, 2000)
+    }))
 
   it.effect("a redirect reusing its route object announces only after the new visit settles", () =>
     Effect.gen(function*() {

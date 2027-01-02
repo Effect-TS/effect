@@ -3,7 +3,7 @@ import * as transitionRun from "../../internal/transitionRun.ts"
 import type * as View from "../../View.ts"
 import type * as Html from "../Html.ts"
 import * as documentHead from "./documentHead.ts"
-import { attributeName, isCustomTag } from "./elements.ts"
+import { attributeName, htmlOf, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
@@ -1009,6 +1009,10 @@ export const makeHost = (
       if (tag.length === 4 && tag.toLowerCase() === "form") form(element)
       return element
     },
+    patchContent(node, previous, props) {
+      const html = htmlOf(props)
+      if (html !== htmlOf(previous)) (node as Element).innerHTML = html ?? ""
+    },
     form,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {
@@ -1155,6 +1159,10 @@ export const makeHost = (
         if (name === "value" && !isComposing(node)) edits.delete(node)
         return
       }
+      if (
+        (name === "innerHTML" || name === "outerHTML") &&
+        (element.namespaceURI !== HTML || !isCustomTag(element.localName))
+      ) return
       // Writing `""` would still navigate, so the reflected attribute goes.
       if (url.blockedProperty(element.localName, name, value)) {
         element.removeAttribute(name.toLowerCase())

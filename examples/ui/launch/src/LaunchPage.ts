@@ -393,7 +393,7 @@ export const LaunchPage = Html.component({
                         "[tr:last-child>&]:border-b-0"
                       )
                       .children(content),
-                CodeBlock: (h, { value }) =>
+                CodeBlock: (h, codeBlock) =>
                   h.pre
                     .class(
                       block,
@@ -401,7 +401,7 @@ export const LaunchPage = Html.component({
                       "text-code wrap-anywhere whitespace-pre-wrap",
                       "[font-variant-ligatures:none]"
                     )
-                    .children(h.code.children(value)),
+                    .children(Markdown.code(h, codeBlock)),
                 ...inline
               },
               islands: Markdown.islandsFor(Islands, {

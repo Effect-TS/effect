@@ -3,7 +3,8 @@ import type * as Component from "../Component.ts"
 import type * as MessageLog from "../MessageLog.ts"
 import * as Kernel from "./kernel.ts"
 import { boundOf } from "./queryCore.ts"
-import { record as sharedRecord } from "./shared.ts"
+import { readsOf, record as sharedRecord } from "./shared.ts"
+import type { Providing, Reading } from "./sharedRun.ts"
 
 /** @internal */
 export interface Recording {
@@ -36,8 +37,8 @@ export const make = (
 ): Recording => {
   const numbers = new WeakMap<Kernel.Instance, number>()
   const seqs = new WeakMap<Kernel.Instance, number>()
-  // Pending render cause: positive seq for model/props, negative for queries,
-  // zero for distinct query origins. Model/props take precedence. Seqs start
+  // Pending render cause: positive seq for model/props and external deliveries,
+  // negative for queries and bindings, zero for distinct weak origins. Seqs start
   // at 1; rendering restores positive seqs and omits zero from the log.
   const causes = new WeakMap<Kernel.Instance, number>()
   const outer: Array<number | Starting | undefined> = []
@@ -105,6 +106,13 @@ export const make = (
     }
     return undefined
   }
+  const inputChanged = (inst: Kernel.Instance, cause: number | undefined) => {
+    // The first render emits no Render to consume a cause.
+    if (cause === undefined || inst.rendered === undefined) return
+    const was = causes.get(inst)
+    if (was === undefined) causes.set(inst, -cause)
+    else if (was < 0 && was !== -cause) causes.set(inst, 0)
+  }
   const record: Kernel.Recorder = (inst, draft) => {
     switch (draft._tag) {
       case "Render": {
@@ -124,10 +132,31 @@ export const make = (
       }
     }
     if (!log.enabled) return
+    const cause = origin
+    if (draft._tag === "SharedChanged" || draft._tag === "SharedReleased") {
+      const providing = inst.providing as Providing
+      const changed = draft._tag === "SharedChanged"
+      if (!changed && providing.source === undefined) return
+      const next = number()
+      for (const reader of providing.readers) {
+        if (reader.rendered !== undefined) causes.set(reader, next)
+      }
+      const key = (inst.component as unknown as { readonly definition: Component.SharedKey.Any }).definition
+      log.record(
+        {
+          ...draft,
+          ...stamp(cause, next),
+          name: key.name,
+          ...(changed ? { sharesSchema: key.sharesSchema } : undefined),
+          // A source is identified by its first value, independent of component numbering.
+          source: providing.source ??= next
+        } as MessageLog.SharedChanged | MessageLog.SharedReleased
+      )
+      return next
+    }
+    const next = number()
     let instance = numbers.get(inst)
     if (instance === undefined) numbers.set(inst, instance = born++)
-    const cause = origin
-    const next = number()
     const entry: Record<string, unknown> = {
       ...draft,
       ...stamp(cause, next),
@@ -149,6 +178,8 @@ export const make = (
         entry.sends = draft.sends ?? []
         if (inst.look !== undefined) {
           entry.shared = sharedRecord(inst.component as never, inst.look)
+          const sources = (inst.reading as Reading | undefined)?.sources
+          if (sources !== undefined) entry.sources = sources
         }
         if (
           (inst.component as unknown as Component.Any).definition.collects !==
@@ -162,12 +193,19 @@ export const make = (
         seqs.set(inst, next)
         break
       }
-      // A mounting instance's first render emits no `Render` to consume a cause.
+      case "SharedBound": {
+        const reading = inst.reading as Reading
+        const sources: Record<string, number> = {}
+        for (const read of readsOf((inst.component as unknown as Component.Any).definition)) {
+          const source = (reading.providers.get(read.key)?.providing as Providing | undefined)?.source
+          if (source !== undefined) sources[read.name] = source
+        }
+        entry.sources = reading.sources = sources
+        inputChanged(inst, origin)
+        break
+      }
       case "QueryChanged": {
-        if (origin === undefined || inst.rendered === undefined) break
-        const was = causes.get(inst)
-        if (was === undefined) causes.set(inst, -origin)
-        else if (was < 0 && was !== -origin) causes.set(inst, 0)
+        inputChanged(inst, origin)
         break
       }
       case "PropsChanged": {

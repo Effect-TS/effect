@@ -3214,6 +3214,36 @@ SchemaParser.makeEffect(schema)({})
 // { a: 0 }
 ```
 
+## Converting Constructor Input
+
+Use `Schema.withConstructorInput` to let the constructor of a declared type, such as `URL` or your own `Schema.declare` schema, accept raw input as well as an instance. Pass any codec that decodes to the declared type and requires no services.
+
+**Example** (Accepting a string for a URL field)
+
+```ts
+import { Schema } from "effect"
+
+const Link = Schema.Struct({
+  url: Schema.URL.pipe(Schema.withConstructorInput(Schema.URLFromString))
+})
+
+console.log(Link.make({ url: "https://effect.website" }).url instanceof URL)
+// true
+
+// Existing instances are kept
+const url = new URL("https://effect.website")
+console.log(Link.make({ url }).url === url)
+// true
+
+// Type guards, decoding and encoding are unchanged
+console.log(Schema.is(Link)({ url: "https://effect.website" }))
+// false
+```
+
+The converted value is still validated against the schema and its checks. Schemas with type parameters, such as `Schema.Option(...)` and classes, are not supported. If the codec is asynchronous, use `makeEffect` instead of `make`.
+
+This API is unstable and may change in a minor release.
+
 # Transformations
 
 Transformations convert values from one type to another during decoding or encoding. They are standalone, reusable objects you compose with schemas.

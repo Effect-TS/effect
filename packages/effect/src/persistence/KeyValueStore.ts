@@ -416,12 +416,38 @@ const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
  * `clear` removes the directory recursively, so it must not be shared with
  * unrelated data.
  *
+ * The platform's default permissions may let other users read stored values.
+ *
+ * - `fileMode` sets permissions for new files. Existing files keep their
+ *   permissions until the next write, when the store applies `fileMode`
+ *   before writing the new content.
+ * - `directoryMode` applies when the layer creates the directory and when
+ *   `clear` recreates it. The layer leaves existing directories unchanged.
+ *
+ * These modes only restrict access on file systems that enforce POSIX mode
+ * bits. On Windows, access depends on ACLs, which these options do not change.
+ *
+ * **Example** (Storing secrets with owner-only POSIX permissions)
+ *
+ * ```ts import.meta.vitest
+ * import { KeyValueStore } from "effect/persistence"
+ *
+ * const SecretsLayer = KeyValueStore.layerFileSystem("./secrets", {
+ *   fileMode: 0o600,
+ *   directoryMode: 0o700
+ * })
+ * ```
+ *
  * @stability unstable
  * @category layers
  * @since 4.0.0
  */
 export const layerFileSystem = (
-  directory: string
+  directory: string,
+  options?: {
+    readonly fileMode?: number | undefined
+    readonly directoryMode?: number | undefined
+  } | undefined
 ): Layer.Layer<KeyValueStore, PlatformError, FileSystem.FileSystem | Path.Path> =>
   Layer.effect(KeyValueStore)(Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
@@ -441,8 +467,27 @@ export const layerFileSystem = (
         )
         : f(path.join(directory, encodeURIComponent(key)))
 
+    const fileMode = options?.fileMode
+    const makeDirectory = fs.makeDirectory(directory, { recursive: true, mode: options?.directoryMode })
+    const writeFile = (path: string, value: string | Uint8Array) =>
+      typeof value === "string"
+        ? fs.writeFileString(path, value, { mode: fileMode })
+        : fs.writeFile(path, value, { mode: fileMode })
+    // The mode passed to a write only applies to new files, so existing files
+    // are changed first to never expose the new content under the old mode.
+    const write = fileMode === undefined ?
+      writeFile :
+      (path: string, value: string | Uint8Array) =>
+        fs.chmod(path, fileMode).pipe(
+          Effect.catchTag(
+            "PlatformError",
+            (cause) => cause.reason._tag === "NotFound" ? Effect.void : Effect.fail(cause)
+          ),
+          Effect.andThen(writeFile(path, value))
+        )
+
     if (!(yield* fs.exists(directory))) {
-      yield* fs.makeDirectory(directory, { recursive: true })
+      yield* makeDirectory
     }
 
     return make({
@@ -481,7 +526,7 @@ export const layerFileSystem = (
       set: (key: string, value: string | Uint8Array) =>
         withKeyPath("set", key, (path) =>
           Effect.mapError(
-            typeof value === "string" ? fs.writeFileString(path, value) : fs.writeFile(path, value),
+            write(path, value),
             (cause) =>
               new KeyValueStoreError({
                 method: "set",
@@ -514,7 +559,7 @@ export const layerFileSystem = (
       clear: Effect.mapError(
         Effect.andThen(
           fs.remove(directory, { recursive: true }),
-          fs.makeDirectory(directory, { recursive: true })
+          makeDirectory
         ),
         (cause) =>
           new KeyValueStoreError({

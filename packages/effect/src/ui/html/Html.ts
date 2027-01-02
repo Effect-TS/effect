@@ -38,7 +38,12 @@
  *
  * The server renders attributes and the controlled properties only. Other
  * properties are set in the browser, so set what the served HTML needs, such
- * as `hidden` or `disabled`, with `attr`.
+ * as `hidden` or `disabled`, with `attr`. Built-in HTML and SVG elements
+ * ignore `innerHTML` and `outerHTML` in `prop` and `props`. Pass strings
+ * as children for escaped text. Prefer structured views for
+ * [highlighted search excerpts and code](https://github.com/Effect-TS/effect/blob/main/ai-docs/src/90_ui/09_server/40_highlighted-text.ts).
+ * For a producer that only supplies HTML, sanitize untrusted output before
+ * passing it to {@link innerHtmlUnsafe}.
  *
  * A `dialog` is closed, open, or open as a modal: `.open(b)` and `.modal(b)`
  * set the same state, and the last call wins. A modal's close requests, such
@@ -55,8 +60,8 @@
  *
  * `attr` and `attrs` check `role` against `AriaRole`, and `aria-*` names
  * and values against `AriaAttributes`, so `role="tab-panel"` or
- * `aria-checked="yes"` doesn't compile. Other names take any string. Write a
- * boolean state as `${open}`.
+ * `aria-checked="yes"` doesn't compile. They also reject literal names
+ * starting with lowercase `on`. Write a boolean state as `${open}`.
  *
  * SVG tags have builders of their own, such as `h.svg`, `h.path` and
  * `h.circle`, with `id`, `class`, `style`, events and children as on HTML
@@ -75,6 +80,25 @@
  * if any semicolon-separated item is blocked. These animation checks apply
  * regardless of `attributeName`. Scheme checks ignore case, ASCII controls
  * and spaces; relative URLs and other schemes pass through unchanged.
+ *
+ * The renderers never write attributes whose names start with `on` in any
+ * casing. This applies to HTML, SVG, custom elements and head tags. Use
+ * `.on(event, message)` for events. This rule also drops custom attributes
+ * such as `once` and `on-tap`. If the element exposes a corresponding
+ * property, set it with `prop` or a typed `Html.customElement` property.
+ *
+ * These checks do not sanitize markup. A helper that maps parsed markup to
+ * builder calls needs an allowlist of tags and attributes. Keep untrusted
+ * data out of the following inputs.
+ *
+ * - Tag names passed to `h.el`, which accepts `script`, `iframe`, `object`,
+ *   `embed`, `base` and `style`.
+ * - An `iframe`'s `srcdoc`. The server escapes the attribute, but the browser
+ *   parses its value as markup. Scripts can run in the page's origin unless
+ *   the frame has a `sandbox` that avoids combining `allow-scripts` with
+ *   `allow-same-origin`.
+ * - `style` values. CSS can change the page's appearance and trigger
+ *   network requests.
  *
  * **Example** (A controlled text field)
  *
@@ -1088,9 +1112,6 @@ export interface Attributes extends AriaAttributes {
   readonly [name: string]: string | undefined
 }
 
-type AttributeName<Name extends string> = Name extends `aria-${string}` ? keyof AriaAttributes
-  : Name
-
 /**
  * Index `Attributes` only for `role` and `aria-*` so custom names such as
  * `constructor` accept strings rather than inherited `Object` member types.
@@ -1105,12 +1126,11 @@ type AttributeValues<A> = {
 /** The keys of every member of `A`, where `keyof` keeps the shared ones. */
 type Keys<A> = A extends unknown ? keyof A : never
 
-type UnknownAria<A> = {
-  readonly [
-    K in Keys<A> as K extends keyof AriaAttributes ? never
-      : K extends `aria-${string}` ? K
-      : never
-  ]: never
+type InvalidAttributes<A> = {
+  readonly [K in Keys<A> & string as K extends elements.AttributeName<K> ? never : K]: Record<
+    elements.AttributeName<K>,
+    never
+  >
 }
 
 // ---------------------------------------------------------------------------
@@ -1503,6 +1523,9 @@ export class VoidElement<
   }
 }
 
+type MarkupProperty = "innerHTML" | "outerHTML"
+type BrowserProperties = Readonly<Record<string, unknown>> & Partial<Record<MarkupProperty, never>>
+
 /**
  * Adds compile-time attribute checks; runtime methods are inherited from
  * `View.ElementBuilder`.
@@ -1520,12 +1543,24 @@ export interface VoidElement<
   out Tag extends string = string
 > {
   /**
+   * Sets a browser property other than `innerHTML` or `outerHTML`.
+   *
+   * @since 4.2.0
+   */
+  prop<Name extends string>(name: Exclude<Name, MarkupProperty>, value: unknown): this
+  /**
+   * Sets browser properties other than `innerHTML` and `outerHTML`.
+   *
+   * @since 4.2.0
+   */
+  props(properties: BrowserProperties): this
+  /**
    * Sets an attribute, or removes it with `undefined`.
    *
    * @since 4.2.0
    */
   attr<Name extends string>(
-    name: AttributeName<Name>,
+    name: elements.AttributeName<Name>,
     value: AttributeValue<Name>
   ): this
   /**
@@ -1533,7 +1568,7 @@ export interface VoidElement<
    *
    * @since 4.2.0
    */
-  attrs<A extends Attributes>(attributes: A & UnknownAria<A>): this
+  attrs<A extends Attributes>(attributes: A & InvalidAttributes<A>): this
 }
 
 /**
@@ -1828,6 +1863,54 @@ export const svgTags = elements.svgTags
  */
 export type SvgTag = typeof svgTags[number]
 
+const noInnerHtml = ["iframe", "optgroup", "option", "select"] as const
+type HtmlContainer = Exclude<ContainerTag, typeof noInnerHtml[number]> | SvgTag
+
+const canContainHtml = (tag: string): boolean =>
+  !noInnerHtml.includes(tag as typeof noInnerHtml[number]) &&
+  (containerTags.includes(tag as ContainerTag) || svgTags.includes(tag as SvgTag))
+
+/**
+ * Finishes an empty built-in HTML or SVG container with the supplied markup
+ * as its entire content.
+ *
+ * **When to use**
+ *
+ * Use when a producer only supplies HTML. Prefer string children for text
+ * and [structured views](https://github.com/Effect-TS/effect/blob/main/ai-docs/src/90_ui/09_server/40_highlighted-text.ts)
+ * when the producer exposes tokens or a tree.
+ *
+ * **Details**
+ *
+ * Configure attributes, events and refs first, then call
+ * `h.div.class("prose").pipe(Html.innerHtmlUnsafe(html))`. Hydration keeps
+ * the server's nodes without comparing the markup. Supply the same HTML
+ * on both sides. A changed string replaces the contents.
+ *
+ * **Gotchas**
+ *
+ * The server emits the string verbatim. Supply well-formed markup valid
+ * inside this container and sanitize untrusted input first. The renderer's
+ * URL checks do not apply inside the string.
+ *
+ * Use managed children for `select`, `optgroup` and `option`. In a controlled
+ * select, the server rejects raw markup in wrappers that could hide options.
+ * To use raw markup inside an option's label, give the option an explicit
+ * `value` attribute so the server need not infer it from the text.
+ *
+ * @stability experimental
+ * @category combinators
+ * @since 4.2.4
+ */
+export const innerHtmlUnsafe =
+  (html: string) => <Msg, R>(builder: View.ElementBuilder<Msg, R, any, any, HtmlContainer>): View.Element<Msg, R> => {
+    const view = View.build(builder, [])
+    if (view.children.length > 0 || !canContainHtml(view.tag)) {
+      throw new Error("Html.innerHtmlUnsafe requires an empty built-in container")
+    }
+    return { ...view, props: { ...view.props, [elements.innerHtml]: html } }
+  }
+
 /**
  * Pointer, mouse, keyboard and focus events supported by SVG builders.
  *
@@ -2034,6 +2117,18 @@ export interface SvgElement<
   Node = unknown,
   Tag extends SvgTag = SvgTag
 > extends View.ContainerBuilder<Msg, R, SvgEvents, Node, Tag> {
+  /**
+   * Sets a browser property other than `innerHTML` or `outerHTML`.
+   *
+   * @since 4.2.0
+   */
+  prop<Name extends string>(name: Exclude<Name, MarkupProperty>, value: unknown): this
+  /**
+   * Sets browser properties other than `innerHTML` and `outerHTML`.
+   *
+   * @since 4.2.0
+   */
+  props(properties: BrowserProperties): this
   /**
    * Sends a message when `event` fires, as `View.ElementBuilder.on` does.
    *
@@ -2406,9 +2501,9 @@ export interface CustomElementBuilder<
    *
    * @since 4.2.0
    */
-  prop<K extends keyof Properties<P, Node> & string>(
-    name: K,
-    value: Properties<P, Node>[K]
+  prop<K extends string>(
+    name: K & keyof Properties<P, Node>,
+    value: Properties<P, Node>[K & keyof Properties<P, Node>]
   ): this
   /**
    * Sets multiple properties, as one `prop` call per key.
@@ -2607,10 +2702,8 @@ export const customElement = <
   config: CustomElementConfig<Tag, P, E>
 ): CustomElementBinding<Tag, P, E> => {
   const { tag } = config
-  if (!/^[a-z][^A-Z\s]*-[^A-Z\s]*$/.test(tag)) {
-    throw new Error(
-      `Html.customElement: "${tag}" isn't a custom element name, which starts with a lowercase letter and holds a hyphen and no uppercase letter`
-    )
+  if (!elements.isCustomTag(tag)) {
+    throw new Error(`Html.customElement: "${tag}" isn't a valid custom element name`)
   }
   const properties = config.properties ?? ({} as P)
   const events = config.events ?? ({} as E)

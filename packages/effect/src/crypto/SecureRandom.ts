@@ -258,8 +258,17 @@ export const make = (randomBytes: (size: number) => Uint8Array): SecureRandom["S
 }
 
 // `getRandomValues` throws a `QuotaExceededError` above 65,536 bytes.
-const fillRandom = (crypto: Crypto, size: number): Uint8Array => {
+const fillRandom = (
+  crypto: Crypto | undefined,
+  size: number,
+  fix = "provide an implementation with WebCrypto.layer"
+): Uint8Array => {
   const bytes = new Uint8Array(size)
+  // Zero bytes need no `crypto`.
+  if (size === 0) return bytes
+  if (crypto?.getRandomValues === undefined) {
+    throw new Error(`crypto.getRandomValues is unavailable; ${fix}`)
+  }
   for (let offset = 0; offset < size; offset += 65_536) {
     crypto.getRandomValues(bytes.subarray(offset, offset + 65_536))
   }
@@ -306,7 +315,8 @@ export const layerWebCrypto: Layer.Layer<SecureRandom> = Layer.effect(
  */
 export const randomBytesUnsafe = (size: number): Uint8Array => {
   checkSize(size)
-  return fillRandom(globalThis.crypto, size)
+  // `WebCrypto.layer` does not reach this function.
+  return fillRandom(globalThis.crypto, size, "install a polyfill on globalThis.crypto")
 }
 
 /**

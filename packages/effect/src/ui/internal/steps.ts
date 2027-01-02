@@ -167,8 +167,9 @@ export abstract class Cursor {
       engine.update(state, {
         shared: engine.withShared(engine.sharedGiven.get(state), [[provider, value]], step)
       })
-    const messages = engine.sharedMessages(this.state, provider, value)
-    if (messages.length === 0) {
+    const change = engine.sharedChange(this.state, provider, value)
+    if (change?.message === undefined) {
+      if (change !== undefined) engine.checkBefore(this.state, step, "acting")
       const state = given(withoutTransition(this.state))
       const pruned = engine.pruneSharing(state, this.module)
       if (pruned === state) {
@@ -179,11 +180,7 @@ export abstract class Cursor {
     return this.act(
       "shared",
       "message",
-      (state) =>
-        messages.reduce<engine.State<any, any, any, any>>(
-          (out, message) => engine.dispatch(out, message),
-          given(state)
-        )
+      (state) => engine.dispatch(given(state), change.message)
     )
   }
   /** A `shared` step that sent nothing: a kind that renders renders the new value, when it can. */

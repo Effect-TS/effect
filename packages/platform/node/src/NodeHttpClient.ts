@@ -240,7 +240,7 @@ export const makeUndici = Effect.gen(function*() {
             })
         })
       }),
-      Effect.map((response) => new UndiciResponse(request, response, url.href.split("#")[0]))
+      Effect.map((response) => new UndiciResponse(request, response, responseUrl(response, url)))
     )
   )
 })
@@ -250,6 +250,17 @@ interface UndiciResponseSource {
   readonly headers: Undici.Dispatcher.ResponseData["headers"]
   readonly body: Readable & { arrayBuffer(): Promise<ArrayBuffer> }
   readonly upgraded?: Duplex | undefined
+  // undici types this as `object`, but it is `null` without a redirect handler
+  readonly context?: { readonly history?: ReadonlyArray<URL> | undefined } | null | undefined
+}
+
+// The redirect handler records every URL it requested, ending with the one that
+// answered. A single entry means no redirect was followed. Before undici 8.14.1,
+// a redirect to `https://a//b/c` was recorded as `https://b/c`.
+const responseUrl = (response: UndiciResponseSource, requestUrl: URL): string => {
+  const history = response.context?.history
+  const url = history !== undefined && history.length > 1 ? history[history.length - 1] : requestUrl
+  return url.href.split("#")[0]
 }
 
 // Dispatch directly to support both upgrades and readable refusal bodies.
