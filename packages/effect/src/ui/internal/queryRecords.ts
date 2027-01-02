@@ -10,6 +10,7 @@ import { absent, compile, deleted, missing, object, type Visit, type Walk } from
 export { absent }
 type Entry = Query.Entry
 type Revision = number | string | bigint
+const maxFences = 1024
 
 export interface Entity {
   readonly name: string
@@ -109,6 +110,7 @@ interface Family {
   readonly record: Entity
   readonly rows: Map<string, Row>
   readonly fences: Map<string, Pick<Row, "barrier" | "removed" | "floor">>
+  compactedAt: number
   readonly policies: Map<string, boolean>
   readonly rules: Map<string, Set<Binding>>
 }
@@ -122,6 +124,7 @@ interface Binding {
   skeleton: any
   optimistic: any
   stale: boolean
+  authorized: boolean
 }
 interface Offer {
   readonly row: Row
@@ -210,10 +213,13 @@ const makeStore = (host: Host) => {
   const plans = new WeakMap<Entry["def"], { readonly walk: Walk; readonly root: Projection | undefined }>()
   const projections = new WeakMap<Schema.Top, Map<Entity, Walk>>()
   const denied = new Set<string>()
+  const evictedAuthorizations = new Set<string>()
   const requestKey = (def: Entry["def"], argsKey: string) => JSON.stringify([def.name, argsKey])
   const isDenied = (def: Entry["def"], argsKey: string) => denied.has(requestKey(def, argsKey))
   const deny = (def: Entry["def"], argsKey: string) => {
-    denied.add(requestKey(def, argsKey))
+    const key = requestKey(def, argsKey)
+    evictedAuthorizations.delete(key)
+    denied.add(key)
   }
   const problem = (message: string) => host.report({ _tag: "InvalidSharing", message: "[QueryRecord] " + message })
   const family = (record: Entity) => {
@@ -222,7 +228,7 @@ const makeStore = (host: Host) => {
     if (!found) {
       families.set(
         record.name,
-        found = { record, rows: new Map(), fences: new Map(), rules: new Map(), policies: new Map() }
+        found = { record, rows: new Map(), fences: new Map(), compactedAt: 0, rules: new Map(), policies: new Map() }
       )
     }
     return found
@@ -236,7 +242,8 @@ const makeStore = (host: Host) => {
     return walk
   }
   const lookup = (record: Entity, id: unknown): Row => {
-    const rows = family(record).rows
+    const group = family(record)
+    const rows = group.rows
     const key = record.key(id)
     let row = rows.get(key)
     if (!row) {
@@ -252,11 +259,12 @@ const makeStore = (host: Host) => {
           subscribers: new Map(),
           pending: new Map(),
           parked: new Map(),
-          barrier: 0,
+          barrier: group.compactedAt,
           removed: false,
-          ...family(record).fences.get(key)
+          ...group.fences.get(key)
         }
       )
+      group.fences.delete(key)
     }
     return row
   }
@@ -269,7 +277,13 @@ const makeStore = (host: Host) => {
     for (const fact of row.facts.values()) {
       if (fact.write || fact.predicted || fact.revision === undefined) barrier = Math.max(barrier, fact.commit)
     }
-    if (barrier || row.floor !== undefined) {
+    if (barrier > group.compactedAt || row.floor !== undefined || row.removed) {
+      if (group.fences.size >= maxFences) {
+        // Unknown identities may have lost an ordering or deletion barrier.
+        // Reject work started before compaction, leaving retained rows alone.
+        group.compactedAt = ++sequence.last
+        group.fences.clear()
+      }
       group.fences.set(row.key, { floor: row.floor, removed: row.removed, barrier })
     }
     group.rows.delete(row.key)
@@ -280,6 +294,7 @@ const makeStore = (host: Host) => {
     const binding = bindings.get(entry)
     if (!binding) return
     if (revoke) {
+      binding.authorized = false
       deny(entry.def, entry.argsKey)
       host.fence()
     }
@@ -293,6 +308,12 @@ const makeStore = (host: Host) => {
     const binding = bindings.get(entry)
     if (!binding) return
     clear(entry)
+    if (binding.authorized) {
+      // A late denial may outlive the successful entry. Losing proof here
+      // must err on the side of honoring the denial.
+      if (evictedAuthorizations.size >= maxFences) evictedAuthorizations.clear()
+      evictedAuthorizations.add(requestKey(entry.def, entry.argsKey))
+    }
     for (const set of binding.rules) set.delete(binding)
     bindings.delete(entry)
   }
@@ -306,8 +327,16 @@ const makeStore = (host: Host) => {
     const visit: Visit = (shape, link, prior) => {
       const record = shape.record!
       if (link.record !== record) return missing
-      const row = lookup(record, link.id)
-      if (row.removed || link.generation !== undefined && row.barrier > link.generation) return deleted
+      // Revisiting a deleted list position must not recreate an unowned row.
+      const group = family(record)
+      const key = record.key(link.id)
+      const current = group.rows.get(key)
+      const mark = current ?? group.fences.get(key)
+      if (mark?.removed || link.generation !== undefined && (mark?.barrier ?? group.compactedAt) > link.generation) {
+        return deleted
+      }
+      if (!current && !binding) return missing
+      const row = current ?? lookup(record, link.id)
       let deps = binding?.deps.get(row)
       if (binding && !deps) {
         binding.deps.set(row, deps = new Set())
@@ -436,7 +465,8 @@ const makeStore = (host: Host) => {
         token: {},
         skeleton: missing,
         optimistic: undefined,
-        stale: false
+        stale: false,
+        authorized: evictedAuthorizations.delete(requestKey(def, entry.argsKey))
       }
       bindings.set(entry, binding)
       for (const rule of policy.refetchOn ?? []) {
@@ -477,7 +507,10 @@ const makeStore = (host: Host) => {
       return change
     }
     const remove = (row: Row) => {
-      if (row.barrier > source || row.removed) return
+      if (row.barrier > source || row.removed) {
+        observed.add(row)
+        return
+      }
       remember(row, "removed")
       touch(row)
       row.removed = true
@@ -556,7 +589,7 @@ const makeStore = (host: Host) => {
           const overlaps = write ? old.writeStart > start : old.commit > start &&
             !(offer.source?.entry.live && !old.write && old.start === start)
           if (
-            (!newer && (overlaps || (offer.observation && old.write))) ||
+            (!newer && (overlaps || (offer.observation && old.writeStart > 0))) ||
             (old.predicted && old.commit > start && !write)
           ) {
             if (!same) {
@@ -722,6 +755,7 @@ const makeStore = (host: Host) => {
       binding.skeleton = missing
       binding.stale = true
     } else if (mode !== "write" && mode !== "restore") {
+      binding.authorized = true
       denied.delete(requestKey(entry.def, entry.argsKey))
     }
     if (!batch) tx.flush()
@@ -832,6 +866,8 @@ const makeStore = (host: Host) => {
 
   return {
     bind,
+    wasAuthorized: (def: Entry["def"], argsKey: string, entry: Entry | undefined) =>
+      entry ? bindings.get(entry)?.authorized : evictedAuthorizations.has(requestKey(def, argsKey)),
     deny,
     isDenied,
     reuse: (entry: Entry) => {

@@ -113,6 +113,9 @@ Use a new cache per server request, tenant and permission epoch. Give each
 persistent cache its own exclusive prefix. The shared generation is consumed
 on open and sealed on clean close. A conflicting commit discards the earlier
 generation. An interrupted session can cost a cold start. The cache releases
-unreferenced field values after idle eviction and retains ordering metadata
-for the cache lifetime. `Query.clearSuccess` revokes one request. Replace
-the cache and prefix if the principal loses access across endpoints.
+unreferenced field values after idle eviction. Each record family tracks up
+to 1,024 evicted identities. When that table fills, the cache rejects older
+in-flight responses for identities whose ordering it can no longer verify.
+A new fetch can supply them. `Query.clearSuccess` revokes one request until
+a successful fetch. Replace the cache and prefix if the principal loses
+access across endpoints.

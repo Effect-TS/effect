@@ -42,20 +42,27 @@ export const object = (shape: Shape, input: any, visit: Visit, previous?: any): 
   return shape.make(out, previous)
 }
 
-const array = (child: Walk): Walk => (input, visit, previous) => {
-  const out = []
-  let same = previous?.length === input.length
-  for (let i = 0; i < input.length; i++) {
-    const next = child(input[i], visit, previous?.[i])
-    if (next === missing) return missing
-    if (next === deleted) {
-      same = false
-      continue
+const array = (child: Walk): Walk => {
+  // The request's skeleton keeps deleted positions. Remember where survivors
+  // landed so a subsequent deletion or field update reuses the correct row.
+  const positions = new WeakMap<ReadonlyArray<unknown>, Array<number>>()
+  return (input, visit, previous) => {
+    const prior = positions.get(previous)
+    const out = []
+    let shifted: Array<number> | undefined
+    let same = previous != null
+    for (let i = 0; i < input.length; i++) {
+      const next = child(input[i], visit, previous?.[prior?.[i] ?? i])
+      if (next === missing) return missing
+      if (next === deleted) continue
+      if (i !== out.length) (shifted ??= [])[i] = out.length
+      if (next !== previous?.[out.length]) same = false
+      out.push(next)
     }
-    if (next !== previous?.[i]) same = false
-    out.push(next)
+    if (same && previous.length === out.length) return previous
+    if (shifted) positions.set(out, shifted)
+    return out
   }
-  return same ? previous : out
 }
 
 const option = (child: Walk): Walk => (input, visit, previous) => {

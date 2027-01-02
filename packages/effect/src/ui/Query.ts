@@ -7686,7 +7686,7 @@ const buildCache = (
           // Retain the denial even when the Failure itself expires or cannot decode.
           sharingRoot(def, args)
           shared!.deny(def, argsKey)
-          if (existing && !existing.recordStart) {
+          if (existing) {
             shared!.clear(existing)
             existing.result = undefined
           }
@@ -7728,9 +7728,14 @@ const buildCache = (
       afterQuiet(entry)
     }
   }
-  /** The server's fetcher ran `clearSuccess`: what this client saved goes too. */
-  const hydrateCleared = (query: string, tuple: RawTuple): void => {
-    if (tuple[1] === 2) persistence?.remove(query, tuple[0])
+  /** A server denial clears saved data unless a later client fetch authorized this request. */
+  const acceptTuple = (query: string, tuple: RawTuple): boolean => {
+    if (tuple[1] === 2) {
+      const def = queries.get(query)
+      if (def?.sharing && shared?.wasAuthorized(def, tuple[0], lookup(def, tuple[0]))) return false
+      persistence?.remove(query, tuple[0])
+    }
+    return true
   }
   const hydrate: CacheInternals["hydrate"] = (input, hydrateOptions) => {
     if (disposed) return
@@ -7751,7 +7756,7 @@ const buildCache = (
     adopting = true
     raw = parsed
     for (const [query, byKey] of raw) {
-      for (const tuple of byKey.values()) hydrateCleared(query, tuple)
+      for (const tuple of byKey.values()) if (!acceptTuple(query, tuple)) byKey.delete(tuple[0])
     }
     // Reads the cache has already seen decode at once.
     for (const name of Array.from(raw.keys())) {
@@ -7760,8 +7765,7 @@ const buildCache = (
     }
   }
   const hydrateLate: CacheInternals["hydrateLate"] = (query, tuple) => {
-    if (disposed || !isRawTuple(tuple)) return
-    hydrateCleared(query, tuple)
+    if (disposed || !isRawTuple(tuple) || !acceptTuple(query, tuple)) return
     let byKey = raw.get(query)
     if (byKey === undefined) raw.set(query, byKey = new Map())
     byKey.set(tuple[0], tuple)

@@ -669,7 +669,7 @@ it.effect("appends a page without resubmitting the first and walks both cursors 
   )))
 })
 
-it.effect("retains the latest issued unversioned Command after an equal read", () =>
+it.effect("retains the latest issued unversioned Command through an equal read and a stale observation", () =>
   Effect.gen(function*() {
     class Lookup extends Query.Service<Lookup>()("Lookup", {
       success: Staff,
@@ -681,6 +681,8 @@ it.effect("retains the latest issued unversioned Command after an equal read", (
     const newer = yield* issue()
     newer.success(QR.set(Instructor, Staff, { ...tutor, name: "Newer" }))
     yield* Lookup.get({}).pipe(Effect.provide(Lookup.toLayer(() => Effect.succeed({ ...tutor, name: "Newer" }))))
+    yield* QR.observe(Instructor, Staff, tutor)
+    assert.strictEqual((yield* view(Schedule, {}))[0].teacher.name, "Newer")
     older.success(QR.set(Instructor, Staff, { ...tutor, name: "Older" }))
     assert.strictEqual((yield* view(Schedule, {}))[0].teacher.name, "Newer")
   }).pipe(Effect.provide(services)))
@@ -791,4 +793,58 @@ it.effect("carries the server clearSuccess reuse fence into hydration", () =>
     yield* TestClock.adjust(2)
     const reused = yield* client.get(def, id, () => Effect.die("unexpected fetch"), undefined)
     assert.strictEqual(reused.title, "Piano")
+  }))
+
+it.effect("retains unrelated row identity on a later rename after deleting the first list member", () =>
+  Effect.gen(function*() {
+    const cache = Query.internals(yield* Query.Cache)
+    const c = new Detail({ ...a, id: "C", teacher: { id: "V", name: "Sue" } })
+    const initial = yield* cache.get(Query.defOf(Schedule), {}, () => Effect.succeed([a, b, c]), undefined)
+    ;(yield* issue()).success(QR.removed(Course, "A"))
+    const survivors = yield* view(Schedule, {})
+    assert.deepStrictEqual(survivors.map((r) => r.id), ["B", "C"])
+    assert.strictEqual(survivors[1], initial[2])
+    ;(yield* issue()).success(QR.set(Instructor, Staff, { id: "U", name: "May" }))
+    const renamed = yield* view(Schedule, {})
+    assert.strictEqual(renamed[0].teacher.name, "May")
+    assert.strictEqual(renamed[1], survivors[1])
+    ;(yield* issue()).success(QR.removed(Course, "B"))
+    assert.strictEqual((yield* view(Schedule, {}))[0], initial[2])
+  }).pipe(Effect.provide(services)))
+
+it.effect("keeps a later authorized fetch eligible for reuse after an older SSR denial arrives", () =>
+  Effect.gen(function*() {
+    const def = Query.defOf(Protected)
+    const server = yield* makeCache(true)
+    yield* Effect.flip(server.get(def, id, () => Effect.andThen(Query.clearSuccess, Effect.fail("denied")), undefined))
+    const tuple = server.dehydrate()[def.name][0]
+    const client = yield* makeCache()
+    client.hydrate({})
+    client.closeWindow()
+    yield* client.get(def, id, () => Effect.succeed(a), undefined)
+    yield* client.get(Query.defOf(Schedule), {}, () => Effect.succeed([a]), undefined)
+    client.hydrateLate(def.name, tuple)
+    yield* TestClock.adjust(2)
+    client.hydrateLate(def.name, tuple)
+    const value = yield* client.get(def, id, () => Effect.die("unexpected fetch"), undefined)
+    assert.strictEqual(value.title, a.title)
+  }))
+
+it.effect("rejects a read started before eviction compacted the record revision fences", () =>
+  Effect.gen(function*() {
+    const cache = yield* makeCache()
+    const def = Query.defOf(GetDetail)
+    const started = yield* Deferred.make<void>()
+    const response = yield* Deferred.make<Detail>()
+    const slow = () => Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response))
+    const reader = yield* cache.get(def, id, slow, undefined).pipe(Effect.forkScoped)
+    yield* Deferred.await(started)
+    // The cache can no longer prove whether A was among the evicted identities.
+    const rows = Array.from({ length: 1025 }, (_, i) => new Detail({ ...b, id: String(i) }))
+    yield* cache.get(Query.defOf(Schedule), {}, () => Effect.succeed(rows), undefined)
+    yield* TestClock.adjust(20)
+    yield* Deferred.succeed(response, a)
+    assert.strictEqual((yield* Fiber.await(reader))._tag, "Failure")
+    assert.strictEqual(cache.peek(def, id)._tag, "Initial")
+    assert.strictEqual((yield* cache.get(def, id, () => Effect.succeed(a), undefined)).id, "A")
   }))
