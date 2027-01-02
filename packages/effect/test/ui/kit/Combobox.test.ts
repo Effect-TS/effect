@@ -743,7 +743,9 @@ describe("Combobox", () => {
         "keydown",
         key("ArrowLeft", { selectionStart: 0, selectionEnd: 0 })
       ).expectDefaultPrevented()
-      scene.resolve(HtmlCommand.Focus, { found: true })
+      assert.strictEqual(scene.current.pending.length, 1)
+      assert.strictEqual(scene.current.pending[0]!.command.name, "Combobox.focus")
+      scene.resolve(scene.current.pending[0]!.command as never, { found: true } as never)
       scene.fire(
         input,
         "keydown",
@@ -754,7 +756,9 @@ describe("Combobox", () => {
       scene.fire(item("remove-apple"), "click", pointer("mouse")).emitted(
         picked(["grape"], "chip-remove-press")
       )
-      scene.resolve(HtmlCommand.Focus, { found: true })
+      assert.strictEqual(scene.current.pending.length, 1)
+      assert.strictEqual(scene.current.pending[0]!.command.name, "Combobox.focus")
+      scene.resolve(scene.current.pending[0]!.command as never, { found: true } as never)
       scene.props({
         ...base,
         multiple: true,

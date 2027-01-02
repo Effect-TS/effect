@@ -1,4 +1,5 @@
 import * as Effect from "../../../Effect.ts"
+import * as Option from "../../../Option.ts"
 import * as Queue from "../../../Queue.ts"
 import * as Schema from "../../../Schema.ts"
 import * as Stream from "../../../Stream.ts"
@@ -6,7 +7,9 @@ import * as Command from "../../Command.ts"
 import type * as Component from "../../Component.ts"
 import * as Html from "../../html/Html.ts"
 import * as HtmlCommand from "../../html/HtmlCommand.ts"
+import { onCommit } from "../../internal/services.ts"
 import * as Mount from "../../Mount.ts"
+import * as Renderer from "../../Renderer.ts"
 import * as UiSchema from "../../UiSchema.ts"
 import * as View from "../../View.ts"
 import * as ListNavigation from "../ListNavigation.ts"
@@ -27,7 +30,18 @@ import {
 } from "./attributes.ts"
 import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./blocker.ts"
 import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direction.ts"
-import { byAttribute, elementOf, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
+import {
+  byAttribute,
+  composedParent,
+  elementOf,
+  focusFinal,
+  focusStaysWithin,
+  focusWith,
+  isElement,
+  isHTMLElement,
+  keepFocus,
+  trapTab
+} from "./dom.ts"
 import { textFilter } from "./filter.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
 import { methodOf, onHover, pressable, watchPointerMoves } from "./interaction.ts"
@@ -392,10 +406,55 @@ const groupsOf = <V extends string>(
   }))
 }
 
+const ownedBy = (owner: string) => (focused: Element): boolean => {
+  let at: Node | null = focused
+  while (at !== null) {
+    if (
+      isElement(at) && (
+        at.getAttribute("data-combobox-inside") === owner ||
+        at.getAttribute("data-combobox-positioner") === owner
+      )
+    ) return true
+    at = composedParent(at)
+  }
+  return false
+}
+
+const FocusCombobox: Command.Factory<
+  { readonly ref: Renderer.Ref<any> },
+  HtmlCommand.Found
+> = Command.make(
+  "Combobox.focus",
+  { args: { ref: Renderer.Ref }, [onCommit]: true } as {
+    readonly args: { readonly ref: typeof Renderer.Ref }
+  },
+  ({ ref }) =>
+    Renderer.Refs.use((refs) =>
+      Effect.gen(function*() {
+        const target = yield* refs.lookup(ref)
+        if (Option.isNone(target)) return { found: false }
+        const element = target.value as globalThis.Element
+        const owner = isElement(element)
+          ? element.getAttribute("data-combobox-inside")
+          : null
+        if (owner !== null && !focusStaysWithin(element, ownedBy(owner))) {
+          return { found: true }
+        }
+        yield* Html.Host.useSync((host) => host.focus(element, {}))
+        return { found: true }
+      })
+    )
+)
+
 const focus = <E>(
   step: Step<E>,
   ref: typeof Input | typeof Trigger | typeof Chip
 ): Step<E> => step.run(HtmlCommand.Focus.make({ ref }).pipe(Command.asNoop))
+
+const focusWithin = <E>(
+  step: Step<E>,
+  ref: typeof Input | typeof Trigger | typeof Chip
+): Step<E> => step.run(FocusCombobox.make({ ref }).pipe(Command.asNoop))
 
 const picked = <E, V extends string>(
   step: Step<E>,
@@ -740,7 +799,7 @@ const removeChip = <E, V extends string>(
     kept,
     reason
   ).evolve({ removing: { value, label: itemOf(props, value)?.label ?? value } })
-  return reason === "chip-remove-press" ? focus(removed, Input) : removed
+  return reason === "chip-remove-press" ? focusWithin(removed, Input) : removed
 }
 
 const hover = <E, V extends string>(
@@ -777,7 +836,7 @@ const pressInputKey = <E, V extends string>(
         }
       }
       return chips && values.length > 0
-        ? focus(step, Chip.at(values[values.length - 1]!))
+        ? focusWithin(step, Chip.at(values[values.length - 1]!))
         : step
     }
     case "Enter":
@@ -1378,7 +1437,7 @@ export const make = <P, E, V extends string = string>(
       if (props.disabled === true) return $.model
       if (key === "ArrowDown" || key === "ArrowUp") {
         const opened = open($, props, "list-navigation", "keyboard", key)
-        return props.inputInPopup === true ? opened : focus(opened, Input)
+        return props.inputInPopup === true ? opened : focusWithin(opened, Input)
       }
       if (props.readOnly === true) return $.model
       const values = valuesOf(props)
@@ -1872,7 +1931,7 @@ export const make = <P, E, V extends string = string>(
     })
 
     const chipPart = p.part("div", (b, value: V) =>
-      b.ref(Chip.at(value))
+      inside(b).ref(Chip.at(value))
         .attrs({
           tabindex: "-1",
           "aria-keyshortcuts": disabled || readOnly

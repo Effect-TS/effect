@@ -208,9 +208,7 @@ import * as Stream from "../../Stream.ts"
 import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
-import * as HtmlCommand from "../html/HtmlCommand.ts"
 import * as Mount from "../Mount.ts"
-import * as Renderer from "../Renderer.ts"
 import * as Subscription from "../Subscription.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
@@ -223,6 +221,7 @@ import {
   CalendarGridKey,
   CalendarGridModel,
   CalendarGridPropsFields,
+  CalendarRootRef,
   CalendarSystem,
   type CalendarWeekdayName,
   type CalendarWindow,
@@ -251,6 +250,7 @@ import {
   windowOf
 } from "./internal/calendar.ts"
 import { rightToLeft, TrackDirection } from "./internal/direction.ts"
+import { FocusWithin } from "./internal/focus.ts"
 
 /**
  * Short and long localized names for a day of the week in `Calendar`.
@@ -367,8 +367,6 @@ const disabledWhileFocused = Subscription.make(
   "disabledWhileFocused",
   Stream.make(CalendarMessage.BlurredDay())
 )
-
-const CalendarRootRef = Renderer.ref("CalendarRoot")
 
 const shownOf = (props: CalendarProps) => ({
   shownMonth: startOfMonth(props.month, props.calendar),
@@ -561,8 +559,9 @@ export const Calendar = Html.component({
       // Focus the stable root before replacing the day to avoid focus
       // falling to `<body>` and marking an enclosing Field touched.
       return $.run(
-        HtmlCommand.Focus.make({
+        FocusWithin.make({
           ref: CalendarRootRef,
+          within: CalendarRootRef,
           options: { preventScroll: true }
         }).pipe(Command.map(() => CalendarMessage.ParkedFocus({ date })))
       )

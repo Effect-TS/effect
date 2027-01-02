@@ -141,6 +141,7 @@ import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, flag, type Keyed, separatorAttrs } from "./internal/attributes.ts"
 import { type Directed, rightToLeft, TrackDirection } from "./internal/direction.ts"
+import { focusStaysWithin, isElement, showsIn } from "./internal/dom.ts"
 import { valued } from "./internal/list.ts"
 import { ToolbarKey, ToolbarShared } from "./internal/toolbar.ts"
 import * as ListNavigation from "./ListNavigation.ts"
@@ -272,6 +273,7 @@ const ToolbarModel = Schema.Struct({
 
 type ToolbarModel = typeof ToolbarModel.Type
 
+const Root = Html.ref("ToolbarRoot", "div")
 const Item = Html.ref("ToolbarItem", "button")
 
 const textField = (element: globalThis.Element): boolean =>
@@ -302,6 +304,14 @@ const FocusItem = Command.make(
         const to = yield* refs.lookup(ref)
         if (Option.isNone(to)) return
         const element = to.value as globalThis.Element
+        const root = yield* refs.lookup(Root)
+        if (
+          Option.isSome(root) && isElement(root.value) &&
+          !focusStaysWithin(
+            element,
+            (focused) => showsIn(root.value as Element, focused)
+          )
+        ) return
         yield* Html.Host.useSync((host) => {
           host.focus(element, {})
           if (textField(element)) host.select(element)
@@ -629,7 +639,7 @@ export const Toolbar = Html.component({
       orientation,
       isDisabled,
       root: p.part("div", (b) => {
-        const root = b.attrs({
+        const root = b.ref(Root).attrs({
           role: "toolbar",
           "aria-orientation": orientation,
           "data-orientation": orientation,

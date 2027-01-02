@@ -210,7 +210,13 @@ const Page = Html.component({
                     combobox.chip({
                       element: h.div.attr("data-testid", "chip-" + value),
                       value
-                    }).children(label)
+                    }).children(
+                      label,
+                      combobox.chipRemove({
+                        element: h.button.attr("data-testid", "remove-" + value),
+                        value
+                      }).children("×")
+                    )
                   ),
                   input
                 )
@@ -920,6 +926,43 @@ describe("Combobox in a document", { concurrent: false }, () => {
       keyup(input(), "Escape", { code: "Escape" })
       yield* tick
       assert.strictEqual(input().value, "")
+      assert.deepStrictEqual(root.model()?.value, [])
+    }).pipe(Effect.scoped))
+
+  it.effect("ArrowLeft onto a chip and chip removal do not steal focus moved outside, while removing a focused chip still focuses the input", () =>
+    Effect.gen(function*() {
+      const { root } = yield* mountPage({ multiple: true })
+      root.send(Message.Picked({ value: ["apple", "grape"] }))
+      yield* tick
+
+      input().focus()
+      input().setSelectionRange(0, 0)
+      keydown(input(), "ArrowLeft")
+      byId("after").focus()
+      assert.strictEqual(document.activeElement, byId("after"))
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("after"))
+
+      const removeGrape = document.querySelector<HTMLButtonElement>(
+        "[data-testid=remove-grape]"
+      )!
+      removeGrape.focus()
+      removeGrape.click()
+      byId("after").focus()
+      assert.strictEqual(document.activeElement, byId("after"))
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("after"))
+      assert.deepStrictEqual(root.model()?.value, ["apple"])
+
+      const removeApple = document.querySelector<HTMLButtonElement>(
+        "[data-testid=remove-apple]"
+      )!
+      removeApple.focus()
+      removeApple.click()
+      removeApple.blur()
+      assert.strictEqual(document.activeElement, document.body)
+      yield* tick
+      assert.strictEqual(document.activeElement, input())
       assert.deepStrictEqual(root.model()?.value, [])
     }).pipe(Effect.scoped))
 })
