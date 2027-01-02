@@ -1389,15 +1389,15 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
     if (self.replayWindow.remaining > 0) {
       return internalEffect.deliverExit(core.exitSucceed(self.replayWindow.take()!), fiber)
     }
-    const message = self.pollers.length === 0
-      ? returnable(self).poll()
-      : MutableList.Empty
-    if (message === MutableList.Empty) {
+    const subscription = returnable(self)
+    if (self.pollers.length > 0 || subscription.isEmpty()) {
       // Register in this step, so that no message can arrive after the empty
       // check. Registering can also receive a message right away.
       const next = (pollForItem(self, fiber) as any)[core.evaluate](fiber)
       return core.isExit(next) ? internalEffect.deliverExit(next as Exit.Exit<A>, fiber) : next
     }
+    // The subscription is not empty, so even `MutableList.Empty` is a message.
+    const message = subscription.poll() as A
     self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
     return internalEffect.deliverExit(core.exitSucceed(message), fiber)
   })
@@ -1515,8 +1515,10 @@ const collectBatch: <A>(batch: Batch<A>) => Effect.Effect<Array<A>> = core.makeP
   }
 })
 
-// Avoids copying `that` when `self` is empty.
+// Avoids copying `that` when `self` is empty. Never returns an empty `that`, as
+// a custom backing subscription can reuse one array for every empty poll.
 const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
+  if (that.length === 0) return self
   if (self.length === 0) return that
   for (let i = 0; i < that.length; i++) {
     self.push(that[i])
@@ -2557,6 +2559,8 @@ class UnboundedPubSubSubscription<in out A> implements PubSub.BackingSubscriptio
   }
 }
 
+const ReturnableTypeId = "~effect/PubSub/ReturnableSubscription"
+
 // Holds messages returned by interrupted batches in front of the messages of the
 // backing subscription, so that strategies hand them out first.
 class ReturnableSubscription<in out A> implements PubSub.BackingSubscription<A> {
@@ -2565,6 +2569,11 @@ class ReturnableSubscription<in out A> implements PubSub.BackingSubscription<A> 
 
   constructor(subscription: PubSub.BackingSubscription<A>) {
     this.subscription = subscription
+  }
+
+  // On the prototype, so that spreading an instance does not copy it.
+  get [ReturnableTypeId](): true {
+    return true
   }
 
   isEmpty(): boolean {
@@ -2593,19 +2602,21 @@ class ReturnableSubscription<in out A> implements PubSub.BackingSubscription<A> 
   }
 }
 
-const returnables = new WeakMap<PubSub.BackingSubscription<any>, ReturnableSubscription<any>>()
-
 // `subscribe` creates a `ReturnableSubscription`, but `Subscription` is a public
-// interface, so its backing subscription can be any implementation.
+// interface, so its backing subscription can be any implementation. Every copy of
+// this module has to find the same returned messages, so the check does not use
+// `instanceof` and the wrappers of other implementations are stored globally.
 const returnable = <A>(self: Subscription<A>): ReturnableSubscription<A> => {
   const subscription = self.subscription
-  if (subscription instanceof ReturnableSubscription) return subscription
-  let wrapped = returnables.get(subscription)
-  if (!wrapped) {
-    wrapped = new ReturnableSubscription(subscription)
-    returnables.set(subscription, wrapped)
+  if (ReturnableTypeId in subscription) return subscription as ReturnableSubscription<A>
+  const wrappers: WeakMap<PubSub.BackingSubscription<A>, ReturnableSubscription<A>> =
+    (globalThis as any)[ReturnableTypeId] ??= new WeakMap()
+  let wrapper = wrappers.get(subscription)
+  if (!wrapper) {
+    wrapper = new ReturnableSubscription(subscription)
+    wrappers.set(subscription, wrapper)
   }
-  return wrapped
+  return wrapper
 }
 
 class SubscriptionImpl<in out A> implements Subscription<A> {

@@ -1043,26 +1043,58 @@ describe("PubSub", () => {
       assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 2), [1])
     }))
 
-  it.effect("takeBetween keeps collected messages with a custom backing subscription", () =>
+  const withCustomBacking = (original: PubSub.Subscription<number>): PubSub.Subscription<number> => {
+    const backing = original.subscription
+    const empty: Array<number> = []
+    return {
+      ...original,
+      pipe: original.pipe,
+      subscription: {
+        isEmpty: () => backing.isEmpty(),
+        size: () => backing.size(),
+        poll: () => backing.poll(),
+        pollUpTo: (n) => backing.isEmpty() ? empty : backing.pollUpTo(n),
+        unsubscribe: () => backing.unsubscribe()
+      }
+    }
+  }
+
+  it.effect("takeBetween keeps collected messages when interrupted by another copy of the module", () =>
+    Effect.gen(function*() {
+      const copy = "../src/PubSub.ts?copy"
+      const Other: typeof PubSub = yield* Effect.promise(() => import(copy))
+      assert.notStrictEqual(Other.takeBetween, PubSub.takeBetween)
+      for (const custom of [false, true]) {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const original = yield* PubSub.subscribe(pubsub)
+        const subscription = custom ? withCustomBacking(original) : original
+        yield* PubSub.publish(pubsub, 1)
+        const batch = yield* Effect.forkChild(Other.takeBetween(subscription, 2, 2), { startImmediately: true })
+        yield* Fiber.interrupt(batch)
+        yield* PubSub.publish(pubsub, 2)
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 2), [1, 2])
+      }
+    }))
+
+  it.effect("takeBetween does not modify an empty array reused by a custom backing subscription", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<number>()
-      const original = yield* PubSub.subscribe(pubsub)
-      const backing = original.subscription
-      const subscription: PubSub.Subscription<number> = {
-        ...original,
-        pipe: original.pipe,
-        subscription: {
-          isEmpty: () => backing.isEmpty(),
-          size: () => backing.size(),
-          poll: () => backing.poll(),
-          pollUpTo: (n) => backing.pollUpTo(n),
-          unsubscribe: () => backing.unsubscribe()
-        }
-      }
+      const subscription = withCustomBacking(yield* PubSub.subscribe(pubsub))
+      const batch = yield* Effect.forkChild(PubSub.takeBetween(subscription, 1, 1), { startImmediately: true })
       yield* PubSub.publish(pubsub, 1)
+      assert.deepStrictEqual(yield* Fiber.join(batch), [1])
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 1), [])
+    }))
+
+  it.effect("take receives a returned message equal to MutableList.Empty", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<symbol>({ replay: 1 })
+      yield* PubSub.publish(pubsub, MutableList.Empty)
+      const subscription = yield* PubSub.subscribe(pubsub)
       const batch = yield* Effect.forkChild(PubSub.takeBetween(subscription, 2, 2), { startImmediately: true })
       yield* Fiber.interrupt(batch)
-      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 2), [1])
+      yield* PubSub.publish(pubsub, Symbol())
+      assert.strictEqual(yield* PubSub.take(subscription), MutableList.Empty)
     }))
 
   it.effect("a take that starts waiting after unsubscribe is interrupted", () =>
