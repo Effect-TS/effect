@@ -227,70 +227,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
     sessionStorage.clear()
   })
 
-  it.live("time travel paints each recorded Atom value without subscribing the copy", () =>
-    Effect.gen(function*() {
-      const count = Atom.make(0)
-      const registry = AtomRegistry.make()
-      // LayerPending separates the reader's mount from its first shared binding.
-      const Reader = Html.component({
-        name: "Reader",
-        model: Schema.Null,
-        message: Schema.Never,
-        reads: { count: UiAtom.share(count, { name: "Count", schema: Schema.Number }) }
-      }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.output(String(h.reads.count))
-      }).pipe(Component.provide(Layer.effectDiscard(Effect.never)))
-      const app = document.body.appendChild(document.createElement("div"))
-      yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
-      // The inert copy doesn't build this Layer and has no registry to read.
-      const Message = UiSchema.TaggedEnum({ Opened: {} })
-      // The init command waits for the registry Layer before mounting the reader.
-      const Open = Command.make("Open", { args: {} }, () => Effect.succeed(Message.Opened()))
-      const Live = Html.component({
-        name: "Live",
-        model: Schema.Boolean,
-        message: Message
-      }).make({
-        init: ($) => $.set(false).run(Open.make()),
-        update: () => true,
-        view: (h, open) => open ? Reader(h, { key: "reader" }) : h.span("Opening")
-      }).pipe(Component.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry)))
-      const services = yield* Layer.build(DevTools.layer({ size: 7 }))
-      yield* BrowserHost.mountEffect(Live, {}, app).pipe(Effect.provide(services))
-      for (let i = 0; i < 50 && !app.querySelector("output"); i++) yield* settle
-      assert.strictEqual(app.querySelector("output")?.textContent, "0")
-      for (const value of [1, 2, 3]) {
-        registry.set(count, value)
-        yield* settle
-        assert.strictEqual(app.querySelector("output")?.textContent, String(value))
-      }
-      const root = overlay()
-      yield* open(root)
-      yield* click(oldest(root, /Mounted$/))
-      yield* click(HtmlLocator.getByRole(root, "button", { name: "Time travel" }))
-      const shown = () => app.nextElementSibling?.querySelector("output")?.textContent
-      assert.strictEqual(shown(), "0")
-      yield* click(oldest(root, /SharedChanged/))
-      assert.strictEqual(shown(), "0")
-      assert.match(text(root.querySelector(".details")), /Count.*0/)
-      for (const value of [1, 2]) {
-        yield* click(entry(root, /SharedChanged/)[3 - value]!)
-        assert.strictEqual(shown(), String(value))
-      }
-      assert.strictEqual(registry.getNodes().get(count)?.listeners.size, 1)
-      // The reader's mount and binding have both left the buffer.
-      registry.set(count, 4)
-      registry.set(count, 5)
-      registry.set(count, 6)
-      registry.set(count, 7)
-      yield* settle
-      yield* click(oldest(root, /SharedChanged/))
-      assert.strictEqual(shown(), "1")
-    }).pipe(Effect.scoped))
-
-  it.live("time travel to a child's mount paints the shared value its Layer changed before binding", () =>
+  it.live("time travel shows each reader's first Atom value and keeps changes after eviction", () =>
     Effect.gen(function*() {
       const count = Atom.make(0)
       const registry = AtomRegistry.make()
@@ -307,7 +244,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
         }),
         () => {
           registry.set(count, 1)
-          return Layer.empty
+          return Layer.effectDiscard(Effect.never)
         }
       )
       const Parent = Html.component({ name: "Parent", ...reader }).make({
@@ -317,24 +254,54 @@ describe("DevTools overlay", { concurrent: false }, () => {
       })
       const app = document.body.appendChild(document.createElement("div"))
       yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
-      const services = yield* Layer.build(
-        Layer.merge(DevTools.layer(), Layer.succeed(AtomRegistry.AtomRegistry, registry))
-      )
-      yield* BrowserHost.mountEffect(Parent, {}, app).pipe(Effect.provide(services))
-      yield* settle
+      // The inert copy doesn't build this Layer and has no registry to read.
+      const Message = UiSchema.TaggedEnum({ Opened: {} })
+      // The init command waits for the registry Layer before mounting the reader.
+      const Open = Command.make("Open", { args: {} }, () => Effect.succeed(Message.Opened()))
+      const Live = Html.component({
+        name: "Live",
+        model: Schema.Boolean,
+        message: Message
+      }).make({
+        init: ($) => $.set(false).run(Open.make()),
+        update: () => true,
+        view: (h, open) => open ? Parent(h, { key: "reader" }) : h.span("Opening")
+      }).pipe(Component.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry)))
+      const size = 12
+      const services = yield* Layer.build(DevTools.layer({ size }))
+      yield* BrowserHost.mountEffect(Live, {}, app).pipe(Effect.provide(services))
+      for (let i = 0; i < 50 && !app.querySelector("output"); i++) yield* settle
       assert.strictEqual(app.querySelector("output")?.textContent, "1")
       registry.set(count, 2)
       yield* settle
       assert.strictEqual(app.querySelector("output")?.textContent, "2")
+
       const root = overlay()
       yield* open(root)
-      yield* click(entry(root, /Mounted$/)[0]!)
+      const [child, parent] = entry(root, /Mounted$/)
+      yield* click(parent)
       yield* click(HtmlLocator.getByRole(root, "button", { name: "Time travel" }))
-      assert.strictEqual(app.nextElementSibling?.querySelector("span")?.textContent, "0")
-      assert.strictEqual(app.nextElementSibling?.querySelector("output")?.textContent, "1")
+      const shown = (selector: string) => app.nextElementSibling?.querySelector(selector)?.textContent
+      assert.strictEqual(shown("span"), "0")
+      yield* click(oldest(root, /SharedChanged/))
+      assert.strictEqual(shown("span"), "0")
+      assert.match(text(root.querySelector(".details")), /Count.*0/)
+
+      // The child changes the Atom between its mount and first read.
+      yield* click(child)
+      assert.strictEqual(shown("span"), "0")
+      assert.strictEqual(shown("output"), "1")
       yield* click(entry(root, /SharedChanged/)[1]!)
-      assert.strictEqual(app.nextElementSibling?.querySelector("span")?.textContent, "1")
-      assert.strictEqual(app.nextElementSibling?.querySelector("output")?.textContent, "1")
+      assert.strictEqual(shown("span"), "1")
+      assert.strictEqual(shown("output"), "1")
+      assert.strictEqual(registry.getNodes().get(count)?.listeners.size, 1)
+
+      // Evict both mounts and bindings, keeping only the last writes.
+      for (let value = 3; value <= size + 1; value++) registry.set(count, value)
+      yield* settle
+      yield* click(oldest(root, /SharedChanged/))
+      assert.strictEqual(shown("span"), "2")
+      assert.strictEqual(shown("output"), "2")
     }))
 
   it.live("aligns exclusion across encodeKeys, disables paint on excluded links, and keeps evicted baselines", () =>

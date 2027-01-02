@@ -1,10 +1,10 @@
 import { Inspector } from "@effect/ui-devtools"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Redacted, Schema } from "effect"
 import { Atom, AtomRegistry } from "effect/reactivity"
 import { Command, Component, UiAtom, UiSchema } from "effect/ui"
 import * as MessageLog from "effect/ui/MessageLog"
-import { TestHost } from "effect/ui/testing"
+import { Story, TestHost } from "effect/ui/testing"
 import * as fs from "node:fs"
 
 type Entry = MessageLog.WireEntry
@@ -60,29 +60,35 @@ const load = (capture: Capture, size?: number) => {
 }
 
 describe("Inspector", () => {
-  it.effect("keeps tracking other Atom reads when one value is truncated at mount", () =>
+  it.effect("preserves readable Atom values alongside placeholders that prevent replay", () =>
     Effect.gen(function*() {
       const count = Atom.make(0)
+      const token = Atom.make(Redacted.make("private"))
       const Reader = Component.define({
         name: "Reader",
         model: Schema.Null,
         message: Schema.Never,
         reads: {
+          token: UiAtom.share(token, { name: "Token", schema: Schema.Redacted(Schema.String) }),
           text: UiAtom.share(Atom.make("x".repeat(100)), { name: "Text", schema: Schema.String }),
           count: UiAtom.share(count, { name: "Count", schema: Schema.Number })
         }
       }).make({ init: () => null, update: ($) => $.model, view: (h) => h.text(String(h.reads.count)) })
       const root = yield* TestHost.mount(Reader, {})
       const registry = yield* AtomRegistry.AtomRegistry
+      registry.set(token, Redacted.make("replacement"))
       registry.set(count, 1)
       yield* TestHost.settle
       const inspector = Inspector.make()
-      inspector.ingest(root.log().map(MessageLog.makeEncoder({ maxEntryBytes: 50 }).encode))
+      const wire = root.log().map(MessageLog.makeEncoder({ maxEntryBytes: 50 }).encode)
+      inspector.ingest(wire)
       const [session] = inspector.sessions()
       assert.deepStrictEqual(session.state(session.instances()[0].instance)?.shared, {
+        token: { "~redacted": true },
         text: { "~truncated": 102 },
         count: 1
       })
+      assert.throws(() => Story.fromLog(Reader, wire), /~redacted placeholder/)
     }).pipe(Effect.provide(TestHost.layer()), Effect.provide(AtomRegistry.layer)))
 
   it("follows Editor[n2]'s Save to the Escape that interrupted it, and back", () => {
