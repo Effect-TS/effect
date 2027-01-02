@@ -74,20 +74,18 @@ const divideTiesAwayFromZero = (numerator: bigint, denominator: bigint): bigint 
   return numerator < bigint0 ? -rounded : rounded
 }
 
-// Writes a finite number exactly as `numerator / denominator`, where `denominator` is a power of two.
-const toDyadic = (input: number): [numerator: bigint, denominator: bigint] => {
-  let denominator = bigint1
-  while (!Number.isInteger(input)) {
-    input *= 2
-    denominator *= bigint2
-  }
-  return [BigInt(input), denominator]
+// Writes a finite fractional number as `numerator / denominator` using its decimal digits, so `0.1` is exactly
+// one tenth instead of the nearest binary fraction.
+const toDecimalRatio = (input: number): [numerator: bigint, denominator: bigint] => {
+  const [digits, exponent = "0"] = String(input).split("e")
+  const [integer, fractional = ""] = digits.split(".")
+  return [BigInt(integer + fractional), bigint10 ** BigInt(fractional.length - Number(exponent))]
 }
 
-// Integer divisors truncate; fractional divisors round exactly to the nearest nanosecond like `times`.
+// Integer divisors truncate; fractional divisors round to the nearest nanosecond like `times`.
 const divideNanos = (nanos: bigint, by: number): Duration => {
   if (Number.isInteger(by)) return make(nanos / BigInt(by))
-  const [numerator, denominator] = toDyadic(by)
+  const [numerator, denominator] = toDecimalRatio(by)
   return make(
     numerator < bigint0
       ? divideTiesAwayFromZero(-nanos * denominator, -numerator)
@@ -1429,7 +1427,9 @@ export const clamp: {
  *
  * Returns `Option.none()` for zero, negative zero, or non-finite divisors.
  * For nanosecond-backed durations, integer divisors truncate toward zero and
- * fractional divisors round to the nearest nanosecond.
+ * fractional divisors round to the nearest nanosecond, with ties rounding away
+ * from zero. Fractional divisors are read as decimals, so `0.1` is exactly one
+ * tenth.
  *
  * **Example** (Safely dividing durations)
  *
@@ -1521,7 +1521,8 @@ export const divideUnsafe: {
  * **Details**
  *
  * Fractional multipliers on nanosecond-backed durations round the result to
- * the nearest nanosecond, with ties rounding away from zero. Infinite
+ * the nearest nanosecond, with ties rounding away from zero. Fractional
+ * multipliers are read as decimals, so `0.1` is exactly one tenth. Infinite
  * durations return positive infinity, negative infinity, or zero depending on
  * the multiplier sign.
  *
@@ -1547,15 +1548,8 @@ export const times: {
       onMillis: (millis) => make(millis * times),
       onNanos: (nanos) => {
         if (Number.isInteger(times)) return make(nanos * BigInt(times))
-        const nanosNumber = Number(nanos)
-        const scaled = nanosNumber * times
-        if (
-          !Number.isFinite(times) ||
-          (Number.isSafeInteger(nanosNumber) && Math.abs(scaled) <= Number.MAX_SAFE_INTEGER)
-        ) {
-          return fromNanosNumber(scaled)
-        }
-        const [numerator, denominator] = toDyadic(times)
+        if (!Number.isFinite(times)) return make(Number(nanos) * times)
+        const [numerator, denominator] = toDecimalRatio(times)
         return make(divideTiesAwayFromZero(nanos * numerator, denominator))
       },
       onInfinity: () => times > 0 ? infinity : times < 0 ? negativeInfinity : zero,
