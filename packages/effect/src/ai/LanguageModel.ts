@@ -2300,7 +2300,8 @@ const collectToolApprovals = (
 
   for (const response of responses) {
     const request = requests.get(response.approvalId)
-    if (Predicate.isNotUndefined(request)) {
+    // The provider resolves approvals of its own tool calls, so those stay in the prompt
+    if (Predicate.isNotUndefined(request) && toolCallsById.get(request.toolCallId)?.providerExecuted !== true) {
       const result: ApprovalResult = {
         ...response,
         toolCallId: request.toolCallId,
