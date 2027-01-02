@@ -813,26 +813,19 @@ describe("HtmlServer", { concurrent: false }, () => {
 
   it.effect("rejects raw options in a controlled select before serving the wrong value", () =>
     Effect.gen(function*() {
-      const Page = Html.component({
-        name: "RawOptions",
-        props: Schema.Struct({ target: Schema.Literals(["label", "before", "after"]) }),
-        model: Schema.Null,
-        message: Schema.Never
-      }).make({
-        init: () => null,
-        update: () => null,
-        view: (h) => {
-          const { target } = h.props
-          const label = h.option(h.span.pipe(Html.innerHtmlUnsafe("b")))
-          const hidden = h.div.pipe(Html.innerHtmlUnsafe("<option selected>a</option>"))
-          return h.el("SELECT").prop("value", "b").children(
-            h.option(target === "after" ? "b" : "a"),
-            target === "label" ? label : hidden
-          )
-        }
-      })
-      for (const target of ["label", "before", "after"] as const) {
-        const cause = yield* HtmlServer.renderToHtml(Page, { target }).pipe(Effect.sandbox, Effect.flip)
+      for (const target of ["label", "before", "after"]) {
+        const Page = Html.component({ name: "RawOptions", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: () => null,
+          view: (h) =>
+            h.el("SELECT").prop("value", "b").children(
+              h.option(target === "after" ? "b" : "a"),
+              target === "label"
+                ? h.option(h.span.pipe(Html.innerHtmlUnsafe("b")))
+                : h.div.pipe(Html.innerHtmlUnsafe("<option selected>a</option>"))
+            )
+        })
+        const cause = yield* HtmlServer.renderToHtml(Page, {}).pipe(Effect.sandbox, Effect.flip)
         assert.include(Cause.pretty(cause), target === "label" ? "explicit value" : "hide options")
       }
     }))
