@@ -1025,6 +1025,112 @@ describe("Channel", () => {
         }))
     }
 
+    // A source whose elements use a resource that it releases when it closes.
+    const makeResource = () => {
+      const events: Array<string> = []
+      const source = <A>(elements: Array<A>) =>
+        Channel.unwrap(Effect.as(
+          Effect.acquireRelease(Effect.void, () => Effect.sync(() => events.push("release"))),
+          Channel.fromIterable(elements)
+        ))
+      const use = Effect.never.pipe(
+        Effect.onInterrupt(() => Effect.delay(Effect.sync(() => events.push("cleanup")), "5 millis"))
+      )
+      return { events, source, use }
+    }
+
+    it.effect("mapEffect unordered - interrupts mappers before it releases an ended source", () =>
+      Effect.gen(function*() {
+        const { events, source, use } = makeResource()
+        const pull = yield* pullOnce(
+          Channel.mapEffect(
+            source([1, 2, 3, 4]),
+            (n) =>
+              n === 3
+                ? use
+                : n === 4
+                ? Effect.delay(Effect.fail("boom"), "20 millis")
+                : Effect.delay(Effect.succeed(n), `${n * 5} millis`),
+            { concurrency: 5, unordered: true }
+          )
+        )
+        assert.deepStrictEqual(events, ["cleanup", "release"])
+        // An element offered before the failure is still emitted.
+        assert.strictEqual(yield* pull, 2)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
+    it.effect("mergeAll - finalizes inner channels before it releases an ended outer source", () =>
+      Effect.gen(function*() {
+        const { events, source, use } = makeResource()
+        const pull = yield* pullOnce(
+          Channel.mergeAll(
+            source<Channel.Channel<number, string>>([
+              Channel.succeed(1),
+              Channel.fromEffect(use),
+              Channel.fromEffect(Effect.delay(Effect.fail("boom"), "20 millis"))
+            ]),
+            { concurrency: 4 }
+          )
+        )
+        assert.deepStrictEqual(events, ["cleanup", "release"])
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
+    it.effect("mergeAll - interrupts inner channels at once when its scope closes", () =>
+      Effect.gen(function*() {
+        const { events, use } = makeResource()
+        const scope = yield* Scope.make()
+        const pull = yield* Channel.toPullScoped(
+          Channel.mergeAll(Channel.fromIterable([1, 2, 3].map(() => Channel.fromEffect(use))), { concurrency: 3 }),
+          scope
+        )
+        yield* Effect.forkChild(pull)
+        yield* TestClock.adjust("1 milli")
+        const fiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+        yield* TestClock.adjust("5 millis")
+        assert.deepStrictEqual(events, ["cleanup", "cleanup", "cleanup"])
+        assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
+      }))
+
+    const withReleaseDefect = <A, E>(channel: Channel.Channel<A, E>) =>
+      Channel.unwrap(Effect.as(
+        Effect.acquireRelease(Effect.void, () => Effect.andThen(Effect.yieldNow, Effect.die("release defect"))),
+        channel
+      ))
+
+    for (
+      const [name, channel] of [
+        [
+          "mapEffect unordered - source fails",
+          Channel.mapEffect(withReleaseDefect(Channel.fail("boom")), Effect.succeed, {
+            concurrency: 2,
+            unordered: true
+          })
+        ],
+        [
+          "mapEffect unordered - mapper fails",
+          Channel.mapEffect(withReleaseDefect(Channel.succeed(1)), () => Effect.fail("boom"), {
+            concurrency: 2,
+            unordered: true
+          })
+        ],
+        [
+          "mergeAll - inner channel fails",
+          Channel.mergeAll(withReleaseDefect(Channel.succeed(Channel.fail("boom"))), { concurrency: 2 })
+        ]
+      ] as const
+    ) {
+      it.effect(`${name} - reports a defect of the source finalizer`, () =>
+        Effect.gen(function*() {
+          const cause = yield* Effect.flip(
+            Effect.sandbox(Channel.runDrain(channel as Channel.Channel<unknown, string>))
+          )
+          assert.include(Cause.pretty(cause), "boom")
+          assert.include(Cause.pretty(cause), "release defect")
+        }))
+    }
+
     it.effect("runIntoQueue - stops pulling and finalizes after the queue ends", () =>
       Effect.gen(function*() {
         const { channel, state } = makeSource()

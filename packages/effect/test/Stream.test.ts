@@ -5622,6 +5622,21 @@ describe("Stream", () => {
         strictEqual(yield* Effect.flip(Stream.runDrain(fails)), "boom")
       }))
 
+    it.effect("partitionQueue - reports a defect of the source finalizer", () =>
+      Effect.gen(function*() {
+        const exit = yield* Effect.acquireRelease(Effect.void, () => Effect.die("release defect")).pipe(
+          Effect.as(Stream.fail("boom")),
+          Stream.unwrap,
+          Stream.partitionQueue((n) => Result.succeed(n)),
+          Effect.flatMap(([passes]) => Effect.exit(Queue.take(passes))),
+          // The source has closed before the scope does
+          Effect.tap(TestClock.adjust(0)),
+          Effect.scoped,
+          Effect.exit
+        )
+        assert.deepStrictEqual(exit, Exit.die("release defect"))
+      }))
+
     it.effect("partitionQueue - values", () =>
       Effect.gen(function*() {
         const { result1, result2 } = yield* pipe(
