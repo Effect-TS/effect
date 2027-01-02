@@ -1110,6 +1110,27 @@ describe("PubSub", () => {
       assert.deepStrictEqual([first.pollUnsafe(), second.pollUnsafe()], [die, die])
     }))
 
+  it.effect("end resumes every waiting take when called while the backing subscription is polled", () =>
+    Effect.gen(function*() {
+      for (const throws of [false, true]) {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        const first = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+        const second = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+        const poll = subscription.subscription.poll
+        subscription.subscription.poll = function() {
+          const message = poll.call(this)
+          PubSub.endUnsafe(pubsub, 0)
+          if (throws) throw "boom"
+          return message
+        }
+        const die = Exit.die("boom")
+        assert.deepStrictEqual(yield* Effect.exit(PubSub.publish(pubsub, 1)), throws ? die : Exit.succeed(true))
+        assert.deepStrictEqual(first.pollUnsafe(), throws ? die : Exit.succeed(1))
+        assert.deepStrictEqual(second.pollUnsafe(), Exit.succeed(0))
+      }
+    }))
+
   it.effect("end notifies the strategy once the PubSub has ended", () =>
     Effect.gen(function*() {
       const strategy = new PubSub.DroppingStrategy<number>()

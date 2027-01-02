@@ -3101,10 +3101,19 @@ const strategyCompletePollersUnsafe = <A>(
         addSubscribers(subscribers, subscription, pollers)
       }
     } else {
-      // The subscription is not empty, so even `MutableList.Empty` is a message.
-      // Poll before removing the take, so that it stays registered if this throws.
-      const exit = Exit.succeed(subscription.poll() as A)
-      Deferred.doneUnsafe(MutableList.take(pollers) as Deferred.Deferred<A>, exit)
+      // Remove the take before polling, as a custom backing subscription can end
+      // the PubSub while it is polled, which resumes every registered take.
+      const poller = MutableList.take(pollers) as Deferred.Deferred<A>
+      let message: A
+      try {
+        // The subscription is not empty, so even `MutableList.Empty` is a message.
+        message = subscription.poll() as A
+      } catch (error) {
+        // Nothing else would resume the removed take.
+        Deferred.doneUnsafe(poller, Exit.die(error))
+        throw error
+      }
+      Deferred.doneUnsafe(poller, Exit.succeed(message))
       strategy.onPubSubEmptySpaceUnsafe(pubsub, subscribers)
     }
   }
