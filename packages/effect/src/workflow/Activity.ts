@@ -190,20 +190,34 @@ export const make: <
  *   and `resume` read the same failures back and do not run the effect again.
  *   To allow another round later, handle the failure, wait on a
  *   `DurableDeferred`, then run an activity with a different name.
+ * - A new activity name also changes any `idempotencyKey` built from it. If an
+ *   external service must deduplicate across rounds, use a fixed key name.
  *
  * **Example** (Waiting for an operator after retries run out)
  *
+ * Each round sends the operator a token for that round, so the operator does not
+ * need to know the execution ID or the round number. If sending the token can
+ * fail, retry that activity too.
+ *
  * ```ts import.meta.vitest
- * import { Effect, Exit, Layer, Option, Schema } from "effect"
+ * import { Effect, Exit, Fiber, Layer, Queue, Schema } from "effect"
  * import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow"
  *
  * let available = false
  * const attempts: Array<string> = []
+ * // Stands in for an alert or a database table.
+ * const alerts = Effect.runSync(Queue.unbounded<DurableDeferred.Token>())
  *
  * const Publish = Workflow.make("Publish", {
  *   payload: { id: Schema.String },
+ *   error: Schema.String,
  *   idempotencyKey: ({ id }) => id
  * })
+ *
+ * const Decision = (round: number) =>
+ *   DurableDeferred.make(`publish/decision/${round}`, {
+ *     success: Schema.Literals(["retry", "abort"])
+ *   })
  *
  * const PublishLayer = Publish.toLayer(Effect.fnUntraced(function*() {
  *   // Each round has its own activity name, so it gets a fresh retry policy.
@@ -217,28 +231,29 @@ export const make: <
  *       })
  *     }).pipe(Activity.retry({ times: 1 }), Effect.exit)
  *     if (Exit.isSuccess(exit)) return
- *     // Out of attempts: suspend until an operator asks for another round.
- *     yield* DurableDeferred.await(DurableDeferred.make(`publish/retry/${round}`))
+ *
+ *     // Out of attempts: send the token, then suspend until the operator decides.
+ *     const decision = Decision(round)
+ *     const token = yield* DurableDeferred.token(decision)
+ *     yield* Activity.make({
+ *       name: `publish/alert/${round}`,
+ *       execute: Queue.offer(alerts, token).pipe(Effect.asVoid)
+ *     })
+ *     if ((yield* DurableDeferred.await(decision)) === "abort") return yield* exit
  *   }
  * }))
  *
- * const waitFor = (executionId: string, tag: "Suspended" | "Complete") =>
- *   Publish.poll(executionId).pipe(
- *     Effect.repeat({ until: (result) => Option.isSome(result) && result.value._tag === tag })
- *   )
- *
  * const program = Effect.gen(function*() {
- *   const executionId = yield* Publish.execute({ id: "1" }, { discard: true })
- *   yield* waitFor(executionId, "Suspended")
+ *   const fiber = yield* Effect.forkChild(Publish.execute({ id: "1" }))
  *
- *   // The operator fixes the cause, then asks for another round.
+ *   // The operator receives the token, fixes the cause and asks for another round.
+ *   const token = yield* Queue.take(alerts)
  *   available = true
- *   const retry = DurableDeferred.make("publish/retry/0")
- *   yield* DurableDeferred.succeed(retry, {
- *     token: DurableDeferred.tokenFromExecutionId(retry, { workflow: Publish, executionId }),
- *     value: undefined
- *   })
- *   yield* waitFor(executionId, "Complete")
+ *   // The token selects the round. The deferred only supplies the schemas, so any
+ *   // round number works here.
+ *   yield* DurableDeferred.succeed(Decision(0), { token, value: "retry" })
+ *
+ *   yield* Fiber.join(fiber)
  *   return attempts
  * }).pipe(
  *   Effect.provide(PublishLayer.pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
