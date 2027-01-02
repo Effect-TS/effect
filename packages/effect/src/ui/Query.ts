@@ -6453,7 +6453,7 @@ const buildCache = (
   ): void => {
     if (entry.fetch !== undefined || disposed || !fetches || offServer(entry.def)) return
     if (settleOnce && entry.result !== undefined) return
-    if (hasLive(entry)) {
+    if (hasLive(entry) || shared?.suspend(entry, trigger)) {
       holdBack(entry, trigger, watcher)
       if (parent !== undefined) entry.deferredParent = parent
       return

@@ -1073,7 +1073,9 @@ it.effect("expires an identity-only lookup with the supplying request", () => {
     yield* Schedule.get({})
     yield* LookupId.get(id)
     assert.strictEqual(calls, 0)
-    yield* TestClock.adjust(1001)
+    yield* TestClock.adjust(500)
+    ;(yield* issue()).success(QR.set(Course, Card, a))
+    yield* TestClock.adjust(501)
     yield* LookupId.get(id)
     assert.strictEqual(calls, 1)
   }).pipe(Effect.provide(Layer.merge(
@@ -1524,32 +1526,36 @@ it.effect("allows reuse again after a successful post-invalidation fetch expires
     assert.strictEqual(calls, 2)
   }).pipe(Effect.provide(services)))
 
-it.effect("keeps equal overlapping searches fresh only for their own requests", () =>
-  Effect.gen(function*() {
-    const started = yield* Deferred.make<void>()
-    const response = yield* Deferred.make<ReadonlyArray<typeof Card.Type>>()
-    const slow = { topic: "slow" }
-    const fast = { topic: "fast" }
-    const read = yield* Search.get(slow).pipe(
-      Effect.provide(
-        Search.toLayer(() => Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response)))
-      ),
-      Effect.forkScoped
-    )
-    yield* Deferred.await(started)
-    yield* Search.get(fast)
-    yield* TestClock.adjust(500)
-    yield* Deferred.succeed(response, [a])
-    yield* Fiber.join(read)
-    yield* Search.get(fast)
-    yield* Search.get(slow)
-    assert.lengthOf(yield* TestQuery.fetches, 2)
-    yield* TestClock.adjust(501)
-    yield* Search.get(slow)
-    assert.lengthOf(yield* TestQuery.fetches, 2)
-    yield* Search.get(fast)
-    assert.lengthOf(yield* TestQuery.fetches, 3)
-  }).pipe(Effect.provide(services)))
+for (const confirming of [false, true]) {
+  it.effect(`keeps equal overlapping searches on their own deadlines, confirmation = ${confirming}`, () =>
+    Effect.gen(function*() {
+      const started = yield* Deferred.make<void>()
+      const response = yield* Deferred.make<ReadonlyArray<typeof Card.Type>>()
+      const slow = { topic: "slow" }
+      const fast = { topic: "fast" }
+      const read = yield* Search.get(slow).pipe(
+        Effect.provide(
+          Search.toLayer(() => Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response)))
+        ),
+        Effect.forkScoped
+      )
+      yield* Deferred.await(started)
+      yield* Search.get(fast)
+      yield* TestClock.adjust(250)
+      if (confirming) (yield* issue()).success(QR.set(Course, Card, a))
+      yield* TestClock.adjust(250)
+      yield* Deferred.succeed(response, [a])
+      yield* Fiber.join(read)
+      yield* Search.get(fast)
+      yield* Search.get(slow)
+      assert.lengthOf(yield* TestQuery.fetches, 2)
+      yield* TestClock.adjust(501)
+      yield* Search.get(slow)
+      assert.lengthOf(yield* TestQuery.fetches, 2)
+      yield* Search.get(fast)
+      assert.lengthOf(yield* TestQuery.fetches, 3)
+    }).pipe(Effect.provide(services)))
+}
 
 it.effect("revalidates seats first learned during a reservation that fails", () =>
   Effect.gen(function*() {
@@ -1579,4 +1585,62 @@ it.effect("revalidates a mounted provisional source once after the last reservat
     assert.lengthOf(yield* TestQuery.fetches, 2)
     yield* Schedule.get({})
     assert.lengthOf(yield* TestQuery.fetches, 2)
+  }).pipe(Effect.provide(services)))
+
+for (const cold of [false, true]) {
+  it.effect(`keeps a mounted detail Initial until deletion settles, cold = ${cold}`, () =>
+    Effect.gen(function*() {
+      if (!cold) yield* Schedule.get({})
+      yield* TestClock.adjust(1001)
+      const removing = yield* issue(QR.remove(Course, "A"))
+      const cache = Query.internals(yield* Query.Cache)
+      let calls = 0
+      const handle = cache.watch(
+        Query.defOf(Protected),
+        id,
+        () => {
+          calls++
+          return Effect.fail("missing")
+        },
+        () => {},
+        undefined,
+        { patched: true }
+      )
+      yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+      yield* TestClock.adjust(1)
+      const pending = [handle.patchedView().result._tag, calls]
+      removing.success()
+      assert.deepStrictEqual(removing.awaited()?.map((entry) => entry.query), ["Protected"])
+      yield* TestClock.adjust(1)
+      assert.deepStrictEqual([pending, [handle.patchedView().result._tag, calls]], [["Initial", 0], ["Failure", 1]])
+    }).pipe(Effect.provide(services)))
+}
+
+it.effect("resumes a cold detail only after the last pending deletion rolls back", () =>
+  Effect.gen(function*() {
+    const first = yield* issue(QR.remove(Course, "A"))
+    const second = yield* issue(QR.remove(Course, "A"))
+    yield* watch(GetDetail, id)
+    first.failure()
+    yield* TestClock.adjust(1)
+    assert.lengthOf(yield* TestQuery.fetches, 0)
+    second.failure()
+    yield* TestClock.adjust(1)
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+    assert.strictEqual((yield* view(GetDetail, id)).title, "Jazz")
+  }).pipe(Effect.provide(services)))
+
+it.effect("suspends an expired detail while a required instructor is being deleted", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    yield* TestClock.adjust(1001)
+    const removing = yield* issue(QR.remove(Instructor, "T"))
+    yield* watch(GetDetail, id)
+    yield* TestClock.adjust(1)
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+    assert.strictEqual((yield* TestQuery.entry(GetDetail, id))!.view._tag, "Initial")
+    removing.failure()
+    yield* TestClock.adjust(1)
+    assert.lengthOf(yield* TestQuery.fetches, 2)
+    assert.strictEqual((yield* view(GetDetail, id)).title, "Jazz")
   }).pipe(Effect.provide(services)))

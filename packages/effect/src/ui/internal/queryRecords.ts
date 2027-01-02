@@ -146,6 +146,7 @@ interface Binding {
   optimistic: any
   stale: boolean
   authorizedAt: number
+  suspendedBy?: number
 }
 interface Offer {
   readonly row: Row
@@ -395,6 +396,7 @@ const makeStore = (host: Host) => {
   const drop = (entry: Entry) => {
     const binding = bindings.get(entry)
     if (!binding) return
+    if (binding.suspendedBy !== undefined) pending.get(binding.suspendedBy)?.entries.delete(entry)
     clear(entry)
     if (binding.authorizedAt) {
       // A late denial may outlive the successful entry. Losing proof here
@@ -749,14 +751,16 @@ const makeStore = (host: Host) => {
           }
           if (write && !promotion) row.provisional?.delete(key)
           else if (!old && row.pending.size && pendingField(row, key)) (row.provisional ??= new Set()).add(key)
-          // Keep current evidence, including a revision waiting on another
-          // field. An older value still needs the new source's token.
-          if (
-            same && !promotion && rev === undefined && old.revision !== undefined && settled === undefined &&
+        }
+        if (same && !promotion && !row.unresolved?.has(key)) {
+          // Keep a stronger revision, including one waiting on another field.
+          // An equal record confirmation at the same floor also keeps all
+          // request tokens and deadlines. Only the write position advances.
+          const stronger = !identity && rev === undefined && old.revision !== undefined &&
             (row.floor === undefined || old.revision >= row.floor)
-          ) {
-            // Keep the stronger revision and its deadline, but order even a
-            // no-op confirmation against older Commands and overlapping reads.
+          const confirmation = write && !offer.source && old.observedFloor === row.floor &&
+            (identity || rev === old.revision)
+          if (stronger || confirmation) {
             if (write) facts.set(key, { ...old, start, commit: ++sequence.last, writeStart: start, write: true })
             continue
           }
@@ -868,7 +872,9 @@ const makeStore = (host: Host) => {
         const { entry } = binding
         const was = previousSuccess(entry)
         const out = rebuild(binding, binding === supplier || supplied.has(binding))
-        if ((out.value === deleted || out.value === missing) && was && binding !== supplier) retry.add(entry)
+        if (unavailable(out.value) && binding !== supplier && (was || action === "confirm" && entry.deferred)) {
+          retry.add(entry)
+        }
         if (out.value === deleted) binding.skeleton = missing
       }
       for (const binding of dirty) {
@@ -925,8 +931,38 @@ const makeStore = (host: Host) => {
     if (!batch) tx.flush()
   }
 
-  const pending = new Map<number, Set<Row>>()
-  const issue = (start: number, patches: ReadonlyArray<Query.Patch>, deferred: ReadonlySet<Entry>) => {
+  const pending = new Map<number, { rows: Set<Row>; entries: Set<Entry> }>()
+  // Enroll a blocked watch in the deleting Command's normal deferred-fetch
+  // check. Rollback rechecks freshness, confirmation invalidates the root.
+  const suspend = (entry: Entry, trigger: Query.Trigger) => {
+    // Imperative reads can still supply evidence for rollback.
+    if (!pending.size || trigger === "get" || trigger === "prefetch") return false
+    const binding = bindings.get(entry)
+    if (!binding) return false
+    const defer = (row: Row) => {
+      for (const [start, patches] of row.pending) {
+        if (!patches.some((patch) => !patch.changes)) continue
+        pending.get(start)!.entries.add(entry)
+        binding.suspendedBy = start
+        return true
+      }
+      return false
+    }
+    if (binding.optimistic === deleted) {
+      for (const row of binding.deps.keys()) if (defer(row)) return true
+    }
+    // A cold or incomplete root can be identified before it has any facts.
+    const root = binding.root
+    if (!root) return false
+    const row = family(root.record).rows.get(root.record.key(root.id))
+    if (!row || !defer(row)) return false
+    if (!binding.deps.has(row)) {
+      binding.deps.set(row, new Set())
+      row.members.add(binding)
+    }
+    return true
+  }
+  const issue = (start: number, patches: ReadonlyArray<Query.Patch>, entries: Set<Entry>) => {
     const tx = transaction(start, "optimistic")
     const rows = new Set<Row>()
     for (const patch of patches) {
@@ -943,8 +979,8 @@ const makeStore = (host: Host) => {
       if (patch.changes) { for (const key of Object.keys(patch.changes)) tx.touch(row, key) }
       else tx.touch(row)
     }
-    pending.set(start, rows)
-    tx.flush(false, deferred)
+    pending.set(start, { rows, entries })
+    tx.flush(false, entries)
   }
 
   const finish = (
@@ -954,7 +990,7 @@ const makeStore = (host: Host) => {
   ): Set<Entry> => {
     const tx = transaction(start, writes ? "confirm" : "rollback")
     const covered = new Set<Row>()
-    const rows = pending.get(start)
+    const rows = pending.get(start)?.rows
     pending.delete(start)
     const meta = { start, at: host.now(), expires: Infinity, write: true }
     if (writes) {
@@ -1085,6 +1121,7 @@ const makeStore = (host: Host) => {
     clear,
     drop,
     issue,
+    suspend,
     finish,
     ingest,
     reset: (entry: Entry) => {
