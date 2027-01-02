@@ -1085,6 +1085,26 @@ describe("Array", () => {
     deepStrictEqual(groupWith([1, 2, 1, 1, 3]), [[1], [2], [1, 1], [3]])
   })
 
+  it("groupWith - bounds copying of the unconsumed elements", () => {
+    let copied = 0
+    class SliceCountingArray extends Array<number> {
+      override slice(start?: number, end?: number) {
+        const result = super.slice(start, end)
+        copied += result.length
+        return result
+      }
+    }
+    const size = 128
+    const input = SliceCountingArray.from(Arr.range(0, size - 1))
+    assert(Arr.isArrayNonEmpty(input))
+    const groups = Arr.groupWith(input, (candidate, first) => {
+      if (candidate === 3) input.length = 0
+      return candidate === first + 1
+    })
+    deepStrictEqual(groups, Arr.makeBy(size / 2, (i) => [i * 2, i * 2 + 1]))
+    assert.isAtMost(copied, 2 * size)
+  })
+
   it("groupBy", () => {
     deepStrictEqual(Arr.groupBy((_) => "")([]), {})
     deepStrictEqual(Arr.groupBy((a) => `${a}`)([1]), { "1": [1] })
