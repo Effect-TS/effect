@@ -585,6 +585,16 @@ describe("Array", () => {
       )
     })
 
+    it("zip stops reading after the shorter input", () => {
+      const source = function*() {
+        yield 1
+        yield 2
+        throw new Error("read too far")
+      }
+      deepStrictEqual(Arr.zip(["a"], source()), [["a", 1]])
+      deepStrictEqual(Arr.zip(source(), ["a"]), [[1, "a"]])
+    })
+
     it("unzip", () => {
       deepStrictEqual(Arr.unzip(new Set([])), [[], []])
       deepStrictEqual(
