@@ -31,6 +31,7 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as Effect from "../../Effect.ts"
 import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as Schema from "../../Schema.ts"
@@ -312,6 +313,29 @@ export interface Paragraph {
 }
 
 /**
+ * Highlighting over the original code text. Each pair in `runs` holds a
+ * UTF-16 length and a one-based index into `classes`, or zero for plain text.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.4
+ */
+export interface CodeTokens {
+  readonly classes: ReadonlyArray<string>
+  readonly runs: ReadonlyArray<number>
+}
+
+/**
+ * Lines of code split into text and CSS class pairs. An empty class name
+ * marks plain text.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.4
+ */
+export type HighlightedLines = ReadonlyArray<ReadonlyArray<readonly [text: string, className: string]>>
+
+/**
  * A fenced or indented code block. `language` is the first word of a
  * fence's info string and `meta` the rest.
  *
@@ -323,6 +347,7 @@ export interface CodeBlock {
   readonly _tag: "CodeBlock"
   readonly language: Option.Option<string>
   readonly meta: Option.Option<string>
+  readonly tokens?: CodeTokens
   readonly value: string
   readonly position?: Position
 }
@@ -548,6 +573,10 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
     Schema.TaggedStruct("CodeBlock", {
       language: OptionalString,
       meta: OptionalString,
+      tokens: Schema.optionalKey(Schema.Struct({
+        classes: Schema.Array(Schema.String),
+        runs: Schema.Array(Schema.Number)
+      })),
       value: Schema.String,
       position
     }),
@@ -636,6 +665,98 @@ export const decodeDocument = (
  */
 export const encodeDocument: (document: Document) => DocumentEncoded = Schema
   .encodeSync(Document)
+
+/**
+ * A highlighter changed the text of a code block.
+ *
+ * @stability experimental
+ * @category errors
+ * @since 4.2.4
+ */
+export class HighlightError extends Error {
+  readonly _tag = "HighlightError"
+  readonly codeBlock: CodeBlock
+
+  constructor(codeBlock: CodeBlock) {
+    const line = codeBlock.position?.start.line
+    super(`Highlighted text differs from the original code block${line === undefined ? "" : ` at line ${line}`}.`)
+    this.codeBlock = codeBlock
+  }
+}
+
+const withTokens = (block: CodeBlock, lines: HighlightedLines | undefined): CodeBlock | HighlightError => {
+  const classes = new Map<string, number>()
+  const runs: Array<number> = []
+  let offset = 0
+  if (lines !== undefined) {
+    for (let i = 0; i < lines.length; i++) {
+      if (i > 0) {
+        if (block.value[offset++] !== "\n") return new HighlightError(block)
+        if (runs.length === 0) runs.push(1, 0)
+        else runs[runs.length - 2]++
+      }
+      for (const [text, name] of lines[i]) {
+        if (!text) continue
+        if (!block.value.startsWith(text, offset)) return new HighlightError(block)
+        offset += text.length
+        let index = 0
+        if (name) {
+          index = classes.get(name) ?? classes.size + 1
+          classes.set(name, index)
+        }
+        if (runs[runs.length - 1] === index) runs[runs.length - 2] += text.length
+        else runs.push(text.length, index)
+      }
+    }
+    if (offset !== block.value.length) return new HighlightError(block)
+  }
+  if (classes.size > 0) return { ...block, tokens: { classes: Array.from(classes.keys()), runs } }
+  if (!block.tokens) return block
+  const { tokens: _, ...plain } = block
+  return plain
+}
+
+/**
+ * Highlights every code block in document order, including blocks inside
+ * lists, quotes and islands. Return `undefined` for plain code.
+ *
+ * **Details**
+ *
+ * Joining the returned lines with a newline must reproduce the original
+ * text exactly or the effect fails with a `HighlightError`. A highlighter
+ * that includes newlines in its tokens can return a single line.
+ *
+ * @see {@link codeLines}
+ * @stability experimental
+ * @category transforming
+ * @since 4.2.4
+ */
+export const highlight = <E, R>(
+  document: Document,
+  f: (codeBlock: CodeBlock) => Effect.Effect<HighlightedLines | undefined, E, R>
+): Effect.Effect<Document, E | HighlightError, R> => {
+  const visit = (nodes: ReadonlyArray<Block>): Effect.Effect<Array<Block>, E | HighlightError, R> =>
+    Effect.forEach(nodes, (block): Effect.Effect<Block, E | HighlightError, R> => {
+      switch (block._tag) {
+        case "CodeBlock":
+          return Effect.flatMap(f(block), (lines) => {
+            const result = withTokens(block, lines)
+            return result._tag === "HighlightError" ? Effect.fail(result) : Effect.succeed(result)
+          })
+        case "Blockquote":
+        case "Island":
+          return Effect.map(visit(block.blocks), (blocks) => ({ ...block, blocks }))
+        case "List":
+          return Effect.map(
+            Effect.forEach(block.items, (item) => Effect.map(visit(item.blocks), (blocks) => ({ ...item, blocks }))),
+            (items) => ({ ...block, items })
+          )
+        default:
+          return Effect.succeed(block)
+      }
+    })
+  return Effect.map(visit(document.blocks), (blocks) => ({ blocks }))
+}
 
 /**
  * The attribute schema of one island: a struct over the directive's string
@@ -843,6 +964,63 @@ const textAlign = {
   Right: "right"
 } as const
 
+// Reject the entire encoding on a bad run. Positive integer lengths bound
+// the number of nodes by the length of the original text.
+const decodeRuns = <A>(
+  { tokens, value }: CodeBlock,
+  render: (text: string, name: string) => A
+): Array<A> | undefined => {
+  if (!tokens) return
+  const { classes, runs } = tokens
+  const out: Array<A> = []
+  let start = 0
+  for (let i = 0; i < runs.length; i += 2) {
+    const end = start + runs[i]
+    const index = runs[i + 1]
+    const name = index === 0 ? "" : classes[index - 1]
+    if (!Number.isInteger(end) || end <= start || end > value.length || name === undefined) return
+    out.push(render(value.slice(start, end), name))
+    start = end
+  }
+  return start === value.length ? out : undefined
+}
+
+const renderCode = <Msg>(h: Html.H<Msg>, block: CodeBlock) =>
+  h.code.children(decodeRuns(block, (text, name) => name ? h.span.class(name).children(text) : text) ?? block.value)
+
+/**
+ * Renders a memoized `code` element with a span per styled run. Wrap it in
+ * your own `pre` when overriding the default code block view.
+ *
+ * @see {@link codeLines} for line-based views
+ * @stability experimental
+ * @category views
+ * @since 4.2.4
+ */
+export const code = <Msg>(h: Html.H<Msg>, block: CodeBlock): View.Node<Msg> => h.lazy(renderCode, block)
+
+/**
+ * Splits a code block into lines of styled and plain text, preserving empty
+ * lines. Missing or invalid tokens give plain text.
+ *
+ * @see {@link code}
+ * @stability experimental
+ * @category decoding
+ * @since 4.2.4
+ */
+export const codeLines = (block: CodeBlock): HighlightedLines => {
+  const lines: Array<Array<readonly [string, string]>> = [[]]
+  const runs = decodeRuns(block, (text, name) => [text, name] as const) ?? [[block.value, ""]]
+  for (const [text, name] of runs) {
+    const parts = text.split("\n")
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) lines.push([])
+      if (parts[i]) lines[lines.length - 1].push([parts[i], name])
+    }
+  }
+  return lines
+}
+
 /**
  * Unstyled semantic elements for every node. Call one from an override to
  * keep its element and change something around it.
@@ -870,7 +1048,7 @@ export const defaultViews: DefaultViews = {
   // Cast to one builder type: `children` on a union of builders requires `unknown`.
   Heading: (h, { level }, content) => (h[`h${level}`] as typeof h.h1).children(content),
   Paragraph: (h, _paragraph, content) => h.p.children(content),
-  CodeBlock: (h, { value }) => h.pre.children(h.code.children(value)),
+  CodeBlock: (h, block) => h.pre.children(code(h, block)),
   List: (h, { isOrdered, startNumber }, items) =>
     isOrdered
       ? h.ol.attr(
