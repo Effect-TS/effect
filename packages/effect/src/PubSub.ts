@@ -1552,17 +1552,18 @@ const resumeWaiting = <A>(self: Subscription<A>, returned: MutableList.MutableLi
       break
     }
     const poller = MutableList.take(self.pollers) as Deferred.Deferred<A>
+    const buffered = returned.length === 0 && !self.subscription.isEmpty()
     // If a fiber observer throws, the other takes must still be resumed.
     try {
       try {
-        const message = returned.length > 0
+        const message = buffered
+          ? self.subscription.poll()
+          : returned.length > 0
           ? MutableList.take(returned)
-          : self.subscription.isEmpty()
-          ? Option.getOrThrow(ended)
-          : self.subscription.poll()
+          : Option.getOrThrow(ended)
         Deferred.doneUnsafe(poller, Exit.succeed(message as A))
       } finally {
-        self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
+        if (buffered) self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
       }
     } catch (error) {
       failure ??= { error }
@@ -1603,7 +1604,7 @@ const waitForMessage = <A>(self: Subscription<A>, fiber: FiberImpl): Effect.Effe
     )
   }
   if (deferred.effect) return deferred.effect
-  deferred.resumes = [(effect) => fiber.evaluate(effect as any)]
+  deferred.resumes = [(effect) => internalEffect.resumeNow(effect, fiber)]
   fiber.supervisor?.onBlock(fiber, self)
   // Stop waiting in the step that interrupts the fiber. A finalizer can run after
   // a yield, and the take would lose a message it receives before that.

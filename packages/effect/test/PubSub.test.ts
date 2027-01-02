@@ -917,6 +917,21 @@ describe("PubSub", () => {
       })
     ))
 
+  it.effect("takeBetween keeps a message it receives just before being interrupted", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const subscription = yield* PubSub.subscribe(pubsub)
+      yield* PubSub.publish(pubsub, 1)
+      const fiber = yield* PubSub.takeBetween(subscription, 3, 3).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+        Effect.forkChild
+      )
+      while (subscription.pollers.length === 0) yield* Effect.yieldNow
+      yield* PubSub.publish(pubsub, 2)
+      yield* Fiber.interrupt(fiber)
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 3), [1, 2])
+    }))
+
   it.effect("takeBetween never returns copies of the final message when interrupted", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {
