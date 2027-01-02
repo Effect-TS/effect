@@ -11,11 +11,10 @@
  */
 import * as Cause from "../Cause.ts"
 import * as Effect from "../Effect.ts"
-import * as Yaml from "../encoding/Yaml.ts"
-import * as Predicate from "../Predicate.ts"
 import * as Result from "../Result.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
+import * as SkillMarkdown from "./internal/skillMarkdown.ts"
 
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -176,25 +175,6 @@ const decodeUtf8 = (content: Uint8Array): string | undefined => {
   }
 }
 
-const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/
-
-const parseSkillMarkdown = (
-  markdown: string
-): { readonly frontmatter: Record<string, unknown>; readonly instructions: string } | undefined => {
-  const match = FRONTMATTER.exec(markdown)
-  if (match === null) return undefined
-  try {
-    const parsed = Yaml.parse(match[1])
-    if (Result.isFailure(parsed) || !Predicate.isObject(parsed.success)) return undefined
-    // Keep only JSON values so `.inf` and `.nan` normalize to `null`.
-    const frontmatter: Record<string, unknown> = JSON.parse(JSON.stringify(parsed.success))
-    const instructions = markdown.slice(match[0].length).replace(/^\r?\n/, "")
-    return { frontmatter, instructions }
-  } catch {
-    return undefined
-  }
-}
-
 const decodeSkill = Schema.decodeUnknownEffect(Skill)
 
 /**
@@ -227,11 +207,9 @@ export const fromFiles = (
     if (markdown === undefined) {
       return Effect.fail(new Cause.IllegalArgumentError("SKILL.md is not valid UTF-8"))
     }
-    const parsed = parseSkillMarkdown(markdown)
-    if (parsed === undefined) {
-      return Effect.fail(new Cause.IllegalArgumentError("SKILL.md is missing valid YAML frontmatter"))
-    }
-    return decodeSkill({ ...parsed, files: supportingFiles }).pipe(
+    const parsed = SkillMarkdown.parse(markdown)
+    if (Result.isFailure(parsed)) return Effect.fail(new Cause.IllegalArgumentError(parsed.failure))
+    return decodeSkill({ ...parsed.success, files: supportingFiles }).pipe(
       Effect.mapError((error) => new Cause.IllegalArgumentError(error.message))
     )
   })

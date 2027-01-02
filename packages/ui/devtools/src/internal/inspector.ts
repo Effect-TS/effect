@@ -3,12 +3,10 @@ import type * as Schema from "effect/Schema"
 import * as MessageLog from "effect/ui/MessageLog"
 import type * as Inspector from "../Inspector.ts"
 import { isRun, nameOf, reasonTone } from "./read.ts"
+import { Shared } from "./shared.ts"
 
 type Entry = MessageLog.WireEntry
-type InstanceEntry = Exclude<
-  Entry,
-  { readonly _tag: "SessionStarted" | "FetchStarted" }
->
+type InstanceEntry = Extract<Entry, { readonly instance: number }>
 type Source = Extract<Entry, { readonly _tag: "Update" }>["source"]
 type Mutable<A> = { -readonly [K in keyof A]: A[K] }
 
@@ -159,14 +157,28 @@ type IsExcluded = (
   resolve: (session: string, seq: number) => Entry | undefined
 ) => boolean
 
+// The slot a hidden entry takes among its instance's coalesced entries. A
+// reader's binding is independent of its last Model.
+const slotOf = (entry: Entry): string | undefined => {
+  switch (entry._tag) {
+    case "Waiting":
+    case "Mounted":
+    case "Update":
+      return "state"
+    case "SharedBound":
+      return "shared"
+  }
+}
+
 const makeSession = (
   id: string,
   size: number,
   isExcluded: IsExcluded | undefined
 ) => {
   const entries = new Map<number, Entry>()
+  const shared = new Shared()
   const hidden = new Set<number>()
-  const coalesced = new Map<number, Entry>()
+  const coalesced = new Map<number, Map<string, Entry>>()
   const instances = new Map<number, InstanceState>()
   const runs = new Map<string, Mutable<Inspector.Record>>()
   const mounts = new Map<number, Mutable<Inspector.Record>>()
@@ -543,7 +555,7 @@ const makeSession = (
       refresh(owner)
     }
     ended.delete(seq)
-    if (entry._tag === "SessionStarted" || entry._tag === "FetchStarted") return
+    if (!("instance" in entry)) return
     const inst = instances.get(entry.instance)!
     inst.buffered--
     if (seq === inst.lastActive) {
@@ -585,7 +597,11 @@ const makeSession = (
       const inst = instances.get(instance)
       return inst === undefined ? undefined : summarize(inst)
     },
-    state: (instance) => instances.get(instance)?.latest,
+    state: (instance) => {
+      const latest = instances.get(instance)?.latest
+      const values = shared.get(instance) as Schema.Json | undefined
+      return values === undefined || latest === undefined ? latest : { ...latest, shared: values }
+    },
     active: () => Array.from(active, summarize).sort((a, b) => (b.latest ?? -1) - (a.latest ?? -1)),
     children: (instance) =>
       Array.from(
@@ -628,6 +644,7 @@ const makeSession = (
     ingest: (entry: Entry) => {
       if (entry.seq <= last) return
       last = entry.seq
+      shared.apply(entry)
       let transient = false
       if ("instance" in entry) newest = Math.max(newest, entry.instance)
       if (
@@ -636,25 +653,31 @@ const makeSession = (
       ) {
         const instance = entry.instance
         hidden.add(entry.seq)
-        const state = entry._tag === "Update" || entry._tag === "Mounted" ||
-          entry._tag === "Waiting"
+        const slot = slotOf(entry)
         const gone = entry._tag === "Unmounted"
         const fleeting = gone && instance > settled
-        // Only the latest state counts, and an instance that came and went
-        // between shown entries leaves no trace.
-        const replaced = state || fleeting ? coalesced.get(instance) : undefined
-        if (replaced !== undefined) {
+        let kept = coalesced.get(instance)
+        const discard = (replaced: Entry) => {
           const inst = instances.get(instance)
           if (inst?.state === replaced.seq) {
             inst.state = previous.get(replaced.seq)?.seq
           }
           evict(replaced.seq, replaced, false)
         }
-        if (state) coalesced.set(instance, entry)
-        else if (fleeting) coalesced.delete(instance)
+        // Only the latest state counts, and an instance that came and went
+        // between shown entries leaves no trace.
+        if (fleeting) {
+          kept?.forEach(discard)
+          coalesced.delete(instance)
+        } else if (slot !== undefined) {
+          const replaced = kept?.get(slot)
+          if (replaced !== undefined) discard(replaced)
+          if (kept === undefined) coalesced.set(instance, kept = new Map())
+          kept.set(slot, entry)
+        }
         // Keep other unmounts, and run ends a held entry started, without a
         // slot so a late viewer replays them. The rest only update records.
-        transient = fleeting || !(state || gone)
+        transient = fleeting || !(slot !== undefined || gone)
       } else {
         // Any shown entry, FetchStarted included, closes the coalescing interval.
         settled = newest
@@ -665,7 +688,7 @@ const makeSession = (
         link(entry.seq, "causedBy", entry.causedBy)
       }
       if (entry._tag === "SessionStarted") app = entry.app
-      else if (entry._tag !== "FetchStarted") track(entry)
+      else if ("instance" in entry) track(entry)
       if (transient && !endsHeld(entry.seq)) return evict(entry.seq, entry)
       for (const [seq, oldest] of entries) {
         if (entries.size - hidden.size <= size) break

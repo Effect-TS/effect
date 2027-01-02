@@ -448,6 +448,38 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
   })
 })
 
+it.effect("undici response.url tracks redirects without fragments", () => {
+  const server = Http.createServer((request, response) => {
+    if (request.url === "/hop1") {
+      response.writeHead(302, { location: "/hop2" })
+    } else if (request.url === "/hop2") {
+      response.writeHead(302, { location: "/final#section" })
+    } else if (request.url === "/double-slash") {
+      response.writeHead(302, { location: `http://${request.headers.host}//victim.example/final` })
+    } else {
+      response.writeHead(200)
+    }
+    response.end()
+  })
+  const layer = HttpServer.layerTestClient.pipe(
+    Layer.provide(NodeClient.layerUndiciNoDispatcher),
+    Layer.provide(Layer.effect(
+      NodeClient.Dispatcher,
+      Effect.map(
+        NodeClient.makeDispatcher,
+        (dispatcher) => dispatcher.compose(Undici.interceptors.redirect({ maxRedirections: 5 }))
+      )
+    )),
+    Layer.provideMerge(NodeHttpServer.layer(() => server, { port: 0 }))
+  )
+  return Effect.gen(function*() {
+    const origin = `http://127.0.0.1:${(server.address() as Net.AddressInfo).port}`
+    assert.strictEqual((yield* HttpClient.get("/ok?a=1")).url, `${origin}/ok?a=1`)
+    assert.strictEqual((yield* HttpClient.get("/hop1")).url, `${origin}/final`)
+    assert.strictEqual((yield* HttpClient.get("/double-slash")).url, `${origin}//victim.example/final`)
+  }).pipe(Effect.provide(layer))
+})
+
 it.live("followRedirects releases redirect response bodies with a single socket", () =>
   Effect.gen(function*() {
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.followRedirects())

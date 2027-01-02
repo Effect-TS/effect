@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Dialog, Field, Select } from "effect/ui/kit"
-import { byId, container, holdExits, inIframe, mouse, popovers, press, tick } from "./utils/document.ts"
+import { byId, click, container, holdExits, inIframe, mouse, popovers, press, tick } from "./utils/document.ts"
 
 type Rect = {
   readonly x: number
@@ -253,6 +253,7 @@ const Page = Html.component({
         view: (dialog) =>
           h.div(
             dialog.portal(h.div)?.children(
+              dialog.backdrop(h.div.attr("id", "backdrop")),
               dialog.popup(h.div).children(form)
             )
           )
@@ -792,6 +793,38 @@ describe("Select in a document", { concurrent: false }, () => {
       ])
       assert.strictEqual(document.activeElement, byId("trigger"))
     }).pipe(Effect.scoped))
+
+  it.effect("in a modal dialog, a press outside closes only a non-modal select", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ dialog: true, modal: false })
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      assert.isTrue(shown())
+      const backdrop = byId("backdrop")
+      press(backdrop, "mouse")
+      yield* tick
+      backdrop.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          composed: true,
+          detail: 1,
+          pointerType: "mouse"
+        })
+      )
+      yield* tick
+      assert.isFalse(shown())
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen list-navigation",
+        "RequestedClose outside-press"
+      ])
+      click(backdrop, "mouse")
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen list-navigation",
+        "RequestedClose outside-press",
+        "RequestedCloseDialog outside-press"
+      ])
+    }))
 
   it.effect("a required select blocks its form until it has a value, and submits it", () =>
     Effect.gen(function*() {

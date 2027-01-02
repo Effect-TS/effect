@@ -492,7 +492,8 @@ const equalsIgnoreCase = (a: string, b: string): boolean => {
  *
  * **Details**
  *
- * Defaults include `authorization`, `cookie`, `set-cookie` and `x-api-key`.
+ * Defaults include `authorization`, `proxy-authorization`, `dpop`, `cookie`,
+ * `set-cookie` and `x-api-key`.
  * A custom list replaces the defaults. Matching uses `isRedactedName`.
  * Use `UrlParams.CurrentRedactedNames` for query parameters.
  *
@@ -505,6 +506,8 @@ export const CurrentRedactedNames = Context.Reference<
 >("effect/Headers/CurrentRedactedNames", {
   defaultValue: () => [
     "authorization",
+    "proxy-authorization",
+    "dpop",
     "cookie",
     "set-cookie",
     "x-api-key"

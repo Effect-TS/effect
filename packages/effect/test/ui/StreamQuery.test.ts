@@ -1,11 +1,12 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Scope, Stream } from "effect"
 import type { Duration } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
+import { holdPatch } from "./utils/holdPatch.ts"
 
 const Note = Schema.Struct({ id: Schema.String, title: Schema.String })
 type Note = typeof Note.Type
@@ -43,6 +44,7 @@ interface NoteStream {
 }
 
 const makeNotes = (options: {
+  readonly refetchOnInvalidate?: boolean
   readonly refetchOnVisibility?: boolean
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Duration.Input
@@ -99,6 +101,14 @@ const makeNotes = (options: {
   return {
     streams,
     GetNote,
+    openOwner: Effect.gen(function*() {
+      const scope = yield* Scope.fork(yield* Effect.scope)
+      const context = yield* Layer.buildWithScope(Layer.fresh(GetNote.layer), scope)
+      return {
+        prefetch: (args: Query.Args<typeof GetNote>) => GetNote.prefetch(args).pipe(Effect.provideContext(context)),
+        close: Scope.close(scope, Exit.void)
+      }
+    }),
     provide: Effect.provide(Layer.merge(GetNote.layer, TestQuery.layer()))
   }
 }
@@ -298,13 +308,13 @@ describe("Stream queries", () => {
   })
 
   it.effect("an invalidation restarts a reconnecting stream for a joined get, and a get made while its next element notifies waits for the replacement", () => {
-    const { GetNote, provide, streams } = makeNotes()
+    const { GetNote, provide, streams } = makeNotes({ idleTimeToLive: 10 })
     return Effect.gen(function*() {
-      // Unwatched: the replacement opens for the joined get.
+      // The replacement opens for the joined get and keeps the original idle deadline.
       yield* GetNote.prefetch({ id: "1" })
       yield* flush
       streams[0].emit("v1")
-      yield* flush
+      yield* advance(2)
       streams[0].reconnect()
       const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
       yield* flush
@@ -314,6 +324,8 @@ describe("Stream queries", () => {
       streams[1].emit("v2")
       yield* flush
       assert.strictEqual((yield* Fiber.join(got)).title, "v2")
+      yield* advance(8)
+      assert.isTrue(streams[1].closed)
 
       const context = yield* Effect.context<Query.Cache | typeof GetNote.Identifier>()
       const cache = Query.internals(yield* Query.Cache)
@@ -342,6 +354,105 @@ describe("Stream queries", () => {
       assert.strictEqual((yield* Fiber.join(refetched!)).title, "v3")
     }).pipe(provide)
   })
+
+  it.effect("reopens idle streams only until eviction or the service closes", () => {
+    const { GetNote, openOwner, streams } = makeNotes({ refetchOnInvalidate: true, idleTimeToLive: 50 })
+    return Effect.gen(function*() {
+      const owner = yield* openOwner
+      const first = { id: "1" }
+      const second = { id: "2" }
+      yield* owner.prefetch(first)
+      yield* flush
+      streams[0].emit("old")
+      yield* advance(30)
+      yield* owner.prefetch(second)
+      yield* flush
+      streams[1].emit("other")
+      yield* flush
+      // A temporary provider's cache hit must leave the original owner in place.
+      yield* GetNote.prefetch(second).pipe(Effect.provide(Layer.fresh(GetNote.layer)))
+      yield* GetNote.invalidate()
+      yield* flush
+      assert.isTrue(streams[0].closed && streams[1].closed)
+      const reopened = streams.slice(2)
+      for (const stream of reopened) stream.emit("new " + stream.id)
+      yield* advance(20)
+      assert.deepStrictEqual(reopened.filter((s) => s.closed).map((s) => s.id), ["1"])
+      assert.strictEqual(show(yield* GetNote.peek(second)), "new 2")
+      // A settled stream has no outstanding invalidation for the next provider to take over.
+      const other = yield* openOwner
+      yield* other.prefetch(second)
+      yield* owner.close
+      assert.isTrue(reopened.every((s) => s.closed))
+      yield* flush
+      assert.lengthOf(streams, 4)
+      yield* GetNote.invalidate()
+      yield* flush
+      assert.lengthOf(streams, 5)
+      assert.strictEqual(streams[4].id, "2")
+      yield* other.close
+      assert.isTrue(streams[4].closed)
+      yield* GetNote.invalidate()
+      yield* flush
+      assert.lengthOf(streams, 5)
+    }).pipe(Effect.provide(TestQuery.layer()))
+  })
+
+  it.effect("a reconnecting read survives owner closure while an edit awaits the read", () => {
+    const { GetNote, openOwner, provide, streams } = makeNotes({ refetchOnInvalidate: true })
+    const args = { id: "1" }
+    return Effect.gen(function*() {
+      const owner = yield* openOwner
+      yield* owner.prefetch(args)
+      yield* watch(GetNote.changes(args))
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      const read = yield* Effect.forkScoped(GetNote.get(args))
+      yield* flush
+      const edit = yield* holdPatch(GetNote.patch(args, (note) => ({ ...note, title: "edited" })), [
+        GetNote.entry(args)
+      ])
+      yield* owner.close
+      yield* flush
+      streams[1].emit("v2")
+      assert.strictEqual((yield* Fiber.join(read)).title, "v2")
+      assert.isTrue(streams[1].closed)
+      assert.strictEqual(show((yield* TestQuery.entry(GetNote, args))!.view), "edited")
+      yield* edit.succeed
+      yield* flush
+      streams[2].emit("confirmed")
+      yield* flush
+      assert.strictEqual(show((yield* TestQuery.entry(GetNote, args))!.view), "confirmed")
+    }).pipe(provide)
+  })
+
+  for (const reason of ["owner closure", "failure"] as const) {
+    it.effect(`an idle stream lost to ${reason} waits for patch release before reopening`, () => {
+      const { GetNote, openOwner, provide, streams } = makeNotes({ refetchOnInvalidate: true })
+      const args = { id: "1" }
+      return Effect.gen(function*() {
+        const owner = yield* openOwner
+        yield* owner.prefetch(args)
+        yield* flush
+        streams[0].emit("v1")
+        yield* flush
+        yield* GetNote.prefetch(args)
+        const edit = yield* holdPatch(GetNote.patch(args, (note) => note))
+        yield* GetNote.invalidate(args)
+        if (reason === "failure") streams[0].fail("offline")
+        else yield* owner.close
+        yield* flush
+        assert.isTrue(streams[0].closed)
+        assert.lengthOf(streams, 1)
+        yield* edit.stop
+        yield* flush
+        streams[1].emit("confirmed")
+        yield* flush
+        assert.strictEqual(show(yield* GetNote.peek(args)), "confirmed")
+      }).pipe(provide)
+    })
+  }
 
   it.effect("ignores polling, and closes the stream after idleTimeToLive, counting from the latest request", () => {
     const { GetNote, provide, streams } = makeNotes({

@@ -105,12 +105,13 @@ export const makeRequest = Effect.fnUntraced(function*(options?: {
   readonly entityId?: string
   readonly entityType?: string | undefined
   readonly shardId?: ShardId.ShardId | undefined
+  readonly requestId?: Snowflake.Snowflake | undefined
 }) {
   const snowflake = yield* Snowflake.Generator
   const rpc = options?.rpc ?? GetUserRpc
   return new Message.OutgoingRequest({
     envelope: Envelope.makeRequest<any>({
-      requestId: snowflake.nextUnsafe(),
+      requestId: options?.requestId ?? snowflake.nextUnsafe(),
       address: EntityAddress.make({
         shardId: options?.shardId ?? ShardId.make("default", 1),
         entityType: EntityType.make(options?.entityType ?? "test"),

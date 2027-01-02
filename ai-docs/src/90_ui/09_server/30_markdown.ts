@@ -54,10 +54,10 @@ export const GuidePageNoDeps = Html.component({
         // Override only the nodes that need app markup. The rest keep their
         // unstyled semantic elements.
         views: {
-          CodeBlock: (h, { language, value }) =>
+          CodeBlock: (h, codeBlock) =>
             h.pre
-              .attr("data-language", language._tag === "Some" ? language.value : "text")
-              .children(h.code.children(value))
+              .attr("data-language", codeBlock.language._tag === "Some" ? codeBlock.language.value : "text")
+              .children(Markdown.code(h, codeBlock))
         },
         // `islandsFor` requires a view for every island in the vocabulary and
         // hands each one its attributes decoded through the island's Schema.

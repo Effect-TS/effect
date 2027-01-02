@@ -12,15 +12,16 @@
  *
  * | Part | Element |
  * | :-- | :-- |
- * | `viewport` | `<div>`, `<ul>` or `<ol>`: the element that scrolls. Leave it out and the list scrolls with `scrollContainer` or the page |
+ * | `viewport` | `<div>`: the element that scrolls, around `list`. Leave it out and the list scrolls with `scrollContainer` or the page |
  * | `table` | `<table>`, for a list that is a `<tbody>`, or a `<div>` with `role="grid"` or `role="table"`: `aria-rowcount` |
  * | `list` | `<div>`, `<ul>`, `<ol>` or `<tbody>`, `role="list"` unless another role is set or it's a `<tbody>` |
  * | `item` | `<div>`, `<li>` or `<tr>`, `role="listitem"` unless another role is set or it's a `<tr>` |
  *
  * `item` takes `{ element, index }`. Draw one for each index in `items`, in
  * order, as children of `list`, and key each element by the item's own id.
- * `viewport` and `list` may be one element. Only a `<tbody>` list adds
- * markup: empty `<tr>` rows that stand in for the rows left out.
+ * `viewport` and `list` can't be one element: the list is as long as all its
+ * items, so it can't also be the box they scroll in. Only a `<tbody>` list
+ * adds markup: empty `<tr>` rows that stand in for the rows left out.
  *
  * **Data attributes**
  *
@@ -478,7 +479,7 @@ const limitProbe = (list: HTMLElement, viewport: HTMLElement | null, horizontal:
   const element = append(
     list.closest("dialog,[popover]") ?? (root === document ? document.documentElement : root),
     `position:fixed;left:0;top:0;transform:scale(0);writing-mode:horizontal-tb;visibility:hidden;width:${
-      sizeOf(list === viewport ? null : list, "10000000px")
+      sizeOf(list, "10000000px")
     };height:${sizeOf(viewport, "0px")}`
   )
   element.setAttribute("aria-hidden", "true")
@@ -526,6 +527,7 @@ const TrackVirtualList = Mount.makeStream(
           readonly id: string
           readonly top: number
           readonly placed: number
+          readonly native: boolean
         } | null = null
         // Closest measured distance to the end since the last scroll or follow.
         // Infinity prevents following before a visible report measures the gap.
@@ -576,24 +578,34 @@ const TrackVirtualList = Mount.makeStream(
 
         // Positions run along the scroll axis, from the right edge in RTL.
         let flip = 1
-        const startOf = (rect: DOMRectReadOnly) => args.horizontal ? flip > 0 ? rect.left : -rect.right : rect.top
-        const sizeOf = (rect: DOMRectReadOnly) => args.horizontal ? rect.width : rect.height
+        // CSS zoom and transforms scale rects but not scroll offsets, so rects are divided by this.
+        let scale = 1
+        const startOf = (rect: DOMRectReadOnly) =>
+          (args.horizontal ? flip > 0 ? rect.left : -rect.right : rect.top) / scale
+        const sizeOf = (rect: DOMRectReadOnly) => (args.horizontal ? rect.width : rect.height) / scale
         const endOf = (rect: DOMRectReadOnly) => startOf(rect) + sizeOf(rect)
         const clientSize = (element: Element) => args.horizontal ? element.clientWidth : element.clientHeight
         const scrollRoom = (element: Element) =>
           (args.horizontal ? element.scrollWidth : element.scrollHeight) -
           clientSize(element)
+        // `offsetHeight` is rounded, so a difference below 1px isn't a scale.
+        const rescale = () => {
+          scale = 1
+          if (viewport === null) return
+          const size = args.horizontal ? viewport.offsetWidth : viewport.offsetHeight
+          const shown = sizeOf(viewport.getBoundingClientRect())
+          if (size > 0 && shown > 0 && Math.abs(shown - size) >= 1) scale = shown / size
+        }
         // Where the content box of `element` starts.
         const innerStart = (element: Element) => {
           const rect = element.getBoundingClientRect()
           return !args.horizontal
-            ? rect.top + element.clientTop
+            ? startOf(rect) + element.clientTop
             : flip > 0
-            ? rect.left + element.clientLeft
-            : -(rect.left + element.clientLeft + element.clientWidth)
+            ? startOf(rect) + element.clientLeft
+            : endOf(rect) - element.clientLeft - element.clientWidth
         }
 
-        const listTop = () => innerStart(list) - (list === viewport ? scrollTop() : 0)
         const placedAt = (item: HTMLElement) => {
           const rect = item.getBoundingClientRect()
           const shift = args.absolute
@@ -601,7 +613,7 @@ const TrackVirtualList = Mount.makeStream(
             : null
           const top = shift === null
             ? startOf(rect)
-            : listTop() + Number(shift[1])
+            : innerStart(list) + Number(shift[1])
           const height = sizeOf(rect)
           return {
             top,
@@ -610,6 +622,9 @@ const TrackVirtualList = Mount.makeStream(
             height
           }
         }
+
+        // A sticky row stays put as the list scrolls, so it can't tell where the list is.
+        const sticky = (item: HTMLElement) => window.getComputedStyle(item).position === "sticky"
 
         const box = () =>
           viewport === null
@@ -626,7 +641,7 @@ const TrackVirtualList = Mount.makeStream(
             : viewport === null
             ? window.scrollY
             : viewport.scrollTop
-        const origin = () => listTop() + args.inset
+        const origin = () => innerStart(list) + args.inset
         const scrollBy = (delta: number) => {
           if (Math.abs(delta) < 0.5) return
           const to = scrollTop() + delta
@@ -679,44 +694,55 @@ const TrackVirtualList = Mount.makeStream(
           return endOf(list.getBoundingClientRect()) - top - height
         }
 
-        const placement = (top: number) => list === viewport ? 0 : listTop() - top
+        const placement = (top: number) => innerStart(list) - top
+
+        // Without a `viewport` part, the browser anchors to content in view after the list.
+        const nativeAnchor = () => ownViewport === null && toEnd() < -0.5
 
         const capture = () => {
           anchor = null
           if (hidden()) return
           const top = box().top
           const placed = placement(top)
+          const native = nativeAnchor()
+          let edge = top + 0.5
           // Above the list on the page, keep the scroll offset rather than follow a row.
           if (viewport === null && placed > 0.5) return
           for (const item of itemsOf()) {
             const rect = placedAt(item)
-            if (rect.bottom > top + 0.5) {
-              anchor = { id: identity(item), top: rect.top - top, placed }
-              return
-            }
+            // With an absolute layout, a row that grew covers the next ones until they move.
+            if (anchor !== null && !(args.absolute && rect.top <= top + 0.5)) return
+            if (rect.bottom <= edge) anchor = null
+            // The first row to show starts or continues below a sticky one.
+            else if (sticky(item)) edge = rect.bottom + 0.5
+            else anchor = { id: identity(item), top: rect.top - top, placed, native }
           }
         }
 
-        const keepAnchor = (clamp = false) => {
+        const keepAnchor = (clamp = false, scrolled = 0) => {
           if (anchor === null || hidden()) return false
+          // The browser may have corrected the scroll already, before that content left the view.
+          if (scrolled !== 0 && (anchor.native || nativeAnchor())) return false
           const { id, placed, top } = anchor
           const item = itemsOf().find((item) => identity(item) === id)
           if (item === undefined) return false
           const view = box().top
-          const target = top + (placed < -0.5 ? 0 : placement(view) - placed)
+          const target = top + (placed < -0.5 ? -scrolled : placement(view) - placed)
           const rect = placedAt(item)
           const delta = rect.top - view - target
           // A clamp stops at the end, so only undoing a real scroll would move forward.
           if (clamp && delta >= 0.5) return false
+          // Scroll offsets can be rounded, and correcting that would cut a wheel or momentum scroll short.
+          if (scrolled !== 0 && Math.abs(delta) <= 1) return false
           const to = scrollTop() + delta
           scrollBy(delta)
           const nextPlaced = placement(view)
           if (
-            Math.abs(scrollTop() - to) > 1 || target + rect.height <= 0.5 ||
+            scrolled !== 0 || Math.abs(scrollTop() - to) > 1 || target + rect.height <= 0.5 ||
             (viewport === null && nextPlaced > 0.5)
           ) return false
           // Keep the fractional target so whole-pixel rounding can't accumulate.
-          anchor = { id, top: target, placed: nextPlaced }
+          anchor = { id, top: target, placed: nextPlaced, native: nativeAnchor() }
           return true
         }
 
@@ -728,7 +754,7 @@ const TrackVirtualList = Mount.makeStream(
             // In a row gap, keep the next item with a negative offset. Farther away
             // the viewport may be over items that aren't rendered.
             if (top > start + args.gap + 0.5) return null
-            if (rect.bottom - zero > start) {
+            if (rect.bottom - zero > start && !sticky(item)) {
               return { ...refOf(item), offset: start - top }
             }
           }
@@ -741,9 +767,7 @@ const TrackVirtualList = Mount.makeStream(
           return {
             offset: top - zero,
             height,
-            length: list === viewport
-              ? scrollRoom(list) + clientSize(list) - args.inset
-              : endOf(list.getBoundingClientRect()) - zero
+            length: endOf(list.getBoundingClientRect()) - zero
           }
         }
 
@@ -843,10 +867,10 @@ const TrackVirtualList = Mount.makeStream(
           let firstTop: number | undefined
           for (const item of itemsOf()) {
             const box = placedAt(item)
-            const top = box.top - zero
-            firstTop ??= top
+            const top = sticky(item) ? null : box.top - zero
+            if (top !== null) firstTop ??= top
             shape += "|" + identity(item) + ":" + Math.round(box.height) + ":" +
-              Math.round(top - firstTop) + ":" +
+              (top === null ? "" : Math.round(top - firstTop!)) + ":" +
               Math.round(box.left - left)
             items.push({
               ...refOf(item),
@@ -920,21 +944,19 @@ const TrackVirtualList = Mount.makeStream(
         const watchOutside = () => {
           const ancestors: Array<Element> = []
           const siblings = new Set<Element>()
-          if (viewport !== list) {
-            const owner = viewport ?? document.documentElement
-            for (
-              let child: Element = list;
-              child !== owner && child.parentElement !== null;
-              child = child.parentElement
-            ) {
-              ancestors.push(child.parentElement)
-              for (const sibling of child.parentElement.children) {
-                if (sibling === child) {
-                  if (ownViewport === null) break
-                  continue
-                }
-                siblings.add(sibling)
+          const owner = viewport ?? document.documentElement
+          for (
+            let child: Element = list;
+            child !== owner && child.parentElement !== null;
+            child = child.parentElement
+          ) {
+            ancestors.push(child.parentElement)
+            for (const sibling of child.parentElement.children) {
+              if (sibling === child) {
+                if (ownViewport === null) break
+                continue
               }
+              siblings.add(sibling)
             }
           }
           observeOnly(watched, siblings, { box: "border-box" })
@@ -1026,6 +1048,7 @@ const TrackVirtualList = Mount.makeStream(
         const step = (now: number) => {
           glide = 0
           if (moved()) return onScroll()
+          rescale()
           const delta = toEnd()
           const by = Math.max(
             1,
@@ -1063,6 +1086,7 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
+          rescale()
           // Already-seen scrolls, clamps and input-free shifts (e.g. a regrown clamp) go through sync.
           if (
             scrollTop() === seen || clamped() ||
@@ -1071,7 +1095,10 @@ const TrackVirtualList = Mount.makeStream(
             sync()
             return startScroll()
           }
+          // Correct what grew or shrank since the last capture, but not the scroll.
+          const scrolled = scrollTop() - seen
           interrupted()
+          keepAnchor(false, scrolled)
           startScroll()
           capture()
           gap = Infinity
@@ -1131,10 +1158,8 @@ const TrackVirtualList = Mount.makeStream(
           } else if (ownViewport !== prevOwn) {
             watchOutside()
           }
-          observeOnly(
-            framed,
-            new Set(viewport === null || viewport === list ? [] : [viewport])
-          )
+          rescale()
+          observeOnly(framed, new Set(viewport === null ? [] : [viewport]))
           observeOnly(observed, new Set(args.measure ? itemsOf() : []), {
             box: "border-box"
           })
@@ -1197,7 +1222,7 @@ const TrackVirtualList = Mount.makeStream(
             } else {
               halt()
               // Keep the anchor through a clamp, unless at the end, but never undo a scroll.
-              kept = (back === 0 || (clamp && !ended)) && keepAnchor(clamp)
+              kept = !(clamp && ended) && keepAnchor(clamp, clamp ? 0 : -back)
               // Measure the gap again, so rounding doesn't count as the end moving away.
               if (kept && clamp && toEnd() <= gap + 1.5) gap = Infinity
             }
@@ -1489,7 +1514,7 @@ export const VirtualList = Html.component({
       atEnd: model.position !== null && model.atEnd,
       scrolling: model.scrolling,
       // Native anchoring on surrounding content can jump to the end before smooth followEnd runs.
-      viewport: p.part(["div", "ul", "ol"], (b) =>
+      viewport: p.part(["div"], (b) =>
         b.attrs({
           [viewportAttr]: id,
           tabindex: model.overflowing ? "0" : "-1"
@@ -1538,6 +1563,10 @@ export const VirtualList = Html.component({
               props.followEnd.behavior === "smooth"
           }))
           .forward((node) => {
+            // The list's padding would stretch the viewport to the whole list.
+            if (node.elementAttrs[viewportAttr] !== undefined) {
+              throw new Error("VirtualList: `viewport` and `list` can't be one element")
+            }
             if (table) {
               const built = View.build(
                 ownStyle(anchor("list") + "overflow-anchor:none")(node),

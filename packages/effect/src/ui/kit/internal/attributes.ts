@@ -1,4 +1,5 @@
 import type * as Html from "../../html/Html.ts"
+import type { AttributeName } from "../../html/internal/elements.ts"
 import type * as View from "../../View.ts"
 
 // A data attribute is present, with an empty value, or absent.
@@ -56,10 +57,10 @@ export type Keyed<Tag extends string> = View.PartTarget<Tag> & {
   readonly key: (key: string) => View.PartTarget<Tag>
 }
 
-// Checked like Html builders; `attrs` skips their unknown-`aria-*` key check.
+// Checked like HTML builders, except that `attrs` skips the key checks.
 export interface Attributed<B> {
   attr<Name extends string>(
-    name: Name extends `aria-${string}` ? keyof Html.AriaAttributes : Name,
+    name: AttributeName<Name>,
     value: Html.Attributes[Name]
   ): B
   attrs(attributes: Html.Attributes): B

@@ -9,6 +9,10 @@
       .footer { height: var(--footer, 0) }
       .item { height: 20px; overflow: hidden }
       .item[data-index="5"] { height: var(--tall, 273px) }
+      .long .list { display: flex; flex-direction: column; gap: var(--gap, 0px) }
+      .long .item[data-index] { flex: none; height: 20px }
+      .long .item[data-index="93"] { height: var(--tall, 20px) }
+      .long .header { position: sticky; top: 0; background: #ddd }
       .horizontal .viewport { height: 60px; width: var(--viewport, 100px); overflow: auto hidden; display: flex }
       .horizontal .footer { flex: none; height: auto; width: var(--footer, 0) }
       .horizontal .list { display: flex; flex: none; width: max-content }

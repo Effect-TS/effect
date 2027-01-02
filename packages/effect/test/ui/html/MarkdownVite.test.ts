@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Yaml } from "effect/encoding"
 import { Markdown, MarkdownParser } from "effect/ui/html"
@@ -19,8 +19,8 @@ const transform = (
 ) => markdown(options).transform(source, id)
 
 describe("markdown", () => {
-  it("compiles .md modules into a decodable encoded default export", () => {
-    const result = transform("# Title", "/site/src/content/about.md")
+  it("compiles .md modules into a decodable encoded default export", async () => {
+    const result = await transform("# Title", "/site/src/content/about.md")
     if (result === undefined) {
       throw new Error("Expected the transform to compile the .md module")
     }
@@ -35,26 +35,47 @@ describe("markdown", () => {
     expect(result.code).toContain("export const frontmatter = undefined")
   })
 
-  it("emits validated frontmatter as a named export", () => {
+  it("emits one stylesheet for equivalent declarations and keeps app classes", async () => {
+    const plugin = markdown({
+      highlight: () => [[
+        ["a", { color: "red", "font-weight": "bold", background: undefined }],
+        ["b", "owned"],
+        ["c", { fontWeight: "bold", color: "red" }]
+      ]]
+    })
+    const result = await plugin.transform(lines("```", "abc", "```"), "post.md")
+    assert.isDefined(result)
+    assert.lengthOf(result.code.match(/^import /gm) ?? [], 1)
+    assert.include(result.code, "\"owned\"")
+  })
+
+  it("rejects stale highlighting after a source edit", async () => {
+    const plugin = markdown({ highlight: () => [[["old", "keyword"]]] })
+    await plugin.transform(lines("```", "old", "```"), "post.md")
+    const edited = plugin.transform(lines("```", "new", "```"), "post.md")
+    assert.instanceOf(await edited?.catch((error: unknown) => error), Markdown.HighlightError)
+  })
+
+  it("emits validated frontmatter as a named export", async () => {
     const options: MarkdownParser.Options = {
       frontmatter: Schema.Struct({ title: Schema.String })
     }
 
     expect(
-      transform(
+      (await transform(
         lines("---", "title: My Post", "---", "", "# Title"),
         "/site/src/content/post.md",
         options
-      )?.code
+      ))?.code
     )
       .toContain("export const frontmatter = {\"title\":\"My Post\"}")
-    expect(transform("# Title", "/site/src/content/about.md", options)?.code)
+    expect((await transform("# Title", "/site/src/content/about.md", options))?.code)
       .toContain(
         "export const frontmatter = undefined"
       )
   })
 
-  it("validates transforming frontmatter schemas and emits JSON-safe raw string fields", () => {
+  it("validates transforming frontmatter schemas and emits JSON-safe raw string fields", async () => {
     const Page = Schema.Struct({
       title: Schema.String,
       order: Schema.NumberFromString.check(Schema.isFinite()),
@@ -64,7 +85,7 @@ describe("markdown", () => {
       )
     })
     const plugin = markdown({ frontmatter: Page })
-    const compiled = plugin.transform(
+    const compiled = await plugin.transform(
       lines("---", "title: Hello", "order: 3", "id: 9007199254740993", "---", "", "# Hello"),
       "/site/src/content/hello.md"
     )
@@ -72,35 +93,43 @@ describe("markdown", () => {
     expect(compiled?.code.split("\n")[1]).toBe(
       "export const frontmatter = {\"title\":\"Hello\",\"order\":\"3\",\"id\":\"9007199254740993\"}"
     )
-    expect(() =>
+    await expect(
       plugin.transform(
         lines("---", "title: Hello", "order: bad", "id: 1", "---"),
         "/site/src/content/bad.md"
       )
-    ).toThrowError(/Invalid frontmatter \(line 3\)/)
+    ).rejects.toThrowError(/Invalid frontmatter \(line 3\)/)
     const NonEnumerable = Schema.Struct(
       Object.defineProperty({ title: Schema.String }, "draft", {
         value: Schema.NumberFromString.check(Schema.isFinite())
       })
     )
-    expect(() =>
+    await expect(
       markdown({ frontmatter: NonEnumerable }).transform(
         lines("---", "title: A", "draft: bad", "---"),
         "/site/src/content/non-enum.md"
       )
-    ).toThrowError("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
+    ).rejects.toThrowError("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
   })
 
-  it("emits the values parseFrontmatter returns", () => {
+  it("emits the values parseFrontmatter returns", async () => {
     const frontmatter = Schema.Struct({ tags: Schema.Array(Schema.String), order: Schema.Number })
     const source = lines("---", "tags:", "  - a", "order: 3", "---")
 
     for (const rules of [frontmatter, [{ files: "**", schema: frontmatter }]]) {
       expect(
-        markdown({ frontmatter: rules, parseFrontmatter: Yaml.parse }).transform(source, path.resolve("post.md"))?.code
+        (await markdown({ frontmatter: rules, parseFrontmatter: Yaml.parse }).transform(
+          source,
+          path.resolve("post.md")
+        ))?.code
       )
         .toContain("export const frontmatter = {\"tags\":[\"a\"],\"order\":3}")
     }
+  })
+
+  it("emits positions when asked to", async () => {
+    expect((await transform("# Title", "/site/src/content/about.md", { positions: true }))?.code)
+      .toContain("\"position\":{\"start\":{\"line\":1,\"offset\":0},\"end\":{\"line\":1,\"offset\":7}}")
   })
 
   it("leaves non-markdown modules untouched", () => {
@@ -109,15 +138,14 @@ describe("markdown", () => {
       .toBeUndefined()
   })
 
-  it("fails the build on source outside the vocabulary", () => {
-    expect(() => transform("::Conuter", "/site/src/content/post.md"))
-      .toThrowError(
-        "Unknown island \"Conuter\" (line 1). Allowed islands: Counter."
-      )
-    expect(() =>
+  it("fails the build on source outside the vocabulary", async () => {
+    await expect(transform("::Conuter", "/site/src/content/post.md")).rejects.toThrowError(
+      "Unknown island \"Conuter\" (line 1). Allowed islands: Counter."
+    )
+    await expect(
       markdown({ inlineIslands: { Kbd: Schema.Struct({}) } })
         .transform("Press :Kbd{x=\"1\"}.", "/site/src/content/post.md")
-    ).toThrowError(/Unknown attribute "x" for inline island "Kbd"/)
+    ).rejects.toThrowError(/Unknown attribute "x" for inline island "Kbd"/)
   })
 
   it("checks its options when the plugin is created", () => {
@@ -141,35 +169,36 @@ describe("markdown", () => {
       return created
     }
 
-    it("checks each file against the first rule that selects its root-relative path", () => {
+    it("checks each file against the first rule that selects its root-relative path", async () => {
       const site = plugin([
         { files: ["src/content/blog/**", "!**/README.md"], schema: Blog },
         { files: "**", schema: Docs }
       ])
 
-      expect(() =>
+      await expect(
         site.transform(
           lines("---", "title: Example", "sidebar: Getting started", "---", "", "Example post."),
           "/site/src/content/blog/example.md"
         )
-      ).toThrowError("Unknown frontmatter field \"sidebar\" (line 3). Allowed fields: title, date.")
+      ).rejects.toThrowError("Unknown frontmatter field \"sidebar\" (line 3). Allowed fields: title, date.")
       expect(
-        site.transform(
+        (await site.transform(
           lines("---", "title: Blog", "sidebar: About", "---"),
           "/site/src/content/blog/README.md"
-        )?.code
+        ))?.code
       ).toContain("export const frontmatter = {\"title\":\"Blog\",\"sidebar\":\"About\"}")
     })
 
-    it("fails the build only when a file no rule selects has a frontmatter block", () => {
+    it("fails the build only when a file no rule selects has a frontmatter block", async () => {
       const site = plugin([{ files: "src/content/blog/**", schema: Blog }])
 
-      expect(site.transform("# Notes", "/site/src/notes/draft.md")?.code)
+      expect((await site.transform("# Notes", "/site/src/notes/draft.md"))?.code)
         .toContain("export const frontmatter = undefined")
-      expect(() => site.transform(lines("---", "title: Notes", "---"), "/site/src/notes/draft.md"))
+      await expect(site.transform(lines("---", "title: Notes", "---"), "/site/src/notes/draft.md")).rejects
         .toThrowError(/src\/notes\/draft\.md/)
-      expect(() => site.transform(lines("---", "title: Shared", "---"), "/shared/docs/intro.md"))
-        .toThrowError(MarkdownParser.ParseError)
+      await expect(site.transform(lines("---", "title: Shared", "---"), "/shared/docs/intro.md")).rejects.toThrowError(
+        MarkdownParser.ParseError
+      )
     })
 
     it("checks its rules when the plugin is created", () => {

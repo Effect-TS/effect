@@ -458,6 +458,8 @@ export const QueryService = <Self>() =>
           Error<Endpoint<Groups, G, E>> | CE["Type"]
         >
         | undefined
+      readonly clearOnInvalidate?: boolean | undefined
+      readonly refetchOnInvalidate?: boolean | undefined
       readonly tags?: ReadonlyArray<Query.Tag> | undefined
       readonly persist?: boolean | undefined
       readonly reactivityKeys?:

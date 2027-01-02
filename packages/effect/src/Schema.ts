@@ -38,7 +38,7 @@ import type * as Equivalence from "./Equivalence.ts"
 import * as Exit_ from "./Exit.ts"
 import type { Formatter } from "./Formatter.ts"
 import { format, formatPropertyKey } from "./Formatter.ts"
-import { identity } from "./Function.ts"
+import { constFalse, identity } from "./Function.ts"
 import type * as Graph_ from "./Graph.ts"
 import * as HashMap_ from "./HashMap.ts"
 import * as HashSet_ from "./HashSet.ts"
@@ -5974,6 +5974,102 @@ export function withConstructorDefault<S extends Constraint & WithoutConstructor
 ) {
   return (schema: S): withConstructorDefault<S> =>
     InternalMake.makeWrapper(SchemaAST.withConstructorDefault(schema.ast, defaultValue), schema)
+}
+/**
+ * Type-level representation returned by {@link withConstructorInput}.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.4
+ */
+export interface withConstructorInput<S extends Constraint, From extends Constraint> extends
+  BottomLazy<
+    S["ast"],
+    withConstructorInput<S, From>,
+    S["~type.parameters"],
+    S["~type.mutability"],
+    S["~type.optionality"],
+    S["~type.constructor.default"],
+    S["~encoded.mutability"],
+    S["~encoded.optionality"]
+  >
+{
+  readonly "Type": S["Type"]
+  readonly "Encoded": S["Encoded"]
+  readonly "DecodingServices": S["DecodingServices"]
+  readonly "EncodingServices": S["EncodingServices"]
+  readonly "~type.make.in": S["Type"] | From["Encoded"]
+  readonly "~type.make": S["Type"] | From["Encoded"]
+  readonly "Iso": S["Iso"]
+  readonly schema: S
+}
+/**
+ * Lets `make*` also accept the encoded input of a codec for a declared type.
+ *
+ * **When to use**
+ *
+ * Use when a field holds a declared type, such as `URL`, and callers should be
+ * able to pass either an instance or its raw form to the constructor.
+ *
+ * **Details**
+ *
+ * Input that the schema and its checks already accept doesn't go through the
+ * codec. Any other input is decoded with the codec, and the result is validated
+ * against the schema. Type guards, decoding, and encoding are unchanged.
+ *
+ * Only declarations without type parameters are supported. Applying the
+ * combinator again replaces the previous codec.
+ *
+ * **Gotchas**
+ *
+ * `make` throws when the codec decodes asynchronously. Use `makeEffect` instead.
+ *
+ * **Example** (Accepting a string for a URL field)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ *
+ * const Link = Schema.Struct({
+ *   url: Schema.URL.pipe(Schema.withConstructorInput(Schema.URLFromString))
+ * })
+ *
+ * Link.make({ url: "https://effect.website" }).url.hostname // => "effect.website"
+ *
+ * Schema.is(Link)({ url: "https://effect.website" }) // => false
+ * ```
+ *
+ * @see {@link withConstructorDefault} for supplying a value when the input is missing
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.4
+ */
+export function withConstructorInput<From extends Constraint & { readonly DecodingServices: never }>(from: From) {
+  const decode = SchemaParser.decodeUnknownEffect(from)
+  return <S extends Constraint & { readonly ast: SchemaAST.Declaration; readonly "~type.parameters": readonly [] }>(
+    schema: S & ([From["Type"]] extends [S["Type"]] ? unknown : never)
+  ): withConstructorInput<S, From> => {
+    const getDescriptor = (_: unknown, self: SchemaAST.Declaration): SchemaAST.ConstructorDescriptor => {
+      // Parsing ignores the descriptor, so this runs the declaration's own parser and checks.
+      const parse = SchemaParser.run<S["Type"], never>(self)
+      const construct = new SchemaAST.Declaration(
+        [],
+        () => (input, _, options) =>
+          Effect.catchEager(parse(input, options), (issue) =>
+            Effect.flatMapEager(
+              // A failed check says more about a value of the declared type than the codec rejecting it.
+              Effect.mapErrorEager(decode(input, options), (error) => issue._tag === "Composite" ? issue : error),
+              (value) => parse(value, options)
+            ))
+      )
+      return { isConstructed: constFalse, link: new SchemaAST.Link(construct, SchemaTransformation.passthrough()) }
+    }
+    // Annotations go on the last check when there is one, but the descriptor belongs to the declaration.
+    const ast = SchemaAST.annotate(SchemaAST.replaceChecks(schema.ast, undefined), {
+      [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: getDescriptor
+    })
+    return InternalMake.makeWrapper(SchemaAST.replaceChecks(ast, schema.ast.checks), schema)
+  }
 }
 /**
  * Type-level representation returned by {@link withDecodingDefaultKey}.

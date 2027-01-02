@@ -32,6 +32,11 @@ import type * as Runtime from "effect/Runtime"
  *
  * The optional configuration object can include:
  * - `disableErrorReporting`: Turn off automatic error logging.
+ * - `reraiseSignal`: After teardown, terminate the process with the received
+ *   `SIGINT` or `SIGTERM` instead of exiting with the teardown's code, so parent
+ *   processes can see the signal. Process `exit` listeners do not run. Has no
+ *   effect on Windows, as PID 1, or when something else listens for the signal.
+ *   Defaults to `false`.
  * - `teardown`: Provide custom finalization logic.
  *
  * @stability unstable
@@ -42,6 +47,7 @@ export const runMain: {
   (
     options?: {
       readonly disableErrorReporting?: boolean | undefined
+      readonly reraiseSignal?: boolean | undefined
       readonly teardown?: Runtime.Teardown | undefined
     }
   ): <E, A>(effect: Effect<A, E>) => void
@@ -49,6 +55,7 @@ export const runMain: {
     effect: Effect<A, E>,
     options?: {
       readonly disableErrorReporting?: boolean | undefined
+      readonly reraiseSignal?: boolean | undefined
       readonly teardown?: Runtime.Teardown | undefined
     }
   ): void

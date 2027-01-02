@@ -21,9 +21,9 @@ import {
 } from "effect/cluster"
 import { Reactivity } from "effect/reactivity"
 import { Rpc } from "effect/rpc"
-import { SqlClient, Statement } from "effect/sql"
+import { SqlClient, SqlError, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
-import { MssqlContainer } from "../fixtures/mssql-utils.ts"
+import { MssqlDatabase } from "../../../../sql/mssql/test/utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
 import { PgContainer } from "../fixtures/pg-utils.ts"
 import {
@@ -146,7 +146,7 @@ describe("SqlMessageStorage", () => {
   const backends: ReadonlyArray<readonly ["pg" | "mysql" | "mssql" | "sqlite", Layer.Layer<SqlClient.SqlClient>]> = [
     ["pg", Layer.orDie(PgContainer.layerClient)],
     ["mysql", Layer.orDie(MysqlContainer.layerClient)],
-    ["mssql", Layer.orDie(MssqlContainer.layerClient)],
+    ["mssql", Layer.orDie(MssqlDatabase.layerClient)],
     ["sqlite", Layer.orDie(SqliteLayer)]
   ]
   backends.forEach(([label, layer]) => {
@@ -371,6 +371,89 @@ describe("SqlMessageStorage", () => {
               }).pipe(Effect.orDie)
             ))
           }).pipe(TestClock.withLive))
+
+        const shardLockExpiration = 1000
+        // Local, or the outer layer's storage and its default expiration are reused.
+        const provideExpiringStorage = Effect.provide(
+          SqlMessageStorage.layerStorage({}).pipe(
+            Layer.provide([ShardingConfig.layer({ shardLockExpiration }), NodeCrypto.layerDigest])
+          ),
+          { local: true }
+        )
+
+        it.effect("releases the row locks of a runner frozen in a handler transaction", () =>
+          Effect.gen(function*() {
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest()
+            yield* storage.saveRequest(request)
+            const lockRow = sql`SELECT 1 FROM cluster_messages WHERE id = ${request.envelope.requestId} FOR UPDATE`
+            const nextOwner = yield* Deferred.make<void>()
+            const waiting = yield* Deferred.await(nextOwner).pipe(
+              Effect.andThen(lockRow),
+              Effect.forkChild
+            )
+            const defect = yield* storage.withTransaction(Effect.gen(function*() {
+              yield* lockRow
+              yield* Deferred.succeed(nextOwner, undefined)
+              yield* Effect.sleep(200)
+              assert.isUndefined(waiting.pollUnsafe())
+              // Freeze the process, keeping its connections open.
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, shardLockExpiration * 2)
+              yield* Fiber.join(waiting).pipe(Effect.timeout("5 seconds"))
+              yield* sql`SELECT 1`
+            })).pipe(Effect.catchDefect(Effect.succeed))
+            assert(SqlError.isSqlError(defect), String(defect))
+            assert.strictEqual(defect.reason._tag, "ConnectionError")
+          }).pipe(provideExpiringStorage, TestClock.withLive), { timeout: 30_000 })
+
+        it.effect("keeps a slow handler's transaction open past shardLockExpiration", () =>
+          Effect.gen(function*() {
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const [row] = yield* storage.withTransaction(Effect.gen(function*() {
+              yield* Effect.sleep(shardLockExpiration * 2)
+              // Fails if the storage has taken a snapshot in the transaction.
+              yield* sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`
+              return yield* sql<{ value: string }>`SELECT current_setting('transaction_isolation') AS value`
+            }))
+            assert.strictEqual(row.value, "serializable")
+          }).pipe(provideExpiringStorage, TestClock.withLive), { timeout: 30_000 })
+
+        it.effect("releases row locks when saveReply stalls", () =>
+          Effect.gen(function*() {
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest()
+            yield* storage.saveRequest(request)
+            // Stop after saveReply has locked the request's row.
+            const locked = yield* Deferred.make<void>()
+            const save = yield* storage.saveReply(yield* makeReply(request)).pipe(
+              Effect.provideService(Statement.CurrentTransformer, (statement) =>
+                statement.compile()[0].trimStart().startsWith("UPDATE")
+                  ? Effect.andThen(Deferred.succeed(locked, undefined), Effect.never)
+                  : Effect.succeed(statement)),
+              Effect.forkChild
+            )
+            yield* Deferred.await(locked)
+            yield* storage.resetShards([request.envelope.address.shardId]).pipe(Effect.timeout("5 seconds"))
+            yield* Fiber.interrupt(save)
+          }).pipe(provideExpiringStorage, TestClock.withLive), { timeout: 30_000 })
+
+        it.effect("keeps the idle timeout of a caller's transaction", () =>
+          Effect.gen(function*() {
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest()
+            yield* storage.saveRequest(request)
+            const [row] = yield* sql.withTransaction(Effect.gen(function*() {
+              yield* sql`SET LOCAL idle_in_transaction_session_timeout = 60000`
+              yield* storage.withTransaction(storage.saveReply(yield* makeReply(request)))
+              return yield* sql<{ value: string }>`
+                SELECT current_setting('idle_in_transaction_session_timeout') AS value
+              `
+            }))
+            assert.strictEqual(row.value, "1min")
+          }).pipe(provideExpiringStorage))
       }
 
       if (label === "mysql") {
@@ -594,6 +677,19 @@ describe("SqlMessageStorage", () => {
             }).pipe(TestClock.withLive),
           { timeout: 30_000 }
         )
+
+        it.effect("fails when a keyed request payload exceeds the column limit", () =>
+          Effect.gen(function*() {
+            yield* truncate
+
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest({
+              rpc: LongKeyRpc,
+              payload: LongKeyRpc.payloadSchema.make({ id: "x".repeat(70_000) })
+            })
+            const error = yield* Effect.flip(storage.saveRequest(request))
+            assert.strictEqual(error._tag, "PersistenceError")
+          }))
       }
 
       if (label === "mssql") {
@@ -1308,6 +1404,47 @@ describe("SqlMessageStorage", () => {
           expect(result._tag).toEqual("Duplicate")
         }))
 
+      it.effect("fails when a keyed request collides on an existing request id", () =>
+        Effect.gen(function*() {
+          yield* truncate
+
+          const storage = yield* MessageStorage.MessageStorage
+          const first = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
+          })
+          assert.strictEqual((yield* storage.saveRequest(first))._tag, "Success")
+
+          const colliding = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 2 }),
+            requestId: first.envelope.requestId
+          })
+          const error = yield* Effect.flip(storage.saveRequest(colliding))
+          assert.strictEqual(error._tag, "PersistenceError")
+          assert(SqlError.isSqlError(error.cause))
+          assert(
+            error.cause.reason._tag === "UniqueViolation" || error.cause.reason._tag === "ConstraintError",
+            `expected unique/constraint violation, got ${error.cause.reason._tag}: ${error.cause.message}`
+          )
+        }))
+
+      it.effect("returns Duplicate when saving the same keyed request id and primary key", () =>
+        Effect.gen(function*() {
+          yield* truncate
+
+          const storage = yield* MessageStorage.MessageStorage
+          const request = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 123 })
+          })
+          assert.strictEqual((yield* storage.saveRequest(request))._tag, "Success")
+
+          const duplicate = yield* storage.saveRequest(request)
+          assert(duplicate._tag === "Duplicate")
+          assert.strictEqual(duplicate.originalId, request.envelope.requestId)
+        }))
+
       it.effect("hashes primary keys longer than the message_id column", () =>
         Effect.gen(function*() {
           yield* truncate
@@ -1734,11 +1871,17 @@ const NumberSqliteLayer = Layer.effect(
   Effect.gen(function*() {
     const sqlite = yield* SqliteClient.make({ filename: ":memory:" })
     const connection = yield* sqlite.reserve
-    // Model drivers such as Durable Objects that return INTEGERs as numbers, even with SafeIntegers.
-    const roundRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
+    // Model drivers that return INTEGERs as numbers, even with SafeIntegers. Durable Objects rounds
+    // unsafe values and libSQL throws a RangeError, so throw to catch any query that reads one.
+    const toNumber = (value: bigint) => {
+      const number = Number(value)
+      if (!Number.isSafeInteger(number)) throw new RangeError(`Received unsafe integer ${value}`)
+      return number
+    }
+    const numberRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
       rows.map((row) =>
         Object.fromEntries(
-          Object.entries(row).map(([key, value]) => [key, typeof value === "bigint" ? Number(value) : value])
+          Object.entries(row).map(([key, value]) => [key, typeof value === "bigint" ? toNumber(value) : value])
         )
       )
     return yield* SqlClient.make({
@@ -1747,8 +1890,8 @@ const NumberSqliteLayer = Layer.effect(
       spanAttributes: [],
       acquirer: Effect.succeed({
         ...connection,
-        execute: (...args) => connection.execute(...args).pipe(Effect.map(roundRows)),
-        executeUnprepared: (...args) => connection.executeUnprepared(...args).pipe(Effect.map(roundRows))
+        execute: (...args) => connection.execute(...args).pipe(Effect.map(numberRows)),
+        executeUnprepared: (...args) => connection.executeUnprepared(...args).pipe(Effect.map(numberRows))
       })
     })
   })

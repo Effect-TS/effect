@@ -2036,9 +2036,9 @@ const routerContext = (router: Router): Context.Context<Services> =>
  * A restored query result seeds the cache when its entry is cold, as after a
  * reload: the entry is stored stale, so the first frame shows the data with
  * `waiting: true` and one refetch runs. If the refetch fails, the data stays
- * as the Failure's previous Success. A warm entry is used as it is. A result
- * taken under an optimistic patch is never a seed: it is dropped from the
- * restored state and starts from loading.
+ * as the Failure's previous Success. A warm entry is used as it is. Restoration
+ * skips results taken under an optimistic patch and results the current cache
+ * has since invalidated by tag, query or arguments, even after eviction.
  *
  * Saved state is decoded with the component's current Schemas, as one value.
  * State that doesn't decode, such as state an older build wrote before its

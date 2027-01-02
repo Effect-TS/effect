@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, expect, it } from "@effect/vitest"
 import {
+  Cause,
   Clock,
   Context,
   Deferred,
@@ -166,9 +167,13 @@ const hydrateRows = Effect.fnUntraced(
 )
 
 describe("HtmlServer", { concurrent: false }, () => {
-  it.effect("drops unsafe attribute names on the server, fresh client and hydrated client", () =>
+  it.effect("drops unsafe attribute names and preserves srcdoc on the server, fresh client and hydrated client", () =>
     Effect.gen(function*() {
+      const srcdoc = "<p>Hi</p>"
+      const handlers: Record<string, string> = { onerror: "ignored", ONLOAD: "ignored", OnClick: "ignored" }
       const names = [
+        "onBegin",
+        "once",
         "",
         "x onclick",
         "x\tonclick",
@@ -200,17 +205,21 @@ describe("HtmlServer", { concurrent: false }, () => {
               (element, name) => element.attr(name, remove ? undefined : "alert(1)"),
               element
             )
+          const name: string = remove ? "onerror" : "data-on"
           return h.div.children(
-            unsafe(h.div.attr("data-safe", remove ? "updated" : "a\"<&"))
+            unsafe(h.div.attrs(handlers).attr("data-safe", remove ? "updated" : "a\"<&"))
               .children("hi"),
-            unsafe(h.el("x-safe")),
-            unsafe(h.el("svg"))
+            unsafe(h.el("x-safe").attrs(handlers).prop("scrollTop", 0)),
+            unsafe(h.el("svg").attrs(handlers)),
+            h.iframe.attr("srcdoc", srcdoc).attr(name, "yes")
           )
         }
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
-        "<!--[/SafeAttributes--><div><div data-safe=\"a&quot;&lt;&amp;\">hi</div><x-safe></x-safe><svg></svg></div><!--]/SafeAttributes-->"
+      assert.strictEqual(
+        rendered.html,
+        "<!--[/SafeAttributes--><div><div data-safe=\"a&quot;&lt;&amp;\">hi</div><x-safe></x-safe><svg></svg>" +
+          "<iframe srcdoc=\"&lt;p&gt;Hi&lt;/p&gt;\" data-on=\"yes\"></iframe></div><!--]/SafeAttributes-->"
       )
       for (const hydrate of [false, true]) {
         const app = yield* container(hydrate ? rendered.html : "")
@@ -218,18 +227,23 @@ describe("HtmlServer", { concurrent: false }, () => {
         const root = yield* (hydrate
           ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
           : BrowserHost.mountEffect(Page, {}, app))
-        if (hydrate) expect(app.firstElementChild).toBe(before)
+        if (hydrate) assert.strictEqual(app.firstElementChild, before)
         const elements = app.firstElementChild!.children
         const attributeNames = () => Array.from(elements, (element) => element.getAttributeNames())
-        expect(attributeNames()).toEqual([["data-safe"], [], []])
-        expect(elements[0]!.getAttribute("data-safe")).toBe("a\"<&")
-        expect(app.querySelector("script")).toBeNull()
+        const initial = [["data-safe"], [], [], ["srcdoc", "data-on"]]
+        assert.deepStrictEqual(attributeNames(), initial)
+        assert.strictEqual(elements[0]!.getAttribute("data-safe"), "a\"<&")
+        assert.strictEqual(app.querySelector("iframe")!.getAttribute("srcdoc"), srcdoc)
+        assert.isNull(app.querySelector("script"))
         root.send(true)
         yield* tick
-        expect(attributeNames()).toEqual([["data-safe"], [], []])
-        expect(elements[0]!.getAttribute("data-safe")).toBe("updated")
+        assert.deepStrictEqual(attributeNames(), [["data-safe"], [], [], ["srcdoc"]])
+        assert.strictEqual(elements[0]!.getAttribute("data-safe"), "updated")
+        root.send(false)
+        yield* tick
+        assert.deepStrictEqual(attributeNames(), initial)
       }
-    }).pipe(Effect.scoped))
+    }))
 
   it.effect("drops javascript: and vbscript: URLs on the server, fresh client and hydrated client", () =>
     Effect.gen(function*() {
@@ -810,6 +824,25 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     }))
 
+  it.effect("rejects raw options in a controlled select before serving the wrong value", () =>
+    Effect.gen(function*() {
+      for (const target of ["label", "before", "after"]) {
+        const Page = Html.component({ name: "RawOptions", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: () => null,
+          view: (h) =>
+            h.el("SELECT").prop("value", "b").children(
+              h.option(target === "after" ? "b" : "a"),
+              target === "label"
+                ? h.option(h.span.pipe(Html.innerHtmlUnsafe("b")))
+                : h.div.pipe(Html.innerHtmlUnsafe("<option selected>a</option>"))
+            )
+        })
+        const cause = yield* HtmlServer.renderToHtml(Page, {}).pipe(Effect.sandbox, Effect.flip)
+        assert.include(Cause.pretty(cause), target === "label" ? "explicit value" : "hide options")
+      }
+    }))
+
   it.effect("selects only the first matching option in a controlled select", () =>
     Effect.gen(function*() {
       const Page = Html.component({
@@ -822,8 +855,10 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) =>
           h.div.children(
             h.select.value("b").children(
+              h.button(h.datalist(h.option("b")), h.el("selectedcontent").children(h.option("b"))),
+              h.optgroup(h.div(h.optgroup(h.option("b")))),
               h.option.attr("value", "a").children("A"),
-              h.option.attr("value", "b").children("B one"),
+              h.optgroup(h.div(h.option.attr("value", "b").children(h.span.pipe(Html.innerHtmlUnsafe("B one"))))),
               h.option.attr("value", "b").children("B two")
             ),
             h.select.value("a b").children(
@@ -837,11 +872,10 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
-        "<!--[/DuplicateOptions--><div>" +
-          "<select><option value=\"a\">A</option><option value=\"b\" selected>B one</option><option value=\"b\">B two</option></select>" +
-          "<select><option selected> \ta\n<script>0</script>  b\r </option><option>a b</option></select>" +
-          "</div><!--]/DuplicateOptions-->"
+      const app = yield* container(rendered.html)
+      assert.deepStrictEqual(
+        Array.from(app.querySelectorAll("option[selected]"), (option) => option.innerHTML),
+        ["<span>B one</span>", " \ta\n<script>0</script>  b\r "]
       )
     }))
 

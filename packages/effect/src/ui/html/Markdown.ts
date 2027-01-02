@@ -31,6 +31,8 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as Data from "../../Data.ts"
+import * as Effect from "../../Effect.ts"
 import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as Schema from "../../Schema.ts"
@@ -227,6 +229,46 @@ type Encoded<A> = A extends Option.Option<infer B> ? B | null
 export type InlineEncoded = Encoded<Inline>
 
 /**
+ * A place in the source: its 1-based line, and its UTF-16 offset from the
+ * start of the string passed to the parser.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export interface Point {
+  readonly line: number
+  readonly offset: number
+}
+
+/**
+ * Where a block or list item is in the source. `end` is exclusive, so
+ * `source.slice(start.offset, end.offset)` is the text it covers.
+ *
+ * **Details**
+ *
+ * The parser adds positions when its `positions` option is on. Lines and
+ * offsets count from the start of the source, including a byte order mark and
+ * a frontmatter block.
+ *
+ * - A position starts at the block's first character, such as a list marker or
+ *   an opening fence, after any indentation. Indented code includes its
+ *   indentation.
+ * - A position ends before trailing whitespace and blank lines, so `end.line`
+ *   is the last line with text.
+ * - Inside a quote or list item, the text of a block that spans several lines
+ *   includes the `>` markers and indentation of the lines after its first.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.3
+ */
+export interface Position {
+  readonly start: Point
+  readonly end: Point
+}
+
+/**
  * Heading depth, `1` through `6`.
  *
  * @stability experimental
@@ -255,6 +297,7 @@ export interface Heading {
   readonly _tag: "Heading"
   readonly level: HeadingLevel
   readonly content: ReadonlyArray<Inline>
+  readonly position?: Position
 }
 
 /**
@@ -267,7 +310,31 @@ export interface Heading {
 export interface Paragraph {
   readonly _tag: "Paragraph"
   readonly content: ReadonlyArray<Inline>
+  readonly position?: Position
 }
+
+/**
+ * Highlighting over the original code text. Each pair in `runs` holds a
+ * UTF-16 length and a one-based index into `classes`, or zero for plain text.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.4
+ */
+export interface CodeTokens {
+  readonly classes: ReadonlyArray<string>
+  readonly runs: ReadonlyArray<number>
+}
+
+/**
+ * Lines of code split into text and CSS class pairs. An empty class name
+ * marks plain text.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.4
+ */
+export type HighlightedLines = ReadonlyArray<ReadonlyArray<readonly [text: string, className: string]>>
 
 /**
  * A fenced or indented code block. `language` is the first word of a
@@ -281,7 +348,9 @@ export interface CodeBlock {
   readonly _tag: "CodeBlock"
   readonly language: Option.Option<string>
   readonly meta: Option.Option<string>
+  readonly tokens?: CodeTokens
   readonly value: string
+  readonly position?: Position
 }
 
 /**
@@ -297,6 +366,7 @@ export interface ListItem {
   readonly _tag: "ListItem"
   readonly checked: Option.Option<boolean>
   readonly blocks: ReadonlyArray<Block>
+  readonly position?: Position
 }
 
 /**
@@ -312,6 +382,7 @@ export interface List {
   readonly isOrdered: boolean
   readonly startNumber: Option.Option<number>
   readonly items: readonly [ListItem, ...Array<ListItem>]
+  readonly position?: Position
 }
 
 /**
@@ -324,6 +395,7 @@ export interface List {
 export interface Blockquote {
   readonly _tag: "Blockquote"
   readonly blocks: ReadonlyArray<Block>
+  readonly position?: Position
 }
 
 /**
@@ -335,6 +407,7 @@ export interface Blockquote {
  */
 export interface ThematicBreak {
   readonly _tag: "ThematicBreak"
+  readonly position?: Position
 }
 
 /**
@@ -374,6 +447,7 @@ export interface Table {
   readonly alignments: ReadonlyArray<Alignment>
   readonly headerRow: TableRow
   readonly bodyRows: ReadonlyArray<TableRow>
+  readonly position?: Position
 }
 
 /**
@@ -390,6 +464,7 @@ export interface Island {
   readonly name: string
   readonly attributes: Readonly<Record<string, string>>
   readonly blocks: ReadonlyArray<Block>
+  readonly position?: Position
 }
 
 /**
@@ -471,6 +546,10 @@ export const Inline: Schema.Codec<Inline, InlineEncoded> = Schema.suspend(() =>
   ])
 )
 
+const PointSchema = Schema.Struct({ line: Schema.Number, offset: Schema.Number })
+
+const position = Schema.optionalKey(Schema.Struct({ start: PointSchema, end: PointSchema }))
+
 const TableRowSchema = Schema.TaggedStruct("TableRow", {
   cells: Schema.Array(
     Schema.TaggedStruct("TableCell", { content: Schema.Array(Inline) })
@@ -488,13 +567,19 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
   Schema.Union([
     Schema.TaggedStruct("Heading", {
       level: Schema.Literals([1, 2, 3, 4, 5, 6]),
-      content: Schema.Array(Inline)
+      content: Schema.Array(Inline),
+      position
     }),
-    Schema.TaggedStruct("Paragraph", { content: Schema.Array(Inline) }),
+    Schema.TaggedStruct("Paragraph", { content: Schema.Array(Inline), position }),
     Schema.TaggedStruct("CodeBlock", {
       language: OptionalString,
       meta: OptionalString,
-      value: Schema.String
+      tokens: Schema.optionalKey(Schema.Struct({
+        classes: Schema.Array(Schema.String),
+        runs: Schema.Array(Schema.Number)
+      })),
+      value: Schema.String,
+      position
     }),
     Schema.TaggedStruct("List", {
       isOrdered: Schema.Boolean,
@@ -502,23 +587,27 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
       items: Schema.NonEmptyArray(
         Schema.TaggedStruct("ListItem", {
           checked: Schema.OptionFromNullOr(Schema.Boolean),
-          blocks: Schema.Array(Block)
+          blocks: Schema.Array(Block),
+          position
         })
-      )
+      ),
+      position
     }),
-    Schema.TaggedStruct("Blockquote", { blocks: Schema.Array(Block) }),
-    Schema.TaggedStruct("ThematicBreak", {}),
+    Schema.TaggedStruct("Blockquote", { blocks: Schema.Array(Block), position }),
+    Schema.TaggedStruct("ThematicBreak", { position }),
     Schema.TaggedStruct("Table", {
       alignments: Schema.Array(
         Schema.Literals(["None", "Left", "Center", "Right"])
       ),
       headerRow: TableRowSchema,
-      bodyRows: Schema.Array(TableRowSchema)
+      bodyRows: Schema.Array(TableRowSchema),
+      position
     }),
     Schema.TaggedStruct("Island", {
       name: Schema.String,
       attributes: Schema.Record(Schema.String, Schema.String),
-      blocks: Schema.Array(Block)
+      blocks: Schema.Array(Block),
+      position
     })
   ])
 )
@@ -585,7 +674,7 @@ export const encodeDocument: (document: Document) => DocumentEncoded = Schema
  *
  * @stability experimental
  * @category getters
- * @since 4.2.3
+ * @since 4.2.4
  */
 export const text = (inlines: ReadonlyArray<Inline>): string =>
   inlines.map((node) => {
@@ -607,7 +696,7 @@ export const text = (inlines: ReadonlyArray<Inline>): string =>
  *
  * @stability experimental
  * @category models
- * @since 4.2.3
+ * @since 4.2.4
  */
 export interface HeadingEntry {
   readonly id: string
@@ -647,7 +736,7 @@ export interface HeadingEntry {
  *
  * @stability experimental
  * @category getters
- * @since 4.2.3
+ * @since 4.2.4
  */
 export const headings = (document: Document): Array<HeadingEntry> => {
   const entries: Array<HeadingEntry> = []
@@ -684,6 +773,87 @@ export const headings = (document: Document): Array<HeadingEntry> => {
   }
   visit(document.blocks)
   return entries
+}
+
+/**
+ * A highlighter changed the text of a code block.
+ *
+ * @stability experimental
+ * @category errors
+ * @since 4.2.4
+ */
+export class HighlightError extends Data.TaggedError("HighlightError")<{
+  readonly codeBlock: CodeBlock
+}> {
+  override get message() {
+    const line = this.codeBlock.position?.start.line
+    return `Highlighted text differs from the original code block${line === undefined ? "" : ` at line ${line}`}.`
+  }
+}
+
+const withTokens = (
+  block: CodeBlock,
+  lines: HighlightedLines | undefined
+): Effect.Effect<CodeBlock, HighlightError> => {
+  const { tokens: _, ...plain } = block
+  if (lines === undefined) return Effect.succeed(plain)
+  const classes: Array<string> = []
+  const runs: Array<number> = []
+  let text = ""
+  const add = (part: string, index: number) => {
+    text += part
+    if (runs[runs.length - 1] === index) runs[runs.length - 2] += part.length
+    else runs.push(part.length, index)
+  }
+  lines.forEach((line, i) => {
+    // A newline joins the preceding run.
+    if (i > 0) add("\n", runs[runs.length - 1] ?? 0)
+    for (const [part, name] of line) {
+      // `push` returns the new length, which is the one-based index.
+      if (part) add(part, name ? classes.indexOf(name) + 1 || classes.push(name) : 0)
+    }
+  })
+  if (text !== block.value) return Effect.fail(new HighlightError({ codeBlock: block }))
+  return Effect.succeed(classes.length > 0 ? { ...plain, tokens: { classes, runs } } : plain)
+}
+
+/**
+ * Highlights every code block in document order, including blocks inside
+ * lists, quotes and islands. Return `undefined` for plain code.
+ *
+ * **Details**
+ *
+ * Joining the returned lines with a newline must reproduce the original
+ * text exactly or the effect fails with a `HighlightError`. A highlighter
+ * that includes newlines in its tokens can return a single line.
+ *
+ * @see {@link codeLines}
+ * @stability experimental
+ * @category transforming
+ * @since 4.2.4
+ */
+export const highlight = <E, R>(
+  document: Document,
+  f: (codeBlock: CodeBlock) => Effect.Effect<HighlightedLines | undefined, E, R>
+): Effect.Effect<Document, E | HighlightError, R> => {
+  const visit = <N extends { readonly blocks: ReadonlyArray<Block> }>(
+    node: N
+  ): Effect.Effect<N, E | HighlightError, R> =>
+    Effect.map(Effect.forEach(node.blocks, visitBlock), (blocks) => ({ ...node, blocks }))
+  const visitBlock = (block: Block): Effect.Effect<Block, E | HighlightError, R> => {
+    switch (block._tag) {
+      case "CodeBlock":
+        return Effect.flatMap(f(block), (lines) => withTokens(block, lines))
+      case "Blockquote":
+      case "Island":
+        return visit(block)
+      case "List":
+        return Effect.map(Effect.forEach(block.items, visit), (items) => ({ ...block, items }))
+      default:
+        return Effect.succeed(block)
+    }
+  }
+  return visit(document)
 }
 
 /**
@@ -899,6 +1069,60 @@ const textAlign = {
   Right: "right"
 } as const
 
+// A bad run makes the whole block plain. Positive integer lengths bound the
+// number of nodes by the length of the original text.
+const decodeRuns = ({ tokens, value }: CodeBlock): HighlightedLines[number] => {
+  const plain = [[value, ""]] as const
+  if (!tokens) return plain
+  const { classes, runs } = tokens
+  const out: Array<readonly [string, string]> = []
+  let start = 0
+  for (let i = 0; i < runs.length; i += 2) {
+    const end = start + runs[i]
+    const index = runs[i + 1]
+    const name = index === 0 ? "" : classes[index - 1]
+    if (!Number.isInteger(end) || end <= start || end > value.length || name === undefined) return plain
+    out.push([value.slice(start, end), name])
+    start = end
+  }
+  return start === value.length ? out : plain
+}
+
+const renderCode = <Msg>(h: Html.H<Msg>, block: CodeBlock) =>
+  h.code.children(decodeRuns(block).map(([text, name]) => name ? h.span.class(name).children(text) : text))
+
+/**
+ * Renders a memoized `code` element with a span per styled run. Wrap it in
+ * your own `pre` when overriding the default code block view.
+ *
+ * @see {@link codeLines} for line-based views
+ * @stability experimental
+ * @category views
+ * @since 4.2.4
+ */
+export const code = <Msg>(h: Html.H<Msg>, block: CodeBlock): View.Node<Msg> => h.lazy(renderCode, block)
+
+/**
+ * Splits a code block into lines of styled and plain text, preserving empty
+ * lines. Missing or invalid tokens give plain text.
+ *
+ * @see {@link code}
+ * @stability experimental
+ * @category decoding
+ * @since 4.2.4
+ */
+export const codeLines = (block: CodeBlock): HighlightedLines => {
+  const lines: Array<Array<readonly [string, string]>> = [[]]
+  for (const [text, name] of decodeRuns(block)) {
+    const parts = text.split("\n")
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) lines.push([])
+      if (parts[i]) lines[lines.length - 1].push([parts[i], name])
+    }
+  }
+  return lines
+}
+
 /**
  * Unstyled semantic elements for every node. Call one from an override to
  * keep its element and change something around it.
@@ -926,7 +1150,7 @@ export const defaultViews: DefaultViews = {
   // Cast to one builder type: `children` on a union of builders requires `unknown`.
   Heading: (h, { level }, content, id) => (h[`h${level}`] as typeof h.h1).attr("id", id).children(content),
   Paragraph: (h, _paragraph, content) => h.p.children(content),
-  CodeBlock: (h, { value }) => h.pre.children(h.code.children(value)),
+  CodeBlock: (h, block) => h.pre.children(code(h, block)),
   List: (h, { isOrdered, startNumber }, items) =>
     isOrdered
       ? h.ol.attr(

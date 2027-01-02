@@ -168,7 +168,7 @@ class RouterImpl<A> implements Router.Router<A> {
       ) {
         let staticNodePath = pattern.slice(parentNodePathIndex, i)
         if (!this.options.caseSensitive) {
-          staticNodePath = staticNodePath.toLowerCase()
+          staticNodePath = toLowerCase(staticNodePath)
         }
         staticNodePath = this.escapePercent(staticNodePath.split("::").join(":"))
         // add the static part of the route to the tree
@@ -268,7 +268,7 @@ class RouterImpl<A> implements Router.Router<A> {
     }
 
     if (!this.options.caseSensitive) {
-      pattern = pattern.toLowerCase() as Router.PathInput
+      pattern = toLowerCase(pattern) as Router.PathInput
     }
 
     if (pattern === "*") {
@@ -306,7 +306,7 @@ class RouterImpl<A> implements Router.Router<A> {
       if (this.singleParamDisabled[method] !== true) {
         let prefix = path.slice(0, path.indexOf(":"))
         if (!this.options.caseSensitive) {
-          prefix = prefix.toLowerCase()
+          prefix = toLowerCase(prefix)
         }
         prefix = this.escapePercent(prefix)
         const store = this.singleParamRoutes[method] ??= new Map()
@@ -349,7 +349,7 @@ class RouterImpl<A> implements Router.Router<A> {
     let decodeParam: ((param: string) => string | undefined) | undefined
     const useSemicolonDelimiter = this.options.useSemicolonDelimiter
 
-    // Skip normalization for canonical lowercase paths.
+    // Skip normalization for canonical lowercase ASCII paths.
     let clean = path.charCodeAt(0) === 47 &&
       (path.length === 1 || path.charCodeAt(path.length - 1) !== 47)
     if (clean) {
@@ -357,7 +357,7 @@ class RouterImpl<A> implements Router.Router<A> {
         const code = path.charCodeAt(i)
         if (
           code === 37 || code === 63 || (code === 59 && useSemicolonDelimiter) || code === 35 ||
-          (code >= 65 && code <= 90) ||
+          (code >= 65 && code <= 90) || code > 127 ||
           (code === 47 && path.charCodeAt(i - 1) === 47)
         ) {
           clean = false
@@ -404,7 +404,7 @@ class RouterImpl<A> implements Router.Router<A> {
     const originPath = path
 
     if (!clean && this.options.caseSensitive === false) {
-      path = path.toLowerCase()
+      path = toLowerCase(path)
     }
 
     const maxParamLength = this.options.maxParamLength
@@ -862,6 +862,23 @@ const assert: Assert = (condition, message) => {
   if (!condition) {
     throw new Error(message)
   }
+}
+
+// Offsets into the lower-cased path are used to slice the original path, so the
+// length must not change. "İ" (U+0130) is the only character that lower-cases to
+// more code units, and is put back, like in Unicode simple case folding. The path
+// is lower-cased as a whole because "Σ" depends on the characters around it.
+function toLowerCase(path: string): string {
+  const lower = path.toLowerCase()
+  if (lower.length === path.length) {
+    return lower
+  }
+  let offset = 0
+  return path.split("İ").map((part) => {
+    const start = offset
+    offset += part.length + 2
+    return lower.slice(start, start + part.length)
+  }).join("İ")
 }
 
 function removeDuplicateSlashes(path: string): Router.PathInput {

@@ -247,25 +247,27 @@ describe("VirtualList", () => {
         { ...base, overscan: 0 },
         makeStandIn()
       )
-      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+      scene.mounted(tracked(scene), moved(0, 95)).emitted(
+        scrolled(0, 4, { height: 95 })
+      )
       scene.mounted(
         tracked(scene),
         sent("MeasuredItems", {
           epoch: 0,
           width: 300,
-          items: span(0, 4).map((index) => ({
+          items: [34, 30, 30, 30, 30].map((size, index) => ({
             index,
             key: null,
-            top: index * 40,
+            top: index === 0 ? 0 : index * 30 + 4,
             left: 0,
-            size: 40
+            size
           }))
         })
-      ).emitted(scrolled(0, 2))
-      assert.deepStrictEqual(indices(scene), span(0, 2))
+      ).emitted(scrolled(0, 3, { height: 95 }))
+      assert.deepStrictEqual(indices(scene), span(0, 3))
       assert.include(
         scene.get(listLoc).attrs?.style ?? "",
-        "padding-block-end:39880px"
+        "padding-block-end:30676px"
       )
     }))
 
@@ -317,6 +319,38 @@ describe("VirtualList", () => {
         scene.get(Locator.attr("data-index", "1")).attrs?.style,
         "box-sizing:border-box;block-size:20px"
       )
+    }))
+
+  it.effect("reads the gap between rows that sticky items can't displace", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(VirtualList, {
+        count: 100,
+        itemSize: 20,
+        measure: false
+      }, makeStandIn())
+      const measure = (epoch: number, items: ReadonlyArray<readonly [top: number | null, size: number]>, lanes = 1) => {
+        scene.mounted(
+          tracked(scene),
+          sent("MeasuredItems", {
+            epoch,
+            width: 300,
+            items: items.map(([top, size], index) => ({ index, key: null, top, left: (index % lanes) * 100, size }))
+          })
+        )
+        return scene.get(listLoc).attrs?.style
+      }
+
+      // 96 rows of 20px and a gap of 8px follow the 4 that are rendered.
+      assert.include(measure(0, [[0, 20], [null, 40], [76, 20]]), "padding-block-end:2688px")
+      // With no two rows in place, the gap stays.
+      assert.include(measure(0, [[null, 20], [null, 20], [90, 20]]), "padding-block-end:2688px")
+
+      // The first row is as tall as its sticky item, not the one beside it. Now
+      // 46 rows of 20px and a gap of 12px follow.
+      const tall = 20 + 1 / 128
+      const cells = [[null, tall], [0, 20], [tall + 12, 20], [tall + 12, 20], [tall + 44, 20], [tall + 44, 20]] as const
+      measure(0, cells, 2)
+      assert.include(measure(1, cells, 2), "padding-block-end:1472px")
     }))
 
   it.effect("reports reaching and leaving either edge while the rows stay", () =>
@@ -591,6 +625,81 @@ describe("VirtualList", () => {
       assert.strictEqual(latest.count, 3)
     }))
 
+  it.effect("reads as many keys to scroll a long list as a short one", () =>
+    Effect.gen(function*() {
+      const readsOf = Effect.fnUntraced(function*(count: number) {
+        let reads = 0
+        const keys = new Proxy(Array.from({ length: count }, (_, i) => `row-${i}`), {
+          get(target, property, receiver) {
+            reads++
+            return Reflect.get(target, property, receiver)
+          }
+        })
+        const scene = yield* Scene.make(VirtualList, { keys, itemSize: 20 }, makeStandIn())
+        scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+        const unmeasured = reads
+        const measure = (index: number) =>
+          scene.mounted(
+            tracked(scene),
+            sent("MeasuredItems", {
+              epoch: 0,
+              width: 300,
+              items: [{ index, key: `row-${index}`, top: index * 20, left: 0, size: 20 }]
+            })
+          )
+        measure(0)
+        reads = 0
+        measure(5)
+        return { unmeasured, measured: reads }
+      })
+
+      assert.deepStrictEqual(yield* readsOf(1000), yield* readsOf(100))
+    }))
+
+  it.effect("measures rows in a list too long to keep an offset for every row", () =>
+    Effect.gen(function*() {
+      const count = 2 ** 40
+      const scene = yield* Scene.make(VirtualList, { count, itemSize: 20, overscan: 0 }, makeStandIn())
+      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
+      scene.mounted(
+        tracked(scene),
+        sent("MeasuredItems", {
+          epoch: 0,
+          width: 300,
+          items: span(0, 4).map((index) => ({ index, key: null, top: index * 40, left: 0, size: 40 }))
+        })
+      ).emitted(scrolled(0, 2))
+      assert.include(scene.get(listLoc).attrs?.style ?? "", `padding-block-end:${(count - 3) * 40}px`)
+    }))
+
+  it.effect("estimates the rest of a row the given sizes only partly cover", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(VirtualList, {
+        count: 9,
+        itemSize: 20,
+        sizes: [50, 10, 70],
+        measure: false,
+        overscan: 0
+      }, makeStandIn())
+      scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 2))
+      scene.mounted(
+        tracked(scene),
+        sent("MeasuredItems", {
+          epoch: 0,
+          width: 300,
+          items: [0, 1, 2].map((index) => ({
+            index,
+            key: null,
+            top: index < 2 ? 0 : 50,
+            left: (index % 2) * 100,
+            size: 50
+          }))
+        })
+      ).emitted(scrolled(0, 3))
+      // The rows are 50, 70, 20, 20 and 20 tall.
+      assert.include(scene.get(listLoc).attrs?.style ?? "", "padding-block-end:60px")
+    }))
+
   it.effect("drops what it measured when the dataset changes", () =>
     Effect.gen(function*() {
       const props = { ...base, overscan: 0, dataset: "a" }
@@ -631,23 +740,21 @@ describe("VirtualList", () => {
       assert.deepStrictEqual(indices(scene), span(0, 4))
     }))
 
-  it.effect("rejects tags the parts don't take", () =>
+  it.effect("rejects unsupported tags and a shared viewport and list element", () =>
     Effect.gen(function*() {
-      const cases: ReadonlyArray<
-        (virtualList: Parts, h: H) => View.Content<never>
-      > = [
-        (virtualList, h) => virtualList.viewport(h.span as never),
-        (virtualList, h) => virtualList.list(h.span as never),
-        (virtualList, h) =>
-          virtualList.list(h.div).children(
-            virtualList.item({ element: h.span as never, index: 0 })
-          )
+      const cases: ReadonlyArray<[string, (virtualList: Parts, h: H) => View.Content<never>]> = [
+        ["<span>", (virtualList, h) => virtualList.viewport(h.span as never)],
+        ["<span>", (virtualList, h) => virtualList.list(h.span as never)],
+        ["<span>", (virtualList, h) =>
+          virtualList.list(h.div).children(virtualList.item({ element: h.span as never, index: 0 }))],
+        ["viewport", (virtualList, h) =>
+          virtualList.viewport(virtualList.list(h.div))],
+        ["viewport", (virtualList, h) => virtualList.list(virtualList.viewport(h.div))]
       ]
-      for (const render of cases) {
-        const exit = yield* Effect.exit(
-          Scene.make(VirtualList, base, { elements: Html, view: render })
-        )
-        assert.strictEqual(exit._tag, "Failure")
+      for (const [reason, view] of cases) {
+        const exit = yield* Effect.exit(Scene.make(VirtualList, base, { elements: Html, view }))
+        if (exit._tag !== "Failure") assert.fail(`expected render to reject ${reason}`)
+        assert.include(String(exit.cause), reason)
       }
     }))
 })

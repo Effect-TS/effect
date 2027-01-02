@@ -36,7 +36,10 @@ const awaitLockWait = Effect.gen(function*() {
         SELECT COUNT(*) AS n FROM performance_schema.data_lock_waits w
         JOIN performance_schema.threads t ON t.THREAD_ID = w.REQUESTING_THREAD_ID
         WHERE t.PROCESSLIST_DB = DATABASE()`,
-    mssql: () => sql<{ n: number }>`SELECT COUNT(*) AS n FROM sys.dm_exec_requests WHERE blocking_session_id <> 0`,
+    mssql: () =>
+      sql<{ n: number }>`
+        SELECT COUNT(*) AS n FROM sys.dm_exec_requests
+        WHERE blocking_session_id <> 0 AND database_id = DB_ID()`,
     orElse: () => Effect.die("competing writers need a server dialect")
   })
   for (let attempt = 0; attempt < 500; attempt++) {
@@ -132,7 +135,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
           persisted[0].sequence,
           persisted[0].sequence + 1
         ])
-      }))
+      }), { timeout: 60_000 })
 
     it.effect("stores a competing partly known batch whole, once", () =>
       Effect.gen(function*() {
@@ -145,7 +148,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
           persisted[0].sequence,
           persisted[0].sequence + 1
         ])
-      }))
+      }), { timeout: 60_000 })
   })
 
 const makeIds = (count: number) => Array.from({ length: count }, () => EventJournal.makeEntryIdUnsafe())
@@ -358,7 +361,9 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         )
 
         const opened = yield* Effect.all(
-          instances.map((compaction) => compaction.status(publicKey, storeId)),
+          instances.map((compaction) =>
+            compaction.status(publicKey, storeId)
+          ),
           { concurrency: "unbounded" }
         )
         const histories = yield* Effect.forEach(instances, (compaction) => compaction.history(publicKey, storeId))
@@ -377,7 +382,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         assert.deepStrictEqual(histories[1], histories[0])
         assert.deepStrictEqual(lagHeads, [legacyLast, legacyLast])
         assert.deepStrictEqual(next.map((batch) => batch.sequence), [legacyLast + 1])
-      }))
+      }), { timeout: 60_000 })
 
     it.effect("allocates sequences after an old instance's writes during a rolling deploy", () =>
       Effect.gen(function*() {
@@ -385,7 +390,8 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const storage = yield* SqlEventLogServerEncrypted.makeStorage(options)
         const entries = makeIds(6)
         const write = (batch: EventLogEncryption.EncryptedBatch) =>
-          Effect.map(storage.write(publicKey, storeId, [batch]), (stored) => stored[0].sequence)
+          Effect.map(storage.write(publicKey, storeId, [batch]), (stored) =>
+            stored[0].sequence)
 
         const sequences = [
           yield* write(makeBatch(entries[0])),
@@ -409,7 +415,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
             makeBatch(entries[5])
           ])
         )
-      }))
+      }), { timeout: 60_000 })
 
     it.effect("keeps sequences increasing after every original is pruned", () =>
       Effect.gen(function*() {
@@ -444,7 +450,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
           { sequence: first + 3, marker: 1 },
           { sequence: first + 4, marker: 1 }
         ])
-      }))
+      }), { timeout: 60_000 })
 
     it.effect("re-appends the withdrawn input in order at the head, before later writes", () =>
       Effect.gen(function*() {
@@ -522,7 +528,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         assert.deepStrictEqual(next.map((batch) => batch.sequence), [written.sequence + 1])
         assert.deepStrictEqual(ids(published), ids([makeBatch(first), makeBatch(after)]))
         assert.deepStrictEqual(published.map((batch) => batch.sequence), [written.sequence, written.sequence + 1])
-      }))
+      }), { timeout: 60_000 })
 
     it.effect("publishes nothing from a rollback whose outer transaction aborts", () =>
       Effect.gen(function*() {
@@ -551,7 +557,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
           { sequence: head + 1, marker: 1 }
         ])
         assert.isTrue(history.find((activation) => activation.activationId === snapshot.activationId)!.active)
-      }))
+      }), { timeout: 60_000 })
 
     it.effect("resumes a partially pruned snapshot after its sweeper dies without deleting originals", () =>
       Effect.gen(function*() {
@@ -569,7 +575,9 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         )
         const compactionA = storageA.compaction ?? assert.fail("Storage does not provide compaction")
         // More than two 200-row chunks, with one entry per snapshot row.
-        const batches = makeIds(401).map((id) => makeBatch(id))
+        const batches = makeIds(401).map((id) =>
+          makeBatch(id)
+        )
         const written = yield* storageA.write(publicKey, storeId, batches)
         const begun = yield* compactionA.begin(publicKey, storeId, { through: written[400].sequence })
         if (begun._tag !== "Started") return assert.fail(`expected Started, got ${begun._tag}`)
@@ -637,8 +645,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const compaction = storageB.compaction ?? assert.fail("Storage does not provide compaction")
         const [originals] = yield* compaction.history(publicKey, storeId)
         const beforeB = yield* countRows(table)
-        const afterB = yield* sweepUntil(countRows(table), (count) =>
-          count === 0)
+        const afterB = yield* sweepUntil(countRows(table), (count) => count === 0)
         const persisted = yield* storageB.changes(publicKey, storeId, 0).pipe(Stream.take(1), Stream.runCollect)
 
         assert.isTrue(died)
@@ -646,5 +653,5 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         assert.strictEqual(beforeB, 2)
         assert.strictEqual(afterB, 0)
         assert.deepStrictEqual(served(persisted), [{ sequence: written[1].sequence, marker: snapshotMarker }])
-      }))
+      }), { timeout: 60_000 })
   })

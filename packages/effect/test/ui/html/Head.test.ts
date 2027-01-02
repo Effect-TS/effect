@@ -96,6 +96,7 @@ describe("BrowserHost head", { concurrent: false }, () => {
       ...injected,
       HREF: "/last",
       "data-EUI": "fake",
+      onload: "ignored",
       onLoad: "alert(1)",
       NONCE: "n"
     }

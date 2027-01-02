@@ -19,6 +19,7 @@ import { KeyValueStore } from "effect/persistence"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
+import { sequence } from "effect/ui/internal/queryCore"
 import { redactAST } from "effect/ui/internal/schemaRedact"
 import { TestQuery } from "effect/ui/testing"
 
@@ -34,7 +35,10 @@ const flush = Effect.promise(async () => {
 const advance = (duration: Duration.Input) =>
   flush.pipe(Effect.andThen(TestClock.adjust(duration)), Effect.andThen(flush))
 
-const makeUsers = (staleTime: Duration.Input = 0) => {
+const makeUsers = (
+  staleTime: Query.StaleTime<{ readonly id: string }, User, string> = 0,
+  refetchOnInvalidate = false
+) => {
   const db = { calls: 0, name: "Ann" }
   class GetUser extends Query.Service<GetUser>()(
     "users/GetUser",
@@ -43,6 +47,7 @@ const makeUsers = (staleTime: Duration.Input = 0) => {
       success: User,
       error: Schema.String,
       staleTime,
+      refetchOnInvalidate,
       tags: [Users]
     }
   ) {
@@ -400,19 +405,18 @@ describe("Query hydration", () => {
     }).pipe(Effect.provide(Layer.merge(GetCount.layer, settleOnce(problems))))
   })
 
-  it.effect("inside the fetch-free window a hydrated entry isn't fetched, and closing it drops unwatched Failures", () => {
-    const { GetUser, db } = makeUsers(0)
+  it.effect("hydrated reads wait until the window closes to refetch and unwatched failures expire", () => {
+    const { GetUser, db } = makeUsers(0, true)
     return Effect.gen(function*() {
       const query = yield* cache
       yield* advance(1000)
       // Raw until the query registers.
       query.hydrate({
-        "users/GetUser": [[`{"id":"1"}`, 0, { id: "1", name: "Server" }, 7], [
-          `{"id":"404"}`,
-          1,
-          ["not found"],
-          7
-        ]]
+        "users/GetUser": [
+          [`{"id":"1"}`, 0, { id: "1", name: "Server" }, 7],
+          [`{"id":"2"}`, 0, { id: "2", name: "Idle" }, 7],
+          [`{"id":"404"}`, 1, ["not found"], 7]
+        ]
       })
       assert.isTrue(query.isWindowOpen())
       const seen: Array<unknown> = []
@@ -430,6 +434,7 @@ describe("Query hydration", () => {
         Exit.fail("not found")
       )
       yield* GetUser.prefetch({ id: "1" })
+      assert.strictEqual((yield* GetUser.get({ id: "2" })).name, "Idle")
       assert.strictEqual(db.calls, 0)
 
       query.closeWindow()
@@ -439,8 +444,57 @@ describe("Query hydration", () => {
       yield* advance(10)
       assert.strictEqual((yield* Fiber.join(fresh)).name, "Ann")
       assert.deepStrictEqual(yield* fetchLog, ["get"])
+      // A get served from the server snapshot supplies the provider for a later idle refresh.
+      yield* GetUser.invalidate({ id: "2" })
+      yield* advance(10)
+      assert.strictEqual(AsyncResult.getOrThrow(yield* GetUser.peek({ id: "2" })).name, "Ann")
       yield* Fiber.interrupt(watcher)
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
+  })
+
+  it.effect("hydrated bare Failures with a positive staleTime survive closeWindow until they expire", () => {
+    const { GetUser, db } = makeUsers((result, { id }) =>
+      result._tag === "Success" ? 0 : id === "404" ? "10 seconds" : 0
+    )
+    class LateUser extends Query.Service<LateUser>()("users/LateUser", {
+      args: { id: Schema.String },
+      success: User,
+      error: Schema.String,
+      staleTime: (result) => result._tag === "Failure" ? "10 seconds" : 0
+    }) {
+      static readonly layer = this.toLayer(({ id }) => Effect.succeed({ id, name: "Recovered" }))
+    }
+    return Effect.gen(function*() {
+      const query = yield* cache
+      yield* advance(1000)
+      query.hydrate({
+        "users/GetUser": [
+          [`{"id":"404"}`, 1, ["not found"], 7],
+          [`{"id":"500"}`, 1, ["boom"], 7]
+        ],
+        "users/LateUser": [
+          [`{"id":"404"}`, 1, ["late miss"], 7]
+        ]
+      })
+      // Decode GetUser before closeWindow; leave LateUser raw until after closeWindow.
+      assert.deepStrictEqual(yield* Effect.exit(GetUser.get({ id: "404" })), Exit.fail("not found"))
+      assert.deepStrictEqual(yield* Effect.exit(GetUser.get({ id: "500" })), Exit.fail("boom"))
+
+      query.closeWindow()
+      // 500 had 0 ms freshness and is dropped; 404 stays fresh for 10 seconds.
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "500" }))
+      assert.deepStrictEqual(yield* Effect.exit(GetUser.get({ id: "404" })), Exit.fail("not found"))
+      // LateUser registers after closeWindow while still inside its 10s window.
+      assert.deepStrictEqual(yield* Effect.exit(LateUser.get({ id: "404" })), Exit.fail("late miss"))
+      assert.strictEqual(db.calls, 0)
+
+      yield* advance("10 seconds")
+      const retried = yield* GetUser.get({ id: "404" }).pipe(Effect.forkScoped)
+      yield* advance(10)
+      assert.deepStrictEqual(yield* Fiber.await(retried), Exit.fail("not found"))
+      assert.strictEqual(db.calls, 1)
+      assert.deepStrictEqual(yield* LateUser.get({ id: "404" }), { id: "404", name: "Recovered" })
+    }).pipe(Effect.provide(Layer.mergeAll(GetUser.layer, LateUser.layer, TestQuery.layer())))
   })
 
   it.effect("a server fetcher's clearSuccess removes what the client saved, before the query registers", () => {
@@ -690,6 +744,20 @@ describe("Query history restore", () => {
       patched
     )
   }
+
+  it.effect("only a matching invalidation after the snapshot prevents seeding", () => {
+    const { GetUser } = makeUsers()
+    return Effect.gen(function*() {
+      const query = yield* cache
+      const snapshot = Query.snapshotData(snapshotOf(GetUser, "Ann"))!
+      const before = sequence.last
+      yield* Query.invalidate(Users)
+      assert.isFalse(query.canRestore({ ...snapshot }, before))
+      const after = sequence.last
+      yield* GetUser.invalidate({ id: "2" })
+      assert.isTrue(query.canRestore({ ...snapshot }, after))
+    }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
+  })
 
   it.effect("a cold entry is seeded stale from a snapshot, and refetches once", () => {
     const { GetUser } = makeUsers("1 minute")

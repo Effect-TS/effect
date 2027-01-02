@@ -92,5 +92,80 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
     pageState
   )
 
+  // Item 93, above the viewport, grows in the same frame as a scroll, which alone should move the others.
+  const grow = async (what, query, { by, footer = 0, from }) => {
+    await page.goto(url + "virtual-list.html?long" + query)
+    await page.waitForSelector(".item")
+    await page.evaluate(({ footer, from }) => {
+      document.documentElement.style.setProperty("--footer", footer + "px")
+      document.querySelector(".viewport").scrollTop = from
+    }, { footer, from })
+    await settle()
+    const top = () =>
+      page.evaluate(() => {
+        const viewport = document.querySelector(".viewport")
+        const top = document.querySelector(".item[data-index='96']")?.getBoundingClientRect().top
+        return top / (viewport.getBoundingClientRect().height / viewport.offsetHeight)
+      })
+    const before = await top()
+    await page.evaluate((by) => {
+      const viewport = document.querySelector(".viewport")
+      document.documentElement.style.setProperty("--tall", "80px")
+      void viewport.scrollTop
+      viewport.scrollTop += by
+    }, by)
+    await settle()
+    const moved = await top() - before
+    expect(Math.abs(moved + by) < 1, what, { moved, by })
+  }
+  await grow("item grows during a scroll under a sticky item", "&sticky", { from: 1886, by: -10 })
+  await grow("item grows during a scroll under CSS zoom", "&zoom=2", { from: 1886, by: -10 })
+  // The browser has corrected the growth already, by keeping the footer in place.
+  await grow("item grows as a footer scrolls out of view", "&external", { from: 1910, by: -20, footer: 100 })
+
+  // Scrolling past a sticky header must not misread the row gap and change the list height or scroll offset.
+  const pastSticky = async (what, query, { expectedHeight, offsets }) => {
+    await page.goto(url + "virtual-list.html?long&sticky=10" + query)
+    await page.waitForSelector(".item")
+    await settle()
+    for (const offset of offsets) {
+      const result = await page.evaluate(async (offset) => {
+        const viewport = document.querySelector(".viewport")
+        let peak = viewport.scrollHeight
+        let trough = viewport.scrollHeight
+        const observer = new ResizeObserver(() => {
+          peak = Math.max(peak, viewport.scrollHeight)
+          trough = Math.min(trough, viewport.scrollHeight)
+        })
+        observer.observe(document.querySelector(".list"))
+        viewport.scrollTop = offset
+        for (let i = 0; i < 10; i++) await new Promise((resolve) => requestAnimationFrame(resolve))
+        observer.disconnect()
+        return {
+          at: viewport.scrollTop,
+          height: viewport.scrollHeight,
+          peak,
+          trough
+        }
+      }, offset)
+      expect(
+        Math.abs(result.at - offset) < 1 &&
+          result.height === expectedHeight &&
+          result.peak === expectedHeight &&
+          result.trough === expectedHeight,
+        what,
+        { offset, expectedHeight, ...result }
+      )
+    }
+  }
+  await pastSticky("scrolling past a sticky header keeps list height and scroll position", "", {
+    expectedHeight: 2000,
+    offsets: [240]
+  })
+  await pastSticky("scrolling past a sticky header with a row gap keeps list height and scroll position", "&gap=8", {
+    expectedHeight: 2792,
+    offsets: [320, 400]
+  })
+
   await page.close()
 }, { root: import.meta.dirname })
