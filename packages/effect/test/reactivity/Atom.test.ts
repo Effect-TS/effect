@@ -1974,6 +1974,21 @@ describe("Atom", { concurrent: false }, () => {
     expect(r.get(state3)).toEqual(0)
   })
 
+  it("idleTTL longer than the maximum timer delay", async () => {
+    const day = 24 * 60 * 60 * 1000
+    const atom = Atom.make(0).pipe(Atom.setIdleTTL("30 days"))
+    const r = AtomRegistry.make()
+    r.set(atom, 1)
+    await Effect.runPromise(Effect.yieldNow)
+
+    await vitest.advanceTimersByTimeAsync(29 * day)
+    assert.strictEqual(r.getNodes().get(atom)?.value(), 1)
+
+    await vitest.advanceTimersByTimeAsync(2 * day)
+    assert.strictEqual(r.getNodes().has(atom), false)
+    assert.strictEqual(vitest.getTimerCount(), 0)
+  })
+
   it("idleTTL unrefs sweep timers", async () => {
     const originalSetTimeout = globalThis.setTimeout
     const handles: Array<{ readonly hasRef?: () => boolean }> = []
