@@ -212,6 +212,20 @@ development:
     assert.match(failureMessage(source), /Tabs cannot be used for YAML indentation/)
   })
 
+  // YAML 1.2.2 §6.3: white space after a line's indentation separates, so it may hold tabs.
+  it.each([
+    ["a plain scalar", "text: a\n  \tb\n", { text: "a b" }],
+    ["a plain scalar after a blank line", "text: a\n  \t\n  \tb\n", { text: "a\nb" }],
+    ["a plain scalar before a comment", "text: a\n  \tb\t# note\nnext: 1\n", { text: "a b", next: 1 }],
+    ["a single-quoted scalar", "text: 'a\n  \tb'\n", { text: "a b" }],
+    ["a double-quoted scalar", "text: \"a\n  \tb\"\n", { text: "a b" }],
+    ["a sequence entry", "- a\n \tb\n- 'c\n \td'\n", ["a b", "c d"]],
+    ["a root plain scalar", "a\n\tb\n", "a b"],
+    ["a root quoted scalar", "\"a\n\n\tb \"\n", "a\nb "]
+  ])("allows tabs after the indentation of a continued line in %s", (_, source, expected) => {
+    assert.deepStrictEqual(parse(source), expected)
+  })
+
   it("rejects leading empty lines more indented than the first block content line", () => {
     failureMessage("text: |\n    \n  \tx\n")
   })
