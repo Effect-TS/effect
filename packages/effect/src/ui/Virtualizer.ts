@@ -1020,30 +1020,30 @@ const measured = <M extends Model>(
     changed = true
   }
   if (flow && !lanesChanged) {
-    const rows = new Map<number, { top: number; bottom: number; size: number }>()
+    const rows = new Map<number, { top: number; bottom: number; size: number; placed: number }>()
     for (const item of items) {
       const index = Math.floor(item.index / lanes)
       let row = rows.get(index)
       if (row === undefined) {
-        row = { top: Infinity, bottom: -Infinity, size: 0 }
+        row = { top: Infinity, bottom: -Infinity, size: 0, placed: -1 }
         rows.set(index, row)
       }
       row.size = Math.max(row.size, item.size)
       if (item.top === null) continue
+      row.placed = Math.max(row.placed, item.size)
       row.top = Math.min(row.top, item.top)
       row.bottom = Math.max(row.bottom, item.top + item.size)
     }
-    // Sticky items only give their size, so a row's place is known when its
-    // other items are as tall as the row. The tolerance covers rounding errors
-    // and is below the smallest step a browser lays out in, 1/64px.
-    const placed = (row: { top: number; bottom: number; size: number }) => row.bottom - row.top > row.size - 0.01
+    // Sticky items only give their size, so a row's place is known when one of
+    // its other items is as tall as the row. Other rows are measured across, so
+    // missing one to a rounding error is fine, but a tolerance would end up in
+    // the gap.
     for (const [index, row] of rows) {
-      if (!placed(row)) continue
-      // Measure across rows with no known place to the nearest one above.
+      if (row.placed < row.size) continue
       let from = index - 1
       let above = rows.get(from)
       let between = 0
-      while (above !== undefined && !placed(above)) {
+      while (above !== undefined && above.placed < above.size) {
         between += above.size
         above = rows.get(--from)
       }
