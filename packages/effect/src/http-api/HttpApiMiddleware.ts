@@ -167,8 +167,8 @@ export interface ForClient<Id> {
  *   adds no requirement. Without `requirements`, each scheme is an alternative.
  *
  * Scopes are only emitted for `oauth2` and `openIdConnect` schemes. Scopes that an
- * `oauth2` scheme does not list in its `flows` are added to the generated document
- * with an empty description.
+ * `oauth2` scheme does not list in any of its `flows` are added to every flow in the
+ * generated document with an empty description.
  *
  * **Gotchas**
  *

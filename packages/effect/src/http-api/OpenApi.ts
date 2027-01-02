@@ -1192,16 +1192,21 @@ const isWeakerRequirement = (self: OpenAPISecurityRequirement, that: OpenAPISecu
     names.every((name) => Object.hasOwn(that, name) && self[name].every((scope) => that[name].includes(scope)))
 }
 
+// A scope that any flow declares is left alone, as the other flows may not offer it.
 const addMissingScopes = (
   scheme: OpenAPIOAuth2SecurityScheme,
   used: ReadonlySet<string>
 ): OpenAPIOAuth2SecurityScheme => {
+  const declared = Object.values(scheme.flows)
+  const missing = Array.from(used).filter((scope) =>
+    !declared.some((flow) => flow !== undefined && Object.hasOwn(flow.scopes, scope))
+  )
   const flows: Record<string, unknown> = {}
   for (const [key, flow] of Object.entries(scheme.flows)) {
     if (flow === undefined) continue
     const scopes = { ...flow.scopes }
-    for (const scope of used) {
-      if (!Object.hasOwn(scopes, scope)) InternalRecord.assignProperty(scopes, scope, "")
+    for (const scope of missing) {
+      InternalRecord.assignProperty(scopes, scope, "")
     }
     flows[key] = { ...flow, scopes }
   }

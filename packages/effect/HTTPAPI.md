@@ -3409,7 +3409,7 @@ class Authorization extends HttpApiMiddleware.Service<Authorization>()("Authoriz
           authorizationCode: {
             authorizationUrl: "https://idp.example.com/authorize",
             tokenUrl: "https://idp.example.com/token",
-            // Scopes that are missing here are added with an empty description
+            // Scopes that no flow lists are added to every flow with an empty description
             scopes: { "reports:read": "Read reports" }
           }
         }

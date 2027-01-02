@@ -1171,6 +1171,42 @@ describe("OpenApi", () => {
       assert.deepStrictEqual(sso.flows.clientCredentials?.scopes, { read: "Read access" })
     })
 
+    it("adds only scopes that no oauth2 flow declares", () => {
+      const makeScheme = (): OpenApi.OpenAPIOAuth2SecurityScheme => ({
+        type: "oauth2",
+        flows: {
+          authorizationCode: {
+            authorizationUrl: "https://idp.test/authorize",
+            tokenUrl: "https://idp.test/token",
+            scopes: { profile: "Read the profile" }
+          },
+          clientCredentials: { tokenUrl: "https://idp.test/token", scopes: { jobs: "Run jobs" } }
+        }
+      })
+      const scheme = makeScheme()
+      class Gate extends HttpApiMiddleware.Service<Gate>()("Gate", {
+        openApiSecurity: {
+          schemes: { sso: scheme },
+          requirements: () => [{ sso: ["profile", "jobs", "unlisted"] }]
+        }
+      }) {}
+
+      const spec = OpenApi.fromApi(makeSecurityApi(Gate, Gate))
+
+      assert.deepStrictEqual(spec.components.securitySchemes.sso, {
+        type: "oauth2",
+        flows: {
+          authorizationCode: {
+            authorizationUrl: "https://idp.test/authorize",
+            tokenUrl: "https://idp.test/token",
+            scopes: { profile: "Read the profile", unlisted: "" }
+          },
+          clientCredentials: { tokenUrl: "https://idp.test/token", scopes: { jobs: "Run jobs", unlisted: "" } }
+        }
+      })
+      assert.deepStrictEqual(scheme, makeScheme())
+    })
+
     it("rejects requirements that use an undeclared scheme", () => {
       const Gate = makeDescribedMiddleware("Gate", () => [{ other: [] }])
 
