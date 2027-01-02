@@ -287,6 +287,23 @@ export class MessageStorage extends Context.Service<MessageStorage, {
   }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
 
   /**
+   * Retrieves up to `limit` of the requests saved for an entity type and RPC
+   * tag, whether or not they have been processed, newest first by request id.
+   * Each is returned with its last reply.
+   *
+   * **Details**
+   *
+   * To read the next page, pass the last `requestId` as `before`. Only the last
+   * page has fewer than `limit` requests.
+   */
+  readonly requests: (options: {
+    readonly entityType: string
+    readonly tag: string
+    readonly before?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<Array<StoredRequest>, PersistenceError>
+
+  /**
    * Wraps requests in storage transactions.
    *
    * `WithExit` replies and discarded sends saved in a transaction notify after
@@ -423,6 +440,19 @@ export declare namespace SaveResult {
 export interface ProcessedRequest {
   readonly request: Envelope.PartialRequestEncoded
   readonly replyId: Snowflake.Snowflake
+}
+
+/**
+ * A request returned by `MessageStorage.requests`, with the last reply saved for
+ * it.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface StoredRequest {
+  readonly request: Envelope.PartialRequestEncoded
+  readonly lastReply: Option.Option<Reply.Encoded>
 }
 
 /**
@@ -625,6 +655,26 @@ export type Encoded = {
     readonly after?: Snowflake.Snowflake | undefined
     readonly limit: number
   }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
+
+  /**
+   * Retrieves up to `limit` of the requests saved for an entity type and RPC
+   * tag, whether or not they have been processed, newest first by request id.
+   *
+   * **Details**
+   *
+   * Only requests whose id is less than `before` are returned. Match
+   * `entityType` and `tag` exactly, and return fewer than `limit` requests only
+   * when no more match.
+   *
+   * Read each request and its last reply together, so that a request deleted
+   * meanwhile is never returned without the reply it had.
+   */
+  readonly requests: (options: {
+    readonly entityType: string
+    readonly tag: string
+    readonly before?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<Array<StoredRequest>, PersistenceError>
 
   /**
    * Used to wrap requests with transactions.
@@ -947,6 +997,10 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
       const limit = Count.normalize(options.limit)
       return limit === 0 ? Effect.succeed([]) : encoded.processedRequests({ ...options, limit })
     },
+    requests: (options) => {
+      const limit = Count.normalize(options.limit)
+      return limit === 0 ? Effect.succeed([]) : encoded.requests({ ...options, limit })
+    },
     resetShards: (shardIds) => {
       const shards = Array.from(shardIds, (id) => id.toString())
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
@@ -1082,6 +1136,7 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
   processedRequests: () => Effect.succeed([]),
+  requests: () => Effect.succeed([]),
   resetShards: () => Effect.void,
   withTransaction: identity
 }))
@@ -1433,6 +1488,20 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             out.push({ request: envelope, replyId })
           }
           return out.sort((a, b) => a.replyId < b.replyId ? -1 : 1).slice(0, limit)
+        }),
+      requests: ({ before, entityType, limit, tag }) =>
+        Effect.sync(() => {
+          const out: Array<StoredRequest> = []
+          for (const { envelope, replies } of requests.values()) {
+            if (
+              envelope._tag !== "Request" || envelope.tag !== tag || envelope.address.entityType !== entityType
+            ) continue
+            if (before !== undefined && Snowflake.Snowflake(envelope.requestId) >= before) continue
+            out.push({ request: envelope, lastReply: Arr.last(replies) })
+          }
+          return out.sort((a, b) =>
+            Snowflake.Snowflake(a.request.requestId) > Snowflake.Snowflake(b.request.requestId) ? -1 : 1
+          ).slice(0, limit)
         }),
       resetShards: (shardIds) =>
         Effect.sync(() => {

@@ -350,14 +350,14 @@ export const makeEncodedStorage: (options?: {
               }) :
               undefined)
           },
-          lastSentReply: row.reply_reply_id ?
-            Option.some({
-              _tag: "Chunk",
-              id: String(row.reply_reply_id),
-              requestId: String(row.request_id),
-              sequence: Number(row.reply_sequence!),
-              values: JSON.parse(row.reply_payload!)
-            }) :
+          lastSentReply: row.reply_reply_id != null ?
+            Option.some(replyFromRow({
+              id: row.reply_reply_id,
+              kind: row.reply_kind,
+              request_id: row.request_id!,
+              payload: row.reply_payload!,
+              sequence: row.reply_sequence
+            })) :
             Option.none()
         }
       case 1:
@@ -923,7 +923,7 @@ export const makeEncodedStorage: (options?: {
             }
             const row = rows[0]
             const replyKindNum = typeof row.reply_kind === "bigint" ? Number(row.reply_kind) : row.reply_kind
-            const lastReceivedReply: Option.Option<Reply.Encoded> = row.reply_id
+            const lastReceivedReply: Option.Option<Reply.Encoded> = row.reply_id != null
               ? Option.some(
                 replyKindNum === replyKind.WithExit
                   ? {
@@ -1235,6 +1235,40 @@ export const makeEncodedStorage: (options?: {
             // rows are replaced from the next page, so only the last page is short.
             if (row.entity_type !== entityType || row.tag !== tag) continue
             out.push({ request: messageFromRow(row).envelope as Envelope.PartialRequestEncoded, replyId: after })
+            if (out.length === limit) break
+          }
+          if (rows.length < limit) break
+        }
+        return out
+      },
+      Effect.provideService(SqlClient.SafeIntegers, true),
+      PersistenceError.refail,
+      withTracerDisabled
+    ),
+
+    requests: Effect.fnUntraced(
+      function*({ before, entityType, limit, tag }) {
+        const out: Array<MessageStorage.StoredRequest> = []
+        while (out.length < limit) {
+          // Joined, so a concurrent delete cannot remove a reply between two reads.
+          // Qualified, as messageColumns aliases id to text on SQLite
+          const rows = yield* sql<MessageRow & ReplyJoinRow>`
+            SELECT ${messageJoinColumns}
+            FROM ${messagesTableSql} m
+            LEFT JOIN ${repliesTableSql} r ON r.id = m.last_reply_id
+            WHERE ${columnEquals("m.entity_type", entityType)}
+            AND m.kind = ${messageKindRequest}
+            AND m.tag = ${tag}
+            ${before === undefined ? emptyFragment : sql`AND m.id < ${sql.literal(String(before))}`}
+            ORDER BY m.id DESC
+            ${limitFragment(limit)}
+          `.unprepared
+          for (const row of rows) {
+            before = Snowflake.Snowflake(row.id)
+            // Exact matches are enforced here, as in processedRequests
+            if (row.entity_type !== entityType || row.tag !== tag) continue
+            const { envelope, lastSentReply } = messageFromRow(row)
+            out.push({ request: envelope as Envelope.PartialRequestEncoded, lastReply: lastSentReply })
             if (out.length === limit) break
           }
           if (rows.length < limit) break
@@ -1808,6 +1842,7 @@ type ReplyRow = {
 
 type ReplyJoinRow = {
   readonly reply_reply_id: string | bigint | null
+  readonly reply_kind: ReplyRow["kind"]
   readonly reply_payload: string | null
   readonly reply_sequence: number | bigint | null
 }

@@ -12,11 +12,14 @@
  */
 import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
+import * as DateTime from "../DateTime.ts"
 import * as Deferred from "../Deferred.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import * as FiberMap from "../FiberMap.ts"
+import { memoize } from "../Function.ts"
+import * as Count from "../internal/count.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -24,6 +27,7 @@ import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
 import * as Semaphore from "../Semaphore.ts"
+import * as Stream from "../Stream.ts"
 import type * as Activity from "./Activity.ts"
 import type { DurableClock } from "./DurableClock.ts"
 import type * as DurableDeferred from "./DurableDeferred.ts"
@@ -132,6 +136,21 @@ export class WorkflowEngine extends Context.Service<
       never,
       Success["DecodingServices"] | Error["DecodingServices"]
     >
+
+    /**
+     * Stream the stored executions of a workflow, newest first.
+     *
+     * **Details**
+     *
+     * Dies if the engine cannot list executions.
+     */
+    readonly executions: (
+      workflow: Workflow.Any,
+      options?: {
+        readonly before?: string | undefined
+        readonly batchSize?: number | undefined
+      }
+    ) => Stream.Stream<Workflow.ExecutionInfo>
 
     /**
      * Interrupt a registered workflow.
@@ -438,6 +457,28 @@ export interface Encoded {
     workflow: Workflow.Any,
     executionId: string
   ) => Effect.Effect<Option.Option<Workflow.Result<unknown, unknown>>>
+
+  /**
+   * Reads one page of a workflow's stored executions, newest first. Engines
+   * that cannot list executions omit it.
+   *
+   * **Details**
+   *
+   * Return only executions older than the one whose `cursor` is `before`, and
+   * fewer than `limit` only when no more remain.
+   *
+   * **Gotchas**
+   *
+   * `before` can come from user input, so validate it before using it in a query.
+   */
+  readonly executions?: (
+    workflow: Workflow.Any,
+    options: {
+      readonly before: string | undefined
+      readonly limit: number
+    }
+  ) => Effect.Effect<ReadonlyArray<Workflow.ExecutionInfo>>
+
   readonly interrupt: (
     workflow: Workflow.Any,
     executionId: string
@@ -625,6 +666,19 @@ export const makeUnsafe = (options: Encoded): WorkflowEngine["Service"] =>
       }
     }),
     poll: options.poll,
+    executions: (workflow, opts) => {
+      const readPage = options.executions
+      if (!readPage) {
+        return Stream.die(`${workflow._tag}.executions: not supported by this workflow engine`)
+      }
+      const limit = Count.normalizeNonEmpty(opts?.batchSize ?? 100)
+      return Stream.paginate(opts?.before, (before) =>
+        Effect.map(readPage(workflow, { before, limit }), (page) =>
+          [
+            page,
+            page.length < limit ? Option.none() : Option.some(page[page.length - 1].cursor)
+          ] as const))
+    },
     interrupt: options.interrupt,
     interruptUnsafe: options.interruptUnsafe,
     resume: options.resume,
@@ -743,27 +797,33 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
   Effect.gen(function*() {
     const scope = yield* Effect.scope
 
-    const workflows = new Map<string, {
+    type Registration = {
       readonly workflow: Workflow.Any
       readonly execute: (
         payload: object,
         executionId: string
       ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
       readonly scope: Scope.Scope
-    }>()
+      // Includes the workflow's schema services.
+      readonly context: Context.Context<never>
+    }
+    const workflows = new Map<string, Registration>()
 
     type ExecutionState = {
+      readonly sequence: number
+      readonly startedAt: DateTime.Utc
       readonly payload: object
-      readonly execute: (
-        payload: object,
-        executionId: string
-      ) => Effect.Effect<unknown, unknown, WorkflowInstance | WorkflowEngine>
+      // The registration it started with, whose handler and schemas match its
+      // payload even after the workflow is registered again.
+      readonly registration: Registration
       readonly parents: Set<string>
       instance: WorkflowInstance["Service"]
       interrupted: boolean
       interruptedUnsafe: boolean
       // The strongest wake requested while a run was still finishing.
       resumeRequested: WakeMode | undefined
+      // Replays that will start once the current run exits.
+      pendingReplays: number
       fiber: Fiber.Fiber<Workflow.Result<unknown, unknown>> | undefined
       // Completed once a run succeeds with `Complete`, after which it cannot resume.
       readonly done: Deferred.Deferred<void>
@@ -773,6 +833,29 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
       scope: Scope.Closeable
     }
     const executions = new Map<string, ExecutionState>()
+
+    // Counts the replay as pending from this call until `effect` starts it.
+    const trackReplay = <A>(state: ExecutionState, effect: Effect.Effect<A>): Effect.Effect<A> => {
+      state.pendingReplays++
+      return Effect.ensuring(
+        effect,
+        Effect.sync(() => {
+          state.pendingReplays--
+        })
+      )
+    }
+
+    const encodersFor = memoize(({ context, workflow }: Registration) => {
+      const encoder = (schema: Schema.Constraint) => {
+        const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(schema))
+        return (value: unknown): Effect.Effect<any> =>
+          encode(value).pipe(Effect.provideContext(context as Context.Context<any>), Effect.orDie)
+      }
+      return {
+        payload: encoder(workflow.payloadSchema),
+        result: encoder(Workflow.Result({ success: workflow.successSchema, error: workflow.errorSchema }))
+      }
+    })
 
     type ActivityState = {
       exit: Exit.Exit<Workflow.Result<unknown, unknown>> | undefined
@@ -799,14 +882,14 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         const requested = state.resumeRequested
         state.resumeRequested = mode === "explicit" ? mode : requested ?? mode
         if (requested === undefined) {
-          yield* Fiber.await(state.fiber).pipe(
-            Effect.flatMap(() => {
+          yield* trackReplay(
+            state,
+            Effect.flatMap(Fiber.await(state.fiber), () => {
               const mode = state.resumeRequested!
               state.resumeRequested = undefined
               return resume(executionId, mode)
-            }),
-            Effect.forkIn(scope)
-          )
+            })
+          ).pipe(Effect.forkIn(scope))
         }
         return
       }
@@ -825,7 +908,7 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         scope: reuseOrForkScope(state.instance.scope, executionScope)
       })
       state.instance = instance
-      state.fiber = yield* state.execute(state.payload, state.instance.executionId).pipe(
+      state.fiber = yield* state.registration.execute(state.payload, state.instance.executionId).pipe(
         Effect.onExit((exit) => {
           // Safe interrupts take effect only when the run would suspend;
           // unsafe interrupts must also survive a replay that completes normally.
@@ -887,7 +970,8 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         workflows.set(workflow._tag, {
           workflow,
           execute,
-          scope: yield* Effect.scope
+          scope: yield* Effect.scope,
+          context: yield* Effect.context<never>()
         })
       }),
       execute: Effect.fnUntraced(function*(workflow, options) {
@@ -896,16 +980,20 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
           return yield* Effect.orDie(Effect.fail(`Workflow ${workflow._tag} is not registered`))
         }
 
+        const startedAt = yield* DateTime.now
         const parentId = options.detached ? undefined : options.parent?.executionId
         let state = executions.get(options.executionId)
         if (!state) {
           state = {
+            sequence: executions.size,
+            startedAt,
             payload: options.payload,
-            execute: entry.execute,
+            registration: entry,
             instance: WorkflowInstance.initial(workflow, options.executionId),
             interrupted: false,
             interruptedUnsafe: false,
             resumeRequested: undefined,
+            pendingReplays: 0,
             fiber: undefined,
             done: Deferred.makeUnsafe(),
             scope: Scope.makeUnsafe(),
@@ -942,11 +1030,9 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
         if (!state) return
         state.interrupted = true
         state.interruptedUnsafe = true
-        if (state.fiber) {
-          yield* Fiber.interrupt(state.fiber)
-        }
         // Replay after hard interruption to record a terminal workflow result.
-        yield* resume(executionId, "explicit")
+        const replay = resume(executionId, "explicit")
+        yield* trackReplay(state, state.fiber ? Effect.andThen(Fiber.interrupt(state.fiber), replay) : replay)
       }),
       resume(_workflow, executionId) {
         return resume(executionId, "explicit")
@@ -997,6 +1083,35 @@ export const layerMemory: Layer.Layer<WorkflowEngine> = Layer.effect(WorkflowEng
             ? Effect.succeedSome(exit.value)
             : Effect.die(exit.cause)
         }),
+      executions: Effect.fnUntraced(function*({ _tag }, { before, limit }) {
+        if (before !== undefined && !/^\d+$/.test(before)) {
+          return yield* Effect.die(`${_tag}.executions: invalid cursor`)
+        }
+        const page = Array.from(executions).filter(([, state]) =>
+          state.instance.workflow._tag === _tag && (before === undefined || state.sequence < Number(before))
+        ).reverse().slice(0, limit)
+        return yield* Effect.forEach(
+          page,
+          Effect.fnUntraced(function*([executionId, state]) {
+            const encode = encodersFor(state.registration)
+            const exit = state.fiber?.pollUnsafe()
+            // An interrupted run has no result if it is about to be replayed.
+            const replaying = exit && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) &&
+              state.pendingReplays > 0
+            return {
+              executionId,
+              cursor: String(state.sequence),
+              startedAt: state.startedAt,
+              payload: yield* encode.payload(state.payload),
+              result: exit && !replaying
+                ? Option.some(
+                  yield* encode.result(exit._tag === "Success" ? exit.value : new Workflow.Complete({ exit }))
+                )
+                : Option.none()
+            }
+          })
+        )
+      }),
       deferredResult: Effect.fnUntraced(function*(deferred) {
         const instance = yield* WorkflowInstance
         const id = `${instance.executionId}/${deferred.name}`
