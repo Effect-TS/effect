@@ -446,8 +446,8 @@ export const makeWithStrategy = <A, E, R>(options: {
       }
     }
     yield* Scope.addFinalizer(scope, shutdown(self))
-    // `forkIn` attaches these fibers in the same step that forks them, so a close
-    // from another fiber cannot come in between and miss them.
+    // `forkIn` does not yield between forking these fibers and attaching them to
+    // the scope, so a close from another fiber cannot come in between.
     if (config.minSize > 0) {
       yield* Effect.forkIn(restore(resize(self)), scope, { startImmediately: true })
     }

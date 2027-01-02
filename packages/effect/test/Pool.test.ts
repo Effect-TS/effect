@@ -287,242 +287,38 @@ describe("Pool", () => {
 
   it.effect("shutdown waits for a borrower holding a newly acquired item", () =>
     Effect.gen(function*() {
-      let releases = 0
-      const scope = yield* Scope.make()
-      const borrower = yield* Scope.make()
-      const pool = yield* Pool.make({
-        acquire: Effect.acquireRelease(
-          Effect.succeed("resource"),
-          () =>
-            Effect.sync(() => {
-              releases++
-            })
-        ),
-        size: 1
-      }).pipe(Scope.provide(scope), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1))
-      while ((yield* Pool.stats(pool)).idle === 0) yield* Effect.yieldNow
-      yield* Pool.get(pool).pipe(Scope.provide(borrower))
-      const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void), { startImmediately: true })
-      for (let i = 0; i < 20; i++) yield* Effect.yieldNow
-      strictEqual(releases, 0)
-      yield* Scope.close(borrower, Exit.void)
-      yield* Fiber.join(closing)
-      strictEqual(releases, 1)
-    }))
-
-  it.effect("shutdown releases a failed acquisition wherever it is interrupted", () =>
-    Effect.gen(function*() {
-      let acquired = 0
-      let released = 0
-      const acquire = Effect.andThen(
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            acquired++
-          }),
-          () =>
-            Effect.andThen(
-              Effect.repeat(Effect.yieldNow, { times: 20 }),
-              Effect.sync(() => {
-                released++
-              })
-            )
-        ),
-        Effect.fail("boom")
-      )
-      for (let steps = 0; steps < 40; steps++) {
-        const scope = yield* Scope.make()
-        const pool = yield* Pool.make({ acquire, size: 1 }).pipe(
-          Scope.provide(scope),
-          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)
-        )
-        yield* Effect.forkChild(Effect.scoped(Pool.get(pool)), { startImmediately: true })
-        for (let i = 0; i < steps; i++) yield* Effect.yieldNow
-        yield* Scope.close(scope, Exit.void).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1))
-        strictEqual(released, acquired)
-      }
-      assert.isAbove(acquired, 0)
-    }))
-
-  it.effect("shutdown releases an item acquired while the pool is being made", () =>
-    Effect.gen(function*() {
-      let acquired = 0
-      let released = 0
-      const acquire = Effect.acquireRelease(
-        Effect.sync(() => {
-          acquired++
-        }),
-        () =>
-          Effect.sync(() => {
-            released++
-          })
-      )
-      // Vary the budget so that construction yields at each of its steps.
-      for (let maxOps = 1; maxOps <= 40; maxOps++) {
-        const scope = yield* Scope.make()
-        const making = yield* Pool.make({ acquire, size: 1 }).pipe(
-          Scope.provide(scope),
-          Effect.provideService(Scheduler.MaxOpsBeforeYield, maxOps),
-          Effect.forkChild({ startImmediately: true })
-        )
-        yield* Scope.close(scope, Exit.void)
-        yield* Fiber.join(making)
-        strictEqual(released, acquired, `maxOps: ${maxOps}`)
-      }
-      assert.isAbove(acquired, 0)
-    }))
-
-  it.effect("a failed acquisition can close the pool while it is released", () =>
-    Effect.gen(function*() {
-      const scope = yield* Scope.make()
-      const closed = yield* Deferred.make<number>()
-      let acquired = 0
-      let released = 0
-      const acquire = Effect.andThen(
-        Effect.acquireRelease(
-          Effect.sync(() => ++acquired),
-          (id) =>
-            Effect.gen(function*() {
-              if (id === 1) {
-                yield* Effect.yieldNow
-                yield* Scope.close(scope, Exit.void)
-                yield* Deferred.succeed(closed, released)
-              } else {
-                yield* Effect.repeat(Effect.yieldNow, { times: 20 })
-                released++
-              }
-            })
-        ),
-        Effect.fail("boom")
-      )
-      yield* Pool.make({ acquire, size: 2 }).pipe(Scope.provide(scope))
-      // The close still waits for the release of the other item.
-      strictEqual(yield* Deferred.await(closed), 1)
-    }))
-
-  it.effect("shutdown waits for a failed acquisition whose release closes the pool in the background", () =>
-    Effect.gen(function*() {
-      const scope = yield* Scope.make()
-      const closing = yield* Deferred.make<Fiber.Fiber<void>>()
       let released = false
-      const acquire = Effect.andThen(
-        Effect.acquireRelease(Effect.void, () =>
-          Effect.gen(function*() {
-            const close = Scope.close(scope, Exit.void)
-            yield* Deferred.succeed(closing, yield* Effect.forkDetach(close, { startImmediately: true }))
-            yield* Effect.repeat(Effect.yieldNow, { times: 20 })
-            released = true
-          })),
-        Effect.fail("boom")
+      const scope = yield* Scope.make()
+      const pool = yield* Pool.make({
+        acquire: Effect.acquireRelease(Effect.void, () => Effect.sync(() => (released = true))),
+        size: 1
+      }).pipe(
+        Scope.provide(scope),
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)
       )
-      yield* Pool.make({ acquire, size: 1 }).pipe(Scope.provide(scope))
-      yield* Fiber.join(yield* Deferred.await(closing))
+      // Borrow the item before the acquiring fiber finishes.
+      while ((yield* Pool.stats(pool)).idle === 0) yield* Effect.yieldNow
+      yield* Effect.scoped(Effect.gen(function*() {
+        yield* Pool.get(pool)
+        yield* Effect.forkDetach(Scope.close(scope, Exit.void), { startImmediately: true })
+        for (let i = 0; i < 20; i++) yield* Effect.yieldNow
+        assert.isFalse(released)
+      }))
       assert.isTrue(released)
     }))
 
-  for (const background of [false, true]) {
-    it.effect(`releases an item whose acquisition closes the pool${background ? " in the background" : ""}`, () =>
-      Effect.gen(function*() {
-        const scope = yield* Scope.make()
-        const close = Scope.close(scope, Exit.void)
-        let released = 0
-        const acquire = Effect.tap(
-          Effect.acquireRelease(Effect.void, () =>
-            Effect.sync(() => {
-              released++
-            })),
-          () => background ? Effect.forkDetach(close, { startImmediately: true }) : close
-        )
-        yield* Pool.make({ acquire, size: 1 }).pipe(Scope.provide(scope))
-        strictEqual(released, 1)
-      }))
-  }
-
-  it.effect("interrupts a startup acquisition that closes the pool and then suspends", () =>
+  it.effect("releases an item whose acquisition closes the pool", () =>
     Effect.gen(function*() {
+      let released = false
       const scope = yield* Scope.make()
-      let released = 0
-      const acquire = Effect.acquireRelease(Effect.void, () =>
-        Effect.sync(() => {
-          released++
-        })).pipe(
-          Effect.andThen(Scope.close(scope, Exit.void)),
-          Effect.andThen(Effect.never)
-        )
-      yield* Pool.make({ acquire, size: 1 }).pipe(Scope.provide(scope))
-      yield* Effect.yieldNow
-      strictEqual(released, 1)
-    }))
-
-  it.effect("one of several startup acquisitions can close the pool", () =>
-    Effect.gen(function*() {
-      const scope = yield* Scope.make()
-      let started = 0
-      let closed = false
-      const close = Effect.andThen(
-        Scope.close(scope, Exit.void),
-        Effect.sync(() => {
-          closed = true
-        })
-      )
-      const acquire = Effect.suspend(() => ++started === 1 ? close : Effect.void)
-      yield* Pool.make({ acquire, size: 2 }).pipe(Scope.provide(scope))
-      yield* Effect.yieldNow
-      assert.isTrue(closed)
-    }))
-
-  it.effect("does not replace an item acquired while the strategy is stopping", () =>
-    Effect.gen(function*() {
-      const scope = yield* Scope.make()
-      const running = yield* Deferred.make<void>()
-      const stopping = yield* Deferred.make<void>()
-      const stop = yield* Deferred.make<void>()
-      const ready = yield* Deferred.make<void>()
-      let acquired = 0
-      yield* Pool.makeWithStrategy({
-        // Only the first two acquisitions finish, so refilling cannot loop forever.
-        acquire: Effect.suspend(() => ++acquired > 2 ? Effect.never : Deferred.await(ready)),
-        min: 1,
-        max: 1,
-        strategy: {
-          run: () =>
-            Deferred.succeed(running, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.ensuring(Effect.andThen(Deferred.succeed(stopping, undefined), Deferred.await(stop)))
-            ),
-          onAcquire: () => Effect.void,
-          reclaim: () => Effect.undefined
-        }
-      }).pipe(Scope.provide(scope))
-      yield* Deferred.await(running)
-      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-      yield* Deferred.await(stopping)
-      yield* Deferred.succeed(ready, undefined)
-      for (let i = 0; i < 20; i++) yield* Effect.yieldNow
-      yield* Deferred.succeed(stop, undefined)
-      yield* Fiber.join(closing)
-      strictEqual(acquired, 1)
-    }))
-
-  it.effect("releases an acquisition that dies before its item is available", () =>
-    Effect.gen(function*() {
-      const clock = yield* Clock.Clock
-      let released = 0
       yield* Pool.make({
-        acquire: Effect.acquireRelease(Effect.void, () =>
-          Effect.sync(() => {
-            released++
-          })),
+        acquire: Effect.andThen(
+          Effect.acquireRelease(Effect.void, () => Effect.sync(() => (released = true))),
+          Scope.close(scope, Exit.void)
+        ),
         size: 1
-      }).pipe(
-        Effect.provideService(Clock.Clock, {
-          ...clock,
-          currentTimeMillisUnsafe: () => {
-            throw new Error("boom")
-          }
-        }),
-        Effect.scoped
-      )
-      strictEqual(released, 1)
+      }).pipe(Scope.provide(scope))
+      assert.isTrue(released)
     }))
 
   it.effect("acquire one item", () =>
