@@ -347,7 +347,7 @@ describe("VirtualList", () => {
 
       // The first row is as tall as its sticky item, not the one beside it. Now
       // 46 rows of 20px and a gap of 12px follow.
-      const cells = [[null, 60], [0, 20], [72, 20], [72, 20], [104, 20], [104, 20]] as const
+      const cells = [[null, 20.375], [0, 20], [32.375, 20], [32.375, 20], [64.375, 20], [64.375, 20]] as const
       measure(0, cells, 2)
       assert.include(measure(1, cells, 2), "padding-block-end:1472px")
     }))

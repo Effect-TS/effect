@@ -1034,8 +1034,9 @@ const measured = <M extends Model>(
       row.bottom = Math.max(row.bottom, item.top + item.size)
     }
     // Sticky items only give their size, so a row's place is known when its
-    // other items are as tall as the row.
-    const placed = (row: { top: number; bottom: number; size: number }) => row.bottom - row.top > row.size - 0.5
+    // other items are as tall as the row. The tolerance covers rounding errors
+    // and is below the smallest step a browser lays out in, 1/64px.
+    const placed = (row: { top: number; bottom: number; size: number }) => row.bottom - row.top > row.size - 0.01
     for (const [index, row] of rows) {
       if (!placed(row)) continue
       // Measure across rows with no known place to the nearest one above.
