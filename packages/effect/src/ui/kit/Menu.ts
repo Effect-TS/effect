@@ -279,6 +279,7 @@ import {
   idOf,
   type Keyed,
   ownStyle,
+  scopedIds,
   separatorAttrs,
   withStyle,
   withTokens
@@ -3164,7 +3165,8 @@ export const Menu = Html.component({
     const highlighted = open ? model.active : null
     const hovers = open && props.highlightItemOnHover !== false
     const instant = shown ? model.instant ?? undefined : undefined
-    let triggers = 0
+    const nextTriggerId = scopedIds(p.id, "trigger")
+    let firstTrigger: string | undefined
     let labelledBy: string | undefined = context
       ? undefined
       : props.triggerId ?? model.triggerElement ?? undefined
@@ -3230,7 +3232,7 @@ export const Menu = Html.component({
         options: MenuTriggerOptions
       ) => {
         const active = activeTrigger === null ?
-          key === p.id("trigger", 0) || triggers === 1 :
+          key === firstTrigger :
           activeTrigger === key ||
           activeTrigger === triggerId
         if (active) labelledBy = key
@@ -3292,17 +3294,19 @@ export const Menu = Html.component({
         options: MenuTriggerOptions & { readonly element: B }
       ): ReturnType<B["attr"]> => {
         const id = idOf(options.element)
-        triggers++
+        const generated = nextTriggerId()
+        const key = id ?? generated
+        firstTrigger ??= key
         return triggerPart(
           options.element,
-          id ?? p.id("trigger", triggers - 1),
+          key,
           id,
           options
         )
       }
     )
 
-    let contextTriggers = 0
+    const nextContextTriggerId = scopedIds(p.id, "context")
     const contextTriggerPart = p.part(
       "div",
       (b, key: string, triggerId: string | null) => {
@@ -3361,10 +3365,10 @@ export const Menu = Html.component({
       contextTriggerPart,
       <B extends View.PartTarget<"div">>(element: B): ReturnType<B["attr"]> => {
         const id = idOf(element)
-        contextTriggers++
+        const generated = nextContextTriggerId()
         return contextTriggerPart(
           element,
-          id ?? p.id("context", contextTriggers - 1),
+          id ?? generated,
           id
         )
       }

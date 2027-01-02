@@ -2,9 +2,9 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { UiSchema } from "effect/ui"
+import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Dialog, DirectionProvider, Menu, MenuEvents, type MenuItem, MenuTrigger } from "effect/ui/kit"
+import { Dialog, DirectionProvider, Menu, MenuEvents, type MenuItem, MenuTrigger, Tooltip } from "effect/ui/kit"
 import { byId, click, container, holdExits, inIframe, mouse, popovers, press, tick } from "./utils/document.ts"
 
 type Rect = {
@@ -1348,5 +1348,757 @@ describe("Menu in a document", { concurrent: false }, () => {
         "share RequestedOpen list-navigation",
         "share RequestedClose none"
       ])
+    }))
+
+  it.effect("a trigger without an id keeps its generated id when composed with a tooltip", () =>
+    Effect.gen(function*() {
+      const TooltipMenuMessage = UiSchema.TaggedEnum({
+        MenuOpened: {},
+        MenuClosed: {},
+        TipOpened: { which: Schema.String },
+        TipClosed: { which: Schema.String }
+      })
+      const TooltipMenuPage = Html.component({
+        name: "TooltipMenuPage",
+        model: Schema.Struct({
+          menu: Schema.Boolean,
+          firstTip: Schema.Boolean,
+          secondTip: Schema.Boolean
+        }),
+        message: TooltipMenuMessage
+      }).make({
+        init: () => ({ menu: false, firstTip: false, secondTip: false }),
+        update: {
+          MenuOpened: ($) => $.evolve({ menu: true }),
+          MenuClosed: ($) => $.evolve({ menu: false }),
+          TipOpened: ($, { which }) => which === "first" ? $.evolve({ firstTip: true }) : $.evolve({ secondTip: true }),
+          TipClosed: ($, { which }) =>
+            which === "first" ? $.evolve({ firstTip: false }) : $.evolve({ secondTip: false })
+        },
+        view: (h, model) =>
+          Menu(h, {
+            props: { open: model.menu, items: [{ value: "copy", label: "Copy" }] },
+            onEmit: {
+              RequestedOpen: () => TooltipMenuMessage.MenuOpened(),
+              RequestedClose: () => TooltipMenuMessage.MenuClosed(),
+              Picked: () => undefined,
+              Highlighted: () => undefined,
+              RequestedQuery: () => undefined,
+              Settled: () => undefined
+            },
+            view: (menu) =>
+              h.div(
+                Tooltip(h, {
+                  key: "first",
+                  props: { open: model.firstTip, delay: 0 },
+                  onEmit: {
+                    RequestedOpen: () => TooltipMenuMessage.TipOpened({ which: "first" }),
+                    RequestedClose: () => TooltipMenuMessage.TipClosed({ which: "first" })
+                  },
+                  view: (tooltip) =>
+                    h.div(
+                      menu.trigger({ element: tooltip.trigger(h.button.attr("data-testid", "edit")) }).children("Edit"),
+                      tooltip.positioner(h.div).children(tooltip.popup(h.div).children("Edit this file"))
+                    )
+                }),
+                Tooltip(h, {
+                  key: "second",
+                  props: { open: model.secondTip, delay: 0 },
+                  onEmit: {
+                    RequestedOpen: () => TooltipMenuMessage.TipOpened({ which: "second" }),
+                    RequestedClose: () => TooltipMenuMessage.TipClosed({ which: "second" })
+                  },
+                  view: (tooltip) =>
+                    h.div(
+                      tooltip.trigger(menu.trigger({ element: h.button.attr("data-testid", "more") })).children("More"),
+                      tooltip.positioner(h.div).children(tooltip.popup(h.div).children("More actions"))
+                    )
+                }),
+                menu.positioner(h.div.attr("data-testid", "positioner")).children(
+                  menu.popup(h.div.attr("data-testid", "popup")).children(
+                    menu.item({ element: h.div, value: "copy" }).children("Copy")
+                  )
+                )
+              )
+          })
+      })
+
+      yield* geometry
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(TooltipMenuPage, {}, host)
+      yield* tick
+
+      const edit = host.querySelector("[data-testid=\"edit\"]")!
+      const more = host.querySelector("[data-testid=\"more\"]")!
+      const initialEditId = edit.id
+      const initialMoreId = more.id
+      assert.isTrue(initialEditId.length > 0)
+      assert.isTrue(initialMoreId.length > 0)
+      assert.notStrictEqual(initialEditId, initialMoreId)
+
+      rects.set(initialEditId, { x: 100, y: 120, width: 64, height: 32 })
+      rects.set(initialMoreId, { x: 240, y: 120, width: 72, height: 32 })
+      rects.set("positioner", { x: 0, y: 0, width: 120, height: 40 })
+
+      hover(edit)
+      yield* tick
+      yield* tick
+      assert.strictEqual(edit.id, initialEditId)
+      assert.strictEqual(more.id, initialMoreId)
+
+      mousedown(edit)
+      yield* tick
+      yield* tick
+      const positioner = host.querySelector<HTMLElement>("[data-testid=\"positioner\"]")!
+      const popup = host.querySelector<HTMLElement>("[data-testid=\"popup\"]")!
+      assert.strictEqual(edit.id, initialEditId)
+      assert.strictEqual(edit.getAttribute("aria-expanded"), "true")
+      assert.isTrue(edit.hasAttribute("data-menu-active"))
+      assert.strictEqual(edit.getAttribute("aria-controls"), popup.id)
+      assert.strictEqual(popup.getAttribute("aria-labelledby"), initialEditId)
+      assert.strictEqual(positioner.style.getPropertyValue("--anchor-width"), "64px")
+      assert.strictEqual(positioner.style.getPropertyValue("--anchor-height"), "32px")
+
+      // Close and test the second trigger (composed in the opposite order).
+      keydown(document.activeElement!, "Escape")
+      yield* tick
+      yield* tick
+
+      hover(more)
+      yield* tick
+      yield* tick
+      assert.strictEqual(more.id, initialMoreId)
+
+      mousedown(more)
+      yield* tick
+      yield* tick
+      assert.strictEqual(more.id, initialMoreId)
+      assert.strictEqual(more.getAttribute("aria-expanded"), "true")
+      assert.isTrue(more.hasAttribute("data-menu-active"))
+      assert.strictEqual(more.getAttribute("aria-controls"), popup.id)
+      assert.strictEqual(popup.getAttribute("aria-labelledby"), initialMoreId)
+      assert.strictEqual(positioner.style.getPropertyValue("--anchor-width"), "72px")
+      assert.strictEqual(positioner.style.getPropertyValue("--anchor-height"), "32px")
+      assert.strictEqual(edit.getAttribute("aria-expanded"), "false")
+    }))
+
+  it.effect("triggers cached with h.lazy inside a nested component stay unique and stable across append, prepend, and scroll", () =>
+    Effect.gen(function*() {
+      const ListMessage = UiSchema.TaggedEnum({
+        Append: {},
+        Prepend: {},
+        Scroll: {}
+      })
+      const LazyList = Html.component({
+        name: "LazyList",
+        model: Schema.Array(Schema.Number),
+        message: ListMessage
+      }).make({
+        init: () => [1, 2],
+        update: {
+          Append: ($) => [...$.model, 3],
+          Prepend: ($) => [0, ...$.model],
+          Scroll: () => [2, 3, 4]
+        },
+        parts: (p, rows) => ({
+          rows,
+          append: p.part("button", (b) => b.on("click", ListMessage.Append())),
+          prepend: p.part("button", (b) => b.on("click", ListMessage.Prepend())),
+          scroll: p.part("button", (b) => b.on("click", ListMessage.Scroll()))
+        })
+      })
+
+      const LazyMessage = UiSchema.TaggedEnum({
+        MenuOpened: {},
+        MenuClosed: {}
+      })
+      let renders = 0
+      const renderRow = (
+        h: Html.H<typeof LazyMessage.Type>,
+        menu: {
+          readonly trigger: (options: {
+            readonly element: ReturnType<Html.H<typeof LazyMessage.Type>["button"]["attr"]>
+          }) => ReturnType<Html.H<typeof LazyMessage.Type>["button"]["attr"]>
+        },
+        index: number
+      ) => {
+        renders++
+        return menu.trigger({ element: h.button.attr("data-testid", `row-${index}`) }).children(`Row ${index}`)
+      }
+
+      const LazyPage = Html.component({
+        name: "LazyMenuPage",
+        model: Schema.Boolean,
+        message: LazyMessage
+      }).make({
+        init: () => false,
+        update: {
+          MenuOpened: () => true,
+          MenuClosed: () => false
+        },
+        view: (h, open) =>
+          Menu(h, {
+            props: { open, items: [{ value: "copy", label: "Copy" }] },
+            onEmit: {
+              RequestedOpen: () => LazyMessage.MenuOpened(),
+              RequestedClose: () => LazyMessage.MenuClosed(),
+              Picked: () => undefined,
+              Highlighted: () => undefined,
+              RequestedQuery: () => undefined,
+              Settled: () => undefined
+            },
+            view: (menu) =>
+              h.div(
+                LazyList(h, {
+                  view: (list) =>
+                    h.div(
+                      list.append(h.button.attr("data-testid", "append")).children("Append"),
+                      list.prepend(h.button.attr("data-testid", "prepend")).children("Prepend"),
+                      list.scroll(h.button.attr("data-testid", "scroll")).children("Scroll"),
+                      ...list.rows.map((i) => h.lazy(renderRow, menu, i))
+                    )
+                }),
+                menu.positioner(h.div).children(
+                  menu.popup(h.div).children(
+                    menu.item({ element: h.div, value: "copy" }).children("Copy")
+                  )
+                )
+              )
+          })
+      })
+
+      yield* geometry
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(LazyPage, {}, host)
+      yield* tick
+      assert.strictEqual(renders, 2)
+
+      // Append inside LazyList (Menu does not re-render; rows 1 and 2 hit h.lazy cache).
+      host.querySelector<HTMLElement>("[data-testid=\"append\"]")!.click()
+      yield* tick
+      assert.strictEqual(renders, 3)
+      const row1 = host.querySelector("[data-testid=\"row-1\"]")!
+      const row2 = host.querySelector("[data-testid=\"row-2\"]")!
+      const row3 = host.querySelector("[data-testid=\"row-3\"]")!
+      assert.strictEqual(new Set([row1.id, row2.id, row3.id]).size, 3)
+
+      // Prepend inside LazyList (shifted rows must not duplicate row-0's id).
+      host.querySelector<HTMLElement>("[data-testid=\"prepend\"]")!.click()
+      yield* tick
+      const row0 = host.querySelector("[data-testid=\"row-0\"]")!
+      assert.strictEqual(
+        new Set([
+          row0.id,
+          host.querySelector("[data-testid=\"row-1\"]")!.id,
+          host.querySelector("[data-testid=\"row-2\"]")!.id,
+          host.querySelector("[data-testid=\"row-3\"]")!.id
+        ]).size,
+        4
+      )
+
+      // Scroll inside LazyList to [2, 3, 4], then press row-2 and verify row-2 opens (not row-3 or row-4).
+      host.querySelector<HTMLElement>("[data-testid=\"scroll\"]")!.click()
+      yield* tick
+      const scrolled2 = host.querySelector("[data-testid=\"row-2\"]")!
+      const scrolled3 = host.querySelector("[data-testid=\"row-3\"]")!
+      const scrolled4 = host.querySelector("[data-testid=\"row-4\"]")!
+      assert.strictEqual(new Set([scrolled2.id, scrolled3.id, scrolled4.id]).size, 3)
+
+      mousedown(scrolled2)
+      yield* tick
+      yield* tick
+      assert.strictEqual(scrolled2.getAttribute("aria-expanded"), "true")
+      assert.strictEqual(scrolled3.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(scrolled4.getAttribute("aria-expanded"), "false")
+    }))
+
+  it.effect("adding an explicit id to a trigger does not shift sibling generated ids", () =>
+    Effect.gen(function*() {
+      const ShiftMessage = UiSchema.TaggedEnum({
+        MenuOpened: {},
+        MenuClosed: {}
+      })
+      const ShiftPage = Html.component({
+        name: "ShiftMenuPage",
+        model: Schema.Struct({ open: Schema.Boolean }),
+        message: ShiftMessage
+      }).make({
+        init: () => ({ open: false }),
+        update: {
+          MenuOpened: ($) => $.evolve({ open: true }),
+          MenuClosed: ($) => $.evolve({ open: false })
+        },
+        view: (h, model) =>
+          Menu(h, {
+            props: { open: model.open, items: [{ value: "copy", label: "Copy" }] },
+            onEmit: {
+              RequestedOpen: () => ShiftMessage.MenuOpened(),
+              RequestedClose: () => ShiftMessage.MenuClosed(),
+              Picked: () => undefined,
+              Highlighted: () => undefined,
+              RequestedQuery: () => undefined,
+              Settled: () => undefined
+            },
+            view: (menu) =>
+              h.div(
+                menu.trigger({
+                  element: model.open
+                    ? h.button.attr("id", "first").attr("data-testid", "first")
+                    : h.button.attr("data-testid", "first")
+                }).children("First"),
+                menu.trigger({ element: h.button.attr("data-testid", "second") }).children("Second"),
+                menu.positioner(h.div).children(
+                  menu.popup(h.div).children(
+                    menu.item({ element: h.div, value: "copy" }).children("Copy")
+                  )
+                )
+              )
+          })
+      })
+
+      yield* geometry
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(ShiftPage, {}, host)
+      yield* tick
+
+      const second = host.querySelector("[data-testid=\"second\"]")!
+      const initialSecondId = second.id
+
+      mousedown(second)
+      yield* tick
+      yield* tick
+      assert.strictEqual(second.id, initialSecondId)
+      assert.strictEqual(second.getAttribute("aria-expanded"), "true")
+    }))
+
+  it.effect("a trigger inside a Component.lazy fallback gets a distinct, stable generated id", () =>
+    Effect.gen(function*() {
+      const PendingChild = Component.lazy("PendingChild", () => new Promise<never>(() => {}))
+      const FallbackMessage = UiSchema.TaggedEnum({
+        MenuOpened: {},
+        MenuClosed: {}
+      })
+      const FallbackPage = Html.component({
+        name: "FallbackMenuPage",
+        model: Schema.Boolean,
+        message: FallbackMessage
+      }).make({
+        init: () => false,
+        update: {
+          MenuOpened: () => true,
+          MenuClosed: () => false
+        },
+        view: (h, open) =>
+          Menu(h, {
+            props: { open, items: [{ value: "copy", label: "Copy" }] },
+            onEmit: {
+              RequestedOpen: () => FallbackMessage.MenuOpened(),
+              RequestedClose: () => FallbackMessage.MenuClosed(),
+              Picked: () => undefined,
+              Highlighted: () => undefined,
+              RequestedQuery: () => undefined,
+              Settled: () => undefined
+            },
+            view: (menu) =>
+              h.div(
+                menu.trigger({ element: h.button.attr("data-testid", "direct") }).children("Direct"),
+                PendingChild(h, {
+                  props: {},
+                  fallback: () =>
+                    menu.trigger({ element: h.button.attr("data-testid", "fallback") }).children("Fallback")
+                }),
+                menu.positioner(h.div).children(
+                  menu.popup(h.div).children(
+                    menu.item({ element: h.div, value: "copy" }).children("Copy")
+                  )
+                )
+              )
+          })
+      })
+
+      yield* geometry
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(FallbackPage, {}, host)
+      yield* tick
+
+      const direct = host.querySelector("[data-testid=\"direct\"]")!
+      const fallback = host.querySelector("[data-testid=\"fallback\"]")!
+      assert.isTrue(direct.id.length > 0)
+      assert.isTrue(fallback.id.length > 0)
+      assert.notStrictEqual(direct.id, fallback.id)
+
+      const initialFallbackId = fallback.id
+      mousedown(fallback)
+      yield* tick
+      yield* tick
+      assert.strictEqual(fallback.id, initialFallbackId)
+      assert.strictEqual(fallback.getAttribute("aria-expanded"), "true")
+      assert.strictEqual(direct.getAttribute("aria-expanded"), "false")
+    }))
+
+  it.effect("triggers inside identical unkeyed Component.lazy fallbacks in sibling tooltips and shared h.lazy fallbacks get distinct ids", () =>
+    Effect.gen(function*() {
+      const PendingChild = Component.lazy("PendingChild", () => new Promise<never>(() => {}))
+      const FallbackMessage = UiSchema.TaggedEnum({
+        MenuOpened: {},
+        MenuClosed: {}
+      })
+      const lazyTrigger = (
+        h: Html.H<typeof FallbackMessage.Type>,
+        menu: {
+          readonly trigger: (options: {
+            readonly element: ReturnType<Html.H<typeof FallbackMessage.Type>["button"]["attr"]>
+          }) => ReturnType<Html.H<typeof FallbackMessage.Type>["button"]["attr"]>
+        }
+      ) => menu.trigger({ element: h.button.attr("data-testid", "shared-lazy") }).children("Lazy")
+
+      const SiblingFallbackPage = Html.component({
+        name: "SiblingFallbackMenuPage",
+        model: Schema.Boolean,
+        message: FallbackMessage
+      }).make({
+        init: () => false,
+        update: {
+          MenuOpened: () => true,
+          MenuClosed: () => false
+        },
+        view: (h, open) =>
+          Menu(h, {
+            props: { open, items: [{ value: "copy", label: "Copy" }] },
+            onEmit: {
+              RequestedOpen: () => FallbackMessage.MenuOpened(),
+              RequestedClose: () => FallbackMessage.MenuClosed(),
+              Picked: () => undefined,
+              Highlighted: () => undefined,
+              RequestedQuery: () => undefined,
+              Settled: () => undefined
+            },
+            view: (menu) =>
+              h.div(
+                Tooltip(h, {
+                  key: "a",
+                  props: { open: false, delay: 0 },
+                  onEmit: { RequestedOpen: () => undefined, RequestedClose: () => undefined },
+                  view: () =>
+                    PendingChild(h, {
+                      props: {},
+                      fallback: () => menu.trigger({ element: h.button.attr("data-testid", "tip-a") }).children("Tip A")
+                    })
+                }),
+                Tooltip(h, {
+                  key: "b",
+                  props: { open: false, delay: 0 },
+                  onEmit: { RequestedOpen: () => undefined, RequestedClose: () => undefined },
+                  view: () =>
+                    PendingChild(h, {
+                      props: {},
+                      fallback: () => menu.trigger({ element: h.button.attr("data-testid", "tip-b") }).children("Tip B")
+                    })
+                }),
+                PendingChild(h, {
+                  key: "lazy-a",
+                  props: {},
+                  fallback: () => h.lazy(lazyTrigger, menu)
+                }),
+                PendingChild(h, {
+                  key: "lazy-b",
+                  props: {},
+                  fallback: () => h.lazy(lazyTrigger, menu)
+                }),
+                menu.positioner(h.div).children(
+                  menu.popup(h.div).children(
+                    menu.item({ element: h.div, value: "copy" }).children("Copy")
+                  )
+                )
+              )
+          })
+      })
+
+      yield* geometry
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(SiblingFallbackPage, {}, host)
+      yield* tick
+
+      const tipA = host.querySelector("[data-testid=\"tip-a\"]")!
+      const tipB = host.querySelector("[data-testid=\"tip-b\"]")!
+      const [lazyA, lazyB] = Array.from(host.querySelectorAll("[data-testid=\"shared-lazy\"]"))
+      const initialLazyAId = lazyA!.id
+      const initialLazyBId = lazyB!.id
+      assert.strictEqual(new Set([tipA.id, tipB.id, initialLazyAId, initialLazyBId]).size, 4)
+
+      mousedown(tipB)
+      yield* tick
+      yield* tick
+      assert.strictEqual(tipB.getAttribute("aria-expanded"), "true")
+      assert.strictEqual(tipA.getAttribute("aria-expanded"), "false")
+      const [lazyAAfter, lazyBAfter] = Array.from(host.querySelectorAll("[data-testid=\"shared-lazy\"]"))
+      assert.strictEqual(lazyAAfter!.id, initialLazyAId)
+      assert.strictEqual(lazyBAfter!.id, initialLazyBId)
+    }))
+
+  it.effect("triggers inside nested same-key fallbacks get distinct, stable ids", () =>
+    Effect.gen(function*() {
+      const Broken = Html.component({
+        name: "Broken",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: {},
+        view: () => {
+          throw new Error("broken")
+        }
+      })
+      const NestedFallbackMessage = UiSchema.TaggedEnum({
+        MenuOpened: {},
+        MenuClosed: {}
+      })
+      const NestedFallbackPage = Html.component({
+        name: "NestedFallbackMenuPage",
+        model: Schema.Boolean,
+        message: NestedFallbackMessage
+      }).make({
+        init: () => false,
+        update: {
+          MenuOpened: () => true,
+          MenuClosed: () => false
+        },
+        view: (h, open) =>
+          Menu(h, {
+            props: { open, items: [{ value: "copy", label: "Copy" }] },
+            onEmit: {
+              RequestedOpen: () => NestedFallbackMessage.MenuOpened(),
+              RequestedClose: () => NestedFallbackMessage.MenuClosed(),
+              Picked: () => undefined,
+              Highlighted: () => undefined,
+              RequestedQuery: () => undefined,
+              Settled: () => undefined
+            },
+            view: (menu) =>
+              h.div(
+                Broken(h, {
+                  fallback: () =>
+                    h.div(
+                      menu.trigger({ element: h.button.attr("data-testid", "outer") }).children("Outer"),
+                      Broken(h, {
+                        fallback: () =>
+                          menu.trigger({ element: h.button.attr("data-testid", "inner") }).children("Inner")
+                      }),
+                      Tooltip(h, {
+                        key: "nested-a",
+                        props: { open: false, delay: 0 },
+                        onEmit: { RequestedOpen: () => undefined, RequestedClose: () => undefined },
+                        view: () =>
+                          Broken(h, {
+                            fallback: () =>
+                              menu.trigger({ element: h.button.attr("data-testid", "nested-tip-a") }).children("Tip A")
+                          })
+                      }),
+                      Tooltip(h, {
+                        key: "nested-b",
+                        props: { open: false, delay: 0 },
+                        onEmit: { RequestedOpen: () => undefined, RequestedClose: () => undefined },
+                        view: () =>
+                          Broken(h, {
+                            fallback: () =>
+                              menu.trigger({ element: h.button.attr("data-testid", "nested-tip-b") }).children("Tip B")
+                          })
+                      })
+                    )
+                }),
+                menu.positioner(h.div).children(
+                  menu.popup(h.div).children(
+                    menu.item({ element: h.div, value: "copy" }).children("Copy")
+                  )
+                )
+              )
+          })
+      })
+
+      yield* geometry
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(NestedFallbackPage, {}, host)
+      yield* tick
+
+      const outer = host.querySelector("[data-testid=\"outer\"]")!
+      const inner = host.querySelector("[data-testid=\"inner\"]")!
+      const nestedTipA = host.querySelector("[data-testid=\"nested-tip-a\"]")!
+      const nestedTipB = host.querySelector("[data-testid=\"nested-tip-b\"]")!
+      assert.strictEqual(new Set([outer.id, inner.id, nestedTipA.id, nestedTipB.id]).size, 4)
+
+      const initialInnerId = inner.id
+      mousedown(inner)
+      yield* tick
+      yield* tick
+      assert.strictEqual(inner.id, initialInnerId)
+      assert.strictEqual(inner.getAttribute("aria-expanded"), "true")
+      assert.strictEqual(outer.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(nestedTipA.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(nestedTipB.getAttribute("aria-expanded"), "false")
+
+      keydown(document.activeElement!, "Escape")
+      yield* tick
+      yield* tick
+
+      const initialNestedTipBId = nestedTipB.id
+      mousedown(nestedTipB)
+      yield* tick
+      yield* tick
+      assert.strictEqual(nestedTipB.id, initialNestedTipBId)
+      assert.strictEqual(nestedTipB.getAttribute("aria-expanded"), "true")
+      assert.strictEqual(nestedTipA.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(inner.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(outer.getAttribute("aria-expanded"), "false")
+    }))
+
+  it.effect("triggers in a fallback that reuses the replaced component or places slots get distinct ids", () =>
+    Effect.gen(function*() {
+      const Broken = Html.component({
+        name: "Broken",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: {},
+        view: () => {
+          throw new Error("broken")
+        }
+      })
+      const FlakyHeadless = Html.component({
+        name: "FlakyHeadless",
+        props: Schema.Struct({ fail: Schema.Boolean }),
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: {},
+        parts: (p) => {
+          if (p.props.fail) throw new Error("flaky")
+          return {}
+        }
+      })
+      const SlotHost = Html.component({
+        name: "SlotHost",
+        model: Schema.Null,
+        message: Schema.Never,
+        slots: ["header", "footer"]
+      }).make({
+        init: () => null,
+        update: {},
+        view: (h) =>
+          Broken(h, {
+            fallback: () => h.div(h.slots.header, h.slots.footer)
+          })
+      })
+      const ReuseMessage = UiSchema.TaggedEnum({
+        MenuOpened: {},
+        MenuClosed: {}
+      })
+      const ReusePage = Html.component({
+        name: "ReuseFallbackMenuPage",
+        model: Schema.Boolean,
+        message: ReuseMessage
+      }).make({
+        init: () => false,
+        update: {
+          MenuOpened: () => true,
+          MenuClosed: () => false
+        },
+        view: (h, open) =>
+          Menu(h, {
+            props: { open, items: [{ value: "copy", label: "Copy" }] },
+            onEmit: {
+              RequestedOpen: () => ReuseMessage.MenuOpened(),
+              RequestedClose: () => ReuseMessage.MenuClosed(),
+              Picked: () => undefined,
+              Highlighted: () => undefined,
+              RequestedQuery: () => undefined,
+              Settled: () => undefined
+            },
+            view: (menu) =>
+              h.div(
+                FlakyHeadless(h, {
+                  props: { fail: true },
+                  view: () => h.div(),
+                  fallback: () =>
+                    h.div(
+                      Broken(h, {
+                        fallback: () =>
+                          menu.trigger({ element: h.button.attr("data-testid", "direct-broken") }).children("Direct")
+                      }),
+                      FlakyHeadless(h, {
+                        props: { fail: false },
+                        view: () =>
+                          Broken(h, {
+                            fallback: () =>
+                              menu.trigger({ element: h.button.attr("data-testid", "reused-broken") }).children(
+                                "Reused"
+                              )
+                          })
+                      })
+                    )
+                }),
+                SlotHost(h, {
+                  slots: {
+                    header: Broken(h, {
+                      fallback: () =>
+                        menu.trigger({ element: h.button.attr("data-testid", "slot-header") }).children("Header")
+                    }),
+                    footer: Broken(h, {
+                      fallback: () =>
+                        menu.trigger({ element: h.button.attr("data-testid", "slot-footer") }).children("Footer")
+                    })
+                  }
+                }),
+                menu.positioner(h.div).children(
+                  menu.popup(h.div).children(
+                    menu.item({ element: h.div, value: "copy" }).children("Copy")
+                  )
+                )
+              )
+          })
+      })
+
+      yield* geometry
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(ReusePage, {}, host)
+      yield* tick
+
+      const direct = host.querySelector("[data-testid=\"direct-broken\"]")!
+      const reused = host.querySelector("[data-testid=\"reused-broken\"]")!
+      const slotHeader = host.querySelector("[data-testid=\"slot-header\"]")!
+      const slotFooter = host.querySelector("[data-testid=\"slot-footer\"]")!
+      assert.strictEqual(new Set([direct.id, reused.id, slotHeader.id, slotFooter.id]).size, 4)
+
+      const initialReusedId = reused.id
+      mousedown(reused)
+      yield* tick
+      yield* tick
+      assert.strictEqual(reused.id, initialReusedId)
+      assert.strictEqual(reused.getAttribute("aria-expanded"), "true")
+      assert.strictEqual(direct.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(slotHeader.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(slotFooter.getAttribute("aria-expanded"), "false")
+
+      keydown(document.activeElement!, "Escape")
+      yield* tick
+      yield* tick
+
+      const initialFooterId = slotFooter.id
+      mousedown(slotFooter)
+      yield* tick
+      yield* tick
+      assert.strictEqual(slotFooter.id, initialFooterId)
+      assert.strictEqual(slotFooter.getAttribute("aria-expanded"), "true")
+      assert.strictEqual(slotHeader.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(reused.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(direct.getAttribute("aria-expanded"), "false")
     }))
 })

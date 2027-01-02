@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Popover, PopoverTrigger } from "effect/ui/kit"
+import { Popover, PopoverTrigger, Tooltip } from "effect/ui/kit"
 import { activate, byId, click, container, mouse, pointer, popovers, tick } from "./utils/document.ts"
 
 const Third = Schema.Literals(["on", "off", "gone"])
@@ -362,6 +362,78 @@ describe("Popover in a document", { concurrent: false }, () => {
       click(trigger)
       yield* tick
       yield* tick
+      assert.strictEqual(trigger.getAttribute("aria-expanded"), "true")
+    }))
+
+  it.effect("a trigger without an id keeps its generated id when composed with a tooltip", () =>
+    Effect.gen(function*() {
+      const TooltipPopoverMessage = UiSchema.TaggedEnum({
+        PopoverOpened: {},
+        PopoverClosed: {},
+        TipOpened: {},
+        TipClosed: {}
+      })
+      const TooltipPopoverPage = Html.component({
+        name: "TooltipPopoverPage",
+        model: Schema.Struct({ popover: Schema.Boolean, tip: Schema.Boolean }),
+        message: TooltipPopoverMessage
+      }).make({
+        init: () => ({ popover: false, tip: false }),
+        update: {
+          PopoverOpened: ($) => $.evolve({ popover: true }),
+          PopoverClosed: ($) => $.evolve({ popover: false }),
+          TipOpened: ($) => $.evolve({ tip: true }),
+          TipClosed: ($) => $.evolve({ tip: false })
+        },
+        view: (h, model) =>
+          Popover(h, {
+            props: { open: model.popover },
+            onEmit: {
+              RequestedOpen: () => TooltipPopoverMessage.PopoverOpened(),
+              RequestedClose: () => TooltipPopoverMessage.PopoverClosed(),
+              Settled: () => undefined
+            },
+            view: (popover) =>
+              h.div(
+                Tooltip(h, {
+                  props: { open: model.tip, delay: 0 },
+                  onEmit: {
+                    RequestedOpen: () => TooltipPopoverMessage.TipOpened(),
+                    RequestedClose: () => TooltipPopoverMessage.TipClosed()
+                  },
+                  view: (tooltip) =>
+                    h.div(
+                      popover.trigger({ element: tooltip.trigger(h.button.attr("data-testid", "info")) }).children(
+                        "Info"
+                      ),
+                      tooltip.positioner(h.div).children(tooltip.popup(h.div).children("More info"))
+                    )
+                }),
+                popover.portal(h.div)?.children(
+                  popover.positioner(h.div).children(popover.popup(h.div).children("Body"))
+                )
+              )
+          })
+      })
+
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(TooltipPopoverPage, {}, host)
+      yield* tick
+
+      const trigger = host.querySelector("[data-testid=\"info\"]")!
+      const initialId = trigger.id
+      assert.isTrue(initialId.length > 0)
+
+      hover(trigger)
+      yield* tick
+      yield* tick
+      assert.strictEqual(trigger.id, initialId)
+
+      click(trigger)
+      yield* tick
+      yield* tick
+      assert.strictEqual(trigger.id, initialId)
       assert.strictEqual(trigger.getAttribute("aria-expanded"), "true")
     }))
 })

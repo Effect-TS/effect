@@ -602,14 +602,21 @@ export const fallback: {
   ...args: ReadonlyArray<any>
 ): View.Node<Msg, any> | undefined => {
   const [key, result] = args.length === 1 ? [undefined, args[0]] : args
-  const { child, scope } = engine.findChild(
+  const found = engine.findChild(
     view,
     component,
     key,
     "Scene.fallback"
   )
+  const { child, scope } = found
   if (child.fallback === undefined) return undefined
-  const node = View.toNode(child.fallback(result))
+  const previous = View.enterRenderFrame(engine.fallbackPath(found), true)
+  let node: View.Node<Msg, any>
+  try {
+    node = View.toNode(child.fallback(result))
+  } finally {
+    View.exitRenderFrame(previous)
+  }
   // As the runtime does: the fallback's children share the paths of the view, closure or slot content
   // that declared the child. A view no scene expanded is one such view.
   checkFallbackPaths(

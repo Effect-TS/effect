@@ -13,6 +13,7 @@ import {
   focusVisibility,
   holdExits,
   inIframe,
+  mouse,
   popovers,
   press,
   tick
@@ -2038,5 +2039,75 @@ describe("Dialog in a document", { concurrent: false }, () => {
       app2.querySelector<HTMLElement>("#detached")!.click()
       yield* tick
       assert.strictEqual(other.activeElement, app2.querySelector("#page"))
+    }))
+
+  it.effect("a trigger without an id keeps its generated id when composed with a tooltip", () =>
+    Effect.gen(function*() {
+      const TooltipDialogMessage = UiSchema.TaggedEnum({
+        DialogOpened: {},
+        DialogClosed: {},
+        TipOpened: {},
+        TipClosed: {}
+      })
+      const TooltipDialogPage = Html.component({
+        name: "TooltipDialogPage",
+        model: Schema.Struct({ dialog: Schema.Boolean, tip: Schema.Boolean }),
+        message: TooltipDialogMessage
+      }).make({
+        init: () => ({ dialog: false, tip: false }),
+        update: {
+          DialogOpened: ($) => $.evolve({ dialog: true }),
+          DialogClosed: ($) => $.evolve({ dialog: false }),
+          TipOpened: ($) => $.evolve({ tip: true }),
+          TipClosed: ($) => $.evolve({ tip: false })
+        },
+        view: (h, model) =>
+          Dialog(h, {
+            props: { open: model.dialog },
+            onEmit: {
+              RequestedOpen: () => TooltipDialogMessage.DialogOpened(),
+              RequestedClose: () => TooltipDialogMessage.DialogClosed(),
+              Settled: () => undefined
+            },
+            view: (dialog) =>
+              h.div(
+                Tooltip(h, {
+                  props: { open: model.tip, delay: 0 },
+                  onEmit: {
+                    RequestedOpen: () => TooltipDialogMessage.TipOpened(),
+                    RequestedClose: () => TooltipDialogMessage.TipClosed()
+                  },
+                  view: (tooltip) =>
+                    h.div(
+                      dialog.trigger(tooltip.trigger(h.button.attr("data-testid", "open-dialog"))).children("Open"),
+                      tooltip.positioner(h.div).children(tooltip.popup(h.div).children("Open dialog"))
+                    )
+                }),
+                dialog.portal(h.div)?.children(dialog.popup(h.div).children("Dialog body"))
+              )
+          })
+      })
+
+      yield* popovers
+      const host = yield* container
+      const root = yield* BrowserHost.mountEffect(TooltipDialogPage, {}, host)
+      yield* tick
+
+      const trigger = host.querySelector<HTMLElement>("[data-testid=\"open-dialog\"]")!
+      const initialId = trigger.id
+      assert.isTrue(initialId.length > 0)
+
+      mouse(trigger, "mouseenter", 10, 10)
+      yield* tick
+      yield* tick
+      assert.isTrue(root.model()!.tip)
+      assert.strictEqual(trigger.id, initialId)
+
+      click(trigger)
+      yield* tick
+      yield* tick
+      assert.isTrue(root.model()!.dialog)
+      assert.strictEqual(trigger.id, initialId)
+      assert.strictEqual(trigger.getAttribute("aria-expanded"), "true")
     }))
 })

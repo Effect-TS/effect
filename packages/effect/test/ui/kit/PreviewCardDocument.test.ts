@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { PreviewCard, PreviewCardTrigger } from "effect/ui/kit"
+import { PreviewCard, PreviewCardTrigger, Tooltip } from "effect/ui/kit"
 import { byId, container, focusVisibility, holdExits, mouse, popovers, press, tick } from "./utils/document.ts"
 
 const Message = UiSchema.TaggedEnum({
@@ -379,5 +379,81 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
         yield* tick
       }
       assert.deepStrictEqual(log(), [])
+    }))
+
+  it.effect("a trigger without an id keeps its generated id when composed with a tooltip", () =>
+    Effect.gen(function*() {
+      const TooltipCardMessage = UiSchema.TaggedEnum({
+        CardOpened: {},
+        CardClosed: {},
+        TipOpened: {},
+        TipClosed: {}
+      })
+      const TooltipCardPage = Html.component({
+        name: "TooltipCardPage",
+        model: Schema.Struct({ card: Schema.Boolean, tip: Schema.Boolean }),
+        message: TooltipCardMessage
+      }).make({
+        init: () => ({ card: false, tip: false }),
+        update: {
+          CardOpened: ($) => $.evolve({ card: true }),
+          CardClosed: ($) => $.evolve({ card: false }),
+          TipOpened: ($) => $.evolve({ tip: true }),
+          TipClosed: ($) => $.evolve({ tip: false })
+        },
+        view: (h, model) =>
+          PreviewCard(h, {
+            props: { open: model.card },
+            onEmit: {
+              RequestedOpen: () => TooltipCardMessage.CardOpened(),
+              RequestedClose: () => TooltipCardMessage.CardClosed(),
+              Settled: () => undefined
+            },
+            view: (card) =>
+              h.div(
+                Tooltip(h, {
+                  props: { open: model.tip, delay: 0 },
+                  onEmit: {
+                    RequestedOpen: () => TooltipCardMessage.TipOpened(),
+                    RequestedClose: () => TooltipCardMessage.TipClosed()
+                  },
+                  view: (tooltip) =>
+                    h.div(
+                      card.trigger({
+                        element: tooltip.trigger(h.a.attr("href", "#").attr("data-testid", "card-link")),
+                        delay: 100
+                      }).children("Link"),
+                      tooltip.positioner(h.div).children(tooltip.popup(h.div).children("Preview"))
+                    )
+                }),
+                card.portal(h.div)?.children(
+                  card.positioner(h.div).children(card.popup(h.div).children("Card body"))
+                )
+              )
+          })
+      })
+
+      yield* popovers
+      const host = yield* container
+      const root = yield* BrowserHost.mountEffect(TooltipCardPage, {}, host)
+      yield* tick
+
+      const link = host.querySelector("[data-testid=\"card-link\"]")!
+      const initialId = link.id
+      assert.isTrue(initialId.length > 0)
+
+      mouse(link, "mouseenter", 10, 10)
+      yield* tick
+      yield* tick
+      assert.isTrue(root.model()!.tip)
+      assert.isFalse(root.model()!.card)
+      assert.strictEqual(link.id, initialId)
+
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      yield* tick
+      assert.isTrue(root.model()!.card)
+      assert.strictEqual(link.id, initialId)
+      assert.isTrue(link.hasAttribute("data-popup-open"))
     }))
 })
