@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, FileSystem, Layer, Path, Schema, Stream } from "effect"
-import { Etag, HttpPlatform, HttpServerError } from "effect/http"
+import { Etag, HttpPlatform, HttpServerError, Multipart } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, HttpApiTest } from "effect/http-api"
 
 const TestServices = Layer.mergeAll(Path.layer, Etag.layerWeak, HttpPlatform.layer).pipe(
@@ -8,6 +8,37 @@ const TestServices = Layer.mergeAll(Path.layer, Etag.layerWeak, HttpPlatform.lay
 )
 
 it.layer(TestServices)("HttpApiTest streaming", (it) => {
+  it.effect("streams multipart files with or without an explicit content type", () =>
+    Effect.gen(function*() {
+      const api = HttpApi.make("Api").add(
+        HttpApiGroup.make("test").add(
+          HttpApiEndpoint.post("upload", "/upload", {
+            headers: { "content-type": Schema.optional(Schema.String) },
+            payload: Schema.Struct({ file: Multipart.SingleFileSchema }).pipe(HttpApiSchema.asMultipartStream()),
+            success: Schema.Array(Schema.String)
+          })
+        )
+      )
+      const groups = HttpApiBuilder.group(api, "test", (handlers) =>
+        handlers.handle("upload", ({ payload }) =>
+          payload.pipe(
+            Stream.filter(Multipart.isFile),
+            Stream.mapEffect((file) =>
+              Effect.map(file.contentEffect, (bytes) =>
+                new TextDecoder().decode(bytes))
+            ),
+            Stream.runCollect,
+            Effect.orDie
+          )))
+      const client = yield* HttpApiTest.groups(api, ["test"]).pipe(Effect.provide(groups))
+      const formData = new FormData()
+      formData.append("file", new Blob(["hello"], { type: "text/plain" }), "hello.txt")
+
+      const upload = (headers: { "content-type"?: string }) => client.test.upload({ payload: formData, headers })
+      assert.deepStrictEqual(yield* upload({}), ["hello"])
+      assert.deepStrictEqual(yield* upload({ "content-type": "multipart/form-data" }), ["hello"])
+    }))
+
   it.effect("passes each payload element through before the source produces the next", () =>
     Effect.gen(function*() {
       const first = yield* Deferred.make<void>()
