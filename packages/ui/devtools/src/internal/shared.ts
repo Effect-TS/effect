@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate"
 import * as MessageLog from "effect/ui/MessageLog"
 
 type Entry = MessageLog.Entry | MessageLog.WireEntry
@@ -23,9 +24,9 @@ export class Shared {
           this.bindings.set(entry.instance, entry.sources)
           // A partial log may start with an Update. Only external reads belong here.
           const shared = entry.shared
-          if (typeof shared === "object" && shared !== null && !MessageLog.isPlaceholder(shared)) {
+          if (Predicate.isObject(shared) && !MessageLog.isPlaceholder(shared)) {
             for (const [name, source] of Object.entries(entry.sources)) {
-              this.values.set(source, (shared as Record<string, unknown>)[name])
+              this.values.set(source, shared[name])
             }
           }
         }
@@ -44,14 +45,10 @@ export class Shared {
 
   get(instance: number): unknown {
     const sources = this.bindings.get(instance)
-    return sources === undefined ? undefined : this.resolve(sources)
-  }
-
-  resolve(sources: MessageLog.SharedBound["sources"], changes?: ReadonlyMap<number, unknown>) {
+    if (sources === undefined) return undefined
     const shared: Record<string, unknown> = {}
     for (const [name, source] of Object.entries(sources)) {
-      const values = changes?.has(source) ? changes : this.values
-      if (values.has(source)) shared[name] = values.get(source)
+      if (this.values.has(source)) shared[name] = this.values.get(source)
     }
     return shared
   }

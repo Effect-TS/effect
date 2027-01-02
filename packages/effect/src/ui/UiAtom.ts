@@ -157,7 +157,8 @@ export const share: {
     {},
     (registry) => registry.refresh(atom)
   )
-  const key = keyFor(name, options.schema, () => atom, () => atom)
+  const member: Member = { atom }
+  const key = keyFor(name, options.schema, () => member, () => atom)
   key.atom = atom
   key.refresh = () => Refresh.make()
   if (Atom.isWritable(atom)) {
@@ -313,7 +314,7 @@ export const family: {
         at.atom = failed(reader, error)
       }
     }
-    return at.atom
+    return at.atom && at as Member
   }
   const twice = (reader: string) =>
     new Error(
@@ -349,7 +350,7 @@ export const family: {
         reader.reselect = () => {
           before?.()
           const was = at!.atom
-          if (pick(reader, at!) !== was) sharedRun.rebind(reader)
+          if (pick(reader, at!)?.atom !== was) sharedRun.rebind(reader)
         }
       }
       return pick(reader, at)
@@ -360,13 +361,18 @@ export const family: {
         throw twice(definition.name)
       }
       return family((entries[0] as any).select(model, props))
-    },
-    (reader) => picks.get(reader)!.arg
+    }
   )
   key.family = family
   key.set = (arg: unknown, value: unknown) => SetAtom.make({ arg, value })
   key.refresh = (arg: unknown) => Refresh.make({ arg })
   return key
+}
+
+/** The Atom a reader reads, and the argument that picked it from a family. */
+interface Member {
+  readonly atom: Atom.Atom<any>
+  readonly arg?: unknown
 }
 
 interface Pick {
@@ -388,17 +394,16 @@ const write = (
       (registry) => (f(registry, args), noop)
     ) as any)
 
-// A key whose reader reads `atomOf(reader)` in its own registry.
+// A key whose reader reads the Atom of `memberOf(reader)` in its own registry.
 const keyFor = (
   name: string,
   schema: Schema.Codec<any, any> | undefined,
-  atomOf: (reader: Kernel.Instance) => Atom.Atom<any> | undefined,
+  memberOf: (reader: Kernel.Instance) => Member | undefined,
   peekAtom: (
     definition: Component.Definition.Any,
     model: unknown,
     props: unknown
-  ) => Atom.Atom<any>,
-  argOf?: (reader: Kernel.Instance) => unknown
+  ) => Atom.Atom<any>
 ): Component.SharedKey.Any & Record<string, unknown> => {
   // One provider per tree, registry and Atom, kept while it has a reader.
   const providers = new WeakMap<
@@ -416,8 +421,8 @@ const keyFor = (
     },
     "~provider": (reader) => {
       if (reader.tree.host.inert) return recordedIn(key, reader)
-      const atom = atomOf(reader)
-      if (atom === undefined) return undefined
+      const member = memberOf(reader)
+      if (member === undefined) return undefined
       // Read the registry from the services the reader's Commands run with, skipping Layers still building.
       // Rebind once such a Layer is ready, or when the reader's own keyed Layer is replaced.
       if (!swapping.has(reader)) {
@@ -460,15 +465,15 @@ const keyFor = (
       }
       let byAtom = byRegistry.get(registry)
       if (byAtom === undefined) byRegistry.set(registry, byAtom = new Map())
-      let provider = byAtom.get(atom)
+      let provider = byAtom.get(member.atom)
       if (provider === undefined) {
         // Opened here rather than in `bindAll`, so an Atom that throws fails this reader, not its parent.
         try {
-          provider = providerIn(key, reader.tree, registry, atom, byAtom, argOf?.(reader))
+          provider = providerIn(key, reader.tree, registry, member, byAtom)
         } catch (error) {
           return failed(reader, error)
         }
-        byAtom.set(atom, provider)
+        byAtom.set(member.atom, provider)
       }
       return provider
     }
@@ -503,16 +508,16 @@ const providerIn = (
   key: Component.SharedKey.Any,
   tree: Kernel.Tree,
   registry: AtomRegistry.AtomRegistry,
-  atom: Atom.Atom<any>,
-  providers: Map<Atom.Atom<any>, Kernel.Instance>,
-  arg: unknown
+  // A family reader's member changes as it picks another, so its fields are read once here.
+  { arg, atom }: Member,
+  providers: Map<Atom.Atom<any>, Kernel.Instance>
 ): Kernel.Instance => {
   const providing: sharedRun.Providing = {
     value: registry.get(atom),
     readers: new Readers(() => {
       close()
       providers.delete(atom)
-      if (providing.source !== undefined) tree.log?.(provider, { _tag: "SharedReleased", name: key.name, arg })
+      tree.log?.(provider, { _tag: "SharedReleased", arg })
     }),
     seq: undefined,
     round: false,
@@ -526,14 +531,13 @@ const providerIn = (
     providing,
     component: { definition: key }
   } as unknown as Kernel.Instance
-  const record = (value: unknown) =>
-    tree.log?.(provider, { _tag: "SharedChanged", name: key.name, arg, sharesSchema: key.sharesSchema, value })
+  const record = (value: unknown) => tree.log?.(provider, { _tag: "SharedChanged", arg, value })
   const close = registry.subscribe(atom, (value) => {
     if (!sharedEqual(providing.value, value)) {
       follow(tree)(() => sharedRun.deliver(provider, value, record(value)))
     }
   })
-  providing.source = record(providing.value) ?? undefined
+  record(providing.value)
   return provider
 }
 

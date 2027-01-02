@@ -106,11 +106,6 @@ export const make = (
     }
     return undefined
   }
-  const numberOf = (inst: Kernel.Instance) => {
-    let instance = numbers.get(inst)
-    if (instance === undefined) numbers.set(inst, instance = born++)
-    return instance
-  }
   const inputChanged = (inst: Kernel.Instance, cause: number | undefined) => {
     // The first render emits no Render to consume a cause.
     if (cause === undefined || inst.rendered === undefined) return
@@ -138,18 +133,30 @@ export const make = (
     }
     if (!log.enabled) return
     const cause = origin
-    const next = number()
     if (draft._tag === "SharedChanged" || draft._tag === "SharedReleased") {
       const providing = inst.providing as Providing
-      // A source is identified by its first value, independent of component numbering.
-      const source = providing.source ?? next
+      const changed = draft._tag === "SharedChanged"
+      if (!changed && providing.source === undefined) return
+      const next = number()
       for (const reader of providing.readers) {
         if (reader.rendered !== undefined) causes.set(reader, next)
       }
-      log.record({ ...draft, ...stamp(cause, next), source } as MessageLog.SharedChanged | MessageLog.SharedReleased)
+      const key = (inst.component as unknown as { readonly definition: Component.SharedKey.Any }).definition
+      log.record(
+        {
+          ...draft,
+          ...stamp(cause, next),
+          name: key.name,
+          ...(changed ? { sharesSchema: key.sharesSchema } : undefined),
+          // A source is identified by its first value, independent of component numbering.
+          source: providing.source ??= next
+        } as MessageLog.SharedChanged | MessageLog.SharedReleased
+      )
       return next
     }
-    const instance = numberOf(inst)
+    const next = number()
+    let instance = numbers.get(inst)
+    if (instance === undefined) numbers.set(inst, instance = born++)
     const entry: Record<string, unknown> = {
       ...draft,
       ...stamp(cause, next),

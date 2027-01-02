@@ -145,8 +145,10 @@ const makeSession = (size: number) => {
   const base = new Map<number, Held>()
   const shared = new Shared()
   const entries = new Map<number, Entry>()
-  // Only look ahead for readers that have a binding in the retained log.
-  const lastBinding = new Map<number, number>()
+  // A reader binds after it mounts, so entries in between show what it read at
+  // its first binding, captured as it arrives and kept until `shared` has it.
+  const live = new Shared()
+  const first = new Map<number, unknown>()
   const shown = new Set<number>()
   const causes = new Map<number, Entry>()
   // Excluded entries since the last shown entry, keyed by slot per instance.
@@ -162,9 +164,7 @@ const makeSession = (size: number) => {
   const painting = new Set<string>()
   const drop = (oldest: Entry) => {
     entries.delete(oldest.seq)
-    if (oldest._tag === "SharedBound" && lastBinding.get(oldest.instance) === oldest.seq) {
-      lastBinding.delete(oldest.instance)
-    }
+    if (oldest._tag === "SharedBound" || oldest._tag === "Unmounted") first.delete(oldest.instance)
     floor = oldest.seq
     shown.delete(oldest.seq)
     causes.delete(oldest.seq)
@@ -187,16 +187,16 @@ const makeSession = (size: number) => {
       // trace, but for a mount a shown entry caused or one Clear folded.
       if (entry.instance > settled && !base.has(entry.instance)) {
         const mount = kept?.get("mount")
-        const initial = kept?.get("initial")
         if (kept !== undefined) {
           for (const replaced of kept.values()) {
-            if (replaced !== mount && replaced !== initial) entries.delete(replaced.seq)
+            if (replaced !== mount) entries.delete(replaced.seq)
           }
         }
         coalesced.delete(entry.instance)
-        if (initial === undefined) lastBinding.delete(entry.instance)
-        else lastBinding.set(entry.instance, initial.seq)
-        if (mount === undefined) return
+        if (mount === undefined) {
+          first.delete(entry.instance)
+          return
+        }
       }
       entries.set(entry.seq, entry)
       return
@@ -206,8 +206,7 @@ const makeSession = (size: number) => {
     const causal = (entry._tag === "Mounted" || entry._tag === "Waiting") &&
       entry.causedBy !== undefined && entry.causedBy <= shownSeq &&
       !painting.has(entry.path)
-    const initial = entry._tag === "SharedBound" && kept?.has("mount") && !kept.has("initial")
-    const key = causal ? "mount" : initial ? "initial" : keyOf(entry)
+    const key = causal ? "mount" : keyOf(entry)
     if (key === undefined) return
     if (causal) painting.add(entry.path)
     if (kept === undefined) coalesced.set(entry.instance, kept = new Map())
@@ -227,35 +226,25 @@ const makeSession = (size: number) => {
       apply(states, entry, reads)
       reads.apply(entry)
     }
+    // A reader binds before it renders, so an entry on the way to its binding
+    // shows what it binds to.
     const selected = entries.get(seq)
-    if (selected !== undefined && bindingStep(selected)) {
-      // A bind logs its source openings and releases before the binding.
-      let next = seq + 1
-      let entry = entries.get(next)
-      while (entry !== undefined && bindingStep(entry)) {
+    if (selected !== undefined) {
+      const steps: Array<Entry> = []
+      let entry = entries.get(seq + 1)
+      while (entry !== undefined && (bindingStep(entry) || entry._tag === "CommandStarted")) {
+        steps.push(entry)
+        entry = entries.get(entry.seq + 1)
+      }
+      if (
+        entry?._tag === "SharedBound" &&
+        (bindingStep(selected) || "instance" in selected && selected.instance === entry.instance)
+      ) {
+        steps.forEach((step) => reads.apply(step))
         reads.apply(entry)
-        entry = entries.get(++next)
-      }
-      if (entry?._tag === "SharedBound") reads.apply(entry)
-    }
-    // From mount through the first binding, paint what this reader first saw.
-    // Its Layer may change a source that other readers already see at this seq.
-    const sharedAt = (instance: number) => {
-      const value = reads.get(instance)
-      if (value !== undefined) return value
-      const until = lastBinding.get(instance)
-      if (until === undefined || until <= seq) return
-      const changes = new Map<number, unknown>()
-      for (let next = seq + 1; next <= until; next++) {
-        const entry = entries.get(next)
-        if (entry === undefined) break
-        if (entry._tag === "SharedChanged") changes.set(entry.source, entry.value)
-        if (!("instance" in entry) || entry.instance !== instance) continue
-        if (entry._tag === "SharedBound") return reads.resolve(entry.sources, changes)
-        if (keyOf(entry) !== undefined || entry._tag === "Unmounted" || entry._tag === "Failed") break
       }
     }
-    return { states, reads, sharedAt }
+    return { states, sharedAt: (instance: number) => reads.get(instance) ?? first.get(instance) }
   }
   return {
     record: (entry: Entry) => {
@@ -264,9 +253,11 @@ const makeSession = (size: number) => {
         gaps.push([last + 1, entry.seq - 1])
       }
       last = entry.seq
+      const unbound = entry._tag === "SharedBound" && live.get(entry.instance) === undefined
+      live.apply(entry)
+      if (unbound) first.set(entry.instance, live.get(entry.instance))
       if ("instance" in entry) {
         newest = Math.max(newest, entry.instance)
-        if (entry._tag === "SharedBound") lastBinding.set(entry.instance, entry.seq)
         if (entry.excluded === true) return exclude(entry)
       }
       coalesced.clear()
@@ -301,7 +292,7 @@ const makeSession = (size: number) => {
         ? "skipped" as const
         : "excluded" as const,
     at: (seq: number): State => {
-      const { states, reads, sharedAt } = fold(seq)
+      const { states, sharedAt } = fold(seq)
       const byPath = new Map<string, BrowserHost.Recorded>()
       for (const instance of Array.from(states.keys()).sort((a, b) => a - b)) {
         const { path, unmounted, ...recorded } = states.get(instance)!
@@ -312,35 +303,21 @@ const makeSession = (size: number) => {
       // A render can log child mounts after the selected entry, even when their
       // cause is at or before it. Changes to a path or ancestor block reuse.
       const dirty = new Set<string>()
-      const later = new Set<number>()
       for (const entry of entries.values()) {
         if (entry.seq <= seq) continue
         switch (entry._tag) {
-          case "SharedChanged":
-          case "SharedReleased":
-            reads.apply(entry)
-            break
           case "Mounted":
           case "Waiting":
             if (
               entry.causedBy !== undefined && entry.causedBy <= seq &&
               !byPath.has(entry.path) && !isDirty(dirty, entry.path)
             ) {
-              later.add(entry.instance)
               byPath.set(entry.path, {
                 props: entry.props,
                 model: entry.model,
+                shared: first.get(entry.instance),
                 queries: entry.queries
               } as BrowserHost.Recorded)
-            }
-            break
-          case "SharedBound":
-            if (later.delete(entry.instance)) {
-              reads.apply(entry)
-              byPath.set(
-                entry.path,
-                { ...byPath.get(entry.path)!, shared: reads.get(entry.instance) } as BrowserHost.Recorded
-              )
             }
             break
           case "Update":
@@ -357,8 +334,7 @@ const makeSession = (size: number) => {
       if (seq < floor) return "outside"
       const { states, sharedAt } = fold(seq)
       const held = states.get(instance)
-      if (held === undefined || held.unmounted !== undefined) return held
-      return { ...held, shared: sharedAt(instance) }
+      return held && { ...held, shared: held.shared ?? sharedAt(instance) }
     }
   }
 }

@@ -1647,9 +1647,10 @@ export const makeEncoder = (options?: {
     for (const read of sharedReads.readsOf(component.definition)) {
       const value = shared[read.name]
       if (value === undefined) continue
-      InternalRecord.assignProperty(out, read.name, encodeRead(read.key, value))
+      // Capped per value, whose size is cached, and not per record, which is new in each `Update`.
+      InternalRecord.assignProperty(out, read.name, cap(encodeRead(read.key, value)))
     }
-    return cap(out)
+    return out
   }
   const encodeCollected = (
     component: Component.Mountable.Any,
@@ -1782,21 +1783,17 @@ export const makeEncoder = (options?: {
             sources: entry.sources
           }
         case "SharedChanged":
-        case "SharedReleased": {
-          const source = {
+        case "SharedReleased":
+          return {
+            _tag: entry._tag,
             ...base(entry),
             source: entry.source,
             name: entry.name,
-            ...(entry.arg === undefined ? undefined : { arg: cap(structuralOnce(entry.arg)) })
+            ...(entry.arg === undefined ? undefined : { arg: cap(structuralOnce(entry.arg)) }),
+            ...(entry._tag === "SharedReleased" || entry.value === undefined
+              ? undefined
+              : { value: cap(encodeRead(entry, entry.value)) })
           }
-          return entry._tag === "SharedReleased"
-            ? { _tag: entry._tag, ...source }
-            : {
-              _tag: entry._tag,
-              ...source,
-              ...(entry.value === undefined ? undefined : { value: cap(encodeRead(entry, entry.value)) })
-            }
-        }
         case "QueryChanged": {
           const schema = (entry.component["~queries"] as componentQueries.Bound | undefined)
             ?.logSchema

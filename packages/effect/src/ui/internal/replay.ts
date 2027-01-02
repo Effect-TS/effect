@@ -163,9 +163,9 @@ export const replayLog = <
       `${label}: the log has no entry for ${component.definition.name}`
     )
   }
-  type Source = Extract<MessageLog.Entry | MessageLog.Wire, { _tag: "SharedChanged" | "SharedReleased" }>
-  const all = entries.filter((entry): entry is Stateful | Layer | Ended | Source =>
-    entry._tag === "SharedChanged" || entry._tag === "SharedReleased" ||
+  type Change = Extract<MessageLog.Entry | MessageLog.Wire, { _tag: "SharedChanged" }>
+  const all = entries.filter((entry): entry is Stateful | Layer | Ended | Change =>
+    entry._tag === "SharedChanged" ||
     "path" in entry && (isLayer(entry) || entry.path === path && ownTags.has(entry._tag))
   )
   // The replay starts at the first Model. Props and query results written before it are in that Update's record, or
@@ -349,6 +349,7 @@ export const replayLog = <
     props: unknown
     results: Component.Results | undefined
     sources: MessageLog.Update["sources"]
+    // What its last `Update` read. `sharedAt` adds the later changes of its sources.
     shared: Component.SharedRecord | undefined
     // The provider whose Layer entries the instance's feature slots read, from its latest entry that says.
     boundary: number | undefined
@@ -356,6 +357,36 @@ export const replayLog = <
     runs: Map<string, { readonly name: string; readonly group: string | null }>
   }
   const states = new Map<number, State>()
+  // The latest value of each source, decoded only for a reader that ends on it. Source numbers are never reused.
+  const values = new Map<number, (read: sharedReads.Read) => unknown>()
+  const valueOf = (entry: Change, read: sharedReads.Read) => {
+    if ("sharesSchema" in entry) return entry.value
+    checkShared(entry, entry.value)
+    return decodeRead(entry, read, entry.value)
+  }
+  const sharedAt = (state: State): Component.SharedRecord | undefined => {
+    if (state.sources === undefined) return state.shared
+    const shared: Record<string, unknown> = { ...state.shared }
+    for (const read of reads) {
+      const source = state.sources[read.name]
+      if (source === undefined) continue
+      const value = values.get(source)
+      if (value === undefined) delete shared[read.name]
+      else shared[read.name] = value(read)
+    }
+    return shared
+  }
+  // An `Update` holds the values of its sources, even when their own entries were evicted.
+  const readBy = (
+    state: State,
+    sources: MessageLog.Update["sources"],
+    shared: Component.SharedRecord | undefined
+  ) => {
+    state.sources = sources
+    if (shared === undefined) return
+    state.shared = shared
+    for (const name in sources) values.set(sources[name], () => shared[name])
+  }
   const issue = (
     state: State,
     entry: { readonly seq: number },
@@ -375,30 +406,32 @@ export const replayLog = <
       model: initial.model,
       props: initial.props,
       results: initial.results,
-      sources: entry._tag === "Update" ? entry.sources : undefined,
-      shared: initial.shared,
+      sources: undefined,
+      shared: undefined,
       boundary: entry.boundary,
       runs: new Map()
     }
+    if (entry._tag === "Update") readBy(state, entry.sources, initial.shared)
     issue(state, entry, initial.commands)
     states.set(entry.instance, state)
     return state
   }
-  let latest = begin(first)
+  let latest!: State
   let replayed = 0
   const result = (
     reached: State,
     divergence: Divergence<Model, Msg, Events> | undefined
   ): Replay<Model, Msg, Events, any, any> => {
     const runs = [...reached.runs.values()]
+    const shared = sharedAt(reached)
     const out: Replay<Model, Msg, Events, any, any> = {
       path,
       model: reached.model,
       props: reached.props,
       results: reached.results,
-      shared: reached.shared,
+      shared,
       queries: () =>
-        bound?.context(reached.model, reached.props, reached.results, readsAt(reached.shared)).queries ??
+        bound?.context(reached.model, reached.props, reached.results, readsAt(shared)).queries ??
           {},
       replayed,
       divergence
@@ -410,60 +443,30 @@ export const replayLog = <
     })
     return out
   }
-  // A late reader can bind to a source opened before its first Model.
-  type Change = Extract<Source, { _tag: "SharedChanged" }>
-  const changes = new Map<number, Change>()
-  const applyRead = (state: State, read: sharedReads.Read, entry: Change) => {
-    let value = entry.value
-    if (!("sharesSchema" in entry)) {
-      checkShared(entry, value)
-      value = decodeRead(entry, read, value)
-    }
-    state.shared = { ...state.shared, [read.name]: value }
-  }
   for (let index = 0; index < all.length; index++) {
     const entry = all[index]!
     if (isLayer(entry)) {
       layers.set(entry.instance, entry)
       continue
     }
-    if (entry._tag === "SharedReleased") {
-      changes.delete(entry.source)
-      continue
-    }
+    // A late reader can bind to a source opened before its first Model.
     if (entry._tag === "SharedChanged") {
-      changes.set(entry.source, entry)
-      if (index > start) {
-        for (const state of states.values()) {
-          for (const read of reads) {
-            if (state.sources?.[read.name] === entry.source) applyRead(state, read, entry)
-          }
-        }
-      }
+      values.set(entry.source, (read) => valueOf(entry, read))
       continue
     }
-    if (index <= start) continue
-    if (entry._tag === "Unmounted") {
-      states.delete(entry.instance)
-      continue
-    }
+    if (index < start) continue
     const state = states.get(entry.instance)
-    if (entry._tag === "SharedBound") {
+    if (entry._tag === "Unmounted") {
       if (state !== undefined) {
-        const previous = state.sources
-        state.sources = entry.sources
-        for (const read of reads) {
-          const source = entry.sources[read.name]
-          if (source === previous?.[read.name]) continue
-          const change = changes.get(source)
-          if (change !== undefined) applyRead(state, read, change)
-          else if (state.shared !== undefined) {
-            const shared = { ...state.shared }
-            delete shared[read.name]
-            state.shared = shared
-          }
-        }
+        // Other readers can keep its sources changing.
+        state.shared = sharedAt(state)
+        state.sources = undefined
+        states.delete(entry.instance)
       }
+      continue
+    }
+    if (entry._tag === "SharedBound") {
+      if (state !== undefined) state.sources = entry.sources
       continue
     }
     if (
@@ -501,8 +504,7 @@ export const replayLog = <
     state.props = recorded.props
     state.boundary = entry.boundary
     if (recorded.results !== undefined) state.results = recorded.results
-    state.sources = entry.sources
-    if (recorded.shared !== undefined) state.shared = recorded.shared
+    readBy(state, entry.sources, recorded.shared)
     const next = component.update(
       state.model,
       recorded.message as Msg,

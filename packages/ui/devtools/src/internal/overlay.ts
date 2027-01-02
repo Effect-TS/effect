@@ -1692,8 +1692,6 @@ const Details = (
   }
   const shared = entry._tag === "SharedChanged" ?
     entry.value === undefined ? {} : { [entry.name]: entry.value }
-    : entry._tag === "SharedBound" ?
-    entry.sources
     : entry._tag === "Update"
     ? entry.shared
     : undefined
@@ -1748,7 +1746,7 @@ const Details = (
       : [{ value: "props", label: "Props", body: Props }]),
     ...(shared === undefined ? [] : [{
       value: "shared",
-      label: entry._tag === "SharedBound" ? "Sources" : "Shared",
+      label: "Shared",
       body: () =>
         entry._tag === "SharedChanged" && entry.value === undefined
           ? [h.p.class("note").children(entry.name + " is undefined")]

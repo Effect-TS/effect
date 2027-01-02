@@ -304,6 +304,43 @@ describe("DevTools overlay", { concurrent: false }, () => {
       assert.strictEqual(shown("output"), "2")
     }))
 
+  it.live("time travel to the Update that picks another family member shows that member", () =>
+    Effect.gen(function*() {
+      const members = UiAtom.family(Atom.family((id: string) => Atom.make("value " + id)), {
+        name: "Members",
+        schema: Schema.String
+      })
+      const Message = UiSchema.TaggedEnum({ Picked: {} })
+      const Save = Command.make("Save", { args: {} }, () => Effect.never)
+      const Reader = Html.component({
+        name: "Reader",
+        model: Schema.String,
+        message: Message,
+        reads: { member: { provider: members, select: (id: string) => id } }
+      }).make({
+        init: () => "a",
+        update: ($) => $.set("b").run(Save.make()),
+        view: (h, id) => h.button.on("click", Message.Picked()).children(id + ": " + h.reads.member)
+      }).pipe(Component.provide(AtomRegistry.layer))
+      const app = document.body.appendChild(document.createElement("div"))
+      yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
+      const services = yield* Layer.build(DevTools.layer())
+      yield* BrowserHost.mountEffect(Reader, {}, app).pipe(Effect.provide(services))
+      for (let i = 0; i < 50 && text(app) !== "a: value a"; i++) yield* settle
+      yield* click(app.querySelector("button")!)
+      assert.strictEqual(text(app), "b: value b")
+
+      const root = overlay()
+      yield* open(root)
+      yield* click(oldest(root, /Update Picked$/))
+      yield* click(HtmlLocator.getByRole(root, "button", { name: "Time travel" }))
+      assert.strictEqual(text(app.nextElementSibling), "b: value b")
+      // The binding comes after the Command the same Update starts.
+      yield* click(HtmlLocator.getByRole(root, "button", { name: "Commands" }))
+      yield* click(oldest(root, /Save started/))
+      assert.strictEqual(text(app.nextElementSibling), "b: value b")
+    }))
+
   it.live("aligns exclusion across encodeKeys, disables paint on excluded links, and keeps evicted baselines", () =>
     Effect.gen(function*() {
       const EncodedMessage = Schema.Union([
