@@ -5790,7 +5790,14 @@ const buildCache = (
   ): Entry => {
     const found = lookup(def, argsKey)
     if (found !== undefined) {
-      if (def.sharing?.reuse && found.result?._tag === "Success" && isStale(found)) shared!.reuse(found)
+      if (def.sharing && found.result?._tag === "Success") {
+        // SSR ignores elapsed time, but a sibling may have advanced the revision
+        // since this request settled. All read paths must see that as a miss.
+        if (settleOnce && shared!.stale(found)) {
+          shared!.clear(found)
+          found.result = undefined
+        } else if (def.sharing.reuse && isStale(found)) shared!.reuse(found)
+      }
       return found
     }
     saved ??= savedOf(def, argsKey)
@@ -6656,14 +6663,15 @@ const buildCache = (
 
   // -- caller-only fetches ----------------------------------------------------
   // Caller-only fetches have no stored result to mask during ingestion.
-  const callerResult = (def: QueryDef, args: unknown, effect: Effect.Effect<any, any>) =>
-    def.sharing ?
-      Effect.flatMap(effect, (value) => {
-        const root = sharingRoot(def, args)
-        const result = shared!.mask(def, root, value)
-        return shared!.unavailable(result) ? Effect.interrupt : Effect.succeed(result)
-      }) :
-      effect
+  const callerResult = (def: QueryDef, args: unknown, effect: Effect.Effect<any, any>) => {
+    if (!def.sharing) return effect
+    const start = ++queryCore.sequence.last
+    return Effect.flatMap(effect, (value) => {
+      const root = sharingRoot(def, args)
+      const result = shared!.mask(def, root, value, start)
+      return shared!.unavailable(result) ? Effect.interrupt : Effect.succeed(result)
+    })
+  }
   /** A fetcher call for its callers alone. A stream query's is its first element. */
   const fetchOnce = (
     def: QueryDef,
@@ -7681,6 +7689,7 @@ const buildCache = (
         continue
       }
       const existing = lookup(def, argsKey)
+      const revoked = def.sharing && tuple[1] === 2 ? existing : undefined
       if (def.sharing) {
         if (tuple[1] === 2) {
           // Retain the denial even when the Failure itself expires or cannot decode.
@@ -7689,10 +7698,13 @@ const buildCache = (
           if (existing) {
             shared!.clear(existing)
             existing.result = undefined
+            existing.cleared = true
           }
-          if (skipFailure) continue
         } else if (shared?.isDenied(def, argsKey)) continue
-        if (fence || !ships(def)) continue
+        if (skipFailure || fence || !ships(def)) {
+          if (revoked) emit(revoked)
+          continue
+        }
       }
       if (existing?.result !== undefined) continue
       let result: Settled
@@ -7712,6 +7724,7 @@ const buildCache = (
           )
       } catch {
         decodeFailed(def, def.logKey(args, argsKey))
+        if (revoked) emit(revoked)
         continue
       }
       const entry = existing ?? ensureEntry(def, args, argsKey)
@@ -7725,6 +7738,7 @@ const buildCache = (
       if (entry.watchers.size === 0 && shouldDropFailure(entry)) {
         entry.result = undefined
       }
+      if (revoked) emit(revoked)
       afterQuiet(entry)
     }
   }

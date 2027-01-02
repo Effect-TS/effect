@@ -1,5 +1,6 @@
 /** @internal */
 import * as Equal from "../../Equal.ts"
+import * as Hash from "../../Hash.ts"
 import * as Option from "../../Option.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import * as Schema from "../../Schema.ts"
@@ -11,6 +12,14 @@ export { absent }
 type Entry = Query.Entry
 type Revision = number | string | bigint
 const maxFences = 1024
+
+// A blocked Bloom filter for compacted deletions. The low ten bits pick
+// the bucket. Three slices of the remaining hash set bits within it. A
+// negative match is definitive, a positive match requires generation proof.
+const deletionBits = (hash: number) =>
+  (BigInt("1") << BigInt((hash >>> 10) & 1023)) |
+  (BigInt("1") << BigInt((hash >>> 15) & 1023)) |
+  (BigInt("1") << BigInt((hash >>> 20) & 1023))
 
 export interface Entity {
   readonly name: string
@@ -110,6 +119,7 @@ interface Family {
   readonly record: Entity
   readonly rows: Map<string, Row>
   readonly fences: Map<string, Pick<Row, "barrier" | "removed" | "floor">>
+  readonly deletions: Map<number, { bits: bigint; floor: Revision | undefined }>
   compactedAt: number
   readonly policies: Map<string, boolean>
   readonly rules: Map<string, Set<Binding>>
@@ -228,7 +238,15 @@ const makeStore = (host: Host) => {
     if (!found) {
       families.set(
         record.name,
-        found = { record, rows: new Map(), fences: new Map(), compactedAt: 0, rules: new Map(), policies: new Map() }
+        found = {
+          record,
+          rows: new Map(),
+          fences: new Map(),
+          deletions: new Map(),
+          compactedAt: 0,
+          rules: new Map(),
+          policies: new Map()
+        }
       )
     }
     return found
@@ -240,6 +258,36 @@ const makeStore = (host: Host) => {
     let walk = byRecord.get(record)
     if (!walk) byRecord.set(record, walk = compile(schema, [{ record, schema }], register))
     return walk
+  }
+  // A sequence floor alone cannot reject a new read of a deleted revision.
+  // Fold evicted tombstones into bounded buckets. A collision requires proof
+  // above both revisions, or explicit creation if either revision was unknown.
+  const compact = (group: Family) => {
+    group.compactedAt = ++sequence.last
+    for (const [key, mark] of group.fences) {
+      if (!mark.removed) continue
+      const hash = Hash.string(key)
+      const slot = hash & (maxFences - 1)
+      const old = group.deletions.get(slot)
+      const bits = deletionBits(hash)
+      if (!old) group.deletions.set(slot, { bits, floor: mark.floor })
+      else {
+        old.bits |= bits
+        if (mark.floor === undefined || old.floor !== undefined && mark.floor > old.floor) old.floor = mark.floor
+      }
+    }
+    group.fences.clear()
+  }
+  const history = (group: Family, key: string) => {
+    const exact = group.fences.get(key)
+    if (exact || !group.deletions.size) return exact
+    const hash = Hash.string(key)
+    const bucket = group.deletions.get(hash & (maxFences - 1))
+    if (!bucket) return
+    const bits = deletionBits(hash)
+    if ((bucket.bits & bits) === bits) {
+      return { removed: true, barrier: group.compactedAt, floor: bucket.floor }
+    }
   }
   const lookup = (record: Entity, id: unknown): Row => {
     const group = family(record)
@@ -261,7 +309,7 @@ const makeStore = (host: Host) => {
           parked: new Map(),
           barrier: group.compactedAt,
           removed: false,
-          ...group.fences.get(key)
+          ...history(group, key)
         }
       )
       group.fences.delete(key)
@@ -275,15 +323,10 @@ const makeStore = (host: Host) => {
     const group = family(row.record)
     let barrier = row.barrier
     for (const fact of row.facts.values()) {
-      if (fact.write || fact.predicted || fact.revision === undefined) barrier = Math.max(barrier, fact.commit)
+      if (fact.writeStart || fact.predicted || fact.revision === undefined) barrier = Math.max(barrier, fact.commit)
     }
     if (barrier > group.compactedAt || row.floor !== undefined || row.removed) {
-      if (group.fences.size >= maxFences) {
-        // Unknown identities may have lost an ordering or deletion barrier.
-        // Reject work started before compaction, leaving retained rows alone.
-        group.compactedAt = ++sequence.last
-        group.fences.clear()
-      }
+      if (group.fences.size >= maxFences) compact(group)
       group.fences.set(row.key, { floor: row.floor, removed: row.removed, barrier })
     }
     group.rows.delete(row.key)
@@ -331,7 +374,7 @@ const makeStore = (host: Host) => {
       const group = family(record)
       const key = record.key(link.id)
       const current = group.rows.get(key)
-      const mark = current ?? group.fences.get(key)
+      const mark = current ?? history(group, key)
       if (mark?.removed || link.generation !== undefined && (mark?.barrier ?? group.compactedAt) > link.generation) {
         return deleted
       }
@@ -391,10 +434,11 @@ const makeStore = (host: Host) => {
     const prior = previousSuccess(entry)?.value
     const result = render(binding, walk, skeleton, false, supplied ? undefined : prior)
     if (prior !== result.value) changeResult(entry, result.value)
+    const previous = binding.optimistic
     binding.optimistic = undefined
     if (Array.from(binding.deps.keys()).some((row) => row.pending.size)) {
       try {
-        const predicted = render(binding, walk, skeleton, true, result.value)
+        const predicted = render(binding, walk, skeleton, true, previous ?? result.value)
         if (predicted.patched) binding.optimistic = predicted.value
       } catch {
         problem(entry.def.name + " rejected a record patch")
@@ -598,7 +642,11 @@ const makeStore = (host: Host) => {
             }
             continue
           }
-          if (same && rev === undefined && old.revision !== undefined && !old.predicted) continue
+          // Only current evidence is stronger than this read. A matching
+          // value at an older revision still needs the new source's token.
+          if (same && rev === undefined && old.revision !== undefined && old.revision === row.floor && !old.predicted) {
+            continue
+          }
         }
         if (!same && !identity && (old || write)) {
           remember(row).fields.add(key)
@@ -847,14 +895,15 @@ const makeStore = (host: Host) => {
     return retry
   }
 
-  const maskValue = (walk: Walk, root: Root | undefined, value: any) => {
+  const maskValue = (walk: Walk, root: Root | undefined, value: any, start = Infinity) => {
     const mask: Visit = (shape, input, previous) => {
       const record = shape.record!
       const group = family(record)
       const key = record.key(record.identity(input))
       const row = group.rows.get(key)
+      const mark = row ?? history(group, key)
       if (
-        (row ?? group.fences.get(key))?.removed ||
+        mark?.removed || start < (mark?.barrier ?? group.compactedAt) ||
         row && Array.from(row.pending.values()).some((ps) => ps.some((p) => !p.changes))
       ) return deleted
       return object(shape, input, mask, previous)
@@ -916,7 +965,8 @@ const makeStore = (host: Host) => {
       const { walk, root } = bindings.get(entry)!
       return maskValue(walk, root, value)
     },
-    mask: (def: Entry["def"], root: Root | undefined, value: any) => maskValue(planFor(def, root), root, value),
+    mask: (def: Entry["def"], root: Root | undefined, value: any, start: number) =>
+      maskValue(planFor(def, root), root, value, start),
     unavailable,
     peek: (record: Entity, schema: Schema.Top, id: unknown) => {
       const row = family(record).rows.get(record.key(id))

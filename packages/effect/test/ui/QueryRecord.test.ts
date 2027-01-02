@@ -66,6 +66,11 @@ class Search extends Query.Service<Search>()("Search", {
   staleTime: 1000,
   sharing: { projections: [cards] }
 }) {}
+class VersionedSeats extends Query.Service<VersionedSeats>()("Seats", {
+  success: Availability,
+  staleTime: 1000,
+  sharing: { projections: [QR.project(Course, Availability)] }
+}) {}
 class GetCard extends Query.Service<GetCard>()("Card", {
   args: { id: Schema.String },
   success: Card,
@@ -744,19 +749,18 @@ it.effect("fetches an incompatible new single-record query during SSR", () =>
   Effect.gen(function*() {
     const server = yield* makeCache(true)
     yield* server.get(Query.defOf(Schedule), {}, () => Effect.succeed([a]), undefined)
-    class VersionedSeats extends Query.Service<VersionedSeats>()("Seats", {
-      success: Availability,
-      staleTime: 1000,
-      sharing: { projections: [QR.project(Course, Availability)] }
-    }) {}
     yield* server.get(Query.defOf(VersionedSeats), {}, () => Effect.succeed({ ...id, seats: 0, version: 2 }), undefined)
     let calls = 0
     const actual = yield* server.get(Query.defOf(GetCard), id, () =>
       Effect.sync(() => {
         calls++
-        return { ...id, seats: 0, title: "Jazz" }
+        return { ...id, seats: 0, title: a.title }
       }), undefined)
-    assert.deepStrictEqual([calls, actual.title], [1, "Jazz"])
+    assert.deepStrictEqual([calls, actual.title], [1, a.title])
+    assert.strictEqual(
+      yield* server.get(Query.defOf(GetCard), id, () => Effect.die("unexpected refetch"), undefined),
+      actual
+    )
   }))
 
 it.effect("publishes request and record predictions from one run together", () =>
@@ -847,4 +851,140 @@ it.effect("rejects a read started before eviction compacted the record revision 
     assert.strictEqual((yield* Fiber.await(reader))._tag, "Failure")
     assert.strictEqual(cache.peek(def, id)._tag, "Initial")
     assert.strictEqual((yield* cache.get(def, id, () => Effect.succeed(a), undefined)).id, "A")
+  }))
+
+it.effect("keeps the deleted revision out of detail after the tombstone table compacts", () =>
+  Effect.gen(function*() {
+    const cache = yield* makeCache()
+    const detail = Query.defOf(GetDetail)
+    yield* cache.get(detail, id, () => Effect.succeed(a), undefined)
+    cache.beginRun({ command: "Cancel", invalidates: [] }).finish({
+      _tag: "Success",
+      writes: [QR.removed(Course, "A")]
+    })
+    const rows = Array.from({ length: 1025 }, (_, i) => new Detail({ ...b, id: String(i) }))
+    yield* cache.get(Query.defOf(Schedule), {}, () => Effect.succeed(rows), undefined)
+    yield* TestClock.adjust(20)
+    const result = yield* Effect.exit(cache.get(detail, id, () => Effect.succeed(a), undefined))
+    assert.strictEqual(result._tag, "Failure")
+    const newer = new Detail({ ...a, version: 2 })
+    assert.strictEqual((yield* cache.get(detail, id, () => Effect.succeed(newer), undefined)).version, 2)
+  }))
+
+it.effect("keeps a caller-only result issued before deletion out of the next generation", () =>
+  Effect.gen(function*() {
+    const cache = yield* makeCache()
+    const detail = Query.defOf(GetDetail)
+    yield* cache.get(detail, id, () => Effect.succeed(a), undefined)
+    const refresh = cache.beginRun({ command: "Inspect", invalidates: [GetDetail] })
+    refresh.start()
+    const started = yield* Deferred.make<void>()
+    const response = yield* Deferred.make<Detail>()
+    const read = yield* cache.get(detail, id, () =>
+      Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response)), refresh).pipe(Effect.forkScoped)
+    yield* Deferred.await(started)
+    cache.beginRun({ command: "Cancel", invalidates: [] }).finish({
+      _tag: "Success",
+      writes: [QR.removed(Course, "A")]
+    })
+    cache.beginRun({ command: "Create", invalidates: [] }).finish({
+      _tag: "Success",
+      writes: [QR.created(Course, Detail, new Detail({ ...a, title: "New class", version: 2 }))]
+    })
+    yield* Deferred.succeed(response, a)
+    const exit = yield* Fiber.await(read)
+    refresh.finish({ _tag: "Stopped" })
+    assert.strictEqual(exit._tag, "Failure")
+  }))
+
+it.effect("checks revision compatibility again on a previously bound SSR card", () =>
+  Effect.gen(function*() {
+    const cache = yield* makeCache(true)
+    yield* cache.get(Query.defOf(Schedule), {}, () => Effect.succeed([a]), undefined)
+    const card = Query.defOf(GetCard)
+    const fromSchedule = yield* cache.get(card, id, () => Effect.die("unexpected first fetch"), undefined)
+    assert.strictEqual(fromSchedule.title, "Piano")
+    yield* cache.get(Query.defOf(VersionedSeats), {}, () => Effect.succeed({ ...id, seats: 0, version: 2 }), undefined)
+    let calls = 0
+    const next = yield* cache.get(card, id, () =>
+      Effect.sync(() => {
+        calls++
+        return { ...id, seats: 0, title: "Jazz" }
+      }), undefined)
+    assert.deepStrictEqual([calls, next.title, next.seats], [1, "Jazz", 0])
+    assert.strictEqual(yield* cache.get(card, id, () => Effect.die("unexpected refetch"), undefined), next)
+  }))
+
+it.effect("preserves a pending row's identity when a different instructor changes", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const run = yield* issue(reserve)
+    const before = yield* view(Schedule, {})
+    ;(yield* issue()).success(QR.set(Instructor, Staff, { id: "U", name: "May" }))
+    const after = yield* view(Schedule, {})
+    assert.strictEqual(after[1].teacher.name, "May")
+    assert.strictEqual(after[0].seats, 1)
+    assert.strictEqual(after[0], before[0])
+    run.failure()
+  }).pipe(Effect.provide(services)))
+
+it.effect("keeps a confirmed reservation ahead of an unversioned read across corroboration and eviction", () =>
+  Effect.gen(function*() {
+    const cache = yield* makeCache()
+    const detail = Query.defOf(GetDetail)
+    yield* cache.get(detail, id, () => Effect.succeed(a), undefined)
+    const search = Query.defOf(Search)
+    const started = yield* Deferred.make<void>()
+    const response = yield* Deferred.make<ReadonlyArray<typeof Card.Type>>()
+    const args = { topic: "music" }
+    const read = yield* cache.get(
+      search,
+      args,
+      () => Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response)),
+      undefined
+    ).pipe(Effect.forkScoped)
+    yield* Deferred.await(started)
+    cache.beginRun({ command: "Reserve", invalidates: [] }).finish({
+      _tag: "Success",
+      writes: [confirm(1)]
+    })
+    const confirmed = new Detail({ ...a, version: 2, seats: 1 })
+    yield* cache.get(Query.defOf(Schedule), {}, () => Effect.succeed([confirmed]), undefined)
+    yield* TestClock.adjust(20)
+    assert.strictEqual(cache.peek(detail, id)._tag, "Initial")
+    yield* Deferred.succeed(response, [{ ...id, title: a.title, seats: 2 }])
+    const exit = yield* Fiber.await(read)
+    assert.strictEqual(exit._tag, "Success")
+    if (exit._tag === "Success") assert.deepStrictEqual(exit.value, [])
+  }))
+
+it.effect("notifies a mounted watcher when a late SSR denial clears a reused success", () =>
+  Effect.gen(function*() {
+    const def = Query.defOf(Protected)
+    const server = yield* makeCache(true)
+    yield* Effect.flip(server.get(def, id, () => Effect.andThen(Query.clearSuccess, Effect.fail("denied")), undefined))
+    const client = yield* makeCache()
+    client.hydrate({})
+    client.closeWindow()
+    yield* client.get(Query.defOf(Schedule), {}, () => Effect.succeed([a]), undefined)
+    const seen: Array<string> = []
+    const handle = client.watch(def, id, () => Effect.die("unexpected fetch"), (r) => seen.push(r._tag), undefined)
+    yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+    assert.strictEqual(handle.current()._tag, "Success")
+    client.hydrateLate(def.name, server.dehydrate()[def.name][0])
+    assert.strictEqual(handle.current()._tag, "Initial")
+    assert.deepStrictEqual(seen, ["Initial"])
+  }))
+
+it.effect("keeps unrelated keys readable when many deleted keys compact into the same bucket", () =>
+  Effect.gen(function*() {
+    const cache = yield* makeCache()
+    cache.beginRun({ command: "Cancel", invalidates: [] }).finish({
+      _tag: "Success",
+      writes: Array.from({ length: 1025 }, (_, i) => QR.removed(Course, String(i)))
+    })
+    // These IDs share a bucket with several of the deletions.
+    const rows = ["144", "203", "10000", "20000"].map((id) => new Detail({ ...a, id }))
+    const result = yield* cache.get(Query.defOf(Schedule), {}, () => Effect.succeed(rows), undefined)
+    assert.deepStrictEqual(result, rows.slice(2))
   }))

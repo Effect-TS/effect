@@ -113,9 +113,15 @@ generation. An interrupted session can cost a cold start. The cache releases
 unreferenced field values after idle eviction. Each record family tracks up
 to 1,024 evicted identities. When that table fills, the cache rejects older
 in-flight responses for identities whose ordering it can no longer verify.
-A new fetch can supply them. `Query.clearSuccess` revokes one request until
-a successful fetch. Replace the cache and prefix if the principal loses
-access across endpoints.
+A new fetch can supply them. The cache also retains deletion revisions in
+up to 1,024 buckets per family. A Bloom filter tracks which keys may have
+been deleted. For versioned records, a match requires a revision above
+all deletions in that bucket. False positives can block unrelated keys.
+Use `QR.created` to confirm a new generation when the old revision is
+unknown. Unversioned records require read-after-write consistency.
+
+`Query.clearSuccess` revokes one request until a successful fetch. Replace
+the cache and prefix if the principal loses access across endpoints.
 
 - **[Declaring a component's queries](./10_component-queries.ts)**:
   Query entries with args, `queryMany`, debounce, disabling, `waiting` and
