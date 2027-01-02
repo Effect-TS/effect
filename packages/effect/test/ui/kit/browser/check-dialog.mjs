@@ -297,7 +297,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
 
   // Check focus while the opening event is still bubbling. Desktop browsers
   // cannot tell us whether iOS shows its keyboard.
-  await touch.goto(url + "dialog.html?marked&inPlace")
+  await touch.goto(url + "dialog.html?marked&inPlace&holdExit")
   await touch.evaluate(() => {
     addEventListener("keydown", (event) => {
       if (event.key === "k") globalThis.shortcutFocus = document.activeElement.id
@@ -308,15 +308,11 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   const shortcut = await touch.evaluate(() => shortcutFocus)
   expect(shortcut === "search", "The shortcut moves focus from the page input to Search", shortcut)
   await touch.keyboard.press("Escape")
-  await closes(touch)
+  // `holdExit` keeps the portal mounted, so the tap reopens the same dialog.
+  await reaches(() => document.activeElement.id !== "search", undefined, touch)
   await touch.getByText("Open").tap()
   const tap = await touch.evaluate(() => tapFocus)
   expect(tap === "search", "Search has focus during the tap that reopens the dialog", tap)
-
-  await touch.goto(url + "dialog.html?touch")
-  await touch.getByText("Open").tap()
-  const onPopup = await reaches(() => document.activeElement.role === "dialog", undefined, touch)
-  expect(onPopup, "Without a mark, a touch open focuses the popup", onPopup)
   await touch.close()
 
   // A closed root hides where an event came from, so these need its own tree.

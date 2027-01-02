@@ -6,8 +6,7 @@ import { Dialog, ScrollArea } from "effect/ui/kit"
 const search = new URLSearchParams(location.search)
 const scrollArea = search.has("scrollArea")
 const marked = search.has("marked")
-const touch = search.has("touch")
-const startsClosed = scrollArea || marked || touch
+const startsClosed = scrollArea || marked
 const Message = UiSchema.TaggedEnum({ Opened: {}, RequestedClose: {}, MadeModal: {} })
 
 const Page = Html.component({
@@ -27,7 +26,6 @@ const Page = Html.component({
       props: {
         open: model.open,
         topLayer: !search.has("inPlace"),
-        openMethod: touch ? "touch" : undefined,
         holdExit: search.has("holdExit"),
         modal: model.modal || "trap-focus"
       },

@@ -700,8 +700,7 @@ const TrackDialog = Mount.makeStream(
       }
 
       const marked = (): HTMLElement | undefined =>
-        Array.from(node.querySelectorAll<HTMLElement>("[autofocus]"))
-          .find((element) => !inNested(node, element))
+        [...node.querySelectorAll<HTMLElement>("[autofocus]")].find((element) => !inNested(node, element))
       const focusFirst = (from: Element | null, visible?: boolean) => {
         const root = popup()
         if (from !== root && root.contains(from)) return
@@ -1061,15 +1060,8 @@ const TrackDialog = Mount.makeStream(
       }
       const observer = new MutationObserver(recover)
 
-      const enters = () => current.open && topmost("focus")
-      const inside = () => showsIn(popup(), focusedNow())
-      // Focus a marked element right after the host commit, inside the opening
-      // event. In the iOS 26.3 Simulator, Safari's keyboard can stay closed
-      // when focus moves after the tap.
-      const focusMarked = (ring: boolean | undefined) =>
-        queueMicrotask(() => {
-          if (enters() && current.initialFocus && !inside()) handOff(marked(), ring)
-        })
+      // Whether to move focus in. Focus that already `moved` inside stays.
+      const enters = (moved: boolean) => topmost("focus") && !(moved && showsIn(popup(), focusedNow()))
       const opening = (
         from: Element | null,
         ring: boolean | undefined,
@@ -1078,15 +1070,21 @@ const TrackDialog = Mount.makeStream(
         entering = true
         frame(() => {
           entering = false
-          if (enters() && !(moves > since && inside())) focusFirst(from, ring)
+          if (enters(moves > since)) focusFirst(from, ring)
           const focused = focusedNow()
           focusInside = node.contains(focused)
           if (focusInside) lastFocused = focused as HTMLElement
         })
       }
-      // The popup paints once with `data-starting-style`, then drops it so the
-      // enter transition starts on the next frame, apart from the focus frame.
-      const starting = () => {
+      const starting = (ring: boolean | undefined) => {
+        // Focus a marked element right after the host commit, inside the opening
+        // event. In the iOS 26.3 Simulator, Safari's keyboard can stay closed
+        // when focus moves after the tap.
+        queueMicrotask(() => {
+          if (current.initialFocus && enters(true)) handOff(marked(), ring)
+        })
+        // The popup paints once with `data-starting-style`, then drops it so the
+        // enter transition starts on the next frame, apart from the focus frame.
         if (current.open && !current.started) {
           frame(() => send(DialogMessage.RenderedFirstFrame()))
         }
@@ -1202,9 +1200,8 @@ const TrackDialog = Mount.makeStream(
           before = beforeOf(focused) ?? before
           backs.length = 0
           const ring = ringFor(current.openMethod, focused)
-          focusMarked(ring)
           opening(focused, ring)
-          starting()
+          starting(ring)
           send(DialogMessage.ShowedPortal())
           page.takeRecords()
           added = new WeakSet()
@@ -1260,8 +1257,7 @@ const TrackDialog = Mount.makeStream(
             attributeFilter: ["class", "style", "hidden"]
           })
           hold()
-          starting()
-          focusMarked(activeRing)
+          starting(activeRing)
           if (current.mounted) shows()
           else send(DialogMessage.ShowedPortal())
         }).pipe(
@@ -1420,10 +1416,8 @@ export const DialogTrigger = <Msg, R = never>(
  * `transitionStatus`, `nested`, `nestedDialogs`, `triggerId`, the `id` of the
  * trigger the dialog is open for or last was, and `openMethod` and
  * `closeMethod`, how the user opened the open dialog and last closed it.
- * The `initialFocus` element takes focus right after the render that opens the
- * dialog, if it is visible by then, instead of on the next frame. Draw
- * `initialFocus` on a field only for some ways of opening by branching on
- * `dialog.openMethod`, which is `null` once the dialog closes.
+ * Draw `initialFocus` on a field only for some ways of opening by branching
+ * on `dialog.openMethod`, which is `null` once the dialog closes.
  *
  * A trigger reports the `id` the consumer gave it in `RequestedOpen`: set it
  * on the builder before the part,
