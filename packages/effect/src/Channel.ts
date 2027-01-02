@@ -6584,6 +6584,9 @@ export const mergeAll: {
         const semaphore = switch_ ? undefined : Semaphore.makeUnsafe(concurrencyN)
         const doneLatch = yield* Latch.make(true)
         const fibers = new Map<Fiber.Fiber<any, any>, Scope.Closeable>()
+        // Workers leave `fibers` when they free their slot, but stay here until
+        // they have exited, which includes the cleanup of their child fibers.
+        const workers = new Set<Fiber.Fiber<any, any>>()
 
         const queue = yield* Queue.bounded<OutElem, OutErr | OutErr1 | Cause.Done<OutDone>>(
           bufferSize
@@ -6593,7 +6596,7 @@ export const mergeAll: {
         // after it stops. On scope close: stop outer, shut down queue,
         // interrupt workers, then close any remaining worker scopes.
         const workerScope = Scope.forkUnsafe(forkedScope)
-        yield* Scope.addFinalizer(forkedScope, Effect.suspend(() => Fiber.interruptAll(fibers.keys())))
+        yield* Scope.addFinalizer(forkedScope, Effect.suspend(() => Fiber.interruptAll(workers)))
         yield* Scope.addFinalizer(forkedScope, Queue.shutdown(queue))
 
         const pull = yield* toTransform(channels)(upstream, scope)
@@ -6660,6 +6663,8 @@ export const mergeAll: {
 
               doneLatch.closeUnsafe()
               fibers.set(fiber, childScope)
+              workers.add(fiber)
+              fiber.addObserver(() => workers.delete(fiber))
               acquiredScope = undefined
             }
             return yield* Effect.interrupt

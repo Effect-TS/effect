@@ -870,6 +870,45 @@ describe("Channel", () => {
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
       }))
 
+    // Forks a child fiber that takes 50 millis to clean up.
+    const forkSlowChild = (events: Array<string>) =>
+      Effect.never.pipe(
+        Effect.onInterrupt(() => Effect.andThen(Effect.sleep("50 millis"), Effect.sync(() => events.push("child")))),
+        Effect.forkChild({ startImmediately: true })
+      )
+
+    it.live("mergeAll - waits for child fibers of finished inner channels", () =>
+      Effect.gen(function*() {
+        const events: Array<string> = []
+        yield* Channel.succeed(Channel.fromEffect(forkSlowChild(events))).pipe(
+          Channel.mergeAll({ concurrency: 2 }),
+          Channel.ensuring(Effect.sync(() => events.push("channel"))),
+          Channel.runDrain
+        )
+        assert.deepStrictEqual(events, ["child", "channel"])
+      }))
+
+    it.effect("switchMap - waits for child fibers of replaced inner channels", () =>
+      Effect.gen(function*() {
+        const events: Array<string> = []
+        const scope = yield* Scope.make()
+        const pull = yield* Channel.toPullScoped(
+          Channel.concat(Channel.succeed(1), Channel.fromEffect(Effect.sleep("10 millis"))).pipe(
+            Channel.switchMap(() => Channel.fromEffect(Effect.andThen(forkSlowChild(events), Effect.never)))
+          ),
+          scope
+        )
+        yield* Effect.forkChild(pull)
+        // The first inner channel is being replaced when the scope closes.
+        yield* TestClock.adjust("10 millis")
+        yield* Scope.close(scope, Exit.void).pipe(
+          Effect.andThen(Effect.sync(() => events.push("closed"))),
+          Effect.forkChild
+        )
+        yield* TestClock.adjust("1 second")
+        assert.deepStrictEqual(events, ["child", "closed"])
+      }))
+
     it.effect("switchMap - stops pulling after an inner channel fails", () =>
       Effect.gen(function*() {
         const { channel, state } = makeSource()
