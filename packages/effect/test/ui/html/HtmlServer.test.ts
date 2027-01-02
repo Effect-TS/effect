@@ -823,9 +823,9 @@ describe("HtmlServer", { concurrent: false }, () => {
         update: ($) => $.model,
         view: (h, nested) => {
           const select = h.select.value("b")
-          return nested
-            ? select.children(h.option("a"), h.option(h.span.pipe(Html.innerHtmlUnsafe("b"))))
-            : Html.innerHtmlUnsafe("<option>a</option><option>b</option>")(select as any)
+          if (nested) return select.children(h.option("a"), h.option(h.span.pipe(Html.innerHtmlUnsafe("b"))))
+          // @ts-expect-error Untyped callers must also be unable to hide options from the server.
+          return Html.innerHtmlUnsafe("<option>a</option><option>b</option>")(select)
         }
       })
       const direct = yield* HtmlServer.renderToHtml(Page, { nested: false })
