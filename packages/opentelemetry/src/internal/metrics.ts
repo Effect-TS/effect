@@ -88,10 +88,13 @@ export class MetricProducerImpl implements MetricProducer {
     this.previousFrequencyState = new Map()
     this.previousSummaryState = new Map()
     const metricData: Array<MetricData> = []
-    const metricDataByName = new Map<string, MetricData>()
-    const addMetricData = (data: MetricData) => {
-      metricData.push(data)
-      metricDataByName.set(data.descriptor.name, data)
+    // Metrics of different types can share a name.
+    const metricDataByType: Record<Metric.Metric.Type, Map<string, MetricData>> = {
+      Counter: new Map(),
+      Gauge: new Map(),
+      Histogram: new Map(),
+      Frequency: new Map(),
+      Summary: new Map()
     }
 
     const isDelta = this.temporality === "delta"
@@ -112,6 +115,11 @@ export class MetricProducerImpl implements MetricProducer {
         state: states[i]
       }
       const { attributes, key: metricKey } = seriesOf(metadata)
+      const metricDataByName = metricDataByType[state.type]
+      const addMetricData = (data: MetricData) => {
+        metricData.push(data)
+        metricDataByName.set(data.descriptor.name, data)
+      }
 
       switch (state.type) {
         case "Counter": {

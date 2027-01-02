@@ -343,10 +343,13 @@ const makeMetrics = (
   const startTime = String(startTimeNanos)
   const nowTime = String(nowNanos)
   const metricData: Array<OtlpMetric> = []
-  const metricDataByName = new Map<string, OtlpMetric>()
-  const addMetricData = (data: OtlpMetric) => {
-    metricData.push(data)
-    metricDataByName.set(data.name, data)
+  // Metrics of different types can share a name.
+  const metricDataByType: Record<Metric.Metric.Type, Map<string, OtlpMetric>> = {
+    Counter: new Map(),
+    Gauge: new Map(),
+    Histogram: new Map(),
+    Frequency: new Map(),
+    Summary: new Map()
   }
   const aggregationTemporalityEnum = delta
     ? EAggregationTemporality.AGGREGATION_TEMPORALITY_DELTA
@@ -355,6 +358,11 @@ const makeMetrics = (
 
   for (let i = 0, len = snapshot.length; i < len; i++) {
     const state = snapshot[i]
+    const metricDataByName = metricDataByType[state.type]
+    const addMetricData = (data: OtlpMetric) => {
+      metricData.push(data)
+      metricDataByName.set(data.name, data)
+    }
     const unit = toUcumUnit(state.attributes?.unit ?? state.attributes?.time_unit)
     const attributes = state.attributes ? OtlpResource.entriesToAttributes(Object.entries(state.attributes)) : []
     const metricKey = makeMetricKey(state.id, state.attributes)
