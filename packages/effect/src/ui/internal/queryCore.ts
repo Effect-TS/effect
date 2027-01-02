@@ -395,6 +395,7 @@ export interface LateServer {
  * @internal
  */
 export interface Persistence {
+  readonly fence?: () => void
   readonly get: (
     def: ReturnType<typeof Query.defOf>,
     argsKey: string

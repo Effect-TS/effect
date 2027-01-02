@@ -1,0 +1,669 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Context, Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { HttpApi, type HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
+import { KeyValueStore } from "effect/persistence"
+import { AsyncResult } from "effect/reactivity"
+import { Rpc, type RpcClient, type RpcClientError, RpcGroup } from "effect/rpc"
+import { TestClock } from "effect/testing"
+import {
+  Component,
+  MessageLog,
+  Query,
+  QueryPersistence,
+  QueryRecord as QR,
+  Router,
+  UiHttpApi,
+  UiRpc,
+  UiSchema
+} from "effect/ui"
+import { Story, TestHost, TestQuery } from "effect/ui/testing"
+import { AppRoute } from "./fixtures/router.ts"
+
+const Staff = Schema.Struct({ id: Schema.String, name: Schema.String })
+const Instructor = QR.make<typeof Staff.Type>()("Instructor", { id: "id", idSchema: Schema.String })
+const Card = Schema.Struct({ id: Schema.String, title: Schema.String, seats: Schema.Number })
+const Availability = Schema.Struct({ id: Schema.String, seats: Schema.Number, version: Schema.Int })
+class Detail extends Schema.Class<Detail>("Detail")({
+  ...Card.fields,
+  version: Schema.Int,
+  teacher: Staff,
+  room: Schema.optionalKey(Schema.String),
+  assistant: Schema.NullOr(Staff),
+  mentor: Schema.Option(Staff)
+}) {}
+const Course = QR.make<typeof Detail.Type>()("Course", {
+  id: "id",
+  idSchema: Schema.String,
+  revision: "version",
+  refs: { teacher: Instructor, assistant: Instructor, mentor: Instructor }
+})
+const tutor = { id: "T", name: "Ana" }
+const a = new Detail({
+  id: "A",
+  title: "Piano",
+  seats: 2,
+  teacher: tutor,
+  assistant: null,
+  mentor: Option.none(),
+  version: 1
+})
+const b = new Detail({ ...a, id: "B", teacher: { id: "U", name: "Joe" } })
+const schedule = QR.project(Course, Detail)
+const cards = QR.project(Course, Card)
+const changes = [
+  QR.onChanged(Course, ["seats"], { scope: "query", when: (x, y) => !x || !y || (x.seats > 0) !== (y.seats > 0) }),
+  QR.onCreated(Course),
+  QR.onRemoved(Course)
+]
+class Schedule extends Query.Service<Schedule>()("Schedule", {
+  success: Schema.Array(Detail),
+  staleTime: 1000,
+  sharing: { projections: [schedule] }
+}) {}
+class Search extends Query.Service<Search>()("Search", {
+  args: { topic: Schema.String },
+  success: Schema.Array(Card),
+  staleTime: 1000,
+  sharing: { projections: [cards] }
+}) {}
+class GetCard extends Query.Service<GetCard>()("Card", {
+  args: { id: Schema.String },
+  success: Card,
+  staleTime: 1000,
+  sharing: { reuse: ({ id }) => QR.ref(Course, Card, id) }
+}) {}
+class GetDetail extends Query.Service<GetDetail>()("Detail", {
+  args: { id: Schema.String },
+  success: Detail,
+  staleTime: 1000,
+  sharing: { reuse: ({ id }) => QR.ref(Course, Detail, id) }
+}) {}
+class Open extends Query.InfiniteService<Open>()("Open", {
+  page: Schema.Array(Card),
+  cursor: Schema.String,
+  items: (page) => page,
+  key: (item) => item.id,
+  next: () => Option.none<string>(),
+  staleTime: 1000,
+  sharing: { projections: [cards], refetchOn: changes }
+}) {}
+class Count extends Query.Service<Count>()("Count", {
+  success: Schema.Number,
+  staleTime: 1000,
+  sharing: { refetchOn: changes }
+}) {}
+class Plain extends Query.Service<Plain>()("Plain", { success: Card, staleTime: 1000 }) {}
+const services = Layer.mergeAll(
+  TestQuery.layer(),
+  Schedule.toLayer(() => Effect.succeed([a, b])),
+  Search.toLayer(({ topic }) => Effect.succeed([topic === "new reader" ? new Detail({ ...a, seats: 1 }) : a])),
+  GetCard.toLayer(() => Effect.succeed(a)),
+  GetDetail.toLayer(() => Effect.succeed(new Detail({ ...a, title: "Jazz", version: 2 }))),
+  Plain.toLayer(() => Effect.succeed(a))
+)
+const id = { id: "A" }
+const reserve = QR.patch(Course, "A", { seats: (n) => n - 1 })
+const confirm = (seats: number, version = 2) =>
+  QR.set(Course, Availability, { ...id, seats, version }, { unchangedSince: version - 1 })
+const issue = Effect.fnUntraced(function*(...optimistic: Array<Query.Patch>) {
+  const run = Query.internals(yield* Query.Cache).beginRun({
+    command: "Save",
+    optimistic,
+    invalidates: [],
+    afterRefetch: true
+  })
+  run.start()
+  return {
+    success: (...writes: Array<Query.Write>) => run.finish({ _tag: "Success", writes }),
+    failure: () => run.finish({ _tag: "Failure" }),
+    awaited: run.awaited
+  }
+})
+const view = Effect.fnUntraced(function*<R extends Query.Query.Any>(query: R, args: Query.Args<R>) {
+  const result = (yield* TestQuery.entry(query, args))!.view
+  assert.isTrue(AsyncResult.isSuccess(result))
+  return (result as AsyncResult.Success<Query.Success<R>>).value
+})
+const watch = Effect.fnUntraced(function*<R extends Query.Query.Any>(query: R, args: Query.Args<R>) {
+  const cache = Query.internals(yield* Query.Cache)
+  const seen: Array<unknown> = []
+  const fetcher = yield* (query as any) as Effect.Effect<(args: any) => Effect.Effect<any, any>>
+  const handle = cache.watch(Query.defOf(query), args, fetcher, (r) => seen.push(r), undefined, { patched: true })
+  yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+  return seen
+})
+
+describe("QueryRecord", () => {
+  it.effect("masks actual query results, refreshes in both directions and keeps the request clock", () =>
+    Effect.gen(function*() {
+      const rows = yield* Schedule.get({})
+      const card = yield* GetCard.get(id)
+      assert.deepStrictEqual(Object.keys(card), ["id", "title", "seats"])
+      assert.lengthOf(yield* TestQuery.fetches, 1)
+      yield* Plain.get({})
+      yield* Search.get({ topic: "music" })
+      yield* Search.get({ topic: "piano" })
+      yield* TestClock.adjust(900)
+      yield* Query.invalidate(GetDetail)
+      const detail = yield* GetDetail.get(id)
+      assert.instanceOf(detail, Detail)
+      assert.strictEqual(detail.title, "Jazz")
+      for (const topic of ["music", "piano"]) {
+        const [row] = yield* view(Search, { topic })
+        assert.strictEqual(row.title, "Jazz")
+        assert.deepStrictEqual(Object.keys(row), ["id", "title", "seats"])
+      }
+      assert.strictEqual((yield* view(Schedule, {}))[1], rows[1])
+      assert.strictEqual((yield* view(Plain, {})).title, "Piano")
+      yield* TestClock.adjust(101)
+      assert.isTrue((yield* TestQuery.entry(Schedule, {}))!.stale)
+    }).pipe(Effect.provide(services)))
+
+  it.effect("fetches an incomplete projection and distinguishes absent, nullable and Option fields", () =>
+    Effect.gen(function*() {
+      yield* Search.get({ topic: "music" })
+      const detail = yield* GetDetail.get(id)
+      assert.lengthOf(yield* TestQuery.fetches, 2)
+      assert.isFalse(Object.hasOwn(detail, "room"))
+      assert.isNull(detail.assistant)
+      assert.isTrue(Option.isNone(detail.mentor))
+      const run = yield* issue(QR.patch(Course, "A", { room: "studio", mentor: Option.some(QR.link(Instructor, "T")) }))
+      assert.deepStrictEqual((yield* view(GetDetail, id)).mentor, Option.some(tutor))
+      run.failure()
+      assert.isFalse(Object.hasOwn(yield* view(GetDetail, id), "room"))
+    }).pipe(Effect.provide(services)))
+
+  for (const successFirst of [true, false]) {
+    it.effect("replays outstanding predictions, success first = " + successFirst, () =>
+      Effect.gen(function*() {
+        yield* Schedule.get({})
+        const first = yield* issue(reserve)
+        const second = yield* issue(reserve)
+        yield* GetCard.get(id)
+        assert.strictEqual((yield* view(GetCard, id)).seats, 0)
+        const succeed = () => first.success(confirm(1))
+        if (successFirst) succeed()
+        else second.failure()
+        assert.strictEqual((yield* view(GetCard, id)).seats, successFirst ? 0 : 1)
+        if (successFirst) second.failure()
+        else succeed()
+        assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+        assert.isFalse((yield* TestQuery.entry(Schedule, {}))!.stale)
+        yield* QR.observe(Course, Detail, a)
+        assert.strictEqual((yield* view(GetCard, id)).seats, 1)
+        assert.lengthOf(yield* TestQuery.fetches, 1)
+      }).pipe(Effect.provide(services)))
+  }
+  it.effect("unproven mixed revisions display but cannot satisfy fresh reuse", () =>
+    Effect.gen(function*() {
+      yield* Schedule.get({})
+      ;(yield* issue()).success(QR.set(Course, Availability, { ...id, seats: 1, version: 2 }))
+      assert.isTrue((yield* TestQuery.entry(Schedule, {}))!.stale)
+      assert.lengthOf(yield* TestQuery.fetches, 1)
+      yield* GetCard.get(id)
+      assert.lengthOf(yield* TestQuery.fetches, 2)
+    }).pipe(Effect.provide(services)))
+
+  it.effect("propagates a nested rename only to readers of the name", () =>
+    Effect.gen(function*() {
+      const rows = yield* Schedule.get({})
+      yield* GetCard.get(id)
+      const cards = yield* watch(GetCard, id)
+      const schedules = yield* watch(Schedule, {})
+      ;(yield* issue()).success(QR.set(Instructor, Staff, { ...tutor, name: "May" }))
+      const next = yield* view(Schedule, {})
+      assert.strictEqual(next[0].teacher.name, "May")
+      assert.instanceOf(next[0], Detail)
+      assert.strictEqual(next[1], rows[1])
+      assert.lengthOf(cards, 0)
+      assert.lengthOf(schedules, 1)
+    }).pipe(Effect.provide(services)))
+
+  it.effect("coordinates server-owned membership and counts on a boundary and creation", () => {
+    let open: ReadonlyArray<Detail> = [a]
+    return Effect.gen(function*() {
+      yield* Schedule.get({})
+      yield* Open.get({})
+      yield* Count.get({})
+      yield* watch(Open, {})
+      yield* watch(Count, {})
+      ;(yield* issue(reserve)).success(confirm(1))
+      assert.lengthOf(yield* TestQuery.fetches, 3)
+      yield* Search.get({ topic: "new reader" })
+      open = [new Detail({ ...b, id: "unseen" })]
+      const run = yield* issue(reserve)
+      assert.strictEqual((yield* view(Search, { topic: "new reader" }))[0].seats, 0)
+      run.success(confirm(0, 3))
+      assert.lengthOf(run.awaited()!, 2)
+      assert.strictEqual((yield* Open.get({}))[0][0].id, "unseen")
+      assert.strictEqual(yield* Count.get({}), 1)
+      open = []
+      ;(yield* issue()).success(QR.removed(Course, "unseen"))
+      assert.deepStrictEqual(yield* Open.get({}), [[]])
+      assert.strictEqual(yield* Count.get({}), 0)
+      open = [new Detail({ ...a, id: "C" })]
+      ;(yield* issue()).success(QR.created(Course, Detail, open[0]))
+      assert.strictEqual((yield* Open.get({}))[0][0].id, "C")
+      assert.strictEqual(yield* Count.get({}), 1)
+    }).pipe(
+      Effect.provide(Layer.mergeAll(
+        services,
+        Open.toLayer(() => Effect.sync(() => open)),
+        Count.toLayer(() => Effect.sync(() => open.length))
+      ))
+    )
+  })
+
+  it.effect("a pending deletion uses the nearest safe boundary and rolls back over intervening changes", () =>
+    Effect.gen(function*() {
+      yield* Schedule.get({})
+      yield* GetDetail.get(id)
+      const run = yield* issue(QR.remove(Instructor, "T"))
+      assert.lengthOf(yield* view(Schedule, {}), 1)
+      assert.strictEqual((yield* TestQuery.entry(GetDetail, id))!.view._tag, "Initial")
+      ;(yield* issue()).success(confirm(1))
+      run.failure()
+      assert.strictEqual((yield* view(GetDetail, id)).seats, 1)
+      const remove = yield* issue(QR.remove(Course, "A"))
+      remove.success()
+      assert.lengthOf(yield* view(Schedule, {}), 1)
+      assert.strictEqual((yield* TestQuery.entry(GetDetail, id))!.view._tag, "Initial")
+      yield* QR.observe(Course, Detail, a)
+      assert.isTrue(Option.isNone(yield* QR.peek(Course, Detail, "A")))
+    }).pipe(Effect.provide(services)))
+})
+it.effect("keeps a successful void change through an overlapping response", () =>
+  Effect.gen(function*() {
+    const started = yield* Deferred.make<void>()
+    const done = yield* Deferred.make<void>()
+    class Slow extends Query.Service<Slow>()("Slow", {
+      success: Schema.Array(Card),
+      staleTime: 1000,
+      sharing: { projections: [cards] }
+    }) {}
+    yield* Schedule.get({})
+    const fiber = yield* Slow.get({}).pipe(
+      Effect.provide(Slow.toLayer(() =>
+        Effect.gen(function*() {
+          yield* Deferred.succeed(started, undefined)
+          yield* Deferred.await(done)
+          return [a]
+        })
+      )),
+      Effect.forkScoped
+    )
+    yield* Deferred.await(started)
+    ;(yield* issue(reserve)).success()
+    yield* Deferred.succeed(done, undefined)
+    assert.strictEqual((yield* Fiber.join(fiber))[0].seats, 1)
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+    assert.isTrue((yield* TestQuery.entry(Schedule, {}))!.stale)
+  }).pipe(Effect.provide(services)))
+
+it.effect("uses a stream element as an ordered observation", () =>
+  Effect.gen(function*() {
+    class Live extends Query.StreamService<Live>()("Live", {
+      success: Availability,
+      sharing: { projections: [QR.project(Course, Availability)] }
+    }) {}
+    yield* Schedule.get({})
+    yield* Live.get({}).pipe(Effect.provide(Live.toLayer(() => Stream.make({ ...id, seats: 1, version: 2 }))))
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+  }).pipe(Effect.provide(services)))
+
+const makeCache = (settleOnce = false) =>
+  Query.makeCache({
+    idleMs: 10,
+    visibility: Query.makeSignal(true),
+    connectivity: Query.makeSignal(true),
+    report: () => {},
+    settleOnce
+  })
+
+it.effect("isolates SSR requests and prevents hydration and history seeds crossing a deletion after eviction", () =>
+  Effect.gen(function*() {
+    const def = Query.defOf(Schedule)
+    const render = Effect.fnUntraced(function*(row: Detail) {
+      const cache = yield* makeCache(true)
+      yield* cache.get(def, {}, () => Effect.succeed([row]), undefined)
+      return JSON.parse(JSON.stringify(cache.dehydrate()))
+    })
+    const [first, second] = yield* Effect.all([render(a), render(new Detail({ ...a, title: "Private" }))], {
+      concurrency: "unbounded"
+    })
+    assert.notInclude(JSON.stringify(first), "Private")
+    assert.include(JSON.stringify(second), "Private")
+    const client = yield* makeCache()
+    client.hydrate(first)
+    client.register(def)
+    client.closeWindow()
+    assert.strictEqual(
+      (yield* client.get(Query.defOf(GetCard), id, () => Effect.die("miss"), undefined)).title,
+      "Piano"
+    )
+    const snapshot = Query.makeSnapshot(
+      def,
+      "schedule",
+      { args: {}, argsKey: def.argsKey({}) },
+      AsyncResult.success([a])
+    )
+    const data = Query.snapshotData(snapshot)!
+    data.lineage = client.lineage
+    assert.isTrue(client.canRestore(data))
+    assert.isFalse((yield* makeCache()).canRestore(data))
+    client.beginRun({ command: "Cancel", invalidates: [] }).finish({
+      _tag: "Success",
+      writes: [QR.removed(Course, "A")]
+    })
+    yield* TestClock.adjust(20)
+    assert.isFalse(client.seed(snapshot))
+    client.hydrate(first)
+    client.register(def)
+    assert.strictEqual(client.peek(def, {})._tag, "Initial")
+  }))
+
+it.effect("restores a consumed generation once and leaves no stale copy after deletion", () =>
+  Effect.gen(function*() {
+    class Saved extends Query.Service<Saved>()("Saved", {
+      success: Schema.Array(Detail),
+      persist: true,
+      sharing: { projections: [schedule] },
+      staleTime: 1000
+    }) {}
+    const store = yield* KeyValueStore.KeyValueStore
+    const withCache = <A, E>(body: Effect.Effect<A, E, Query.Cache | Saved>) =>
+      body.pipe(
+        Effect.provide(Layer.merge(
+          Saved.toLayer(() => Effect.succeed([a])),
+          Query.layer().pipe(
+            Layer.provide(QueryPersistence.layerKvs({ prefix: "tenant", maxAge: 10000 })),
+            Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))
+          )
+        ))
+      )
+    yield* withCache(Saved.get({}))
+    yield* withCache(Effect.gen(function*() {
+      assert.strictEqual((yield* Saved.peek({}))._tag, "Success")
+      ;(yield* issue()).success(QR.removed(Course, "A"))
+    }))
+    assert.strictEqual((yield* withCache(Saved.peek({})))._tag, "Initial")
+  }).pipe(Effect.provide(KeyValueStore.layerMemory)))
+
+it.effect("replays cache-derived optimistic, rollback and confirmed values without component messages", () => {
+  const Board = Component.define({
+    name: "Board",
+    model: Schema.Struct({}),
+    props: Schema.Struct({}),
+    message: UiSchema.TaggedEnum({ Tick: {} }),
+    queries: { schedule: { query: Schedule, args: () => ({}) } }
+  }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.el("p", h.queries.schedule._tag) })
+  return Effect.gen(function*() {
+    const cache = yield* Query.Cache
+    const root = yield* TestHost.mount(Component.provide(Board, Layer.succeed(Query.Cache, cache)), {})
+    yield* TestHost.settle
+    const first = yield* issue(reserve)
+    yield* TestHost.settle
+    first.failure()
+    yield* TestHost.settle
+    ;(yield* issue()).success(confirm(1))
+    yield* TestHost.settle
+    const log = root.log()
+    const frames: Array<number> = []
+    const encoder = MessageLog.makeEncoder()
+    for (let i = 0; i < log.length; i++) {
+      const change = log[i]
+      if (change._tag !== "QueryChanged") continue
+      assert.isDefined(change.record)
+      const replay = Story.fromLog(Board, log.slice(0, i + 1).map(encoder.encode))
+      assert.isUndefined(replay.divergence)
+      const result = replay.queries().schedule
+      if (AsyncResult.isSuccess(result)) frames.push(result.value[0].seats)
+    }
+    assert.isFalse(log.some((e) => e._tag === "Update"))
+    assert.deepStrictEqual(frames, [2, 1, 2, 1])
+  }).pipe(
+    Effect.provide(Layer.merge(Query.layer(), Schedule.toLayer(() => Effect.succeed([a])))),
+    Effect.provide(TestHost.layer())
+  )
+})
+it.effect("reuses a schedule through the actual RPC and HTTP success codecs", () =>
+  Effect.gen(function*() {
+    const group = RpcGroup.make(Rpc.make("Card", { payload: { id: Schema.String }, success: Card }))
+    class RpcService
+      extends Context.Service<RpcService, RpcClient.FromGroup<typeof group, RpcClientError.RpcClientError>>()(
+        "RpcService"
+      )
+    {}
+    class FromRpc extends UiRpc.QueryService<FromRpc>()("FromRpc", {
+      group,
+      client: RpcService,
+      tag: "Card",
+      staleTime: 1000,
+      sharing: { reuse: ({ id }) => QR.ref(Course, Card, id) }
+    }) {}
+    const api = HttpApi.make("Api").add(
+      HttpApiGroup.make("courses").add(HttpApiEndpoint.get("card", "/courses/:id", {
+        params: { id: Schema.String },
+        success: Card
+      }))
+    )
+    class HttpService extends Context.Service<HttpService, HttpApiClient.ForApi<typeof api>>()("HttpService") {}
+    class FromHttp extends UiHttpApi.QueryService<FromHttp>()("FromHttp", {
+      api,
+      client: HttpService,
+      group: "courses",
+      endpoint: "card",
+      staleTime: 1000,
+      sharing: { reuse: ({ params }) => QR.ref(Course, Card, params.id) }
+    }) {}
+    yield* Schedule.get({})
+    const cache = Query.internals(yield* Query.Cache)
+    const miss = () => Effect.die("unexpected transport call")
+    const rpc = yield* cache.get(Query.defOf(FromRpc), id, miss, undefined)
+    const http = yield* cache.get(Query.defOf(FromHttp), { params: id }, miss, undefined)
+    assert.deepStrictEqual(rpc, { ...id, title: "Piano", seats: 2 })
+    assert.deepStrictEqual(http, rpc)
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+  }).pipe(Effect.provide(services)))
+
+it.effect("fences denied reuse after eviction while another projection remains warm", () =>
+  Effect.gen(function*() {
+    class Protected extends Query.Service<Protected>()("Protected", {
+      args: { id: Schema.String },
+      success: Card,
+      error: Schema.String,
+      staleTime: 1000,
+      idleTimeToLive: 1,
+      sharing: { reuse: ({ id }) => QR.ref(Course, Card, id) }
+    }) {}
+    yield* Schedule.get({})
+    const cache = Query.internals(yield* Query.Cache)
+    const def = Query.defOf(Protected)
+    let calls = 0
+    const deny = Effect.fnUntraced(function*() {
+      calls++
+      yield* Query.clearSuccess
+      return yield* Effect.fail("denied")
+    })
+    const read = cache.get(def, id, deny, undefined)
+    yield* read
+    yield* Protected.invalidate(id)
+    assert.strictEqual(yield* Effect.flip(read), "denied")
+    yield* TestClock.adjust(10)
+    assert.strictEqual(yield* Effect.flip(read), "denied")
+    assert.strictEqual(calls, 2)
+  }).pipe(Effect.provide(services)))
+
+it.effect("rejects unused lookalikes and keeps redacted successes out of hydration", () =>
+  Effect.gen(function*() {
+    const Secret = Schema.Struct({ id: Schema.String, secret: Schema.Redacted(Schema.String) })
+    const Profile = QR.make<typeof Secret.Type>()("Profile", { id: "id", idSchema: Schema.String })
+    class Private extends Query.Service<Private>()("Private", {
+      success: Secret,
+      staleTime: 1000,
+      sharing: { projections: [QR.project(Profile, Secret)] }
+    }) {}
+    class Bad extends Query.Service<Bad>()("Bad", {
+      success: Schema.Struct(Card.fields),
+      staleTime: 1000,
+      sharing: { projections: [cards] }
+    }) {}
+    const cache = Query.internals(yield* Query.Cache)
+    yield* cache.get(Query.defOf(Private), {}, () => Effect.succeed({ ...id, secret: Redacted.make("pin") }), undefined)
+    assert.deepStrictEqual(cache.dehydrate(), {})
+    const exit = yield* Effect.exit(cache.get(Query.defOf(Bad), {}, () => Effect.succeed(a), undefined))
+    assert.strictEqual(exit._tag, "Failure")
+    yield* TestQuery.expectProblem("InvalidSharing")
+  }).pipe(Effect.provide(services)))
+
+it.effect("settles a request write and a record prediction in one publication", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    yield* GetCard.get(id)
+    const seen = yield* watch(GetCard, id)
+    const run = Query.internals(yield* Query.Cache).beginRun({
+      command: "Replace",
+      invalidates: [Schedule],
+      optimistic: [reserve]
+    })
+    run.start()
+    run.finish({ _tag: "Success", writes: [Schedule.set({}, [new Detail({ ...a, seats: 0, version: 2 })])] })
+    assert.strictEqual((yield* view(GetCard, id)).seats, 0)
+    assert.lengthOf(seen, 2)
+  }).pipe(Effect.provide(services)))
+
+it.effect("never renders deleted rows on Router Back after the list expires", () => {
+  class Saved extends Query.Service<Saved>()("Saved", {
+    success: Schema.Array(Card),
+    staleTime: 1000,
+    idleTimeToLive: 1,
+    sharing: { projections: [cards] }
+  }) {}
+  const Board = Component.define({
+    name: "Board",
+    model: Schema.Null,
+    message: Schema.Never,
+    queries: { rows: { query: Saved, args: () => ({}) } }
+  }).make({
+    init: () => null,
+    update: () => null,
+    view: (h) =>
+      h.el("p", AsyncResult.isSuccess(h.queries.rows) ? h.queries.rows.value[0]?.title ?? "empty" : "loading")
+  })
+  let cache: Query.Cache["Service"]
+  const Shell = Component.define({ name: "Shell", model: AppRoute, message: AppRoute }).make({
+    init: () => AppRoute.Home(),
+    update: (_, route) => route,
+    subscriptions: ({ model }) => [Router.subscription(AppRoute, model, (route) => route)],
+    view: (h, route) => route._tag === "Home" ? Board(h, { key: "/" }) : h.el("p", "detail")
+  }).pipe(Component.provide(Layer.effectDiscard(Query.Cache.useSync((c) => (cache = c)))))
+  let calls = 0
+  return Effect.gen(function*() {
+    const router = yield* Router.Router
+    const root = yield* TestHost.mount(Shell, {})
+    yield* TestHost.settle
+    assert.strictEqual(root.text(), "Piano")
+    yield* router.navigate("/people/1")
+    yield* TestHost.settle
+    yield* TestClock.adjust(5)
+    assert.isUndefined(root.entry(Saved, {}))
+    Query.internals(cache).beginRun({ command: "Delete", invalidates: [] }).finish({
+      _tag: "Success",
+      writes: [QR.removed(Course, "A")]
+    })
+    const start = root.frames().length
+    yield* router.back
+    yield* TestHost.settle
+    assert.strictEqual(root.frames()[start], "loading")
+    assert.notInclude(root.frames().slice(start), "Piano")
+    assert.strictEqual(root.text(), "empty")
+    assert.strictEqual(calls, 2)
+  }).pipe(
+    Effect.provide(Layer.merge(
+      Router.memory({ routes: AppRoute, restore: true }),
+      Saved.toLayer(() => Effect.succeed(++calls === 1 ? [a] : []))
+    )),
+    Effect.provide(TestHost.layer())
+  )
+})
+
+it.effect("equal observations preserve both requests without certifying a versioned join", () =>
+  Effect.gen(function*() {
+    const args = { topic: "first" }
+    yield* Search.get(args)
+    const seen = yield* watch(Search, args)
+    yield* Search.get({ topic: "second" })
+    yield* Search.get(args)
+    assert.lengthOf(seen, 0)
+    assert.lengthOf(yield* TestQuery.fetches, 2)
+    yield* GetCard.get(id)
+    assert.lengthOf(yield* TestQuery.fetches, 3)
+  }).pipe(Effect.provide(services)))
+
+it.effect("an unseeded prediction uses the arriving base once and settles with the authoritative projection", () =>
+  Effect.gen(function*() {
+    const run = yield* issue(reserve)
+    yield* Schedule.get({})
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+    run.success(confirm(1))
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+  }).pipe(Effect.provide(services)))
+
+it.effect("does not expose a prior shared generation if sealing its replacement fails", () =>
+  Effect.gen(function*() {
+    class Saved extends Query.Service<Saved>()("Saved", {
+      success: Schema.Array(Detail),
+      persist: true,
+      sharing: { projections: [schedule] },
+      staleTime: 1000
+    }) {}
+    const memory = yield* KeyValueStore.KeyValueStore
+    const session = (store: KeyValueStore.KeyValueStore, row: Detail) =>
+      Layer.merge(
+        Saved.toLayer(() => Effect.succeed([row])),
+        Query.layer().pipe(
+          Layer.provide(QueryPersistence.layerKvs({ prefix: "school", maxAge: 10000 })),
+          Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))
+        )
+      )
+    yield* Effect.provide(Saved.get({}), session(memory, a))
+    assert.lengthOf(yield* memory.keys, 1)
+    const failure = Effect.fail(new KeyValueStore.KeyValueStoreError({ method: "set", message: "unavailable" }))
+    yield* Effect.provide(Saved.get({}), session({ ...memory, set: () => failure }, b))
+    assert.deepStrictEqual(yield* memory.keys, [])
+    assert.strictEqual((yield* Effect.provide(Saved.peek({}), session(memory, a)))._tag, "Initial")
+  }).pipe(Effect.provide(KeyValueStore.layerMemory)))
+
+it.effect("appends a page without resubmitting the first and walks both cursors when membership changes", () => {
+  const calls: Array<number> = []
+  let available = [a, b]
+  class Pages extends Query.InfiniteService<Pages>()("Pages", {
+    page: Schema.Array(Card),
+    cursor: Schema.Number,
+    items: (page) => page,
+    key: (row) => row.id,
+    next: (_, pages) => pages.length === 1 ? Option.some(1) : Option.none(),
+    staleTime: 1000,
+    sharing: { projections: [cards], refetchOn: changes }
+  }) {}
+  return Effect.gen(function*() {
+    yield* Pages.get({})
+    yield* watch(Pages, {})
+    ;(yield* issue(reserve)).success(confirm(1))
+    const result = yield* Pages.loadMore({})
+    assert.deepStrictEqual(result.pages.map(([row]) => row.seats), [1, 2])
+    assert.deepStrictEqual(calls, [0, 1])
+    available = [b, new Detail({ ...a, id: "C" })]
+    ;(yield* issue(reserve)).success(confirm(0, 3))
+    assert.deepStrictEqual((yield* Pages.get({})).map(([row]) => row.id), ["B", "C"])
+    assert.deepStrictEqual(calls, [0, 1, 0, 1])
+  }).pipe(Effect.provide(Layer.merge(
+    TestQuery.layer(),
+    Pages.toLayer((_, cursor) => {
+      const index = Option.getOrElse(cursor, () => 0)
+      calls.push(index)
+      return Effect.succeed([available[index]])
+    })
+  )))
+})

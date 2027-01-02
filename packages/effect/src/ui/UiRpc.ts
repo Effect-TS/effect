@@ -95,6 +95,7 @@ import * as Struct from "../Struct.ts"
 import * as Command from "./Command.ts"
 import type { Given } from "./internal/given.ts"
 import * as Query from "./Query.ts"
+import type * as QueryRecord from "./QueryRecord.ts"
 
 type Kind =
   | Exclude<RpcClientError.RpcClientError["reason"]["_tag"], "HttpError">
@@ -626,6 +627,14 @@ export const QueryService = <Self>() =>
   name: Name,
   options:
     & Target<Rpcs, Tag, ClientId>
+    & {
+      readonly sharing?:
+        | QueryRecord.Sharing<
+          NoInfer<QueryArgs<Rpc.ExtractTag<Rpcs, Tag>, Args>["Type"]>,
+          NoInfer<Success<Rpc.ExtractTag<Rpcs, Tag>>>
+        >
+        | undefined
+    }
     & QueryOptions<Rpc.ExtractTag<Rpcs, Tag>, Args, CE>
     & NoInfer<ArgsGiven<Args> & ClientErrorGiven<Rpc.ExtractTag<Rpcs, Tag>, CE>>
 ):
@@ -799,6 +808,14 @@ export const StreamService = <Self>() =>
   name: Name,
   options:
     & Target<Rpcs, Tag, ClientId>
+    & {
+      readonly sharing?:
+        | QueryRecord.Sharing<
+          NoInfer<QueryArgs<Rpc.ExtractTag<Rpcs, Tag>, Args>["Type"]>,
+          NoInfer<never>
+        >
+        | undefined
+    }
     & StreamOptions<Rpc.ExtractTag<Rpcs, Tag>, Args, CE>
     & NoInfer<ArgsGiven<Args> & ClientErrorGiven<Rpc.ExtractTag<Rpcs, Tag>, CE>>
 ):

@@ -136,19 +136,23 @@ const failed = (query: string, part: "encode" | "write"): SaveFailed =>
   })
 
 /**
- * Persists `persist` queries to the `KeyValueStore`, one key per entry
- * under `prefix`.
+ * Persists queries under `prefix` in a `KeyValueStore`. Plain requests have
+ * one key per entry. Shared requests use a single snapshot.
  *
  * **Details**
  *
  * - `prefix` namespaces the keys. Put a user id in it to keep users apart.
+ * - Give shared queries an exclusive prefix per authenticated cache. A shared
+ *   generation is consumed on open and replaced on clean close. An interrupted
+ *   session costs a cold start. Concurrent writers need separate prefixes.
  * - `maxAge` is how long a saved entry is kept, from its last save. A
  *   restored Success keeps its own timestamp.
  * - `version` drops every entry saved under another one. Use a build id when
  *   a deploy changes a query's Schemas.
  *
- * The Layer fails on nothing: an entry that can't be read is skipped, and a
- * failed save is reported through `Query.Problems` as a `SaveFailed`.
+ * Unreadable entries are skipped. A failed save reports `SaveFailed` through
+ * `Query.Problems`. If the store cannot remove a possible prior shared
+ * snapshot, opening the layer defects to prevent stale data on a later reload.
  *
  * **Gotchas**
  *
@@ -174,9 +178,13 @@ export const layerKvs = (options: {
       const clock = yield* Clock.Clock
       const now = clock.currentTimeMillisUnsafe()
       const saved = new Map<string, Saved>()
-      const keys = yield* Effect.orElseSucceed(store.keys, () => [])
+      // One atomic value per access partition. Consume it *before* giving the
+      // cache access. No delayed per-entry save can cross this generation.
+      const generation = JSON.stringify([options.prefix, null])
+      let shared = new Map<string, Saved>()
+      const keys = yield* Effect.orElseSucceed(store.keys, () => undefined)
       yield* Effect.forEach(
-        keys.filter((key) => key.startsWith(start)),
+        (keys ?? []).filter((key) => key !== generation && key.startsWith(start)),
         // A failed read skips the key: only a value read is pruned.
         (key) =>
           store.get(key).pipe(
@@ -194,6 +202,38 @@ export const layerKvs = (options: {
             Effect.ignore
           ),
         { concurrency: "unbounded", discard: true }
+      )
+
+      if (keys === undefined || keys.includes(generation)) {
+        const bytes = keys === undefined
+          ? undefined
+          : yield* Effect.orElseSucceed(store.get(generation), () => undefined)
+        // A store that cannot consume its old generation cannot safely admit
+        // mutations to that partition.
+        yield* Effect.orDie(store.remove(generation))
+        try {
+          const snapshot = JSON.parse(bytes!)
+          if (snapshot.format === 1 && snapshot.version === options.version) {
+            for (const [key, entry] of snapshot.entries) {
+              if (typeof key === "string" && typeof entry.timestamp === "number" && now - entry.savedAt <= maxAge) {
+                shared.set(key, entry)
+              }
+            }
+          }
+        } catch {
+          shared.clear()
+        }
+      }
+      let failedShared = constVoid
+      yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => {
+          if (!shared.size) return Effect.void
+          return Effect.try(() => JSON.stringify({ format: 1, version: options.version, entries: Array.from(shared) }))
+            .pipe(
+              Effect.flatMap((bytes) => store.set(generation, bytes)),
+              Effect.catch(() => Effect.sync(failedShared))
+            )
+        })
       )
 
       /** The keys the store is behind on, each with the report of its failed write. */
@@ -235,16 +275,20 @@ export const layerKvs = (options: {
       }
 
       const persistence: queryCore.Persistence = {
+        fence: () => {
+          shared = new Map()
+        },
         get: (def, argsKey) => {
           const key = keyOf(def.name, argsKey)
-          const entry = persisted(def) ? saved.get(key) : undefined
+          const entry = persisted(def) ? (def.sharing ? shared : saved).get(key) : undefined
           if (entry === undefined) return undefined
           try {
             return AsyncResult.success(def.codec().decodeSuccess(entry.value), {
               timestamp: entry.timestamp
             })
           } catch {
-            drop(key)
+            if (def.sharing) shared.delete(key)
+            else drop(key)
             return undefined
           }
         },
@@ -257,6 +301,16 @@ export const layerKvs = (options: {
             return report(failed(def.name, "encode"))
           }
           const key = keyOf(def.name, argsKey)
+          if (def.sharing) {
+            failedShared = () => report(failed(def.name, "write"))
+            shared.set(key, {
+              version: options.version,
+              value,
+              timestamp: result.timestamp,
+              savedAt: clock.currentTimeMillisUnsafe()
+            })
+            return
+          }
           saved.set(key, {
             target: def.clearOnInvalidate ? [def.name, def.tags, argsKey] : undefined,
             version: options.version,
@@ -268,6 +322,7 @@ export const layerKvs = (options: {
           latch.openUnsafe()
         },
         remove: (query, argsKey) => {
+          shared.delete(keyOf(query, argsKey))
           drop(keyOf(query, argsKey))
           immediate.openUnsafe()
         },

@@ -1,0 +1,841 @@
+/** @internal */
+import * as Equal from "../../Equal.ts"
+import * as Option from "../../Option.ts"
+import * as AsyncResult from "../../reactivity/AsyncResult.ts"
+import * as Schema from "../../Schema.ts"
+import type * as Query from "../Query.ts"
+import { canonical, sequence } from "./queryCore.ts"
+import { absent, compile, deleted, missing, object, type Visit, type Walk } from "./recordPlan.ts"
+
+export { absent }
+type Entry = Query.Entry
+type Revision = number | string | bigint
+
+export interface Entity {
+  readonly name: string
+  readonly keys: ReadonlyArray<string>
+  readonly refs: Readonly<Record<string, Entity>>
+  readonly revision?: string | undefined
+  readonly identity: (input: any) => unknown
+  readonly key: (id: unknown) => string
+  readonly store: typeof makeStore
+}
+
+export const entity = (name: string, options: {
+  readonly id: string | ReadonlyArray<string>
+  readonly idSchema: Schema.Top
+  readonly refs?: Readonly<Record<string, Entity>> | undefined
+  readonly revision?: string | undefined
+}): Entity => {
+  const id = options.id
+  const encode = Schema.encodeSync(Schema.toCodecJson(options.idSchema as Schema.Codec<unknown, unknown>))
+  return {
+    name,
+    keys: typeof id === "string" ? [id] : id,
+    refs: options.refs ?? {},
+    revision: options.revision,
+    identity: typeof id === "string" ? (input) => input[id] : (input) => id.map((k) => input[k]),
+    key: (id) => canonical(encode(id)),
+    store: makeStore
+  }
+}
+
+export interface Projection {
+  readonly record: Entity
+  readonly schema: Schema.Top
+}
+export interface Root extends Projection {
+  readonly id: unknown
+}
+export interface Rule<A> {
+  readonly record: Entity
+  readonly event: "change" | "created" | "removed"
+  readonly fields?: ReadonlyArray<string>
+  readonly scope: "members" | "query"
+  readonly when?: ((before: any, after: any, args: A) => boolean) | undefined
+}
+export interface Policy {
+  readonly projections?: ReadonlyArray<Projection> | undefined
+  readonly refetchOn?: ReadonlyArray<Rule<any>> | undefined
+  readonly reuse?: ((args: any) => Root) | undefined
+}
+export interface Patch {
+  readonly _tag: "RecordPatch"
+  readonly record: Entity
+  readonly id: unknown
+  readonly changes: Readonly<Record<string, any>> | undefined
+}
+export type Write =
+  & { readonly _tag: "RecordWrite"; readonly record: Entity }
+  & (
+    | { readonly kind: "removed"; readonly id: unknown }
+    | {
+      readonly kind: "set" | "created"
+      readonly schema: Schema.Top
+      readonly value: unknown
+      readonly base?: unknown
+    }
+  )
+
+interface Fact {
+  readonly value: any
+  readonly at: number
+  readonly expires: number
+  readonly observedFloor: Revision | undefined
+  revision: Revision | undefined
+  readonly start: number
+  readonly commit: number
+  readonly write: boolean
+  readonly predicted: boolean
+  readonly sources: WeakSet<object> | undefined
+}
+interface Row {
+  readonly record: Entity
+  readonly id: unknown
+  readonly key: string
+  readonly facts: Map<string, Fact>
+  readonly readers: Map<string, Set<Binding>>
+  readonly members: Set<Binding>
+  readonly subscribers: Map<string, Set<Binding>>
+  readonly pending: Map<number, Array<Patch>>
+  readonly parked: Map<string, Offer>
+  floor?: Revision | undefined
+  barrier: number
+  removed: boolean
+}
+interface Family {
+  readonly record: Entity
+  readonly rows: Map<string, Row>
+  readonly fences: Map<string, Pick<Row, "barrier" | "removed" | "floor">>
+  readonly policies: Map<string, boolean>
+  readonly rules: Map<string, Set<Binding>>
+}
+interface Binding {
+  readonly entry: Entry
+  readonly walk: Walk
+  readonly root: Root | undefined
+  readonly deps: Map<Row, Set<string>>
+  readonly rules: Array<Set<Binding>>
+  token: object
+  skeleton: any
+  optimistic: any
+  stale: boolean
+}
+interface Offer {
+  readonly row: Row
+  readonly values: Map<string, any>
+  readonly start: number
+  readonly at: number
+  readonly expires: number
+  readonly source?: Binding | undefined
+  readonly write?: boolean
+  readonly creation?: boolean
+  readonly base?: unknown
+  readonly promotion?: boolean
+  readonly observation?: boolean
+}
+
+interface Host {
+  readonly now: () => number
+  readonly emit: (entry: Entry) => void
+  readonly invalidate: (entry: Entry) => void
+  readonly ttl: (entry: Entry, result: AsyncResult.Success<any, any>) => number
+  readonly report: (problem: Query.Problem.Any) => void
+  readonly fence: () => void
+  readonly trace: (entry: Entry, source: number, action: string, fields: ReadonlyArray<string>) => void
+}
+
+const ruleKeys = (rule: Rule<any>) => rule.fields?.map((field) => "." + field) ?? [rule.event]
+const index = <K, V>(map: Map<K, Set<V>>, key: K): Set<V> => {
+  let values = map.get(key)
+  if (!values) map.set(key, values = new Set())
+  return values
+}
+
+const release = (binding: Binding) => {
+  for (const [row, fields] of binding.deps) {
+    row.members.delete(binding)
+    for (const set of row.subscribers.values()) set.delete(binding)
+    for (const field of fields) row.readers.get(field)?.delete(binding)
+  }
+  binding.deps.clear()
+}
+
+// A versionless response can certify its own request only until a newer
+// revision arrives. A different request must prove every mutable field.
+const compatible = (row: Row, fact: Fact, binding: Binding | undefined): boolean =>
+  !fact.predicted && (row.record.revision === undefined ||
+    (fact.revision !== undefined ?
+      fact.revision === row.floor :
+      binding !== undefined && fact.sources?.has(binding.token) === true && fact.observedFloor === row.floor))
+
+const previousSuccess = (entry: Entry) =>
+  entry.result?._tag === "Failure" ? Option.getOrUndefined(entry.result.previousSuccess) : entry.result
+
+const changeResult = (entry: Entry, value: any) => {
+  const previous = previousSuccess(entry)
+  const next = value === missing || value === deleted
+    ? undefined
+    : AsyncResult.success(value, { timestamp: previous?.timestamp ?? entry.settledAt })
+  entry.result = entry.result?._tag === "Failure"
+    ? AsyncResult.failure(entry.result.cause, { previousSuccess: Option.fromUndefinedOr(next) })
+    : next
+}
+
+const readFields = (facts: Map<string, Fact>, fields: ReadonlyArray<string>) => {
+  const out: Record<string, unknown> = {}
+  for (const key of fields) {
+    const fact = facts.get(key)
+    if (!fact) return undefined
+    if (fact.value !== absent) out[key] = fact.value
+  }
+  return out
+}
+
+const predict = (patch: Patch, key: string, current: any) => {
+  if (!patch.changes) return deleted
+  if (!Object.hasOwn(patch.changes, key)) return current
+  const change = patch.changes[key]
+  return typeof change === "function" ? change(current === absent ? undefined : current) : change
+}
+
+export type Store = ReturnType<typeof makeStore>
+
+const makeStore = (host: Host) => {
+  const families = new Map<string, Family>()
+  const bindings = new Map<Entry, Binding>()
+  const plans = new WeakMap<Entry["def"], { readonly walk: Walk; readonly root: Projection | undefined }>()
+  const projections = new WeakMap<Schema.Top, Map<Entity, Walk>>()
+  const denied = new Set<string>()
+  const requestKey = (entry: Entry) => JSON.stringify([entry.def.name, entry.argsKey])
+  const problem = (message: string) => host.report({ _tag: "InvalidSharing", message: "[QueryRecord] " + message })
+  const family = (record: Entity) => {
+    let found = families.get(record.name)
+    if (found && found.record !== record) throw new Error("duplicate record name " + record.name)
+    if (!found) {
+      families.set(
+        record.name,
+        found = { record, rows: new Map(), fences: new Map(), rules: new Map(), policies: new Map() }
+      )
+    }
+    return found
+  }
+  const register = (record: Entity) => family(record).policies
+  const projection = (record: Entity, schema: Schema.Top) => {
+    let byRecord = projections.get(schema)
+    if (!byRecord) projections.set(schema, byRecord = new Map())
+    let walk = byRecord.get(record)
+    if (!walk) byRecord.set(record, walk = compile(schema, [{ record, schema }], register))
+    return walk
+  }
+  const lookup = (record: Entity, id: unknown): Row => {
+    const rows = family(record).rows
+    const key = record.key(id)
+    let row = rows.get(key)
+    if (!row) {
+      rows.set(
+        key,
+        row = {
+          record,
+          key,
+          id,
+          facts: new Map(),
+          readers: new Map(),
+          members: new Set(),
+          subscribers: new Map(),
+          pending: new Map(),
+          parked: new Map(),
+          barrier: 0,
+          removed: false,
+          ...family(record).fences.get(key)
+        }
+      )
+    }
+    return row
+  }
+  const collect = (row: Row) => {
+    if (row.members.size || row.pending.size || family(row.record).rows.get(row.key) !== row) return
+    // Keep only the ordering floor after eviction. An overlapping read can
+    // outlive the last request holding these facts.
+    const group = family(row.record)
+    let barrier = row.barrier
+    for (const fact of row.facts.values()) {
+      if (fact.write || fact.predicted || fact.revision === undefined) barrier = Math.max(barrier, fact.commit)
+    }
+    if (barrier || row.floor !== undefined) {
+      group.fences.set(row.key, { floor: row.floor, removed: row.removed, barrier })
+    }
+    group.rows.delete(row.key)
+    row.facts.clear()
+    row.parked.clear()
+  }
+  const clear = (entry: Entry, deny = false) => {
+    const binding = bindings.get(entry)
+    if (!binding) return
+    if (deny) {
+      denied.add(requestKey(entry))
+      host.fence()
+    }
+    const rows = Array.from(binding.deps.keys())
+    release(binding)
+    rows.forEach(collect)
+    binding.skeleton = missing
+    binding.optimistic = undefined
+  }
+  const drop = (entry: Entry) => {
+    const binding = bindings.get(entry)
+    if (!binding) return
+    clear(entry)
+    for (const set of binding.rules) set.delete(binding)
+    bindings.delete(entry)
+  }
+
+  // Recompose using per-field evidence, including each outgoing edge. A missing
+  // fact is never interpreted as an optional key, an empty container or a null.
+  const render = (binding: Binding | undefined, walk: Walk, skeleton: any, optimistic = false, previous?: any) => {
+    let expires = Infinity
+    let oldest = Infinity
+    let patched = false
+    const visit: Visit = (shape, link, prior) => {
+      const record = shape.record!
+      if (link.record !== record) return missing
+      const row = lookup(record, link.id)
+      if (row.removed || link.generation !== undefined && row.barrier > link.generation) return deleted
+      let deps = binding?.deps.get(row)
+      if (binding && !deps) {
+        binding.deps.set(row, deps = new Set())
+        row.members.add(binding)
+        for (const rule of binding.entry.def.sharing?.refetchOn ?? []) {
+          if (rule.scope === "members" && rule.record === record) {
+            for (const key of ruleKeys(rule)) index(row.subscribers, key).add(binding)
+          }
+        }
+      }
+      const out: Record<string, unknown> = Object.create(null)
+      for (const field of shape.fields) {
+        const key = field.key
+        if (binding && !deps!.has(key)) {
+          index(row.readers, key).add(binding)
+          deps!.add(key)
+        }
+        const fact = row.facts.get(key)
+        if (!fact) return missing
+        if (!record.keys.includes(key)) {
+          oldest = Math.min(oldest, fact.at)
+          expires = Math.min(expires, fact.expires)
+          if (!compatible(row, fact, binding)) expires = -Infinity
+        }
+        let value = fact.value
+        if (optimistic) {
+          for (const patches of row.pending.values()) {
+            for (const patch of patches) {
+              const next = predict(patch, key, value)
+              if (next !== value) patched = true
+              if (next === deleted) return deleted
+              value = next
+            }
+          }
+        }
+        if (value === absent && field.optional) continue
+        const next = field.walk(value, visit, prior?.[key])
+        if (next === deleted && field.optional) continue
+        if (next === missing || next === deleted) return next
+        out[key] = next
+      }
+      return shape.make(out, prior)
+    }
+    const value = skeleton === missing ? missing : walk(skeleton, visit, previous)
+    return { value, expires, oldest, patched }
+  }
+
+  const rebuild = (binding: Binding, supplied = false) => {
+    const { entry, walk, skeleton } = binding
+    const old = Array.from(binding.deps.keys())
+    release(binding)
+    const prior = previousSuccess(entry)?.value
+    const result = render(binding, walk, skeleton, false, supplied ? undefined : prior)
+    if (prior !== result.value) changeResult(entry, result.value)
+    binding.optimistic = undefined
+    if (Array.from(binding.deps.keys()).some((row) => row.pending.size)) {
+      try {
+        const predicted = render(binding, walk, skeleton, true, result.value)
+        if (predicted.patched) binding.optimistic = predicted.value
+      } catch {
+        problem(entry.def.name + " rejected a record patch")
+      }
+    }
+    old.forEach(collect)
+    return result
+  }
+
+  const reuse = (binding: Binding) => {
+    const { root, entry } = binding
+    if (!root || entry.obsolete || entry.invalidated || entry.cleared || denied.has(requestKey(entry)) || entry.fetch) {
+      return
+    }
+    const row = lookup(root.record, root.id)
+    if (!row.facts.size || row.removed) {
+      host.trace(entry, ++sequence.last, "miss", [])
+      collect(row)
+      return
+    }
+    binding.skeleton = root
+    const evidence = rebuild(binding)
+    if (!entry.result || entry.result._tag !== "Success") {
+      host.trace(entry, ++sequence.last, "incomplete", [])
+      return
+    }
+    const at = Math.min(evidence.oldest, host.now())
+    entry.settledAt = at
+    entry.staleMs = Math.min(host.ttl(entry, entry.result), evidence.expires - at)
+    host.trace(entry, ++sequence.last, entry.staleMs > host.now() - at ? "reuse" : "stale", [])
+  }
+
+  const bind = (entry: Entry, root: Root | undefined) => {
+    const { def } = entry
+    const policy = def.sharing!
+    try {
+      const list = policy.projections ?? []
+      if (!root && !list.length && !policy.refetchOn?.length) throw new Error("empty sharing policy")
+      let plan = plans.get(def)
+      if (!plan) {
+        plan = { walk: compile(def.success, root ? [...list, root] : list, register), root }
+        plans.set(def, plan)
+      } else if (plan.root?.schema !== root?.schema || plan.root?.record !== root?.record) {
+        throw new Error("reuse must identify the same projection for every argument")
+      }
+      const { walk } = plan
+      const binding: Binding = {
+        entry,
+        walk,
+        root,
+        deps: new Map(),
+        rules: [],
+        token: {},
+        skeleton: missing,
+        optimistic: undefined,
+        stale: false
+      }
+      bindings.set(entry, binding)
+      for (const rule of policy.refetchOn ?? []) {
+        const group = family(rule.record)
+        if (rule.scope === "members") continue
+        for (const key of ruleKeys(rule)) {
+          const set = index(group.rules, key)
+          set.add(binding)
+          binding.rules.push(set)
+        }
+      }
+      if (!entry.result && entry.touched === 0) reuse(binding)
+    } catch (error) {
+      drop(entry)
+      problem(def.name + " " + (error instanceof Error ? error.message : "invalid projection"))
+      throw error
+    }
+  }
+
+  // All fields are admitted before publishing any watcher callback. Only changed
+  // field indexes and matching subscriptions contribute work to this commit.
+  const transaction = (source: number, action: string, supplier?: Binding) => {
+    const dirty = new Set<Binding>()
+    const observed = new Set<Row>()
+    const supplied = new Set<Binding>()
+    const affected = new Map<Row, { before: Map<string, Fact>; fields: Set<string>; event: Rule<any>["event"] }>()
+    const retry = new Set<Entry>()
+    const changed = new Set<string>()
+    const touch = (row: Row, key?: string) => {
+      const readers = key === undefined ? row.members : row.readers.get(key)
+      if (readers) { for (const binding of readers) dirty.add(binding) }
+      if (key !== undefined) changed.add(key)
+    }
+    const remember = (row: Row, event: Rule<any>["event"] = "change") => {
+      let change = affected.get(row)
+      if (!change) affected.set(row, change = { before: new Map(row.facts), fields: new Set(), event })
+      if (event !== "change") change.event = event
+      return change
+    }
+    const remove = (row: Row) => {
+      if (row.barrier > source || row.removed) return
+      remember(row, "removed")
+      touch(row)
+      row.removed = true
+      row.barrier = ++sequence.last
+      row.facts.clear()
+      row.pending.clear()
+      row.parked.clear()
+    }
+    const stale = (offer: Offer) => {
+      if (offer.source) {
+        offer.source.stale = true
+        if (offer.source.entry.live && offer.source !== supplier) retry.add(offer.source.entry)
+      }
+    }
+    const accept = (offer: Offer) => {
+      const { row, values, start, write, creation, promotion } = offer
+      const { record, facts } = row
+      const rev: Revision | undefined = record.revision ? values.get(record.revision) : undefined
+      const floor = row.floor
+      if (start < row.barrier || row.removed && !creation) {
+        stale(offer)
+        return
+      }
+      if (creation) {
+        remember(row, "created")
+        row.removed = false
+        row.floor = undefined
+        row.barrier = ++sequence.last
+        facts.clear()
+        touch(row)
+      } else if (rev !== undefined && floor !== undefined && rev < floor) {
+        for (const [key, value] of values) if (!Equal.equals(value, facts.get(key)?.value)) stale(offer)
+        return
+      }
+      const newer = rev !== undefined && (row.floor === undefined || rev > row.floor)
+      const held = new Set<string>()
+      if (!write && row.pending.size) {
+        for (const patches of row.pending.values()) {
+          for (const patch of patches) {
+            for (const key of values.keys()) {
+              if (
+                (!patch.changes || Object.hasOwn(patch.changes, key)) &&
+                !Equal.equals(facts.get(key)?.value, values.get(key))
+              ) held.add(key)
+            }
+          }
+        }
+        if (held.size) {
+          if (record.revision && rev !== undefined) held.add(record.revision)
+          for (const key of held) row.parked.set(key, offer)
+          stale(offer)
+        }
+      }
+      if (newer && !held.size) {
+        row.floor = rev
+        if (offer.base !== undefined && offer.base === floor) {
+          for (const [key, fact] of facts) if (!values.has(key) && fact.revision === floor) fact.revision = rev
+        }
+      }
+      for (const [key, value] of values) {
+        const old = facts.get(key)
+        const same = old && Equal.equals(old.value, value)
+        if (held.has(key) && old) continue
+        const identity = record.keys.includes(key)
+        if (old && !identity) {
+          const equalRevision = rev !== undefined && rev === old.revision
+          if (!same && equalRevision && !old.predicted) {
+            problem(record.name + " has conflicting data at the same revision")
+            stale(offer)
+            continue
+          }
+          // Stream elements from the same subscription are ordered with each
+          // other. Keep the subscription's original start against writes.
+          const overlaps = write ? old.write && old.start > start : old.commit > start &&
+            !(offer.source?.entry.live && !old.write && old.start === start)
+          if (
+            (!newer && (overlaps || (offer.observation && old.write))) ||
+            (old.predicted && old.commit > start && !write)
+          ) {
+            if (!same) {
+              stale(offer)
+              if (offer.source?.entry.live) retry.add(offer.source.entry)
+            }
+            continue
+          }
+          if (same && rev === undefined && old.revision !== undefined && !old.predicted) continue
+        }
+        if (!same && !identity && (old || write)) {
+          remember(row).fields.add(key)
+          touch(row, key)
+        } else if (!old) touch(row, key)
+        // Identical versionless reads corroborate each other without making
+        // a previously coherent request stale or proving a cross-source join.
+        let sources: WeakSet<object> | undefined
+        if (record.revision && rev === undefined && offer.source) {
+          sources = (same && old.observedFloor === row.floor && old.sources) || new WeakSet()
+          sources.add(offer.source.token)
+        }
+        const commit = ++sequence.last
+        facts.set(key, {
+          value: same ? old.value : value,
+          observedFloor: row.floor,
+          revision: held.size ? undefined : rev,
+          at: offer.at,
+          expires: offer.expires,
+          start,
+          commit,
+          write: !!write,
+          predicted: !!promotion || held.has(key),
+          sources
+        })
+      }
+    }
+
+    const split = (walk: Walk, input: any, meta: Omit<Offer, "row" | "values">, covered?: Set<Row>) => {
+      const offers: Array<Offer> = []
+      const visit: Visit = (shape, value) => {
+        const record = shape.record!
+        const id = record.identity(value)
+        const row = lookup(record, id)
+        observed.add(row)
+        if (!meta.creation && (row.removed || row.barrier > meta.start)) {
+          if (meta.source) meta.source.stale = true
+          return deleted
+        }
+        const values = new Map<string, any>()
+        for (const field of shape.fields) {
+          if (!Object.hasOwn(value, field.key)) {
+            if (!field.optional) return missing
+            values.set(field.key, absent)
+            continue
+          }
+          const next = field.walk(value[field.key], visit)
+          if (next === missing || next === deleted && !field.optional) return next
+          values.set(field.key, next === deleted ? absent : next)
+        }
+        offers.push({ ...meta, row, values, creation: false })
+        return { record, id, generation: row.barrier }
+      }
+      visit.splitting = true
+      const skeleton = walk(input, visit)
+      if (skeleton !== missing && skeleton !== deleted) {
+        for (const offer of offers) {
+          covered?.add(offer.row)
+          accept(meta.creation && offer === offers[offers.length - 1] ? { ...offer, creation: true } : offer)
+        }
+      }
+      return skeleton
+    }
+
+    const flush = (coordinated = false) => {
+      for (const [row, { before, event, fields }] of affected) {
+        const rules = family(row.record).rules
+        const subscribers = new Set<Binding>()
+        for (const key of event === "change" ? Array.from(fields, (k) => "." + k) : [event]) {
+          for (const binding of rules.get(key) ?? []) subscribers.add(binding)
+          for (const binding of row.subscribers.get(key) ?? []) subscribers.add(binding)
+        }
+        for (const binding of subscribers) {
+          if (binding === supplier || supplied.has(binding)) continue
+          for (const rule of binding.entry.def.sharing!.refetchOn!) {
+            if (
+              rule.record !== row.record || rule.event !== event ||
+              rule.scope === "members" && !row.members.has(binding)
+            ) continue
+            if (rule.fields) {
+              if (!rule.fields.some((k) => fields.has(k))) continue
+              // A relation cell holds internal links. Its public child
+              // projection is unknown here, so conservatively match it.
+              if (rule.when && !rule.fields.some((key) => Object.hasOwn(row.record.refs, key))) {
+                const a = readFields(before, rule.fields)
+                const b = readFields(row.facts, rule.fields)
+                if (a && b && !rule.when(a, b, binding.entry.args)) continue
+              }
+            }
+            retry.add(binding.entry)
+            break
+          }
+        }
+      }
+      if (supplier) dirty.add(supplier)
+      for (const binding of supplied) dirty.add(binding)
+      for (const binding of dirty) {
+        const { entry } = binding
+        const was = previousSuccess(entry)
+        const out = rebuild(binding, binding === supplier || supplied.has(binding))
+        if ((out.value === deleted || out.value === missing) && was && binding !== supplier) retry.add(entry)
+        if (out.value === deleted) binding.skeleton = missing
+      }
+      for (const binding of dirty) {
+        host.trace(binding.entry, source, binding === supplier && binding.stale ? "stale" : action, Array.from(changed))
+        if (binding !== supplier && !supplied.has(binding)) host.emit(binding.entry)
+      }
+      for (const entry of retry) host.trace(entry, source, "refetch", Array.from(changed))
+      for (const row of affected.keys()) collect(row)
+      for (const row of observed) collect(row)
+      if (!coordinated && action !== "restore") { for (const entry of retry) host.invalidate(entry) }
+      return retry
+    }
+    return { split, accept, flush, touch, remove, remember, retry, supplied }
+  }
+
+  const ingest = (
+    entry: Entry,
+    start: number,
+    mode: "fetch" | "write" | "restore" | "append" | "stream",
+    batch?: ReturnType<typeof transaction>,
+    covered?: Set<Row>
+  ) => {
+    const binding = bindings.get(entry)
+    if (!binding || entry.result?._tag !== "Success") return
+    const { walk, root } = binding
+    const value = entry.result.value
+    const tx = batch ?? transaction(start, mode, binding)
+    batch?.supplied.add(binding)
+    if (mode !== "append") binding.token = {}
+    binding.stale = false
+    if (mode !== "restore") {
+      denied.delete(requestKey(entry))
+      host.fence()
+    }
+    const at = mode === "restore" ? entry.settledAt : host.now()
+    const meta = { source: binding, start, at, expires: entry.settledAt + entry.staleMs, write: mode === "write" }
+    if (root && root.record.key(root.record.identity(value)) !== root.record.key(root.id)) {
+      problem(entry.def.name + " returned a different identity")
+      binding.skeleton = missing
+    } else if (mode === "append" && Array.isArray(binding.skeleton)) {
+      const next = tx.split(walk, value.slice(binding.skeleton.length), meta)
+      binding.skeleton = binding.skeleton.concat(next)
+    } else binding.skeleton = tx.split(walk, value, meta, covered)
+    if (binding.skeleton === deleted || binding.skeleton === missing) {
+      binding.skeleton = missing
+      binding.stale = true
+    }
+    if (!batch) tx.flush()
+  }
+
+  const pending = new Map<number, Set<Row>>()
+  const issue = (start: number, patches: ReadonlyArray<Query.Patch>) => {
+    const tx = transaction(start, "optimistic")
+    const rows = new Set<Row>()
+    for (const patch of patches) {
+      if (patch._tag !== "RecordPatch") continue
+      const row = lookup(patch.record, patch.id)
+      if (row.removed) {
+        collect(row)
+        continue
+      }
+      rows.add(row)
+      let list = row.pending.get(start)
+      if (!list) row.pending.set(start, list = [])
+      list.push(patch)
+      if (patch.changes) { for (const key of Object.keys(patch.changes)) tx.touch(row, key) }
+      else tx.touch(row)
+    }
+    pending.set(start, rows)
+    tx.flush()
+  }
+
+  const finish = (
+    start: number,
+    writes: ReadonlyArray<Query.Write> | undefined,
+    requests?: ReadonlySet<Entry>
+  ): Set<Entry> => {
+    const tx = transaction(start, writes ? "confirm" : "rollback")
+    const covered = new Set<Row>()
+    const rows = pending.get(start)
+    pending.delete(start)
+    const meta = { start, at: host.now(), expires: Infinity, write: true }
+    if (writes) {
+      host.fence()
+      if (requests) { for (const entry of requests) ingest(entry, start, "write", tx, covered) }
+      for (const write of writes) {
+        if (write._tag !== "RecordWrite") continue
+        const record = write.record
+        if (write.kind === "removed") {
+          const row = lookup(record, write.id)
+          covered.add(row)
+          tx.remove(row)
+        } else {
+          tx.split(projection(record, write.schema), write.value, {
+            ...meta,
+            base: write.base,
+            creation: write.kind === "created"
+          }, covered)
+        }
+      }
+    }
+    for (const row of rows ?? []) {
+      const patches = row.pending.get(start) ?? []
+      row.pending.delete(start)
+      for (const patch of patches) {
+        const promote = writes && !covered.has(row)
+        if (!patch.changes) {
+          tx.touch(row)
+          if (promote) tx.remove(row)
+          continue
+        }
+        const values = new Map()
+        for (const key of Object.keys(patch.changes)) {
+          tx.touch(row, key)
+          if (!promote) continue
+          const old = row.facts.get(key)
+          if (!old || old.write && old.start > start) {
+            tx.remember(row).fields.add(key)
+            for (const reader of row.members) tx.retry.add(reader.entry)
+          } else values.set(key, predict(patch, key, old.value))
+        }
+        if (values.size) tx.accept({ ...meta, row, values, promotion: true })
+      }
+      if (!row.pending.size) {
+        for (const offered of new Set(row.parked.values())) {
+          if (!writes && !offered.source?.entry.removed) tx.accept(offered)
+          if (offered.source && !offered.source.entry.removed && !covered.has(row)) tx.retry.add(offered.source.entry)
+        }
+        row.parked.clear()
+      }
+    }
+    const retry = tx.flush(true)
+    for (const row of rows ?? []) collect(row)
+    return retry
+  }
+
+  return {
+    bind,
+    reuse: (entry: Entry) => {
+      const binding = bindings.get(entry)
+      if (binding && !binding.stale) reuse(binding)
+    },
+    clear,
+    drop,
+    issue,
+    finish,
+    ingest,
+    reset: (entry: Entry) => {
+      const b = bindings.get(entry)
+      if (b && Array.isArray(b.skeleton)) {
+        b.skeleton = b.skeleton.slice(0, 1)
+        rebuild(b)
+      }
+    },
+    stale: (entry: Entry) => {
+      const b = bindings.get(entry)
+      if (!b) return true
+      if (b.stale) return true
+      for (const [row, keys] of b.deps) {
+        for (const key of keys) {
+          if (row.record.keys.includes(key)) continue
+          const fact = row.facts.get(key)
+          if (!fact || !compatible(row, fact, b)) return true
+        }
+      }
+      return false
+    },
+    optimistic: (entry: Entry) => bindings.get(entry)?.optimistic,
+    mask: (entry: Entry, value: any) => {
+      const mask: Visit = (shape, input, previous) => {
+        const record = shape.record!
+        const row = family(record).rows.get(record.key(record.identity(input)))
+        if (
+          row?.removed || !row && family(record).fences.get(record.key(record.identity(input)))?.removed ||
+          row && Array.from(row.pending.values()).some((ps) => ps.some((p) => !p.changes))
+        ) return deleted
+        return object(shape, input, mask, previous)
+      }
+      return bindings.get(entry)!.walk(value, mask)
+    },
+    unavailable: (value: any) => value === missing || value === deleted,
+    peek: (record: Entity, schema: Schema.Top, id: unknown) => {
+      const row = family(record).rows.get(record.key(id))
+      if (!row?.facts.size) return Option.none()
+      const result = render(undefined, projection(record, schema), { record, id }, true)
+      return result.value === missing || result.value === deleted ? Option.none() : Option.some(result.value)
+    },
+    observe: (record: Entity, schema: Schema.Top, value: unknown) => {
+      const start = ++sequence.last
+      host.fence()
+      const tx = transaction(start, "observe")
+      tx.split(projection(record, schema), value, { start, at: host.now(), expires: 0, observation: true })
+      tx.flush()
+    }
+  }
+}

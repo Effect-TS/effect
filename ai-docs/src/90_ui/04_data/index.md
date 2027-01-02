@@ -69,3 +69,50 @@ held before clearing, stopping if the list ends. A stream query reopens
 its subscription. Narrow tags and a shorter `idleTimeToLive` limit this
 work. The deadline runs from the last unsubscribe, even during an
 invalidation request. Eviction interrupts the request or closes the stream.
+
+## Sharing records across requests
+
+Use [the scheduling example](./40_shared-records.ts) when different queries
+return overlapping fields of the same resource. A query without `sharing`
+keeps an independent result, even if it uses the same schema. Put the record
+definitions on the client. Reuse the exact domain schemas in the projections.
+
+- Every projection needs the identity fields. Declaring numeric `title` when
+  the domain uses a string, passing an instructor ID to `QR.remove(Class, id)`
+  or patching `version` is a type error. The view only gets the declared
+  projection. Nested references can select fewer fields of the target.
+- A field outside the projection is unknown. A missing optional key in a
+  projection is known absent. Use `QR.absent` to predict that state. Present
+  `undefined`, `null`, an empty array and `Option.none()` stay distinct.
+- Requests keep their own membership, order and freshness deadline. A
+  `reuse` mapping must identify the exact resource the Effect would read.
+  A fresh schedule can supply a card with no RPC. A missing field starts a
+  fetch. Expired evidence can show a complete value while fetching. Explicit
+  invalidation still fetches. Streams always open their own subscription.
+- A newer version wins. At the same version, conflicting facts report a
+  problem and keep the accepted value. Omitted mutable fields need proof at
+  the new version for fresh reuse. A reservation can supply that proof with
+  `unchangedSince` only when the server guarantees the other fields stayed
+  unchanged. Without proof, readers keep their complete values and fetch at
+  the next stale check. Unversioned sources need read-after-write consistency.
+- Predictions replay in issue order over confirmed values. With two seats,
+  two reservations show zero. One failure and one success leave one seat
+  in either completion order. A void success promotes its prediction until
+  revalidation. Error payloads never commit. Keep transformations pure.
+- Only confirmed transitions drive `refetchOn`. For a server-owned filter
+  use query scope to cover previously empty pages. On the last reservation
+  the page and count fetch again. The response can contain a class never
+  seen before. An ordinary schedule and a new search update locally. The
+  Command does not need to name either reader.
+- Deleting a record removes it from arrays, clears optional or nullable
+  references, and hides an incomplete required result. Failure removes
+  only the prediction. Confirmed deletion fences late reads. Use
+  `QR.created` for intentional identity reuse.
+
+Use a new cache per server request, tenant and permission epoch. Give each
+persistent cache its own exclusive prefix. The shared generation is consumed
+on open and sealed on clean close. A conflicting commit discards the earlier
+generation. An interrupted session can cost a cold start. The cache releases
+unreferenced field values after idle eviction and retains ordering metadata
+for the cache lifetime. `Query.clearSuccess` revokes one request. Replace
+the cache and prefix if the principal loses access across endpoints.

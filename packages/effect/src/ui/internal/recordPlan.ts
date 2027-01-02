@@ -1,0 +1,172 @@
+/** @internal */
+import * as Option from "../../Option.ts"
+import * as Schema from "../../Schema.ts"
+import type { Entity, Projection } from "./queryRecords.ts"
+import { holdsRedacted } from "./schemaRedact.ts"
+
+export const absent = Symbol("absent")
+export const missing = Symbol("missing")
+export const deleted = Symbol("deleted")
+
+// A plan walks only the type-side containers between the root and a placement.
+// The same walk splits a response into references and reconstructs a masked view.
+export interface Shape {
+  readonly record?: Entity | undefined
+  readonly fields: ReadonlyArray<Field>
+  readonly make: (values: any, previous: any) => any
+}
+
+export interface Field {
+  readonly key: string
+  readonly walk: Walk
+  readonly optional: boolean
+}
+
+export type Visit = ((shape: Shape, value: any, previous: any) => any) & { splitting?: boolean }
+export type Walk = (input: any, visit: Visit, previous?: any) => any
+
+const leaf: Walk = (value) => value
+
+export const object = (shape: Shape, input: any, visit: Visit, previous?: any): any => {
+  const out: Record<string, unknown> = Object.create(null)
+  for (const { key, walk, optional } of shape.fields) {
+    if (!Object.hasOwn(input, key)) {
+      if (optional) continue
+      return missing
+    }
+    const value = walk(input[key], visit, previous?.[key])
+    if (value === deleted && optional) continue
+    if (value === missing || value === deleted) return value
+    out[key] = value
+  }
+  return shape.make(out, previous)
+}
+
+const array = (child: Walk): Walk => (input, visit, previous) => {
+  const out = []
+  let same = previous?.length === input.length
+  for (let i = 0; i < input.length; i++) {
+    const next = child(input[i], visit, previous?.[i])
+    if (next === missing) return missing
+    if (next === deleted) {
+      same = false
+      continue
+    }
+    if (next !== previous?.[i]) same = false
+    out.push(next)
+  }
+  return same ? previous : out
+}
+
+const option = (child: Walk): Walk => (input, visit, previous) => {
+  if (Option.isNone(input)) return input
+  const next = child(input.value, visit, previous?.value)
+  return next === missing ? missing : next === deleted ?
+    Option.none() :
+    previous?._tag === "Some" && previous.value === next
+    ? previous
+    : Option.some(next)
+}
+
+interface Node extends Schema.Top {
+  readonly fields?: Readonly<Record<string, Node>>
+  readonly schema?: Node
+  readonly members?: ReadonlyArray<Node>
+  readonly value?: Node
+  readonly to?: Node
+}
+
+export const compile = (
+  root: Schema.Top,
+  projections: ReadonlyArray<Projection>,
+  register: (record: Entity) => Map<string, boolean>
+): Walk => {
+  const wanted = new Map(projections.map((p) => [p.schema, p.record]))
+  const unused = new Set(wanted.keys())
+  if (wanted.size !== projections.length) throw new Error("duplicate projection")
+  const stack = new Set<Schema.Top>()
+  const visit = (schema: Node, path: string, target?: Entity): Walk => {
+    if (stack.has(schema)) throw new Error(path + " is recursive")
+    const match = wanted.get(schema)
+    if (match) unused.delete(schema)
+    if (match && target && match !== target) throw new Error(path + " has conflicting targets")
+    const record = match ?? target
+    const ast = schema.ast
+    if (
+      schema.schema &&
+      (ast.context?.isOptional || Schema.toType(schema.schema).ast === ast ||
+        Schema.toCodecJson(schema.schema).ast === ast)
+    ) return visit(schema.schema, path, record)
+    if (schema.members) {
+      const types = schema.members.filter((s) => s.ast._tag !== "Null" && s.ast._tag !== "Undefined")
+      if (types.length === 1) {
+        const walk = visit(types[0], path, record)
+        if (walk === leaf || schema.members.length === 1) return walk
+        const empty = schema.members.some((s) => s.ast._tag === "Null") ? null : undefined
+        return (input, f, p) => {
+          if (input == null) return input
+          const next = walk(input, f, p)
+          return next === deleted ? empty : next
+        }
+      }
+    }
+    if (ast._tag === "Declaration" && (ast.annotations?.representation as any)?.id === "effect/schema/Option") {
+      const item = schema.value ?? schema.to?.value
+      if (item) {
+        const walk = visit(item, path + ".some", record)
+        return walk === leaf ? leaf : option(walk)
+      }
+    }
+    if (ast._tag === "Arrays" && schema.value && ast.elements.length === 0) {
+      const walk = visit(schema.value, path + "[]", record)
+      return walk === leaf ? leaf : array(walk)
+    }
+    if (!schema.fields || (ast._tag !== "Objects" && ast._tag !== "Declaration")) {
+      if (record) throw new Error(path + " is not a supported projection")
+      return leaf
+    }
+    stack.add(schema)
+    const policies = record && register(record)
+    const fields: Array<Field> = []
+    for (const [key, field] of Object.entries(schema.fields)) {
+      const ref = record?.refs[key]
+      const walk = visit(field, path + "." + key, ref)
+      if (record && !ref && walk !== leaf) throw new Error(path + "." + key + " needs a reference")
+      if (policies && !ref) {
+        const secret = holdsRedacted(field.ast)
+        if (policies.has(key) && policies.get(key) !== secret) throw new Error(path + "." + key + " changes redaction")
+        policies.set(key, secret)
+      }
+      fields.push({ key, walk, optional: field.ast.context?.isOptional === true })
+    }
+    stack.delete(schema)
+    if (!record && fields.every((f) => f.walk === leaf)) return leaf
+    if (record && !record.keys.every((k) => Object.hasOwn(schema.fields!, k))) {
+      throw new Error(path + " lacks its identity")
+    }
+    const shape: Shape = {
+      record,
+      fields,
+      make: (values, previous) => {
+        if (
+          previous && Object.keys(previous).length === Object.keys(values).length &&
+          fields.every(({ key }) =>
+            values[key] === previous[key] && Object.hasOwn(values, key) === Object.hasOwn(previous, key)
+          )
+        ) return previous
+        try {
+          const out = schema.make(values)
+          return Object.keys(out as object).every((key) => Object.hasOwn(values, key)) ? out : missing
+        } catch {
+          return missing
+        }
+      }
+    }
+    if (record) return (input, f, p) => f(shape, input, p)
+    // During splitting, child references are not valid domain objects.
+    return (input, f, p) => object(f.splitting ? { fields, make: (values) => values } : shape, input, f, p)
+  }
+  const walk = visit(root, "$")
+  if (unused.size) throw new Error("unused or unsupported projection at $")
+  return walk
+}

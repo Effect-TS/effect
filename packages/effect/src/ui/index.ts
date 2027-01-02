@@ -55,6 +55,12 @@ export * as QueryPersistence from "./QueryPersistence.ts"
 
 /**
  * @stability experimental
+ * @since 4.2.4
+ */
+export * as QueryRecord from "./QueryRecord.ts"
+
+/**
+ * @stability experimental
  * @since 4.2.0
  */
 export * as Renderer from "./Renderer.ts"

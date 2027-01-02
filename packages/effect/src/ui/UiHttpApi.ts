@@ -82,6 +82,7 @@ import * as Schema from "../Schema.ts"
 import * as Command from "./Command.ts"
 import type { Given } from "./internal/given.ts"
 import * as Query from "./Query.ts"
+import type * as QueryRecord from "./QueryRecord.ts"
 
 /**
  * Selects an endpoint by its group and endpoint names.
@@ -445,6 +446,12 @@ export const QueryService = <Self>() =>
         | ((args: QueryArgs<Endpoint<Groups, G, E>, Args>["Type"]) => Request<Endpoint<Groups, G, E>>)
         | undefined
       readonly clientError?: CE | undefined
+      readonly sharing?:
+        | QueryRecord.Sharing<
+          NoInfer<QueryArgs<Endpoint<Groups, G, E>, Args>["Type"]>,
+          NoInfer<Success<Endpoint<Groups, G, E>>>
+        >
+        | undefined
       readonly staleTime: Query.StaleTime<
         QueryArgs<Endpoint<Groups, G, E>, Args>["Type"],
         Success<Endpoint<Groups, G, E>>,
