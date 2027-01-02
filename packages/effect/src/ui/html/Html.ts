@@ -1127,9 +1127,10 @@ type AttributeValues<A> = {
 type Keys<A> = A extends unknown ? keyof A : never
 
 type InvalidAttributes<A> = {
-  readonly [K in Keys<A> & string as K extends elements.AttributeName<K> ? never : K]: K extends `on${string}`
-    ? Record<elements.EventAttributeHint, never>
-    : never
+  readonly [K in Keys<A> & string as K extends elements.AttributeName<K> ? never : K]: Record<
+    elements.AttributeName<K>,
+    never
+  >
 }
 
 // ---------------------------------------------------------------------------

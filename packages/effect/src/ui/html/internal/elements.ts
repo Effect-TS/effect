@@ -2,10 +2,8 @@
 
 import type { AriaAttributes } from "../Html.ts"
 
-// Keep both types in the published declarations because the HTML builders reference them.
-export type EventAttributeHint = "Use .on(event, message) for events"
-
-export type AttributeName<Name extends string> = Name extends `on${string}` ? EventAttributeHint
+// Keep this type in the published declarations because the HTML builders reference it.
+export type AttributeName<Name extends string> = Name extends `on${string}` ? "Use .on(event, message) for events"
   : Name extends `aria-${string}` ? keyof AriaAttributes
   : Name
 
