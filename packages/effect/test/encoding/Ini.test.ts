@@ -83,4 +83,16 @@ k=v
       }
     )
   })
+
+  it("keeps a nested section listed before its parent", () => {
+    const expected = { server: { tls: { port: "443", cert: { path: "/etc/cert.pem" } } } }
+    const child = "[server.tls.cert]\npath=/etc/cert.pem\n"
+    const parent = "[server.tls]\nport=443\n"
+    assert.deepStrictEqual(Ini.parse(parent + child), expected)
+    assert.deepStrictEqual(Ini.parse(child + parent), expected)
+  })
+
+  it("keeps the last of two sections that differ only by a skipped __proto__ part", () => {
+    assert.deepStrictEqual(Ini.parse("[a.__proto__.b]\nx=1\n[a.b]\nx=2\n"), { a: { b: { x: "2" } } })
+  })
 })
