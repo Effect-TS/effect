@@ -1086,6 +1086,47 @@ describe("PubSub", () => {
       assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 1), [])
     }))
 
+  it.effect("strategies receive the backing subscription created by the atomic PubSub", () =>
+    Effect.gen(function*() {
+      const atomic = PubSub.makeAtomicUnbounded<number>()
+      const strategy = new PubSub.DroppingStrategy<number>()
+      const created: Array<unknown> = []
+      const subscribe = atomic.subscribe
+      atomic.subscribe = () => {
+        const backing = subscribe.call(atomic)
+        created.push(backing)
+        return backing
+      }
+      const received: Array<unknown> = []
+      const completePollers = strategy.completePollersUnsafe
+      strategy.completePollersUnsafe = (pubsub, subscribers, subscription, pollers) => {
+        received.push(subscription)
+        completePollers.call(strategy, pubsub, subscribers, subscription, pollers)
+      }
+      const pubsub = yield* PubSub.make({ atomicPubSub: () => atomic, strategy: () => strategy })
+      const subscription = yield* PubSub.subscribe(pubsub)
+      const taker = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+      yield* PubSub.publish(pubsub, 1)
+      assert.strictEqual(yield* Fiber.join(taker), 1)
+      assert.isNotEmpty(received)
+      assert.isTrue(received.every((backing) => backing === created[0]))
+    }))
+
+  it.effect("returned messages are dropped when a subscription with a custom backing subscription closes", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const subscription = yield* Effect.scoped(Effect.gen(function*() {
+        const subscription = withCustomBacking(yield* PubSub.subscribe(pubsub))
+        yield* PubSub.publish(pubsub, 1)
+        const batch = yield* Effect.forkChild(PubSub.takeBetween(subscription, 2, 2), { startImmediately: true })
+        yield* Fiber.interrupt(batch)
+        assert.strictEqual(yield* PubSub.remaining(subscription), 1)
+        return subscription
+      }))
+      assert.strictEqual(pubsub.subscribers.size, 0)
+      assert.deepStrictEqual(subscription.subscription.pollUpTo(1), [])
+    }))
+
   it.effect("take receives a returned message equal to MutableList.Empty", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<symbol>({ replay: 1 })

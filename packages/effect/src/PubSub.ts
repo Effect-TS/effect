@@ -961,6 +961,8 @@ export const endUnsafe: {
   const exit = Exit.succeed(value)
   for (const pollersSet of self.subscribers.values()) {
     for (const pollers of pollersSet) {
+      // Custom strategies may not have delivered these.
+      deliverReturned(pollers)
       let poller: Poller<A> | MutableList.Empty
       while ((poller = MutableList.take(pollers)) !== MutableList.Empty) {
         poller.final = true
@@ -1336,9 +1338,9 @@ const unsubscribe = <A>(self: Subscription<A>): Effect.Effect<void> =>
       return interruptAll(MutableList.takeAll(self.pollers), state.id).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            const subscription = returnable(self)
-            self.subscribers.delete(subscription)
-            subscription.unsubscribe()
+            self.subscribers.delete(self.subscription)
+            self.subscription.unsubscribe()
+            ;(self.pollers as Pollers<A>).returned = undefined
             self.replayWindow.close()
             self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
           })
@@ -1389,15 +1391,19 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
     if (self.replayWindow.remaining > 0) {
       return internalEffect.deliverExit(core.exitSucceed(self.replayWindow.take()!), fiber)
     }
-    const subscription = returnable(self)
-    if (self.pollers.length > 0 || subscription.isEmpty()) {
+    if (self.pollers.length === 0 && returnedSize(self.pollers) > 0) {
+      const message = MutableList.take((self.pollers as Pollers<A>).returned!) as A
+      return internalEffect.deliverExit(core.exitSucceed(message), fiber)
+    }
+    const message = self.pollers.length === 0
+      ? self.subscription.poll()
+      : MutableList.Empty
+    if (message === MutableList.Empty) {
       // Register in this step, so that no message can arrive after the empty
       // check. Registering can also receive a message right away.
       const next = (pollForItem(self, fiber) as any)[core.evaluate](fiber)
       return core.isExit(next) ? internalEffect.deliverExit(next as Exit.Exit<A>, fiber) : next
     }
-    // The subscription is not empty, so even `MutableList.Empty` is a message.
-    const message = subscription.poll() as A
     self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
     return internalEffect.deliverExit(core.exitSucceed(message), fiber)
   })
@@ -1465,9 +1471,13 @@ const collectBatch: <A>(batch: Batch<A>) => Effect.Effect<Array<A>> = core.makeP
     const { max, min, self } = batch
     if (self.shutdownFlag.current) return Effect.interrupt
     const limit = max - batch.finals
+    if (self.pollers.length === 0 && returnedSize(self.pollers) > 0) {
+      const returned = (self.pollers as Pollers<any>).returned!
+      batch.taken = appendAll(batch.taken, MutableList.takeN(returned, limit - batch.taken.length))
+    }
     batch.taken = appendAll(batch.taken, self.replayWindow.takeN(limit - batch.taken.length))
     const polled = self.pollers.length === 0 && batch.taken.length < limit
-      ? returnable(self).pollUpTo(limit - batch.taken.length)
+      ? self.subscription.pollUpTo(limit - batch.taken.length)
       : []
     const taken = batch.taken = appendAll(batch.taken, polled)
     const complete = taken.length + batch.finals >= min
@@ -1507,11 +1517,9 @@ const collectBatch: <A>(batch: Batch<A>) => Effect.Effect<Array<A>> = core.makeP
     const { self, taken } = batch
     if (taken.length === 0 || self.shutdownFlag.current) return
     batch.taken = []
-    const subscription = returnable(self)
-    MutableList.prependAllUnsafe(subscription.returned, taken, true)
-    if (self.pollers.length > 0) {
-      self.strategy.completePollersUnsafe(self.pubsub, self.subscribers, subscription, self.pollers)
-    }
+    const pollers: Pollers<any> = self.pollers
+    MutableList.prependAllUnsafe(pollers.returned ??= MutableList.make(), taken, true)
+    deliverReturned(pollers)
   }
 })
 
@@ -1530,20 +1538,43 @@ const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
 // after a yield, and a message handed to the waiter before then would be lost.
 const removePoller = core.makePrimitive<
   (args: {
-    readonly pollers: MutableList.MutableList<Deferred.Deferred<any>>
+    readonly self: Subscription<any>
     readonly deferred: Deferred.Deferred<any>
   }) => any
 >({
   op: "PubSubRemovePoller",
   [core.contAll]() {
-    const { deferred, pollers } = this[core.args]
-    if (!deferred.effect) MutableList.remove(pollers, deferred)
+    const { deferred, self } = this[core.args]
+    if (deferred.effect) return
+    MutableList.remove(self.pollers, deferred)
+    if (self.pollers.length === 0) {
+      removeSubscribers(self.subscribers, self.subscription, self.pollers)
+    }
   }
 })
 
 interface Poller<A> extends Deferred.Deferred<A> {
   // Whether it was completed with the final message of an ended `PubSub`.
   final?: boolean
+}
+
+// The waiting takes of a subscription, with the messages that interrupted batches
+// returned. They are read before new messages. They are stored here because every
+// handle to a subscription shares this list, and because strategies must receive
+// the backing subscription that the `Atomic` created, not a wrapper around it.
+interface Pollers<A> extends MutableList.MutableList<Deferred.Deferred<A>> {
+  returned?: MutableList.MutableList<A> | undefined
+}
+
+const returnedSize = (pollers: Pollers<any>): number => pollers.returned ? pollers.returned.length : 0
+
+// Hands returned messages to waiting takes one at a time, as a resumed take can
+// interrupt the next one, take more messages, or publish.
+const deliverReturned = <A>(pollers: Pollers<A>): void => {
+  while (pollers.length > 0 && returnedSize(pollers) > 0) {
+    const poller = MutableList.take(pollers) as Deferred.Deferred<A>
+    Deferred.doneUnsafe(poller, Exit.succeed(MutableList.take(pollers.returned!) as A))
+  }
 }
 
 const pollForItem = <A>(
@@ -1553,23 +1584,22 @@ const pollForItem = <A>(
 ) =>
   internalEffect.callbackNoSignal<A>((resume) => {
     if (self.shutdownFlag.current) return resume(Effect.interrupt)
-    const subscription = returnable(self)
     // Other takers may still be waiting for messages buffered before the end.
-    if (Option.isSome(self.ended.current) && subscription.isEmpty()) {
+    if (Option.isSome(self.ended.current) && self.subscription.isEmpty() && returnedSize(self.pollers) === 0) {
       deferred.final = true
       return resume(Effect.succeed(self.ended.current.value))
     }
-    addSubscribers(self.subscribers, subscription, self.pollers)
+    addSubscribers(self.subscribers, self.subscription, self.pollers)
     MutableList.append(self.pollers, deferred)
     // Before running the strategy, which can throw.
-    fiber._stack.push(removePoller({ pollers: self.pollers, deferred }))
+    fiber._stack.push(removePoller({ self, deferred }))
     // When others are waiting, any available messages are already being handed
     // out. Doing so here too would grow the stack with every waiter.
     if (self.pollers.length === 1) {
       self.strategy.completePollersUnsafe(
         self.pubsub,
         self.subscribers,
-        subscription,
+        self.subscription,
         self.pollers
       )
     }
@@ -1637,8 +1667,9 @@ export const takeUpTo: {
  * **Gotchas**
  *
  * Concurrent `takeBetween` calls waiting on the same subscription share incoming
- * messages between them. If several are interrupted, no messages are lost, but
- * they may return out of order.
+ * messages between them. If one is interrupted, no messages are lost, but the
+ * messages it returns may be received after later ones, including within the
+ * batch of another `takeBetween`.
  *
  * **Example** (Taking between a minimum and maximum)
  *
@@ -1731,7 +1762,7 @@ export const remaining = <A>(self: Subscription<A>): Effect.Effect<number> =>
   Effect.suspend(() =>
     self.shutdownFlag.current
       ? Effect.interrupt
-      : Effect.succeed(returnable(self).size() + self.replayWindow.remaining)
+      : Effect.succeed(remainingSize(self))
   )
 
 /**
@@ -1768,12 +1799,15 @@ export const remainingUnsafe = <A>(self: Subscription<A>): Option.Option<number>
   if (self.shutdownFlag.current) {
     return Option.none()
   }
-  return Option.some(returnable(self).size() + self.replayWindow.remaining)
+  return Option.some(remainingSize(self))
 }
 
 // -----------------------------------------------------------------------------
 // internal
 // -----------------------------------------------------------------------------
+
+const remainingSize = <A>(self: Subscription<A>): number =>
+  returnedSize(self.pollers) + self.replayWindow.remaining + self.subscription.size()
 
 const AbsentValue = Symbol.for("effect/PubSub/AbsentValue")
 type AbsentValue = typeof AbsentValue
@@ -1814,7 +1848,7 @@ const makeSubscriptionUnsafe = <A>(
   new SubscriptionImpl(
     pubsub,
     subscribers,
-    new ReturnableSubscription(pubsub.subscribe()),
+    pubsub.subscribe(),
     MutableList.make<Deferred.Deferred<A>>(),
     Latch.makeUnsafe(false),
     MutableRef.make(false),
@@ -2559,66 +2593,6 @@ class UnboundedPubSubSubscription<in out A> implements PubSub.BackingSubscriptio
   }
 }
 
-const ReturnableTypeId = "~effect/PubSub/ReturnableSubscription"
-
-// Holds messages returned by interrupted batches in front of the messages of the
-// backing subscription, so that strategies hand them out first.
-class ReturnableSubscription<in out A> implements PubSub.BackingSubscription<A> {
-  readonly subscription: PubSub.BackingSubscription<A>
-  readonly returned = MutableList.make<A>()
-
-  constructor(subscription: PubSub.BackingSubscription<A>) {
-    this.subscription = subscription
-  }
-
-  // On the prototype, so that spreading an instance does not copy it.
-  get [ReturnableTypeId](): true {
-    return true
-  }
-
-  isEmpty(): boolean {
-    return this.returned.length === 0 && this.subscription.isEmpty()
-  }
-
-  size(): number {
-    return this.returned.length + this.subscription.size()
-  }
-
-  poll(): A | MutableList.Empty {
-    return this.returned.length === 0 ? this.subscription.poll() : MutableList.take(this.returned)
-  }
-
-  pollUpTo(n: number): Array<A> {
-    if (this.returned.length === 0) return this.subscription.pollUpTo(n)
-    const messages = MutableList.takeN(this.returned, n)
-    return messages.length < n
-      ? appendAll(messages, this.subscription.pollUpTo(n - messages.length))
-      : messages
-  }
-
-  unsubscribe(): void {
-    MutableList.clear(this.returned)
-    this.subscription.unsubscribe()
-  }
-}
-
-// `subscribe` creates a `ReturnableSubscription`, but `Subscription` is a public
-// interface, so its backing subscription can be any implementation. Every copy of
-// this module has to find the same returned messages, so the check does not use
-// `instanceof` and the wrappers of other implementations are stored globally.
-const returnable = <A>(self: Subscription<A>): ReturnableSubscription<A> => {
-  const subscription = self.subscription
-  if (ReturnableTypeId in subscription) return subscription as ReturnableSubscription<A>
-  const wrappers: WeakMap<PubSub.BackingSubscription<A>, ReturnableSubscription<A>> =
-    (globalThis as any)[ReturnableTypeId] ??= new WeakMap()
-  let wrapper = wrappers.get(subscription)
-  if (!wrapper) {
-    wrapper = new ReturnableSubscription(subscription)
-    wrappers.set(subscription, wrapper)
-  }
-  return wrapper
-}
-
 class SubscriptionImpl<in out A> implements Subscription<A> {
   readonly [SubscriptionTypeId] = {
     _A: identity
@@ -3051,6 +3025,7 @@ const strategyCompletePollersUnsafe = <A>(
   subscription: PubSub.BackingSubscription<A>,
   pollers: MutableList.MutableList<Deferred.Deferred<A>>
 ): void => {
+  deliverReturned(pollers)
   let keepPolling = true
   while (keepPolling && !subscription.isEmpty()) {
     const poller = MutableList.take(pollers)
