@@ -1509,7 +1509,6 @@ export class VoidElement<
 }
 
 type MarkupProperty = "innerHTML" | "outerHTML"
-type PropertyName<K extends string> = K & (Extract<K, MarkupProperty> extends never ? unknown : never)
 type BrowserProperties = Readonly<Record<string, unknown>> & Partial<Record<MarkupProperty, never>>
 
 /**
@@ -1533,7 +1532,7 @@ export interface VoidElement<
    *
    * @since 4.2.0
    */
-  prop<Name extends string>(name: PropertyName<Name>, value: unknown): this
+  prop<Name extends string>(name: Exclude<Name, MarkupProperty>, value: unknown): this
   /**
    * Sets browser properties other than `innerHTML` and `outerHTML`.
    *
@@ -1890,9 +1889,6 @@ const canContainHtml = (tag: string): boolean =>
  */
 export const innerHtmlUnsafe =
   (html: string) => <Msg, R>(builder: View.ElementBuilder<Msg, R, any, any, HtmlContainer>): View.Element<Msg, R> => {
-    if (!(builder instanceof Element) || builder.content?.length || !canContainHtml(builder.tag)) {
-      throw new Error("Html.innerHtmlUnsafe requires an empty built-in container")
-    }
     const view = View.build(builder, [])
     if (view.children.length > 0 || !canContainHtml(view.tag)) {
       throw new Error("Html.innerHtmlUnsafe requires an empty built-in container")
@@ -2111,7 +2107,7 @@ export interface SvgElement<
    *
    * @since 4.2.0
    */
-  prop<Name extends string>(name: PropertyName<Name>, value: unknown): this
+  prop<Name extends string>(name: Exclude<Name, MarkupProperty>, value: unknown): this
   /**
    * Sets browser properties other than `innerHTML` and `outerHTML`.
    *

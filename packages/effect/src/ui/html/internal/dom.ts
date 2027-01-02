@@ -1086,10 +1086,6 @@ export const makeHost = (
     },
     setProp(node, name, value) {
       const element = node as any
-      if (
-        (name === "innerHTML" || name === "outerHTML") &&
-        (element.namespaceURI !== HTML || !isCustomTag(element.localName))
-      ) return
       if (name === "popoverSource") {
         const id = typeof value === "string" ? value : undefined
         if (id === popoverSources.get(node)) return
@@ -1163,6 +1159,10 @@ export const makeHost = (
         if (name === "value" && !isComposing(node)) edits.delete(node)
         return
       }
+      if (
+        (name === "innerHTML" || name === "outerHTML") &&
+        (element.namespaceURI !== HTML || !isCustomTag(element.localName))
+      ) return
       // Writing `""` would still navigate, so the reflected attribute goes.
       if (url.blockedProperty(element.localName, name, value)) {
         element.removeAttribute(name.toLowerCase())

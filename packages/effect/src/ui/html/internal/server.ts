@@ -215,16 +215,16 @@ const plainAttributes = (
   return out
 }
 
-/** Shared across wrappers so a match stays selected when the wrapper closes. */
+/** The list of options being written, which `Frame` restores when an element that changes it closes. */
 interface ControlledSelect {
-  /** Cleared after the first match. Later markup could still hide a selected option. */
-  value: string | undefined
-  /** Depth of the outermost open optgroup in this select, or zero outside a group. */
-  groupDepth: number
+  /** One per select, its value cleared after the first match. Later markup could still hide a selected option. */
+  readonly match: { value: string | undefined }
+  /** Whether an optgroup is open. The list skips one nested in another. */
+  readonly grouped: boolean
 }
 
 /** Follow the HTML list of options. A nested select starts its own list and void elements skip children. */
-const optionList = (select: ControlledSelect, name: string, depth: number): ControlledSelect | undefined => {
+const optionList = (select: ControlledSelect, name: string): ControlledSelect | undefined => {
   switch (name) {
     case "option":
     case "datalist":
@@ -232,8 +232,7 @@ const optionList = (select: ControlledSelect, name: string, depth: number): Cont
     case "template":
       return undefined
     case "optgroup":
-      if (select.groupDepth !== 0) return undefined
-      select.groupDepth = depth
+      return select.grouped ? undefined : { match: select.match, grouped: true }
   }
   return select
 }
@@ -356,7 +355,7 @@ const write = (tape: ReadonlyArray<any>): string => {
         content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const svg = namespace === SvgContent
         let inside: ControlledSelect | undefined = select !== undefined && namespace === HtmlContent
-          ? optionList(select, name, depth)
+          ? optionList(select, name)
           : select
         const html = elements.htmlOf(props) ?? ""
         if (html !== "") {
@@ -380,14 +379,14 @@ const write = (tape: ReadonlyArray<any>): string => {
         else {
           const attributes = elementAttributes(name, attrs, props, svg)
           if (
-            name === "option" && select?.value !== undefined &&
+            name === "option" && select?.match.value !== undefined &&
             !Object.hasOwn(props, "selected")
           ) {
             const value = attributes.get("value")
             if (value === undefined) option = attributes
-            else if (value === select.value) {
+            else if (value === select.match.value) {
               attributes.set("selected", "")
-              select.value = undefined
+              select.match.value = undefined
             }
           }
           if (option === undefined) out += `${written(attributes)}>`
@@ -399,38 +398,33 @@ const write = (tape: ReadonlyArray<any>): string => {
           : undefined
         const value = kind === "void" ? undefined : props.value
         if (name === "select") {
-          inside = value === undefined ? undefined : { value: String(value), groupDepth: 0 }
+          inside = value === undefined ? undefined : { match: { value: String(value) }, grouped: false }
         }
-        if (
-          kind === undefined && option === undefined &&
-          inside === select && !newlineTags.has(tag)
-        ) {
-          out += html
-          break
+        if (kind !== undefined || option !== undefined || inside !== select || newlineTags.has(tag)) {
+          const gathers = kind === "text" || option !== undefined
+          frame = {
+            parent: frame,
+            depth,
+            before: out,
+            text,
+            gathers,
+            select,
+            kind,
+            value,
+            option
+          }
+          out = ""
+          bare = true
+          skips = kind !== undefined
+          if (gathers) text = ""
+          select = inside
         }
-        const gathers = kind === "text" || option !== undefined
-        frame = {
-          parent: frame,
-          depth,
-          before: out,
-          text,
-          gathers,
-          select,
-          kind,
-          value,
-          option
-        }
-        out = html
-        bare = true
-        skips = kind !== undefined
-        if (gathers) text = ""
-        select = inside
+        out += html
         break
       }
       case Close: {
         const tag: string = tape[at++]
         content = contents.pop()!
-        if (select?.groupDepth === depth) select.groupDepth = 0
         const open = frame
         if (open === undefined || open.depth !== depth) {
           depth--
@@ -444,9 +438,9 @@ const write = (tape: ReadonlyArray<any>): string => {
         else {
           let before = open.before
           if (open.option !== undefined) {
-            if (optionValue(text!) === open.select!.value) {
+            if (optionValue(text!) === open.select!.match.value) {
               open.option.set("selected", "")
-              open.select!.value = undefined
+              open.select!.match.value = undefined
             }
             before += `${written(open.option)}>`
           }
