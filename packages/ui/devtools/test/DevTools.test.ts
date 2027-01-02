@@ -246,19 +246,20 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
       // The inert copy doesn't build this Layer and has no registry to read.
       const Message = UiSchema.TaggedEnum({ Opened: {} })
+      // The init command waits for the registry Layer before mounting the reader.
+      const Open = Command.make("Open", { args: {} }, () => Effect.succeed(Message.Opened()))
       const Live = Html.component({
         name: "Live",
         model: Schema.Boolean,
         message: Message
       }).make({
-        init: () => false,
+        init: ($) => $.set(false).run(Open.make()),
         update: () => true,
-        view: (h, open) => open ? Reader(h, { key: "reader" }) : h.button.on("click", Message.Opened()).children("Open")
+        view: (h, open) => open ? Reader(h, { key: "reader" }) : h.span("Opening")
       }).pipe(Component.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry)))
       const services = yield* Layer.build(DevTools.layer({ size: 7 }))
       yield* BrowserHost.mountEffect(Live, {}, app).pipe(Effect.provide(services))
-      yield* settle
-      yield* click(app.querySelector("button")!)
+      for (let i = 0; i < 50 && !app.querySelector("output"); i++) yield* settle
       assert.strictEqual(app.querySelector("output")?.textContent, "0")
       for (const value of [1, 2, 3]) {
         registry.set(count, value)
