@@ -241,6 +241,9 @@ interface BlockNode {
   ordered: boolean
   start: number | null
   delimiter: string
+  loose: boolean
+  lastLineBlank: boolean
+  lastLineChecked: boolean
   markerOffset: number
   padding: number
   leaf: boolean
@@ -585,6 +588,9 @@ const parse = (
     ordered: false,
     start: null,
     delimiter: "",
+    loose: false,
+    lastLineBlank: false,
+    lastLineChecked: false,
     markerOffset: 0,
     padding: 0,
     leaf: false,
@@ -745,8 +751,44 @@ const parse = (
     } else if (block.type === "code") {
       const end = trimEnd(block.text, " \t\n").length
       block.text = block.text.slice(0, block.text.indexOf("\n", end) + 1)
+    } else if (block.type === "list") {
+      let tight = true
+      for (let i = 0; i < block.children.length && tight; i++) {
+        const item = block.children[i]
+        if (i < block.children.length - 1 && endsWithBlankLine(item)) {
+          tight = false
+          break
+        }
+        for (let j = 0; j < item.children.length - 1; j++) {
+          if (endsWithBlankLine(item.children[j])) {
+            tight = false
+            break
+          }
+        }
+      }
+      block.loose = !tight
     }
     tip = block.parent
+  }
+  const endsWithBlankLine = (block: BlockNode): boolean => {
+    let curr: BlockNode | undefined = block
+    while (curr !== undefined) {
+      if (curr.lastLineBlank) {
+        return true
+      }
+      if ((curr.type === "list" || curr.type === "item") && !curr.lastLineChecked) {
+        curr.lastLineChecked = true
+        curr = curr.children.at(-1)
+      } else {
+        break
+      }
+    }
+    return false
+  }
+  const markLastLineBlank = (block: BlockNode, value: boolean) => {
+    for (let curr: BlockNode | undefined = block; curr !== undefined; curr = curr.parent) {
+      curr.lastLineBlank = value
+    }
   }
   const addChild = (
     type: BlockType,
@@ -1230,6 +1272,18 @@ const parse = (
       addLine()
     } else {
       closeUnmatched()
+      if (blank && container.children.length > 0) {
+        container.children.at(-1)!.lastLineBlank = true
+      }
+      const containerType = container.type
+      // Blank lines inside block quotes, fenced code, islands, or empty item headers do not loosen enclosing lists.
+      const isLastLineBlank = blank && !(
+        containerType === "blockquote" ||
+        containerType === "directive" ||
+        (containerType === "code" && container.fenced) ||
+        (containerType === "item" && container.children.length === 0 && container.line === lineNumber)
+      )
+      markLastLineBlank(container, isLastLineBlank)
       if (acceptsLines(container.type)) {
         addLine()
       } else if (offset < line.length && !blank) {
@@ -2103,6 +2157,7 @@ const parse = (
           _tag: "List",
           isOrdered: block.ordered,
           startNumber: Option.fromNullOr(block.start),
+          isLoose: block.loose,
           items: [first, ...others]
         }
       }

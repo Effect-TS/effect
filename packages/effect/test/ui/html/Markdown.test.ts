@@ -167,10 +167,64 @@ it.layer(TestHost.layer())("view", (it) => {
         html,
         "<div><h1>1</h1><h2>2</h2><h3>3</h3><h4>4</h4><h5>5</h5><h6>6</h6>" +
           "<p>Some <em>emphasis</em>, <code>code</code>, and a <a href=\"https://example.com\" title=\"Ex\">link</a>.</p>" +
-          "<ul><li><p>one</p></li><li><p>two</p></li></ul>" +
-          "<ol start=\"3\"><li><p>three</p></li><li><p>four</p></li></ol>" +
+          "<ul><li>one</li><li>two</li></ul>" +
+          "<ol start=\"3\"><li>three</li><li>four</li></ol>" +
           "<hr></div>"
       )
+    }))
+
+  it.effect("omits <p> in tight lists, keeps it in loose lists, and passes isLoose to custom views", () =>
+    Effect.gen(function*() {
+      const tightHtml = yield* render(parseMarkdown(lines("- a", "- b")))
+      assert.strictEqual(tightHtml, "<div><ul><li>a</li><li>b</li></ul></div>")
+
+      const looseHtml = yield* render(parseMarkdown(lines("- a", "", "- b")))
+      assert.strictEqual(looseHtml, "<div><ul><li><p>a</p></li><li><p>b</p></li></ul></div>")
+
+      const nestedInnerLoose = yield* render(
+        parseMarkdown(lines("- a", "  - b", "", "    c", "- d"))
+      )
+      assert.strictEqual(
+        nestedInnerLoose,
+        "<div><ul><li>a<ul><li><p>b</p><p>c</p></li></ul></li><li>d</li></ul></div>"
+      )
+
+      const nestedOuterLoose = yield* render(
+        parseMarkdown(lines("* foo", "  * bar", "", "  baz"))
+      )
+      assert.strictEqual(
+        nestedOuterLoose,
+        "<div><ul><li><p>foo</p><ul><li>bar</li></ul><p>baz</p></li></ul></div>"
+      )
+
+      const seen: Array<string> = []
+      yield* render(parseMarkdown(lines("- a", "- b", "", "- c", "", "- d")), {
+        views: {
+          List: (h, list, items) => {
+            seen.push(`list:${list.isLoose}`)
+            return Markdown.defaultViews.List(h, list, items)
+          },
+          ListItem: (h, item, blocks, isLoose) => {
+            seen.push(`item:${isLoose}`)
+            return Markdown.defaultViews.ListItem(h, item, blocks)
+          }
+        }
+      })
+      assert.deepStrictEqual(seen, ["item:true", "item:true", "item:true", "item:true", "list:true"])
+
+      const legacy = Markdown.decodeDocument({
+        blocks: [{
+          _tag: "List",
+          isOrdered: false,
+          startNumber: null,
+          items: [{
+            _tag: "ListItem",
+            checked: null,
+            blocks: [{ _tag: "Paragraph", content: [{ _tag: "Text", value: "old" }] }]
+          }]
+        }]
+      })
+      assert.strictEqual(yield* render(legacy), "<div><ul><li><p>old</p></li></ul></div>")
     }))
 
   it.effect("renders table header and body cells with alignment styles", () =>
@@ -194,8 +248,8 @@ it.layer(TestHost.layer())("view", (it) => {
 
       assert.strictEqual(
         html,
-        "<div><ul><li><input type=\"checkbox\" disabled><p>pending</p></li>" +
-          "<li><input type=\"checkbox\" disabled checked><p>done</p></li></ul></div>"
+        "<div><ul><li><input type=\"checkbox\" disabled>pending</li>" +
+          "<li><input type=\"checkbox\" disabled checked>done</li></ul></div>"
       )
     }))
 
