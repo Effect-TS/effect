@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as WebCrypto from "effect/crypto/WebCrypto"
@@ -137,6 +137,25 @@ describe("SecureRandom", () => {
       assert.strictEqual(chunks.reduce((total, chunk) => total + chunk, 0), 200_000)
     }).pipe(Effect.provide(SecureRandom.layerWebCrypto), Effect.provide(WebCrypto.layer(crypto)))
   })
+
+  it.effect("guides the caller when getRandomValues is missing", () =>
+    Effect.gen(function*() {
+      const random = yield* SecureRandom.SecureRandom
+      assert.deepStrictEqual(yield* random.randomBytes(0), new Uint8Array(0))
+      const exit = yield* Effect.exit(random.uuidV4())
+      assertDies(exit)
+      assert.include(String(Exit.isFailure(exit) && Cause.squash(exit.cause)), "WebCrypto.layer")
+      vi.stubGlobal("crypto", undefined)
+      try {
+        assert.throws(() => SecureRandom.randomHexUnsafe(32), /polyfill on globalThis\.crypto/)
+        assert.strictEqual(SecureRandom.randomHexUnsafe(0), "")
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }).pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+      Effect.provide(WebCrypto.layer(undefined as unknown as Crypto))
+    ))
 
   it("provides synchronous functions over globalThis.crypto", () => {
     assert.strictEqual(SecureRandom.randomBytesUnsafe(200_000).length, 200_000)
