@@ -30,13 +30,14 @@ import type * as Primitive from "./Primitive.ts"
 // -------------------------------------------------------------------------------------
 
 /**
- * Represents a command-line flag.
+ * Represents a command-line flag that parses a value of type `A` and requires
+ * services `R` in addition to the CLI environment.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export interface Flag<A> extends Param.Param<typeof Param.flagKind, A> {}
+export interface Flag<out A, out R = never> extends Param.Param<typeof Param.flagKind, A, R> {}
 
 // -------------------------------------------------------------------------------------
 // constructors
@@ -281,14 +282,12 @@ export const Directory = (name: string, options?: {
  * **Example** (Creating redacted flags)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Redacted, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Redacted, Terminal } from "effect"
  * import { Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -296,11 +295,7 @@ export const Directory = (name: string, options?: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const passwordFlag = Flag.Redacted("password")
@@ -395,11 +390,11 @@ export const FileParse = (
  * @category constructors
  * @since 4.0.0
  */
-export const FileSchema = <A>(
+export const FileSchema = <A, R = never>(
   name: string,
-  schema: Schema.ConstraintDecoder<A, Environment>,
+  schema: Schema.ConstraintDecoder<A, Environment | R>,
   options?: Primitive.FileSchemaOptions | undefined
-): Flag<A> => Param.FileSchema(Param.flagKind, name, schema, options)
+): Flag<A, Exclude<R, Environment>> => Param.FileSchema(Param.flagKind, name, schema, options)
 
 /**
  * Creates a flag that parses key=value pairs.
@@ -481,9 +476,9 @@ export const Never: Flag<never> = Param.Never(Param.flagKind)
  * @since 4.0.0
  */
 export const withAlias: {
-  <A>(alias: string): (self: Flag<A>) => Flag<A>
-  <A>(self: Flag<A>, alias: string): Flag<A>
-} = dual(2, <A>(self: Flag<A>, alias: string): Flag<A> => Param.withAlias(self, alias))
+  <A>(alias: string): <R>(self: Flag<A, R>) => Flag<A, R>
+  <A, R = never>(self: Flag<A, R>, alias: string): Flag<A, R>
+} = dual(2, <A, R>(self: Flag<A, R>, alias: string): Flag<A, R> => Param.withAlias(self, alias))
 
 /**
  * Adds a description to a flag for help documentation.
@@ -508,9 +503,9 @@ export const withAlias: {
  * @since 4.0.0
  */
 export const withDescription: {
-  <A>(description: string): (self: Flag<A>) => Flag<A>
-  <A>(self: Flag<A>, description: string): Flag<A>
-} = dual(2, <A>(self: Flag<A>, description: string) => Param.withDescription(self, description))
+  <A>(description: string): <R>(self: Flag<A, R>) => Flag<A, R>
+  <A, R = never>(self: Flag<A, R>, description: string): Flag<A, R>
+} = dual(2, <A, R>(self: Flag<A, R>, description: string) => Param.withDescription(self, description))
 
 /**
  * Lets a flag be given without a value, in which case `value` is used.
@@ -545,9 +540,9 @@ export const withDescription: {
  * @since 4.1.0
  */
 export const withOptionalValue: {
-  (value: string): <A>(self: Flag<A>) => Flag<A>
-  <A>(self: Flag<A>, value: string): Flag<A>
-} = dual(2, <A>(self: Flag<A>, value: string) => Param.withOptionalValue(self, value))
+  (value: string): <A, R>(self: Flag<A, R>) => Flag<A, R>
+  <A, R = never>(self: Flag<A, R>, value: string): Flag<A, R>
+} = dual(2, <A, R>(self: Flag<A, R>, value: string) => Param.withOptionalValue(self, value))
 
 /**
  * Renames the negated form of a boolean flag, which defaults to `--no-<name>`.
@@ -578,9 +573,9 @@ export const withOptionalValue: {
  * @since 4.1.0
  */
 export const withNegation: {
-  (name: string): <A>(self: Flag<A>) => Flag<A>
-  <A>(self: Flag<A>, name: string): Flag<A>
-} = dual(2, <A>(self: Flag<A>, name: string) => Param.withNegation(self, name))
+  (name: string): <A, R>(self: Flag<A, R>) => Flag<A, R>
+  <A, R = never>(self: Flag<A, R>, name: string): Flag<A, R>
+} = dual(2, <A, R>(self: Flag<A, R>, name: string) => Param.withNegation(self, name))
 
 /**
  * Removes the negated `--no-<name>` form of a boolean flag.
@@ -608,7 +603,7 @@ export const withNegation: {
  * @category combinators
  * @since 4.1.0
  */
-export const withoutNegation = <A>(self: Flag<A>): Flag<A> => Param.withoutNegation(self)
+export const withoutNegation = <A, R = never>(self: Flag<A, R>): Flag<A, R> => Param.withoutNegation(self)
 
 // -------------------------------------------------------------------------------------
 // metadata
@@ -645,9 +640,9 @@ export const withoutNegation = <A>(self: Flag<A>): Flag<A> => Param.withoutNegat
  * @since 4.0.0
  */
 export const withMetavar: {
-  <A>(metavar: string): (self: Flag<A>) => Flag<A>
-  <A>(self: Flag<A>, metavar: string): Flag<A>
-} = dual(2, <A>(self: Flag<A>, metavar: string) => Param.withMetavar(self, metavar))
+  <A>(metavar: string): <R>(self: Flag<A, R>) => Flag<A, R>
+  <A, R = never>(self: Flag<A, R>, metavar: string): Flag<A, R>
+} = dual(2, <A, R>(self: Flag<A, R>, metavar: string) => Param.withMetavar(self, metavar))
 
 /**
  * Hides a flag from generated help output and shell completions while keeping
@@ -675,7 +670,7 @@ export const withMetavar: {
  * @category metadata
  * @since 4.0.0
  */
-export const withHidden = <A>(self: Flag<A>): Flag<A> => Param.withHidden(self)
+export const withHidden = <A, R = never>(self: Flag<A, R>): Flag<A, R> => Param.withHidden(self)
 
 /**
  * Attaches a user-defined annotation to a flag, keyed by a `Context.Key`.
@@ -703,11 +698,12 @@ export const withHidden = <A>(self: Flag<A>): Flag<A> => Param.withHidden(self)
  * @since 4.1.3
  */
 export const annotate: {
-  <I, S>(key: Context.Key<I, S>, value: NoInfer<S>): <A>(self: Flag<A>) => Flag<A>
-  <A, I, S>(self: Flag<A>, key: Context.Key<I, S>, value: NoInfer<S>): Flag<A>
+  <I, S>(key: Context.Key<I, S>, value: NoInfer<S>): <A, R>(self: Flag<A, R>) => Flag<A, R>
+  <A, I, S, R = never>(self: Flag<A, R>, key: Context.Key<I, S>, value: NoInfer<S>): Flag<A, R>
 } = dual(
   3,
-  <A, I, S>(self: Flag<A>, key: Context.Key<I, S>, value: NoInfer<S>): Flag<A> => Param.annotate(self, key, value)
+  <A, I, S, R = never>(self: Flag<A, R>, key: Context.Key<I, S>, value: NoInfer<S>): Flag<A, R> =>
+    Param.annotate(self, key, value)
 )
 
 /**
@@ -738,14 +734,12 @@ export const annotate: {
  * **Example** (Making flags optional)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Option, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Option, Path, Terminal } from "effect"
  * import { Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -753,11 +747,7 @@ export const annotate: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const optionalPort = Flag.optional(Flag.Int("port"))
@@ -777,7 +767,7 @@ export const annotate: {
  * @category optionality
  * @since 4.0.0
  */
-export const optional = <A>(param: Flag<A>): Flag<Option.Option<A>> => Param.optional(param)
+export const optional = <A, R = never>(param: Flag<A, R>): Flag<Option.Option<A>, R> => Param.optional(param)
 
 /**
  * Provides a default value for a flag when it's not specified.
@@ -811,8 +801,13 @@ export const optional = <A>(param: Flag<A>): Flag<Option.Option<A>> => Param.opt
  * @since 4.0.0
  */
 export const withDefault: {
-  <const B>(defaultValue: B | Effect.Effect<B, CliError.CliError, Environment>): <A>(self: Flag<A>) => Flag<A | B>
-  <A, const B>(self: Flag<A>, defaultValue: B | Effect.Effect<B, CliError.CliError, Environment>): Flag<A | B>
+  <const B, R2 = never>(
+    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment | R2>
+  ): <A, R>(self: Flag<A, R>) => Flag<A | B, R | Exclude<R2, Environment>>
+  <A, const B, R = never, R2 = never>(
+    self: Flag<A, R>,
+    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment | R2>
+  ): Flag<A | B, R | Exclude<R2, Environment>>
 } = Param.withDefault
 
 /**
@@ -835,9 +830,9 @@ export const withDefault: {
  * @since 4.0.0
  */
 export const withFallbackConfig: {
-  <B>(config: Config.Config<B>): <A>(self: Flag<A>) => Flag<A | B>
-  <A, B>(self: Flag<A>, config: Config.Config<B>): Flag<A | B>
-} = dual(2, <A, B>(self: Flag<A>, config: Config.Config<B>) => Param.withFallbackConfig(self, config))
+  <B>(config: Config.Config<B>): <A, R>(self: Flag<A, R>) => Flag<A | B, R>
+  <A, B, R = never>(self: Flag<A, R>, config: Config.Config<B>): Flag<A | B, R>
+} = dual(2, <A, B, R>(self: Flag<A, R>, config: Config.Config<B>) => Param.withFallbackConfig(self, config))
 
 /**
  * Adds a fallback prompt that is shown when a required flag is missing.
@@ -895,9 +890,18 @@ export const withFallbackConfig: {
  * @since 4.0.0
  */
 export const withFallbackPrompt: {
-  <B>(prompt: Param.FallbackPrompt<B>): <A>(self: Flag<A>) => Flag<A | B>
-  <A, B>(self: Flag<A>, prompt: Param.FallbackPrompt<B>): Flag<A | B>
-} = dual(2, <A, B>(self: Flag<A>, prompt: Param.FallbackPrompt<B>) => Param.withFallbackPrompt(self, prompt))
+  <B, R2 = never>(
+    prompt: Param.FallbackPrompt<B, R2>
+  ): <A, R>(self: Flag<A, R>) => Flag<A | B, R | Exclude<R2, Environment>>
+  <A, B, R = never, R2 = never>(
+    self: Flag<A, R>,
+    prompt: Param.FallbackPrompt<B, R2>
+  ): Flag<A | B, R | Exclude<R2, Environment>>
+} = dual(
+  2,
+  <A, B, R = never, R2 = never>(self: Flag<A, R>, prompt: Param.FallbackPrompt<B, R2>) =>
+    Param.withFallbackPrompt(self, prompt)
+)
 
 /**
  * Transforms the parsed value of a flag using a mapping function.
@@ -924,9 +928,9 @@ export const withFallbackPrompt: {
  * @since 4.0.0
  */
 export const map: {
-  <A, B>(f: (a: A) => B): (self: Flag<A>) => Flag<B>
-  <A, B>(self: Flag<A>, f: (a: A) => B): Flag<B>
-} = dual(2, <A, B>(self: Flag<A>, f: (a: A) => B) => Param.map(self, f))
+  <A, B>(f: (a: A) => B): <R>(self: Flag<A, R>) => Flag<B, R>
+  <A, B, R = never>(self: Flag<A, R>, f: (a: A) => B): Flag<B, R>
+} = dual(2, <A, B, R>(self: Flag<A, R>, f: (a: A) => B) => Param.map(self, f))
 
 /**
  * Transforms the parsed value using an Effect that can perform IO operations.
@@ -934,14 +938,12 @@ export const map: {
  * **Example** (Mapping parsed values effectfully)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -949,11 +951,7 @@ export const map: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const upperName = Flag.String("name").pipe(
@@ -974,16 +972,16 @@ export const map: {
  * @since 4.0.0
  */
 export const mapEffect: {
-  <A, B>(
-    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
-  ): (self: Flag<A>) => Flag<B>
-  <A, B>(
-    self: Flag<A>,
-    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
-  ): Flag<B>
-} = dual(2, <A, B>(
-  self: Flag<A>,
-  f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
+  <A, B, R2 = never>(
+    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
+  ): <R>(self: Flag<A, R>) => Flag<B, R | Exclude<R2, Environment>>
+  <A, B, R = never, R2 = never>(
+    self: Flag<A, R>,
+    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
+  ): Flag<B, R | Exclude<R2, Environment>>
+} = dual(2, <A, B, R, R2 = never>(
+  self: Flag<A, R>,
+  f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
 ) => Param.mapEffect(self, f))
 
 /**
@@ -992,14 +990,12 @@ export const mapEffect: {
  * **Example** (Mapping thrown errors)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1007,11 +1003,7 @@ export const mapEffect: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Parse JSON string with error handling
@@ -1044,10 +1036,10 @@ export const mapEffect: {
  * @since 4.0.0
  */
 export const mapTryCatch: {
-  <A, B>(f: (a: A) => B, onError: (error: unknown) => string): (self: Flag<A>) => Flag<B>
-  <A, B>(self: Flag<A>, f: (a: A) => B, onError: (error: unknown) => string): Flag<B>
-} = dual(3, <A, B>(
-  self: Flag<A>,
+  <A, B>(f: (a: A) => B, onError: (error: unknown) => string): <R>(self: Flag<A, R>) => Flag<B, R>
+  <A, B, R = never>(self: Flag<A, R>, f: (a: A) => B, onError: (error: unknown) => string): Flag<B, R>
+} = dual(3, <A, B, R>(
+  self: Flag<A, R>,
   f: (a: A) => B,
   onError: (error: unknown) => string
 ) => Param.mapTryCatch(self, f, onError))
@@ -1076,9 +1068,9 @@ export const mapTryCatch: {
  * @since 4.0.0
  */
 export const atLeast: {
-  <A>(min: number): (self: Flag<A>) => Flag<ReadonlyArray<A>>
-  <A>(self: Flag<A>, min: number): Flag<ReadonlyArray<A>>
-} = dual(2, <A>(self: Flag<A>, min: number) => Param.atLeast(self, min))
+  <A>(min: number): <R>(self: Flag<A, R>) => Flag<ReadonlyArray<A>, R>
+  <A, R = never>(self: Flag<A, R>, min: number): Flag<ReadonlyArray<A>, R>
+} = dual(2, <A, R>(self: Flag<A, R>, min: number) => Param.atLeast(self, min))
 
 /**
  * Ensures a flag is specified at most a maximum number of times.
@@ -1104,9 +1096,9 @@ export const atLeast: {
  * @since 4.0.0
  */
 export const atMost: {
-  <A>(max: number): (self: Flag<A>) => Flag<ReadonlyArray<A>>
-  <A>(self: Flag<A>, max: number): Flag<ReadonlyArray<A>>
-} = dual(2, <A>(self: Flag<A>, max: number) => Param.atMost(self, max))
+  <A>(max: number): <R>(self: Flag<A, R>) => Flag<ReadonlyArray<A>, R>
+  <A, R = never>(self: Flag<A, R>, max: number): Flag<ReadonlyArray<A>, R>
+} = dual(2, <A, R>(self: Flag<A, R>, max: number) => Param.atMost(self, max))
 
 /**
  * Ensures a flag is specified between a minimum and maximum number of times.
@@ -1132,9 +1124,9 @@ export const atMost: {
  * @since 4.0.0
  */
 export const between: {
-  <A>(min: number, max: number): (self: Flag<A>) => Flag<ReadonlyArray<A>>
-  <A>(self: Flag<A>, min: number, max: number): Flag<ReadonlyArray<A>>
-} = dual(3, <A>(self: Flag<A>, min: number, max: number) => Param.between(self, min, max))
+  <A>(min: number, max: number): <R>(self: Flag<A, R>) => Flag<ReadonlyArray<A>, R>
+  <A, R = never>(self: Flag<A, R>, min: number, max: number): Flag<ReadonlyArray<A>, R>
+} = dual(3, <A, R>(self: Flag<A, R>, min: number, max: number) => Param.between(self, min, max))
 
 /**
  * Transforms and filters a flag value, failing with a custom error if the transformation returns None.
@@ -1168,10 +1160,10 @@ export const between: {
  * @since 4.0.0
  */
 export const filterMap: {
-  <A, B>(f: (a: A) => Option.Option<B>, onNone: (a: A) => string): (self: Flag<A>) => Flag<B>
-  <A, B>(self: Flag<A>, f: (a: A) => Option.Option<B>, onNone: (a: A) => string): Flag<B>
-} = dual(3, <A, B>(
-  self: Flag<A>,
+  <A, B>(f: (a: A) => Option.Option<B>, onNone: (a: A) => string): <R>(self: Flag<A, R>) => Flag<B, R>
+  <A, B, R = never>(self: Flag<A, R>, f: (a: A) => Option.Option<B>, onNone: (a: A) => string): Flag<B, R>
+} = dual(3, <A, B, R>(
+  self: Flag<A, R>,
   f: (a: A) => Option.Option<B>,
   onNone: (a: A) => string
 ) => Param.filterMap(self, f, onNone))
@@ -1207,10 +1199,10 @@ export const filterMap: {
  * @since 4.0.0
  */
 export const filter: {
-  <A>(predicate: (a: A) => boolean, onFalse: (a: A) => string): (self: Flag<A>) => Flag<A>
-  <A>(self: Flag<A>, predicate: (a: A) => boolean, onFalse: (a: A) => string): Flag<A>
-} = dual(3, <A>(
-  self: Flag<A>,
+  <A>(predicate: (a: A) => boolean, onFalse: (a: A) => string): <R>(self: Flag<A, R>) => Flag<A, R>
+  <A, R = never>(self: Flag<A, R>, predicate: (a: A) => boolean, onFalse: (a: A) => string): Flag<A, R>
+} = dual(3, <A, R>(
+  self: Flag<A, R>,
   predicate: (a: A) => boolean,
   onFalse: (a: A) => string
 ) => Param.filter(self, predicate, onFalse))
@@ -1242,9 +1234,9 @@ export const filter: {
  * @since 4.0.0
  */
 export const orElse: {
-  <B>(that: LazyArg<Flag<B>>): <A>(self: Flag<A>) => Flag<A | B>
-  <A, B>(self: Flag<A>, that: LazyArg<Flag<B>>): Flag<A | B>
-} = dual(2, <A, B>(self: Flag<A>, that: LazyArg<Flag<B>>) => Param.orElse(self, that))
+  <B, R2 = never>(that: LazyArg<Flag<B, R2>>): <A, R>(self: Flag<A, R>) => Flag<A | B, R | R2>
+  <A, B, R = never, R2 = never>(self: Flag<A, R>, that: LazyArg<Flag<B, R2>>): Flag<A | B, R | R2>
+} = dual(2, <A, B, R, R2 = never>(self: Flag<A, R>, that: LazyArg<Flag<B, R2>>) => Param.orElse(self, that))
 
 /**
  * Tries to parse with the first flag, then the second, returning a Result that indicates which succeeded.
@@ -1252,14 +1244,12 @@ export const orElse: {
  * **Example** (Returning fallback results)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Result, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Result, Terminal } from "effect"
  * import { Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1267,11 +1257,7 @@ export const orElse: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const sourceFlag = Flag.orElseResult(
@@ -1295,9 +1281,9 @@ export const orElse: {
  * @since 4.0.0
  */
 export const orElseResult: {
-  <B>(that: LazyArg<Flag<B>>): <A>(self: Flag<A>) => Flag<Result.Result<A, B>>
-  <A, B>(self: Flag<A>, that: LazyArg<Flag<B>>): Flag<Result.Result<A, B>>
-} = dual(2, <A, B>(self: Flag<A>, that: LazyArg<Flag<B>>) => Param.orElseResult(self, that))
+  <B, R2 = never>(that: LazyArg<Flag<B, R2>>): <A, R>(self: Flag<A, R>) => Flag<Result.Result<A, B>, R | R2>
+  <A, B, R = never, R2 = never>(self: Flag<A, R>, that: LazyArg<Flag<B, R2>>): Flag<Result.Result<A, B>, R | R2>
+} = dual(2, <A, B, R, R2 = never>(self: Flag<A, R>, that: LazyArg<Flag<B, R2>>) => Param.orElseResult(self, that))
 
 /**
  * Validates and transforms a flag value using a Schema codec.
@@ -1339,9 +1325,15 @@ export const orElseResult: {
  * @since 4.0.0
  */
 export const withSchema: {
-  <A, B>(schema: Schema.ConstraintCodec<B, A, Environment, unknown>): (self: Flag<A>) => Flag<B>
-  <A, B>(self: Flag<A>, schema: Schema.ConstraintCodec<B, A, Environment, unknown>): Flag<B>
+  <A, B, R2 = never>(
+    schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
+  ): <R>(self: Flag<A, R>) => Flag<B, R | Exclude<R2, Environment>>
+  <A, B, R = never, R2 = never>(
+    self: Flag<A, R>,
+    schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
+  ): Flag<B, R | Exclude<R2, Environment>>
 } = dual(
   2,
-  <A, B>(self: Flag<A>, schema: Schema.ConstraintCodec<B, A, Environment, unknown>) => Param.withSchema(self, schema)
+  <A, B, R = never, R2 = never>(self: Flag<A, R>, schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>) =>
+    Param.withSchema(self, schema)
 )

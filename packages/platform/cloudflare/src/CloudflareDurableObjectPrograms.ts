@@ -430,6 +430,7 @@ export const makeWorkflowRuntime = Effect.fnUntraced(
     /** Keeps the current event alive for background work. */
     readonly waitUntil: (promise: Promise<unknown>) => void
   }) {
+    const context = yield* Effect.context<never>()
     const registry = yield* registrations
     const storage = yield* Sql
     const { sql } = storage
@@ -460,6 +461,7 @@ export const makeWorkflowRuntime = Effect.fnUntraced(
         name,
         sql,
         alarm,
+        context,
         deleteAll: () => storage.deleteAll(),
         now: () => clock.currentTimeMillisUnsafe(),
         waitUntil: options.waitUntil,
@@ -563,6 +565,7 @@ export const makeDurableQueueRuntime = Effect.fnUntraced(function*(options: {
   /** The canonical object name, or `undefined` on an unnamed alarm wake. */
   readonly name: string | undefined
 }) {
+  const context = yield* Effect.context<never>()
   const { sql } = yield* Sql
   const alarm = yield* Alarms
   const clock = yield* Clock.Clock
@@ -570,6 +573,7 @@ export const makeDurableQueueRuntime = Effect.fnUntraced(function*(options: {
     return yield* Effect.die(new Error("ClusterDurableQueue requires a canonical queue Durable Object name"))
   }
   const runtime = makeQueueRuntime({
+    context,
     sql,
     alarm,
     now: () => clock.currentTimeMillisUnsafe()
@@ -659,6 +663,7 @@ export const makeSingletonRuntime = Effect.fnUntraced(function*(options: {
   /** `Singleton/<name>`, or `undefined` on an unnamed alarm wake. */
   readonly name: string | undefined
 }) {
+  const context = yield* Effect.context<never>()
   const registry = yield* registrations
   const { sql } = yield* Sql
   const alarm = yield* Alarms
@@ -695,6 +700,7 @@ export const makeSingletonRuntime = Effect.fnUntraced(function*(options: {
       Effect.orDie
     )
     runtime = makeSingletonDriver({
+      context,
       sql,
       alarm,
       now: () => clock.currentTimeMillisUnsafe(),

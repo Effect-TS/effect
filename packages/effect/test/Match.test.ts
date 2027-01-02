@@ -108,6 +108,18 @@ describe("Match", () => {
     strictEqual(match(null), "miss")
   })
 
+  it("tagEndsWith matches a _tag suffix and falls through otherwise", () => {
+    const match = pipe(
+      Match.type<{ _tag: "DryadDatasetId" } | { _tag: "ArxivPreprintId" } | null>(),
+      Match.tagEndsWith("DatasetId", () => "hit"),
+      Match.orElse(() => "miss")
+    )
+
+    strictEqual(match({ _tag: "DryadDatasetId" }), "hit")
+    strictEqual(match({ _tag: "ArxivPreprintId" }), "miss")
+    strictEqual(match(null), "miss")
+  })
+
   it("literalsExhaustive dispatches string and numeric literals to their handlers", () => {
     const match = pipe(
       Match.type<"draft" | 404>(),

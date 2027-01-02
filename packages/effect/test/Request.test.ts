@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Array, Context, Data, Deferred, Equal, Fiber, Hash, Schema } from "effect"
+import { Array, Context, Data, Deferred, Equal, Fiber, Hash, Layer, Logger, Schema } from "effect"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -770,6 +770,74 @@ describe("Request", { concurrent: false }, () => {
         [Exit.succeed("first"), Exit.fail(error), Exit.fail(error)]
       )
     }).pipe(Effect.provide(Persistence.layerMemory)))
+
+  it.effect("persisted replays a declared request failure", () =>
+    Effect.gen(function*() {
+      class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {}) {}
+      class GetUser extends Persistable.Class()("GetUser", {
+        primaryKey: () => "user",
+        success: Schema.String,
+        error: NotFound
+      }) {}
+      let calls = 0
+      const resolver = Resolver.fromEffect<GetUser>(() => {
+        calls++
+        return Effect.fail(new NotFound())
+      })
+      const persisted = yield* Resolver.persisted(resolver, { storeId: "users" })
+
+      assert.instanceOf(yield* Effect.flip(Effect.request(new GetUser(), persisted)), NotFound)
+      assert.instanceOf(yield* Effect.flip(Effect.request(new GetUser(), persisted)), NotFound)
+      assert.strictEqual(calls, 1)
+    }).pipe(Effect.provide(Persistence.layerMemory)))
+
+  for (const operation of ["getMany", "setMany"] as const) {
+    it.effect(`persisted logs ${operation} failures and delivers resolver results`, () =>
+      Effect.gen(function*() {
+        class GetValue extends Persistable.Class<{ payload: { id: number } }>()("GetValue", {
+          primaryKey: ({ id }) => String(id),
+          success: Schema.Number
+        }) {}
+        const error = new Persistence.PersistenceError({ message: "store unavailable" })
+        const backing = yield* Persistence.BackingPersistence
+        const persistence = Persistence.layer.pipe(
+          Layer.provide(Layer.succeed(Persistence.BackingPersistence, {
+            make: (storeId) =>
+              Effect.map(backing.make(storeId), (store) => ({ ...store, [operation]: () => Effect.fail(error) }))
+          }))
+        )
+        const logs: Array<{ readonly level: string; readonly failed: boolean }> = []
+        const logger = Logger.make<unknown, void>(({ cause, logLevel }) => {
+          logs.push({ level: logLevel, failed: Cause.squash(cause) === error })
+        })
+        const batches: Array<number> = []
+        const resolver = yield* Resolver.make<GetValue>((entries) =>
+          Effect.sync(() => {
+            batches.push(entries.length)
+            for (const entry of entries) entry.completeUnsafe(Exit.succeed(entry.request.id))
+          })
+        ).pipe(
+          Resolver.persisted({ storeId: "unavailable" }),
+          Effect.provide(persistence)
+        )
+        const finished = yield* Deferred.make<void>()
+        const observed = resolver.pipe(
+          Resolver.around(() => Effect.void, () => Deferred.succeed(finished, undefined))
+        )
+
+        assert.deepStrictEqual(
+          yield* Effect.forEach(
+            [1, 2],
+            (id) => Effect.request(new GetValue({ id }), observed),
+            { concurrency: "unbounded" }
+          ).pipe(Effect.provide(Logger.layer([logger]))),
+          [1, 2]
+        )
+        yield* Deferred.await(finished)
+        assert.deepStrictEqual(batches, [2])
+        assert.deepStrictEqual(logs, [{ level: "Warn", failed: true }])
+      }).pipe(Effect.provide(Persistence.layerBackingMemory)))
+  }
 
   it.effect("persisted stores synchronous resolver failures", () =>
     Effect.gen(function*() {

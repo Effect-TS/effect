@@ -424,7 +424,7 @@ export const make = Effect.fnUntraced(
  * ```ts
  * import { AmazonBedrockClient } from "@effect/ai-amazon-bedrock"
  * import { Layer, Redacted } from "effect"
- * import { Digest, Mac, SecureRandom } from "effect/crypto"
+ * import { Digest, Mac } from "effect/crypto"
  * import { FetchHttpClient } from "effect/http"
  *
  * const BedrockClient = AmazonBedrockClient.layer({
@@ -435,7 +435,7 @@ export const make = Effect.fnUntraced(
  *   Layer.provide([
  *     FetchHttpClient.layer,
  *     Digest.layerWebCrypto,
- *     Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+ *     Mac.layerWebCrypto
  *   ])
  * )
  * ```

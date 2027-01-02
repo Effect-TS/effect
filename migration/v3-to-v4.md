@@ -4,7 +4,7 @@
 
 Base: `cab7f2e3493e4a3dceda27cb1b6d28c4599cb939` (`cab7f2e3493e4a3dceda27cb1b6d28c4599cb939`)
 
-Head: `c57469400116baa814bac49ef92ca894a71ecd6b` (`c57469400116baa814bac49ef92ca894a71ecd6b`)
+Head: `58d06c654e706acb6448bafbd5d38a016dcf646c` (`58d06c654e706acb6448bafbd5d38a016dcf646c`)
 
 This file is generated from the API diff and `migration/annotations/*.yaml`.
 
@@ -7200,7 +7200,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `HttpApiSchema.getParam` -> `none`: Param identity moved out of schema metadata; read endpoint.path and endpoint.params.
 
-- `HttpApiSchema.getStatus` -> `effect/SchemaAST#resolveAt`: Resolve the httpApiStatus annotation directly, or prefer getStatusSuccess and getStatusError for response logic.
+- `HttpApiSchema.getStatus` -> `effect/SchemaAST#resolveAt`: Resolve the httpApiStatus annotation directly; it holds a numeric code or a status name, which HttpStatus.fromLiteral converts to a code.
 
 - `HttpApiSchema.getStatusError` -> `effect/http-api/HttpApiSchema#getStatusError`: The helper remains but accepts an AST and defaults to 500.
 
@@ -8158,6 +8158,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.layerProtocolHttpRouter` -> `effect/rpc/RpcServer#layerProtocolHttp`: The separate layer-router variant was unified with layerProtocolHttp.
 
+- `RpcServer.layerProtocolSocketServer` -> `RpcServer.layerProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
+
 - `RpcServer.layerProtocolStdio` -> `RpcServer.layerProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
 
 - `RpcServer.layerProtocolWebsocketRouter` -> `effect/rpc/RpcServer#layerProtocolWebsocket`: Renamed after the HTTP router services were unified.
@@ -8168,13 +8170,15 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.makeProtocolHttpRouter` -> `effect/rpc/RpcServer#makeProtocolHttp`: The separate router constructor was unified with makeProtocolHttp.
 
+- `RpcServer.makeProtocolSocketServer` -> `RpcServer.makeProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
+
 - `RpcServer.makeProtocolStdio` -> `RpcServer.makeProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
 
 - `RpcServer.makeProtocolWebsocketRouter` -> `effect/rpc/RpcServer#makeProtocolWebsocket`: Renamed after the HTTP router services were unified.
 
 - `RpcServer.makeProtocolWithHttpApp` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffect`: HttpApp became HttpEffect; the result contains protocol and httpEffect.
 
-- `RpcServer.makeProtocolWithHttpAppWebsocket` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffectWebsocket`: HttpApp became HttpEffect; the result contains the WebSocket protocol and upgrade effect.
+- `RpcServer.makeProtocolWithHttpAppWebsocket` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffectWebsocket`: HttpApp became HttpEffect, and it is now a function: call it with no arguments, or pass `{ idleTimeout }`. The result contains the WebSocket protocol and upgrade effect.
 
 - `RpcServer.toHttpApp` -> `effect/rpc/RpcServer#toHttpEffect`: Renamed for the v4 HTTP effect model; it starts the RPC server and returns the request effect.
 
@@ -11211,8 +11215,6 @@ FastCheck.nat({ max: 0xffff }).map(String.fromCharCode)
 - `FastCheck.double`: TODO: needs guidance
 
 - `FastCheck.emailAddress`: TODO: needs guidance
-
-- `FastCheck.falsy`: TODO: needs guidance
 
 - `FastCheck.float`: TODO: needs guidance
 

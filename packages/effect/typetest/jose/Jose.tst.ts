@@ -1,5 +1,5 @@
 import { Context, type Duration, Effect, Redacted, Schema, SchemaGetter, type Scope } from "effect"
-import type { Aead, CryptoError, Digest, Mac, SecureRandom, Signature } from "effect/crypto"
+import type { Aead, CryptoError, Digest, Mac, Signature } from "effect/crypto"
 import type { HttpClient } from "effect/http"
 import { type JoseError, Jwe, Jwk, Jwks, Jws, Jwt } from "effect/jose"
 import { describe, expect, it } from "tstyche"
@@ -68,7 +68,7 @@ describe("Jwk", () => {
       Effect.Effect<Jwk.KeyPair, JoseError.JoseError, Signature.Signature>
     >()
     expect(Jwk.generateSecret("HS384")).type.toBe<
-      Effect.Effect<Redacted.Redacted<Jwk.SecretJwk>, never, SecureRandom.SecureRandom>
+      Effect.Effect<Redacted.Redacted<Jwk.SecretJwk>>
     >()
     expect<Extract<JoseError.JoseError, CryptoError.CryptoError>>().type.toBe<never>()
     expect(Jwk.importPublic).type.not.toBeCallableWith({ kty: "EC", crv: "P-256", x: "", y: "" }, "HS256")
@@ -137,7 +137,7 @@ describe("Jws and Jwe", () => {
     expect(Jwe.encrypt).type.not.toBeCallableWith(payload, dir, { enc: "A128GCM" })
     expect(Jwe.encrypt).type.not.toBeCallableWith(payload, dir, { zip: "DEF" })
     expect(Jwe.encrypt(payload, dir)).type.toBe<
-      Effect.Effect<Redacted.Redacted<string>, JoseError.JoseError, Aead.Aead | SecureRandom.SecureRandom>
+      Effect.Effect<Redacted.Redacted<string>, JoseError.JoseError, Aead.Aead>
     >()
     expect<Jws.Requirements>().type.toBe<Mac.Mac | Signature.Signature>()
   })
@@ -197,7 +197,7 @@ describe("Jwt", () => {
     const decrypted = Jwt.decrypt(Claims, token, dir)
     expect<Effect.Services<typeof signed>>().type.toBe<Encode | Mac.Mac>()
     expect<Effect.Services<typeof verified>>().type.toBe<Decode | Mac.Mac>()
-    expect<Effect.Services<typeof encrypted>>().type.toBe<Encode | Aead.Aead | SecureRandom.SecureRandom>()
+    expect<Effect.Services<typeof encrypted>>().type.toBe<Encode | Aead.Aead>()
     expect<Effect.Services<typeof decrypted>>().type.toBe<Decode | Aead.Aead>()
     expect<Effect.Success<typeof signed>>().type.toBe<Redacted.Redacted<string>>()
     expect<Effect.Success<typeof verified>>().type.toBe<Jwt.Verified<typeof Claims.Type>>()
