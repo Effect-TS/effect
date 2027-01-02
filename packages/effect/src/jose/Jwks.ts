@@ -13,13 +13,14 @@
  * @stability unstable
  * @since 4.1.1
  */
+import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
+import * as Deferred from "../Deferred.ts"
 import type * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as HttpClient from "../http/HttpClient.ts"
-import * as sharedWork from "../internal/sharedWork.ts"
 import * as Layer from "../Layer.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
@@ -320,6 +321,7 @@ export const makeRemote = Effect.fnUntraced(function*(
   const importKey = makeImporter()
 
   let cache: Snapshot | undefined
+  let pending: Deferred.Deferred<Snapshot, JoseError.JoseError> | undefined
   let lastAttempt = -Infinity
   let lastFailure: Exit.Exit<Snapshot, JoseError.JoseError> | undefined
   let closed = false
@@ -328,11 +330,11 @@ export const makeRemote = Effect.fnUntraced(function*(
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       closed = true
+      if (pending !== undefined) Deferred.doneUnsafe(pending, closedExit)
     })
   )
 
   const fetch = Effect.gen(function*() {
-    lastAttempt = yield* Clock.currentTimeMillis
     const response = yield* client.get(url.href, { headers: { accept: "application/json" } })
     if (response.status !== 200) {
       return yield* unavailable(`The key set endpoint responded with status ${response.status}`)
@@ -370,32 +372,41 @@ export const makeRemote = Effect.fnUntraced(function*(
     })
   )
 
-  const shared = sharedWork.make<Snapshot, JoseError.JoseError>({
-    scope,
-    closed: closedExit,
-    onExit(exit) {
-      if (Exit.isSuccess(exit)) {
-        cache = exit.value
-        lastFailure = undefined
-      } else {
-        lastFailure = exit
-      }
-    }
-  })
-
   // Cooling down applies only to unknown-key refetches (`stale` lacked the key)
   // and retries after a failure. It repeats the last failure, if there was one,
   // and otherwise returns `undefined`.
   const refresh = (now: number, stale?: Snapshot) =>
-    shared.run(fetch, (): Effect.Effect<Snapshot | undefined, JoseError.JoseError> | undefined => {
-      if (closed) return closedExit
-      if (cache !== undefined && cache !== stale && cache.expiresAt > now) return Effect.succeed(cache)
-      if (
-        !shared.isPending() && (stale !== undefined || lastFailure !== undefined) && now - lastAttempt < cooldown
-      ) {
-        return lastFailure ?? Effect.succeed(undefined)
-      }
-    })
+    Effect.uninterruptibleMask((restore) =>
+      Effect.suspend((): Effect.Effect<Snapshot | undefined, JoseError.JoseError> => {
+        if (closed) return closedExit
+        if (cache !== undefined && cache !== stale && cache.expiresAt > now) return Effect.succeed(cache)
+        if (pending !== undefined) return restore(Deferred.await(pending))
+        if ((stale !== undefined || lastFailure !== undefined) && now - lastAttempt < cooldown) {
+          return lastFailure ?? Effect.succeed(undefined)
+        }
+        lastAttempt = now
+        const result = pending = Deferred.makeUnsafe<Snapshot, JoseError.JoseError>()
+        return fetch.pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              pending = undefined
+              if (Exit.isSuccess(exit)) {
+                cache = exit.value
+                lastFailure = undefined
+              } else {
+                lastFailure = exit
+              }
+              Deferred.doneUnsafe(
+                result,
+                Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? closedExit : exit
+              )
+            })
+          ),
+          Effect.forkIn(scope, { uninterruptible: false }),
+          Effect.andThen(restore(Deferred.await(result)))
+        )
+      })
+    )
 
   const resolve = (selection: Selection) =>
     Effect.flatMap(Clock.currentTimeMillis, (now): Effect.Effect<PublicKey, JoseError.JoseError> => {
