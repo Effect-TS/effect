@@ -1029,25 +1029,41 @@ const makeStore = (host: Host) => {
     releaseSuspension(binding)
     return false
   }
-  const issue = (start: number, patches: ReadonlyArray<Query.Patch>, entries: Set<Entry>) => {
+  const issue = (
+    start: number,
+    patches: ReadonlyArray<Query.Patch>,
+    entries: Set<Entry>,
+    install: () => void
+  ) => {
     const tx = transaction(start, "optimistic")
     const rows = new Set<Row>()
-    for (const patch of patches) {
-      if (patch._tag !== "RecordPatch") continue
-      const row = lookup(patch.record, patch.id)
-      if (row.removed) {
+    try {
+      for (const patch of patches) {
+        if (patch._tag !== "RecordPatch") continue
+        const row = lookup(patch.record, patch.id)
+        if (row.removed) {
+          collect(row)
+          continue
+        }
+        rows.add(row)
+        let list = row.pending.get(start)
+        if (!list) row.pending.set(start, list = [])
+        list.push(patch)
+        if (patch.changes) { for (const key of Object.keys(patch.changes)) tx.touch(row, key) }
+        else {
+          tx.touch(row)
+          for (const entry of family(row.record).roots.get(row.key) ?? []) holdRunning(entries, entry)
+        }
+      }
+      // Request patches run last, against the same pending layers as replay.
+      // Keep all bindings and watchers untouched until every callback succeeds.
+      install()
+    } catch (error) {
+      for (const row of rows) {
+        row.pending.delete(start)
         collect(row)
-        continue
       }
-      rows.add(row)
-      let list = row.pending.get(start)
-      if (!list) row.pending.set(start, list = [])
-      list.push(patch)
-      if (patch.changes) { for (const key of Object.keys(patch.changes)) tx.touch(row, key) }
-      else {
-        tx.touch(row)
-        for (const entry of family(row.record).roots.get(row.key) ?? []) holdRunning(entries, entry)
-      }
+      throw error
     }
     pending.set(start, { rows, entries })
     tx.flush(false, entries)
@@ -1222,11 +1238,16 @@ const makeStore = (host: Host) => {
       }
       return false
     },
-    optimistic: (entry: Entry, server: AsyncResult.AsyncResult<any, any>) => {
+    optimistic: (entry: Entry, server: AsyncResult.AsyncResult<any, any>, preview: boolean) => {
       const binding = bindings.get(entry)
       if (!binding) return
-      releaseDraft(binding)
-      const value = binding.optimistic
+      let value = binding.optimistic
+      if (preview && server._tag === "Success") {
+        // A preview reads pending changes without replacing the binding's live dependencies.
+        const predicted = render(undefined, binding.walk, binding.skeleton, true, value, server.value)
+        if (!predicted.patched) return
+        value = predicted.value
+      } else releaseDraft(binding)
       if (value === undefined || server._tag === "Initial") return
       if (server._tag === "Failure") {
         return AsyncResult.failure(server.cause, {
@@ -1238,17 +1259,10 @@ const makeStore = (host: Host) => {
       }
       return unavailable(value) ? AsyncResult.initial(server.waiting) : AsyncResult.success(value, server)
     },
-    maskPatch: (entry: Entry, value: any, previous: any, start?: number) => {
+    maskPatch: (entry: Entry, value: any, previous: any, start = sequence.last, preview = true) => {
       const binding = bindings.get(entry)!
       // Preview current generations without subscribing until the run is installed.
-      return maskValue(
-        binding.walk,
-        binding.root,
-        value,
-        start ?? sequence.last,
-        previous,
-        start === undefined ? undefined : binding
-      )
+      return maskValue(binding.walk, binding.root, value, start, previous, preview ? undefined : binding)
     },
     mask: (def: Entry["def"], root: Root | undefined, value: any, start: number) =>
       maskValue(planFor(def, root), root, value, start),

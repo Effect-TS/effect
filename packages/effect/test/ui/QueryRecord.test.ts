@@ -1854,3 +1854,41 @@ it.effect("skips later request patches when a required reference hides the draft
     assert.strictEqual((yield* view(GetDetail, id)).title, "Jazz")
     editing.failure()
   }).pipe(Effect.provide(services)))
+
+it.effect("applies all request patches to the shared prediction from the same Command", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    yield* GetDetail.get(id)
+    const removing = yield* issue(QR.remove(Instructor, "U"))
+    const seen = yield* watch(GetDetail, id)
+    const editing = yield* issue(
+      QR.patch(Course, "A", { room: "Main" }),
+      GetDetail.patch(id, (d) => new Detail({ ...d, teacher: d.room === "Main" ? tutor : b.teacher })),
+      GetDetail.patch(id, (d) => new Detail({ ...d, title: "Edited" }))
+    )
+    const result = yield* view(GetDetail, id)
+    assert.deepStrictEqual([result.room, result.teacher, result.title], ["Main", tutor, "Edited"])
+    assert.lengthOf(seen, 1)
+    assert.deepStrictEqual((seen[0] as AsyncResult.Success<Detail>).value, result)
+    editing.failure()
+    removing.failure()
+  }).pipe(Effect.provide(services)))
+
+it.effect("discards a mixed Command when a request patch rejects the shared prediction", () =>
+  Effect.gen(function*() {
+    yield* GetDetail.get(id)
+    const seen = yield* watch(GetDetail, id)
+    const exit = yield* Effect.exit(issue(
+      GetDetail.patch(id, (d) => {
+        if (d.seats === 1) throw new Error("rejected")
+        return d
+      }),
+      reserve
+    ))
+    assert.strictEqual(exit._tag, "Failure")
+    assert.isEmpty(seen)
+    const next = yield* issue(reserve)
+    assert.strictEqual((yield* view(GetDetail, id)).seats, 1)
+    next.failure()
+    assert.strictEqual((yield* view(GetDetail, id)).seats, 2)
+  }).pipe(Effect.provide(services)))

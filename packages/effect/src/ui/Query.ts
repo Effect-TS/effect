@@ -6026,9 +6026,10 @@ const buildCache = (
   /** The server value with every patch applied in issue order. A patch that throws is dropped from the entry. */
   const patchedViewOf = (
     entry: Entry,
-    server: AsyncResult.AsyncResult<any, any>
+    server: AsyncResult.AsyncResult<any, any>,
+    preview = false
   ): PatchedView => {
-    const prediction = shared?.optimistic(entry, server)
+    const prediction = shared?.optimistic(entry, server, preview)
     if (prediction) server = prediction
     if (entry.patches.length === 0 || server._tag !== "Success") {
       return { result: server, patched: prediction !== undefined }
@@ -6045,12 +6046,12 @@ const buildCache = (
           value
         )
       } catch {
-        entry.patches = entry.patches.filter((other) => other !== rec)
+        if (!preview) entry.patches = entry.patches.filter((other) => other !== rec)
         continue
       }
       // A later patch must never see a deleted generation from an earlier draft.
       if (entry.def.sharing) {
-        value = shared!.maskPatch(entry, value, previous, rec.run.issue)
+        value = shared!.maskPatch(entry, value, previous, rec.run.issue, preview)
         if (shared!.unavailable(value)) return { result: AsyncResult.initial(server.waiting), patched: true }
       }
     }
@@ -7457,6 +7458,12 @@ const buildCache = (
       }
       return hit
     }
+    // Registration may hydrate entries. Complete it before staging shared predictions.
+    let predictions: Records.Store | undefined
+    for (const patch of optimistic) {
+      if (patch._tag === "RecordPatch") predictions ??= records(patch.record)
+      else register(defOf(patch.query))
+    }
     // First application is all-or-nothing. Stage each entry's patches until
     // every callback has succeeded, including those targeting other entries.
     const drafts = new Map<Entry, {
@@ -7471,7 +7478,7 @@ const buildCache = (
       if (!draft) {
         const server = entry.result
         if (server?._tag !== "Success") return
-        const { result } = patchedViewOf(entry, server)
+        const { result } = patchedViewOf(entry, server, predictions !== undefined)
         if (result._tag !== "Success") return
         draft = {
           patches: [],
@@ -7493,24 +7500,9 @@ const buildCache = (
       draft.patches.push(patch)
       if (!isValidSuccess(entry, draft.value)) draft.invalid = true
     }
-    let recordStart: number | undefined
-    for (const patch of optimistic) {
-      if (patch._tag === "RecordPatch") {
-        records(patch.record)
-        recordStart ??= ++queryCore.sequence.last
-        continue
-      }
-      const def = register(defOf(patch.query))
-      if (patch._tag === "Patch") {
-        const entry = lookup(def, argsKeyOf(patch))
-        if (entry !== undefined) plan(entry, patch)
-      } else {
-        for (const entry of index.get(def.name)?.values() ?? []) plan(entry, patch)
-      }
-    }
     const run: Run = {
       command: runOptions.command,
-      issue: recordStart ?? ++queryCore.sequence.last,
+      issue: ++queryCore.sequence.last,
       targets,
       startSeq: queryCore.sequence.last,
       started: false,
@@ -7518,12 +7510,24 @@ const buildCache = (
       span: undefined,
       entries: new Set()
     }
-    for (const [entry, draft] of drafts) {
-      for (const patch of draft.patches) entry.patches.push({ run, patch, live: true })
-      run.entries.add(entry)
+    const install = () => {
+      for (const patch of optimistic) {
+        if (patch._tag === "RecordPatch") continue
+        const def = defOf(patch.query)
+        if (patch._tag === "Patch") {
+          const entry = lookup(def, argsKeyOf(patch))
+          if (entry !== undefined) plan(entry, patch)
+        } else {
+          for (const entry of index.get(def.name)?.values() ?? []) plan(entry, patch)
+        }
+      }
+      for (const [entry, draft] of drafts) {
+        for (const patch of draft.patches) entry.patches.push({ run, patch, live: true })
+        run.entries.add(entry)
+      }
     }
-    // The record transaction can publish immediately. Install all local patches first.
-    if (recordStart) shared!.issue(recordStart, optimistic, run.entries)
+    if (predictions) predictions.issue(run.issue, optimistic, run.entries, install)
+    else install()
     for (const entry of run.entries) {
       const draft = drafts.get(entry)
       const logKey = logKeyOf(entry)
@@ -7609,7 +7613,7 @@ const buildCache = (
           }
           const skipped = new Set<Entry>()
           const fresh = applyWrites(run, exit.writes, skipped)
-          const retry = recordStart || write || run.recordWrites
+          const retry = predictions || write || run.recordWrites
             ? shared!.finish(run.issue, exit.writes, run.recordWrites)
             : undefined
           if (run.recordWrites) {
@@ -7648,7 +7652,7 @@ const buildCache = (
           for (const entry of run.entries) {
             entry.patches = entry.patches.filter((patch) => patch.run !== run)
           }
-          const retry = recordStart ? shared!.finish(run.issue, undefined) : undefined
+          const retry = predictions?.finish(run.issue, undefined)
           if (retry && !settleOnce) { for (const entry of retry) invalidateEntry(entry) }
           if (exit._tag === "Failure" && !settleOnce) {
             // A failed run may still have landed its server write, so an older answer is no longer the latest.
