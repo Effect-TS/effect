@@ -485,7 +485,7 @@ const watch = (
         write(
           entry.dropPrevious || stored.result?._tag !== "Success"
             ? bound.empty[entry.name]
-            : bound.snapshot(entry, at, AsyncResult.waiting(stored.result), false, { _tag: "Loading" })
+            : bound.snapshot(entry, at, AsyncResult.waiting(stored.result), stored.patched, { _tag: "Loading" })
         )
       }
       if (folds !== undefined) folds.push(fold)
