@@ -4546,7 +4546,13 @@ export const partitionQueue: {
       const passes = yield* Queue.make<Pass, E | Cause.Done>({ capacity })
       const fails = yield* Queue.make<Fail, E | Cause.Done>({ capacity })
 
-      yield* Effect.gen(function*() {
+      // Stop the source once both sides have stopped. One side stopping must not
+      // end the other.
+      const stopped = Effect.andThen(
+        Effect.exit(Queue.await(passes)),
+        Effect.exit(Queue.await(fails))
+      )
+      const run = Effect.gen(function*() {
         while (true) {
           const chunk = yield* pull
           const excluded: Array<Fail> = []
@@ -4574,13 +4580,10 @@ export const partitionQueue: {
           }
           if (passFiber) yield* Fiber.join(passFiber)
         }
-      }).pipe(
-        // Stop the source once both sides have stopped. One side stopping must not
-        // end the other.
-        Effect.raceFirst(Effect.andThen(
-          Effect.exit(Queue.await(passes)),
-          Effect.exit(Queue.await(fails))
-        )),
+      })
+
+      // `stopped` goes first, so that nothing is pulled if it has already settled.
+      yield* Effect.raceFirst(stopped, run).pipe(
         Effect.andThen(Scope.close(sourceScope, Exit.interrupt())),
         Effect.onError((cause) => {
           Queue.failCauseUnsafe(passes, cause)

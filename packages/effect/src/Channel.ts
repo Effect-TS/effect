@@ -8880,8 +8880,10 @@ const runIntoQueueWith = <OutElem, OutErr, OutDone, Env, A>(
   queue: Queue.Queue<A, OutErr | Cause.Done>,
   offer: (value: OutElem) => Effect.Effect<unknown>
 ): Effect.Effect<void, never, Env> =>
-  Effect.uninterruptibleMask((restore) =>
-    runWith(self, (pull) =>
+  Effect.uninterruptibleMask((restore) => {
+    // Starting the channel can already pull its source
+    if (queue.state._tag !== "Open") return Effect.void
+    return runWith(self, (pull) =>
       Effect.andThen(
         Effect.whileLoop({
           while: () => queue.state._tag === "Open",
@@ -8903,7 +8905,7 @@ const runIntoQueueWith = <OutElem, OutErr, OutDone, Env, A>(
           return Effect.void
         })
       )
-  )
+  })
 
 /**
  * Runs a channel and offers each output element into a queue.

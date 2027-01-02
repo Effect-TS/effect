@@ -5456,6 +5456,19 @@ describe("Stream", () => {
         assert.isTrue(finalized)
       }))
 
+    it.effect("does not pull the source when both sides stopped before it started", () =>
+      Effect.gen(function*() {
+        const input = yield* Queue.unbounded<number>()
+        const [evens, odds] = yield* Stream.fromQueue(input).pipe(
+          Stream.partition((n) => n % 2 === 0 ? Result.succeed(n) : Result.fail(n))
+        )
+        // Start both sides and stop them right away.
+        yield* Effect.scoped(Effect.all([Stream.toPull(evens), Stream.toPull(odds)]))
+        yield* Queue.offerAll(input, [1, 2, 3])
+        yield* TestClock.adjust("1 second")
+        assert.strictEqual(yield* Queue.size(input), 3)
+      }))
+
     it.effect("errors", () =>
       Effect.gen(function*() {
         const { result1, result2 } = yield* pipe(
@@ -6782,6 +6795,20 @@ describe("Stream", () => {
         assert.isAtMost(pulled, 2)
         assert.isTrue(finalized)
         assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
+      }))
+
+    it.effect("does not start the stream when the queue has already ended", () =>
+      Effect.gen(function*() {
+        const input = yield* Queue.unbounded<number>()
+        yield* Queue.offerAll(input, [1, 2, 3])
+        const output = yield* Queue.unbounded<number, Cause.Done>()
+        yield* Queue.end(output)
+        // `merge` pulls its sources as soon as it starts.
+        yield* Stream.fromQueue(input).pipe(
+          Stream.merge(Stream.never),
+          Stream.runIntoQueue(output)
+        )
+        assert.strictEqual(yield* Queue.size(input), 3)
       }))
   })
 
