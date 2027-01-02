@@ -152,8 +152,7 @@ const readTemplate = (options: Context, name: string): Template => {
     lint: "effect-tsgo oxlint && dprint check",
     format: "dprint fmt"
   })
-
-  if (name === "starter") scripts.check = [scripts.typecheck, scripts.lint, scripts.test].join(" && ")
+  scripts.check = [scripts.typecheck, scripts.lint, scripts.test].filter(Boolean).join(" && ")
 
   if (target === "terminal" && "@effect/ui-devtools" in dependencies) scripts.devtools = "effect-ui-devtools"
   checkDependencies(options, name, files, manifest)
@@ -430,7 +429,7 @@ This app is built with Effect UI (\`effect/ui\`). The installed \`effect\` packa
 
 Read them before writing Effect UI code, rather than relying on other sources.
 
-After a change, run \`typecheck\` and \`lint\`.${
-    tests ? " Run `test` to check behavior." : ""
-  } Use \`format\` to fix formatting.
+After a change, run \`check\` for ${
+    tests ? "types, lint and tests" : "types and lint"
+  }. Use \`format\` to fix formatting.
 `

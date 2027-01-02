@@ -130,15 +130,8 @@ const readme = (
       : "",
     "src/styles.css" in files ? "Edit [`src/styles.css`](src/styles.css) to change the styles." : "",
     "## Check your changes",
-    template.name === "starter"
-      ? `Run ${run("check")} for types, lint and tests. To run only the tests, use ${run("test")}.
-
-- Use a [Story](src/App.story.test.ts) to check the model. Send messages and resolve the Command by hand.
-- Use a [Scene](src/App.scene.test.ts) to catch broken labels, bindings and rendering. Type and submit through the view, then decide when the reply arrives.
-- Use a [Play](src/App.play.test.ts) to test the whole interaction. It mounts the filled case on TestHost and runs the real Command with a Layer that skips the delay.`
-      : test && "test" in scripts
-      ? `Run ${run("test")} for the test suite. Start with [\`${test}\`](${test}).`
-      : "",
+    `Run ${run("check")} for ${"test" in scripts ? "types, lint and tests" : "types and lint"}.`,
+    test && "test" in scripts ? `Run ${run("test")} for the test suite. Start with [\`${test}\`](${test}).` : "",
     `Run ${run("typecheck")} to check types and ${run("lint")} to check lint rules and formatting. Use ${
       run("format")
     } to format files.`,
@@ -161,6 +154,10 @@ const readme = (
   if (template.name === "starter") {
     sections.push(
       "Open `/__workbench/App/filled` and click **Say hello**, then **Retry**. Select **loading** to inspect the pending state for as long as you like.",
+      "## Choose a test",
+      `- Use a [Story](src/App.story.test.ts) to check the model. Send messages and resolve the Command by hand.
+- Use a [Scene](src/App.scene.test.ts) to catch broken labels, bindings and rendering. Type and submit through the view, then decide when the reply arrives.
+- Use a [Play](src/App.play.test.ts) to test the whole interaction. It mounts the filled case on TestHost and runs the real Command with a Layer that skips the delay.`,
       "## Try it",
       "Change the greeting in `src/Greeter.ts` to say “Welcome”. Run " + run("test") +
         " and see which test notices. Update its expectation and the success case to match.",

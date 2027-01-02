@@ -35,7 +35,7 @@ pnpm create effect-ui my-app --example routing --package-manager pnpm
 
 Each project includes the following files and scripts.
 
-- `typecheck`, `lint` and `format` scripts, plus `test` when the project includes tests.
+- `typecheck`, `lint` and `format` scripts, plus `test` when the project includes tests. `check` runs them all except `format`.
 - A README with launch commands, files to edit and checks for your project.
 - `.oxlintrc.json`: the rules Effect itself is linted with, and the Effect rules of [`@effect/tsgo`](https://github.com/Effect-TS/tsgo).
 - `dprint.json`: Effect's formatting, which puts each step of a long `pipe` or method chain on its own line.
