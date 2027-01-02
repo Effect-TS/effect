@@ -9145,7 +9145,7 @@ export const transduce: {
           return done ? Cause.done() : upstreamUntilDone
         })
         const pull = Effect.map(
-          Effect.suspend(() => sink.transform(upstreamWithLeftover, scope)),
+          Effect.suspend(() => runSink(sink, upstreamWithLeftover, scope)),
           ([value, leftover_]) => {
             leftover = leftover_
             return Arr.of(value)
