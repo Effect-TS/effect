@@ -108,6 +108,7 @@ export const controlledInstance = (
 export interface PaintState {
   readonly model: unknown
   readonly queries?: Component.Results | undefined
+  readonly shared?: Component.SharedRecord | undefined
   readonly props?: unknown
 }
 
@@ -1245,6 +1246,7 @@ const paintCore = (
           } else {
             if (Object.hasOwn(recorded, "props")) inst.props = recorded.props
             inst.results = recorded.queries
+            inst.recordedShared = recorded.shared
           }
           return {
             model: recorded!.model,

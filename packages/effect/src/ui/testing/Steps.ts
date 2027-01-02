@@ -447,7 +447,9 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    * When the component had a value for `provider`, given before or the
    * default of a required read, and this one differs, each `onChange` its
    * `reads` lists for `provider` sends its message, and the step is a
-   * message step. A first value of an optional provider sends nothing: in an
+   * message step. Even a silent change requires earlier events and sends
+   * to be acknowledged. Supplying a value never settles a pending Command.
+   * A first value of an optional provider sends nothing. In an
    * app the provider is found once, when the reader mounts. The test never
    * runs `provider`'s `update`: what the component sends it must be
    * acknowledged with `sent`, and a send to an optional provider with no value

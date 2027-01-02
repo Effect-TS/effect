@@ -481,27 +481,26 @@ const sharedBefore = (
 }
 
 /**
- * The `onChange` messages a new value of `provider` sends: one for each entry of the story's component
- * that reads it with an `onChange`, when the value it read before differs. A first value of an
- * optional provider sends nothing, since the runtime never sees a provider appear.
+ * A change to a value the component already read, with its optional message.
+ * A first supply and an equal value both leave the step in setup.
  *
  * @internal
  */
-export const sharedMessages = (
+export const sharedChange = (
   story: State<any, any, any, any>,
   provider: Component.Shared.Provider,
   value: unknown
-): ReadonlyArray<unknown> => {
-  const messages: Array<unknown> = []
+): { readonly message: unknown } | undefined => {
   const key = sharedReads.keyOf(provider)
-  for (const read of sharedReads.readsOf(story.component.definition)) {
-    if (read.onChange === undefined || read.key !== key) continue
-    const before = sharedBefore(story, read)
-    if (before !== undefined && !sharedEqual(before.value, value)) {
-      messages.push(read.onChange(value))
-    }
-  }
-  return messages
+  const reads = sharedReads.readsOf(story.component.definition)
+  // Aliases can have at most one onChange between them.
+  const read = reads.find((read) => read.key === key && read.onChange !== undefined) ??
+    reads.find((read) => read.key === key)
+  if (read === undefined) return undefined
+  const before = sharedBefore(story, read)
+  return before !== undefined && !sharedEqual(before.value, value)
+    ? { message: read.onChange?.(value) }
+    : undefined
 }
 
 const collectedGiven = new WeakMap<object, ReadonlyArray<unknown>>()

@@ -1403,6 +1403,9 @@ const formatEntry = (entry: MessageLog.Entry): string => {
       return `${head} ${entry.name} (${entry.reason})`
     case "SendDropped":
       return `${head} ${entry.owner}`
+    case "SharedChanged":
+    case "SharedReleased":
+      return `${head} ${entry.name} #${entry.source}`
     case "FetchStarted":
       return `${head} ${entry.query} ${entry.logKey} (${entry.trigger}${entry.empty ? ", empty" : ""}${
         entry.restart ? ", restart" : ""

@@ -44,10 +44,11 @@ import * as AtomRegistry from "../reactivity/AtomRegistry.ts"
 import * as Schema from "../Schema.ts"
 import * as Command from "./Command.ts"
 import type * as Component from "./Component.ts"
+import { sharedEqual } from "./internal/equal.ts"
 import { follow } from "./internal/fork.ts"
 import * as Kernel from "./internal/kernel.ts"
 import { noop } from "./internal/noop.ts"
-import { noReports } from "./internal/shared.ts"
+import { noReports, readsOf } from "./internal/shared.ts"
 import * as sharedRun from "./internal/sharedRun.ts"
 
 /**
@@ -107,7 +108,8 @@ export interface Writable<in out Name extends string, in out R, in out W> extend
  *
  * `name` names the provider in the log and in `Story`'s `shared` step, and
  * prefixes the Commands `${name}.set` and `${name}.refresh`. `schema`
- * encodes the value in a reader's `Update`. Without one, and always for the
+ * encodes the value in `SharedChanged` and a reader's `Update`.
+ * The log records each change even without `onChange`. Without a schema, and always for the
  * `set` args (an Atom may take a different type from the one it reads),
  * values are encoded as `MessageLog.structural` does.
  *
@@ -155,7 +157,8 @@ export const share: {
     {},
     (registry) => registry.refresh(atom)
   )
-  const key = keyFor(name, options.schema, () => atom, () => atom)
+  const member: Member = { atom }
+  const key = keyFor(name, options.schema, () => member, () => atom)
   key.atom = atom
   key.refresh = () => Refresh.make()
   if (Atom.isWritable(atom)) {
@@ -223,11 +226,10 @@ export interface WritableFamily<
  * member, as `$.props` holds the old props.
  *
  * `family` must return the same Atom for an equal argument, as
- * `Atom.family` does. `set(arg, value)` and `refresh(arg)` put `arg` in
- * their args, encoded as `MessageLog.structural` does, so the log shows
- * which member was written. A reader lists a family at most once: to read
- * two members, share the `Atom.family` again under another name. Otherwise
- * it behaves as `share`.
+ * `Atom.family` does. The log encodes the member argument with
+ * `MessageLog.structural` for reads, `set(arg, value)` and `refresh(arg)`.
+ * A reader lists a family at most once. To read two members, share the
+ * `Atom.family` again under another name. Otherwise it behaves as `share`.
  *
  * **Example** (One view per todo, picked by id)
  *
@@ -306,12 +308,13 @@ export const family: {
       at.model = reader.model
       at.props = reader.props
       try {
-        at.atom = family(at.select(reader.model, reader.props))
+        at.arg = at.select(reader.model, reader.props)
+        at.atom = family(at.arg)
       } catch (error) {
         at.atom = failed(reader, error)
       }
     }
-    return at.atom
+    return at.atom && at as Member
   }
   const twice = (reader: string) =>
     new Error(
@@ -347,7 +350,7 @@ export const family: {
         reader.reselect = () => {
           before?.()
           const was = at!.atom
-          if (pick(reader, at!) !== was) sharedRun.rebind(reader)
+          if (pick(reader, at!)?.atom !== was) sharedRun.rebind(reader)
         }
       }
       return pick(reader, at)
@@ -366,10 +369,17 @@ export const family: {
   return key
 }
 
+/** The Atom a reader reads, and the argument that picked it from a family. */
+interface Member {
+  readonly atom: Atom.Atom<any>
+  readonly arg?: unknown
+}
+
 interface Pick {
   readonly select: (model: unknown, props: unknown) => unknown
   model: unknown
   props: unknown
+  arg?: unknown
   atom: Atom.Atom<any> | undefined
 }
 
@@ -384,11 +394,11 @@ const write = (
       (registry) => (f(registry, args), noop)
     ) as any)
 
-// A key whose reader reads `atomOf(reader)` in its own registry.
+// A key whose reader reads the Atom of `memberOf(reader)` in its own registry.
 const keyFor = (
   name: string,
   schema: Schema.Codec<any, any> | undefined,
-  atomOf: (reader: Kernel.Instance) => Atom.Atom<any> | undefined,
+  memberOf: (reader: Kernel.Instance) => Member | undefined,
   peekAtom: (
     definition: Component.Definition.Any,
     model: unknown,
@@ -400,7 +410,7 @@ const keyFor = (
     Kernel.Tree,
     WeakMap<AtomRegistry.AtomRegistry, Map<Atom.Atom<any>, Kernel.Instance>>
   >()
-  return {
+  const key: Component.SharedKey.Any = {
     name,
     sharesSchema: schema,
     receives: Schema.Never,
@@ -410,8 +420,9 @@ const keyFor = (
       return { value: registry.get(peekAtom(definition, model, props)) }
     },
     "~provider": (reader) => {
-      const atom = atomOf(reader)
-      if (atom === undefined) return undefined
+      if (reader.tree.host.inert) return recordedIn(key, reader)
+      const member = memberOf(reader)
+      if (member === undefined) return undefined
       // Read the registry from the services the reader's Commands run with, skipping Layers still building.
       // Rebind once such a Layer is ready, or when the reader's own keyed Layer is replaced.
       if (!swapping.has(reader)) {
@@ -454,27 +465,51 @@ const keyFor = (
       }
       let byAtom = byRegistry.get(registry)
       if (byAtom === undefined) byRegistry.set(registry, byAtom = new Map())
-      let provider = byAtom.get(atom)
+      let provider = byAtom.get(member.atom)
       if (provider === undefined) {
         // Opened here rather than in `bindAll`, so an Atom that throws fails this reader, not its parent.
         try {
-          provider = providerIn(name, reader.tree, registry, atom, byAtom)
+          provider = providerIn(key, reader.tree, registry, member, byAtom)
         } catch (error) {
           return failed(reader, error)
         }
-        byAtom.set(atom, provider)
+        byAtom.set(member.atom, provider)
       }
       return provider
     }
+  }
+  return key as Component.SharedKey.Any & Record<string, unknown>
+}
+
+// A painted copy reads the recorded value, or peeks the Atom without one, and never subscribes.
+const recordedIn = (key: Component.SharedKey.Any, reader: Kernel.Instance): Kernel.Instance | undefined => {
+  const bound = (reader.reading as sharedRun.Reading).providers.get(key)
+  if (bound !== undefined) return bound
+  const definition = (reader.component as unknown as Component.Any).definition
+  const name = readsOf(definition).find((read) => read.key === key)!.name
+  const recorded = reader.recordedShared
+  try {
+    const held = recorded !== undefined && Object.hasOwn(recorded, name)
+      ? { value: recorded[name] }
+      : key["~peek"]!(reader.tree.context!, definition, reader.model, reader.props)
+    return held && {
+      tree: reader.tree,
+      path: key.name,
+      component: { definition: key },
+      providing: { value: held.value, readers: new Set() }
+    } as unknown as Kernel.Instance
+  } catch (error) {
+    return failed(reader, error)
   }
 }
 
 // The synthetic provider stays subscribed until its last reader leaves.
 const providerIn = (
-  name: string,
+  key: Component.SharedKey.Any,
   tree: Kernel.Tree,
   registry: AtomRegistry.AtomRegistry,
-  atom: Atom.Atom<any>,
+  // A family reader's member changes as it picks another, so its fields are read once here.
+  { arg, atom }: Member,
   providers: Map<Atom.Atom<any>, Kernel.Instance>
 ): Kernel.Instance => {
   const providing: sharedRun.Providing = {
@@ -482,6 +517,7 @@ const providerIn = (
     readers: new Readers(() => {
       close()
       providers.delete(atom)
+      tree.log?.(provider, { _tag: "SharedReleased", arg })
     }),
     seq: undefined,
     round: false,
@@ -490,17 +526,18 @@ const providerIn = (
   }
   const provider = {
     tree,
-    path: name,
+    path: key.name,
     closed: false,
     providing,
-    component: {
-      definition: { name, shares: () => registry.get(atom) }
-    }
+    component: { definition: key }
   } as unknown as Kernel.Instance
-  const close = registry.subscribe(
-    atom,
-    () => follow(tree)(() => sharedRun.sync(provider, undefined, undefined))
-  )
+  const record = (value: unknown) => tree.log?.(provider, { _tag: "SharedChanged", arg, value })
+  const close = registry.subscribe(atom, (value) => {
+    if (!sharedEqual(providing.value, value)) {
+      follow(tree)(() => sharedRun.deliver(provider, value, record(value)))
+    }
+  })
+  record(providing.value)
   return provider
 }
 
