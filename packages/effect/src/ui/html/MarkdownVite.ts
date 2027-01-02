@@ -38,6 +38,7 @@ import { createHash } from "node:crypto"
 import * as path from "node:path"
 import * as Effect from "../../Effect.ts"
 import * as PathFilter from "../../PathFilter.ts"
+import { cssProperty } from "./internal/cssProperty.ts"
 import { checkOptions, hasFrontmatter, parseDocument } from "./internal/markdown.ts"
 import * as Markdown from "./Markdown.ts"
 import * as MarkdownParser from "./MarkdownParser.ts"
@@ -58,8 +59,9 @@ type Lines = ReadonlyArray<ReadonlyArray<readonly [text: string, style: Style]>>
  * `highlight` may return lines of text and style pairs synchronously or
  * asynchronously. Return a class name for your own stylesheet, a record of
  * trusted CSS declarations for Vite to bundle, or an empty string for plain
- * text. Return `undefined` to skip a block. The text must match the code
- * exactly when lines are joined with a newline.
+ * text. Property names can be camelCase, as in `.style`, or kebab-case.
+ * Return `undefined` to skip a block. The text must match the code exactly
+ * when lines are joined with a newline.
  *
  * `positions` adds the source position of every block and list item to the
  * emitted document, for example to link a section to its lines in a repository.
@@ -228,14 +230,11 @@ export const markdown = (options: Options = {}): Plugin => {
     },
     transform(source, id) {
       if (!id.endsWith(".md")) return
-      if (highlight === undefined) return compile(source, id)
       const cached = cache.get(id)
       if (cached?.source === source) return cached.result
-      const result = compile(source, id).catch((error) => {
-        if (cache.get(id)?.result === result) cache.delete(id)
-        throw error
-      })
+      const result = compile(source, id)
       cache.set(id, { source, result })
+      result.catch(() => cache.delete(id))
       return result
     }
   }
@@ -247,7 +246,7 @@ const className = (style: Style, styles: Map<string, string>): string => {
   if (typeof style === "string") return style
   const declarations = Object.keys(style).sort()
     .filter((key) => style[key] !== undefined)
-    .map((key) => `${key}:${style[key]}`).join(";")
+    .map((key) => `${cssProperty(key)}:${style[key]}`).join(";")
   if (!declarations) return ""
   let name = styles.get(declarations)
   if (name === undefined) {

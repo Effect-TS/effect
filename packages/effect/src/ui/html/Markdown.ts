@@ -31,6 +31,7 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as Data from "../../Data.ts"
 import * as Effect from "../../Effect.ts"
 import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
@@ -673,47 +674,39 @@ export const encodeDocument: (document: Document) => DocumentEncoded = Schema
  * @category errors
  * @since 4.2.4
  */
-export class HighlightError extends Error {
-  readonly _tag = "HighlightError"
+export class HighlightError extends Data.TaggedError("HighlightError")<{
   readonly codeBlock: CodeBlock
-
-  constructor(codeBlock: CodeBlock) {
-    const line = codeBlock.position?.start.line
-    super(`Highlighted text differs from the original code block${line === undefined ? "" : ` at line ${line}`}.`)
-    this.codeBlock = codeBlock
+}> {
+  override get message() {
+    const line = this.codeBlock.position?.start.line
+    return `Highlighted text differs from the original code block${line === undefined ? "" : ` at line ${line}`}.`
   }
 }
 
-const withTokens = (block: CodeBlock, lines: HighlightedLines | undefined): CodeBlock | HighlightError => {
-  const classes = new Map<string, number>()
-  const runs: Array<number> = []
-  let offset = 0
-  if (lines !== undefined) {
-    for (let i = 0; i < lines.length; i++) {
-      if (i > 0) {
-        if (block.value[offset++] !== "\n") return new HighlightError(block)
-        if (runs.length === 0) runs.push(1, 0)
-        else runs[runs.length - 2]++
-      }
-      for (const [text, name] of lines[i]) {
-        if (!text) continue
-        if (!block.value.startsWith(text, offset)) return new HighlightError(block)
-        offset += text.length
-        let index = 0
-        if (name) {
-          index = classes.get(name) ?? classes.size + 1
-          classes.set(name, index)
-        }
-        if (runs[runs.length - 1] === index) runs[runs.length - 2] += text.length
-        else runs.push(text.length, index)
-      }
-    }
-    if (offset !== block.value.length) return new HighlightError(block)
-  }
-  if (classes.size > 0) return { ...block, tokens: { classes: Array.from(classes.keys()), runs } }
-  if (!block.tokens) return block
+const withTokens = (
+  block: CodeBlock,
+  lines: HighlightedLines | undefined
+): Effect.Effect<CodeBlock, HighlightError> => {
   const { tokens: _, ...plain } = block
-  return plain
+  if (lines === undefined) return Effect.succeed(plain)
+  const classes: Array<string> = []
+  const runs: Array<number> = []
+  let text = ""
+  const add = (part: string, index: number) => {
+    text += part
+    if (runs[runs.length - 1] === index) runs[runs.length - 2] += part.length
+    else runs.push(part.length, index)
+  }
+  lines.forEach((line, i) => {
+    // A newline joins the preceding run.
+    if (i > 0) add("\n", runs[runs.length - 1] ?? 0)
+    for (const [part, name] of line) {
+      // `push` returns the new length, which is the one-based index.
+      if (part) add(part, name ? classes.indexOf(name) + 1 || classes.push(name) : 0)
+    }
+  })
+  if (text !== block.value) return Effect.fail(new HighlightError({ codeBlock: block }))
+  return Effect.succeed(classes.length > 0 ? { ...plain, tokens: { classes, runs } } : plain)
 }
 
 /**
@@ -735,27 +728,24 @@ export const highlight = <E, R>(
   document: Document,
   f: (codeBlock: CodeBlock) => Effect.Effect<HighlightedLines | undefined, E, R>
 ): Effect.Effect<Document, E | HighlightError, R> => {
-  const visit = (nodes: ReadonlyArray<Block>): Effect.Effect<Array<Block>, E | HighlightError, R> =>
-    Effect.forEach(nodes, (block): Effect.Effect<Block, E | HighlightError, R> => {
-      switch (block._tag) {
-        case "CodeBlock":
-          return Effect.flatMap(f(block), (lines) => {
-            const result = withTokens(block, lines)
-            return result._tag === "HighlightError" ? Effect.fail(result) : Effect.succeed(result)
-          })
-        case "Blockquote":
-        case "Island":
-          return Effect.map(visit(block.blocks), (blocks) => ({ ...block, blocks }))
-        case "List":
-          return Effect.map(
-            Effect.forEach(block.items, (item) => Effect.map(visit(item.blocks), (blocks) => ({ ...item, blocks }))),
-            (items) => ({ ...block, items })
-          )
-        default:
-          return Effect.succeed(block)
-      }
-    })
-  return Effect.map(visit(document.blocks), (blocks) => ({ blocks }))
+  const visit = <N extends { readonly blocks: ReadonlyArray<Block> }>(
+    node: N
+  ): Effect.Effect<N, E | HighlightError, R> =>
+    Effect.map(Effect.forEach(node.blocks, visitBlock), (blocks) => ({ ...node, blocks }))
+  const visitBlock = (block: Block): Effect.Effect<Block, E | HighlightError, R> => {
+    switch (block._tag) {
+      case "CodeBlock":
+        return Effect.flatMap(f(block), (lines) => withTokens(block, lines))
+      case "Blockquote":
+      case "Island":
+        return visit(block)
+      case "List":
+        return Effect.map(Effect.forEach(block.items, visit), (items) => ({ ...block, items }))
+      default:
+        return Effect.succeed(block)
+    }
+  }
+  return visit(document)
 }
 
 /**
@@ -964,29 +954,27 @@ const textAlign = {
   Right: "right"
 } as const
 
-// Reject the entire encoding on a bad run. Positive integer lengths bound
-// the number of nodes by the length of the original text.
-const decodeRuns = <A>(
-  { tokens, value }: CodeBlock,
-  render: (text: string, name: string) => A
-): Array<A> | undefined => {
-  if (!tokens) return
+// A bad run makes the whole block plain. Positive integer lengths bound the
+// number of nodes by the length of the original text.
+const decodeRuns = ({ tokens, value }: CodeBlock): HighlightedLines[number] => {
+  const plain = [[value, ""]] as const
+  if (!tokens) return plain
   const { classes, runs } = tokens
-  const out: Array<A> = []
+  const out: Array<readonly [string, string]> = []
   let start = 0
   for (let i = 0; i < runs.length; i += 2) {
     const end = start + runs[i]
     const index = runs[i + 1]
     const name = index === 0 ? "" : classes[index - 1]
-    if (!Number.isInteger(end) || end <= start || end > value.length || name === undefined) return
-    out.push(render(value.slice(start, end), name))
+    if (!Number.isInteger(end) || end <= start || end > value.length || name === undefined) return plain
+    out.push([value.slice(start, end), name])
     start = end
   }
-  return start === value.length ? out : undefined
+  return start === value.length ? out : plain
 }
 
 const renderCode = <Msg>(h: Html.H<Msg>, block: CodeBlock) =>
-  h.code.children(decodeRuns(block, (text, name) => name ? h.span.class(name).children(text) : text) ?? block.value)
+  h.code.children(decodeRuns(block).map(([text, name]) => name ? h.span.class(name).children(text) : text))
 
 /**
  * Renders a memoized `code` element with a span per styled run. Wrap it in
@@ -1010,8 +998,7 @@ export const code = <Msg>(h: Html.H<Msg>, block: CodeBlock): View.Node<Msg> => h
  */
 export const codeLines = (block: CodeBlock): HighlightedLines => {
   const lines: Array<Array<readonly [string, string]>> = [[]]
-  const runs = decodeRuns(block, (text, name) => [text, name] as const) ?? [[block.value, ""]]
-  for (const [text, name] of runs) {
+  for (const [text, name] of decodeRuns(block)) {
     const parts = text.split("\n")
     for (let i = 0; i < parts.length; i++) {
       if (i > 0) lines.push([])

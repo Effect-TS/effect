@@ -40,7 +40,7 @@ describe("markdown", () => {
       highlight: () => [[
         ["a", { color: "red", "font-weight": "bold", background: undefined }],
         ["b", "owned"],
-        ["c", { "font-weight": "bold", color: "red" }]
+        ["c", { fontWeight: "bold", color: "red" }]
       ]]
     })
     const result = await plugin.transform(lines("```", "abc", "```"), "post.md")
