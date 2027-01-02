@@ -224,6 +224,9 @@ const pendingField = (row: Row, key: string) => {
   return false
 }
 
+const revisionOf = ({ row, values }: Offer): Revision | undefined =>
+  row.record.revision ? values.get(row.record.revision) : undefined
+
 const predict = (patch: Patch, key: string, current: any) => {
   if (!patch.changes) return deleted
   if (!Object.hasOwn(patch.changes, key)) return current
@@ -595,7 +598,7 @@ const makeStore = (host: Host) => {
     const accept = (offer: Offer) => {
       const { row, values, start, write, creation, promotion } = offer
       const { record, facts } = row
-      const rev: Revision | undefined = record.revision ? values.get(record.revision) : undefined
+      const rev = revisionOf(offer)
       const floor = row.floor
       if (start < row.barrier || row.removed && !creation) {
         stale(offer)
@@ -620,6 +623,17 @@ const makeStore = (host: Host) => {
         for (const [key, value] of values) {
           if (pendingField(row, key) && !Equal.equals(facts.get(key)?.value, value)) {
             held.add(key)
+            // The floor cannot advance until settlement. Order competing
+            // responses against the best evidence waiting for this field.
+            const prior = row.parked.get(key)
+            if (prior) {
+              const previous = revisionOf(prior)
+              if (rev !== undefined && rev === previous && !Equal.equals(prior.values.get(key), value)) {
+                problem(record.name + " has conflicting data at the same revision")
+              }
+              if (previous !== undefined && (rev === undefined || rev <= previous)) continue
+              if (rev === undefined && start < prior.start) continue
+            }
             row.parked.set(key, offer)
           }
         }
@@ -639,6 +653,9 @@ const makeStore = (host: Host) => {
         const same = old && Equal.equals(old.value, value)
         if (held.has(key) && old) continue
         const identity = record.keys.includes(key)
+        // Keys are revision-independent, but a late read must still respect
+        // the observation time and deadline of the winning response.
+        if (identity && old && !write && old.commit > start) continue
         if (old && !identity) {
           const equalRevision = rev !== undefined && rev === old.revision
           if (!same && equalRevision && !old.predicted) {
@@ -918,6 +935,13 @@ const makeStore = (host: Host) => {
           if (pendingField(row, key)) continue
           row.parked.delete(key)
           if (offer.source?.entry.removed) continue
+          // A void success has no comparable revision. A read that predates
+          // its promotion cannot certify the revision either.
+          const fact = row.facts.get(key)
+          if (fact?.predicted && fact.commit > offer.start) {
+            if (offer.source) tx.retry.add(offer.source.entry)
+            continue
+          }
           let values = released.get(offer)
           if (!values) released.set(offer, values = new Map())
           values.set(key, offer.values.get(key))
@@ -925,20 +949,18 @@ const makeStore = (host: Host) => {
         const blocked = new Set(row.parked.values())
         for (const [offer, values] of released) {
           const revision = row.record.revision
-          if (!writes) {
-            // Recheck the revision with its still-pending siblings. Once
-            // they settle it can also certify facts from this same response.
-            if (revision && offer.values.has(revision)) {
-              for (const [key, value] of offer.values) {
-                const fact = row.facts.get(key)
-                if (
-                  key === revision || row.parked.get(key) === offer ||
-                  fact?.start === offer.start && Equal.equals(fact.value, value)
-                ) values.set(key, value)
-              }
+          // A read can outrank even a successful Command. Recheck its
+          // revision with still-pending siblings and matching source facts.
+          if (revision && offer.values.has(revision)) {
+            for (const [key, value] of offer.values) {
+              const fact = row.facts.get(key)
+              if (
+                key === revision || row.parked.get(key) === offer ||
+                fact?.start === offer.start && Equal.equals(fact.value, value)
+              ) values.set(key, value)
             }
-            tx.accept({ ...offer, values })
           }
+          tx.accept({ ...offer, values })
           if (offer.source && !blocked.has(offer) && !covered.has(row)) tx.retry.add(offer.source.entry)
         }
       }

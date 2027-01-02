@@ -298,10 +298,13 @@ it.effect("keeps a successful void change through an overlapping response", () =
       Effect.forkScoped
     )
     yield* Deferred.await(started)
-    ;(yield* issue(reserve)).success()
+    const reservation = yield* issue(reserve)
+    yield* QR.observe(Course, Availability, { ...id, seats: 0, version: 2 })
+    reservation.success()
     yield* Deferred.succeed(done, undefined)
     assert.strictEqual((yield* Fiber.join(fiber))[0].seats, 1)
-    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+    const [row] = yield* view(Schedule, {})
+    assert.deepStrictEqual([row.seats, row.version], [1, 1])
     assert.isTrue((yield* TestQuery.entry(Schedule, {}))!.stale)
   }).pipe(Effect.provide(services)))
 
@@ -1129,3 +1132,57 @@ it.effect("holds a shared revision until both observed fields can be reconciled"
     assert.strictEqual(resolved.version, 2)
     assert.isFalse((yield* TestQuery.entry(Schedule, {}))!.stale)
   }).pipe(Effect.provide(services)))
+
+it.effect("preserves the highest observed revision when two responses wait on one pending field", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const reservation = yield* issue(reserve)
+    yield* QR.observe(Course, Availability, { ...id, seats: 0, version: 3 })
+    yield* QR.observe(Course, Availability, { ...id, seats: 1, version: 2 })
+    reservation.failure()
+    const [row] = yield* view(Schedule, {})
+    assert.deepStrictEqual([row.seats, row.version], [0, 3])
+  }).pipe(Effect.provide(services)))
+
+it.effect("a newer query revision survives an older Command confirmation", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const reservation = yield* issue(reserve)
+    yield* VersionedSeats.get({}).pipe(
+      Effect.provide(VersionedSeats.toLayer(() => Effect.succeed({ ...id, seats: 0, version: 3 })))
+    )
+    reservation.success(confirm(1, 2))
+    const [row] = yield* view(Schedule, {})
+    assert.deepStrictEqual([row.seats, row.version], [0, 3])
+    assert.strictEqual((yield* view(VersionedSeats, {})).seats, 0)
+  }).pipe(Effect.provide(services)))
+
+it.effect("an unchanged late response cannot shorten a fresh schedule's identity evidence", () =>
+  Effect.gen(function*() {
+    class Slow extends Query.Service<Slow>()("Slow", {
+      success: Schema.Array(Card),
+      staleTime: 0,
+      sharing: { projections: [cards] }
+    }) {}
+    const cache = yield* makeCache()
+    const started = yield* Deferred.make<void>()
+    const response = yield* Deferred.make<ReadonlyArray<typeof Card.Type>>()
+    const read = yield* cache.get(
+      Query.defOf(Slow),
+      {},
+      () => Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response)),
+      undefined
+    ).pipe(Effect.forkScoped)
+    yield* Deferred.await(started)
+    yield* cache.get(Query.defOf(Schedule), {}, () => Effect.succeed([a]), undefined)
+    yield* Deferred.succeed(response, [a])
+    yield* Fiber.join(read)
+    let calls = 0
+    const card = yield* cache.get(Query.defOf(GetCard), id, () =>
+      Effect.sync(() => {
+        calls++
+        return a
+      }), undefined)
+    assert.strictEqual(card.title, a.title)
+    assert.strictEqual(calls, 0)
+  }))
