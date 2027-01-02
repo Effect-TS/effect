@@ -76,20 +76,23 @@ export interface SchemaOptions<A> {
 }
 
 /**
- * Configures the lengths generated and preserved during shrinking by {@link array}.
+ * Configures length bounds and element uniqueness for {@link array}.
  *
  * **Details**
  *
  * `minLength` defaults to zero. Generation grows with `size`, honors `minLength` even at size zero, and is capped by
  * `maxLength` when provided. Both bounds must be integers between zero and 4294967295, with `minLength <= maxLength`.
+ * `uniqueBy` selects a key for each element. Generated arrays and shrink candidates have distinct keys under
+ * Effect equality. Generation discards the array if an element exhausts its collision retries.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export interface ArrayOptions {
+export interface ArrayOptions<A = unknown> {
   readonly minLength?: number | undefined
   readonly maxLength?: number | undefined
+  readonly uniqueBy?: ((value: A) => unknown) | undefined
 }
 
 /**
@@ -556,14 +559,14 @@ export function Constant<const A>(value: A): Arbitrary<A> {
  * }
  * ```
  *
- * @see {@link ArrayOptions} for length bounds
+ * @see {@link ArrayOptions} for length bounds and element uniqueness
  * @see {@link all} for fixed tuples and records of Arbitraries
  * @see {@link schema} for deriving arrays described by Schema
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary<Array<A>> = Internal.array
+export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions<A>) => Arbitrary<Array<A>> = Internal.array
 
 /**
  * Transforms every generated value and its shrink candidates.
