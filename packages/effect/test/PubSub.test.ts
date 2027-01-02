@@ -993,6 +993,78 @@ describe("PubSub", () => {
       assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 2), [0, 1])
     }))
 
+  it.effect("end delivers returned messages to waiting takes before the final message", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const subscription = yield* PubSub.subscribe(pubsub)
+      yield* PubSub.publishAll(pubsub, [1, 2])
+      const interrupted = yield* Effect.forkChild(PubSub.takeBetween(subscription, 3, 3), {
+        startImmediately: true
+      })
+      const first = yield* Effect.forkChild(
+        PubSub.take(subscription).pipe(Effect.tap(() => PubSub.end(pubsub, 0))),
+        { startImmediately: true }
+      )
+      const second = yield* Effect.forkChild(PubSub.take(subscription), { startImmediately: true })
+      yield* Fiber.interrupt(interrupted)
+      assert.strictEqual(yield* Fiber.join(first), 1)
+      assert.strictEqual(yield* Fiber.join(second), 2)
+      assert.strictEqual(yield* PubSub.take(subscription), 0)
+    }))
+
+  it.effect("takeBetween does not return the final message when interrupted", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const subscription = yield* PubSub.subscribe(pubsub)
+      const batch = yield* Effect.forkChild(PubSub.takeBetween(subscription, Infinity, Infinity), {
+        startImmediately: true
+      })
+      yield* PubSub.publish(pubsub, 0)
+      yield* PubSub.end(pubsub, 0)
+      yield* Fiber.interrupt(batch)
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 2), [0])
+    }))
+
+  it.effect("takeBetween keeps collected messages when the strategy throws as it starts waiting", () =>
+    Effect.gen(function*() {
+      const strategy = new PubSub.DroppingStrategy<number>()
+      const pubsub = yield* PubSub.make({
+        atomicPubSub: () => PubSub.makeAtomicUnbounded<number>(),
+        strategy: () => strategy
+      })
+      const subscription = yield* PubSub.subscribe(pubsub)
+      yield* PubSub.publish(pubsub, 1)
+      const completePollers = strategy.completePollersUnsafe
+      strategy.completePollersUnsafe = () => {
+        strategy.completePollersUnsafe = completePollers
+        throw new Error("boom")
+      }
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(PubSub.takeBetween(subscription, 2, 2))))
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 2), [1])
+    }))
+
+  it.effect("takeBetween keeps collected messages with a custom backing subscription", () =>
+    Effect.gen(function*() {
+      const pubsub = yield* PubSub.unbounded<number>()
+      const original = yield* PubSub.subscribe(pubsub)
+      const backing = original.subscription
+      const subscription: PubSub.Subscription<number> = {
+        ...original,
+        pipe: original.pipe,
+        subscription: {
+          isEmpty: () => backing.isEmpty(),
+          size: () => backing.size(),
+          poll: () => backing.poll(),
+          pollUpTo: (n) => backing.pollUpTo(n),
+          unsubscribe: () => backing.unsubscribe()
+        }
+      }
+      yield* PubSub.publish(pubsub, 1)
+      const batch = yield* Effect.forkChild(PubSub.takeBetween(subscription, 2, 2), { startImmediately: true })
+      yield* Fiber.interrupt(batch)
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 2), [1])
+    }))
+
   it.effect("a take that starts waiting after unsubscribe is interrupted", () =>
     interruptAtEveryYield((budget) =>
       Effect.gen(function*() {
