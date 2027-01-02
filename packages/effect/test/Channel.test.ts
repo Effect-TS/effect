@@ -932,6 +932,99 @@ describe("Channel", () => {
         assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
       }))
 
+    // `buffer` keeps pulling its source in the background until its scope closes.
+    const makeBuffered = Effect.fnUntraced(function*() {
+      const input = yield* Queue.unbounded<number>()
+      const state = { finalized: false }
+      const channel = Channel.fromPull(Effect.succeed(Queue.take(input))).pipe(
+        Channel.ensuring(Effect.sync(() => {
+          state.finalized = true
+        })),
+        Channel.buffer({ capacity: 16 })
+      )
+      const offer = Effect.fnUntraced(function*(...values: Array<number>) {
+        yield* Queue.offerAll(input, values)
+        yield* TestClock.adjust(0)
+      })
+      const assertStopped = Effect.gen(function*() {
+        yield* offer(7, 8, 9)
+        assert.strictEqual(yield* Queue.size(input), 3)
+        assert.isTrue(state.finalized)
+      })
+      return { channel, offer, assertStopped, state }
+    })
+
+    it.effect("merge - stops a buffered source while an offer waits", () =>
+      Effect.gen(function*() {
+        const { assertStopped, channel, offer } = yield* makeBuffered()
+        const pull = yield* Channel.toPullScoped(
+          Channel.interruptWhen(channel, Effect.sleep("15 millis")),
+          yield* Effect.scope
+        )
+        yield* offer(1, 2)
+        assert.strictEqual(yield* pull, 1)
+        yield* TestClock.adjust("15 millis")
+        yield* assertStopped
+        assert.strictEqual(yield* pull, 2)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+      }))
+
+    it.effect("mapEffect unordered - stops a failed buffered source once no element uses it", () =>
+      Effect.gen(function*() {
+        const { assertStopped, channel, offer, state } = yield* makeBuffered()
+        const pull = yield* Channel.toPullScoped(
+          channel.pipe(
+            Channel.mapEffect((n) => n === 0 ? Effect.fail("boom") : Effect.succeed(n)),
+            Channel.mapEffect((n) => n === 1 ? Effect.succeed(n) : Effect.delay(Effect.succeed(n), "10 millis"), {
+              concurrency: 3,
+              unordered: true
+            })
+          ),
+          yield* Effect.scope
+        )
+        yield* offer(1, 2, 0)
+        assert.strictEqual(yield* pull, 1)
+        yield* TestClock.adjust("5 millis")
+        assert.isFalse(state.finalized)
+        yield* TestClock.adjust("5 millis")
+        // 2 is mapped, but still waits to be taken.
+        yield* assertStopped
+        assert.strictEqual(yield* pull, 2)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+      }))
+
+    for (const outer of ["fails", "has ended"] as const) {
+      it.effect(`mergeAll - stops a buffered outer source that ${outer} when it fails`, () =>
+        Effect.gen(function*() {
+          const { assertStopped, channel, offer } = yield* makeBuffered()
+          const pull = yield* Channel.toPullScoped(
+            (outer === "fails"
+              ? Channel.mapEffect(channel, (n) => n === 0 ? Effect.fail("boom") : Effect.succeed(n))
+              : Channel.fromTransform((upstream, scope) => {
+                let ended = false
+                return Effect.map(Channel.toTransform(channel)(upstream, scope), (pull) =>
+                  Effect.suspend(() =>
+                    ended ? Cause.done() : Effect.tap(pull, (n) =>
+                      Effect.sync(() => {
+                        ended = n === 0
+                      }))
+                  ))
+              })).pipe(
+                Channel.map((n) =>
+                  n === 0 ? Channel.fail("boom") : Channel.succeed(n)
+                ),
+                Channel.mergeAll({ concurrency: 2 })
+              ),
+            yield* Effect.scope
+          )
+          yield* offer(1)
+          assert.strictEqual(yield* pull, 1)
+          yield* offer(0)
+          yield* assertStopped
+          assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+        }))
+    }
+
     it.effect("runIntoQueue - stops pulling and finalizes after the queue ends", () =>
       Effect.gen(function*() {
         const { channel, state } = makeSource()
