@@ -438,6 +438,20 @@ describe("HtmlHydrate", () => {
       assert.strictEqual(app.textContent, "server 0")
     }).pipe(Effect.scoped))
 
+  it.effect("a click replayed at root.adopted reaches a handler waiting for a Layer", () =>
+    Effect.gen(function*() {
+      const GatedRow = Row.pipe(Component.provide(Layer.effectDiscard(Effect.yieldNow)))
+      const props = { label: "Save" }
+      const { html, state } = yield* HtmlServer.renderToHtml(GatedRow, props)
+      const app = yield* container(html)
+      const button = app.querySelector("button")!
+      const root = yield* HtmlHydrate.hydrateEffect(GatedRow, props, app, state)
+      yield* root.adopted
+      button.click()
+      yield* tick
+      assert.strictEqual(root.model(), 1)
+    }))
+
   it.effect("adopts a preloaded lazy child and restores its saved model", () =>
     Effect.gen(function*() {
       const Page = Html.component({
