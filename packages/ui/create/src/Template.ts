@@ -91,6 +91,9 @@ export const firstRun = (template: Template, manager: PackageManager): Array<str
   return [run(template.start)]
 }
 
+export const workbenchCase = (template: Template) =>
+  template.target === "web" ? Object.keys(template.files).find((path) => path.endsWith(".cases.ts")) : undefined
+
 const readme = (
   template: Template,
   name: string,
@@ -102,7 +105,7 @@ const readme = (
   const run = (script: string) => `\`${runScript(manager, script)}\``
   const paths = Object.keys(files)
   const test = paths.find((path) => /\.test\.tsx?$/.test(path))
-  const cases = paths.find((path) => path.endsWith(".cases.ts"))
+  const cases = workbenchCase(template)
   const entry = "src/entry.client.ts" in files ? "src/entry.client.ts" : "src/main.ts"
   const sections = [
     `# ${name}`,
@@ -122,11 +125,20 @@ const readme = (
       ? "Open `?demo=chat` to see how loading older messages preserves your scroll position."
       : "",
     template.name === "starter"
-      ? "Type your name and follow `ChangedName` from the input to the update handler. Try changing the greeting in `view`."
+      ? "Enter your name and choose **Say hello**. Try **Ada** to see the first request fail, then choose **Retry**. Reload to repeat the failure.\n\n" +
+        "Follow `ChangedName` from the input to `update`. Submitting the form sends `SubmittedName`, which sets the greeting to `Loading` and runs the `SayHello` Command. Its Layer connects it to the local [Greeter](src/Greeter.ts). The Command sends a success or failure message back to `update`."
       : "",
     "src/styles.css" in files ? "Edit [`src/styles.css`](src/styles.css) to change the styles." : "",
     "## Check your changes",
-    test && "test" in scripts ? `Run ${run("test")} for the test suite. Start with [\`${test}\`](${test}).` : "",
+    template.name === "starter"
+      ? `Run ${run("check")} for types, lint and tests. To run only the tests, use ${run("test")}.
+
+- Use a [Story](src/App.story.test.ts) to check the model. Send messages and resolve the Command by hand.
+- Use a [Scene](src/App.scene.test.ts) to catch broken labels, bindings and rendering. Type and submit through the view, then decide when the reply arrives.
+- Use a [Play](src/App.play.test.ts) to test the whole interaction. It mounts the filled case on TestHost and runs the real Command with a Layer that skips the delay.`
+      : test && "test" in scripts
+      ? `Run ${run("test")} for the test suite. Start with [\`${test}\`](${test}).`
+      : "",
     `Run ${run("typecheck")} to check types and ${run("lint")} to check lint rules and formatting. Use ${
       run("format")
     } to format files.`,
@@ -145,6 +157,16 @@ const readme = (
         `Open \`/__workbench/\` on the dev server to explore the component states defined in [\`${cases}\`](${cases}).`
       )
     }
+  }
+  if (template.name === "starter") {
+    sections.push(
+      "Open `/__workbench/App/filled` and click **Say hello**, then **Retry**. Select **loading** to inspect the pending state for as long as you like.",
+      "## Try it",
+      "Change the greeting in `src/Greeter.ts` to say “Welcome”. Run " + run("test") +
+        " and see which test notices. Update its expectation and the success case to match.",
+      "## Learn more",
+      "See [AGENTS.md](AGENTS.md) for project guidance. After installation, open `node_modules/effect/AGENTS.md` for Effect and `node_modules/effect/ai-docs/src/90_ui` for runnable UI guides. Both match your installed version."
+    )
   }
   if ("devtools" in scripts) {
     sections.push(

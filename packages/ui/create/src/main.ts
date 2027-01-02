@@ -133,6 +133,7 @@ export const command = (templates: ReadonlyArray<Template.Template>) => {
 
       const install = `${packageManager} install`
       if (input.install) {
+        yield* Console.log(`Installing dependencies with ${install}…`)
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
         // In CI, Yarn refuses to create a lockfile. An existing one keeps the check.
         const createLockfile = packageManager === "yarn" && !(yield* fs.exists(path.join(root, "yarn.lock")))
@@ -151,6 +152,7 @@ export const command = (templates: ReadonlyArray<Template.Template>) => {
             userMessage: `${install} failed. Fix the error above, then run it again in ${directory}.`
           })
         }
+        yield* Console.log("Dependencies installed.\n")
       }
 
       const relative = path.relative(process.cwd(), root)
@@ -160,6 +162,9 @@ export const command = (templates: ReadonlyArray<Template.Template>) => {
         ...Template.firstRun(template, packageManager)
       ]
       const requirements = Template.prerequisites(template)
+      if (Template.workbenchCase(template)) {
+        yield* Console.log("Open /__workbench/ on the dev server to explore the cases.\n")
+      }
       if (requirements) yield* Console.log(requirements)
       yield* Console.log(`Next:\n\n${steps.map((step) => `  ${step}`).join("\n")}\n`)
     }))

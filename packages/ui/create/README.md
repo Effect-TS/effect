@@ -11,7 +11,7 @@ bun create effect-ui
 
 Choose a directory, then **Starter app** or **Example** and a package manager. The CLI writes the project and installs its dependencies.
 
-The starter has one component in `src/App.ts`, plain CSS, a Story test and a DevTools workbench at `/__workbench/` during development. The examples cover browser, terminal and native apps. Terminal scripts use Node.js 26.4+ or Bun. Android needs the Android SDK and a JDK. iOS and macOS need a Mac with Xcode and CocoaPods.
+The starter has one component in `src/App.ts`, plain CSS, Story, Scene and Play tests, and a DevTools workbench at `/__workbench/` during development. The examples cover browser, terminal and native apps. Terminal scripts use Node.js 26.4+ or Bun. Android needs the Android SDK and a JDK. iOS and macOS need a Mac with Xcode and CocoaPods.
 
 To skip the prompts, pass the choices as arguments or use `--yes`. Non-interactive runs use the same defaults.
 

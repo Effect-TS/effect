@@ -90,10 +90,35 @@ for (const example of examples) {
   }
   Fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n")
 
+  const dprint = JSON.parse(Fs.readFileSync(Path.join(project, "dprint.json"), "utf8"))
+  if (
+    "exec" in dprint || Fs.existsSync(Path.join(project, "scripts/stack-chains.mjs")) ||
+    !/^npm:@effect\/dprint@\d+\.\d+\.\d+$/.test(dprint.plugins[0])
+  ) {
+    failures.push(`${example}: expected a pinned @effect/dprint plugin without a local formatter`)
+  }
+  // Snapshot the starter before installation adds node_modules and a lockfile.
+  const starterFiles = example === "starter"
+    ? Fs.readdirSync(project, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => Path.join(entry.parentPath, entry.name))
+      .map((path) => ({ path, contents: Fs.readFileSync(path) }))
+    : []
   if (!step(project, packageManager, ["install"])) continue
+  if (example === "starter") {
+    step(project, packageManager, ["run", "check"])
+    step(project, packageManager, ["run", "format"])
+    for (const { contents, path } of starterFiles) {
+      if (!contents.equals(Fs.readFileSync(path))) failures.push(`format changed ${path}`)
+    }
+  } else {
+    for (const script of ["typecheck", "test", "lint"]) {
+      if (script in manifest.scripts) step(project, packageManager, ["run", script])
+    }
+  }
   // The template gives every web app a build. The macOS app bundles its
   // JavaScript, as a Release build does.
-  for (const script of ["typecheck", "test", "lint", "build", "bundle"]) {
+  for (const script of ["build", "bundle"]) {
     if (script in manifest.scripts) step(project, packageManager, ["run", script])
   }
   // A new project starts with no warnings either.
