@@ -3112,21 +3112,28 @@ export const groupWith: {
   <A>(self: NonEmptyReadonlyArray<A>, isEquivalent: (self: A, that: A) => boolean): NonEmptyArray<NonEmptyArray<A>>
 } = dual(
   2,
-  <A>(self: NonEmptyReadonlyArray<A>, isEquivalent: (self: A, that: A) => boolean): NonEmptyArray<NonEmptyArray<A>> =>
-    chop(self, (as) => {
-      const h = headNonEmpty(as)
-      const out: NonEmptyArray<A> = [h]
-      let i = 1
-      for (; i < as.length; i++) {
-        const a = as[i]
-        if (isEquivalent(a, h)) {
-          out.push(a)
-        } else {
-          break
-        }
+  <A>(self: NonEmptyReadonlyArray<A>, isEquivalent: (self: A, that: A) => boolean): Array<NonEmptyArray<A>> => {
+    let input = fromIterable(self)
+    const groups: Array<NonEmptyArray<A>> = []
+    let i = 0
+    while (i < input.length) {
+      const first = input[i++]
+      const group: NonEmptyArray<A> = [first]
+      while (i < input.length) {
+        const candidate = input[i]
+        if (!isEquivalent(candidate, first)) break
+        group.push(candidate)
+        i++
       }
-      return [out, as.slice(i)]
-    })
+      groups.push(group)
+      // Keep the original snapshot boundary without copying the suffix for every group.
+      if (groups.length === 1) {
+        input = input.slice(i)
+        i = 0
+      }
+    }
+    return groups
+  }
 )
 
 /**
