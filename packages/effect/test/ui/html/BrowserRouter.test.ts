@@ -787,6 +787,33 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 500)
     }))
 
+  for (
+    const [change, grow] of [
+      ["an attribute reveals content", (content: Element) => content.toggleAttribute("hidden")],
+      ["an image loads", (content: Element) => content.dispatchEvent(new Event("load"))]
+    ] as const
+  ) {
+    it.effect(`finishes a short reload scroll once ${change}`, () =>
+      Effect.gen(function*() {
+        const page = yield* shortPage
+        const reload = yield* reloader
+        window.history.replaceState(null, "", "/")
+        yield* reload
+        window.scrollTo(0, 3000)
+
+        page.clamp(600)
+        const { app } = yield* reload
+        const content = app.appendChild(document.createElement("img"))
+        yield* tick
+        assert.strictEqual(window.scrollY, 600)
+
+        page.clamp(Infinity)
+        grow(content)
+        yield* tick
+        assert.strictEqual(window.scrollY, 3000)
+      }))
+  }
+
   it.effect("leaves a short reload scroll alone once the reader interacts", () =>
     Effect.gen(function*() {
       const page = yield* shortPage
@@ -832,6 +859,27 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 0)
       yield* page.grow(third.app)
       assert.strictEqual(window.scrollY, 3000)
+    }))
+
+  it.effect("saves where the page scrolled while a short restore was waiting, even before its scroll event", () =>
+    Effect.gen(function*() {
+      const page = yield* shortPage
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/")
+      yield* reload
+      window.scrollTo(0, 3000)
+
+      page.clamp(600)
+      const { router } = yield* reload
+      assert.strictEqual(window.scrollY, 600)
+      // Happy DOM doesn't fire scroll events.
+      window.scrollTo(0, 100)
+      yield* router.navigate("/people/1")
+      yield* tick
+      page.clamp(Infinity)
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.scrollY, 100)
     }))
 
   it.effect("a redirect reusing its route object announces only after the new visit settles", () =>

@@ -343,13 +343,13 @@ const make = (
       reloaded = undefined
       reloading.abort()
     }
-    /** The position a page too short to reach it still goes back to. */
-    let awaited: Position | undefined
+    /** The position a page too short to reach it still goes back to, unless it scrolled elsewhere. */
+    let awaited = (): Position | undefined => undefined
     const save = () => {
       if (activeKey === undefined || activeKey === pendingPop?.key) return
       positions.delete(activeKey)
       // A position not restored yet is still the entry's.
-      positions.set(activeKey, reloaded ?? awaited ?? { x: window.scrollX, y: window.scrollY })
+      positions.set(activeKey, reloaded ?? awaited() ?? { x: window.scrollX, y: window.scrollY })
       if (positions.size > savedLimit) positions.delete(positions.keys().next().value!)
     }
     const persist = () => {
@@ -415,7 +415,6 @@ const make = (
         listening.abort()
         resize.disconnect()
         mutation.disconnect()
-        if (awaited === saved) awaited = undefined
       }
       // Anything else that scrolls outside the clamped and saved positions moved on, even if it comes back.
       const inRange = () => between(window.scrollX, fromX, x) && between(window.scrollY, fromY, y)
@@ -428,11 +427,19 @@ const make = (
       resize.observe(document.body)
       // A layout with a fixed height overflows without resizing either.
       const mutation = new view.MutationObserver(retry)
-      mutation.observe(document.body, { childList: true, characterData: true, subtree: true })
-      // Fonts grow such a layout without a mutation.
+      mutation.observe(document.documentElement, {
+        attributes: true,
+        childList: true,
+        characterData: true,
+        subtree: true
+      })
+      // Images, stylesheets, animations and fonts grow such a layout after any mutation. `load` doesn't bubble.
+      for (const type of ["load", "transitionend", "animationend"]) {
+        document.addEventListener(type, retry, { capture: true, signal })
+      }
       const fonts = document.fonts as FontFaceSet | undefined
       fonts?.ready.then(retry, () => {})
-      awaited = saved
+      awaited = () => signal.aborted || !inRange() ? undefined : saved
       stopPending = stopRestoring = stop
       stopOnInput(stop, signal)
       // A smooth scroll only gets there later.
