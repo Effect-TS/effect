@@ -5766,15 +5766,24 @@ export const forkUnsafe = <FA, FE, A, E, R>(
     parentRuntime.children().add(child)
     child._parent = parentRuntime
   }
+  startUnsafe(parentRuntime, child, effect, immediate)
+  return child
+}
+
+const startUnsafe = <A, E, R>(
+  parent: FiberImpl<any, any>,
+  child: FiberImpl<A, E>,
+  effect: Effect.Effect<A, E, R>,
+  immediate: boolean
+): void => {
   if (immediate) {
     child.evaluate(effect as any)
   } else {
     // Preserve the fork context rather than the dispatcher's context.
     child._asyncContext = captureAsyncContext()
     // Start from the parent's dispatcher; an interrupt that runs first cancels the start.
-    child.yieldNow(effect as any, 0, false, parentRuntime.currentDispatcher)
+    child.yieldNow(effect as any, 0, false, parent.currentDispatcher)
   }
-  return child
 }
 
 /** @internal */
@@ -5863,22 +5872,33 @@ export const forkIn: {
       readonly uninterruptible?: boolean | "inherit" | undefined
     }
   ): Effect.Effect<Fiber.Fiber<A, E>, never, R> =>
-    withFiber((parent) => {
-      // A closed scope gets an unstarted fiber, which is interrupted below
-      const fiber = scope.state._tag === "Closed"
-        ? new FiberImpl<A, E>(parent.context, true, parent as FiberImpl)
-        : forkUnsafe(parent, self, options?.startImmediately, true, options?.uninterruptible)
-      if (!(fiber as FiberImpl<any, any>)._exit) {
-        if (scope.state._tag !== "Closed") {
-          scopeAddFinalizerUnsafe(scope, fiber, fiberScopeFinalizer(fiber))
-          fiber.addObserver(() => scopeRemoveFinalizerUnsafe(scope, fiber))
-        } else {
-          fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent))
-        }
-      }
-      return succeed(fiber)
-    })
+    withFiberSucceed((parent) => forkInUnsafe(parent, self, scope, options?.startImmediately, options?.uninterruptible))
 )
+
+/** @internal */
+export const forkInUnsafe = <FA, FE, A, E, R>(
+  parent: Fiber.Fiber<FA, FE>,
+  effect: Effect.Effect<A, E, R>,
+  scope: Scope.Scope,
+  immediate = false,
+  uninterruptible: boolean | "inherit" = false
+): Fiber.Fiber<A, E> => {
+  const parentRuntime = parent as FiberImpl<FA, FE>
+  if (scope.state._tag === "Closed") {
+    // A closed scope gets an unstarted fiber
+    const fiber = new FiberImpl<A, E>(parentRuntime.context, true, parentRuntime)
+    fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent))
+    return fiber
+  }
+  const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible
+  const fiber = new FiberImpl<A, E>(parentRuntime.context, interruptible, parentRuntime)
+  // Register before starting, so that a close during the fiber's first
+  // synchronous run still interrupts it and waits for it.
+  scopeAddFinalizerUnsafe(scope, fiber, fiberScopeFinalizer(fiber))
+  fiber.addObserver(() => scopeRemoveFinalizerUnsafe(scope, fiber))
+  startUnsafe(parentRuntime, fiber, effect, immediate)
+  return fiber
+}
 
 /** @internal */
 export const forkScoped: {

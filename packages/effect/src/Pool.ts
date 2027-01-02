@@ -1170,6 +1170,8 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         acquiring = false
         impl[Acquiring]--
         if (exit._tag === "Success") {
+          // Shutdown may have run already, if the acquisition closed the pool.
+          if (self.state.scope.state._tag === "Closed") return Effect.as(item.finalizer, item)
           self.state.items.add(item)
           addAvailable(self, item)
           return self.config.strategy === strategyNoop ? Effect.succeed(item) : Effect.as(onAcquire, item)
@@ -1191,10 +1193,7 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         if (self.state.scope.state._tag === "Closed") return Effect.as(item.finalizer, item)
         // Do not let cleanup delay a replacement acquisition. Fork it in the same
         // step, so that a close cannot come first and skip it.
-        internal.fiberRunIn(
-          internal.forkUnsafe(fiber, Effect.andThen(item.finalizer, onAcquire), true, true, true),
-          self.state.scope
-        )
+        internal.forkInUnsafe(fiber, Effect.andThen(item.finalizer, onAcquire), self.state.scope, true, true)
         return Effect.succeed(item)
       })
       return internal.onExitPrimitive(

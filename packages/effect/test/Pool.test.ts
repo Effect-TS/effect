@@ -399,6 +399,44 @@ describe("Pool", () => {
       strictEqual(yield* Deferred.await(closed), 1)
     }))
 
+  it.effect("shutdown waits for a failed acquisition whose release closes the pool in the background", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const closing = yield* Deferred.make<Fiber.Fiber<void>>()
+      let released = false
+      const acquire = Effect.andThen(
+        Effect.acquireRelease(Effect.void, () =>
+          Effect.gen(function*() {
+            const close = Scope.close(scope, Exit.void)
+            yield* Deferred.succeed(closing, yield* Effect.forkDetach(close, { startImmediately: true }))
+            yield* Effect.repeat(Effect.yieldNow, { times: 20 })
+            released = true
+          })),
+        Effect.fail("boom")
+      )
+      yield* Pool.make({ acquire, size: 1 }).pipe(Scope.provide(scope))
+      yield* Fiber.join(yield* Deferred.await(closing))
+      assert.isTrue(released)
+    }))
+
+  for (const background of [false, true]) {
+    it.effect(`releases an item whose acquisition closes the pool${background ? " in the background" : ""}`, () =>
+      Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const close = Scope.close(scope, Exit.void)
+        let released = 0
+        const acquire = Effect.tap(
+          Effect.acquireRelease(Effect.void, () =>
+            Effect.sync(() => {
+              released++
+            })),
+          () => background ? Effect.forkDetach(close, { startImmediately: true }) : close
+        )
+        yield* Pool.make({ acquire, size: 1 }).pipe(Scope.provide(scope))
+        strictEqual(released, 1)
+      }))
+  }
+
   it.effect("releases an acquisition that dies before its item is available", () =>
     Effect.gen(function*() {
       const clock = yield* Clock.Clock
