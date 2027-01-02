@@ -364,6 +364,29 @@ describe("Query results", () => {
       (texts) => assert.deepStrictEqual(texts, ["a=Ann", "a=idle", "a=idle", "a=loading", "a=Ann"])
     ))
 
+  it.effect("args re-enabled after their entry is gone keep a patched Success marked as patched", () => {
+    const app = makeApp()
+    return run(
+      app.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(app.List, { cards: ["a:1"] })
+        yield* load
+        Locator.fire(root.get(Locator.text("a=Ann", { exact: true })), "click")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "a=Bob~")
+        root.send(app.ListMessage.Set({ cards: ["a:"] }))
+        yield* TestHost.settle
+        yield* TestClock.adjust("6 minutes")
+        // The rename settled while the query was disabled, so this instance never saw its outcome.
+        root.send(app.ListMessage.Set({ cards: ["a:1"] }))
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "a=Bob~…")
+        yield* load
+        assert.strictEqual(root.text(), "a=Bob")
+      })
+    )
+  })
+
   it.effect("new args interrupt the old args' fetch, unless another watcher still needs it", () => {
     const app = makeApp()
     const set = (...cards: Array<string>) => app.ListMessage.Set({ cards })
