@@ -264,13 +264,6 @@ const ordered = (
   return old.commit <= start || (source?.entry.live && !old.write && old.start === start)
 }
 
-const predict = (patch: Patch, key: string, current: any) => {
-  if (!patch.changes) return deleted
-  if (!Object.hasOwn(patch.changes, key)) return current
-  const change = patch.changes[key]
-  return typeof change === "function" ? change(current === absent ? undefined : current) : change
-}
-
 export type Store = ReturnType<typeof makeStore>
 
 const makeStore = (host: Host) => {
@@ -338,6 +331,26 @@ const makeStore = (host: Host) => {
     if ((bucket.bits & bits) === bits) {
       return { removed: true, barrier: group.compactedAt, floor: bucket.floor }
     }
+  }
+  // A link names the target as of issue, even if the transform first runs
+  // during replay or promotion. Keep links copied from the input unchanged.
+  const stampLinks = (value: any, start: number): any => {
+    if (value == null || value === absent) return value
+    if (Array.isArray(value)) return value.map((item) => stampLinks(item, start))
+    if (Option.isOption(value)) return Option.map(value, (item) => stampLinks(item, start))
+    if (value.generation !== undefined) return value
+    const { record, id } = value
+    const group = family(record)
+    const key = record.key(id)
+    const mark = group.rows.get(key) ?? history(group, key)
+    return { record, id, generation: Math.min(start, mark?.barrier ?? group.compactedAt) }
+  }
+  const predict = (patch: Patch, key: string, current: any, start: number) => {
+    if (!patch.changes) return deleted
+    if (!Object.hasOwn(patch.changes, key)) return current
+    const change = patch.changes[key]
+    const next = typeof change === "function" ? change(current === absent ? undefined : current) : change
+    return next !== current && Object.hasOwn(patch.record.refs, key) ? stampLinks(next, start) : next
   }
   const lookup = (record: Entity, id: unknown): Row => {
     const group = family(record)
@@ -474,9 +487,9 @@ const makeStore = (host: Host) => {
         if (!record.keys.includes(key) && !compatible(row, key, fact, binding)) expires = -Infinity
         let value = fact.value
         if (optimistic) {
-          for (const patches of row.pending.values()) {
+          for (const [start, patches] of row.pending) {
             for (const patch of patches) {
-              const next = predict(patch, key, value)
+              const next = predict(patch, key, value, start)
               if (next !== value) patched = true
               if (next === deleted) return deleted
               value = next
@@ -1068,7 +1081,7 @@ const makeStore = (host: Host) => {
             change.fields.add(key)
             ;(row.unresolved ??= new Map()).set(key, ++sequence.last)
             for (const reader of row.readers.get(key) ?? []) tx.retry.add(reader.entry)
-          } else values.set(key, predict(patch, key, old.value))
+          } else values.set(key, predict(patch, key, old.value, start))
         }
         if (values.size) tx.accept({ ...meta, row, values, promotion: true })
       }
@@ -1125,21 +1138,25 @@ const makeStore = (host: Host) => {
     return retry
   }
 
-  const maskValue = (walk: Walk, root: Root | undefined, value: any, start = Infinity) => {
+  const maskValue = (walk: Walk, root: Root | undefined, value: any, start: number, prior?: any) => {
     const mask: Visit = (shape, input, previous) => {
       const record = shape.record!
       const group = family(record)
       const key = record.key(record.identity(input))
       const row = group.rows.get(key)
       const mark = row ?? history(group, key)
-      if (
-        mark?.removed || start < (mark?.barrier ?? group.compactedAt) ||
-        row && Array.from(row.pending.values()).some((ps) => ps.some((p) => !p.changes))
-      ) return deleted
+      if (mark?.removed || row && Array.from(row.pending.values()).some((ps) => ps.some((p) => !p.changes))) {
+        return deleted
+      }
+      // An older draft cannot introduce or edit a replacement. A reference
+      // already present in the masked input still belongs to the current view.
+      if (start < (mark?.barrier ?? group.compactedAt)) {
+        return previous && record.key(record.identity(previous)) === key ? previous : deleted
+      }
       return object(shape, input, mask, previous)
     }
     if (root && root.record.key(root.record.identity(value)) !== root.record.key(root.id)) return missing
-    return walk(value, mask)
+    return walk(value, mask, prior)
   }
   const unavailable = (value: any) => value === missing || value === deleted
 
@@ -1190,9 +1207,9 @@ const makeStore = (host: Host) => {
       }
       return unavailable(value) ? AsyncResult.initial(server.waiting) : AsyncResult.success(value, server)
     },
-    maskPatch: (entry: Entry, value: any) => {
+    maskPatch: (entry: Entry, value: any, start: number, previous: any) => {
       const { walk, root } = bindings.get(entry)!
-      return maskValue(walk, root, value)
+      return maskValue(walk, root, value, start, previous)
     },
     mask: (def: Entry["def"], root: Root | undefined, value: any, start: number) =>
       maskValue(planFor(def, root), root, value, start),

@@ -5655,7 +5655,6 @@ const buildCache = (
   // The latest invalidation of each query, entry and tag, by its place in the sequence. It outlives the entries:
   // a history snapshot or a Command's answer can come back after its entry has gone.
   const invalidations = new Map<string, number>()
-  let issued = 0
   let disposed = false
 
   const now = (): number => clock.currentTimeMillisUnsafe()
@@ -6036,6 +6035,7 @@ const buildCache = (
     }
     let value = server.value
     for (const rec of entry.patches.slice()) {
+      const previous = value
       try {
         value = applyPatch(
           rec.patch,
@@ -6046,13 +6046,15 @@ const buildCache = (
         )
       } catch {
         entry.patches = entry.patches.filter((other) => other !== rec)
+        continue
+      }
+      // A later patch must never see a deleted generation from an earlier draft.
+      if (entry.def.sharing) {
+        value = shared!.maskPatch(entry, value, rec.run.issue, previous)
+        if (shared!.unavailable(value)) return { result: AsyncResult.initial(server.waiting), patched: true }
       }
     }
     if (entry.patches.length === 0) return { result: server, patched: prediction !== undefined }
-    if (entry.def.sharing) {
-      value = shared!.maskPatch(entry, value)
-      if (shared!.unavailable(value)) return { result: AsyncResult.initial(server.waiting), patched: true }
-    }
     return {
       result: AsyncResult.success(value, {
         waiting: server.waiting,
@@ -7508,7 +7510,7 @@ const buildCache = (
     }
     const run: Run = {
       command: runOptions.command,
-      issue: ++issued,
+      issue: recordStart ?? ++queryCore.sequence.last,
       targets,
       startSeq: queryCore.sequence.last,
       started: false,
@@ -7567,9 +7569,8 @@ const buildCache = (
       query: entry.def.name,
       logKey: logKeyOf(entry)
     })
-    const issueAt = recordStart ?? ++queryCore.sequence.last
     const handle: RunHandle = {
-      recordSource: issueAt,
+      recordSource: run.issue,
       command: run.command,
       run: (body, writes, span) => runBody(handle, body, writes, span),
       awaited: () => awaitedEntries,
@@ -7608,7 +7609,7 @@ const buildCache = (
           const skipped = new Set<Entry>()
           const fresh = applyWrites(run, exit.writes, skipped)
           const retry = recordStart || write || run.recordWrites
-            ? shared!.finish(issueAt, exit.writes, run.recordWrites)
+            ? shared!.finish(run.issue, exit.writes, run.recordWrites)
             : undefined
           if (run.recordWrites) {
             for (const entry of run.recordWrites) {
@@ -7646,7 +7647,7 @@ const buildCache = (
           for (const entry of run.entries) {
             entry.patches = entry.patches.filter((patch) => patch.run !== run)
           }
-          const retry = recordStart ? shared!.finish(issueAt, undefined) : undefined
+          const retry = recordStart ? shared!.finish(run.issue, undefined) : undefined
           if (retry && !settleOnce) { for (const entry of retry) invalidateEntry(entry) }
           if (exit._tag === "Failure" && !settleOnce) {
             // A failed run may still have landed its server write, so an older answer is no longer the latest.

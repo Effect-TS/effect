@@ -1718,3 +1718,60 @@ it.effect("does not restart a settled removal when an overlapping deletion fails
     yield* TestClock.adjust(1)
     assert.deepStrictEqual(state(), ["Failure", 2])
   }).pipe(Effect.provide(services)))
+
+it.effect("keeps a request patch from restoring a deleted generation", () =>
+  Effect.gen(function*() {
+    const original = yield* Schedule.get({})
+    const draft = original.map((row) => row.id === "A" ? new Detail({ ...row, title: "Edited" }) : row)
+    const saving = yield* issue(Schedule.patch({}, () => draft))
+    ;(yield* issue()).success(QR.removed(Course, "A"))
+    assert.deepStrictEqual((yield* view(Schedule, {})).map((row) => row.title), ["Piano"])
+    ;(yield* issue()).success(QR.created(Course, Detail, new Detail({ ...a, version: 2, title: "New" })))
+    assert.deepStrictEqual((yield* view(Schedule, {})).map((row) => row.title), ["Piano"])
+    saving.failure()
+  }).pipe(Effect.provide(services)))
+
+for (const settleFirst of [true, false]) {
+  it.effect(`does not retarget an assignment after instructor recreation, settleFirst = ${settleFirst}`, () =>
+    Effect.gen(function*() {
+      yield* Schedule.get({})
+      const link = QR.link(Instructor, "U")
+      const assign = QR.patch(Course, "A", { assistant: link, mentor: () => Option.some(link) })
+      const assigning = yield* issue(assign)
+      assert.strictEqual((yield* view(Schedule, {}))[0].assistant?.name, "Joe")
+      if (settleFirst) assigning.success()
+      ;(yield* issue()).success(QR.removed(Instructor, "U"))
+      assert.isNull((yield* view(Schedule, {}))[0].assistant)
+      const replacement = { id: "U", name: "New" }
+      ;(yield* issue()).success(QR.created(Instructor, Staff, replacement))
+      yield* Lookup.get({}).pipe(Effect.provide(Lookup.toLayer(() => Effect.succeed(replacement))))
+      ;(yield* issue()).success(confirm(1))
+      assert.isNull((yield* view(Schedule, {}))[0].assistant)
+      if (!settleFirst) assigning.success()
+      const [row] = yield* view(Schedule, {})
+      assert.isNull(row.assistant)
+      assert.deepStrictEqual(row.mentor, Option.none())
+      const reassigned = yield* issue(assign)
+      assert.deepStrictEqual((yield* view(Schedule, {}))[0].assistant, replacement)
+      reassigned.failure()
+      assert.isNull((yield* view(Schedule, {}))[0].assistant)
+    }).pipe(Effect.provide(services)))
+}
+
+it.effect("keeps a new assignment visible through an older request title patch", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const editing = yield* issue(
+      Schedule.patch({}, (rows) => rows.map((row) => new Detail({ ...row, title: "Edited" })))
+    )
+    ;(yield* issue()).success(QR.removed(Instructor, "U"))
+    const replacement = { id: "U", name: "New" }
+    ;(yield* issue()).success(QR.created(Instructor, Staff, replacement))
+    yield* Lookup.get({}).pipe(Effect.provide(Lookup.toLayer(() => Effect.succeed(replacement))))
+    const assigning = yield* issue(QR.patch(Course, "A", { assistant: QR.link(Instructor, "U") }))
+    const [row] = yield* view(Schedule, {})
+    assert.strictEqual(row.title, "Edited")
+    assert.deepStrictEqual(row.assistant, replacement)
+    assigning.failure()
+    editing.failure()
+  }).pipe(Effect.provide(services)))
