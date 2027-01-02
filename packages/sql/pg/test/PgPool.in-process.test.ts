@@ -637,6 +637,58 @@ describe("PgClient failed transaction cleanup", () => {
     return socket
   }
 
+  it.effect.each(["COMMIT", "ROLLBACK TO SAVEPOINT"])(
+    "closes a session that never answers %s after an interrupt",
+    (stalled) =>
+      Effect.gen(function*() {
+        const started = Latch.makeUnsafe()
+        let opened = 0
+        const sql = yield* PgClient.make({
+          username: "test",
+          maxConnections: 1,
+          prepare: false,
+          stream: () => {
+            opened++
+            let startup = true
+            const socket = new Duplex({
+              read() {},
+              write(chunk: Buffer, _encoding, callback) {
+                if (startup) {
+                  startup = false
+                  queueMicrotask(() => socket.push(ready))
+                } else if (chunk.includes(stalled)) {
+                  started.openUnsafe()
+                } else if (chunk[0] === 0x50) {
+                  const response = chunk.includes("SELECT") ? completed("SELECT 0", "I") : completed("BEGIN", "T")
+                  queueMicrotask(() => socket.push(response))
+                }
+                callback()
+              }
+            })
+            return socket
+          }
+        })
+        const transaction = yield* Effect.forkChild(
+          sql.withTransaction(stalled === "COMMIT" ? Effect.void : sql.withTransaction(Effect.fail("body")))
+        )
+        yield* started.await
+        yield* Effect.forkChild(Fiber.interrupt(transaction), { startImmediately: true })
+        yield* TestClock.adjust("5 seconds")
+
+        const exit = yield* Fiber.await(transaction)
+        assert.isTrue(Exit.isFailure(exit))
+        if (Exit.isFailure(exit)) {
+          assert.isFalse(Cause.hasDies(exit.cause))
+          assert.include(Cause.pretty(exit.cause), stalled === "COMMIT" ? "The transaction may have committed" : "body")
+        }
+        yield* sql`SELECT 1`
+        assert.strictEqual(opened, 2)
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Reactivity.layer)
+      )
+  )
+
   it.effect("does not reuse a session left in an aborted transaction", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.make({ username: "test", maxConnections: 1, prepare: false, stream: abortingBackend })

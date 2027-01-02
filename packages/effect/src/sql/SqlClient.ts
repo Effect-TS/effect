@@ -13,6 +13,7 @@ import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
+import * as Fiber from "../Fiber.ts"
 import { identity } from "../Function.ts"
 import { CurrentTransactionService, recordConnectionWait, waitClock } from "../internal/sql.ts"
 import * as Option from "../Option.ts"
@@ -86,6 +87,11 @@ export interface Base extends Constructor {
    * `withTransaction`, even if callers usually open a transaction. Without the
    * savepoint, a caller that recovers from the helper's failure commits its
    * partial writes.
+   *
+   * Interrupting or timing out the transaction still waits for a `COMMIT`,
+   * `ROLLBACK` or savepoint statement in progress. On PostgreSQL and MySQL, if
+   * the server doesn't answer it within 5 seconds, the connection is closed. A
+   * `COMMIT` ended that way may have committed, so don't retry it.
    *
    * Inside the transaction, `Reactivity.invalidate` and `Reactivity.mutation`
    * invalidate once the outermost transaction commits, and not at all if it
@@ -392,6 +398,13 @@ export declare namespace SqlClient {
      * instead of running outside it.
      */
     readonly isTransaction?: ((conn: Connection.Connection) => boolean | SqlError) | undefined
+    /**
+     * Closes the connection at once, which ends its transaction. When provided,
+     * it is called for a `COMMIT`, `ROLLBACK` or savepoint statement that has
+     * no answer 5 seconds after an interrupt. `isTransaction` must then stop
+     * returning `true`.
+     */
+    readonly closeConnection?: ((conn: Connection.Connection, error: SqlError) => void) | undefined
     readonly savepoint?: ((name: string) => string) | undefined
     /**
      * SQL to release a nested savepoint after success or a successful rollback.
@@ -463,6 +476,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const withTransaction = makeWithTransaction({
     transactionService,
     spanAttributes: options.spanAttributes,
+    closeConnection: options.closeConnection,
     acquireConnection: (restore) => restore(transactionAcquirer!),
     // Unlike the client's own, a provided statement isn't fixed, so it isn't prepared.
     begin: options.begin ??
@@ -707,6 +721,16 @@ export const activeTransactionConnection = <S>(
 ): Effect.Effect<S, SqlError> =>
   hasEnded(afterCommitBuffers.get(transaction)) ? transactionEnded : Effect.succeed(transaction[0])
 
+/** How long an interrupted transaction waits for the statement that ends it. */
+const controlTimeout = "5 seconds"
+
+const unansweredError = (operation: string) => {
+  const message = `SqlClient: ${operation} was not answered within ${controlTimeout} of the interrupt, so the ` +
+    `connection was closed${operation === "COMMIT" ? ". The transaction may have committed" : ""}`
+  // Not a `ConnectionError`, which is retryable: a retry could apply a commit twice.
+  return new SqlError({ reason: new UnknownError({ cause: new Error(message), message, operation }) })
+}
+
 const runAfterCommit = <R>(effect: Effect.Effect<void, never, R>): Effect.Effect<void, never, R> =>
   Effect.ignoreCause(effect, { log: "Unhandled", message: "Unhandled error in SqlClient.afterCommit callback" })
 
@@ -795,6 +819,13 @@ export const makeWithTransaction = <I, S>(options: {
   readonly onCommitFailure?: ((conn: NoInfer<S>) => Effect.Effect<void, SqlError>) | undefined
   readonly rollback: (conn: NoInfer<S>) => Effect.Effect<void, SqlError>
   readonly rollbackSavepoint: (conn: NoInfer<S>, id: number) => Effect.Effect<void, SqlError>
+  /**
+   * Closes the connection at once, which ends its transaction. When provided,
+   * it is called for a control other than `begin` that has no answer 5 seconds
+   * after an interrupt. An unanswered `commit` or `savepoint` then fails, and
+   * cleanup counts as done. Omit to wait for every control to finish.
+   */
+  readonly closeConnection?: ((conn: NoInfer<S>, error: SqlError) => void) | undefined
 }) => {
   const transactionSemaphore = Context.Service<Semaphore.Semaphore>(
     `effect/sql/SqlClient/TransactionSemaphore/${transactionSemaphoreIdCounter++}`
@@ -834,6 +865,36 @@ export const makeWithTransaction = <I, S>(options: {
                   return effect
                 }
               )
+            // Runs a control that ends a transaction level or starts a nested one.
+            // An interrupt doesn't cancel it, as only its answer tells whether it
+            // took effect, but limits how long it can take.
+            const bounded = (conn: S, operation: string, effect: Effect.Effect<void, SqlError>) => {
+              const close = options.closeConnection
+              if (close === undefined) return control(operation, effect)
+              return control(
+                operation,
+                Effect.flatMap(
+                  // Detached, as a driver may never settle the statement of a closed connection.
+                  Effect.forkDetach(effect, { startImmediately: true, uninterruptible: true }),
+                  (statement) =>
+                    restore(Fiber.await(statement)).pipe(
+                      Effect.catchCause(() =>
+                        Effect.timeoutOrElse(Fiber.await(statement), {
+                          duration: controlTimeout,
+                          orElse: () =>
+                            Effect.sync(() => {
+                              const error = unansweredError(operation)
+                              close(conn, error)
+                              // The closed connection leaves nothing to clean up.
+                              return operation === "COMMIT" || operation === "SAVEPOINT" ? Exit.fail(error) : Exit.void
+                            })
+                        })
+                      ),
+                      Effect.flatten
+                    )
+                )
+              )
+            }
             const parent = Context.getOrUndefined(services, options.transactionService)
             // Only a top-level transaction owns a connection scope.
             const scope = parent === undefined ? Scope.makeUnsafe() : undefined
@@ -854,7 +915,7 @@ export const makeWithTransaction = <I, S>(options: {
               open: true
             }
             let committed = false
-            const rollback = (conn: S) => Effect.orDie(control("ROLLBACK", options.rollback(conn)))
+            const rollback = (conn: S) => Effect.orDie(bounded(conn, "ROLLBACK", options.rollback(conn)))
             const start = (conn: S) =>
               id === 0
                 // Only a `begin` that uses `restore` can be interrupted.
@@ -862,7 +923,7 @@ export const makeWithTransaction = <I, S>(options: {
                   control("BEGIN", options.begin(conn, fiber.getRef(BeginTransaction), restore)),
                   () => rollback(conn)
                 )
-                : control("SAVEPOINT", options.savepoint(conn, id))
+                : bounded(conn, "SAVEPOINT", options.savepoint(conn, id))
             const transaction = Effect.flatMap(
               conn,
               (conn) =>
@@ -898,10 +959,10 @@ export const makeWithTransaction = <I, S>(options: {
                         if (Exit.isSuccess(exit)) {
                           if (id === 0) {
                             const onCommitFailure = options.onCommitFailure
-                            const commit = control("COMMIT", options.commit(conn))
+                            const commit = bounded(conn, "COMMIT", options.commit(conn))
                             effect = onCommitFailure
                               ? Effect.catchCause(commit, (commitCause) =>
-                                Effect.matchCauseEffect(control("ROLLBACK", onCommitFailure(conn)), {
+                                Effect.matchCauseEffect(bounded(conn, "ROLLBACK", onCommitFailure(conn)), {
                                   onFailure: (cleanupCause) =>
                                     Effect.failCause(failuresToDefects(Cause.combine(commitCause, cleanupCause))),
                                   onSuccess: () => Effect.failCause(commitCause)
@@ -912,13 +973,17 @@ export const makeWithTransaction = <I, S>(options: {
                           }
                         } else {
                           effect = id > 0
-                            ? Effect.orDie(control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id)))
+                            ? Effect.orDie(bounded(conn, "ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id)))
                             : rollback(conn)
                         }
                         if (id > 0 && options.releaseSavepoint) {
-                          const release = Effect.orDie(control("RELEASE SAVEPOINT", options.releaseSavepoint(conn, id)))
-                          // An ancestor can end while the savepoint rollback is in flight.
-                          effect = Effect.flatMap(effect, () => hasEnded(buffer.parent) ? Effect.void : release)
+                          const releaseSavepoint = options.releaseSavepoint
+                          // The connection can be closed, or an ancestor can end, while the
+                          // savepoint rollback is in flight.
+                          effect = Effect.flatMap(effect, () =>
+                            hasEnded(buffer.parent)
+                              ? Effect.void
+                              : Effect.orDie(bounded(conn, "RELEASE SAVEPOINT", releaseSavepoint(conn, id))))
                         }
                         return Effect.flatMap(effect, () => {
                           committed = Exit.isSuccess(exit)

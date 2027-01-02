@@ -18,6 +18,8 @@ export interface ConnectionInternals {
   /** The pool item identity: the unpinned base connection. */
   readonly base: object
   readonly deadError: () => SqlError | undefined
+  /** Closes the socket and fails the running and later statements with `error`. */
+  readonly fatal: (error: SqlError) => void
   /** Fired when a pool must stop reusing the connection. */
   readonly retireHooks: Set<() => void>
   /** Calls back once the transport has emitted `close`. */

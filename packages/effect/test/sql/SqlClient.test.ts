@@ -46,13 +46,15 @@ let harnessIdCounter = 0
  * Savepoint release is opt-in, as it is for drivers: pass `true` to enable it,
  * or a `SqlError` to enable it and have it fail.
  *
- * `acquire` runs before the connection is handed over and `duringBegin` inside
- * `begin`, so a test can make either take time.
+ * `acquire` runs before the connection is handed over, `duringBegin` inside
+ * `begin` and `duringCall` inside every call, so a test can make them take time.
  */
 const makeHarness = (options: {
   readonly spanAttributes?: ReadonlyArray<readonly [string, unknown]> | undefined
   readonly acquire?: Effect.Effect<void> | undefined
   readonly duringBegin?: Effect.Effect<void> | undefined
+  readonly duringCall?: ((name: string) => Effect.Effect<void>) | undefined
+  readonly closeConnection?: ((conn: StubConnection, error: SqlError.SqlError) => void) | undefined
   readonly restoreBegin?: boolean | undefined
   readonly duringRollbackSavepoint?: Effect.Effect<void> | undefined
   readonly begin?: SqlError.SqlError | undefined
@@ -74,9 +76,11 @@ const makeHarness = (options: {
   let transactionActive = false
   const savepoints: Array<number> = []
 
-  const record = (name: string) => Effect.sync(() => calls.push(name))
+  const record = (name: string) =>
+    Effect.andThen(Effect.sync(() => calls.push(name)), options.duringCall?.(name) ?? Effect.void)
 
   const withTransaction = SqlClient.makeWithTransaction({
+    closeConnection: options.closeConnection,
     transactionService,
     spanAttributes: options.spanAttributes ?? [],
     acquireConnection: () =>
@@ -633,6 +637,67 @@ describe("SqlClient", () => {
           assert.deepStrictEqual(calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
         })
     )
+
+    describe("a statement the server never answers", () => {
+      it.effect.each(
+        [
+          ["commit", "The transaction may have committed"],
+          ["rollback", undefined],
+          ["savepoint(1)", "SAVEPOINT was not answered"],
+          ["rollbackSavepoint(1)", undefined],
+          ["releaseSavepoint(1)", undefined]
+        ] as const
+      )("closes the connection 5 seconds after an interrupt during %s", ([stalled, message]) =>
+        Effect.gen(function*() {
+          const closed: Array<SqlError.SqlError> = []
+          const { calls, withTransaction } = makeHarness({
+            releaseSavepoint: true,
+            duringCall: (name) => name === stalled ? Effect.never : Effect.void,
+            closeConnection: (_conn, error) => {
+              calls.push("close")
+              closed.push(error)
+            }
+          })
+          const body = stalled.startsWith("rollback") ? Effect.fail("boom") : Effect.void
+          const fiber = yield* Effect.forkChild(
+            withTransaction(stalled.includes("(") ? withTransaction(body) : body),
+            { startImmediately: true }
+          )
+          yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+          yield* TestClock.adjust("4 seconds")
+          assert.strictEqual(calls.at(-1), stalled)
+          yield* TestClock.adjust("1 second")
+
+          const exit = yield* Fiber.await(fiber)
+          assert.strictEqual(calls[calls.indexOf(stalled) + 1], "close")
+          assert.strictEqual(calls.at(-1), "closeConnection")
+          assert.strictEqual(closed.length, 1)
+          assert.isTrue(Exit.isFailure(exit))
+          if (Exit.isFailure(exit) && message !== undefined) {
+            const error = Option.getOrThrow(Cause.findErrorOption(exit.cause))
+            assert.strictEqual(error, closed[0])
+            assert.include((error as SqlError.SqlError).message, message)
+            assert.isFalse((error as SqlError.SqlError).isRetryable)
+          }
+        }))
+
+      it.effect("keeps the result of a slow COMMIT that is answered in time", () =>
+        Effect.gen(function*() {
+          const answer = yield* Deferred.make<void>()
+          const { calls, withTransaction } = makeHarness({
+            duringCall: (name) => name === "commit" ? Deferred.await(answer) : Effect.void,
+            closeConnection: () => calls.push("close")
+          })
+          const fiber = yield* Effect.forkChild(withTransaction(Effect.succeed("body")), { startImmediately: true })
+          // Only an interrupt starts the limit.
+          yield* TestClock.adjust("1 minute")
+          yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+          yield* TestClock.adjust("4 seconds")
+          yield* Deferred.succeed(answer, undefined)
+          yield* Fiber.await(fiber)
+          assert.deepStrictEqual(calls, ["acquireConnection", "begin", "commit", "closeConnection"])
+        }))
+    })
 
     it.effect("rolls back when the wrapped effect fails after a successful begin", () =>
       Effect.gen(function*() {

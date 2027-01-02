@@ -582,6 +582,7 @@ class PgConnectionImpl implements PgConnection {
     this[internalsKey] = {
       base: this,
       deadError: () => this.deadWith,
+      fatal: (error) => this.fatal(error),
       retireHooks: this.retireHooks,
       onTransportClose: (f) => {
         if (session.socket.closed) f()
