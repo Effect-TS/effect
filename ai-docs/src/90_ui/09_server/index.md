@@ -1,6 +1,6 @@
 ---
 title: "Server rendering Effect UI apps"
-description: "Server rendering, hydration and Markdown pages with component islands."
+description: "Server rendering, hydration, Markdown pages with component islands, and highlighted search excerpts and code."
 ---
 
 The same components render on the server and hydrate in the browser, adopting
