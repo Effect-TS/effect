@@ -702,13 +702,22 @@ export const make = Effect.gen(function*() {
                 )
                 pending.executing++
                 pending.idle.closeUnsafe()
+                // Under `SuspendOnFailure`, `intoResult` also reports a client
+                // abort as `Suspended`. Only keep real suspensions, so that the
+                // aborted activity runs again.
+                let suspended = false
                 return entry.activity.executeEncoded.pipe(
                   Effect.provideContext(context),
+                  Effect.onExit(() =>
+                    Effect.sync(() => {
+                      suspended = instance.suspended
+                    })
+                  ),
                   Workflow.intoResult,
                   Effect.provideService(RetryingExecution, Context.get(entry.context, RetryingExecution)),
                   Effect.tap((result) =>
                     Effect.sync(() => {
-                      entry.result = result
+                      if (result._tag !== "Suspended" || result.failed || suspended) entry.result = result
                     })
                   ),
                   Effect.catchCause((cause) => {
