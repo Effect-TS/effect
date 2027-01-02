@@ -2,6 +2,7 @@ import * as NativeMetro from "@effect/ui-native/node/NativeMetro"
 import * as Fs from "node:fs"
 import * as Module from "node:module"
 import * as Path from "node:path"
+import * as Vm from "node:vm"
 import { assert, it } from "vitest"
 
 const require = Module.createRequire(import.meta.url)
@@ -12,13 +13,13 @@ it("runs the TextDecoder polyfill as Metro compiles it, before any require exist
     projectRoot: Path.join(import.meta.dirname, "..")
   }, { prebundle: false })
   const [polyfill] = config.serializer!.getPolyfills!({ platform: "macos" })
-  const { code } = Babel.transformSync(Fs.readFileSync(polyfill!, "utf8"), {
+  const { code } = Babel.transformSync(Fs.readFileSync(polyfill, "utf8"), {
     babelrc: false,
     configFile: false,
     presets: [require.resolve("@react-native/babel-preset")]
   })
   const g: { TextDecoder?: typeof TextDecoder } = {}
-  new Function("globalThis", code)(g)
+  Vm.runInThisContext(`(function (globalThis) {\n${code}\n})`)(g)
   const decoder = new g.TextDecoder!()
   const bytes = new TextEncoder().encode("\uFEFFé€😀")
   assert.strictEqual(

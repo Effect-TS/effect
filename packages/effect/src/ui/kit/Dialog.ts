@@ -587,7 +587,7 @@ const inDialogAbove = (
   return index === -1 || index > orderOf(stack, node)
 }
 
-// A popover outside the stack, such as a toast, or in it for Escape only,
+// A popover outside the stack, such as a toast, or a light layer in it,
 // such as a tooltip. A full layer, such as a `Dismissal` popover, leaves
 // Escape to the stack.
 const inOtherLayer = (
@@ -599,7 +599,7 @@ const inOtherLayer = (
   return other != null && other !== node && !other.contains(node) &&
     !node.contains(other) &&
     !stack.layers.some((layer) =>
-      !layer.escapeOnly && layer.node.contains(target) &&
+      !layer.light && layer.node.contains(target) &&
       !layer.node.contains(node)
     )
 }
@@ -932,7 +932,9 @@ const TrackDialog = Mount.makeStream(
         const pointerType = pressed
         pressed = undefined
         if (!listens(event)) return
-        if (pointerType === undefined && event.detail !== 0) return
+        // Without a press here, only a click without one counts, such as the
+        // keyboard's, not one forwarded from a press another layer claimed.
+        if (pointerType === undefined && (event.detail !== 0 || stack.pressed !== undefined)) return
         const target = event.target as Node | null
         if (target === null || !outside(target)) return
         send(DialogMessage.PressedOutside({ pointerType: pointerType ?? "" }))
@@ -1093,7 +1095,7 @@ const TrackDialog = Mount.makeStream(
         // on close.
         const moved = focusedOutside &&
           stack.layers.some((other) =>
-            !other.escapeOnly && other.open() && other.node.contains(focused) &&
+            !other.light && other.open() && other.node.contains(focused) &&
             !parents.includes(other)
           )
         // A parent popup can recover focus as its child is removed. Check the

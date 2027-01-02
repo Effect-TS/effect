@@ -69,12 +69,7 @@ export const make = Platform.make({
       statusText
     })
   },
-  fileWebResponse(file, status, statusText, headers, options) {
-    const offset = options?.offset ?? 0
-    const available = Math.max(0, file.size - offset)
-    const contentLength = options?.bytesToRead === undefined
-      ? available
-      : Math.min(available, Math.max(0, options.bytesToRead))
+  fileWebResponse(file, status, statusText, headers, { bytesToRead: contentLength, offset }) {
     let body: Blob | ReadableStream<Uint8Array>
     if (contentLength === 0) {
       body = new ReadableStream<Uint8Array>({
@@ -82,7 +77,7 @@ export const make = Platform.make({
           controller.close()
         }
       })
-    } else if (offset > 0 || options?.bytesToRead !== undefined) {
+    } else if (contentLength < file.size) {
       body = (file.stream() as ReadableStream<Uint8Array>).pipeThrough(
         new ByteSliceStream(offset, offset + contentLength - 1)
       )

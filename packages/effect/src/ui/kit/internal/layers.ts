@@ -17,10 +17,11 @@ type CloseWatcher = EventTarget & { readonly destroy: () => void }
 export interface Layer {
   readonly node: HTMLElement
   readonly open: () => boolean
-  readonly takes: (claim: Claim) => boolean
+  readonly takes: (claim: Claim, event?: Event) => boolean
   readonly cancelled: () => void
-  // Takes Escape only, so a dialog doesn't count focus in it as in a layer.
-  readonly escapeOnly?: true
+  // Takes only Escape or a press outside, so a dialog doesn't count focus in
+  // it as in a layer.
+  readonly light?: true
   // Leaves Escape held with Alt, Ctrl or Meta to the page.
   readonly plain?: boolean | undefined
 }
@@ -40,14 +41,15 @@ export const stackOf = perDocument((document): Stack => ({
 }))
 
 // Suppress focus-out requests through the outside press's click, even if
-// the dismissed layer has unmounted. Click handlers can also move focus.
+// the dismissed layer has unmounted. Click handlers can also move focus. The
+// signal aborts after that click.
 export const claimPress = (
   stack: Stack,
   press: PointerEvent,
   clicked?: (click: MouseEvent) => void
-): void => {
+): AbortSignal => {
   stack.pressed = press
-  onPressClick(stack.document, press, (click, end) => {
+  return onPressClick(stack.document, press, (click, end) => {
     // A label forwards its click to its field, so a tap can click twice.
     clicked?.(click)
     clicked = undefined
@@ -78,12 +80,12 @@ export const handOff = (
   }
 }
 
-const topOf = (stack: Stack, claim: Claim): Layer | undefined =>
+const topOf = (stack: Stack, claim: Claim, event?: Event): Layer | undefined =>
   claim === "focus-out" && (handing > 0 || stack.pressed !== undefined)
     ? undefined
     : stack.layers.reduce<Layer | undefined>(
       (top, layer) =>
-        !layer.open() || !layer.takes(claim)
+        !layer.open() || !layer.takes(claim, event)
           ? top
           : top === undefined || top.node.contains(layer.node) ||
               !layer.node.contains(top.node)
@@ -102,7 +104,7 @@ export const topFor = (
   event?: Event
 ): Layer | undefined => {
   if (event === undefined) return topOf(stack, claim)
-  if (!decided.has(event)) decided.set(event, topOf(stack, claim))
+  if (!decided.has(event)) decided.set(event, topOf(stack, claim, event))
   return decided.get(event)
 }
 
@@ -164,8 +166,16 @@ export const listenEscape = (
   }, { signal })
 }
 
-// An Escape-only layer, such as a tooltip's. It never takes a close watcher,
-// so it skips `join` to keep that code out of the bundle.
+// A light layer never takes a close watcher, so it skips `join` to keep that
+// code out of the bundle.
+export const joinLight = (stack: Stack, layer: Layer, signal: AbortSignal): void => {
+  stack.layers.push(layer)
+  signal.addEventListener("abort", () => {
+    stack.layers.splice(stack.layers.indexOf(layer), 1)
+  })
+}
+
+// A layer that takes Escape only, such as a tooltip's.
 export const joinEscape = (
   node: HTMLElement,
   signal: AbortSignal,
@@ -179,12 +189,9 @@ export const joinEscape = (
     open,
     takes: (claim) => claim === "escape-key",
     cancelled: () => {},
-    escapeOnly: true,
+    light: true,
     plain
   }
-  stack.layers.push(layer)
-  signal.addEventListener("abort", () => {
-    stack.layers.splice(stack.layers.indexOf(layer), 1)
-  })
+  joinLight(stack, layer, signal)
   listenEscape(stack, layer, signal, pressed)
 }

@@ -319,6 +319,11 @@ export interface PointerPayload {
  * 1, `click` with 2, then `dblclick` with 2. A click from the keyboard or a
  * script has 0.
  *
+ * `pressedElsewhere` is true when the pointer went down outside the element
+ * holding the handler, as when a `label` forwards its click to a button. A
+ * handler that acts on `mousedown` can act on such a `click` too, since no
+ * `mousedown` came before it. It's false for a click no pointer made.
+ *
  * **Gotchas**
  *
  * The browser counts any click that soon follows another, so a handler that
@@ -330,6 +335,7 @@ export interface PointerPayload {
  */
 export interface ClickPayload extends PointerPayload {
   readonly clickCount: number
+  readonly pressedElsewhere: boolean
 }
 
 /**
@@ -341,6 +347,13 @@ export interface ClickPayload extends PointerPayload {
  * **Details**
  *
  * `repeat` is true while a key is held down and firing auto-repeats.
+ *
+ * `pressedElsewhere` is true on a `keyup` whose key went down outside the
+ * element holding the handler, as when a button opens a popup on Enter's
+ * `keydown` and focus moves to a field in it before the key is released. A
+ * handler acting on `keyup` can leave those to the element that was pressed.
+ * It's false on `keydown`, and on an event with no `code` whose `key` is a
+ * character, since that can change before the release.
  *
  * `editable` is true when the event's innermost target (through open shadow
  * roots) takes typed characters: a `textarea`, a `select`, an `input` other
@@ -365,6 +378,7 @@ export interface KeyPayload extends SelectionPayload {
   readonly meta: boolean
   readonly composing: boolean
   readonly repeat: boolean
+  readonly pressedElsewhere: boolean
   readonly editable: boolean
 }
 

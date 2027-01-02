@@ -82,6 +82,12 @@
  * be replaced. If no shown day is in range, a visible day from an adjacent
  * month can receive focus.
  *
+ * When `min` or `max` leaves no month to step to, `previous` or `next` has
+ * `aria-disabled="true"` and `data-disabled` instead of the native `disabled`.
+ * It stays in the Tab order, so the press that reaches the bound keeps focus,
+ * and emits nothing when pressed. Style it with `[data-disabled]`, not
+ * `:disabled`.
+ *
  * **Several months**
  *
  * A day outside its grid's month that another grid shows, such as December
@@ -604,16 +610,22 @@ export const Calendar = Html.component({
     }
 
     const step = (months: -1 | 1, label: string) => {
-      const stepDisabled = disabled || !canStepMonth(context, months)
+      // Focusable at a bound: the press that reaches it leaves focus on this
+      // button, and a native `disabled` would drop it to `<body>`.
+      const atBound = !disabled && !canStepMonth(context, months)
       return p.part("button", (b) =>
         b
           .attrs({
             type: "button",
-            "aria-disabled": undefined,
-            "data-disabled": flag(stepDisabled)
+            "aria-disabled": atBound ? "true" : undefined,
+            "data-disabled": flag(disabled || atBound)
           })
-          .disabled(stepDisabled)
-          .on("click", CalendarMessage.ClickedStep({ months }))
+          .disabled(disabled)
+          .on(
+            "click",
+            CalendarMessage.ClickedStep({ months }),
+            atBound ? { preventDefault: "always" } : undefined
+          )
           .forward(fallbackLabel(label)))
     }
 

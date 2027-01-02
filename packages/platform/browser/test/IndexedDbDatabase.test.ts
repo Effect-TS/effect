@@ -1,6 +1,6 @@
 import { IndexedDb, IndexedDbDatabase, IndexedDbTable, IndexedDbVersion } from "@effect/platform-browser"
 import { afterEach, assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Result, Schema } from "effect"
+import { Effect, Fiber, Layer, Result, Schema } from "effect"
 import { IDBKeyRange, indexedDB } from "fake-indexeddb"
 
 const databaseName = "db"
@@ -251,6 +251,71 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
     }).pipe(provideMigration(Migration))
   })
 
+  it.effect("keeps the upgrade transaction open while a migration yields or forks", () => {
+    const Table = IndexedDbTable.make({
+      name: "todo",
+      schema: Schema.Struct({ id: Schema.Number }),
+      keyPath: "id"
+    })
+    class Db extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), (api) =>
+      Effect.gen(function*() {
+        yield* api.createObjectStore("todo")
+        yield* Effect.all(
+          [
+            Effect.andThen(Effect.yieldNow, api.from("todo").insert({ id: 1 })),
+            Effect.andThen(Effect.yieldNow, api.from("todo").insert({ id: 2 }))
+          ],
+          { concurrency: 2 }
+        )
+        const fiber = yield* Effect.forkChild(api.from("todo").insert({ id: 3 }))
+        yield* Fiber.join(fiber)
+        for (let i = 0; i < 2048; i++) {
+          yield* Effect.sync(() => {})
+        }
+        yield* api.from("todo").insert({ id: 4 })
+      }))
+    {}
+
+    return Effect.gen(function*() {
+      const api = yield* Db.getQueryBuilder
+      assert.deepStrictEqual(yield* api.from("todo").select(), [
+        { id: 1 },
+        { id: 2 },
+        { id: 3 },
+        { id: 4 }
+      ])
+    }).pipe(provideMigration(Db))
+  })
+
+  it.effect("lets the event loop run while a fiber outlives a migration", () => {
+    const Table = IndexedDbTable.make({
+      name: "todo",
+      schema: Schema.Struct({ id: Schema.Number }),
+      keyPath: "id"
+    })
+    let fiber: Fiber.Fiber<boolean> | undefined
+    class Db extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), () =>
+      Effect.gen(function*() {
+        fiber = yield* Effect.forkDetach(Effect.gen(function*() {
+          let timerFired = false
+          setTimeout(() => {
+            timerFired = true
+          }, 0)
+          // Bounded, so that a regression fails instead of blocking the process
+          for (let i = 0; i < 10_000; i++) {
+            if (timerFired) return true
+            yield* Effect.yieldNow
+          }
+          return false
+        }))
+      }))
+    {}
+
+    return Effect.gen(function*() {
+      assert.isTrue(yield* Fiber.join(fiber!))
+    }).pipe(provideMigration(Db))
+  })
+
   it.effect("aborts the versionchange transaction when a migration fails", () => {
     const Table = IndexedDbTable.make({
       name: "entries",
@@ -280,6 +345,30 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       const database = yield* open
       assert.deepStrictEqual(Array.from(database.objectStoreNames), [])
       database.close()
+    })
+  })
+
+  it.effect("reports a migration failure after the upgrade transaction has finished", () => {
+    const Table = IndexedDbTable.make({
+      name: "todo",
+      schema: Schema.Struct({ id: Schema.Number }),
+      keyPath: "id"
+    })
+    class Db extends IndexedDbDatabase.make(IndexedDbVersion.make(Table), (api) =>
+      Effect.callback<void, string>((resume) => {
+        // Opening hung only if the migration failed after the open request succeeded,
+        // which happens in the task after `complete`
+        api.transaction.addEventListener("complete", () => {
+          setImmediate(() =>
+            resume(Effect.fail("migration failed"))
+          )
+        })
+      }))
+    {}
+
+    return Effect.gen(function*() {
+      const error = yield* Effect.flip(Layer.build(Db.layer(databaseName).pipe(Layer.provide(layerFakeIndexedDb))))
+      assert.strictEqual(error.reason, "UpgradeError")
     })
   })
 

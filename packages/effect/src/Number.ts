@@ -646,7 +646,6 @@ export const multiplyAll = (collection: Iterable<number>): number => {
  * Number.remainder(-4, 2) // => -0
  * ```
  *
- * @see {@link remainderNative} for JavaScript's `%` operator
  * @see {@link divide} for quotient calculation with division-by-zero represented as `Option.none`
  *
  * @stability stable
@@ -687,33 +686,6 @@ function toScientificInteger(n: number): readonly [coefficient: bigint, exponent
   const coefficient = BigInt(digits) * (n < 0 ? -BigInt(1) : BigInt(1))
   return [coefficient, globalThis.Number(scientific.slice(eIndex + 1)) - digits.length + 1]
 }
-
-/**
- * Returns the remainder using JavaScript's native `%` operator.
- *
- * **When to use**
- *
- * Use when a pipeline needs JavaScript's `%` behavior, including binary floating-point remainders and returning a finite dividend for infinite divisors.
- *
- * **Example** (Calculating native remainders)
- *
- * ```ts import.meta.vitest
- * import { Number, pipe } from "effect"
- *
- * Number.remainderNative(0.3, 0.1) // => 0.09999999999999998
- * pipe(5, Number.remainderNative(Infinity)) // => 5
- * ```
- *
- * @see {@link remainder} for decimal-precision remainders
- *
- * @stability stable
- * @category math
- * @since 4.3.0
- */
-export const remainderNative: {
-  (divisor: number): (self: number) => number
-  (self: number, divisor: number): number
-} = dual(2, (self: number, divisor: number): number => self % divisor)
 
 /**
  * Returns the next power of 2 from the given number.

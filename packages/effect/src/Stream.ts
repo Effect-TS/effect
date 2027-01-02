@@ -9946,13 +9946,12 @@ export const changesWithEffect: {
       Effect.sync(() => {
         let first = true
         let last: A
-        return Effect.flatMap(
-          pull,
-          Effect.fnUntraced(function* loop(arr): Generator<
-            Pull.Pull<any, E | E2, void, R2>,
-            Arr.NonEmptyReadonlyArray<A>,
-            any
-          > {
+        // Generators run an `Exit` inline without yielding to the scheduler, so
+        // suspend the pull to keep the loop interruptible.
+        const next = Effect.suspend(() => pull)
+        return Effect.gen(function*() {
+          while (true) {
+            const arr = yield* next
             const out: Array<A> = []
             let i = 0
             if (first) {
@@ -9967,9 +9966,9 @@ export const changesWithEffect: {
               last = a
               out.push(a)
             }
-            return Arr.isArrayNonEmpty(out) ? out : yield* Effect.flatMap(pull, Effect.fnUntraced(loop))
-          })
-        )
+            if (Arr.isArrayNonEmpty(out)) return out
+          }
+        })
       }))
 )
 
@@ -12066,14 +12065,14 @@ export const toAsyncIterableWith: {
             if (Exit.isSuccess(exit)) {
               currentIter = exit.value[Symbol.iterator]()
               return currentIter.next()
-            } else if (Pull.isDoneCause(exit.cause)) {
-              return close(Exit.void)
             }
+            const done = Pull.filterDone(exit.cause)
+            if (Result.isSuccess(done)) return close(Exit.void)
             if (closePromise && Cause.hasInterruptsOnly(exit.cause)) {
               return closePromise
             }
-            await closeAndReportError(exit)
-            throw Cause.squash(exit.cause)
+            await closeAndReportError(Exit.failCause(done.failure))
+            throw Cause.squash(done.failure)
           } finally {
             const resume = queuedReads.shift()
             if (resume) resume()
@@ -12153,6 +12152,10 @@ export const toAsyncIterable = <A, E>(self: Stream<A, E>): AsyncIterable<A> =>
  * `shutdownOnEnd` controls whether the PubSub is shut down when the stream ends.
  * It only shuts down when set to `true`.
  *
+ * If the PubSub is ended or shut down first, the stream is no longer pulled and
+ * the effect completes with `void`. A PubSub that was ended is not shut down, so
+ * its subscribers still receive their buffered messages and the final message.
+ *
  * **Example** (Running a stream into a PubSub)
  *
  * ```ts import.meta.vitest
@@ -12198,7 +12201,13 @@ export const runIntoPubSub: {
   options?: {
     readonly shutdownOnEnd?: boolean | undefined
   } | undefined
-): Effect.Effect<void, E, R> => Channel.runIntoPubSubArray(self.channel, pubsub, options))
+): Effect.Effect<void, E, R> =>
+  Channel.runWhilePubSubOpen(
+    self.channel,
+    pubsub,
+    (arr) => PubSub.publishAll(pubsub, arr),
+    options?.shutdownOnEnd
+  ))
 
 /**
  * Converts a stream to a PubSub of emitted values for concurrent consumption.
@@ -12412,6 +12421,11 @@ export const toQueue: {
 /**
  * Runs the stream, offering each element to the provided queue and ending it
  * with `Cause.Done` when the stream completes.
+ *
+ * **Details**
+ *
+ * If something else ends, fails or shuts down the queue first, the stream is no
+ * longer pulled. A pull already in progress is not interrupted.
  *
  * **Example** (Running a stream into a queue)
  *

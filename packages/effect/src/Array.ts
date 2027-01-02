@@ -1363,8 +1363,21 @@ export const take: {
   (n: number): <A>(self: Iterable<A>) => Array<A>
   <A>(self: Iterable<A>, n: number): Array<A>
 } = dual(2, <A>(self: Iterable<A>, n: number): Array<A> => {
-  const input = fromIterable(self)
-  return input.slice(0, clampCount(n, input.length))
+  const count = Count.normalize(n)
+  if (Array.isArray(self)) {
+    return self.slice(0, count)
+  }
+  const out: Array<A> = []
+  if (count === 0) {
+    return out
+  }
+  for (const a of self) {
+    out.push(a)
+    if (out.length >= count) {
+      break
+    }
+  }
+  return out
 })
 
 /**

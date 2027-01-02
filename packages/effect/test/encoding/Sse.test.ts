@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Stream } from "effect"
+import { Duration, Effect, Stream } from "effect"
 import * as Sse from "effect/encoding/Sse"
 import * as Schema from "effect/Schema"
 
@@ -339,5 +339,53 @@ describe("Sse", () => {
         id: "1",
         data: "hello"
       }])
+    }))
+
+  it.effect("reads past retry directives and fails with the latest delay and committed id at end of stream", () =>
+    Effect.gen(function*() {
+      const data: Array<string> = []
+      const error = yield* Stream.fromIterable([
+        "retry: 1000\n\n",
+        "id: 1\ndata: a\n\n",
+        "retry: 3000\n\n",
+        "data: b\n\n",
+        "id: 2\n\n",
+        "id: 3\ndata: cut off\n"
+      ], { chunkSize: 1 }).pipe(
+        Stream.pipeThroughChannel(Sse.decode()),
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            data.push(event.data)
+          })
+        ),
+        Effect.flip
+      )
+
+      assert.deepStrictEqual(data, ["a", "b"])
+      assert.deepStrictEqual(
+        error,
+        new Sse.Retry({ duration: Duration.millis(3000), lastEventId: "2" })
+      )
+    }))
+
+  it.effect("preserves an upstream error that follows a retry directive", () =>
+    Effect.gen(function*() {
+      const data: Array<string> = []
+      const error = yield* Stream.fromIterable([
+        "retry: 3000\n\n",
+        "data: a\n\n"
+      ], { chunkSize: 1 }).pipe(
+        Stream.concat(Stream.fail("boom")),
+        Stream.pipeThroughChannel(Sse.decode()),
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            data.push(event.data)
+          })
+        ),
+        Effect.flip
+      )
+
+      assert.deepStrictEqual(data, ["a"])
+      assert.strictEqual(error, "boom")
     }))
 })

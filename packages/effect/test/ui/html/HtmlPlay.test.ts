@@ -804,7 +804,8 @@ describe("HtmlPlay", () => {
               h.span("Wrapped text")
             ),
             h.label.attr("for", "b").children("External text"),
-            h.button.attrs({ type: "button", id: "b" }).on("click", "b")
+            h.button.attrs({ type: "button", id: "b" })
+              .on("click", ({ pressedElsewhere }) => pressedElsewhere ? "b from label" : "b")
               .children("B"),
             h.output(model.join("|"))
           )
@@ -812,7 +813,8 @@ describe("HtmlPlay", () => {
       const p = yield* HtmlPlay.make(Labels, {})
       yield* p.click("Wrapped text")
       yield* p.click("External text")
-      yield* p.expect(log).toHaveText("a|b")
+      yield* p.click("B")
+      yield* p.expect(log).toHaveText("a|b from label|b")
     }).pipe(play))
 
   it.effect("a part's preventDefault: true cancels only when the part's own handler sends", () =>

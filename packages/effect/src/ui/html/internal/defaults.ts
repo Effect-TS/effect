@@ -510,7 +510,21 @@ const pathIn = (
  *
  * @internal
  */
-export const click: Html.ClickPayload = { ...scene.pointer, clickCount: 1 }
+export const click: Html.ClickPayload = { ...scene.pointer, clickCount: 1, pressedElsewhere: false }
+
+/**
+ * The `click` a label forwards, as `at`, the element that handles it, gets
+ * it. `pressed` lists the element the press began on and its ancestors.
+ *
+ * @internal
+ */
+export const forwardedClick = (
+  at: Locator.Node | undefined,
+  pressed: ReadonlyArray<Locator.Node>
+): Html.ClickPayload => ({
+  ...click,
+  pressedElsewhere: at !== undefined && !pressed.includes(at)
+})
 
 /**
  * What a simulated click's `mousedown` and `mouseup` send: `click`, without a
@@ -574,6 +588,7 @@ export const keyPayload = (
   meta: details?.meta === true,
   composing: details?.composing === true,
   repeat: details?.repeat === true,
+  pressedElsewhere: details?.pressedElsewhere === true,
   editable: details?.editable ?? isEditable(path),
   selectionStart: details?.selectionStart ?? null,
   selectionEnd: details?.selectionEnd ?? null

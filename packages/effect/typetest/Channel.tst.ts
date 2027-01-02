@@ -1,4 +1,4 @@
-import { Channel, Data, type Effect, pipe, type PubSub, Result } from "effect"
+import { type Array, Channel, Data, type Effect, pipe, type PubSub, Result } from "effect"
 import { describe, expect, it } from "tstyche"
 
 class ErrorA extends Data.TaggedError("ErrorA")<{ readonly message: string }> {}
@@ -10,6 +10,15 @@ interface Dependency {
   readonly Dependency: unique symbol
 }
 declare const pubsubChannel: Channel.Channel<number, ErrorA | ErrorB, void, unknown, unknown, unknown, Dependency>
+declare const pubsubArrayChannel: Channel.Channel<
+  Array.NonEmptyReadonlyArray<number>,
+  ErrorA | ErrorB,
+  string,
+  unknown,
+  unknown,
+  unknown,
+  Dependency
+>
 
 class RateLimit extends Data.TaggedError("RateLimit")<{ readonly retryAfter: number }> {}
 class Quota extends Data.TaggedError("Quota")<{ readonly limit: number }> {}
@@ -195,6 +204,17 @@ describe("Channel.runIntoPubSub", () => {
   it("preserves the channel error and environment in both overloads", () => {
     expect(Channel.runIntoPubSub(pubsubChannel, pubsub)).type.toBe<Effect.Effect<void, ErrorA | ErrorB, Dependency>>()
     expect(pipe(pubsubChannel, Channel.runIntoPubSub(pubsub))).type.toBe<
+      Effect.Effect<void, ErrorA | ErrorB, Dependency>
+    >()
+  })
+})
+
+describe("Channel.runIntoPubSubArray", () => {
+  it("discards the done value and preserves error and environment in both overloads", () => {
+    expect(Channel.runIntoPubSubArray(pubsubArrayChannel, pubsub)).type.toBe<
+      Effect.Effect<void, ErrorA | ErrorB, Dependency>
+    >()
+    expect(pipe(pubsubArrayChannel, Channel.runIntoPubSubArray(pubsub))).type.toBe<
       Effect.Effect<void, ErrorA | ErrorB, Dependency>
     >()
   })

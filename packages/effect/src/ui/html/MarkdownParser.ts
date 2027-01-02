@@ -4,11 +4,17 @@
  * The parser follows CommonMark and adds GFM tables, strikethrough,
  * autolinks and task lists, `::Name` and `:::Name` block islands, and
  * `:Name[label]{key="value"}` inline islands. Strict parsing reports the
- * construct and line for unsupported syntax: raw HTML, reference links and
- * images, footnotes, leaf directive labels, a block island written inside
- * a line, nesting more than 100 levels deep, and URLs that fail
- * `Markdown.isAllowedUrl`. A bare `:name` in prose, such as `10:30`, is text.
- * HTML comments are omitted outside code.
+ * construct and line for unsupported syntax: raw HTML, footnotes, leaf
+ * directive labels, a block island written inside a line, nesting more than
+ * 100 levels deep, and URLs that fail `Markdown.isAllowedUrl`. A bare
+ * `:name` in prose, such as `10:30`, is text. HTML comments are omitted
+ * outside code.
+ *
+ * Reference links and images, such as `[text][label]`, become ordinary
+ * `Link` and `Image` nodes, and their definitions are dropped. A reference
+ * without a definition is text. The URLs and titles that references add to a
+ * document are limited to 65,536 characters, or to the length of the source if
+ * that is longer.
  *
  * Block quotes, list items, container islands, emphasis, strong,
  * strikethrough, links and labelled inline islands share the 100-level
@@ -91,6 +97,11 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * succeed with an object of fields, or with `null` or `undefined` for an empty
  * block.
  *
+ * With `positions`, every block and list item has a `position`: the lines and
+ * offsets it covers in the source. Use it for edit links, comments anchored to
+ * a block, or scroll sync between an editor and a preview. Inline nodes, table
+ * rows and table cells have none.
+ *
  * **Gotchas**
  *
  * The schema decodes whatever `parseFrontmatter` returns. YAML reads
@@ -98,6 +109,19 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * `Schema.NumberFromString`, and `title: 2026` fails `Schema.String` unless
  * the value is quoted.
  *
+ * **Example** (Linking a block to its source)
+ *
+ * ```ts import.meta.vitest
+ * import { MarkdownParser } from "effect/ui/html"
+ *
+ * const source = "# Notes\n\n- one\n- two\n"
+ * const { document } = MarkdownParser.parseMarkdownLenient(source, { positions: true })
+ *
+ * document.blocks[1].position // => { start: { line: 3, offset: 9 }, end: { line: 4, offset: 20 } }
+ * source.slice(9, 20) // => "- one\n- two"
+ * ```
+ *
+ * @see {@link Markdown.Position} for what a position covers.
  * @stability experimental
  * @category models
  * @since 4.2.0
@@ -108,6 +132,7 @@ export interface Options<
   readonly islands?: Markdown.IslandDefinitions | undefined
   readonly inlineIslands?: Markdown.IslandDefinitions | undefined
   readonly frontmatter?: F | undefined
+  readonly positions?: boolean | undefined
   readonly parseFrontmatter?: ((block: string) => Result.Result<unknown, { readonly message: string }>) | undefined
 }
 
@@ -151,9 +176,10 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
  * Recovery preserves surrounding structure. For example, `<br>` becomes
  * text inside its table cell. Recovery depends on the construct:
  *
- * - Raw HTML, invalid inline islands and reference definitions become literal text.
- * - Reference links, reference images and footnote references retain their
- *   source delimiters as text. Markdown inside their labels still parses.
+ * - Raw HTML, invalid inline islands and footnote definitions become literal text.
+ * - Footnote references, and reference links and images past the document's
+ *   limit, retain their source delimiters as text. Markdown inside their labels
+ *   still parses.
  * - A link whose URL fails `Markdown.isAllowedUrl` is replaced by its parsed
  *   label, an image by its alt text, and an autolink by its URL as text. The
  *   diagnostic names the URL.

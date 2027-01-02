@@ -1,5 +1,6 @@
 import { run } from "../../../../../ui/devtools/test/browser/run.mts"
 import { focusRings, ringed } from "./focus-rings.mts"
+import { checkTriggerLabel } from "./trigger-label.mts"
 
 await run("menu", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
@@ -122,4 +123,7 @@ await run("menu", async ({ browser, expect, failures, url }) => {
   await page.waitForTimeout(100)
   const nested = await page.evaluate(() => document.activeElement.id)
   expect(nested === "menu", "A submenu pick's dialog with an autofocus element gives focus back to the root trigger", nested)
+
+  await page.goto(url + "menu.html?label")
+  await checkTriggerLabel(page, expect)
 }, { root: import.meta.dirname })

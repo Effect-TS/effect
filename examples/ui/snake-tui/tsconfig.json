@@ -9,6 +9,10 @@
     { "path": "../../../packages/vitest" }
   ],
   "compilerOptions": {
+    // The game logic is in ../snake.
+    "rootDir": "..",
+    // The game logic is in ../snake.
+    "rootDir": "..",
     "types": ["node"]
   }
 }

@@ -151,3 +151,27 @@ it("parametric case insensitive with multiple routes", () => {
     assert.deepStrictEqual(result.params, params)
   })
 })
+
+it("case insensitive routes containing İ keep parameter and wildcard offsets aligned", () => {
+  const router = make()
+  router.on("GET", "/users/:name/posts", true)
+  router.on("GET", "/İ/:id", true)
+  router.on("GET", "/İ/Items", true)
+  router.on("GET", "/οσİτ", true)
+
+  assert.deepStrictEqual(router.find("GET", "/users/%C4%B0stanbul/posts")?.params, {
+    name: "İstanbul"
+  })
+  assert.deepStrictEqual(router.find("GET", "/%C4%B0/AbC")?.params, {
+    id: "AbC"
+  })
+  assert.strictEqual(router.find("GET", "/%C4%B0/items")?.handler, true)
+  // "Σ" lower-cases to "ς" at the end of a word, and "İ" continues the word
+  assert.strictEqual(router.find("GET", encodeURI("/ΟΣİΤ"))?.handler, true)
+
+  const wildcardRouter = make()
+  wildcardRouter.on("GET", "/İ/Files/*", true)
+  assert.deepStrictEqual(wildcardRouter.find("GET", "/%C4%B0/files/Dir/File")?.params, {
+    "*": "Dir/File"
+  })
+})

@@ -2474,7 +2474,7 @@ export const optional: optionalLambda = Struct_.lambda<optionalLambda>((self) =>
 })
 
 function makeOptionalUnion(ast: SchemaAST.Union, self: Constraint): UndefinedOr<Constraint> {
-  return InternalMake.makeUnion(SchemaAST.replaceContext(ast, undefined), [self, Undefined] as const)
+  return InternalMake.makeUnion(SchemaAST.replaceContext(ast, undefined), { members: [self, Undefined] as const })
 }
 
 interface requiredLambda extends Lambda {
@@ -4999,7 +4999,7 @@ export function Union<const Members extends ReadonlyArray<Constraint>>(
   members: Members,
   options?: SchemaAST.UnionOptions
 ): Union<Members> {
-  return InternalMake.makeUnion(SchemaAST.union(members, options), members)
+  return InternalMake.makeUnion(SchemaAST.union(members, options), { members })
 }
 /**
  * Type-level representation returned by {@link Literals}.
@@ -6432,10 +6432,12 @@ type TaggedUnionUtils<
  * @category combinators
  * @since 4.0.0
  */
-export type toTaggedUnion<
+export interface toTaggedUnion<
   Tag extends PropertyKey,
   Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>
-> = Union<Members> & TaggedUnionUtils<Tag, Members>
+> extends Union<Members>, TaggedUnionUtils<Tag, Members> {
+  readonly "Rebuild": toTaggedUnion<Tag, Members>
+}
 /**
  * Augments a {@link Union} of tagged structs or nested unions with utility methods
  * and an ordered tuple of discriminant values.
@@ -6475,9 +6477,7 @@ export type toTaggedUnion<
 export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
   return <const Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>>(
     self: Union<Members>
-  ): toTaggedUnion<Tag, Members> => {
-    return Object.assign(self, taggedUnionInfo(tag, self.members, {}, [])) as any
-  }
+  ): toTaggedUnion<Tag, Members> => InternalMake.extendUnion(self, taggedUnionInfo(tag, self.members, {}, []))
 }
 
 function taggedUnionInfo<Tag extends PropertyKey>(

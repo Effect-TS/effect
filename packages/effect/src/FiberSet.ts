@@ -97,9 +97,9 @@ export const isFiberSet = (u: unknown): u is FiberSet<unknown, unknown> => Predi
 
 const Proto = {
   [TypeId]: TypeId,
-  [Symbol.iterator](this: FiberSet<unknown, unknown>) {
+  [Symbol.iterator](this: FiberSet<unknown, unknown>): Iterator<Fiber.Fiber<unknown, unknown>> {
     if (this.state._tag === "Closed") {
-      return Iterable.empty()
+      return Iterable.empty()[Symbol.iterator]()
     }
     return this.state.backing[Symbol.iterator]()
   },
