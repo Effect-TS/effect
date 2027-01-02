@@ -6,7 +6,7 @@ import { WebCrypto } from "../WebCrypto.ts"
 /** @internal */
 export const subtleUnavailable = (): Error =>
   new Error(
-    globalThis.isSecureContext === false
+    (globalThis as { readonly isSecureContext?: boolean }).isSecureContext === false
       ? "crypto.subtle is unavailable on insecure pages; serve the page over HTTPS or from localhost"
       : "crypto.subtle is unavailable; provide an implementation with WebCrypto.layer"
   )
