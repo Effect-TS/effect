@@ -1,42 +1,96 @@
+import * as Deferred from "../Deferred.ts"
 import * as Effect from "../Effect.ts"
-import * as Exit from "../Exit.ts"
-import * as Latch from "../Latch.ts"
+import type * as Exit from "../Exit.ts"
+import * as Fiber from "../Fiber.ts"
 import * as Scope from "../Scope.ts"
+import { fiberChildren, fiberIsWithin, forkUnsafe } from "./effect.ts"
 
 /** @internal */
-export interface SourceScope {
-  readonly scope: Scope.Closeable
-  readonly close: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>
+export interface Source {
+  readonly scope: Scope.Scope
+  /** Runs the effect that starts the source. */
+  readonly start: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+  /**
+   * Forks the effect that pulls the source into `scope`. Whatever uses the source
+   * must run in its fiber or a child of it.
+   */
+  readonly fork: <A, E, R>(effect: Effect.Effect<A, E, R>, scope: Scope.Scope) => Effect.Effect<void, never, R>
+  /** Interrupts the fiber that pulls the source, and closes the source once it has exited. */
+  readonly stopUnsafe: (exit: Exit.Exit<unknown, unknown>) => void
 }
 
 /**
- * Forks a scope for the source of an operator, which the operator can close
- * before `parent` closes.
+ * Makes the source of an operator that pulls it in a background fiber, and can
+ * stop it before `parent` closes.
  *
- * Nothing observes the result of closing it early, so `close` never fails.
- * Instead, `parent` waits for it and reports the failures of its finalizers, as
- * if the source had used `parent` directly.
+ * A fiber only exits once its children have, so nothing uses the resources of the
+ * source anymore when they are released.
+ *
+ * Nothing observes the result of stopping the source early. Instead, `parent`
+ * waits for it and reports the failures of its finalizers, as if the source had
+ * used `parent` directly.
  *
  * @internal
  */
-export const forkSourceScope = (parent: Scope.Scope): Effect.Effect<SourceScope> =>
-  Effect.suspend(() => {
+export const makeSource = (parent: Scope.Scope): Effect.Effect<Source> =>
+  Effect.withFiber((fiber) => {
     const scope = Scope.makeUnsafe()
-    const closed = Latch.makeUnsafe()
-    let closing = false
-    let result: Exit.Exit<void> = Exit.void
-    const close = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
-      Effect.uninterruptible(Effect.suspend(() => {
-        if (closing) return Effect.flatMap(closed.await, () => result)
-        closing = true
-        return Effect.onExitPrimitive(Scope.close(scope, exit), (exit) => {
-          result = exit
-          closed.openUnsafe()
-          return undefined
-        })
-      }))
-    return Effect.as(Scope.addFinalizerExit(parent, close), {
-      scope,
-      close: (exit) => Effect.ignoreCause(close(exit))
+    const runFork = Effect.runForkWith(fiber.context)
+    // The fibers that have to exit before the source is closed. They and their
+    // children can close `parent`, and must not wait for themselves then.
+    const users = new Set<Fiber.Fiber<unknown, unknown>>()
+    let startChildren: ReadonlyArray<Fiber.Fiber<unknown, unknown>> = []
+    let puller: Fiber.Fiber<unknown, unknown> | undefined
+    let stopped = false
+    const closed = Deferred.makeUnsafe<void>()
+    const interruptPuller = Effect.withFiber((fiber) => {
+      if (puller === undefined || puller === fiber) return Effect.void
+      if (!fiberIsWithin(fiber, users)) return Fiber.interrupt(puller)
+      puller.interruptUnsafe(fiber.id)
+      return Effect.void
     })
+    const source: Source = {
+      scope,
+      // This runs in the fiber of the consumer, so children forked by it can
+      // outlive the source.
+      start: (effect) =>
+        Effect.withFiber((fiber) => {
+          const before = new Set(fiberChildren(fiber))
+          return Effect.tap(effect, () => {
+            startChildren = Array.from(fiberChildren(fiber) ?? []).filter((child) => !before.has(child))
+            for (const child of startChildren) users.add(child)
+            return Effect.void
+          })
+        }),
+      fork: (effect, forkScope) =>
+        Effect.withFiber((fiber) => {
+          if (stopped) return Effect.void
+          puller = forkUnsafe(fiber, effect, false, true)
+          users.add(puller)
+          return Scope.addFinalizer(forkScope, interruptPuller)
+        }),
+      stopUnsafe: (exit) => {
+        if (stopped) return
+        stopped = true
+        const close = Effect.withFiber((fiber) => {
+          users.add(fiber)
+          return Effect.andThen(Fiber.interruptAll(startChildren), Scope.close(scope, exit))
+        })
+        const runClose = () => {
+          runFork(Deferred.into(close, closed))
+        }
+        if (puller === undefined) return runClose()
+        puller.interruptUnsafe()
+        puller.addObserver(runClose)
+      }
+    }
+    return Effect.as(
+      Scope.addFinalizerExit(parent, (exit) =>
+        Effect.withFiber((fiber) => {
+          if (stopped && !fiberIsWithin(fiber, users)) return Deferred.await(closed)
+          stopped = true
+          return Effect.andThen(interruptPuller, Scope.close(scope, exit))
+        })),
+      source
+    )
   })

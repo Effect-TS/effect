@@ -1170,6 +1170,75 @@ describe("Channel", () => {
         assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
       }))
 
+    for (const name of ["mapEffect unordered", "mergeAll"] as const) {
+      const apply = <E>(source: Channel.Channel<number>, f: (n: number) => Effect.Effect<number, E>) =>
+        name === "mergeAll"
+          ? Channel.mergeAll(Channel.map(source, (n) => Channel.fromEffect(f(n))), { concurrency: 4 })
+          : Channel.mapEffect(source, f, { concurrency: 4, unordered: true })
+
+      it.effect(`${name} - interrupts siblings while children of the failed one clean up`, () =>
+        Effect.gen(function*() {
+          const stopped = yield* Deferred.make<void>()
+          const child = Effect.onInterrupt(Effect.never, () => Deferred.await(stopped))
+          const pull = yield* pullOnce(
+            apply(Channel.fromIterable([1, 2, 3]), (n) =>
+              n === 1
+                ? Effect.succeed(n)
+                : n === 2
+                ? withChild(child, failLater)
+                : Effect.onInterrupt(Effect.never, () => Deferred.succeed(stopped, undefined)))
+          )
+          assert.isTrue(yield* Deferred.isDone(stopped))
+          assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+        }))
+
+      it.effect(`${name} - children forked while the source starts exit before it is released`, () =>
+        Effect.gen(function*() {
+          const { events, source, use } = makeResource()
+          const starting = Channel.fromTransform((upstream, scope) =>
+            Effect.tap(
+              Channel.toTransform(source([1, 2]))(upstream, scope),
+              () => Effect.forkChild(use, { startImmediately: true })
+            )
+          )
+          const pull = yield* pullOnce(apply(starting, (n) => n === 1 ? Effect.succeed(n) : failLater))
+          assert.deepStrictEqual(events, ["cleanup", "release"])
+          assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail("boom"))
+        }))
+
+      it.effect(`${name} - ends when an element closes its scope`, () =>
+        Effect.gen(function*() {
+          const scope = yield* Scope.make()
+          const pull = yield* Channel.toPullScoped(
+            apply(Channel.succeed(1), (n) => Effect.as(Scope.close(scope, Exit.void), n)),
+            scope
+          )
+          const fiber = yield* Effect.forkChild(pull)
+          yield* TestClock.adjust("1 second")
+          const exit = fiber.pollUnsafe()
+          assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit))
+        }))
+
+      for (const failed of [true, false]) {
+        it.effect(`${name} - releases the source last when its scope closes ${failed ? "after" : "before"} a failure`, () =>
+          Effect.gen(function*() {
+            const { events, source, use } = makeResource()
+            const scope = yield* Scope.make()
+            const pull = yield* Channel.toPullScoped(
+              apply(source([1, 2, 3]), (n) => n === 1 ? Effect.succeed(n) : n === 2 ? use : failLater),
+              scope
+            )
+            assert.strictEqual(yield* pull, 1)
+            // The cleanup of the sibling takes until 25 millis
+            yield* TestClock.adjust(failed ? "22 millis" : "10 millis")
+            const fiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+            yield* TestClock.adjust("1 second")
+            assert.deepStrictEqual(events, ["cleanup", "release"])
+            assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
+          }))
+      }
+    }
+
     const withReleaseDefect = <A, E>(channel: Channel.Channel<A, E>) =>
       Channel.unwrap(Effect.as(
         Effect.acquireRelease(Effect.void, () => Effect.andThen(Effect.yieldNow, Effect.die("release defect"))),

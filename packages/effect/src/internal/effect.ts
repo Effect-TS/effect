@@ -951,6 +951,23 @@ export const fiberChildren = (fiber: Fiber.Fiber<any, any>): ReadonlySet<Fiber.F
   return children !== undefined && children.size > 0 ? children : undefined
 }
 
+/**
+ * Whether a fiber is one of `fibers`, or a descendant of one.
+ *
+ * @internal
+ */
+export const fiberIsWithin = (
+  fiber: Fiber.Fiber<any, any>,
+  fibers: ReadonlySet<Fiber.Fiber<any, any>>
+): boolean => {
+  let current: FiberImpl | undefined = fiber as FiberImpl
+  while (current !== undefined) {
+    if (fibers.has(current)) return true
+    current = current._parent
+  }
+  return false
+}
+
 /** @internal */
 export const fiberAwait = <A, E>(
   self: Fiber.Fiber<A, E>

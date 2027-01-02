@@ -48,7 +48,7 @@ import type * as Filter from "./Filter.ts"
 import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity } from "./Function.ts"
 import type { TypeLambda } from "./HKT.ts"
-import { forkSourceScope } from "./internal/channel.ts"
+import { makeSource } from "./internal/channel.ts"
 import * as Count from "./internal/count.ts"
 import * as internalExecutionPlan from "./internal/executionPlan.ts"
 import * as internal from "./internal/stream.ts"
@@ -4541,7 +4541,7 @@ export const partitionQueue: {
       R | Scope.Scope
     > {
       const scope = yield* Effect.scope
-      const source = yield* forkSourceScope(scope)
+      const source = yield* makeSource(scope)
       const capacity = options?.capacity === "unbounded" ? undefined : options?.capacity ?? DefaultChunkSize
       const passes = yield* Queue.make<Pass, E | Cause.Done>({ capacity })
       const fails = yield* Queue.make<Fail, E | Cause.Done>({ capacity })
@@ -4555,11 +4555,11 @@ export const partitionQueue: {
       let ended = false
       yield* Effect.exit(Queue.await(passes)).pipe(
         Effect.andThen(Effect.exit(Queue.await(fails))),
-        Effect.flatMap(() => ended ? Effect.void : source.close(Exit.interrupt())),
+        Effect.map(() => ended ? undefined : source.stopUnsafe(Exit.interrupt())),
         Effect.forkIn(scope, { startImmediately: true })
       )
 
-      const pull = yield* Channel.toPullScoped(self.channel, source.scope)
+      const pull = yield* source.start(Channel.toPullScoped(self.channel, source.scope))
 
       yield* Effect.gen(function*() {
         while (true) {
@@ -4594,12 +4594,12 @@ export const partitionQueue: {
           ended = true
           Queue.failCauseUnsafe(passes, cause)
           Queue.failCauseUnsafe(fails, cause)
-          if (Pull.isDoneCause(cause)) return Effect.void
           // Stop what the source still runs in the background, without waiting for
-          // the consumers. Closing its scope waits for this fiber, so fork it.
-          return Effect.forkIn(source.close(Exit.failCause(cause)), scope, { startImmediately: true })
+          // the consumers.
+          if (!Pull.isDoneCause(cause)) source.stopUnsafe(Exit.failCause(cause))
+          return Effect.void
         }),
-        Effect.forkIn(source.scope)
+        (effect) => source.fork(effect, scope)
       )
 
       return [passes, fails]
