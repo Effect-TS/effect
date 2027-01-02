@@ -520,7 +520,8 @@ describe("HtmlServerVite.plugin", () => {
 
   // Vitest keeps the code and source maps of modules it inlines, which for these
   // bundles slows later GCs in a reused worker. See `server.deps.external`.
-  it.each([
+  // Only Node reuses workers, and Deno's `require` can evaluate a module again.
+  it.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined).each([
     ["prerender", async () => (await resolveConfig(config(), "build")).cacheDir, "effect-ui-server-", ""],
     ["serverOutDir", async () => fixtureRoot, ".out-", "server"]
   ])("imports %s bundles natively", async (_, getParent, prefix, subdir) => {
