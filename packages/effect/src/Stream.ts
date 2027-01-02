@@ -2365,7 +2365,10 @@ export const tapSink: {
             chunk = chunk_
             sinkLatch.closeUnsafe()
             upstreamLatch.openUnsafe()
-            return Effect.as(sinkLatch.await, chunk_)
+            return Effect.flatMap(sinkLatch.await, () => {
+              if (causeSink) return Effect.failCause(causeSink)
+              return Effect.succeed(chunk_)
+            })
           }),
           Pull.catchDone((): Effect.Effect<never, E2 | Cause.Done> => {
             if (causeSink) return Effect.failCause(causeSink)
