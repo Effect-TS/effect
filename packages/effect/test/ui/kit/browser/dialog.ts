@@ -1,11 +1,15 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { BrowserHost, Html, HtmlKeyboard } from "effect/ui/html"
 import { Dialog, ScrollArea } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
 const scrollArea = search.has("scrollArea")
+const inPlaceSearch = search.has("inPlaceSearch")
+const startsClosed = scrollArea || inPlaceSearch
 const Message = UiSchema.TaggedEnum({ Opened: {}, RequestedClose: {}, MadeModal: {} })
+
+const openSearch = HtmlKeyboard.shortcuts([{ key: "k", ctrl: true, whileTyping: true, message: Message.Opened() }])
 
 const Page = Html.component({
   name: "Page",
@@ -13,7 +17,7 @@ const Page = Html.component({
   model: Schema.Struct({ open: Schema.Boolean, modal: Schema.Boolean }),
   message: Message
 }).make({
-  init: () => ({ open: !scrollArea, modal: !search.has("trapFocus") }),
+  init: () => ({ open: !startsClosed, modal: !search.has("trapFocus") }),
   update: {
     Opened: ($) => $.evolve({ open: true }),
     RequestedClose: ($) => $.evolve({ open: false }),
@@ -23,6 +27,7 @@ const Page = Html.component({
     Dialog(h, {
       props: {
         open: model.open,
+        topLayer: !inPlaceSearch,
         holdExit: search.has("holdExit"),
         modal: model.modal || "trap-focus"
       },
@@ -53,7 +58,8 @@ const Page = Html.component({
             )
           )
           : h.div(
-            scrollArea ? h.button.on("click", Message.Opened()).children("Open") : undefined,
+            inPlaceSearch ? h.input.on("keydown", openSearch, { preventDefault: true }) : undefined,
+            startsClosed ? h.button.on("click", Message.Opened()).children("Open") : undefined,
             dialog.portal(h.div)?.children(
               dialog.popup(h.div).children(
                 scrollArea
@@ -73,6 +79,7 @@ const Page = Html.component({
                   })
                   : undefined,
                 h.input,
+                inPlaceSearch ? dialog.initialFocus(h.input.attr("id", "search")) : undefined,
                 // Preserve the check's iframes across renders in a shadow root.
                 h.div,
                 h.button.on("click", Message.MadeModal())
