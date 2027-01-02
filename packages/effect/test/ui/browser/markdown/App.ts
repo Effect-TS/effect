@@ -1,4 +1,3 @@
-/// <reference types="effect/ui/html/MarkdownContent" />
 import { Schema } from "effect"
 import { Html, Markdown } from "effect/ui/html"
 import guide from "./guide.md"

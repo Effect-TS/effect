@@ -13,8 +13,9 @@
     "./packages/ui/*/test/**/*.ts",
     "./packages/ui/*/test/**/*.json",
     "./packages/ui/*/typetest/**/*.ts",
-    // The `virtual:effect/ui/document` types, which the Vite fixture's server entry uses.
+    // Virtual document and Markdown imports in the Vite fixtures.
     "./packages/effect/src/ui/html/HtmlServerViteDocument.d.ts",
+    "./packages/effect/src/ui/html/MarkdownContent.d.ts",
     // The React Native modules @effect/ui-native's tests import, such as its asset registry.
     "./packages/ui/native/src/internal/reactNative.d.ts"
   ],
