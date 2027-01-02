@@ -4545,35 +4545,48 @@ export const partitionQueue: {
       const passes = yield* Queue.make<Pass, E | Cause.Done>({ capacity })
       const fails = yield* Queue.make<Fail, E | Cause.Done>({ capacity })
 
-      yield* Effect.gen(function*() {
-        while (true) {
-          const chunk = yield* pull
-          const excluded: Array<Fail> = []
-          const satisfying: Array<Pass> = []
-          for (let i = 0; i < chunk.length; i++) {
-            const result = filter(chunk[i] as NoInfer<A>)
-            if (Result.isFailure(result)) {
-              excluded.push(result.failure)
-            } else {
-              satisfying.push(result.success)
+      yield* Effect.withFiber((fiber) =>
+        Effect.gen(function*() {
+          if (passes.state._tag !== "Open" && fails.state._tag !== "Open") return
+          yield* Effect.andThen(
+            Effect.exit(Queue.await(passes)),
+            Effect.exit(Queue.await(fails))
+          ).pipe(
+            Effect.andThen(Effect.sync(() => {
+              fiber.interruptUnsafe()
+            })),
+            Effect.forkChild({ startImmediately: true })
+          )
+          // One side stopping must not end the other.
+          while (passes.state._tag === "Open" || fails.state._tag === "Open") {
+            const chunk = yield* pull
+            const excluded: Array<Fail> = []
+            const satisfying: Array<Pass> = []
+            for (let i = 0; i < chunk.length; i++) {
+              const result = filter(chunk[i] as NoInfer<A>)
+              if (Result.isFailure(result)) {
+                excluded.push(result.failure)
+              } else {
+                satisfying.push(result.success)
+              }
             }
-          }
-          let passFiber: Fiber.Fiber<any> | undefined = undefined
-          if (satisfying.length > 0) {
-            const leftover = Queue.offerAllUnsafe(passes, satisfying)
-            if (leftover.length > 0) {
-              passFiber = yield* Effect.forkChild(Queue.offerAll(passes, leftover))
+            let passFiber: Fiber.Fiber<any> | undefined = undefined
+            if (satisfying.length > 0) {
+              const leftover = Queue.offerAllUnsafe(passes, satisfying)
+              if (leftover.length > 0) {
+                passFiber = yield* Effect.forkChild(Queue.offerAll(passes, leftover))
+              }
             }
-          }
-          if (excluded.length > 0) {
-            const leftover = Queue.offerAllUnsafe(fails, excluded)
-            if (leftover.length > 0) {
-              yield* Queue.offerAll(fails, leftover)
+            if (excluded.length > 0) {
+              const leftover = Queue.offerAllUnsafe(fails, excluded)
+              if (leftover.length > 0) {
+                yield* Queue.offerAll(fails, leftover)
+              }
             }
+            if (passFiber) yield* Fiber.join(passFiber)
           }
-          if (passFiber) yield* Fiber.join(passFiber)
-        }
-      }).pipe(
+        })
+      ).pipe(
         Effect.onError((cause) => {
           Queue.failCauseUnsafe(passes, cause)
           Queue.failCauseUnsafe(fails, cause)
