@@ -41,9 +41,10 @@
  * or to its `#hash` element, and back and forward restore the saved position,
  * also from another document or after a reload, unless the reader interacts
  * first. Positions are kept in `sessionStorage`, under a key the router adds
- * to each entry's `history.state`. If loading web fonts leave the page too
- * short to reach a saved position, it is restored again once they load,
- * unless the reader, the page or a navigation moves on.
+ * to each entry's `history.state`. If the page is too short to reach a saved
+ * position, as while late query results, images or web fonts load, it is
+ * restored again as the page grows, until the reader, the page or a
+ * navigation moves on.
  * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
@@ -342,11 +343,13 @@ const make = (
       reloaded = undefined
       reloading.abort()
     }
+    /** The position a page too short to reach it still goes back to. */
+    let awaited: Position | undefined
     const save = () => {
       if (activeKey === undefined || activeKey === pendingPop?.key) return
       positions.delete(activeKey)
       // A position not restored yet is still the entry's.
-      positions.set(activeKey, reloaded ?? { x: window.scrollX, y: window.scrollY })
+      positions.set(activeKey, reloaded ?? awaited ?? { x: window.scrollX, y: window.scrollY })
       if (positions.size > savedLimit) positions.delete(positions.keys().next().value!)
     }
     const persist = () => {
@@ -377,9 +380,9 @@ const make = (
       if (element !== null) element.scrollIntoView()
       else window.scrollTo(0, 0)
     }
-    /** Stops a scroll waiting for the page: a late initial `#hash` target, or a restore web fonts held short. */
+    /** Stops a scroll waiting for the page: a late initial `#hash` target, or a restore the page is too short for. */
     let stopPending = () => {}
-    /** Stops a restore web fonts held short, which leaving its entry makes obsolete. */
+    /** Stops a restore the page is too short for, which leaving its entry makes obsolete. */
     let stopRestoring = () => {}
     /** Calls `stop` on the reader's first input, until `signal` aborts. */
     const stopOnInput = (stop: () => void, signal: AbortSignal) => {
@@ -390,33 +393,52 @@ const make = (
     /** Whether `value` lies between `a` and `b`, give or take a pixel. */
     const between = (value: number, a: number, b: number) => value >= Math.min(a, b) - 1 && value <= Math.max(a, b) + 1
     /**
-     * Scrolls to a saved position. While web fonts load, fallback fonts can
-     * leave the page too short to reach it, so scroll there again once they
-     * have loaded, unless the reader, the page or a navigation moved on.
+     * Scrolls to a saved position. A page too short to reach it is scrolled there again as it
+     * grows, until the reader, the page or a navigation moves on.
      */
-    const restoreScroll = (saved: { readonly x: number; readonly y: number } | undefined) => {
-      const x = saved?.x ?? 0
-      const y = saved?.y ?? 0
-      window.scrollTo(x, y)
-      const fonts = document.fonts as FontFaceSet | undefined
-      if (fonts?.status !== "loading") return
-      const fromX = window.scrollX
-      const fromY = window.scrollY
-      if (between(fromX, x, x) && between(fromY, y, y)) return
+    const restoreScroll = (saved: Position = { x: 0, y: 0 }) => {
+      const { x, y } = saved
+      let fromX = 0
+      let fromY = 0
+      const reached = () => between(window.scrollX, x, x) && between(window.scrollY, y, y)
+      const reach = () => {
+        window.scrollTo(x, y)
+        fromX = window.scrollX
+        fromY = window.scrollY
+        return reached()
+      }
+      if (reach()) return
       const expected = router.location()
       const listening = new view.AbortController()
-      const stop = () => listening.abort()
-      stopPending = stopRestoring = stop
-      stopOnInput(stop, listening.signal)
+      const { signal } = listening
+      const stop = () => {
+        listening.abort()
+        resize.disconnect()
+        mutation.disconnect()
+        if (awaited === saved) awaited = undefined
+      }
       // Anything else that scrolls outside the clamped and saved positions moved on, even if it comes back.
       const inRange = () => between(window.scrollX, fromX, x) && between(window.scrollY, fromY, y)
-      window.addEventListener("scroll", () => inRange() || stop(), { passive: true, signal: listening.signal })
-      fonts.ready.then(() => {
-        if (listening.signal.aborted) return
-        stop()
+      const retry = () => {
         // A scroll whose event is still queued counts too.
-        if (router.location() === expected && inRange()) window.scrollTo(x, y)
-      }, stop)
+        if (!signal.aborted && (router.location() !== expected || !inRange() || reach())) stop()
+      }
+      const resize = new view.ResizeObserver(retry)
+      resize.observe(document.documentElement)
+      resize.observe(document.body)
+      // A layout with a fixed height overflows without resizing either.
+      const mutation = new view.MutationObserver(retry)
+      mutation.observe(document.body, { childList: true, characterData: true, subtree: true })
+      // Fonts grow such a layout without a mutation.
+      const fonts = document.fonts as FontFaceSet | undefined
+      fonts?.ready.then(retry, () => {})
+      awaited = saved
+      stopPending = stopRestoring = stop
+      stopOnInput(stop, signal)
+      // A smooth scroll only gets there later.
+      window.addEventListener("scroll", () => {
+        if (reached() || !inRange()) stop()
+      }, { passive: true, signal })
     }
     if (scroll) {
       if ("scrollRestoration" in history) {
@@ -628,9 +650,10 @@ const make = (
       },
       onLeave: (_, preserveScroll) => {
         // An entry outside the routes changes neither the location nor calls the hooks above.
-        stopRestoring()
         if (!scroll) return
+        // Before `stopRestoring`, so a position still to be reached is the one saved.
         save()
+        stopRestoring()
         if (popping) {
           const key = keyOf(history.state)
           pendingPop = { key, position: savedPosition(key) }
