@@ -41,14 +41,15 @@ export const stackOf = perDocument((document): Stack => ({
 }))
 
 // Suppress focus-out requests through the outside press's click, even if
-// the dismissed layer has unmounted. Click handlers can also move focus.
+// the dismissed layer has unmounted. Click handlers can also move focus. The
+// signal aborts after that click.
 export const claimPress = (
   stack: Stack,
   press: PointerEvent,
   clicked?: (click: MouseEvent) => void
-): void => {
+): AbortSignal => {
   stack.pressed = press
-  onPressClick(stack.document, press, (click, end) => {
+  return onPressClick(stack.document, press, (click, end) => {
     // A label forwards its click to its field, so a tap can click twice.
     clicked?.(click)
     clicked = undefined

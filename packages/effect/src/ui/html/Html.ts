@@ -319,6 +319,11 @@ export interface PointerPayload {
  * 1, `click` with 2, then `dblclick` with 2. A click from the keyboard or a
  * script has 0.
  *
+ * `pressedElsewhere` is true when the pointer went down outside the element
+ * holding the handler, as when a `label` forwards its click to a button. A
+ * handler that acts on `mousedown` can act on such a `click` too, since no
+ * `mousedown` came before it. It's false for a click no pointer made.
+ *
  * **Gotchas**
  *
  * The browser counts any click that soon follows another, so a handler that
@@ -330,6 +335,7 @@ export interface PointerPayload {
  */
 export interface ClickPayload extends PointerPayload {
   readonly clickCount: number
+  readonly pressedElsewhere: boolean
 }
 
 /**

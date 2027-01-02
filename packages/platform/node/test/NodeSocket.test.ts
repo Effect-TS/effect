@@ -8,6 +8,7 @@ import * as Scope from "effect/Scope"
 import { Socket } from "effect/socket"
 import * as Stream from "effect/Stream"
 import { TestClock } from "effect/testing"
+import { once } from "node:events"
 import * as Fs from "node:fs"
 import * as Http from "node:http"
 import * as Net from "node:net"
@@ -138,6 +139,44 @@ describe("Socket", { concurrent: false }, () => {
         Effect.ensuring(Effect.sync(() => socket.terminate()))
       )
       assert.isTrue(Exit.isSuccess(exit))
+    }))
+
+  it.live("closes a TCP connection when its handler ends without opening the socket", () =>
+    Effect.gen(function*() {
+      const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 })
+      yield* server.run(() => Effect.void).pipe(Effect.forkScoped)
+      const client = yield* Effect.acquireRelease(
+        Effect.sync(() => Net.createConnection((server.address as NetAddress.InetAddress).port, "127.0.0.1").resume()),
+        (client) => Effect.sync(() => client.destroy())
+      )
+      yield* Effect.promise(() => once(client, "close")).pipe(Effect.timeout("2 seconds"))
+    }))
+
+  it.live("closes a WebSocket when its handler ends without opening the socket", () =>
+    Effect.gen(function*() {
+      const server = yield* NodeSocketServer.makeWebSocket({ host: "127.0.0.1", port: 0 })
+      yield* server.run(() => Effect.void).pipe(Effect.forkScoped)
+      const client = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeWS.WebSocket(`ws://127.0.0.1:${(server.address as NetAddress.InetAddress).port}`)),
+        (client) => Effect.sync(() => client.terminate())
+      )
+      yield* Effect.promise(() => once(client, "close")).pipe(Effect.timeout("2 seconds"))
+    }))
+
+  it.live("destroys connections still open after closeTimeout", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const server = yield* NodeSocketServer.makeTls({ host: "127.0.0.1", port: 0, cert, key, closeTimeout: 10 }).pipe(
+        Scope.provide(scope)
+      )
+      // a plain TCP client never completes the TLS handshake
+      const client = yield* Effect.acquireRelease(
+        Effect.sync(() => Net.createConnection((server.address as NetAddress.InetAddress).port, "127.0.0.1")),
+        (client) => Effect.sync(() => client.destroy())
+      )
+      yield* Effect.promise(() => once(client, "connect"))
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+      yield* Fiber.join(closing).pipe(Effect.timeout("2 seconds"))
     }))
 
   it.live("releases a WebSocket that does not answer the close frame", () =>

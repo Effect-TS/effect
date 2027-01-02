@@ -1966,8 +1966,12 @@ export const ancestry = (
   node: Locator.Node
 ): ReadonlyArray<View.Node<any, any>> => pathTo(story.view(), node) ?? []
 
-/** The innermost element on `path` with any layer for `event`, as on a host. */
-const handlerOn = (
+/**
+ * The innermost element on `path` with any layer for `event`, as on a host.
+ *
+ * @internal
+ */
+export const handlerOn = (
   path: ReadonlyArray<View.Node<any, any>>,
   event: string
 ): View.Element<any, any> | undefined =>
