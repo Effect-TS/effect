@@ -197,6 +197,41 @@ describe("SqlError", () => {
     assert.strictEqual(primaryKeyNumber._tag, "ConstraintError")
   })
 
+  it("classifySqliteError classifies numeric errcode causes", () => {
+    const frozenCause = Object.freeze(
+      Object.assign(new Error("UNIQUE constraint failed: users.email"), {
+        code: "ERR_SQLITE_ERROR",
+        errcode: 2067
+      })
+    )
+    const unique = SqlError.classifySqliteError(frozenCause)
+    const extended = SqlError.classifySqliteError({
+      code: 19,
+      errcode: 2067,
+      constraint: uniqueViolationConstraint
+    })
+    const primaryKey = SqlError.classifySqliteError({
+      code: "ERR_SQLITE_ERROR",
+      errcode: 1555
+    })
+    const busy = SqlError.classifySqliteError({
+      code: "ERR_SQLITE_ERROR",
+      errcode: 5
+    })
+    const nonNumeric = SqlError.classifySqliteError({
+      code: "ERR_SQLITE_ERROR",
+      errcode: "2067"
+    })
+
+    assertUniqueViolation(unique, "users.email")
+    assert.strictEqual(unique.cause, frozenCause)
+    assert.strictEqual("errno" in frozenCause, false)
+    assertUniqueViolation(extended, uniqueViolationConstraint)
+    assert.strictEqual(primaryKey._tag, "ConstraintError")
+    assert.strictEqual(busy._tag, "LockTimeoutError")
+    assert.strictEqual(nonNumeric._tag, "UnknownError")
+  })
+
   for (const reasonCase of reasonCases) {
     it.effect(`schema roundtrip for SqlError wrapping ${reasonCase.tag}`, () =>
       Effect.gen(function*() {

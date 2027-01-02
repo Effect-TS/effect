@@ -648,4 +648,26 @@ describe("Client", { concurrent: false }, () => {
       const error = yield* Effect.flip(sql.loadExtension(sql.config.filename + ".missing-extension"))
       assert.strictEqual(error._tag, "SqlError")
     }), { concurrent: false })
+
+  it.effect("classifies constraint errors without mutating cause", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqliteClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+      yield* sql`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL)`
+      yield* sql`INSERT INTO users (email) VALUES ('ada@example.com')`
+
+      const uniqueError = yield* Effect.flip(sql`INSERT INTO users (email) VALUES ('ada@example.com')`)
+      assert.strictEqual(uniqueError._tag, "SqlError")
+      assert.strictEqual(uniqueError.reason._tag, "UniqueViolation")
+      if (uniqueError.reason._tag === "UniqueViolation") {
+        assert.strictEqual(uniqueError.reason.constraint, "users.email")
+      }
+      assert(uniqueError.reason.cause instanceof Error)
+      assert.isFalse("errno" in uniqueError.reason.cause)
+
+      const notNullError = yield* Effect.flip(sql`INSERT INTO users (email) VALUES (NULL)`)
+      assert.strictEqual(notNullError._tag, "SqlError")
+      assert.strictEqual(notNullError.reason._tag, "ConstraintError")
+      assert(notNullError.reason.cause instanceof Error)
+      assert.isFalse("errno" in notNullError.reason.cause)
+    }))
 })
