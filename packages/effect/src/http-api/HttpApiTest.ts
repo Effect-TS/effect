@@ -115,9 +115,17 @@ export const groups = Effect.fnUntraced(function*<
   ) as any
   const handler = yield* HttpRouter.toHttpEffect(layer)
   const scope = yield* Effect.scope
-  const httpClient = HttpClient.make((request) => {
+  const httpClient = HttpClient.make((request, url) => {
+    const serverRequest = request.body._tag === "FormData" && request.headers["content-type"] === undefined
+      ? HttpServerRequest.fromWeb(
+        new Request(url, {
+          method: request.method,
+          headers: request.headers,
+          body: request.body.formData
+        })
+      )
+      : HttpServerRequest.fromClientRequest(request)
     const requestScope = Scope.forkUnsafe(scope)
-    const serverRequest = HttpServerRequest.fromClientRequest(request)
     const state = new RequestState()
     let transferred = false
     return handler.pipe(
