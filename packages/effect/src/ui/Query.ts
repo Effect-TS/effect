@@ -6050,7 +6050,7 @@ const buildCache = (
       }
       // A later patch must never see a deleted generation from an earlier draft.
       if (entry.def.sharing) {
-        value = shared!.maskPatch(entry, value, rec.run.issue, previous)
+        value = shared!.maskPatch(entry, value, previous, rec.run.issue)
         if (shared!.unavailable(value)) return { result: AsyncResult.initial(server.waiting), patched: true }
       }
     }
@@ -7457,22 +7457,41 @@ const buildCache = (
       }
       return hit
     }
-    // A stored Success can be hidden by a pending deletion. Only register
-    // patches that have a visible value to transform at issue time.
-    const planned: Array<{ readonly entry: Entry; readonly patch: Patch }> = []
-    const values = new Map<Entry, unknown>()
-    const before = new Map<Entry, { readonly encoded: unknown } | undefined>()
+    // First application is all-or-nothing. Stage each entry's patches until
+    // every callback has succeeded, including those targeting other entries.
+    const drafts = new Map<Entry, {
+      readonly patches: Array<Patch>
+      readonly before: { readonly encoded: unknown } | undefined
+      previous: unknown
+      value: unknown
+      invalid: boolean
+    }>()
     const plan = (entry: Entry, patch: Patch) => {
-      if (!values.has(entry)) {
+      let draft = drafts.get(entry)
+      if (!draft) {
         const server = entry.result
         if (server?._tag !== "Success") return
         const { result } = patchedViewOf(entry, server)
         if (result._tag !== "Success") return
-        // Materialized: an encoding can share parts with the value, such as under `Schema.Any`.
-        before.set(entry, materializedEncoding(() => entry.def.codec().encodeSuccess(server.value)))
-        values.set(entry, result.value)
+        draft = {
+          patches: [],
+          // An encoding can share parts with the value, such as under Schema.Any.
+          before: materializedEncoding(() => entry.def.codec().encodeSuccess(server.value)),
+          previous: undefined,
+          value: result.value,
+          invalid: false
+        }
+        drafts.set(entry, draft)
+      } else if (entry.def.sharing) {
+        // Only walk an intermediate result when another patch will read it.
+        const visible = shared!.maskPatch(entry, draft.value, draft.previous)
+        if (shared!.unavailable(visible)) return
+        draft.value = visible
       }
-      planned.push({ entry, patch })
+      draft.previous = draft.value
+      draft.value = applyPatch(patch, entry.def.name, entry.argsKey, entry.args, draft.previous)
+      draft.patches.push(patch)
+      if (!isValidSuccess(entry, draft.value)) draft.invalid = true
     }
     let recordStart: number | undefined
     for (const patch of optimistic) {
@@ -7489,19 +7508,6 @@ const buildCache = (
         for (const entry of index.get(def.name)?.values() ?? []) plan(entry, patch)
       }
     }
-    // First application is all-or-nothing: a throw here leaves nothing registered.
-    const invalid = new Set<Entry>()
-    for (const { entry, patch } of planned) {
-      const next = applyPatch(
-        patch,
-        entry.def.name,
-        entry.argsKey,
-        entry.args,
-        values.get(entry)
-      )
-      values.set(entry, next)
-      if (!isValidSuccess(entry, next)) invalid.add(entry)
-    }
     const run: Run = {
       command: runOptions.command,
       issue: recordStart ?? ++queryCore.sequence.last,
@@ -7512,15 +7518,16 @@ const buildCache = (
       span: undefined,
       entries: new Set()
     }
-    for (const { entry, patch } of planned) {
-      entry.patches.push({ run, patch, live: true })
+    for (const [entry, draft] of drafts) {
+      for (const patch of draft.patches) entry.patches.push({ run, patch, live: true })
       run.entries.add(entry)
     }
     // The record transaction can publish immediately. Install all local patches first.
     if (recordStart) shared!.issue(recordStart, optimistic, run.entries)
     for (const entry of run.entries) {
+      const draft = drafts.get(entry)
       const logKey = logKeyOf(entry)
-      if (invalid.has(entry)) {
+      if (draft?.invalid) {
         report(
           new PatchInvalid({
             query: entry.def.name,
@@ -7532,7 +7539,7 @@ const buildCache = (
           })
         )
       }
-      const encoded = before.get(entry)
+      const encoded = draft?.before
       if (encoded !== undefined && entry.result?._tag === "Success") {
         const value = entry.result.value
         const after = materializedEncoding(() => entry.def.codec().encodeSuccess(value))

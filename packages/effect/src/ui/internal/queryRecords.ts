@@ -1238,9 +1238,17 @@ const makeStore = (host: Host) => {
       }
       return unavailable(value) ? AsyncResult.initial(server.waiting) : AsyncResult.success(value, server)
     },
-    maskPatch: (entry: Entry, value: any, start: number, previous: any) => {
+    maskPatch: (entry: Entry, value: any, previous: any, start?: number) => {
       const binding = bindings.get(entry)!
-      return maskValue(binding.walk, binding.root, value, start, previous, binding)
+      // Preview current generations without subscribing until the run is installed.
+      return maskValue(
+        binding.walk,
+        binding.root,
+        value,
+        start ?? sequence.last,
+        previous,
+        start === undefined ? undefined : binding
+      )
     },
     mask: (def: Entry["def"], root: Root | undefined, value: any, start: number) =>
       maskValue(planFor(def, root), root, value, start),

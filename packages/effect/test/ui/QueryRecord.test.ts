@@ -1807,3 +1807,50 @@ it.effect("applies request patches only to visible successes during optimistic d
     assert.strictEqual((yield* view(GetDetail, id)).title, "Piano")
     editing.failure()
   }).pipe(Effect.provide(services)))
+
+it.effect("masks undeclared fields between request patches in the same Command", () =>
+  Effect.gen(function*() {
+    yield* GetCard.get(id)
+    const editing = yield* issue(
+      GetCard.patch(id, () => a),
+      GetCard.patch(id, (card) => {
+        assert.deepStrictEqual(Object.keys(card), ["id", "title", "seats"])
+        return { ...card, title: "Edited" }
+      })
+    )
+    assert.strictEqual((yield* view(GetCard, id)).title, "Edited")
+    editing.failure()
+  }).pipe(Effect.provide(services)))
+
+it.effect("masks deleted references between request patches in the same Command", () =>
+  Effect.gen(function*() {
+    yield* GetDetail.get(id)
+    const removing = yield* issue(QR.remove(Instructor, "U"))
+    const editing = yield* issue(
+      GetDetail.patch(id, (d) => new Detail({ ...d, assistant: b.teacher })),
+      GetDetail.patch(id, (d) => {
+        assert.isNull(d.assistant)
+        return new Detail({ ...d, title: "Edited" })
+      })
+    )
+    assert.strictEqual((yield* view(GetDetail, id)).title, "Edited")
+    editing.failure()
+    removing.failure()
+  }).pipe(Effect.provide(services)))
+
+it.effect("skips later request patches when a required reference hides the draft", () =>
+  Effect.gen(function*() {
+    yield* GetDetail.get(id)
+    const removing = yield* issue(QR.remove(Instructor, "U"))
+    const editing = yield* issue(
+      GetDetail.patch(id, (d) => new Detail({ ...d, teacher: b.teacher })),
+      GetDetail.patch(id, (d) => new Detail({ ...d, seats: 0 })),
+      GetDetail.patchAll((d) => new Detail({ ...d, title: "Edited" }))
+    )
+    const entry = (yield* TestQuery.entry(GetDetail, id))!
+    assert.strictEqual(entry.view._tag, "Initial")
+    assert.strictEqual(entry.patches.live, 1)
+    removing.failure()
+    assert.strictEqual((yield* view(GetDetail, id)).title, "Jazz")
+    editing.failure()
+  }).pipe(Effect.provide(services)))
