@@ -173,6 +173,22 @@ describe("Chat", () => {
       )
     }))
 
+  it.effect("closes unanswered tool calls when a streamed round fails", () =>
+    Effect.gen(function*() {
+      const chat = yield* Chat.empty
+
+      yield* Stream.runDrain(chat.streamText({ prompt: "go", toolkit: LoopToolkit })).pipe(
+        TestUtils.withLanguageModel({
+          streamText: [{ type: "tool-call", id: "c1", name: "Lookup", params: { key: "a" } }, finish("tool-calls")]
+        }),
+        Effect.provide(LoopToolkit.toLayer({ Lookup: () => Effect.fail("boom" as never) })),
+        Effect.exit
+      )
+
+      const history = yield* Ref.get(chat.history)
+      assert.deepStrictEqual(history.content.map((message) => message.role), ["user", "assistant", "tool"])
+    }))
+
   describe("streamText step loop", () => {
     it.effect("continues with tool results until a round needs no tools", () =>
       Effect.gen(function*() {
