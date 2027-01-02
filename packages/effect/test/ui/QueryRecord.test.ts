@@ -1467,3 +1467,58 @@ it.effect("revalidates a mounted detail when its first response predates a void 
     assert.strictEqual(calls, 2)
     assert.strictEqual((yield* view(GetDetail, id)).seats, 1)
   }).pipe(Effect.provide(services)))
+
+it.effect("retains an unregistered SSR denial through unrelated tag invalidation", () =>
+  Effect.gen(function*() {
+    const server = yield* makeCache(true)
+    const def = Query.defOf(Protected)
+    const deny = () => Effect.andThen(Query.clearSuccess, Effect.fail("denied"))
+    yield* Effect.flip(server.get(def, id, deny, undefined))
+    yield* server.get(Query.defOf(Schedule), {}, () => Effect.succeed([a, b]), undefined)
+    const client = yield* makeCache()
+    client.hydrate(JSON.parse(JSON.stringify(server.dehydrate())))
+    client.register(Query.defOf(Schedule))
+    client.closeWindow()
+    client.beginRun({ command: "Edit", invalidates: [Query.Tag("Unrelated")] }).finish({
+      _tag: "Success",
+      writes: []
+    })
+    const other = yield* client.get(def, { id: "B" }, () => Effect.die("unexpected fetch"), undefined)
+    assert.strictEqual(other.id, "B")
+    assert.strictEqual(yield* Effect.flip(client.get(def, id, deny, undefined)), "denied")
+  }))
+
+it.effect("allows reuse again after a successful post-invalidation fetch expires from memory", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    let calls = 0
+    const read = Protected.get(id).pipe(
+      Effect.provide(Protected.toLayer(() =>
+        Effect.sync(() => {
+          calls++
+          return a
+        })
+      ))
+    )
+    yield* read
+    assert.strictEqual(calls, 0)
+    yield* Protected.invalidate(id)
+    yield* read
+    assert.strictEqual(calls, 1)
+    yield* Schedule.invalidate()
+    yield* Schedule.get({})
+    yield* TestClock.adjust(10)
+    assert.strictEqual((yield* Protected.peek(id))._tag, "Initial")
+    yield* read
+    assert.strictEqual(calls, 1)
+
+    // The earlier fetch cannot satisfy a newer invalidation, even after a failed retry.
+    yield* TestClock.adjust(10)
+    yield* Protected.invalidate()
+    const cache = Query.internals(yield* Query.Cache)
+    const failed = cache.get(Query.defOf(Protected), id, () => Effect.fail("offline"), undefined)
+    assert.strictEqual(yield* Effect.flip(failed), "offline")
+    yield* TestClock.adjust(10)
+    yield* read
+    assert.strictEqual(calls, 2)
+  }).pipe(Effect.provide(services)))

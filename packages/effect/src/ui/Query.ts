@@ -5585,6 +5585,16 @@ const buildCache = (
     ? undefined
     : Context.getOrUndefined(context, Reactivity.Reactivity)
 
+  // A server denial can precede both query registration and the record store.
+  // Keep its key independently of raw results, which a tag invalidation drops.
+  let denied: Map<string, Set<string>> | undefined
+  const deny = (name: string, argsKey: string) => {
+    denied ??= new Map()
+    let keys = denied.get(name)
+    if (!keys) denied.set(name, keys = new Set())
+    keys.add(argsKey)
+  }
+  const isDenied = (def: QueryDef, argsKey: string) => denied?.get(def.name)?.has(argsKey) === true
   let shared: Records.Store | undefined
   let fence = 0
   const bump = () => {
@@ -5593,6 +5603,9 @@ const buildCache = (
   }
   const records = (record: Records.Entity) =>
     shared ??= record.store({
+      deny,
+      isDenied,
+      authorize: (entry) => denied?.get(entry.def.name)?.delete(entry.argsKey),
       settleOnce,
       now,
       emit,
@@ -5729,6 +5742,7 @@ const buildCache = (
     const existing = queries.get(def.name)
     if (existing === undefined) {
       queries.set(def.name, def)
+      if (!def.sharing) denied?.delete(def.name)
       for (const tag of def.tags) {
         let set = tags.get(tag)
         if (!set) tags.set(tag, set = new Set())
@@ -5773,7 +5787,7 @@ const buildCache = (
     def: QueryDef,
     argsKey: string
   ): AsyncResult.Success<any, any> | undefined =>
-    adopting || def.sharing && (fence || shared?.isDenied(def, argsKey)) ? undefined : persistence?.get(def, argsKey)
+    adopting || def.sharing && (fence || isDenied(def, argsKey)) ? undefined : persistence?.get(def, argsKey)
   const sharingRoot = (def: QueryDef, args: unknown) => {
     const policy = def.sharing!
     const root = policy.reuse?.(args)
@@ -7159,7 +7173,7 @@ const buildCache = (
     const saved = data.revision ??= revision
     if (data.def.sharing && (data.lineage !== self.lineage || saved < fence || !ships(data.def))) return false
     return data.argsKey === undefined ||
-      ((!data.def.sharing || !shared?.isDenied(data.def, data.argsKey)) &&
+      ((!data.def.sharing || !isDenied(data.def, data.argsKey)) &&
         invalidatedAt(data.def, data.argsKey) <= saved)
   }
   // Live entries handle their own persistence. Remove expired matches before
@@ -7373,7 +7387,7 @@ const buildCache = (
       if (set._tag === "RecordWrite") continue
       const def = register(defOf(set.query))
       const argsKey = argsKeyOf(set)
-      if (def.sharing && shared?.isDenied(def, argsKey)) continue
+      if (def.sharing && isDenied(def, argsKey)) continue
       const existing = lookup(def, argsKey)
       if (
         existing !== undefined && existing.born <= run.startSeq &&
@@ -7693,14 +7707,13 @@ const buildCache = (
       if (def.sharing) {
         if (tuple[1] === 2) {
           // Retain the denial even when the Failure itself expires or cannot decode.
-          sharingRoot(def, args)
-          shared!.deny(def, argsKey)
+          deny(def.name, argsKey)
           if (existing) {
             shared!.clear(existing)
             existing.result = undefined
             existing.cleared = true
           }
-        } else if (shared?.isDenied(def, argsKey)) continue
+        } else if (isDenied(def, argsKey)) continue
         if (skipFailure || fence || !ships(def)) {
           if (revoked) emit(revoked)
           continue
@@ -7747,6 +7760,7 @@ const buildCache = (
     if (tuple[1] === 2) {
       const def = queries.get(query)
       if (def?.sharing && shared?.wasAuthorized(def, tuple[0], lookup(def, tuple[0]))) return false
+      if (!def) deny(query, tuple[0])
       persistence?.remove(query, tuple[0])
     }
     return true

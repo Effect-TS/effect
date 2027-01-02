@@ -143,7 +143,7 @@ interface Binding {
   skeleton: any
   optimistic: any
   stale: boolean
-  authorized: boolean
+  authorizedAt: number
 }
 interface Offer {
   readonly row: Row
@@ -161,6 +161,9 @@ interface Offer {
 }
 
 interface Host {
+  readonly deny: (name: string, argsKey: string) => void
+  readonly isDenied: (def: Entry["def"], argsKey: string) => boolean
+  readonly authorize: (entry: Entry) => void
   readonly settleOnce: boolean
   readonly now: () => number
   readonly emit: (entry: Entry) => void
@@ -269,15 +272,8 @@ const makeStore = (host: Host) => {
   const bindings = new Map<Entry, Binding>()
   const plans = new WeakMap<Entry["def"], { readonly walk: Walk; readonly root: Projection | undefined }>()
   const projections = new WeakMap<Schema.Top, Map<Entity, Walk>>()
-  const denied = new Set<string>()
-  const evictedAuthorizations = new Set<string>()
+  const evictedAuthorizations = new Map<string, number>()
   const requestKey = (def: Entry["def"], argsKey: string) => JSON.stringify([def.name, argsKey])
-  const isDenied = (def: Entry["def"], argsKey: string) => denied.has(requestKey(def, argsKey))
-  const deny = (def: Entry["def"], argsKey: string) => {
-    const key = requestKey(def, argsKey)
-    evictedAuthorizations.delete(key)
-    denied.add(key)
-  }
   const problem = (message: string) => host.report({ _tag: "InvalidSharing", message: "[QueryRecord] " + message })
   const family = (record: Entity) => {
     let found = families.get(record.name)
@@ -384,8 +380,8 @@ const makeStore = (host: Host) => {
     const binding = bindings.get(entry)
     if (!binding) return
     if (revoke) {
-      binding.authorized = false
-      deny(entry.def, entry.argsKey)
+      binding.authorizedAt = 0
+      host.deny(entry.def.name, entry.argsKey)
       host.fence()
     }
     const rows = Array.from(binding.deps.keys())
@@ -398,11 +394,11 @@ const makeStore = (host: Host) => {
     const binding = bindings.get(entry)
     if (!binding) return
     clear(entry)
-    if (binding.authorized) {
+    if (binding.authorizedAt) {
       // A late denial may outlive the successful entry. Losing proof here
       // must err on the side of honoring the denial.
       if (evictedAuthorizations.size >= maxFences) evictedAuthorizations.clear()
-      evictedAuthorizations.add(requestKey(entry.def, entry.argsKey))
+      evictedAuthorizations.set(requestKey(entry.def, entry.argsKey), binding.authorizedAt)
     }
     for (const set of binding.rules) set.delete(binding)
     bindings.delete(entry)
@@ -505,7 +501,8 @@ const makeStore = (host: Host) => {
   const reuse = (binding: Binding) => {
     const { root, entry } = binding
     if (
-      !root || entry.obsolete || entry.invalidated || entry.cleared || isDenied(entry.def, entry.argsKey) || entry.fetch
+      !root || entry.obsolete || entry.invalidated || entry.cleared || host.isDenied(entry.def, entry.argsKey) ||
+      entry.fetch
     ) {
       return
     }
@@ -554,6 +551,7 @@ const makeStore = (host: Host) => {
     const policy = def.sharing!
     try {
       const walk = planFor(def, root)
+      const key = requestKey(def, entry.argsKey)
       const binding: Binding = {
         entry,
         walk,
@@ -564,8 +562,9 @@ const makeStore = (host: Host) => {
         skeleton: missing,
         optimistic: undefined,
         stale: false,
-        authorized: evictedAuthorizations.delete(requestKey(def, entry.argsKey))
+        authorizedAt: evictedAuthorizations.get(key) ?? 0
       }
+      evictedAuthorizations.delete(key)
       bindings.set(entry, binding)
       for (const rule of policy.refetchOn ?? []) {
         const group = family(rule.record)
@@ -576,7 +575,9 @@ const makeStore = (host: Host) => {
           binding.rules.push(set)
         }
       }
-      if (!entry.result && entry.touched === 0) reuse(binding)
+      // Keep the invalidation sequence for older snapshots and Command results.
+      // A successful fetch started after it satisfies this request across eviction.
+      if (!entry.result && entry.touched <= binding.authorizedAt) reuse(binding)
     } catch (error) {
       drop(entry)
       problem(def.name + " " + (error instanceof Error ? error.message : "invalid projection"))
@@ -905,8 +906,8 @@ const makeStore = (host: Host) => {
       binding.skeleton = missing
       binding.stale = true
     } else if (mode !== "write" && mode !== "restore") {
-      binding.authorized = true
-      denied.delete(requestKey(entry.def, entry.argsKey))
+      binding.authorizedAt = start
+      host.authorize(entry)
     }
     if (!batch) tx.flush()
   }
@@ -1053,9 +1054,7 @@ const makeStore = (host: Host) => {
   return {
     bind,
     wasAuthorized: (def: Entry["def"], argsKey: string, entry: Entry | undefined) =>
-      entry ? bindings.get(entry)?.authorized : evictedAuthorizations.has(requestKey(def, argsKey)),
-    deny,
-    isDenied,
+      entry ? !!bindings.get(entry)?.authorizedAt : evictedAuthorizations.has(requestKey(def, argsKey)),
     reuse: (entry: Entry) => {
       const binding = bindings.get(entry)
       if (binding && !binding.stale) reuse(binding)
