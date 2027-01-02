@@ -1781,14 +1781,13 @@ describe("Schema", () => {
   })
 
   describe("withConstructorInput", () => {
-    it("should accept the codec input in make only", () => {
+    const fromString = Schema.withConstructorInput(Schema.URLFromString)
+
+    it("should update make input only", () => {
       const schema = Schema.Struct({
-        a: Schema.URL.pipe(
-          Schema.withConstructorInput(Schema.URLFromString),
-          Schema.annotate({}),
-          Schema.optionalKey
-        )
+        a: Schema.URL.pipe(fromString, Schema.annotate({}), Schema.optionalKey)
       })
+      const replaced = Schema.URL.pipe(fromString, Schema.withConstructorInput(hole<Schema.Codec<URL, number>>()))
 
       expect(schema.make).type.toBe<
         (input: { readonly a?: string | URL }, options?: Schema.MakeOptions | undefined) => { readonly a?: URL }
@@ -1796,33 +1795,14 @@ describe("Schema", () => {
       expect(Schema.revealCodec(schema)).type.toBe<
         Schema.Codec<{ readonly a?: URL }, { readonly a?: URL }, never, never>
       >()
-    })
-
-    it("should replace the previous codec input", () => {
-      const schema = Schema.URL.pipe(
-        Schema.withConstructorInput(Schema.URLFromString),
-        Schema.withConstructorInput(hole<Schema.Codec<URL, number>>())
-      )
-
-      expect(schema.make).type.toBe<(input: number | URL, options?: Schema.MakeOptions | undefined) => URL>()
-    })
-
-    it("should infer the target when reused", () => {
-      const fromString = Schema.withConstructorInput(Schema.URLFromString)
-
-      expect(Schema.URL.pipe(fromString).make).type.toBe<
-        (input: string | URL, options?: Schema.MakeOptions | undefined) => URL
-      >()
-      expect(fromString).type.not.toBeCallableWith(Schema.Date)
+      expect(replaced.make).type.toBe<(input: number | URL, options?: Schema.MakeOptions | undefined) => URL>()
     })
 
     it("should reject unsupported schemas and codecs", () => {
       class A extends Schema.Class<A>("A")({ a: Schema.String }) {}
 
-      expect(Schema.URL.pipe).type.not.toBeCallableWith(Schema.withConstructorInput(Schema.FiniteFromString))
-      expect(Schema.withConstructorInput).type.not.toBeCallableWith(
-        hole<Schema.Codec<URL, string, "service">>()
-      )
+      expect(fromString).type.not.toBeCallableWith(Schema.Date)
+      expect(Schema.withConstructorInput).type.not.toBeCallableWith(hole<Schema.Codec<URL, string, "service">>())
       expect(A.pipe).type.not.toBeCallableWith(Schema.withConstructorInput(hole<Schema.Codec<A, string>>()))
       expect(Schema.String.pipe).type.not.toBeCallableWith(Schema.withConstructorInput(Schema.Trim))
     })

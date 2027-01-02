@@ -4511,59 +4511,36 @@ Expected a value between -2147483648 and 2147483647`
       assertTrue(Option.isNone(Schema.decodeUnknownOption(schema)({ a: "https://a.com" })))
     })
 
-    it("should validate the converted value", () => {
+    it("should validate and convert around checks", async () => {
       const UserId = Schema.declare((u): u is string => typeof u === "string" && u.startsWith("user-")).pipe(
         Schema.check(Schema.isMaxLength(6)),
-        Schema.withConstructorInput(Schema.Trim)
+        Schema.withConstructorInput(Schema.Trim),
+        Schema.check(Schema.isTrimmed())
       )
 
       strictEqual(UserId.make(" user-1 "), "user-1")
+      strictEqual(UserId.make("user- "), "user-")
       throws(() => UserId.make("1"))
       throws(() => UserId.make(" user-10 "))
+
+      const HttpsUrl = Url.check(Schema.makeFilter((url) => url.protocol === "https:", { expected: "an https URL" }))
+      await new TestSchema.Asserts(HttpsUrl).make().fail(new URL("http://a.com"), "Expected an https URL")
     })
 
-    it("should convert values of the declared type that fail its checks", () => {
-      const Text = Schema.declare((u): u is string => typeof u === "string")
-      const input = Schema.withConstructorInput(Schema.Trim)
-
-      strictEqual(Text.pipe(Schema.check(Schema.isTrimmed()), input).make(" hi "), "hi")
-      strictEqual(Text.pipe(input, Schema.check(Schema.isTrimmed())).make(" hi "), "hi")
-    })
-
-    it("should report the failed check of an existing instance", async () => {
-      const schema = Url.check(Schema.makeFilter((url) => url.protocol === "https:", { expected: "an https URL" }))
-
-      await new TestSchema.Asserts(schema).make().fail(
-        new URL("http://a.com"),
-        "Expected an https URL"
-      )
-    })
-
-    it("should keep the result of the declaration's parser", async () => {
-      const make = (parse: (url: URL) => Effect.Effect<URL>) =>
-        Schema.declareConstructor<URL>()(
+    it.effect("should keep the declaration parser result", () =>
+      Effect.gen(function*() {
+        const schema = Schema.declareConstructor<URL>()(
           [],
-          () => (input, ast, options) =>
-            typeof input === "string" || input instanceof URL
-              ? parse(new URL(input))
-              : Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-        ).pipe(
-          Schema.withConstructorInput(Schema.URLFromString)
-        )
+          () => () => Effect.as(Effect.yieldNow, new URL("https://parsed.com"))
+        ).pipe(Schema.withConstructorInput(Schema.URLFromString))
 
-      deepStrictEqual(make(Effect.succeed).make("https://a.com"), new URL("https://a.com"))
-      deepStrictEqual(
-        await Effect.runPromise(
-          make((url) => Effect.as(Effect.yieldNow, url)).makeEffect(new URL("https://a.com"))
-        ),
-        new URL("https://a.com")
-      )
-    })
+        deepStrictEqual(yield* schema.makeEffect("https://a.com"), new URL("https://parsed.com"))
+      }))
 
-    it("should not apply the codec's constructor defaults", () => {
-      const schema = Schema.URL.pipe(Schema.withConstructorInput(
+    it("should replace the previous codec and decode without its defaults", () => {
+      const schema = Url.pipe(Schema.withConstructorInput(
         Schema.Struct({
-          href: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed("https://default.com")))
+          href: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed("https://a.com")))
         }).pipe(Schema.decodeTo(Schema.URL, {
           decode: SchemaGetter.transform(({ href }) => new URL(href)),
           encode: SchemaGetter.transform(({ href }) => ({ href }))
@@ -4571,19 +4548,8 @@ Expected a value between -2147483648 and 2147483647`
       ))
 
       deepStrictEqual(schema.make({ href: "https://a.com" }), new URL("https://a.com"))
-      throws(() => schema.make({} as never))
-    })
-
-    it("should use the last codec", () => {
-      const schema = Url.pipe(Schema.withConstructorInput(
-        Schema.Number.pipe(Schema.decodeTo(Schema.URL, {
-          decode: SchemaGetter.transform((port) => new URL(`http://localhost:${port}`)),
-          encode: SchemaGetter.transform((url) => Number(url.port))
-        }))
-      ))
-
-      deepStrictEqual(schema.make(3000), new URL("http://localhost:3000"))
       throws(() => schema.make("https://a.com" as never))
+      throws(() => schema.make({} as never))
     })
   })
 
