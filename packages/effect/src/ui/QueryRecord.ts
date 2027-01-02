@@ -93,9 +93,23 @@ type Compatible<P, R extends Any, F = Fields<R>> = [Names<R[typeof contract]["ke
 type Checked<R extends Any, P extends Schema.Top> =
   & P
   & (Compatible<NoInfer<P["Type"]>, NoInfer<R>> extends true ? unknown : never)
-type Reuse<S> = Records.Root & { readonly _success: (s: S) => S }
+// A private member also prevents spreading a checked descriptor and replacing its schema.
+declare class ProjectionCheck {
+  private readonly checked: void
+}
+
+/**
+ * A schema checked against its record definition by {@link project} for use in `sharing.projections`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.4
+ */
+export type Projection = Records.Projection & ProjectionCheck
+
+type Reuse<S> = Projection & Records.Root & { readonly _success: (s: S) => S }
 type Policy<A, S> = {
-  readonly projections?: ReadonlyArray<Records.Projection> | undefined
+  readonly projections?: ReadonlyArray<Projection> | undefined
   readonly refetchOn?: ReadonlyArray<Records.Rule<A>> | undefined
   readonly reuse?: [S] extends [never] ? never : ((args: A) => Reuse<S>) | undefined
 }
@@ -110,7 +124,7 @@ type Policy<A, S> = {
 export type Sharing<A, S = never> =
   & Policy<A, S>
   & (
-    | { readonly projections: ReadonlyArray<Records.Projection> }
+    | { readonly projections: ReadonlyArray<Projection> }
     | { readonly refetchOn: ReadonlyArray<Records.Rule<A>> }
     | { readonly reuse: unknown }
   )
@@ -122,10 +136,10 @@ export type Sharing<A, S = never> =
  * @category constructors
  * @since 4.2.4
  */
-export const project = <R extends Any, P extends Schema.Top>(record: R, schema: Checked<R, P>): Records.Projection => ({
-  record,
-  schema
-})
+export const project = <R extends Any, P extends Schema.Top>(record: R, schema: Checked<R, P>): Projection => {
+  const descriptor: Records.Projection = { record, schema }
+  return descriptor as Projection
+}
 
 /**
  * Identifies the whole result of a single-record request. The mapping must identify the same resource and access scope as the fetcher.

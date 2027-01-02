@@ -77,3 +77,10 @@ it("rejects missing keys, changed field types and writes outside the contract", 
   expect(QR.set).type.not.toBeCallableWith(Row, Booking, { key: id, tenant: "1" })
   expect(QR.onChanged).type.not.toBeCallableWith(Row, ["unknown"], { scope: "query" })
 })
+
+it("requires an agreement-checked projection", () => {
+  const wrong = Schema.Struct({ id: Schema.String, name: Schema.Number })
+  expect(QR.project(Staff, Name)).type.toBe<QR.Projection>()
+  expect({ projections: [{ record: Staff, schema: wrong }] }).type.not.toBeAssignableTo<QR.Sharing<{}>>()
+  expect({ projections: [{ ...QR.project(Staff, Name), schema: wrong }] }).type.not.toBeAssignableTo<QR.Sharing<{}>>()
+})
