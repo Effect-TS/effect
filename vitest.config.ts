@@ -104,7 +104,14 @@ export default defineConfig({
           // Import the server bundles HtmlServerVite.test.ts builds natively. Inlined,
           // each one leaves over 100 MB of code and source maps in the reused worker,
           // and later collectGarbage() calls block long enough to time tests out.
-          server: { deps: { external: [/\/effect-ui-server-[^/]+\//, /\/fixtures\/vite\/\.out-[^/]+\//] } },
+          server: {
+            deps: {
+              external: [
+                /\/packages\/effect\/node_modules\/\.vite\/effect-ui-server-[^/]+\//,
+                /\/test\/ui\/html\/fixtures\/vite\/\.out-[^/]+\//
+              ]
+            }
+          },
           exclude: [
             ...exclude,
             ...effectIsolatedTests,

@@ -5,11 +5,12 @@ import { plugin } from "effect/ui/html/HtmlServerVite"
 import { once } from "node:events"
 import * as fs from "node:fs/promises"
 import { createServer as createHttpServer } from "node:http"
+import { createRequire } from "node:module"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
-import { createBuilder, createServer, DevEnvironment, type InlineConfig, type Plugin } from "vite"
+import { createBuilder, createServer, DevEnvironment, type InlineConfig, type Plugin, resolveConfig } from "vite"
 import type { Gates } from "./fixtures/vite/src/entry.lifecycle.ts"
 
 const fixtureRoot = path.join(import.meta.dirname, "fixtures", "vite")
@@ -516,6 +517,26 @@ describe("HtmlServerVite.plugin", () => {
     },
     60_000
   )
+
+  // Vitest keeps the code and source maps of modules it inlines, which for these
+  // bundles slows later GCs in a reused worker. See `server.deps.external`.
+  it.each([
+    ["prerender", async () => (await resolveConfig(config(), "build")).cacheDir, "effect-ui-server-", ""],
+    ["serverOutDir", async () => fixtureRoot, ".out-", "server"]
+  ])("imports %s bundles natively", async (_, getParent, prefix, subdir) => {
+    const parent = await getParent()
+    await fs.mkdir(parent, { recursive: true })
+    const dir = await fs.mkdtemp(path.join(parent, prefix))
+    try {
+      const file = path.join(dir, subdir, "index.js")
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      await fs.writeFile(file, "export const probe = {}")
+      const imported = await import(pathToFileURL(file).href)
+      expect(imported.probe).toBe(createRequire(import.meta.url)(file).probe)
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   it("rejects watch builds before building either environment", async () => {
     const builder = await createBuilder(config({ build: { watch: {} } }))
