@@ -16,8 +16,9 @@ export const asciiLower = (name: string): string =>
 
 /**
  * Names are written without quoting in HTML. Drop empty names, delimiters and
- * controls, and reject names starting with `on` to exclude handlers. Fold only
- * ASCII letters for HTML elements. SVG attribute names are case-sensitive.
+ * controls rather than letting a name become markup, and `on*` names, which
+ * hold inline handlers. Fold only ASCII letters, as the DOM does for HTML
+ * elements; SVG attribute names are case-sensitive.
  *
  * @internal
  */
