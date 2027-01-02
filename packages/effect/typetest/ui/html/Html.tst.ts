@@ -62,6 +62,30 @@ interface Native extends View.Elements {
 }
 
 describe("Html", () => {
+  it("reserves markup properties on built-ins and finishes an eligible container", () => {
+    const h = View.makeHelper<Msg, {}, Html.Elements>({}, Html)
+    const unsafe = Html.innerHtmlUnsafe("<b>hello</b>")
+    expect(h.div.prop).type.not.toBeCallableWith("innerHTML", "")
+    expect(h.div.props).type.not.toBeCallableWith({ title: "ok", outerHTML: "" })
+    expect(h.input.prop).type.not.toBeCallableWith("outerHTML", "")
+    expect(h.input.props).type.not.toBeCallableWith({ innerHTML: "" })
+    expect(h.svg.prop).type.not.toBeCallableWith("innerHTML", "")
+    expect(h.path.props).type.not.toBeCallableWith({ outerHTML: "" })
+    expect(h.div.prop("title", "").props({ tabIndex: 0 })).type.not.toRaiseError()
+    expect(h.div.class("prose").pipe(unsafe)).type.toBe<View.Element<Msg>>()
+    expect(h.svg.pipe(unsafe)).type.toBe<View.Element<Msg>>()
+    expect(h.div.onMount(LogUp()).pipe(unsafe)).type.toBe<View.Element<Msg, Logger>>()
+    expect(unsafe).type.not.toBeCallableWith(h.input)
+    expect(unsafe).type.not.toBeCallableWith(h.iframe)
+    expect(unsafe).type.not.toBeCallableWith(h.textarea)
+    const Card = Html.customElement({
+      tag: "test-card",
+      properties: { innerHTML: Schema.String, outerHTML: Schema.String }
+    })
+    expect(Card(h).prop("innerHTML", "").props({ outerHTML: "" })).type.not.toRaiseError()
+    expect(unsafe).type.not.toBeCallableWith(Card(h))
+  })
+
   it("Html.component supplies the HTML vocabulary and Html.H types reusable pure views", () => {
     const Button = <M>(h: Html.H<M>, message: M) => {
       expect(h.props).type.toBe<unknown>()

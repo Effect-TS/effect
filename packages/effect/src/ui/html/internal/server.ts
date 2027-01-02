@@ -332,9 +332,10 @@ const write = (tape: ReadonlyArray<any>): string => {
         const namespace = namespaceOf(content, name)
         content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const svg = namespace === SvgContent
+        const html = elements.htmlOf(props) ?? ""
         const plain = plainAttributes(tag, attrs, props, svg)
         if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
-          out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props, svg))}>`
+          out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props, svg))}>${html}`
           // Read for nothing: every element's `value` is read once, whether or not its tag writes it.
           void props.value
           break
@@ -371,7 +372,10 @@ const write = (tape: ReadonlyArray<any>): string => {
         if (
           kind === undefined && option === undefined &&
           inside === selectValue && !newlineTags.has(tag)
-        ) break
+        ) {
+          out += html
+          break
+        }
         const gathers = kind === "text" || option !== undefined
         frame = {
           parent: frame,
@@ -384,7 +388,7 @@ const write = (tape: ReadonlyArray<any>): string => {
           value,
           option
         }
-        out = ""
+        out = html
         bare = true
         skips = kind !== undefined
         if (gathers) text = ""

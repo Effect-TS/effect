@@ -38,7 +38,12 @@
  *
  * The server renders attributes and the controlled properties only. Other
  * properties are set in the browser, so set what the served HTML needs, such
- * as `hidden` or `disabled`, with `attr`.
+ * as `hidden` or `disabled`, with `attr`. Built-in HTML and SVG elements
+ * ignore `innerHTML` and `outerHTML` in `prop` and `props`. Pass strings
+ * as children for escaped text. Prefer structured views for
+ * [highlighted search excerpts and code](https://github.com/Effect-TS/effect/blob/main/ai-docs/src/90_ui/09_server/40_highlighted-text.ts).
+ * For a producer that only supplies HTML, sanitize untrusted output before
+ * passing it to {@link innerHtmlUnsafe}.
  *
  * A `dialog` is closed, open, or open as a modal: `.open(b)` and `.modal(b)`
  * set the same state, and the last call wins. A modal's close requests, such
@@ -1503,6 +1508,10 @@ export class VoidElement<
   }
 }
 
+type MarkupProperty = "innerHTML" | "outerHTML"
+type PropertyName<K extends string> = K & (Extract<K, MarkupProperty> extends never ? unknown : never)
+type BrowserProperties = Readonly<Record<string, unknown>> & Partial<Record<MarkupProperty, never>>
+
 /**
  * Adds compile-time attribute checks; runtime methods are inherited from
  * `View.ElementBuilder`.
@@ -1519,6 +1528,18 @@ export interface VoidElement<
   in out Node = unknown,
   out Tag extends string = string
 > {
+  /**
+   * Sets a browser property other than `innerHTML` or `outerHTML`.
+   *
+   * @since 4.2.0
+   */
+  prop<Name extends string>(name: PropertyName<Name>, value: unknown): this
+  /**
+   * Sets browser properties other than `innerHTML` and `outerHTML`.
+   *
+   * @since 4.2.0
+   */
+  props(properties: BrowserProperties): this
   /**
    * Sets an attribute, or removes it with `undefined`.
    *
@@ -1828,6 +1849,50 @@ export const svgTags = elements.svgTags
  */
 export type SvgTag = typeof svgTags[number]
 
+type HtmlContainer = Exclude<ContainerTag, "iframe"> | SvgTag
+
+const canContainHtml = (tag: string): boolean =>
+  tag !== "iframe" && (containerTags.includes(tag as ContainerTag) || svgTags.includes(tag as SvgTag))
+
+/**
+ * Finishes an empty built-in HTML or SVG container with the supplied markup
+ * as its entire content.
+ *
+ * **When to use**
+ *
+ * Use when a producer only supplies HTML. Prefer string children for text
+ * and [structured views](https://github.com/Effect-TS/effect/blob/main/ai-docs/src/90_ui/09_server/40_highlighted-text.ts)
+ * when the producer exposes tokens or a tree.
+ *
+ * **Details**
+ *
+ * Configure attributes, events and refs first, then call
+ * `h.div.class("prose").pipe(Html.innerHtmlUnsafe(html))`. Hydration keeps
+ * the server's nodes without comparing the markup. Supply the same HTML
+ * on both sides. A changed string replaces the contents.
+ *
+ * **Gotchas**
+ *
+ * The server emits the string verbatim. Supply well-formed markup valid
+ * inside this container and sanitize untrusted input first. The renderer's
+ * URL checks do not apply inside the string.
+ *
+ * @stability experimental
+ * @category combinators
+ * @since 4.2.4
+ */
+export const innerHtmlUnsafe =
+  (html: string) => <Msg, R>(builder: View.ElementBuilder<Msg, R, any, any, HtmlContainer>): View.Element<Msg, R> => {
+    if (!(builder instanceof Element) || builder.content !== undefined || !canContainHtml(builder.tag)) {
+      throw new Error("Html.innerHtmlUnsafe requires an empty built-in container")
+    }
+    const view = View.build(builder, [])
+    if (view.children.length > 0 || !canContainHtml(view.tag)) {
+      throw new Error("Html.innerHtmlUnsafe requires an empty built-in container")
+    }
+    return { ...view, props: { ...view.props, [elements.innerHtml]: html } }
+  }
+
 /**
  * Pointer, mouse, keyboard and focus events supported by SVG builders.
  *
@@ -2034,6 +2099,18 @@ export interface SvgElement<
   Node = unknown,
   Tag extends SvgTag = SvgTag
 > extends View.ContainerBuilder<Msg, R, SvgEvents, Node, Tag> {
+  /**
+   * Sets a browser property other than `innerHTML` or `outerHTML`.
+   *
+   * @since 4.2.0
+   */
+  prop<Name extends string>(name: PropertyName<Name>, value: unknown): this
+  /**
+   * Sets browser properties other than `innerHTML` and `outerHTML`.
+   *
+   * @since 4.2.0
+   */
+  props(properties: BrowserProperties): this
   /**
    * Sends a message when `event` fires, as `View.ElementBuilder.on` does.
    *
@@ -2406,9 +2483,9 @@ export interface CustomElementBuilder<
    *
    * @since 4.2.0
    */
-  prop<K extends keyof Properties<P, Node> & string>(
-    name: K,
-    value: Properties<P, Node>[K]
+  prop<K extends string>(
+    name: K & keyof Properties<P, Node>,
+    value: Properties<P, Node>[K & keyof Properties<P, Node>]
   ): this
   /**
    * Sets multiple properties, as one `prop` call per key.

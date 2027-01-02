@@ -49,6 +49,16 @@ describe("Html", () => {
     const onInput = ({ value }: Html.InputPayload) => TodoMessage.Draft({ value })
     const todos = ["Milk", "Eggs"]
 
+    it("rejects existing children and tags that cannot hold raw markup", () => {
+      const h = helper()
+      const raw = Html.innerHtmlUnsafe("<b>text</b>")
+      assert.throws(() => h.div("managed").pipe(raw), /empty built-in container/)
+      assert.throws(() => h.div.forward(() => h.span("child")).pipe(raw), /empty built-in container/)
+      for (const builder of [h.img, h.iframe, h.textarea, h.el("script"), h.el("my-card")]) {
+        assert.throws(() => raw(builder as any), /empty built-in container/)
+      }
+    })
+
     it("builds the tree a chain describes", () => {
       const h = helper()
       const tree = View.build(h.form.on("submit", add), [

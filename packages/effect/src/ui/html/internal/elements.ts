@@ -1,5 +1,12 @@
 /** Shared HTML element rules for the browser host and server serializer. */
 
+/** A string property or a record passed to a builder cannot supply this key. */
+export const innerHtml = Symbol()
+
+/** @internal */
+export const htmlOf = (props: Readonly<Record<string, unknown>>): string | undefined =>
+  (props as { readonly [innerHtml]?: string })[innerHtml]
+
 /** @internal */
 export const svgTags = [
   "svg",

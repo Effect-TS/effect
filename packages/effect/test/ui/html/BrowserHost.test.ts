@@ -201,6 +201,33 @@ describe("BrowserHost", { concurrent: false }, () => {
       Effect.ensuring(Effect.sync(() => vi.restoreAllMocks()))
     ))
 
+  it.effect("ignores dynamic innerHTML and outerHTML properties on built-in elements", () =>
+    Effect.gen(function*() {
+      const name: string = "innerHTML"
+      const props: Record<string, string> = { outerHTML: "<b>replaced</b>", title: "kept" }
+      const Page = Html.component({
+        name: "Page",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: () => null,
+        view: (h) =>
+          h.div(
+            h.div.prop(name, "<b>injected</b>").children("one"),
+            h.el("div").props(props).children("two"),
+            h.svg.prop(name, "<circle/>"),
+            h.el("test-card").prop(name, "<b>custom</b>")
+          )
+      })
+      const app = yield* container
+      yield* BrowserHost.mountEffect(Page, {}, app)
+      assert.strictEqual(
+        app.innerHTML,
+        "<div><div>one</div><div title=\"kept\">two</div><svg></svg><test-card><b>custom</b></test-card></div>"
+      )
+    }))
+
   it.effect("runs a props Effect once, so props that are an Effect stay data", () =>
     Effect.gen(function*() {
       const Lazy = Component.define({
