@@ -7,7 +7,7 @@ import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
 import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
-import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/document.ts"
+import { container, holdExits, popovers, resizeObservers, retarget, tick } from "./utils/document.ts"
 
 // The first post is a loading toast; Complete turns it into a timed success.
 const PosterMessage = UiSchema.TaggedEnum({
@@ -558,6 +558,57 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* TestClock.adjust("200 millis")
       yield* tick
       assert.isNull(byId("t4"))
+    }))
+
+  it.effect("closing toasts in two providers returns focus to the page without looping", () =>
+    Effect.gen(function*() {
+      const TwoPages = Html.component({
+        name: "TwoPages",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: {},
+        view: (h) =>
+          h.div(
+            h.div.attr("id", "left").children(Page(h, { key: "left", props: { timeout: 0 } })),
+            h.div.attr("id", "right").children(Page(h, { key: "right", props: { timeout: 0 } }))
+          )
+      })
+      const exits = yield* holdExits
+      yield* popovers
+      const host = yield* container
+      yield* BrowserHost.mountEffect(TwoPages, {}, host)
+      yield* tick
+
+      const left = (id: string) => host.querySelector<HTMLElement>(`#left #${id}`)!
+      const right = (id: string) => host.querySelector<HTMLElement>(`#right #${id}`)!
+
+      left("post").click()
+      right("post").click()
+      yield* tick
+
+      // Focus the left toast, then close the right one while left is open.
+      const leftToast = left("t1")
+      const rightClose = right("close-t1")
+      leftToast.focus()
+      rightClose.focus()
+      rightClose.click()
+      yield* tick
+      assert.strictEqual(document.activeElement, leftToast)
+
+      // Closing the left toast before the right finishes exiting must not
+      // pass focus back to the closing right toast.
+      const leftClose = left("close-t1")
+      leftClose.focus()
+      leftClose.click()
+      yield* tick
+      assert.strictEqual(document.activeElement, document.body)
+
+      exits.finish()
+      yield* tick
+      assert.isNull(host.querySelector("#left #t1"))
+      assert.isNull(host.querySelector("#right #t1"))
     }))
 
   it.effect("a tap neither pauses the timers nor resumes them under the mouse", () =>
