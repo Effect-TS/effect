@@ -20,9 +20,10 @@ import { type Decoded, decodeHosted, decodePage, encodePage, type Hosted, stateC
 // Router copies the snapshot when restoring. The symbol survives that copy but
 // stays out of history.state after a reload with a new cache.
 const revision = Symbol()
+const lineages = Symbol()
 
 /** @internal */
-export type Saved = Record<string, unknown> & { [revision]?: number }
+export type Saved = Record<string, unknown> & { [revision]?: number; [lineages]?: Map<string, symbol> }
 
 interface Held {
   readonly owner: Kernel.Instance
@@ -102,12 +103,16 @@ export const pageAt = (
 export const restoreQueries = (
   inst: Kernel.Instance,
   results: componentQueries.Results | undefined,
-  saved?: number
+  saved?: Saved
 ): componentQueries.Results | undefined => {
   const bound = queryCore.boundOf(inst.component as unknown as Component.Any)
   if (bound === undefined || results === undefined) return results
   const loaded = queryCore.loaded!
   const cache = loaded.run.cacheOf(inst)
+  const canRestore = (data: NonNullable<ReturnType<typeof loaded.snapshotData>>) => {
+    data.lineage = saved?.[lineages]?.get(inst.path)
+    return cache.canRestore(data, saved?.[revision])
+  }
   const seeds: Array<unknown> = []
   const out: Record<string, unknown> = {}
   for (const entry of bound.entries) {
@@ -116,7 +121,7 @@ export const restoreQueries = (
       const map = loaded.snapshotMapData(snapshot)
       const kept: Array<unknown> = []
       for (const one of map?.entries.values() ?? []) {
-        if (!cache.canRestore(loaded.snapshotData(one)!, saved)) continue
+        if (!canRestore(loaded.snapshotData(one)!)) continue
         seeds.push(one)
         kept.push(one)
       }
@@ -126,7 +131,7 @@ export const restoreQueries = (
       continue
     }
     const data = loaded.snapshotData(snapshot)
-    if (data !== undefined && cache.canRestore(data, saved)) {
+    if (data !== undefined && canRestore(data)) {
       seeds.push(snapshot)
       out[entry.name] = snapshot
     } else out[entry.name] = bound.empty[entry.name]
@@ -185,6 +190,11 @@ export const make = (options: Options): StateRestore => {
     const component = inst.component as unknown as Component.Any
     const restore = component.definition.restore
     if (restore === false) return
+    // Keep only a token, never the cache or a principal identifier. Like the
+    // revision, it is absent after a reload, when lineage cannot be proved.
+    if (inst.results && queryCore.boundOf(component)?.entries.some((e) => queryCore.loaded!.defOf(e.query).sharing)) {
+      ;(out[lineages] ??= new Map()).set(inst.path, queryCore.loaded!.run.cacheOf(inst).lineage)
+    }
     let model = inst.model
     if (restore !== undefined) {
       try {
@@ -384,7 +394,7 @@ export const make = (options: Options): StateRestore => {
         return first
       }
       restored.add(inst)
-      inst.results = restoreQueries(inst, exit.value.results, entry()?.[revision])
+      inst.results = restoreQueries(inst, exit.value.results, entry())
       if (exit.value.collected !== undefined) {
         inst.providing = { collected: exit.value.collected, held: true }
         owners.push(inst)

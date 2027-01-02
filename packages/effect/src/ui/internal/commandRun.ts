@@ -242,6 +242,9 @@ class Runs implements Kernel.Runs {
           begun(() =>
             log(inst, {
               _tag: "CommandStarted",
+              ...(run.handle && (command.optimistic.length || command.writes)
+                ? { recordSource: run.handle.recordSource }
+                : undefined),
               name: command.name,
               issued: run.issued,
               spanId: span.spanId,

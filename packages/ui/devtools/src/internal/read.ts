@@ -159,6 +159,8 @@ export interface Label {
   readonly tone?: Tone | undefined
 }
 
+const sourceOf = (source: number | undefined) => source === undefined ? "" : " #" + source
+
 export const labelOf = (entry: Entry): Label => {
   switch (entry._tag) {
     case "Update":
@@ -166,7 +168,11 @@ export const labelOf = (entry: Entry): Label => {
     case "SessionStarted":
       return { text: "SessionStarted", detail: entry.app }
     case "FetchStarted":
-      return { text: "FetchStarted", detail: entry.query }
+      return {
+        text: "FetchStarted",
+        detail: entry.query + sourceOf(entry.source) +
+          (entry.recordCause === undefined ? "" : " from" + sourceOf(entry.recordCause))
+      }
     case "SharedBound":
       return {
         text: entry._tag,
@@ -180,7 +186,12 @@ export const labelOf = (entry: Entry): Label => {
           entry.source
       }
     case "QueryChanged":
-      return { text: "QueryChanged", detail: entry.name }
+      return {
+        text: "QueryChanged",
+        detail: entry.record === undefined ?
+          entry.name :
+          [entry.name, entry.record.action + sourceOf(entry.record.source), ...entry.record.fields].join(" · ")
+      }
     case "Failed":
       return {
         text: "Failed",
@@ -203,7 +214,7 @@ export const labelOf = (entry: Entry): Label => {
         tone: entry.reason === "failed" ? "bad" : undefined
       }
     case "CommandStarted":
-      return { text: entry.name, detail: "started" }
+      return { text: entry.name, detail: "started" + sourceOf(entry.recordSource) }
     case "CommandAwaiting":
       return { text: entry.name, detail: "waiting", tone: "open" }
     case "CommandEnded":
@@ -224,7 +235,7 @@ export const rowOf = (session: Inspector.Session, entry: Entry): Label => {
   if (entry._tag !== "CommandStarted") return label
   const run = session.run(entry.issued)
   return run !== undefined && run.end === undefined
-    ? { ...label, detail: "running", tone: "open" }
+    ? { ...label, detail: "running" + sourceOf(entry.recordSource), tone: "open" }
     : label
 }
 

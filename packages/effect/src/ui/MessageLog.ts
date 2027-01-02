@@ -396,6 +396,8 @@ export interface PropsChanged extends InstanceBase {
  * @since 4.2.0
  */
 export interface QueryChanged extends InstanceBase {
+  /** Cache-local operation and changed field names, without identities or data. */
+  readonly record?: { readonly source: number; readonly action: string; readonly fields: ReadonlyArray<string> }
   readonly _tag: "QueryChanged"
   /** The query's name in `queries`. */
   readonly name: string
@@ -691,6 +693,7 @@ export interface MountEnded extends InstanceBase {
  */
 export interface CommandStarted extends InstanceBase {
   readonly _tag: "CommandStarted"
+  readonly recordSource?: number
   readonly name: string
   readonly issued: Issued
   readonly spanId: string
@@ -948,6 +951,8 @@ export interface SessionStarted extends Base {
  * @since 4.2.0
  */
 export interface FetchStarted extends Base {
+  readonly source?: number
+  readonly recordCause?: number
   readonly _tag: "FetchStarted"
   readonly query: string
   readonly logKey: string
@@ -1266,6 +1271,8 @@ export const Wire = Schema.Union([
   }),
   Schema.TaggedStruct("SessionStarted", { ...BaseWire, app: Schema.String }),
   Schema.TaggedStruct("FetchStarted", {
+    source: Schema.optionalKey(Schema.Number),
+    recordCause: Schema.optionalKey(Schema.Number),
     ...BaseWire,
     query: Schema.String,
     logKey: Schema.String,
@@ -1343,6 +1350,9 @@ export const Wire = Schema.Union([
   }),
   Schema.TaggedStruct("SharedReleased", SharedSourceWire),
   Schema.TaggedStruct("QueryChanged", {
+    record: Schema.optionalKey(
+      Schema.Struct({ source: Schema.Number, action: Schema.String, fields: Schema.Array(Schema.String) })
+    ),
     ...InstanceWire,
     name: Schema.String,
     result: Schema.Json
@@ -1386,6 +1396,7 @@ export const Wire = Schema.Union([
     silent: Schema.Boolean
   }),
   Schema.TaggedStruct("CommandStarted", {
+    recordSource: Schema.optionalKey(Schema.Number),
     ...InstanceWire,
     name: Schema.String,
     issued: IssuedWire,
@@ -1703,6 +1714,8 @@ export const makeEncoder = (options?: {
         case "FetchStarted":
           return {
             _tag: "FetchStarted",
+            ...(entry.source === undefined ? undefined : { source: entry.source }),
+            ...(entry.recordCause === undefined ? undefined : { recordCause: entry.recordCause }),
             ...base(entry),
             query: entry.query,
             logKey: entry.logKey,
@@ -1800,6 +1813,7 @@ export const makeEncoder = (options?: {
             .fields[entry.name]
           return {
             _tag: "QueryChanged",
+            ...(entry.record === undefined ? undefined : { record: entry.record }),
             ...instanceBase(entry),
             name: entry.name,
             result: schema === undefined
@@ -1872,6 +1886,7 @@ export const makeEncoder = (options?: {
         case "CommandStarted":
           return {
             _tag: "CommandStarted",
+            ...(entry.recordSource === undefined ? undefined : { recordSource: entry.recordSource }),
             ...instanceBase(entry),
             name: entry.name,
             issued: entry.issued,

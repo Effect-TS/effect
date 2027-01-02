@@ -28,6 +28,7 @@ interface Watch {
 }
 
 interface Keyed {
+  trace?: Query.Entry["trace"]
   group: componentQueries.Group
   readonly logKey: string
   readonly values: Map<
@@ -415,7 +416,7 @@ const watch = (
       follow(inst.tree)(() => {
         Kernel.renderAbove(inst)
         if (running.released || inst.closed) return
-        writeResult(inst, state, running.marker.entry, snapshot, [], logKey)
+        writeResult(inst, state, running.marker.entry, snapshot, [], logKey, running.handle?.trace())
       })
     const send = (
       result: AsyncResult.AsyncResult<any, any>,
@@ -434,6 +435,7 @@ const watch = (
         // `Initial`: `Query.clearSuccess` removed the value.
         if (result._tag === "Initial") run.values.delete(at.argsKey)
         else run.values.set(at.argsKey, { args: at.args, result, patched })
+        run.trace = running.handle?.trace()
         run.changes.add(at.argsKey)
         return requestKeyed(inst, state)
       }
@@ -598,7 +600,7 @@ const deliverKeyed = (
         : [bound.snapshot(entry, at, value.result, value.patched, undefined)]
     })
   )
-  follow(inst.tree)(() => writeResult(inst, state, entry, snapshot, changes, run.logKey))
+  follow(inst.tree)(() => writeResult(inst, state, entry, snapshot, changes, run.logKey, run.trace))
   return true
 }
 
@@ -608,7 +610,8 @@ const writeResult = (
   entry: componentQueries.Entry,
   result: unknown,
   changes: ReadonlyArray<componentQueries.KeyedChange>,
-  key: string
+  key: string,
+  record?: Query.Entry["trace"]
 ): void => {
   if (inst.closed) return
   const bound = boundOf(inst)
@@ -617,6 +620,7 @@ const writeResult = (
   inst.results = { ...results, [entry.name]: result }
   const seq = inst.tree.log?.(inst, {
     _tag: "QueryChanged",
+    ...(record ? { record } : undefined),
     name: entry.name,
     result
   })

@@ -1731,7 +1731,7 @@ export const awaitedLoaders = (
     command._tag !== "Effect" || budget === undefined || Duration.isZero(budget)
   ) return []
   if (boundOf(story.component) === undefined) return []
-  const written = (command.writes?.(result) ?? []).map((write) => ({
+  const written = (command.writes?.(result) ?? []).filter((write) => write._tag === "Set").map((write) => ({
     name: Query.defOf(write.query).name,
     argsKey: Query.defOf(write.query).argsKey(write.args)
   }))
