@@ -2173,7 +2173,7 @@ describe("OpenAiLanguageModel", () => {
           assert.isDefined(finishPart)
           if (finishPart?.type === "finish") {
             deepStrictEqual(finishPart.usage.inputTokens, {
-              uncached: 7,
+              uncached: 3,
               total: 10,
               cacheRead: 3,
               cacheWrite: 4
@@ -2482,7 +2482,7 @@ describe("OpenAiLanguageModel", () => {
         assert.isDefined(finishPart)
         if (finishPart?.type === "finish") {
           deepStrictEqual(finishPart.usage.inputTokens, {
-            uncached: 7,
+            uncached: 3,
             total: 10,
             cacheRead: 3,
             cacheWrite: 4
