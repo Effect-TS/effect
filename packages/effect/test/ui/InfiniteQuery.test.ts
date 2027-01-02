@@ -27,7 +27,6 @@ type Page = typeof Page.Type
 // the request, so a walk is told apart from the pages it replaces.
 const makeList = (options: {
   readonly staleTime?: Query.StaleTime<{ readonly room: string }, ReadonlyArray<Page>, string>
-  readonly failureStaleTime?: Query.FailureStaleTime<{ readonly room: string }, ReadonlyArray<Page>, string>
   readonly refetchOnInvalidate?: boolean
   readonly clearOnInvalidate?: boolean
   readonly refetchOnVisibility?: boolean
@@ -62,7 +61,6 @@ const makeList = (options: {
       cursor: Schema.Number,
       next: options.next ?? ((lastPage) => Option.fromNullishOr(lastPage.next)),
       staleTime: options.staleTime ?? "30 seconds",
-      failureStaleTime: options.failureStaleTime,
       refetchOnInvalidate: options.refetchOnInvalidate,
       clearOnInvalidate: options.clearOnInvalidate,
       refetchOnVisibility: options.refetchOnVisibility,
@@ -322,8 +320,8 @@ describe("Query lists", () => {
   it.effect("an opted-out edge during append owes a walk only when a poll is due", () => {
     const sizes: Array<number> = []
     const { ListMessages, provide } = makeList({
-      staleTime: ({ value }) => {
-        sizes.push(value.length)
+      staleTime: (result) => {
+        if (result._tag === "Success") sizes.push(result.value.length)
         return 0
       },
       refetchOnVisibility: false,
@@ -433,7 +431,7 @@ describe("Query lists", () => {
   })
 
   it.effect("a Fail on a held page is a Failure over the held pages, and past them the pages swap in with an append error", () => {
-    const { ListMessages, db, provide } = makeList({ staleTime: 0, failureStaleTime: 10 })
+    const { ListMessages, db, provide } = makeList({ staleTime: (result) => result._tag === "Failure" ? 10 : 0 })
     return Effect.gen(function*() {
       const w = yield* watch(ListMessages.changes(room))
       yield* advance(10)

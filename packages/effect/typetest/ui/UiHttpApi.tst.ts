@@ -51,14 +51,11 @@ describe("QueryService", () => {
       ...target,
       endpoint: "get",
       refetchOnVisibility: false,
-      failureStaleTime: (failure) => {
-        expect(failure).type.toBe<
-          AsyncResult.Failure<typeof Todo.Type, TodoNotFound | HttpApiClientError.HttpApiClientError>
+      staleTime: (result, args) => {
+        expect(result).type.toBe<
+          | AsyncResult.Success<typeof Todo.Type, TodoNotFound | HttpApiClientError.HttpApiClientError>
+          | AsyncResult.Failure<typeof Todo.Type, TodoNotFound | HttpApiClientError.HttpApiClientError>
         >()
-        return "10 seconds"
-      },
-      staleTime: (success, args) => {
-        expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
         expect(args.params).type.toBe<{ readonly id: number }>()
         return 0
       }

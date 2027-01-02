@@ -9,8 +9,7 @@ const User = Schema.Struct({ id: Schema.String, name: Schema.String })
 
 /** A fresh read, mutation and components per test: the db is closed over. */
 const makeApp = (options?: {
-  readonly staleTime?: "30 seconds" | 0 | "Infinity"
-  readonly failureStaleTime?: "1 second"
+  readonly staleTime?: Query.StaleTime<{ readonly id: string }, typeof User.Type, string>
   readonly interval?: boolean
   readonly debounce?: "300 millis"
   readonly dropPrevious?: boolean
@@ -29,7 +28,6 @@ const makeApp = (options?: {
       success: User,
       error: Schema.String,
       staleTime: options?.staleTime ?? "30 seconds",
-      failureStaleTime: options?.failureStaleTime,
       refetchInterval: options?.interval === true ? "5 seconds" : undefined
     }
   ) {
@@ -666,7 +664,7 @@ describe("Query results", () => {
   }
 
   it.effect("a fresh Failure survives watcher swaps, reconnects and remounts until it expires", () => {
-    const app = makeApp({ failureStaleTime: "1 second" })
+    const app = makeApp({ staleTime: (result) => result._tag === "Success" ? "30 seconds" : "1 second" })
     return run(
       app.layer,
       Effect.gen(function*() {
