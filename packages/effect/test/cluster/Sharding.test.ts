@@ -2172,21 +2172,32 @@ describe.concurrent("Sharding", () => {
       Layer.provide(MessageStorage.layerNoop)
     ))))
 
-  it.effect("reprocesses a completed volatile request id without MessageStorage", () =>
-    Effect.gen(function*() {
-      yield* TestClock.adjust(1)
-      const sharding = yield* Sharding.Sharding
-      const state = yield* TestEntityState
-      const rpc = TestEntity.protocol.requests.get("GetUserVolatile") as Extract<
-        RpcGroup.Rpcs<typeof TestEntity.protocol>,
-        { readonly _tag: "GetUserVolatile" }
-      >
-      const entityId = EntityId.make("1")
-      const requestId = yield* sharding.getSnowflake
-      const send = Effect.gen(function*() {
-        const replied = yield* Deferred.make<void>()
+  it.effect.each(
+    [
+      { first: "GetUserVolatile", storage: "without", target: "1" },
+      { first: "GetUserVolatile", storage: "with", target: "1" },
+      { first: "GetUserVolatile", storage: "with", target: "2" },
+      { first: "GetUser", storage: "with", target: "2" }
+    ] as const
+  )(
+    "delivers a volatile request to entity $target reusing a completed $first id $storage MessageStorage",
+    ({ first, storage, target }) =>
+      Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const sharding = yield* Sharding.Sharding
+        const state = yield* TestEntityState
+        const client = (yield* TestEntity.client)("1")
+        yield* client[first]({ id: 1 })
+        yield* TestClock.adjust(0)
+        const { requestId } = yield* Queue.take(state.envelopes)
+        const rpc = TestEntity.protocol.requests.get("GetUserVolatile") as Extract<
+          RpcGroup.Rpcs<typeof TestEntity.protocol>,
+          { readonly _tag: "GetUserVolatile" }
+        >
+        const entityId = EntityId.make(target)
+        const replied = yield* Deferred.make<User>()
         yield* sharding.sendOutgoing(
-          new Message.OutgoingRequest({
+          new Message.OutgoingRequest<typeof rpc>({
             envelope: Envelope.makeRequest<typeof rpc>({
               requestId,
               address: EntityAddress.make({
@@ -2195,26 +2206,24 @@ describe.concurrent("Sharding", () => {
                 entityId
               }),
               tag: "GetUserVolatile",
-              payload: { id: 1 },
+              payload: { id: 2 },
               headers: Headers.empty
             }),
             annotations: rpc.annotations,
             context: Context.empty() as Context.Context<unknown>,
             rpc,
             lastReceivedReply: Option.none(),
-            respond: () => Deferred.succeed(replied, void 0)
+            respond: (reply) => reply._tag === "WithExit" ? Deferred.done(replied, reply.exit) : Effect.void
           }),
           false
         )
-        yield* Deferred.await(replied)
-      })
-      yield* send
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
-      yield* send
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 2)
-    }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
-      Layer.provide(MessageStorage.layerNoop)
-    ))))
+        assert.deepStrictEqual(yield* Deferred.await(replied), new User({ id: 2, name: "User 2" }))
+      }).pipe(Effect.provide(
+        storage === "with" ? TestSharding : TestShardingWithoutStorage.pipe(
+          Layer.provide(MessageStorage.layerNoop)
+        )
+      ))
+  )
 
   it.effect("restarts the entity layer after a handler defect", () =>
     Effect.gen(function*() {

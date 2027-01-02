@@ -429,7 +429,7 @@ export const make = Effect.fnUntraced(function*<
                   const reply = () =>
                     Effect.orDie(Effect.andThen(
                       retryRespond(4, Effect.suspend(() => writeExit(exit))),
-                      complete(requestId)
+                      complete(requestId, persisted)
                     ))
                   if (request.transaction && Exit.isFailure(exit)) {
                     request.transaction.settle = reply
@@ -489,7 +489,8 @@ export const make = Effect.fnUntraced(function*<
                     return untilRetired(recover)
                   }).pipe(
                     Effect.matchEffect({
-                      onSuccess: (fromStorage) => fromStorage ? completeFromStorage(requestId) : complete(requestId),
+                      onSuccess: (fromStorage) =>
+                        fromStorage ? completeFromStorage(requestId) : complete(requestId, persisted),
                       onFailure: (error) =>
                         error._tag === "EntityNotAssignedToRunner" ? abandon(requestId) : Effect.die(error)
                     })
@@ -500,7 +501,7 @@ export const make = Effect.fnUntraced(function*<
 
                 if (Exit.isSuccess(exit)) {
                   transaction.settle = (outcome) => {
-                    if (Exit.isSuccess(outcome)) return complete(requestId)
+                    if (Exit.isSuccess(outcome)) return complete(requestId, persisted)
                     if (fenced) return abandon(requestId)
                     return Effect.flatMap(
                       hasStoredExit(requestId),
@@ -570,10 +571,10 @@ export const make = Effect.fnUntraced(function*<
           Effect.setContext(Context.merge(handlerContext, handlers))
         )
 
-        const complete = (requestId: Snowflake.Snowflake) =>
+        const complete = (requestId: Snowflake.Snowflake, persisted: boolean) =>
           Effect.sync(() => {
             restartStep = undefined
-            if (storageEnabled) {
+            if (persisted) {
               processedRequestIds.add(requestId)
             }
             removeActiveRequest(requestId)
@@ -582,7 +583,7 @@ export const make = Effect.fnUntraced(function*<
         // Unregister so callers read the already-stored reply from storage.
         const completeFromStorage = (requestId: Snowflake.Snowflake) =>
           Effect.andThen(
-            complete(requestId),
+            complete(requestId, true),
             options.storage.unregisterReplyHandler(requestId)
           )
 
@@ -872,8 +873,9 @@ export const make = Effect.fnUntraced(function*<
             // If the request is already running, then we might have more than
             // one sender for the same request. In this case, the other senders
             // should resume from storage only.
+            const persisted = Context.get(message.annotations, Persisted)
             let entry = server.activeRequests.get(message.envelope.requestId)
-            if (entry || processedRequestIds.has(message.envelope.requestId)) {
+            if (entry || (persisted && processedRequestIds.has(message.envelope.requestId))) {
               return Effect.fail(
                 new AlreadyProcessingMessage({
                   envelopeId: message.envelope.requestId,
@@ -883,7 +885,7 @@ export const make = Effect.fnUntraced(function*<
             }
 
             const rpc = entityRpcs.get(message.envelope.tag)! as any as Rpc.AnyWithProps
-            if (!storageEnabled && Context.get(message.annotations, Persisted)) {
+            if (!storageEnabled && persisted) {
               return Effect.die(
                 "EntityManager.sendLocal: Cannot process a persisted message without MessageStorage"
               )
@@ -928,7 +930,7 @@ export const make = Effect.fnUntraced(function*<
             }
 
             const callerScope = message.callerScope !== undefined &&
-                !Context.get(message.annotations, Persisted) &&
+                !persisted &&
                 Context.get(message.annotations, ClusterSchema.Uninterruptible) === false
               ? message.callerScope
               : undefined
