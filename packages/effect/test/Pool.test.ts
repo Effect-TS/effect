@@ -437,6 +437,72 @@ describe("Pool", () => {
       }))
   }
 
+  it.effect("interrupts a startup acquisition that closes the pool and then suspends", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      let released = 0
+      const acquire = Effect.acquireRelease(Effect.void, () =>
+        Effect.sync(() => {
+          released++
+        })).pipe(
+          Effect.andThen(Scope.close(scope, Exit.void)),
+          Effect.andThen(Effect.never)
+        )
+      yield* Pool.make({ acquire, size: 1 }).pipe(Scope.provide(scope))
+      yield* Effect.yieldNow
+      strictEqual(released, 1)
+    }))
+
+  it.effect("one of several startup acquisitions can close the pool", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      let started = 0
+      let closed = false
+      const close = Effect.andThen(
+        Scope.close(scope, Exit.void),
+        Effect.sync(() => {
+          closed = true
+        })
+      )
+      const acquire = Effect.suspend(() => ++started === 1 ? close : Effect.void)
+      yield* Pool.make({ acquire, size: 2 }).pipe(Scope.provide(scope))
+      yield* Effect.yieldNow
+      assert.isTrue(closed)
+    }))
+
+  it.effect("does not replace an item acquired while the strategy is stopping", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const running = yield* Deferred.make<void>()
+      const stopping = yield* Deferred.make<void>()
+      const stop = yield* Deferred.make<void>()
+      const ready = yield* Deferred.make<void>()
+      let acquired = 0
+      yield* Pool.makeWithStrategy({
+        // Only the first two acquisitions finish, so refilling cannot loop forever.
+        acquire: Effect.suspend(() => ++acquired > 2 ? Effect.never : Deferred.await(ready)),
+        min: 1,
+        max: 1,
+        strategy: {
+          run: () =>
+            Deferred.succeed(running, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Effect.andThen(Deferred.succeed(stopping, undefined), Deferred.await(stop)))
+            ),
+          onAcquire: () => Effect.void,
+          reclaim: () => Effect.undefined
+        }
+      }).pipe(Scope.provide(scope))
+      yield* Deferred.await(running)
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+      yield* Deferred.await(stopping)
+      yield* Deferred.succeed(ready, undefined)
+      for (let i = 0; i < 20; i++) yield* Effect.yieldNow
+      yield* Deferred.succeed(stop, undefined)
+      yield* Fiber.join(closing)
+      strictEqual(acquired, 1)
+    }))
+
   it.effect("releases an acquisition that dies before its item is available", () =>
     Effect.gen(function*() {
       const clock = yield* Clock.Clock

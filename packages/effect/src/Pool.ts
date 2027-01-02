@@ -446,8 +446,8 @@ export const makeWithStrategy = <A, E, R>(options: {
       }
     }
     yield* Scope.addFinalizer(scope, shutdown(self))
-    // Forking into the scope leaves no gap in which a close could run `shutdown`
-    // without first interrupting these fibers.
+    // `forkIn` attaches these fibers in the same step that forks them, so a close
+    // from another fiber cannot come in between and miss them.
     if (config.minSize > 0) {
       yield* Effect.forkIn(restore(resize(self)), scope, { startImmediately: true })
     }
@@ -1170,8 +1170,9 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         acquiring = false
         impl[Acquiring]--
         if (exit._tag === "Success") {
-          // Shutdown may have run already, if the acquisition closed the pool.
-          if (self.state.scope.state._tag === "Closed") return Effect.as(item.finalizer, item)
+          // The acquisition may have closed the pool, and shutdown only releases
+          // the items that were available when it ran.
+          if (self.state.isShuttingDown) return Effect.as(item.finalizer, item)
           self.state.items.add(item)
           addAvailable(self, item)
           return self.config.strategy === strategyNoop ? Effect.succeed(item) : Effect.as(onAcquire, item)
@@ -1191,9 +1192,11 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         }
         // A closed scope cannot track the cleanup, but shutdown waits for this fiber.
         if (self.state.scope.state._tag === "Closed") return Effect.as(item.finalizer, item)
-        // Do not let cleanup delay a replacement acquisition. Fork it in the same
-        // step, so that a close cannot come first and skip it.
-        internal.forkInUnsafe(fiber, Effect.andThen(item.finalizer, onAcquire), self.state.scope, true, true)
+        // Do not let cleanup delay a replacement acquisition. Unlike `forkIn`,
+        // register the fiber before it starts, as the release may close the pool.
+        const cleanup = new internal.FiberImpl<void>(fiber.context, false, fiber as internal.FiberImpl)
+        internal.fiberRunIn(cleanup, self.state.scope)
+        cleanup.evaluate(Effect.andThen(item.finalizer, onAcquire) as any)
         return Effect.succeed(item)
       })
       return internal.onExitPrimitive(

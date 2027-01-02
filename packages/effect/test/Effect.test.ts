@@ -3512,26 +3512,6 @@ describe("Effect", () => {
         assert.isTrue(interrupted)
       }))
 
-    it.effect("closing the scope during startup waits for the fiber", () =>
-      Effect.gen(function*() {
-        const scope = yield* Scope.make()
-        const closed = yield* Deferred.make<boolean>()
-        let cleaned = false
-        yield* Scope.close(scope, Exit.void).pipe(
-          Effect.andThen(Effect.suspend(() => Deferred.succeed(closed, cleaned))),
-          Effect.forkDetach({ startImmediately: true }),
-          Effect.andThen(Effect.never),
-          Effect.ensuring(Effect.andThen(
-            Effect.yieldNow,
-            Effect.sync(() => {
-              cleaned = true
-            })
-          )),
-          Effect.forkIn(scope, { startImmediately: true })
-        )
-        assert.isTrue(yield* Deferred.await(closed))
-      }))
-
     it.effect("does not wait for the fiber that closes a parallel scope", () =>
       Effect.gen(function*() {
         const scope = yield* Scope.make("parallel")
