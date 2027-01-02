@@ -253,6 +253,18 @@ const rapidly = (...events: Array<() => void>) =>
   })
 
 describe("Calendar in a document", { concurrent: false }, () => {
+  it.effect("an arrow does not take focus back from outside the calendar", () =>
+    Effect.gen(function*() {
+      yield* BrowserHost.mountEffect(Page, {}, yield* container)
+      yield* tick
+      byId("2026-12-15").focus()
+      yield* tick
+      arrowRight()
+      byId("jump").focus()
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("jump"))
+    }).pipe(Effect.scoped))
+
   it.effect("a month change moves focus to the new tab stop, even outside the shown month", () =>
     Effect.gen(function*() {
       yield* BrowserHost.mountEffect(Page, {}, yield* container)

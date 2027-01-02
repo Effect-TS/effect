@@ -293,6 +293,16 @@ const ids = [
 const tabStops = () => ids.filter((id) => byId(id).getAttribute("tabindex") === "0")
 
 describe("Toolbar in a document", { concurrent: false }, () => {
+  it.effect("an arrow does not take focus back from outside the toolbar", () =>
+    Effect.gen(function*() {
+      yield* mount()
+      byId("bold").focus()
+      key(byId("bold"), "ArrowRight")
+      byId("after").focus()
+      yield* tick
+      assert.strictEqual(focused(), "after")
+    }).pipe(Effect.scoped))
+
   it.effect("the arrow keys move focus across the buttons, the toggle group, the triggers, the link and the input", () =>
     Effect.gen(function*() {
       yield* mount()

@@ -29,6 +29,7 @@ import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./b
 import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direction.ts"
 import { byAttribute, elementOf, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
 import { textFilter } from "./filter.ts"
+import { FocusWithin } from "./focus.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
 import { methodOf, onHover, pressable, watchPointerMoves } from "./interaction.ts"
 import { grouped, valued } from "./list.ts"
@@ -394,7 +395,7 @@ const groupsOf = <V extends string>(
 
 const focus = <E>(
   step: Step<E>,
-  ref: typeof Input | typeof Trigger | typeof Chip
+  ref: typeof Input | typeof Trigger
 ): Step<E> => step.run(HtmlCommand.Focus.make({ ref }).pipe(Command.asNoop))
 
 const picked = <E, V extends string>(
@@ -740,7 +741,9 @@ const removeChip = <E, V extends string>(
     kept,
     reason
   ).evolve({ removing: { value, label: itemOf(props, value)?.label ?? value } })
-  return reason === "chip-remove-press" ? focus(removed, Input) : removed
+  return reason === "chip-remove-press"
+    ? removed.run(FocusWithin.make({ ref: Input, within: { closest: "[data-combobox-chips]" } }).pipe(Command.asNoop))
+    : removed
 }
 
 const hover = <E, V extends string>(
@@ -777,7 +780,10 @@ const pressInputKey = <E, V extends string>(
         }
       }
       return chips && values.length > 0
-        ? focus(step, Chip.at(values[values.length - 1]!))
+        ? step.run(
+          FocusWithin.make({ ref: Chip.at(values[values.length - 1]!), within: { closest: "[data-combobox-chips]" } })
+            .pipe(Command.asNoop)
+        )
         : step
     }
     case "Enter":

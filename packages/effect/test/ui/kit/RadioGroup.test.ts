@@ -85,12 +85,12 @@ const expectFocus = (
   value: string
 ) => {
   const targets = scene.current.pending.map(({ command }) => {
-    scene.resolve(command as never, { found: true } as never)
+    scene.resolve(command as never, undefined as never)
     return command.name + " " +
       (command.args as { readonly ref: { readonly key: string } }).ref.key
   })
   assert.deepStrictEqual(targets, [
-    "HtmlCommand.focus RadioGroupRadio[" + value + "]"
+    "FocusWithin RadioGroupRadio[" + value + "]"
   ])
 }
 

@@ -210,7 +210,13 @@ const Page = Html.component({
                     combobox.chip({
                       element: h.div.attr("data-testid", "chip-" + value),
                       value
-                    }).children(label)
+                    }).children(
+                      label,
+                      combobox.chipRemove({
+                        element: h.button.attr("data-testid", "remove-" + value),
+                        value
+                      }).children("×")
+                    )
                   ),
                   input
                 )
@@ -347,6 +353,35 @@ const type = (value: string) => {
 }
 
 describe("Combobox in a document", { concurrent: false }, () => {
+  it.effect("removing a chip restores lost focus but does not take focus back from another field", () =>
+    Effect.gen(function*() {
+      const { root } = yield* mountPage({ multiple: true })
+      root.send(Message.Picked({ value: ["apple", "grape"] }))
+      yield* tick
+      item("remove-apple").focus()
+      item("remove-apple").click()
+      yield* tick
+      assert.strictEqual(document.activeElement, input())
+      item("remove-grape").focus()
+      item("remove-grape").click()
+      byId("after").focus()
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("after"))
+    }).pipe(Effect.scoped))
+
+  it.effect("moving to a chip does not take focus back after focus leaves", () =>
+    Effect.gen(function*() {
+      const { root } = yield* mountPage({ multiple: true })
+      root.send(Message.Picked({ value: ["apple"] }))
+      yield* tick
+      input().focus()
+      input().setSelectionRange(0, 0)
+      keydown(input(), "ArrowLeft")
+      byId("after").focus()
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("after"))
+    }).pipe(Effect.scoped))
+
   it.effect("typing filters below the input, and Enter or clicking an item picks while keeping focus in the input", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()

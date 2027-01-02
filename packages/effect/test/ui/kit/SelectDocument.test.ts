@@ -347,6 +347,18 @@ const until = (done: () => boolean) =>
 const touched = () => byId("field").hasAttribute("data-touched")
 
 describe("Select in a document", { concurrent: false }, () => {
+  it.effect("an arrow in the list does not take focus back after focus leaves", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ modal: false })
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      assert.strictEqual(document.activeElement, item("light"))
+      keydown(item("light"), "ArrowDown")
+      byId("after").focus()
+      yield* tick
+      assert.strictEqual(document.activeElement, byId("after"))
+    }).pipe(Effect.scoped))
+
   it.effect("places the popup below the trigger, flips it near the bottom, and reports the side", () =>
     Effect.gen(function*() {
       const revealed = yield* reveals

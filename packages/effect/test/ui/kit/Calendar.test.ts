@@ -166,7 +166,7 @@ const owns = (
 
 const focused = (scene: Scene): ReadonlyArray<string> =>
   scene.current.pending.map(({ command }) => {
-    scene.resolve(command as never, { found: true } as never)
+    scene.resolve(command as never, undefined as never)
     return (command.args as { readonly ref: { readonly key: string } }).ref.key
       .replace(/^CalendarDay\[(.*)\]$/, "$1")
   })
@@ -183,7 +183,7 @@ const syncMonth = (scene: Scene, next: CalendarProps) => {
       "CalendarRoot"
   )
   if (park !== undefined) {
-    scene.resolve(park.command as never, { found: true } as never)
+    scene.resolve(park.command as never, undefined as never)
   }
   return scene
 }

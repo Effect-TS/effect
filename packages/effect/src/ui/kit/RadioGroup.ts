@@ -120,7 +120,6 @@ import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Command from "../Command.ts"
 import * as Html from "../html/Html.ts"
-import * as HtmlCommand from "../html/HtmlCommand.ts"
 import * as Mount from "../Mount.ts"
 import * as Subscription from "../Subscription.ts"
 import * as UiSchema from "../UiSchema.ts"
@@ -129,6 +128,7 @@ import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, flag } from "./internal/attributes.ts"
 import { rightToLeft, watchDirectionWhile } from "./internal/direction.ts"
 import { field, validator } from "./internal/field.ts"
+import { FocusWithin } from "./internal/focus.ts"
 import { input } from "./internal/formInputs.ts"
 import { keyed } from "./internal/list.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
@@ -270,7 +270,8 @@ type RadioGroupModel = typeof RadioGroupModel.Type
 
 const Radio = Html.ref("RadioGroupRadio", "button")
 
-const focusRadio = (value: string) => HtmlCommand.Focus.make({ ref: Radio.at(value) }).pipe(Command.asNoop)
+const focusRadio = (value: string) =>
+  FocusWithin.make({ ref: Radio.at(value), within: { closest: "[role=radiogroup]" } }).pipe(Command.asNoop)
 
 const synced = (value: string | null) =>
   Subscription.make(

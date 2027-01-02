@@ -141,6 +141,8 @@ import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, flag, type Keyed, separatorAttrs } from "./internal/attributes.ts"
 import { type Directed, rightToLeft, TrackDirection } from "./internal/direction.ts"
+import { isElement } from "./internal/dom.ts"
+import { canMoveFocus } from "./internal/focus.ts"
 import { valued } from "./internal/list.ts"
 import { ToolbarKey, ToolbarShared } from "./internal/toolbar.ts"
 import * as ListNavigation from "./ListNavigation.ts"
@@ -302,6 +304,8 @@ const FocusItem = Command.make(
         const to = yield* refs.lookup(ref)
         if (Option.isNone(to)) return
         const element = to.value as globalThis.Element
+        const toolbar = isElement(element) && element.closest("[role=toolbar]")
+        if (toolbar && !canMoveFocus(toolbar)) return
         yield* Html.Host.useSync((host) => {
           host.focus(element, {})
           if (textField(element)) host.select(element)

@@ -127,6 +127,21 @@ const holdFrames = Effect.acquireRelease(
 )
 
 describe("RadioGroup in a document", { concurrent: false }, () => {
+  it.effect("an arrow picks the next radio without taking focus back", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      yield* BrowserHost.mountEffect(Host, {}, app)
+      yield* tick
+      const first = app.querySelector<HTMLButtonElement>("[data-value=ssd]")!
+      const outside = app.querySelector<HTMLButtonElement>("[data-readonly-toggle]")!
+      first.focus()
+      first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }))
+      outside.focus()
+      yield* tick
+      assert.strictEqual(app.querySelector("[data-value=nvme]")!.getAttribute("aria-checked"), "true")
+      assert.strictEqual(document.activeElement, outside)
+    }).pipe(Effect.scoped))
+
   it.effect("keeps an entering indicator mounted for exit on rapid value changes and unmounts once animations finish", () =>
     Effect.gen(function*() {
       const exits = yield* holdExits
