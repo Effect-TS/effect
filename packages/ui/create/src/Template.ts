@@ -42,11 +42,9 @@ export const defaultName = "effect-ui-app"
 export const packageName = (directory: string): string =>
   directory.toLowerCase().replace(/[^a-z0-9._~-]+/g, "-").replace(/^[._-]+|-+$/g, "") || defaultName
 
-/** The command that runs a package.json script. */
+/** The command that runs a package.json script. `yarn check` is a built-in in Yarn 1, so Yarn needs `run`. */
 export const runScript = (packageManager: PackageManager, script: string): string =>
-  packageManager === "pnpm" || packageManager === "yarn"
-    ? `${packageManager} ${script}`
-    : `${packageManager} run ${script}`
+  packageManager === "pnpm" ? `pnpm ${script}` : `${packageManager} run ${script}`
 
 // pnpm fails installs with unapproved build scripts. dprint's only copies its
 // binary, which it does not need.
@@ -130,11 +128,11 @@ const readme = (
       : "",
     "src/styles.css" in files ? "Edit [`src/styles.css`](src/styles.css) to change the styles." : "",
     "## Check your changes",
-    `Run ${run("check")} for ${"test" in scripts ? "types, lint and tests" : "types and lint"}.`,
-    test && "test" in scripts ? `Run ${run("test")} for the test suite. Start with [\`${test}\`](${test}).` : "",
-    `Run ${run("typecheck")} to check types and ${run("lint")} to check lint rules and formatting. Use ${
-      run("format")
-    } to format files.`,
+    `${run("check")} runs ${
+      ["typecheck", "lint", "test"].filter((script) => script in scripts).map(run).join(", then ")
+    }. Linting also checks formatting, which ${run("format")} fixes.`,
+    // The starter introduces its tests under "Choose a test".
+    test && template.name !== "starter" ? `Start with the tests in [\`${test}\`](${test}).` : "",
     "bundle" in scripts ? `Run ${run("bundle")} to check the release JavaScript bundle.` : "",
     "build" in scripts && "preview" in scripts
       ? `Use ${run("build")} for a production build and ${run("preview")} to serve it locally.`

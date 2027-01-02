@@ -84,7 +84,7 @@ describe("create-effect-ui", () => {
       })
       assert.match(output, /Installing dependencies with yarn install…\s+Dependencies installed\./)
       assert.include(output, "/__workbench/")
-      assert.match(output, /cd '[^'\n]*My App'\s+yarn dev/)
+      assert.match(output, /cd '[^'\n]*My App'\s+yarn run dev/)
       assert.include(yield* fs.readFileString(`${directory}/README.md`), "src/App.ts")
       assert.deepStrictEqual(spawned[0]!.options.env, { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" })
       assert.isTrue(spawned[0]!.options.extendEnv)
