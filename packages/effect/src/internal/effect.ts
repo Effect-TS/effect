@@ -4230,7 +4230,7 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
       if (eff != null && effectIsExit(eff)) {
         exits.push(eff)
       } else {
-        const fiber = forkAwaitedUnsafe(parent, eff)
+        const fiber = forkUnsafe(parent, eff, true, "awaited", "inherit")
         fibers.push(fiber)
         exits.push(fiber)
       }
@@ -5410,7 +5410,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
             }
             // The mapper may have failed a sibling before returning this effect.
             if (terminal) break
-            const fiber = forkAwaitedUnsafe(parent, eff)
+            const fiber = forkUnsafe(parent, eff, true, "awaited", "inherit")
             if (fiber._exit) {
               record(item, fiber._exit, i)
               continue
@@ -5788,15 +5788,18 @@ export const forkUnsafe = <FA, FE, A, E, R>(
   parent: Fiber.Fiber<FA, FE>,
   effect: Effect.Effect<A, E, R>,
   immediate = false,
-  daemon = false,
+  // "awaited" is for a fiber that the parent waits for by itself. It is not one of
+  // its children, but still linked to it, so that cleanup run by the fiber can
+  // tell that waiting for the parent would deadlock.
+  daemon: boolean | "awaited" = false,
   uninterruptible: boolean | "inherit" = false
 ): FiberImpl<A, E> => {
   const parentRuntime = parent as FiberImpl<FA, FE>
   const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible
   const child = new FiberImpl<A, E>(parentRuntime.context, interruptible, parentRuntime)
-  if (!daemon) {
-    parentRuntime.children().add(child)
+  if (daemon !== true) {
     child._parent = parentRuntime
+    if (!daemon) parentRuntime.children().add(child)
   }
   if (immediate) {
     child.evaluate(effect as any)
@@ -5807,20 +5810,6 @@ export const forkUnsafe = <FA, FE, A, E, R>(
     child.yieldNow(effect as any, 0, false, parentRuntime.currentDispatcher)
   }
   return child
-}
-
-// Starts a fiber that `parent` itself waits for, so it isn't added to the
-// children of `parent`. It is still linked to `parent`, so that cleanup it runs
-// can tell that waiting for `parent` would deadlock.
-const forkAwaitedUnsafe = <A, E, R>(
-  parent: Fiber.Fiber<any, any>,
-  effect: Effect.Effect<A, E, R>
-): FiberImpl<A, E> => {
-  const parentRuntime = parent as FiberImpl
-  const fiber = new FiberImpl<A, E>(parentRuntime.context, parentRuntime.interruptible, parentRuntime)
-  fiber._parent = parentRuntime
-  fiber.evaluate(effect as any)
-  return fiber
 }
 
 /** @internal */
