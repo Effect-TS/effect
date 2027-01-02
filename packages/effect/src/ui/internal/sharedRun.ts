@@ -27,7 +27,7 @@ export interface Reading {
 
 interface Shared {
   readonly providers: Map<string, Set<Inst>>
-  readonly readers: Set<Inst>
+  readonly readers: WeakMap<Inst, Set<Inst>>
   readonly hidden: WeakSet<Inst>
   readonly rounds: Array<Inst>
   readonly due: Set<Inst>
@@ -42,7 +42,7 @@ const sharedOf = (tree: Kernel.Tree): Shared => {
   if (shared === undefined) {
     const made: Shared = shared = {
       providers: new Map(),
-      readers: new Set(),
+      readers: new WeakMap(),
       hidden: new WeakSet(),
       rounds: [],
       due: new Set(),
@@ -55,8 +55,10 @@ const sharedOf = (tree: Kernel.Tree): Shared => {
     const told = tree.drawn
     tree.drawn = (kept, drawn) => {
       told?.(kept, drawn)
-      for (const reader of made.readers) {
-        if (reader.failure !== undefined || !within(reader, kept)) continue
+      const readers = made.readers.get(kept)
+      if (readers === undefined) return
+      for (const reader of readers) {
+        if (reader.failure !== undefined) continue
         if (drawn) made.hidden.delete(reader)
         else made.hidden.add(reader)
         if (!drawn || bindAll(reader)) report(reader)
@@ -97,13 +99,6 @@ const fail = (
 ) => Kernel.fail(inst, where, Cause.die(error), undefined, undefined, name)
 
 const definitionOf = (inst: Inst): Component.Definition.Any => (inst.component as unknown as Component.Any).definition
-
-const within = (inst: Inst, top: Inst): boolean => {
-  for (let at: Inst | undefined = inst; at !== undefined; at = at.parent) {
-    if (at === top) return true
-  }
-  return false
-}
 
 /**
  * Where the readers of `provider` are: below it, or for a hosted provider below its host, the host included.
@@ -216,7 +211,12 @@ export const first = (inst: Inst): void => {
     const reading: Reading = { providers: new Map(), seen: new Map() }
     inst.reading = reading
     if (!bindAll(inst)) return leave(inst)
-    sharedOf(inst.tree).readers.add(inst)
+    const readers = sharedOf(inst.tree).readers
+    for (let at: Inst | undefined = inst; at !== undefined; at = at.parent) {
+      let set = readers.get(at)
+      if (set === undefined) readers.set(at, set = new Set())
+      set.add(inst)
+    }
     inst.look = (provider) => (reading.providers.get(keyOf(provider))?.providing as Providing | undefined)?.value
   }
   if (definition.shares !== undefined) {
@@ -263,7 +263,12 @@ const leave = (inst: Inst): void => {
     }
   }
   const shared = sharedOf(inst.tree)
-  shared.readers.delete(inst)
+  if (reading !== undefined) {
+    for (let at: Inst | undefined = inst; at !== undefined; at = at.parent) {
+      const set = shared.readers.get(at)
+      if (set?.delete(inst) && set.size === 0) shared.readers.delete(at)
+    }
+  }
   if (inst.providing !== undefined) {
     const prefix = readersPrefix(inst)
     const at = shared.providers.get(prefix)
