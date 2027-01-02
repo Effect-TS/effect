@@ -1270,8 +1270,20 @@ const watch = (
       else if (!previous.open && next.open) {
         dragged = false
         opening()
-      } else if (next.open && next.active !== previous.active) {
-        focusActive(next.scroll, next.scroll)
+      } else if (next.open) {
+        // An initially empty aligned popup is sized before its items arrive.
+        // Restore its natural size when the list empties or becomes populated,
+        // then align again without reopening or resetting ordinary scrolling.
+        if (
+          previous.aligned && next.aligned && previous.alignId !== next.alignId &&
+          (previous.alignId === null || next.alignId === null)
+        ) {
+          clear()
+          cut()
+          align()
+          arrows()
+        }
+        if (next.active !== previous.active) focusActive(next.scroll, next.scroll)
       }
       transition.follow(previous, next)
     }
