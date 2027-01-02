@@ -6648,3 +6648,171 @@ describe("Sharding persisted sends to a shard awaiting its lock", { concurrent: 
       }).pipe(Effect.provide(PendingLockSharding(storageState)), Effect.scoped)
     }))
 })
+
+const FastRotationSharding = (storageState: FailoverStorageState) =>
+  TestEntityNoState.pipe(
+    Layer.provideMerge(Sharding.layer),
+    Layer.provide(Layer.effect(
+      RunnerStorage.RunnerStorage,
+      Effect.map(Clock.Clock, (clock) => makeFailoverStorage(storageState, clock))
+    )),
+    Layer.provide(RunnerHealth.layerNoop),
+    Layer.provideMerge(TestEntityState.layer),
+    Layer.provide(Runners.layerNoop),
+    Layer.provide(MessageStorage.layerNoop),
+    Layer.provide(ShardingConfig.layer({
+      runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
+      shardsPerGroup: 1,
+      entityMessagePollInterval: "1 hour",
+      refreshAssignmentsInterval: "1 hour",
+      sendRetryInterval: 50
+    }))
+  )
+
+describe("Sharding fast rotation and shard lock waiters", { concurrent: false }, () => {
+  it.effect("triggers an early assignment refresh on outgoing routing misses without waiting for refreshAssignmentsInterval", () =>
+    Effect.gen(function*() {
+      const storageState = makeFailoverStorageState({ assignSelf: false })
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const shardId = sharding.getShardId(EntityId.make("1"), "default")
+        yield* TestClock.adjust(10)
+        assert.isFalse(sharding.hasShardId(shardId))
+
+        storageState.assignSelf = true
+        const client = (yield* TestEntity.client)("1")
+        const fiber = yield* client.GetUserVolatile({ id: 1 }).pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+        for (let i = 0; i < 10 && fiber.pollUnsafe() === undefined; i++) {
+          yield* TestClock.adjust(100)
+        }
+        const user = yield* Fiber.join(fiber)
+        assert.strictEqual(user.id, 1)
+        assert.isTrue(sharding.hasShardId(shardId))
+      }).pipe(Effect.provide(FastRotationSharding(storageState)))
+    }))
+
+  it.effect("triggers an early assignment refresh when sendLocal receives a request for an unassigned shard", () =>
+    Effect.gen(function*() {
+      const storageState = makeFailoverStorageState({ assignSelf: false })
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const shardId = sharding.getShardId(EntityId.make("1"), "default")
+        yield* TestClock.adjust(10)
+        assert.isFalse(sharding.hasShardId(shardId))
+
+        storageState.assignSelf = true
+        const request = new Message.IncomingRequest({
+          envelope: {
+            _tag: "Request",
+            requestId: Snowflake.Snowflake(BigInt(1)),
+            address: EntityAddress.make({
+              shardId,
+              entityType: EntityType.make(TestEntity.type),
+              entityId: EntityId.make("1")
+            }),
+            tag: "GetUserVolatile",
+            payload: { id: 1 },
+            headers: Headers.empty
+          },
+          lastSentReply: Option.none(),
+          respond: () => Effect.void,
+          codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
+        })
+        const exit = yield* Effect.exit(sharding.send(request))
+        assert.isTrue(Exit.isFailure(exit))
+
+        for (let i = 0; i < 6 && !sharding.hasShardId(shardId); i++) {
+          yield* TestClock.adjust(100)
+        }
+        assert.isTrue(sharding.hasShardId(shardId))
+      }).pipe(Effect.provide(FastRotationSharding(storageState)))
+    }))
+
+  it.effect("triggers an early assignment refresh when notifyLocal receives a request for an unassigned shard", () =>
+    Effect.gen(function*() {
+      const storageState = makeFailoverStorageState({ assignSelf: false })
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const shardId = sharding.getShardId(EntityId.make("1"), "default")
+        yield* TestClock.adjust(10)
+        assert.isFalse(sharding.hasShardId(shardId))
+
+        storageState.assignSelf = true
+        const request = new Message.IncomingRequest({
+          envelope: {
+            _tag: "Request",
+            requestId: Snowflake.Snowflake(BigInt(1)),
+            address: EntityAddress.make({
+              shardId,
+              entityType: EntityType.make(TestEntity.type),
+              entityId: EntityId.make("1")
+            }),
+            tag: "GetUser",
+            payload: { id: 1 },
+            headers: Headers.empty
+          },
+          lastSentReply: Option.none(),
+          respond: () => Effect.void,
+          codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
+        })
+        const exit = yield* Effect.exit(sharding.notify(request))
+        assert.isTrue(Exit.isFailure(exit))
+
+        for (let i = 0; i < 6 && !sharding.hasShardId(shardId); i++) {
+          yield* TestClock.adjust(100)
+        }
+        assert.isTrue(sharding.hasShardId(shardId))
+      }).pipe(Effect.provide(FastRotationSharding(storageState)))
+    }))
+
+  it.effect("probes unacquired shards at 100ms while callers await the lock, and backs off once waiters cancel", () =>
+    Effect.gen(function*() {
+      const storageState = makeFailoverStorageState({ lockHeldElsewhere: true })
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const shardId = sharding.getShardId(EntityId.make("1"), "default")
+        while (storageState.acquireCalls.length === 0) {
+          yield* TestClock.adjust(10)
+        }
+        // Let uncontested acquisition backoff climb to 1000ms.
+        yield* TestClock.adjust(2000)
+
+        const request = new Message.IncomingRequest({
+          envelope: {
+            _tag: "Request",
+            requestId: Snowflake.Snowflake(BigInt(1)),
+            address: EntityAddress.make({
+              shardId,
+              entityType: EntityType.make(TestEntity.type),
+              entityId: EntityId.make("1")
+            }),
+            tag: "GetUserVolatile",
+            payload: { id: 1 },
+            headers: Headers.empty
+          },
+          lastSentReply: Option.none(),
+          respond: () => Effect.void,
+          codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
+        })
+        const waiter = yield* sharding.send(request).pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* TestClock.adjust(100)
+
+        const callsWhileWaitingStart = storageState.acquireCalls.length
+        for (let i = 0; i < 5; i++) {
+          yield* TestClock.adjust(100)
+        }
+        assert.isAtLeast(storageState.acquireCalls.length - callsWhileWaitingStart, 4)
+
+        // Cancelling the waiter must clear waiter tracking so idle backoff resumes.
+        yield* Fiber.interrupt(waiter)
+        yield* TestClock.adjust(1000)
+        const idleCallsStart = storageState.acquireCalls.length
+        yield* TestClock.adjust(1500)
+        assert.isAtMost(storageState.acquireCalls.length - idleCallsStart, 2)
+      }).pipe(Effect.provide(FastRotationSharding(storageState)))
+    }))
+})

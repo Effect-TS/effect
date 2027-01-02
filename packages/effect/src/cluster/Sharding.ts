@@ -366,23 +366,83 @@ const make = Effect.gen(function*() {
 
   // Requests for a shard assigned to this runner wait for its lock, for at most
   // `shardLockExpiration`, instead of bouncing while the previous owner drains.
-  // Each notification opens the current latch and replaces it, so a waiter that
-  // checked its shard before a notification cannot miss it.
-  let shardLocksChanged = Latch.makeUnsafe(false)
-  const notifyShardLockWaiters = Effect.suspend(() => {
-    const latch = shardLocksChanged
-    shardLocksChanged = Latch.makeUnsafe(false)
-    return latch.open
+  // Waiters are keyed by shard ID and reference-counted so acquiring a subset
+  // wakes only fibers waiting on those shards, and timed-out or interrupted
+  // waiters leave no stale entries behind.
+  const shardLockWaiters = new Map<string, { readonly latch: Latch.Latch; waiters: number }>()
+  const shardLockWaiterAdded = Latch.makeUnsafe(false)
+  const notifyAllShardLockWaiters = Effect.suspend(() => {
+    if (shardLockWaiters.size === 0) return Effect.void
+    const entries = Array.from(shardLockWaiters.values())
+    shardLockWaiters.clear()
+    return Effect.forEach(entries, (entry) => entry.latch.open, { discard: true })
   })
+  const notifyShardLockWaitersFor = (shardIds: ReadonlyArray<ShardId>) =>
+    Effect.suspend(() => {
+      if (shardLockWaiters.size === 0) return Effect.void
+      const latches = Arr.empty<Latch.Latch>()
+      for (let i = 0; i < shardIds.length; i++) {
+        const key = shardIds[i].toString()
+        const entry = shardLockWaiters.get(key)
+        if (entry !== undefined) {
+          shardLockWaiters.delete(key)
+          latches.push(entry.latch)
+        }
+      }
+      return latches.length === 0
+        ? Effect.void
+        : Effect.forEach(latches, (latch) => latch.open, { discard: true })
+    })
   const awaitShardLock = (shardId: ShardId): Effect.Effect<void> => {
+    const key = shardId.toString()
     const loop: Effect.Effect<void> = Effect.suspend(() =>
-      isAwaitingShardLock(shardId) ? Effect.andThen(shardLocksChanged.await, loop) : Effect.void
+      !isAwaitingShardLock(shardId)
+        ? Effect.void
+        : Effect.uninterruptibleMask((restore) => {
+          let entry = shardLockWaiters.get(key)
+          if (entry === undefined) {
+            entry = { latch: Latch.makeUnsafe(false), waiters: 0 }
+            shardLockWaiters.set(key, entry)
+          }
+          entry.waiters += 1
+          shardLockWaiterAdded.openUnsafe()
+          const currentEntry = entry
+          return Effect.ensuring(
+            restore(currentEntry.latch.await),
+            Effect.sync(() => {
+              currentEntry.waiters -= 1
+              if (currentEntry.waiters <= 0 && shardLockWaiters.get(key) === currentEntry) {
+                shardLockWaiters.delete(key)
+              }
+            })
+          )
+        }).pipe(Effect.andThen(loop))
     )
     return Effect.suspend(() =>
       isAwaitingShardLock(shardId)
         ? Effect.asVoid(Effect.timeoutOption(loop, config.shardLockExpiration))
         : Effect.void
     )
+  }
+
+  // Routing misses wake RunnerStorage sync early (coalesced and rate-limited
+  // with exponential backoff on unchanged polls), and retrying sends wake as
+  // soon as updated assignments are published.
+  const refreshAssignmentsMs = Duration.toMillis(Duration.fromInputUnsafe(config.refreshAssignmentsInterval))
+  const minImmediateRefreshMs = Math.min(150, refreshAssignmentsMs)
+  const refreshAssignmentsLatch = Latch.makeUnsafe(false)
+  let assignmentChangedLatch = Latch.makeUnsafe(false)
+  let immediateRefreshCooldownMs = minImmediateRefreshMs
+  let lastAssignmentRefreshAtMs = -Infinity
+  let acquireRetryDelayMs = 100
+  const notifyAssignmentChanged = Effect.suspend(() => {
+    const latch = assignmentChangedLatch
+    assignmentChangedLatch = Latch.makeUnsafe(false)
+    return latch.open
+  })
+  const requestAssignmentRefresh = () => {
+    if (MutableRef.get(isShutdown)) return
+    refreshAssignmentsLatch.openUnsafe()
   }
 
   yield* Scope.addFinalizer(
@@ -687,12 +747,27 @@ const make = Effect.gen(function*() {
         }
         updateShardGauges()
         if (acquired.length > 0) {
-          yield* notifyShardLockWaiters
+          acquireRetryDelayMs = 100
+          yield* notifyShardLockWaitersFor(acquired)
           yield* storageReadLatch.open
           yield* Effect.forkIn(syncSingletons, shardingScope)
         }
-        // the shutdown handoff releases the shards acquired here without waiting
-        yield* Effect.raceFirst(Effect.sleep(1000), handoffLatch.await)
+        // Skip the retry sleep once all desired shards are acquired or release
+        // work is pending. Probe at 100ms while callers await a lock; otherwise
+        // back off up to 1000ms and wake at >=100ms if a waiter arrives.
+        const allAcquired = acquired.length >= MutableHashSet.size(unacquiredShards)
+        if (!allAcquired && !handoffLatch.isOpen() && !forcedRelease && !joinsPending) {
+          const delay = shardLockWaiters.size > 0 ? Math.min(acquireRetryDelayMs, 100) : acquireRetryDelayMs
+          acquireRetryDelayMs = Math.min(1000, acquireRetryDelayMs * 2)
+          shardLockWaiterAdded.closeUnsafe()
+          const sleepOrWake = delay > 100
+            ? Effect.raceFirst(
+              Effect.sleep(delay),
+              Effect.andThen(Effect.sleep(100), shardLockWaiterAdded.await)
+            )
+            : Effect.sleep(delay)
+          yield* Effect.raceFirst(sleepOrWake, handoffLatch.await)
+        }
         activeShardsLatch.openUnsafe()
       }
     }).pipe(
@@ -722,7 +797,7 @@ const make = Effect.gen(function*() {
         activeShardsLatch.openUnsafe()
 
         return Effect.gen(function*() {
-          yield* notifyShardLockWaiters
+          yield* notifyAllShardLockWaiters
           yield* Effect.logError("Shard lock storage is unhealthy", cause)
           yield* Effect.forkIn(syncSingletons, shardingScope, { startImmediately: true })
 
@@ -1254,6 +1329,11 @@ const make = Effect.gen(function*() {
         // Entities draining from a released shard still accept interrupts and acks
         (isRequest || !MutableHashSet.has(releasingShards, address.shardId))
       ) {
+        // A caller routed a request here for a shard not yet in `selfShards`,
+        // suggesting stale runner membership: wake RunnerStorage sync early.
+        if (isRequest && !MutableRef.get(isShutdown) && !MutableHashSet.has(selfShards, address.shardId)) {
+          requestAssignmentRefresh()
+        }
         return Effect.fail(new EntityNotAssignedToRunner({ address }))
       }
       const state = entityManagers.get(address.entityType)
@@ -1303,6 +1383,13 @@ const make = Effect.gen(function*() {
 
       if (message._tag === "IncomingRequest" || message._tag === "IncomingEnvelope") {
         if (!isLocal) {
+          if (
+            message._tag === "IncomingRequest" &&
+            !MutableRef.get(isShutdown) &&
+            !MutableHashSet.has(selfShards, address.shardId)
+          ) {
+            requestAssignmentRefresh()
+          }
           return Effect.fail(new EntityNotAssignedToRunner({ address }))
         } else if (
           message._tag === "IncomingRequest" && state.manager.isProcessingFor(message, { excludeReplies: true })
@@ -1371,55 +1458,62 @@ const make = Effect.gen(function*() {
         )
       )
     }
-    return Effect.catchFilter(
-      Effect.suspend(() => {
-        const address = message.envelope.address
-        if (isPersisted && !storageEnabled) {
-          return Effect.die("Sharding.sendOutgoing: Persisted messages require MessageStorage")
-        }
-        if (shouldFail && MutableRef.get(isShutdown)) {
-          return Effect.fail(new EntityNotAssignedToRunner({ address }))
-        }
-        const maybeRunner = runner !== undefined
-          ? Option.some(runner)
-          : MutableHashMap.get(shardAssignments, address.shardId)
-        const runnerIsLocal = Option.isSome(maybeRunner) && isLocalRunner(maybeRunner.value)
-        if (isPersisted) {
-          return runnerIsLocal
-            ? notifyLocal(message, discard)
-            : runnersService.notify({ address: maybeRunner, message, discard })
-        } else if (Option.isNone(maybeRunner)) {
-          return Effect.fail(new EntityNotAssignedToRunner({ address }))
-        } else if (message._tag === "OutgoingRequest") {
-          const entry = clientRequests.get(message.envelope.requestId)
-          if (entry) entry.runner = maybeRunner.value
-        }
-        return runnerIsLocal
-          ? sendLocal(message)
-          : discard
-          ? runnersService.notify({ address: maybeRunner, message, discard })
-          : runnersService.send({ address: maybeRunner.value, message })
-      }),
-      (error) =>
-        error._tag === "EntityNotAssignedToRunner" || error._tag === "RunnerUnavailable"
-          ? Result.succeed(error)
-          : Result.fail(error),
-      (error) => {
-        // Abandon the message during teardown: retrying would loop forever once the runner is shutting down
-        if (error._tag === "EntityNotAssignedToRunner") {
-          const targetManager = entityManagers.get(message.envelope.address.entityType)
-          const cannotRecover = MutableRef.get(isShutdown) ||
-            (targetManager !== undefined && targetManager.status !== "alive")
-          if (cannotRecover) {
-            return abandon(error)
+    return Effect.suspend(() => {
+      const currentAssignmentLatch = assignmentChangedLatch
+      return Effect.catchFilter(
+        Effect.suspend(() => {
+          const address = message.envelope.address
+          if (isPersisted && !storageEnabled) {
+            return Effect.die("Sharding.sendOutgoing: Persisted messages require MessageStorage")
           }
+          if (shouldFail && MutableRef.get(isShutdown)) {
+            return Effect.fail(new EntityNotAssignedToRunner({ address }))
+          }
+          const maybeRunner = runner !== undefined
+            ? Option.some(runner)
+            : MutableHashMap.get(shardAssignments, address.shardId)
+          const runnerIsLocal = Option.isSome(maybeRunner) && isLocalRunner(maybeRunner.value)
+          if (isPersisted) {
+            return runnerIsLocal
+              ? notifyLocal(message, discard)
+              : runnersService.notify({ address: maybeRunner, message, discard })
+          } else if (Option.isNone(maybeRunner)) {
+            return Effect.fail(new EntityNotAssignedToRunner({ address }))
+          } else if (message._tag === "OutgoingRequest") {
+            const entry = clientRequests.get(message.envelope.requestId)
+            if (entry) entry.runner = maybeRunner.value
+          }
+          return runnerIsLocal
+            ? sendLocal(message)
+            : discard
+            ? runnersService.notify({ address: maybeRunner, message, discard })
+            : runnersService.send({ address: maybeRunner.value, message })
+        }),
+        (error) =>
+          error._tag === "EntityNotAssignedToRunner" || error._tag === "RunnerUnavailable"
+            ? Result.succeed(error)
+            : Result.fail(error),
+        (error) => {
+          // Abandon the message during teardown: retrying would loop forever once the runner is shutting down
+          if (error._tag === "EntityNotAssignedToRunner") {
+            const targetManager = entityManagers.get(message.envelope.address.entityType)
+            const cannotRecover = MutableRef.get(isShutdown) ||
+              (targetManager !== undefined && targetManager.status !== "alive")
+            if (cannotRecover) {
+              return abandon(error)
+            }
+          }
+          if (retries === 0) {
+            return Effect.die(error)
+          }
+          requestAssignmentRefresh()
+          return Effect.andThen(
+            Effect.raceFirst(Effect.sleep(config.sendRetryInterval), currentAssignmentLatch.await),
+            sendOutgoing(message, discard, retries && retries - 1)
+          )
         }
-        if (retries === 0) {
-          return Effect.die(error)
-        }
-        return Effect.delay(sendOutgoing(message, discard, retries && retries - 1), config.sendRetryInterval)
-      }
-    )
+      )
+    })
   }
 
   const reset: Sharding["Service"]["reset"] = (requestId, options) =>
@@ -1482,6 +1576,7 @@ const make = Effect.gen(function*() {
 
   yield* Effect.gen(function*() {
     const withTimeout = Effect.timeout(Duration.seconds(5))
+    let immediateRefreshTriggered = false
 
     while (true) {
       // Ensure the current runner is registered
@@ -1498,6 +1593,7 @@ const make = Effect.gen(function*() {
         }))
       }
 
+      refreshAssignmentsLatch.closeUnsafe()
       const runners = yield* withTimeout(runnerStorage.getRunners)
       const now = clock.currentTimeMillisUnsafe()
       for (let i = 0; i < runners.length; i++) {
@@ -1572,9 +1668,14 @@ const make = Effect.gen(function*() {
       }
 
       // Recompute shard assignments if the set of healthy runners has changed.
+      let hadChange = false
       if (changed) {
+        hadChange = true
         changed = false
+        const wasPublished = assignmentsPublished
         assignmentsPublished = true
+        immediateRefreshCooldownMs = minImmediateRefreshMs
+        acquireRetryDelayMs = 100
         MutableHashSet.clear(selfShards)
         hashRings.forEach((ring, group) => {
           const newAssignments = HashRing.getShards(ring, config.shardsPerGroup)
@@ -1593,7 +1694,10 @@ const make = Effect.gen(function*() {
         })
         yield* Effect.logDebug("New shard assignments", selfShards)
         activeShardsLatch.openUnsafe()
-        yield* notifyShardLockWaiters
+        yield* notifyAllShardLockWaiters
+        if (wasPublished) {
+          yield* notifyAssignmentChanged
+        }
 
         // update metrics
         if (selfRunner) {
@@ -1611,7 +1715,22 @@ const make = Effect.gen(function*() {
         yield* withTimeout(runnerStorage.setRunnerHealth(selfRunner.address, true))
       }
 
-      yield* Effect.sleep(config.refreshAssignmentsInterval)
+      lastAssignmentRefreshAtMs = clock.currentTimeMillisUnsafe()
+      if (!hadChange && immediateRefreshTriggered) {
+        immediateRefreshCooldownMs = Math.min(refreshAssignmentsMs, immediateRefreshCooldownMs * 2)
+      }
+      immediateRefreshTriggered = false
+      yield* Effect.raceFirst(
+        Effect.sleep(config.refreshAssignmentsInterval),
+        Effect.gen(function*() {
+          yield* refreshAssignmentsLatch.await
+          immediateRefreshTriggered = true
+          const elapsed = Math.max(0, clock.currentTimeMillisUnsafe() - lastAssignmentRefreshAtMs)
+          if (elapsed < immediateRefreshCooldownMs) {
+            yield* Effect.sleep(immediateRefreshCooldownMs - elapsed)
+          }
+        })
+      )
     }
   }).pipe(
     Effect.catchCause((cause) => Effect.logDebug(cause)),
@@ -2180,7 +2299,8 @@ const make = Effect.gen(function*() {
 
     if (isShutdown.current) return
     MutableRef.set(isShutdown, true)
-    yield* notifyShardLockWaiters
+    yield* notifyAllShardLockWaiters
+    yield* notifyAssignmentChanged
     if (selfRunner) {
       yield* Effect.ignore(withRegistrationLock(runnerStorage.unregister(selfRunner.address)))
     }
