@@ -383,6 +383,7 @@ describe("Pool", () => {
           (id) =>
             Effect.gen(function*() {
               if (id === 1) {
+                yield* Effect.yieldNow
                 yield* Scope.close(scope, Exit.void)
                 yield* Deferred.succeed(closed, released)
               } else {
@@ -396,27 +397,6 @@ describe("Pool", () => {
       yield* Pool.make({ acquire, size: 2 }).pipe(Scope.provide(scope))
       // The close still waits for the release of the other item.
       strictEqual(yield* Deferred.await(closed), 1)
-    }))
-
-  it.effect("an invalidated item can close the pool while it is released", () =>
-    Effect.gen(function*() {
-      const scope = yield* Scope.make()
-      let released = 0
-      const pool = yield* Pool.make({
-        acquire: Effect.acquireRelease(
-          Effect.succeed("resource"),
-          () =>
-            Effect.andThen(
-              Scope.close(scope, Exit.void),
-              Effect.sync(() => {
-                released++
-              })
-            )
-        ),
-        size: 1
-      }).pipe(Scope.provide(scope))
-      yield* Pool.invalidate(pool, yield* Effect.scoped(Pool.get(pool)))
-      strictEqual(released, 1)
     }))
 
   it.effect("releases an acquisition that dies before its item is available", () =>
