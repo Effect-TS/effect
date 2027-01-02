@@ -187,9 +187,14 @@ export class Sharding extends Context.Service<Sharding, {
    * non-persisted request receives an interrupt exit if its entity stops first.
    *
    * With `waitUntilDone`, this returns once `respond` has received the final
-   * reply of a request, or its `callerScope` has closed. If the entity stops
-   * first, this fails with `EntityNotAssignedToRunner`, and the request should
-   * be sent to the next owner.
+   * reply of a request. If the entity stops first, this fails with
+   * `EntityNotAssignedToRunner`, and the request should be sent to the next
+   * owner.
+   *
+   * For an interruptible, non-persisted request that has reached its handlers,
+   * `waitUntilDone` also returns when its `callerScope` closes. While the entity
+   * is still starting or rebuilding, closing the scope cancels the request but
+   * does not end the wait, so interrupt the send as well.
    */
   readonly send: (message: Message.Incoming<any>, options?: {
     readonly waitUntilDone?: boolean | undefined
