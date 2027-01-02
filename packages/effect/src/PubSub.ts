@@ -20,6 +20,7 @@ import type { LazyArg } from "./Function.ts"
 import { dual, identity } from "./Function.ts"
 import * as core from "./internal/core.ts"
 import * as Count from "./internal/count.ts"
+import type { FiberImpl } from "./internal/effect.ts"
 import * as internalEffect from "./internal/effect.ts"
 import * as Latch from "./Latch.ts"
 import * as MutableList from "./MutableList.ts"
@@ -30,7 +31,7 @@ import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
 import * as Scheduler from "./Scheduler.ts"
 import * as Scope from "./Scope.ts"
-import type { Covariant, Invariant } from "./Types.ts"
+import type { Covariant, Invariant, Mutable } from "./Types.ts"
 
 const TypeId = "~effect/PubSub"
 
@@ -1431,73 +1432,101 @@ export const take = <A>(self: Subscription<A>): Effect.Effect<A> =>
 export const takeAll = <A>(self: Subscription<A>): Effect.Effect<Arr.NonEmptyArray<A>> =>
   takeBatch(self, 1, Number.POSITIVE_INFINITY) as Effect.Effect<Arr.NonEmptyArray<A>>
 
+// `taken` holds the messages removed so far. It is only mutated when non-empty,
+// so the effect can run again when it starts empty.
 const takeBatch = <A>(
   self: Subscription<A>,
   min: number,
-  max: number
+  max: number,
+  taken: Array<A> = [],
+  held?: HeldMessages<A>
 ): Effect.Effect<Array<A>> =>
   core.withFiber((fiber) =>
-    (collectBatch({ self, min, max, taken: [], returnable: false }) as any)[core.evaluate](fiber)
+    self.shutdownFlag.current ? Effect.interrupt : takeAvailable(self, fiber, min, max, taken, held)
   )
 
-interface Batch<A> {
-  readonly self: Subscription<A>
-  readonly min: number
-  readonly max: number
-  // The messages removed from the subscription, until they are delivered.
-  taken: Array<A>
-  returnable: boolean
-}
-
-// Each evaluation is one step of collecting a batch. An unfinished batch is also
-// a frame on the fiber's stack, which returns the messages taken so far if the
-// fiber unwinds before they are delivered.
-const collectBatch: <A>(batch: Batch<A>) => Effect.Effect<Array<A>> = core.makePrimitive({
-  op: "PubSubCollectBatch",
-  [core.evaluate](fiber) {
-    const batch: Batch<any> = this[core.args]
-    const { max, min, self } = batch
-    if (self.shutdownFlag.current) return Effect.interrupt
-    batch.taken = appendAll(batch.taken, self.replayWindow.takeN(max - batch.taken.length))
-    const polled = self.pollers.length === 0 && batch.taken.length < max
-      ? self.subscription.pollUpTo(max - batch.taken.length)
-      : []
-    if (polled.length > 0) {
-      batch.taken = appendAll(batch.taken, polled)
-      self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
-    }
-    if (batch.taken.length >= min) {
-      // Deliver in the step that removed the messages, as an interruption before
-      // the next step would lose them.
-      const taken = batch.taken
-      batch.taken = []
-      return internalEffect.deliverExit(core.exitSucceed(taken), fiber)
-    }
-    if (!batch.returnable) {
-      batch.returnable = true
-      fiber._stack.push(this)
-    }
+const takeAvailable = <A>(
+  self: Subscription<A>,
+  fiber: FiberImpl,
+  min: number,
+  max: number,
+  taken: Array<A>,
+  held: HeldMessages<A> | undefined
+): Effect.Effect<Array<A>> => {
+  taken = appendAll(taken, self.replayWindow.takeN(max - taken.length))
+  const polled = self.pollers.length === 0 && taken.length < max
+    ? self.subscription.pollUpTo(max - taken.length)
+    : []
+  if (polled.length > 0) {
+    taken = appendAll(taken, polled)
+    self.strategy.onPubSubEmptySpaceUnsafe(self.pubsub, self.subscribers)
+  }
+  if (taken.length < min && Option.isSome(self.ended.current) && self.subscription.isEmpty()) {
+    // Only the final message is left. Add its copies in the step that delivers
+    // them, as an interruption must not return them to the subscription.
+    if (min === Number.POSITIVE_INFINITY) return Effect.andThen(self.shutdownHook.await, Effect.interrupt)
+    while (taken.length < min) taken.push(self.ended.current.value)
+  }
+  if (taken.length >= min) {
+    // Deliver in the step that removed the messages, as an interruption before
+    // the next step would lose them.
+    if (held) held.messages = []
+    return internalEffect.deliverExit(core.exitSucceed(taken), fiber)
+  }
+  if (taken.length > 0 && !held) {
+    held = { self, messages: taken }
+    fiber._stack.push(returnHeldMessages(held) as any)
+  }
+  if (polled.length > 0) {
     // Publishers may have added more messages. Continue in a new step, so that an
     // interruption applies before removing them.
-    if (polled.length > 0) return this
-    const wait = Effect.flatMap(take(self), (message) => {
-      batch.taken.push(message)
-      return this as any
-    })
-    // Start waiting in this step. After a yield, new messages could be removed
-    // one at a time, instead of the batch removing them together.
-    return (wait as any)[core.evaluate](fiber)[core.evaluate](fiber)
-  },
+    return takeBatch(self, min, max, taken, held)
+  }
+  const wait = Effect.flatMap(
+    take(self),
+    (message) => takeAvailable(self, fiber, min, max, appendAll(taken, [message]), held)
+  )
+  // Start waiting in this step. After a yield, `take` could find new messages
+  // and remove one on its own, instead of the batch removing them together.
+  return (wait as any)[core.evaluate](fiber)[core.evaluate](fiber)
+}
+
+interface HeldMessages<A> {
+  readonly self: Subscription<A>
+  // The `taken` array of an unfinished batch, or empty once it is delivered.
+  messages: Array<A>
+}
+
+// A stack frame that returns the messages of a batch to the subscription if the
+// fiber unwinds before they are delivered.
+const returnHeldMessages: <A>(held: HeldMessages<A>) => Effect.Effect<never> = core.makePrimitive({
+  op: "PubSubReturnHeldMessages",
   [core.contAll]() {
-    const { self, taken } = this[core.args] as Batch<any>
-    const { returned } = self.subscription as ReturnableSubscription<any>
-    if (taken.length === 0 || returned === undefined || self.shutdownFlag.current) return
-    MutableList.prependAllUnsafe(returned, taken)
-    if (self.pollers.length > 0) {
-      self.strategy.completePollersUnsafe(self.pubsub, self.subscribers, self.subscription, self.pollers)
-    }
+    const held: HeldMessages<any> = this[core.args]
+    returnMessages(held.self, held.messages)
   }
 })
+
+const returnMessages = <A>(self: Subscription<A>, messages: Array<A>): void => {
+  if (messages.length === 0 || self.shutdownFlag.current) return
+  // A resumed take can publish, take or end the `PubSub` right away. Reserve the
+  // waiting takes and store the other messages first, to keep the order.
+  const pollers = MutableList.takeN(self.pollers, messages.length)
+  if (messages.length > pollers.length) {
+    // Takes read the replay window first. It can only hold messages that were
+    // returned earlier, as a batch empties it before it waits.
+    const buffer = new ReplayBuffer<A>(Number.POSITIVE_INFINITY)
+    buffer.offerAll(messages.slice(pollers.length))
+    buffer.offerAll(self.replayWindow.takeAll())
+    ;(self as Mutable<Subscription<A>>).replayWindow = new ReplayWindowImpl(buffer)
+  }
+  let delivered = 0
+  for (const poller of pollers) {
+    // An earlier take can interrupt a later one, which clears its `resumes`.
+    if (poller.resumes) Deferred.doneUnsafe(poller, Exit.succeed(messages[delivered++]))
+  }
+  returnMessages(self, messages.slice(delivered, pollers.length))
+}
 
 // Avoids copying `that` when `self` is empty.
 const appendAll = <A>(self: Array<A>, that: Array<A>): Array<A> => {
@@ -1535,7 +1564,10 @@ const pollForItem = <A>(self: Subscription<A>) =>
     }
     if (deferred.effect) return resume(deferred.effect)
     deferred.resumes = [resume]
-    return Effect.sync(() => MutableList.remove(self.pollers, deferred))
+    return Effect.sync(() => {
+      deferred.resumes = undefined
+      MutableList.remove(self.pollers, deferred)
+    })
   }, self)
 
 /**
@@ -1776,7 +1808,7 @@ const makeSubscriptionUnsafe = <A>(
   new SubscriptionImpl(
     pubsub,
     subscribers,
-    new ReturnableSubscription(pubsub.subscribe()),
+    pubsub.subscribe(),
     MutableList.make<Deferred.Deferred<A>>(),
     Latch.makeUnsafe(false),
     MutableRef.make(false),
@@ -1784,40 +1816,6 @@ const makeSubscriptionUnsafe = <A>(
     pubsub.replayWindow(),
     ended
   )
-
-// Reads the messages that interrupted batches returned before the messages of the
-// `PubSub`, so that everything that polls a subscription receives them in order.
-class ReturnableSubscription<in out A> implements PubSub.BackingSubscription<A> {
-  readonly returned = MutableList.make<A>()
-  readonly source: PubSub.BackingSubscription<A>
-
-  constructor(source: PubSub.BackingSubscription<A>) {
-    this.source = source
-  }
-
-  isEmpty(): boolean {
-    return this.returned.length === 0 && this.source.isEmpty()
-  }
-
-  size(): number {
-    return this.returned.length + this.source.size()
-  }
-
-  poll(): A | MutableList.Empty {
-    return this.returned.length > 0 ? MutableList.take(this.returned) : this.source.poll()
-  }
-
-  pollUpTo(n: number): Array<A> {
-    if (this.returned.length === 0) return this.source.pollUpTo(n)
-    const messages = MutableList.takeN(this.returned, n)
-    return appendAll(messages, this.source.pollUpTo(n - messages.length))
-  }
-
-  unsubscribe(): void {
-    MutableList.clear(this.returned)
-    this.source.unsubscribe()
-  }
-}
 
 class BoundedPubSubArb<in out A> implements PubSub.Atomic<A> {
   array: Array<A>

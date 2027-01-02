@@ -917,6 +917,22 @@ describe("PubSub", () => {
       })
     ))
 
+  it.effect("takeBetween never returns copies of the final message when interrupted", () =>
+    interruptAtEveryYield((budget) =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const subscription = yield* PubSub.subscribe(pubsub)
+        yield* PubSub.publish(pubsub, 1)
+        yield* PubSub.end(pubsub, 0)
+        const fiber = yield* Effect.forkChild(budget(PubSub.takeBetween(subscription, 3, 3)), {
+          startImmediately: true
+        })
+        yield* Fiber.interrupt(fiber)
+        const expected = Exit.isSuccess(yield* Fiber.await(fiber)) ? 0 : 1
+        return (yield* PubSub.remaining(subscription)) === expected
+      })
+    ))
+
   it.effect("takeBetween hands returned messages to waiting takes in order on interruption", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<number>()
