@@ -446,6 +446,22 @@ function fromFileUrl(url: URL): Effect.Effect<string, BadArgument> {
   })
 }
 
+const windowsDriveRegExp = /^[a-z]:/i
+
+function normalizePosixCwd(cwd: string): string {
+  if (cwd.length === 0 || cwd.charCodeAt(0) === 47 /*/*/) {
+    return cwd
+  }
+  if (windowsDriveRegExp.test(cwd)) {
+    const rest = cwd.slice(2).replaceAll("\\", "/")
+    return rest.charCodeAt(0) === 47 /*/*/ ? rest : "/" + rest
+  }
+  if (cwd.startsWith("\\\\")) {
+    return cwd.replaceAll("\\", "/")
+  }
+  return cwd
+}
+
 const resolve: Path["resolve"] = function resolve() {
   let resolvedPath = ""
   let resolvedAbsolute = false
@@ -456,16 +472,20 @@ const resolve: Path["resolve"] = function resolve() {
     if (i >= 0) {
       path = arguments[i]
     } else {
-      const process = (globalThis as any).process
-      if (
-        cwd === undefined && "process" in globalThis &&
-        typeof process === "object" &&
-        process !== null &&
-        typeof process.cwd === "function"
-      ) {
-        cwd = process.cwd()
+      if (cwd === undefined) {
+        const process = (globalThis as any).process
+        if (
+          "process" in globalThis &&
+          typeof process === "object" &&
+          process !== null &&
+          typeof process.cwd === "function"
+        ) {
+          cwd = normalizePosixCwd(process.cwd())
+        } else {
+          cwd = "/"
+        }
       }
-      path = cwd!
+      path = cwd
     }
 
     // Skip empty entries
