@@ -687,22 +687,24 @@ export const fail = (
   if (from !== undefined) orphans(from)
   const at = inst.at
   if (old !== undefined) {
-    const host = tree.host
-    const first = nodeOf(old)
-    const parentNode = host.parentOf(first)
-    if (parentNode != null) wake(tree)
-    const fallback = stand(inst, cause, parentNode)
-    if (parentNode != null) {
-      tree.flushes?.writing()
-      place(host, parentNode, fallback, first)
-      unplace(host, parentNode, old)
-    }
-    if (at === undefined) inst.rendered = fallback
-    else {
-      inst.rendered = undefined
-      at.kids = [fallback]
-      if (dev) tree.schedule(() => recheck(inst.parent!))
-    }
+    enter(tree, () => {
+      const host = tree.host
+      const first = nodeOf(old)
+      const parentNode = host.parentOf(first)
+      if (parentNode != null) wake(tree)
+      const fallback = stand(inst, cause, parentNode)
+      if (parentNode != null) {
+        tree.flushes?.writing()
+        place(host, parentNode, fallback, first)
+        unplace(host, parentNode, old)
+      }
+      if (at === undefined) inst.rendered = fallback
+      else {
+        inst.rendered = undefined
+        at.kids = [fallback]
+        if (dev) tree.schedule(() => recheck(inst.parent!))
+      }
+    })
   }
   const view = at?.v as View.Child<any, any> | undefined
   const onFailure = view?.onFailure
@@ -965,6 +967,7 @@ export const renderAbove = (inst: Instance): void => {
   if (top < 0) return
   const outer = receiving
   receiving = inst
+  inst.tree.entered++
   try {
     // Rendering one can make those below it dirty, so each is checked at its turn.
     for (let index = top; index >= 0; index--) {
@@ -975,6 +978,7 @@ export const renderAbove = (inst: Instance): void => {
     }
   } finally {
     receiving = outer
+    leave(inst.tree)
   }
 }
 
@@ -1603,6 +1607,8 @@ export const settle = (
   const outer = slot
   const from = born.length
   slot = at
+  // A lazy load can settle outside a flush. Start its Commands after the child is mounted.
+  owner.tree.entered++
   try {
     if (
       owner.env.ctx === undefined &&
@@ -1638,6 +1644,7 @@ export const settle = (
   } finally {
     born.length = from
     slot = outer
+    leave(owner.tree)
   }
 }
 
