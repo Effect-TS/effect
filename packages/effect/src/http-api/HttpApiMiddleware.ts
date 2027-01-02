@@ -36,6 +36,7 @@ import { BadRequestProblem, HttpApiSchemaError, InternalServerErrorProblem } fro
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiSecurity from "./HttpApiSecurity.ts"
 import { securityEncode } from "./internal/securityEncode.ts"
+import type * as OpenApi from "./OpenApi.ts"
 
 const TypeId = "~effect/http-api/HttpApiMiddleware"
 
@@ -63,17 +64,23 @@ type ErrorSchemaFromConstraint<E> = E extends ReadonlyArray<Schema.Constraint> ?
  *
  * It receives the endpoint response effect and endpoint/group metadata, and returns
  * a new response effect that may require additional services and fail with the
- * middleware's declared error schema.
+ * middleware's declared error schema. `mergedAnnotations` holds the API, group,
+ * and endpoint annotations, where the endpoint's values win over the group's and
+ * the group's over the API's.
+ *
+ * When the middleware declares `handles`, the response effect can also fail with
+ * those errors and the middleware must catch them.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export type HttpApiMiddleware<Provides, E extends ErrorConstraint, Requires> = (
-  httpEffect: Effect.Effect<HttpServerResponse, unhandled, Provides>,
+export type HttpApiMiddleware<Provides, E extends ErrorConstraint, Requires, Handles = never> = (
+  httpEffect: Effect.Effect<HttpServerResponse, unhandled | Handles, Provides>,
   options: {
     readonly endpoint: HttpApiEndpoint.Top
     readonly group: HttpApiGroup.Top
+    readonly mergedAnnotations: Context.Context<never>
   }
 ) => Effect.Effect<HttpServerResponse, unhandled | ErrorSchemaFromConstraint<E>["Type"], Requires | HttpRouter.Provided>
 
@@ -84,6 +91,8 @@ export type HttpApiMiddleware<Provides, E extends ErrorConstraint, Requires> = (
  *
  * Each property handles the credential decoded for that scheme and wraps the
  * endpoint response effect with the middleware's declared requirements and errors.
+ * `mergedAnnotations` holds the API, group, and endpoint annotations, where the
+ * endpoint's values win over the group's and the group's over the API's.
  *
  * @stability unstable
  * @category models
@@ -101,6 +110,7 @@ export type HttpApiMiddlewareSecurity<
       readonly credential: HttpApiSecurity.HttpApiSecurity.Type<Security[K]>
       readonly endpoint: HttpApiEndpoint.Top
       readonly group: HttpApiGroup.Top
+      readonly mergedAnnotations: Context.Context<never>
     }
   ) => Effect.Effect<
     HttpServerResponse,
@@ -145,6 +155,40 @@ export interface ForClient<Id> {
 }
 
 /**
+ * Describes in OpenAPI how a middleware without `security` protects its endpoints.
+ *
+ * **Details**
+ *
+ * - `schemes` declares the security schemes by name, either as `HttpApiSecurity`
+ *   values or as plain OpenAPI security scheme objects.
+ * - `requirements` receives the merged API, group, and endpoint annotations, and
+ *   returns the alternatives that let a request in. Every scheme within one
+ *   alternative is required, and `{}` makes authentication optional. An empty list
+ *   adds no requirement. Without `requirements`, each scheme is an alternative.
+ *
+ * Scopes are only emitted for `oauth2` and `openIdConnect` schemes. Scopes that an
+ * `oauth2` scheme does not list in any of its `flows` are added to every flow in the
+ * generated document with an empty description.
+ *
+ * **Gotchas**
+ *
+ * This only affects the generated document. The middleware implementation has to
+ * enforce what it describes. `OpenApi.fromApi` throws when a requirement names a
+ * scheme that `schemes` does not declare.
+ *
+ * @see {@link Service} to attach this description to a middleware
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface OpenApiSecurity {
+  readonly schemes: Readonly<Record<string, HttpApiSecurity.HttpApiSecurity | OpenApi.OpenAPISecurityScheme>>
+  readonly requirements?:
+    | ((mergedAnnotations: Context.Context<never>) => ReadonlyArray<Readonly<Record<string, ReadonlyArray<string>>>>)
+    | undefined
+}
+
+/**
  * Base service key shape for HTTP API middleware services, including provided services, declared error schemas, and client requirements.
  *
  * @stability unstable
@@ -156,6 +200,7 @@ export interface AnyService extends Context.Key<any, any> {
   readonly provides: any
   readonly error: ReadonlySet<Schema.Top>
   readonly requiredForClient: boolean
+  readonly openApiSecurity: OpenApiSecurity | undefined
   readonly "~ClientError": any
 }
 
@@ -172,7 +217,7 @@ export interface AnyServiceSecurity extends AnyService {
 }
 
 /**
- * Type-level identifier carried by middleware services to track provided services, required services, errors, client errors, and client requirements.
+ * Type-level identifier carried by middleware services to track provided services, required services, errors, handled errors, client errors, and client requirements.
  *
  * @stability unstable
  * @category utility types
@@ -185,6 +230,7 @@ export interface AnyId {
     readonly error: ErrorConstraint
     readonly clientError: any
     readonly requiredForClient: boolean
+    readonly handles: any
   }
 }
 
@@ -205,6 +251,16 @@ export type Provides<A> = A extends { readonly [TypeId]: { readonly provides: in
  * @since 4.0.0
  */
 export type Requires<A> = A extends { readonly [TypeId]: { readonly requires: infer R } } ? R : never
+
+/**
+ * Extracts the errors that a middleware catches from the handlers behind it.
+ *
+ * @see {@link Error} for the errors that a middleware can produce
+ * @stability unstable
+ * @category utility types
+ * @since 4.3.0
+ */
+export type Handles<A> = A extends { readonly [TypeId]: { readonly handles: infer H } } ? H : never
 
 /**
  * Applies a middleware's service changes to an existing requirement type by removing services it provides and adding services it requires.
@@ -281,6 +337,8 @@ export type ErrorServicesEncode<A> = ErrorSchema<A>["EncodingServices"]
  */
 export type ErrorServicesDecode<A> = ErrorSchema<A>["DecodingServices"]
 
+type ConfigHandles<Config> = Config extends { readonly handles: infer H } ? H : never
+
 /**
  * Class type produced by `Service` for an HTTP API middleware service.
  *
@@ -303,10 +361,15 @@ export type ServiceClass<
     clientError: any
     requiredForClient: boolean
     security: Record<string, HttpApiSecurity.HttpApiSecurity>
+    handles?: any
   },
-  Service =
-    ([Config["security"]] extends [never] ? HttpApiMiddleware<Config["provides"], Config["error"], Config["requires"]>
-      : HttpApiMiddlewareSecurity<Config["security"], Config["provides"], Config["error"], Config["requires"]>)
+  Service = ([Config["security"]] extends [never] ? HttpApiMiddleware<
+      Config["provides"],
+      Config["error"],
+      Config["requires"],
+      ConfigHandles<Config>
+    >
+    : HttpApiMiddlewareSecurity<Config["security"], Config["provides"], Config["error"], Config["requires"]>)
 > =
   & Context.Service<Self, Service>
   & {
@@ -317,11 +380,13 @@ export type ServiceClass<
         readonly provides: Config["provides"]
         readonly clientError: Config["clientError"]
         readonly requiredForClient: Config["requiredForClient"]
+        readonly handles: ConfigHandles<Config>
       }
     }
     readonly [TypeId]: typeof TypeId
     readonly error: ReadonlySet<Schema.Top>
     readonly requiredForClient: Config["requiredForClient"]
+    readonly openApiSecurity: OpenApiSecurity | undefined
     readonly "~ClientError": Config["clientError"]
   }
   & ([keyof Config["security"]] extends [never] ? {} : {
@@ -335,9 +400,50 @@ export type ServiceClass<
  * **When to use**
  *
  * Use when you need an HTTP API middleware service whose configuration declares
- * required services, provided services, typed error schemas, security schemes,
- * client errors, or a matching client middleware requirement.
+ * required services, provided services, typed error schemas, handled errors,
+ * security schemes, client errors, or a matching client middleware requirement.
  *
+ * **Details**
+ *
+ * - `handles` lists errors that the middleware catches. Handlers behind it may
+ *   fail with them without declaring them on the endpoint.
+ * - `openApiSecurity` describes a middleware that authenticates requests without
+ *   `security` in the generated OpenAPI document.
+ *
+ * Neither can be combined with `security`.
+ *
+ * **Example** (Handling an error that handlers fail with)
+ *
+ * ```ts
+ * import { Data, Effect, Layer, Schema } from "effect"
+ * import { HttpServerResponse } from "effect/http"
+ * import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware } from "effect/http-api"
+ *
+ * class PlanRequired extends Data.TaggedError("PlanRequired")<{
+ *   readonly plan: string
+ * }> {}
+ *
+ * class Billing extends HttpApiMiddleware.Service<Billing, {
+ *   handles: PlanRequired
+ * }>()("app/Billing") {}
+ *
+ * const BillingLayer = Layer.succeed(Billing)((httpEffect) =>
+ *   Effect.catchTag(httpEffect, "PlanRequired", ({ plan }) =>
+ *     Effect.succeed(HttpServerResponse.text(`Requires the ${plan} plan`, { status: 402 })))
+ * )
+ *
+ * const Api = HttpApi.make("api").add(
+ *   HttpApiGroup.make("reports").add(
+ *     HttpApiEndpoint.get("export", "/export", { success: Schema.String }).middleware(Billing)
+ *   )
+ * )
+ *
+ * const ReportsLayer = HttpApiBuilder.group(Api, "reports", (handlers) =>
+ *   handlers.handle("export", () => Effect.fail(new PlanRequired({ plan: "pro" })))
+ * ).pipe(Layer.provide(BillingLayer))
+ * ```
+ *
+ * @see {@link OpenApiSecurity} for the options of `openApiSecurity`
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -348,6 +454,7 @@ export const Service = <
     requires?: any
     provides?: any
     clientError?: any
+    handles?: any
   } = { requires: never; provides: never; clientError: never }
 >(): <
   const Id extends string,
@@ -358,8 +465,9 @@ export const Service = <
   id: Id,
   options?: {
     readonly error?: Error | undefined
-    readonly security?: Security | undefined
+    readonly security?: (Security & ([ConfigHandles<Config>] extends [never] ? unknown : never)) | undefined
     readonly requiredForClient?: RequiredForClient | undefined
+    readonly openApiSecurity?: ([Security] extends [never] ? OpenApiSecurity : never) | undefined
   } | undefined
 ) => ServiceClass<Self, Id, {
   requires: "requires" extends keyof Config ? Config["requires"] : never
@@ -368,6 +476,7 @@ export const Service = <
   clientError: "clientError" extends keyof Config ? Config["clientError"] : never
   requiredForClient: RequiredForClient
   security: Security
+  handles: ConfigHandles<Config>
 }> =>
 (
   id: string,
@@ -375,6 +484,7 @@ export const Service = <
     readonly security?: Record<string, HttpApiSecurity.HttpApiSecurity> | undefined
     readonly error?: ErrorConstraint | undefined
     readonly requiredForClient?: boolean | undefined
+    readonly openApiSecurity?: OpenApiSecurity | undefined
   } | undefined
 ) => {
   const limit = getStackTraceLimit()
@@ -398,7 +508,11 @@ export const Service = <
   self[TypeId] = TypeId
   self.error = getError(options?.error)
   self.requiredForClient = options?.requiredForClient ?? false
+  self.openApiSecurity = options?.openApiSecurity
   if (options?.security !== undefined) {
+    if (options.openApiSecurity !== undefined) {
+      throw new Error("HttpApiMiddleware.Service: openApiSecurity cannot be combined with security")
+    }
     if (Object.keys(options.security).length === 0) {
       throw new Error("HttpApiMiddleware.Service: security object must not be empty")
     }
@@ -425,7 +539,7 @@ function getError(error: ErrorConstraint | undefined): ReadonlySet<Schema.Top> {
  * **Example** (Mapping schema errors to custom errors)
  *
  * ```ts import.meta.vitest
- * import { Effect, Schema, type Types } from "effect"
+ * import { Context, Effect, Schema, type Types } from "effect"
  * import { HttpRouter, HttpServerResponse } from "effect/http"
  * import {
  *   HttpApiEndpoint,
@@ -453,7 +567,8 @@ function getError(error: ErrorConstraint | undefined): ReadonlySet<Schema.Top> {
  * const group = HttpApiGroup.make("examples").add(endpoint)
  * const middlewareContext = {
  *   endpoint: endpoint as unknown as HttpApiEndpoint.Top,
- *   group: group as unknown as HttpApiGroup.Top
+ *   group: group as unknown as HttpApiGroup.Top,
+ *   mergedAnnotations: Context.empty()
  * }
  * const Routes = HttpRouter.add(
  *   "GET",
@@ -501,6 +616,7 @@ export const layerSchemaErrorTransform = <Id, E extends ErrorConstraint, Require
     context: {
       readonly endpoint: HttpApiEndpoint.Top
       readonly group: HttpApiGroup.Top
+      readonly mergedAnnotations: Context.Context<never>
     }
   ) => Effect.Effect<
     HttpServerResponse,

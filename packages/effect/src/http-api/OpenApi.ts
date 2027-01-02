@@ -358,6 +358,7 @@ function makeOpenApi<Id extends string, Groups extends HttpApiGroup.Constraint>(
     tags: []
   }
 
+  const usedScopes = new Map<string, Set<string>>()
   const schemaOps: Array<SchemaOp> = []
   const pathOperations = new Set<string>()
   const operationIds = new Set<string>()
@@ -545,23 +546,47 @@ function makeOpenApi<Id extends string, Groups extends HttpApiGroup.Constraint>(
       })
 
       middleware.forEach((middleware) => {
-        if (!HttpApiMiddleware.isSecurity(middleware)) {
+        const schemes = HttpApiMiddleware.isSecurity(middleware)
+          ? middleware.security
+          : middleware.openApiSecurity?.schemes
+        if (schemes === undefined) {
           return
         }
-        const names = Object.keys(middleware.security)
+        const names = Object.keys(schemes)
         for (const name of names) {
-          processHttpApiSecurity(name, middleware.security[name])
+          const scheme = schemes[name]
+          processSecurityScheme(name, "_tag" in scheme ? makeSecurityScheme(scheme) : cloneOpenAPISpec(scheme))
         }
-        // Stacked middleware must all pass (AND); schemes within one middleware are alternatives (OR).
-        const requirements = op.security.length === 0 ? [{}] : op.security
-        op.security = requirements.flatMap((requirement) => names.map((name) => ({ ...requirement, [name]: [] })))
+        const requirements = middleware.openApiSecurity?.requirements?.(mergedAnnotations) ??
+          names.map((name) => ({ [name]: [] }))
+        op.security = combineSecurityRequirements(
+          op.security,
+          requirements.map((requirement) => {
+            const out: OpenAPISecurityRequirement = {}
+            for (const name of Object.keys(requirement)) {
+              if (!Object.hasOwn(schemes, name)) {
+                throw new globalThis.Error(
+                  `OpenAPI security requirement of ${middleware.key} uses an undeclared scheme: ${name}`
+                )
+              }
+              InternalRecord.assignProperty(out, name, hasScopes(schemes[name]) ? [...requirement[name]] : [])
+            }
+            return out
+          })
+        )
       })
+      for (const requirement of op.security) {
+        for (const name of Object.keys(requirement)) {
+          let scopes = usedScopes.get(name)
+          if (scopes === undefined) {
+            scopes = new Set()
+            usedScopes.set(name, scopes)
+          }
+          for (const scope of requirement[name]) scopes.add(scope)
+        }
+      }
 
-      function processHttpApiSecurity(
-        name: string,
-        security: HttpApiSecurity
-      ) {
-        const scheme = makeSecurityScheme(security)
+      function processSecurityScheme(name: string, scheme: OpenAPISecurityScheme) {
         if (!Object.hasOwn(spec.components.securitySchemes, name)) {
           InternalRecord.assignProperty(spec.components.securitySchemes, name, scheme)
           return
@@ -698,6 +723,14 @@ function makeOpenApi<Id extends string, Groups extends HttpApiGroup.Constraint>(
   Object.keys(spec.components.schemas).forEach((key) => {
     if (!JsonSchema.VALID_OPEN_API_COMPONENTS_SCHEMAS_KEY_REGEXP.test(key)) {
       throw new globalThis.Error(`Invalid component schema key: ${key}`)
+    }
+  })
+
+  // Runs after every endpoint, so endpoints with different scopes still declare equal schemes.
+  usedScopes.forEach((scopes, name) => {
+    const scheme = spec.components.securitySchemes[name]
+    if (scheme.type === "oauth2") {
+      InternalRecord.assignProperty(spec.components.securitySchemes, name, addMissingScopes(scheme, scopes))
     }
   })
 
@@ -1116,13 +1149,68 @@ const makeSecurityScheme = (security: HttpApiSecurity): OpenAPISecurityScheme =>
 }
 
 const securitySchemeForComparison = (scheme: OpenAPISecurityScheme): OpenAPISecurityScheme => {
-  if (scheme.type === "http") {
-    return { ...scheme, scheme: scheme.scheme.toLowerCase() }
+  switch (scheme.type) {
+    case "http":
+      return { ...scheme, scheme: scheme.scheme.toLowerCase() }
+    case "apiKey":
+      return scheme.in === "header" ? { ...scheme, name: scheme.name.toLowerCase() } : scheme
+    case "oauth2":
+    case "openIdConnect":
+      return scheme
   }
-  if (scheme.in === "header") {
-    return { ...scheme, name: scheme.name.toLowerCase() }
+}
+
+const hasScopes = (scheme: HttpApiSecurity | OpenAPISecurityScheme): boolean =>
+  "type" in scheme && (scheme.type === "oauth2" || scheme.type === "openIdConnect")
+
+// Stacked middleware must all pass (AND); requirements within one middleware are alternatives (OR).
+const combineSecurityRequirements = (
+  current: Array<OpenAPISecurityRequirement>,
+  added: ReadonlyArray<OpenAPISecurityRequirement>
+): Array<OpenAPISecurityRequirement> => {
+  if (added.length === 0) return current
+  let out: Array<OpenAPISecurityRequirement> = []
+  for (const left of current.length === 0 ? [{}] : current) {
+    for (const right of added) {
+      const merged: OpenAPISecurityRequirement = { ...left }
+      for (const name of Object.keys(right)) {
+        const scopes = Object.hasOwn(merged, name) ? [...merged[name], ...right[name]] : right[name]
+        InternalRecord.assignProperty(merged, name, Array.from(new Set(scopes)))
+      }
+      if (out.some((other) => isWeakerRequirement(other, merged))) continue
+      out = out.filter((other) => !isWeakerRequirement(merged, other))
+      out.push(merged)
+    }
   }
-  return scheme
+  return out
+}
+
+// Same schemes and no additional scopes, which makes `that` redundant as an alternative.
+const isWeakerRequirement = (self: OpenAPISecurityRequirement, that: OpenAPISecurityRequirement): boolean => {
+  const names = Object.keys(self)
+  return names.length === Object.keys(that).length &&
+    names.every((name) => Object.hasOwn(that, name) && self[name].every((scope) => that[name].includes(scope)))
+}
+
+// A scope that any flow declares is left alone, as the other flows may not offer it.
+const addMissingScopes = (
+  scheme: OpenAPIOAuth2SecurityScheme,
+  used: ReadonlySet<string>
+): OpenAPIOAuth2SecurityScheme => {
+  const declared = Object.values(scheme.flows)
+  const missing = Array.from(used).filter((scope) =>
+    !declared.some((flow) => flow !== undefined && Object.hasOwn(flow.scopes, scope))
+  )
+  const flows: Record<string, unknown> = {}
+  for (const [key, flow] of Object.entries(scheme.flows)) {
+    if (flow === undefined) continue
+    const scopes = { ...flow.scopes }
+    for (const scope of missing) {
+      InternalRecord.assignProperty(scopes, scope, "")
+    }
+    flows[key] = { ...flow, scopes }
+  }
+  return { ...scheme, flows }
 }
 
 /**
@@ -1414,6 +1502,62 @@ export interface OpenAPIApiKeySecurityScheme {
 }
 
 /**
+ * OpenAPI OAuth 2.0 security scheme.
+ *
+ * **Details**
+ *
+ * `flows` describes the supported OAuth 2.0 flows, and `scopes` maps each scope
+ * to its description.
+ *
+ * @see {@link OpenAPIOpenIdConnectSecurityScheme} for providers described by a discovery document
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface OpenAPIOAuth2SecurityScheme {
+  readonly type: "oauth2"
+  flows: {
+    implicit?: {
+      authorizationUrl: string
+      refreshUrl?: string
+      scopes: Record<string, string>
+    }
+    password?: {
+      tokenUrl: string
+      refreshUrl?: string
+      scopes: Record<string, string>
+    }
+    clientCredentials?: {
+      tokenUrl: string
+      refreshUrl?: string
+      scopes: Record<string, string>
+    }
+    authorizationCode?: {
+      authorizationUrl: string
+      tokenUrl: string
+      refreshUrl?: string
+      scopes: Record<string, string>
+    }
+  }
+  description?: string
+}
+
+/**
+ * OpenAPI OpenID Connect security scheme, identified by the URL of the
+ * provider's discovery document.
+ *
+ * @see {@link OpenAPIOAuth2SecurityScheme} to describe the OAuth 2.0 flows in the document instead
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface OpenAPIOpenIdConnectSecurityScheme {
+  readonly type: "openIdConnect"
+  openIdConnectUrl: string
+  description?: string
+}
+
+/**
  * Union of security scheme objects emitted in generated OpenAPI components.
  *
  * @stability unstable
@@ -1423,6 +1567,8 @@ export interface OpenAPIApiKeySecurityScheme {
 export type OpenAPISecurityScheme =
   | OpenAPIHTTPSecurityScheme
   | OpenAPIApiKeySecurityScheme
+  | OpenAPIOAuth2SecurityScheme
+  | OpenAPIOpenIdConnectSecurityScheme
 
 /**
  * Generated OpenAPI security requirement, keyed by security scheme name.

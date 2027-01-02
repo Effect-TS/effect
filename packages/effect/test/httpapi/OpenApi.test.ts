@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { type Context, Effect, Predicate, Schema, SchemaTransformation } from "effect"
+import { Context, Effect, Predicate, Schema, SchemaTransformation } from "effect"
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -1079,5 +1079,131 @@ describe("OpenApi", () => {
     const Api = makeSecurityApi(ProtoHeaderAuth, ProtoQueryAuth)
 
     assert.throws(() => OpenApi.fromApi(Api), /Conflicting OpenAPI security scheme: __proto__/)
+  })
+
+  describe("openApiSecurity", () => {
+    const sso: OpenApi.OpenAPIOAuth2SecurityScheme = {
+      type: "oauth2",
+      flows: {
+        clientCredentials: { tokenUrl: "https://idp.test/token", scopes: { read: "Read access" } }
+      }
+    }
+
+    const makeDescribedMiddleware = (
+      id: string,
+      requirements?: HttpApiMiddleware.OpenApiSecurity["requirements"]
+    ) => {
+      class Described extends HttpApiMiddleware.Service<Described>()(id, {
+        openApiSecurity: {
+          schemes: { sso, key: HttpApiSecurity.apiKey({ key: "x-api-key" }) },
+          requirements
+        }
+      }) {}
+      return Described
+    }
+
+    it("combines the alternatives of stacked middleware", () => {
+      const security = (...requirements: ReadonlyArray<ReadonlyArray<Record<string, ReadonlyArray<string>>>>) => {
+        const endpoint = requirements.reduce<HttpApiEndpoint.Top>(
+          (endpoint, requirement, index) =>
+            endpoint.middleware(makeDescribedMiddleware(`Middleware${index}`, () => requirement)),
+          HttpApiEndpoint.get("get", "/") as unknown as HttpApiEndpoint.Top
+        )
+        return OpenApi.fromApi(HttpApi.make("Api").add(HttpApiGroup.make("test").add(endpoint)))
+          .paths["/"].get?.security
+      }
+
+      // Optional authentication leaves another middleware's scheme required
+      assert.deepStrictEqual(security([{ key: [] }], [{ sso: ["read"] }, {}]), [{ key: [], sso: ["read"] }, {
+        key: []
+      }])
+      // Required and optional authentication with the same scheme is required, without redundant alternatives
+      assert.deepStrictEqual(
+        security([{ sso: ["a"] }, { sso: ["b"] }], [{ sso: ["a"] }, { sso: ["b"] }, {}]),
+        [{ sso: ["a"] }, { sso: ["b"] }]
+      )
+      // Scopes of the same scheme are unioned, and schemes without scopes emit none
+      assert.deepStrictEqual(
+        security([{ sso: ["a", "b"], key: ["ignored"] }], [{ sso: ["b", "c"] }]),
+        [{ sso: ["a", "b", "c"], key: [] }]
+      )
+      // No requirements leave the other middleware's requirements in place
+      assert.deepStrictEqual(security([{ key: [] }], []), [{ key: [] }])
+    })
+
+    it("treats each scheme as an alternative without requirements", () => {
+      const spec = OpenApi.fromApi(makeSecurityApi(makeDescribedMiddleware("A"), makeDescribedMiddleware("B")))
+
+      assert.deepStrictEqual(spec.paths["/first"].get?.security, [{ sso: [] }, { key: [] }])
+      assert.deepStrictEqual(spec.components.securitySchemes, {
+        sso,
+        key: { type: "apiKey", name: "x-api-key", in: "header" }
+      })
+    })
+
+    it("adds only undeclared endpoint scopes to a copy of each oauth2 flow", () => {
+      class Scopes extends Context.Service<Scopes, ReadonlyArray<string>>()("Scopes") {}
+      const makeScheme = (): OpenApi.OpenAPIOAuth2SecurityScheme => ({
+        type: "oauth2",
+        flows: {
+          authorizationCode: {
+            authorizationUrl: "https://idp.test/authorize",
+            tokenUrl: "https://idp.test/token",
+            scopes: { profile: "Read the profile" }
+          },
+          clientCredentials: { tokenUrl: "https://idp.test/token", scopes: { jobs: "Run jobs" } }
+        }
+      })
+      const scheme = makeScheme()
+      class Gate extends HttpApiMiddleware.Service<Gate>()("Gate", {
+        openApiSecurity: {
+          schemes: { sso: scheme },
+          requirements: (annotations) => [{ sso: Context.getOrElse(annotations, Scopes, () => []) }]
+        }
+      }) {}
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("test").add(
+          HttpApiEndpoint.get("first", "/first"),
+          HttpApiEndpoint.get("second", "/second").annotate(Scopes, ["jobs", "write"])
+        ).middleware(Gate)
+      ).annotate(Scopes, ["profile", "unlisted"])
+
+      const spec = OpenApi.fromApi(Api)
+
+      assert.deepStrictEqual(spec.paths["/first"].get?.security, [{ sso: ["profile", "unlisted"] }])
+      assert.deepStrictEqual(spec.paths["/second"].get?.security, [{ sso: ["jobs", "write"] }])
+      assert.deepStrictEqual(spec.components.securitySchemes.sso, {
+        type: "oauth2",
+        flows: {
+          authorizationCode: {
+            authorizationUrl: "https://idp.test/authorize",
+            tokenUrl: "https://idp.test/token",
+            scopes: { profile: "Read the profile", unlisted: "", write: "" }
+          },
+          clientCredentials: {
+            tokenUrl: "https://idp.test/token",
+            scopes: { jobs: "Run jobs", unlisted: "", write: "" }
+          }
+        }
+      })
+      assert.deepStrictEqual(scheme, makeScheme())
+    })
+
+    it("rejects undeclared schemes and combining openApiSecurity with security", () => {
+      const Gate = makeDescribedMiddleware("Gate", () => [{ other: [] }])
+
+      assert.throws(
+        () => OpenApi.fromApi(makeSecurityApi(Gate, Gate)),
+        /security requirement of Gate uses an undeclared scheme: other/
+      )
+      assert.throws(
+        () =>
+          HttpApiMiddleware.Service<any>()("Both", {
+            security: { bearer: HttpApiSecurity.bearer },
+            openApiSecurity: { schemes: {} } as never
+          }),
+        /openApiSecurity cannot be combined with security/
+      )
+    })
   })
 })

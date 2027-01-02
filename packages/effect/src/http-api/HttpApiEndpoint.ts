@@ -596,6 +596,17 @@ export type MiddlewareClient<Endpoint> = HttpApiMiddleware.MiddlewareClient<Midd
 export type MiddlewareError<Endpoint> = HttpApiMiddleware.Error<Middleware<Endpoint>>
 
 /**
+ * Computes the errors that the middleware attached to an endpoint handles, so
+ * the endpoint's handler may fail with them without declaring them.
+ *
+ * @see {@link MiddlewareError} for the errors that the middleware itself can produce
+ * @stability unstable
+ * @category utility types
+ * @since 4.3.0
+ */
+export type MiddlewareHandles<Endpoint> = HttpApiMiddleware.Handles<Middleware<Endpoint>>
+
+/**
  * Computes the full error value union for an endpoint, including the endpoint
  * error schema's type and errors introduced by middleware.
  *

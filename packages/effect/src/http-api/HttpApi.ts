@@ -20,6 +20,7 @@ import * as Record from "../Record.ts"
 import * as RegExp_ from "../RegExp.ts"
 import type * as Schema from "../Schema.ts"
 import type * as SchemaAST from "../SchemaAST.ts"
+import type { NoInfer } from "../Types.ts"
 import * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
@@ -113,7 +114,7 @@ export interface HttpApi<
   /**
    * Annotate the `HttpApi`.
    */
-  annotate<I, S>(tag: Context.Key<I, S>, value: S): HttpApi<Id, Groups>
+  annotate<I, S>(tag: Context.Key<I, S>, value: NoInfer<S>): HttpApi<Id, Groups>
 
   /**
    * Annotate the `HttpApi` with a Context.

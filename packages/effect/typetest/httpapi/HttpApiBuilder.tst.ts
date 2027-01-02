@@ -20,6 +20,33 @@ import type { Path } from "effect/Path"
 import { describe, expect, it } from "tstyche"
 
 describe("HttpApiBuilder", () => {
+  it("accepts errors handled by middleware only behind that middleware", () => {
+    class Handled extends Schema.TaggedError<Handled>()("Handled", {}) {}
+    class Gate extends HttpApiMiddleware.Service<Gate, { handles: Handled }>()("Gate") {}
+    const api = HttpApi.make("api").add(
+      HttpApiGroup.make("group").add(
+        HttpApiEndpoint.get("gated", "/gated").middleware(Gate),
+        HttpApiEndpoint.get("open", "/open")
+      )
+    )
+    const fail = () => Effect.fail(new Handled())
+
+    expect(HttpApiBuilder.handler).type.toBeCallableWith(api, "group", "gated", fail)
+    expect(HttpApiBuilder.handler).type.not.toBeCallableWith(api, "group", "open", fail)
+    expect(HttpApiBuilder.endpoint).type.toBeCallableWith(api, "group", "gated", fail)
+    expect(HttpApiBuilder.endpoint).type.not.toBeCallableWith(api, "group", "open", fail)
+
+    HttpApiBuilder.group(api, "group", (handlers) => {
+      expect(handlers.handle).type.toBeCallableWith("gated", fail)
+      expect(handlers.handle).type.not.toBeCallableWith("open", fail)
+      expect(handlers.handleRaw).type.toBeCallableWith("gated", fail)
+      expect(handlers.handleRaw).type.not.toBeCallableWith("open", fail)
+      expect(handlers.handleAll).type.toBeCallableWith({ gated: fail })
+      expect(handlers.handleAll).type.not.toBeCallableWith({ open: fail })
+      return handlers.handleAll({ gated: fail, open: () => Effect.void })
+    })
+  })
+
   describe("handler", () => {
     it("infers the selected endpoint's decoded request and preserves service requirements", () => {
       class Repository extends Context.Service<Repository, {}>()("Repository") {}

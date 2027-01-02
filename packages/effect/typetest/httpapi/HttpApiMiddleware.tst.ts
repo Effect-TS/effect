@@ -121,6 +121,42 @@ describe("HttpApiMiddleware", () => {
     })
   })
 
+  describe("handles", () => {
+    class Handled extends Schema.TaggedError<Handled>()("Handled", {}) {}
+    class Gate extends HttpApiMiddleware.Service<Gate, { handles: Handled }>()("Gate") {}
+
+    it("tracks handled errors separately from middleware errors", () => {
+      class Plain extends HttpApiMiddleware.Service<Plain>()("Plain") {}
+      const plain = HttpApiEndpoint.get("a", "/a").middleware(Plain)
+      const gated = plain.middleware(Gate)
+
+      expect<HttpApiEndpoint.MiddlewareHandles<typeof plain>>().type.toBe<never>()
+      expect<HttpApiEndpoint.MiddlewareHandles<typeof gated>>().type.toBe<Handled>()
+      expect<HttpApiEndpoint.MiddlewareError<typeof gated>>().type.toBe<never>()
+    })
+
+    it("requires the implementation to catch the handled errors", () => {
+      expect(Gate.of).type.toBeCallableWith(
+        hole<HttpApiMiddleware.HttpApiMiddleware<never, never, never, Handled>>()
+      )
+      expect(Gate.of).type.not.toBeCallableWith(<A>(httpEffect: A) => httpEffect)
+    })
+
+    it("rejects security together with handles or openApiSecurity", () => {
+      const security = { bearer: HttpApiSecurity.bearer }
+
+      expect(HttpApiMiddleware.Service<Gate, { handles: Handled }>()).type.not.toBeCallableWith("Gate", { security })
+      expect(HttpApiMiddleware.Service<Gate>()).type.toBeCallableWith("Gate", { security })
+      expect(HttpApiMiddleware.Service<Gate>()).type.toBeCallableWith("Gate", {
+        openApiSecurity: { schemes: security }
+      })
+      expect(HttpApiMiddleware.Service<Gate>()).type.not.toBeCallableWith("Gate", {
+        security,
+        openApiSecurity: { schemes: security }
+      })
+    })
+  })
+
   describe("layerClientSecurity", () => {
     it("types the credential effect from the selected scheme", () => {
       class ClientFailure extends Schema.TaggedError<ClientFailure>()("ClientFailure", {}) {}
