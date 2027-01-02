@@ -442,9 +442,13 @@ const make = (
       awaited = () => signal.aborted || !inRange() ? undefined : saved
       stopPending = stopRestoring = stop
       stopOnInput(stop, signal)
-      // A smooth scroll only gets there later.
+      // A smooth scroll only gets there later. The range shrinks as it does, so going back leaves it.
+      const closer = (value: number, from: number, to: number) =>
+        Math.abs(to - value) < Math.abs(to - from) ? value : from
       window.addEventListener("scroll", () => {
-        if (reached() || !inRange()) stop()
+        if (reached() || !inRange()) return stop()
+        fromX = closer(window.scrollX, fromX, x)
+        fromY = closer(window.scrollY, fromY, y)
       }, { passive: true, signal })
     }
     if (scroll) {

@@ -50,6 +50,25 @@ await run("router-scroll", `<div id="root"></div>`, async (page, expect) => {
     "back to an entry left before the reload restores its position",
     home
   )
+
+  // A page held short, with smooth scrolling, until `data-tall` is set.
+  await page.addInitScript(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync("html { scroll-behavior: smooth } html:not([data-tall]) h1 { max-height: 1200px }")
+    document.adoptedStyleSheets = [sheet]
+  })
+  await leave(page, 3000)
+  await page.reload()
+  await landed(page, "/")
+  await page.waitForFunction(() => window.scrollY === document.documentElement.scrollHeight - window.innerHeight)
+  const moved = await page.evaluate(async () => {
+    const limit = window.scrollY
+    window.scrollTo({ top: 100, behavior: "instant" })
+    document.documentElement.dataset.tall = ""
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    return { limit, scrollY: window.scrollY }
+  })
+  expect(moved.scrollY === 100, "a page that scrolled back while too short stays there as it grows", moved)
 }, {
   // Keeps the pages out of the back/forward cache, as for most pages with private data.
   "cache-control": "no-store"
