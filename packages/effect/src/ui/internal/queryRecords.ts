@@ -117,6 +117,8 @@ interface Row {
   readonly subscribers: Map<string, Set<Binding>>
   readonly pending: Map<number, Array<Patch>>
   readonly parked: Map<string, Offer>
+  // Inputs first learned while a prediction depends on them.
+  provisional?: Set<string> | undefined
   // Void successes have a settlement position even without a known value.
   unresolved?: Map<string, number> | undefined
   pins: number
@@ -622,6 +624,7 @@ const makeStore = (host: Host) => {
       row.removed = true
       row.barrier = ++sequence.last
       row.facts.clear()
+      row.provisional = undefined
       row.unresolved = undefined
       row.pending.clear()
       // A revision withheld from readers still belongs to this generation.
@@ -654,6 +657,7 @@ const makeStore = (host: Host) => {
         // already has links stamped with the deletion barrier.
         if (write) row.barrier = ++sequence.last
         facts.clear()
+        row.provisional = undefined
         row.unresolved = undefined
         touch(row)
       } else if (rev !== undefined && floor !== undefined && rev < floor) {
@@ -697,7 +701,12 @@ const makeStore = (host: Host) => {
       if (newer && !held.size) {
         row.floor = rev
         if (offer.base !== undefined && offer.base === floor) {
-          for (const [key, fact] of facts) if (!values.has(key) && fact.revision === floor) fact.revision = rev
+          for (const [key, fact] of facts) {
+            if (!values.has(key) && fact.revision === floor) {
+              fact.revision = rev
+              row.provisional?.delete(key)
+            }
+          }
         }
       }
       for (const [key, value] of values) {
@@ -711,6 +720,7 @@ const makeStore = (host: Host) => {
         // Keys are revision-independent, but a late read must still respect
         // the observation time and deadline of the winning response.
         if (identity && old && !write && old.commit > start) continue
+        let sources: WeakSet<object> | undefined
         if (!identity) {
           const settled = row.unresolved?.get(key)
           const equalRevision = rev !== undefined && rev === old?.revision
@@ -719,7 +729,15 @@ const makeStore = (host: Host) => {
             stale(offer)
             continue
           }
-          if (!ordered(offer, old, rev, newer, settled)) {
+          const admit = ordered(offer, old, rev, newer, settled)
+          // Equal versionless reads can each certify their own request. An
+          // overlapping read only adds its token to the winning evidence.
+          if (record.revision && rev === undefined && offer.source) {
+            if (same && settled === undefined && old.observedFloor === row.floor) sources = old.sources
+            if (admit) sources ??= new WeakSet()
+            if (admit || !write) sources?.add(offer.source.token)
+          }
+          if (!admit) {
             if (!same) {
               stale(offer)
               // An in-flight first read had no dependency to invalidate at
@@ -729,6 +747,8 @@ const makeStore = (host: Host) => {
             }
             continue
           }
+          if (write && !promotion) row.provisional?.delete(key)
+          else if (!old && row.pending.size && pendingField(row, key)) (row.provisional ??= new Set()).add(key)
           // Keep current evidence, including a revision waiting on another
           // field. An older value still needs the new source's token.
           if (
@@ -745,13 +765,6 @@ const makeStore = (host: Host) => {
           remember(row).fields.add(key)
           touch(row, key)
         } else if (!old) touch(row, key)
-        // Identical versionless reads corroborate each other without making
-        // a previously coherent request stale or proving a cross-source join.
-        let sources: WeakSet<object> | undefined
-        if (record.revision && rev === undefined && offer.source) {
-          sources = (same && old.observedFloor === row.floor && old.sources) || new WeakSet()
-          sources.add(offer.source.token)
-        }
         const commit = ++sequence.last
         if (promotion) (row.unresolved ??= new Map()).set(key, commit)
         else row.unresolved?.delete(key)
@@ -989,6 +1002,16 @@ const makeStore = (host: Host) => {
           } else values.set(key, predict(patch, key, old.value))
         }
         if (values.size) tx.accept({ ...meta, row, values, promotion: true })
+      }
+      // The initial input was safe to display under the pending layers, but
+      // only authoritative field coverage can spare its sources a recheck.
+      if (row.provisional) {
+        for (const key of row.provisional) {
+          if (pendingField(row, key)) continue
+          row.provisional.delete(key)
+          for (const reader of row.readers.get(key) ?? []) tx.retry.add(reader.entry)
+        }
+        if (!row.provisional.size) row.provisional = undefined
       }
       if (row.parked.size) {
         // Release only the fields whose last layer settled. Replaying the

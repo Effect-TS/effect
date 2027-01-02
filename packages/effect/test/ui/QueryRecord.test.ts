@@ -614,7 +614,7 @@ it.effect("equal observations preserve both requests without certifying a versio
     assert.lengthOf(yield* TestQuery.fetches, 3)
   }).pipe(Effect.provide(services)))
 
-it.effect("rollback keeps the first base received during an unseeded prediction fresh", () =>
+it.effect("rollback revalidates the supplying request independently of compatible card reuse", () =>
   Effect.gen(function*() {
     const run = yield* issue(reserve)
     yield* Schedule.get({})
@@ -631,6 +631,7 @@ it.effect("an unseeded prediction uses the arriving base once and settles with t
     assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
     run.success(confirm(1))
     assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+    yield* Schedule.get({})
     assert.lengthOf(yield* TestQuery.fetches, 1)
   }).pipe(Effect.provide(services)))
 
@@ -1521,4 +1522,61 @@ it.effect("allows reuse again after a successful post-invalidation fetch expires
     yield* TestClock.adjust(10)
     yield* read
     assert.strictEqual(calls, 2)
+  }).pipe(Effect.provide(services)))
+
+it.effect("keeps equal overlapping searches fresh only for their own requests", () =>
+  Effect.gen(function*() {
+    const started = yield* Deferred.make<void>()
+    const response = yield* Deferred.make<ReadonlyArray<typeof Card.Type>>()
+    const slow = { topic: "slow" }
+    const fast = { topic: "fast" }
+    const read = yield* Search.get(slow).pipe(
+      Effect.provide(
+        Search.toLayer(() => Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(response)))
+      ),
+      Effect.forkScoped
+    )
+    yield* Deferred.await(started)
+    yield* Search.get(fast)
+    yield* TestClock.adjust(500)
+    yield* Deferred.succeed(response, [a])
+    yield* Fiber.join(read)
+    yield* Search.get(fast)
+    yield* Search.get(slow)
+    assert.lengthOf(yield* TestQuery.fetches, 2)
+    yield* TestClock.adjust(501)
+    yield* Search.get(slow)
+    assert.lengthOf(yield* TestQuery.fetches, 2)
+    yield* Search.get(fast)
+    assert.lengthOf(yield* TestQuery.fetches, 3)
+  }).pipe(Effect.provide(services)))
+
+it.effect("revalidates seats first learned during a reservation that fails", () =>
+  Effect.gen(function*() {
+    let current = a
+    const read = Schedule.get({}).pipe(Effect.provide(Schedule.toLayer(() => Effect.sync(() => [current]))))
+    const reservation = yield* issue(reserve)
+    yield* read
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 1)
+    current = new Detail({ ...a, seats: 0, version: 2 })
+    reservation.failure()
+    assert.strictEqual((yield* view(Schedule, {}))[0].seats, 2)
+    assert.strictEqual((yield* read)[0].seats, 0)
+    assert.lengthOf(yield* TestQuery.fetches, 2)
+  }).pipe(Effect.provide(services)))
+
+it.effect("revalidates a mounted provisional source once after the last reservation settles", () =>
+  Effect.gen(function*() {
+    const first = yield* issue(reserve)
+    const second = yield* issue(reserve)
+    yield* Schedule.get({})
+    yield* watch(Schedule, {})
+    first.failure()
+    yield* TestClock.adjust(1)
+    assert.lengthOf(yield* TestQuery.fetches, 1)
+    second.failure()
+    yield* TestClock.adjust(1)
+    assert.lengthOf(yield* TestQuery.fetches, 2)
+    yield* Schedule.get({})
+    assert.lengthOf(yield* TestQuery.fetches, 2)
   }).pipe(Effect.provide(services)))
