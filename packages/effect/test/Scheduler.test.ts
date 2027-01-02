@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, it, vi } from "@effect/vitest"
-import { Context, Effect, Exit } from "effect"
+import { Cause, Context, Effect, Exit, Fiber } from "effect"
 import * as Scheduler from "effect/Scheduler"
 
 describe("Scheduler", () => {
@@ -27,6 +27,95 @@ describe("Scheduler", () => {
     const exit = Effect.runSyncExit(Effect.as(Effect.yieldNow, 1))
 
     assert.deepStrictEqual(exit, Exit.succeed(1))
+  })
+
+  it("runSyncExit runs child fibers that yield", () => {
+    const exit = Effect.runSyncExit(
+      Effect.all([Effect.as(Effect.yieldNow, 1), Effect.as(Effect.yieldNow, 2)], { concurrency: 2 })
+    )
+
+    assert.deepStrictEqual(exit, Exit.succeed([1, 2]))
+  })
+
+  it("runSyncExit runs child fibers that yield automatically", () => {
+    const work = Effect.forEach([1, 2, 3], Effect.succeed)
+    const exit = Effect.runSyncExit(
+      Effect.all([work, work], { concurrency: 2 }).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)
+      )
+    )
+
+    assert.deepStrictEqual(exit, Exit.succeed([[1, 2, 3], [1, 2, 3]]))
+  })
+
+  it("runSyncExit fails with AsyncFiberError when a child fiber is asynchronous", () => {
+    const exit = Effect.runSyncExit(
+      Effect.all([Effect.yieldNow, Effect.never], { concurrency: 2 })
+    )
+
+    assert.isTrue(Exit.isFailure(exit) && Cause.isAsyncFiberError(Cause.squash(exit.cause)))
+  })
+
+  it("runSyncExit returns when the root exits and detached fibers continue", async () => {
+    let turns = 0
+    const fiber = Effect.runSync(
+      Effect.sync(() => turns++).pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ times: 9 }),
+        Effect.forkDetach
+      )
+    )
+
+    assert.strictEqual(turns, 1)
+    await Effect.runPromise(Fiber.join(fiber))
+    assert.strictEqual(turns, 10)
+  })
+
+  it("runSyncExit does not resume detached fibers after the root exits", async () => {
+    let resumed = false
+    const fiber = Effect.runSync(
+      Effect.yieldNow.pipe(
+        Effect.andThen(Effect.sync(() => {
+          resumed = true
+        })),
+        Effect.forkDetach({ startImmediately: true })
+      )
+    )
+
+    await Effect.runPromise(Fiber.interrupt(fiber))
+    assert.isFalse(resumed)
+  })
+
+  it("runSyncExit keeps other fibers running when an observer throws", async () => {
+    const work = Effect.andThen(Effect.yieldNow, Effect.succeed(1))
+    let fiber: Fiber.Fiber<number> | undefined
+
+    assert.throws(() =>
+      Effect.runSyncExit(Effect.gen(function*() {
+        const throwing = yield* Effect.forkDetach(work)
+        fiber = yield* Effect.forkDetach(work)
+        throwing.addObserver(() => {
+          throw new Error("boom")
+        })
+        return yield* Fiber.join(fiber)
+      })), "boom")
+    assert.strictEqual(await Effect.runPromise(Fiber.join(fiber!)), 1)
+  })
+
+  it("runSyncExit resumes a root on another scheduler while a child fiber keeps yielding", () => {
+    let turns = 0
+    const exit = Effect.runSyncExit(Effect.gen(function*() {
+      yield* Effect.sync(() => turns++).pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ times: 99 }),
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Effect.provideService(Effect.yieldNow, Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))
+      return turns
+    }))
+
+    assert.isTrue(Exit.isSuccess(exit))
+    assert.isBelow(turns, 100)
   })
 
   it("runSyncExit does not schedule timers after yielding", () => {
