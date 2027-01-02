@@ -219,7 +219,8 @@ export const make = Effect.gen(function*() {
         const request = Context.getUnsafe(context, HttpServerRequest.HttpServerRequest)
         let result = router.find(request.method, request.url)
         let paramLimit = result === undefined ? getMaxParamLengthExceeded(router) : undefined
-        if (result === undefined && request.method === "HEAD") {
+        // "*" routes answer GET too, so the GET lookup still finds the most specific route.
+        if (request.method === "HEAD" && (result === undefined || result.handler.route.method === "*")) {
           result = router.find("GET", request.url)
           paramLimit ??= getMaxParamLengthExceeded(router)
         }
