@@ -86,8 +86,9 @@ definitions on the client. Reuse the exact domain schemas in the projections.
   `undefined`, `null`, an empty array and `Option.none()` stay distinct.
 - Requests keep their own membership, order and freshness deadline. A
   `reuse` mapping must identify the exact resource the Effect would read.
-  A fresh schedule can supply a card with no RPC. A missing field starts a
-  fetch. Expired evidence can show a complete value while fetching. Explicit
+  A fresh schedule can supply a card with no RPC. Even a lookup of the ID
+  alone inherits the source deadline. A missing field starts a fetch.
+  Expired evidence can show a complete value while fetching. Explicit
   invalidation still fetches. Streams always open their own subscription.
 - A newer version wins. At the same version, conflicting facts report a
   problem and keep the accepted value. Omitted mutable fields need proof at
@@ -97,8 +98,14 @@ definitions on the client. Reuse the exact domain schemas in the projections.
   the next stale check. Unversioned sources need read-after-write consistency.
 - Predictions replay in issue order over confirmed values. With two seats,
   two reservations show zero. One failure and one success leave one seat
-  in either completion order. A void success promotes its prediction until
-  revalidation. Error payloads never commit. Keep transformations pure.
+  in either completion order. If a search sees a different title during a
+  rename, a failed rename releases that title even while a reservation is
+  pending. Error payloads never commit. Keep transformations pure.
+- A void success promotes its prediction until revalidation. If a newer
+  Command already confirmed the field, the cache cannot tell whether the
+  server crossed a filter boundary. It revalidates affected readers and
+  matching subscriptions, including the open-class count. Watched refetches
+  participate in `Command.afterRefetch`.
 - Only confirmed transitions drive `refetchOn`. For a server-owned filter
   use query scope to cover previously empty pages. On the last reservation
   the page and count fetch again. The response can contain a class never

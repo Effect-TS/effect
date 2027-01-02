@@ -1013,3 +1013,119 @@ it.effect("orders an equal unversioned Command result against an older Command",
     assert.lengthOf(seen, 0)
     assert.lengthOf(yield* TestQuery.fetches, 1)
   }).pipe(Effect.provide(services)))
+
+it.effect("awaits the server count when a void reservation conflicts with a newer confirmation", () => {
+  let remaining = 2
+  let countReads = 0
+  return Effect.gen(function*() {
+    yield* Schedule.get({})
+    yield* Count.get({})
+    yield* watch(Count, {})
+    const older = yield* issue(reserve)
+    const newer = yield* issue(reserve)
+    remaining = 1
+    newer.success(confirm(remaining))
+    remaining = 0
+    assert.deepStrictEqual(newer.awaited(), [])
+    older.success()
+    assert.deepStrictEqual(older.awaited()!.map((entry) => entry.query), ["Count"])
+    assert.strictEqual(yield* Count.get({}), 0)
+    assert.strictEqual(countReads, 2)
+    const card = yield* GetCard.get(id).pipe(
+      Effect.provide(GetCard.toLayer(() => Effect.succeed({ ...a, seats: remaining })))
+    )
+    assert.strictEqual(card.seats, 0)
+  }).pipe(Effect.provide(Layer.merge(
+    services,
+    Count.toLayer(() =>
+      Effect.sync(() => {
+        countReads++
+        return remaining > 0 ? 1 : 0
+      })
+    )
+  )))
+})
+
+it.effect("expires an identity-only lookup with the supplying request", () => {
+  const Identity = Schema.Struct({ id: Schema.String })
+  class LookupId extends Query.Service<LookupId>()("LookupId", {
+    args: { id: Schema.String },
+    success: Identity,
+    staleTime: 10000,
+    sharing: { reuse: ({ id }) => QR.ref(Course, Identity, id) }
+  }) {}
+  let calls = 0
+  return Effect.gen(function*() {
+    yield* Schedule.get({})
+    yield* LookupId.get(id)
+    assert.strictEqual(calls, 0)
+    yield* TestClock.adjust(1001)
+    yield* LookupId.get(id)
+    assert.strictEqual(calls, 1)
+  }).pipe(Effect.provide(Layer.merge(
+    services,
+    LookupId.toLayer(() =>
+      Effect.sync(() => {
+        calls++
+        return id
+      })
+    )
+  )))
+})
+
+it.effect("releases an observed title on rollback while a seat change is still pending", () => {
+  const Class = QR.make<typeof Card.Type>()("UnversionedClass", { id: "id", idSchema: Schema.String })
+  const sharing = { projections: [QR.project(Class, Card)] }
+  class ScheduleCards extends Query.Service<ScheduleCards>()("ScheduleCards", {
+    success: Schema.Array(Card),
+    staleTime: 1000,
+    sharing
+  }) {}
+  class TitleSearch extends Query.Service<TitleSearch>()("TitleSearch", {
+    success: Schema.Array(Card),
+    staleTime: 1000,
+    sharing
+  }) {}
+  const seats = Schema.Struct({ id: Schema.String, seats: Schema.Number })
+  return Effect.gen(function*() {
+    yield* ScheduleCards.get({})
+    const rename = yield* issue(QR.patch(Class, "A", { title: "Predicted" }))
+    const reservation = yield* issue(QR.patch(Class, "A", { seats: (n) => n - 1 }))
+    yield* TitleSearch.get({})
+    assert.strictEqual((yield* view(ScheduleCards, {}))[0].title, "Predicted")
+    rename.failure()
+    const [pending] = yield* view(ScheduleCards, {})
+    assert.strictEqual(pending.title, "Server title")
+    assert.strictEqual(pending.seats, 1)
+    reservation.success(QR.set(Class, seats, { ...id, seats: 1 }))
+    const [row] = yield* view(ScheduleCards, {})
+    assert.strictEqual(row.seats, 1)
+    assert.strictEqual(row.title, "Server title")
+  }).pipe(Effect.provide(Layer.mergeAll(
+    TestQuery.layer(),
+    ScheduleCards.toLayer(() => Effect.succeed([a])),
+    TitleSearch.toLayer(() => Effect.succeed([{ ...a, title: "Server title" }]))
+  )))
+})
+
+it.effect("holds a shared revision until both observed fields can be reconciled", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    const rename = yield* issue(QR.patch(Course, "A", { title: "Predicted" }))
+    const reservation = yield* issue(reserve)
+    yield* Query.invalidate(GetDetail)
+    yield* GetDetail.get(id).pipe(
+      Effect.provide(GetDetail.toLayer(() => Effect.succeed(new Detail({ ...a, title: "Jazz", seats: 1, version: 2 }))))
+    )
+    rename.failure()
+    const [pending] = yield* view(Schedule, {})
+    assert.strictEqual(pending.title, "Jazz")
+    assert.strictEqual(pending.seats, 1)
+    assert.strictEqual(pending.version, 1)
+    reservation.failure()
+    const [resolved] = yield* view(Schedule, {})
+    assert.strictEqual(resolved.title, "Jazz")
+    assert.strictEqual(resolved.seats, 1)
+    assert.strictEqual(resolved.version, 2)
+    assert.isFalse((yield* TestQuery.entry(Schedule, {}))!.stale)
+  }).pipe(Effect.provide(services)))

@@ -215,6 +215,15 @@ const readFields = (facts: Map<string, Fact>, fields: ReadonlyArray<string>) => 
   return out
 }
 
+const pendingField = (row: Row, key: string) => {
+  for (const patches of row.pending.values()) {
+    for (const patch of patches) {
+      if (!patch.changes || Object.hasOwn(patch.changes, key)) return true
+    }
+  }
+  return false
+}
+
 const predict = (patch: Patch, key: string, current: any) => {
   if (!patch.changes) return deleted
   if (!Object.hasOwn(patch.changes, key)) return current
@@ -413,11 +422,9 @@ const makeStore = (host: Host) => {
         }
         const fact = row.facts.get(key)
         if (!fact) return missing
-        if (!record.keys.includes(key)) {
-          oldest = Math.min(oldest, fact.at)
-          expires = Math.min(expires, fact.expires)
-          if (!compatible(row, fact, binding)) expires = -Infinity
-        }
+        oldest = Math.min(oldest, fact.at)
+        expires = Math.min(expires, fact.expires)
+        if (!record.keys.includes(key) && !compatible(row, fact, binding)) expires = -Infinity
         let value = fact.value
         if (optimistic) {
           for (const patches of row.pending.values()) {
@@ -610,19 +617,14 @@ const makeStore = (host: Host) => {
       const newer = rev !== undefined && (row.floor === undefined || rev > row.floor)
       const held = new Set<string>()
       if (!write && row.pending.size) {
-        for (const patches of row.pending.values()) {
-          for (const patch of patches) {
-            for (const key of values.keys()) {
-              if (
-                (!patch.changes || Object.hasOwn(patch.changes, key)) &&
-                !Equal.equals(facts.get(key)?.value, values.get(key))
-              ) held.add(key)
-            }
+        for (const [key, value] of values) {
+          if (pendingField(row, key) && !Equal.equals(facts.get(key)?.value, value)) {
+            held.add(key)
+            row.parked.set(key, offer)
           }
         }
         if (held.size) {
           if (record.revision && rev !== undefined) held.add(record.revision)
-          for (const key of held) row.parked.set(key, offer)
           stale(offer)
         }
       }
@@ -895,18 +897,50 @@ const makeStore = (host: Host) => {
           if (!promote) continue
           const old = row.facts.get(key)
           if (!old || old.writeStart > start) {
-            tx.remember(row).fields.add(key)
-            for (const reader of row.members) tx.retry.add(reader.entry)
+            // The server transition is unknown. Comparing the unchanged
+            // cache value to itself would suppress boundary subscriptions.
+            const change = tx.remember(row)
+            change.before.delete(key)
+            change.fields.add(key)
+            // Keep displaying the last value, but require post-settlement
+            // evidence even for readers that arrive after invalidation.
+            if (old) row.facts.set(key, { ...old, predicted: true, commit: ++sequence.last })
+            for (const reader of row.readers.get(key) ?? []) tx.retry.add(reader.entry)
           } else values.set(key, predict(patch, key, old.value))
         }
         if (values.size) tx.accept({ ...meta, row, values, promotion: true })
       }
-      if (!row.pending.size) {
-        for (const offered of new Set(row.parked.values())) {
-          if (!writes && !offered.source?.entry.removed) tx.accept(offered)
-          if (offered.source && !offered.source.entry.removed && !covered.has(row)) tx.retry.add(offered.source.entry)
+      if (row.parked.size) {
+        // Release only the fields whose last layer settled. Replaying the
+        // whole response could reintroduce a superseded sibling field.
+        const released = new Map<Offer, Map<string, any>>()
+        for (const [key, offer] of row.parked) {
+          if (pendingField(row, key)) continue
+          row.parked.delete(key)
+          if (offer.source?.entry.removed) continue
+          let values = released.get(offer)
+          if (!values) released.set(offer, values = new Map())
+          values.set(key, offer.values.get(key))
         }
-        row.parked.clear()
+        const blocked = new Set(row.parked.values())
+        for (const [offer, values] of released) {
+          const revision = row.record.revision
+          if (!writes) {
+            // Recheck the revision with its still-pending siblings. Once
+            // they settle it can also certify facts from this same response.
+            if (revision && offer.values.has(revision)) {
+              for (const [key, value] of offer.values) {
+                const fact = row.facts.get(key)
+                if (
+                  key === revision || row.parked.get(key) === offer ||
+                  fact?.start === offer.start && Equal.equals(fact.value, value)
+                ) values.set(key, value)
+              }
+            }
+            tx.accept({ ...offer, values })
+          }
+          if (offer.source && !blocked.has(offer) && !covered.has(row)) tx.retry.add(offer.source.entry)
+        }
       }
     }
     const retry = tx.flush(true)
