@@ -255,7 +255,8 @@ interface UndiciResponseSource {
 }
 
 // The redirect handler records every URL it requested, ending with the one that
-// answered. A single entry means no redirect was followed.
+// answered. A single entry means no redirect was followed. Before undici 8.14.1,
+// a redirect to `https://a//b/c` was recorded as `https://b/c`.
 const responseUrl = (response: UndiciResponseSource, requestUrl: URL): string => {
   const history = response.context?.history
   const url = history !== undefined && history.length > 1 ? history[history.length - 1] : requestUrl

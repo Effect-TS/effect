@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import { flow } from "effect/Function"
 import {
+  Cookies,
   FetchHttpClient,
   HttpBody,
   HttpClient,
@@ -23,6 +24,7 @@ import {
 } from "effect/http"
 import * as Layer from "effect/Layer"
 import type * as NetAddress from "effect/net/NetAddress"
+import * as Ref from "effect/Ref"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import type * as Socket from "effect/socket/Socket"
@@ -482,6 +484,41 @@ describe("NodeHttpClient undici response url", () => {
       Layer.provide(dispatcher),
       Layer.provideMerge(NodeHttpServer.layer(Http.createServer, { port: 0 }))
     ))))
+
+  it.effect("attributes a redirect to a path starting with // to the host that answered", () =>
+    Effect.gen(function*() {
+      const server = yield* Effect.acquireRelease(
+        Effect.callback<Http.Server>((resume) => {
+          const server = Http.createServer((request, response) => {
+            if (request.url === "/start") {
+              response.writeHead(302, { location: `http://${request.headers.host}//victim.example/final` })
+            } else if (request.url === "//victim.example/final") {
+              response.writeHead(200, { "set-cookie": "session=attacker; Path=/" })
+            } else {
+              response.writeHead(404)
+            }
+            response.end()
+          })
+          server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)))
+        }),
+        (server) =>
+          Effect.callback<void>((resume) => {
+            server.close(() => resume(Effect.void))
+            server.closeAllConnections()
+          })
+      )
+      const origin = `http://127.0.0.1:${(server.address() as Net.AddressInfo).port}`
+      const ref = yield* Ref.make<ReadonlyArray<Cookies.Cookie>>([])
+      const client = (yield* HttpClient.HttpClient).pipe(HttpClient.withCookiesRef(ref))
+
+      const response = yield* client.get(`${origin}/start`)
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(response.url, `${origin}//victim.example/final`)
+
+      const cookies = yield* Ref.get(ref)
+      assert.strictEqual(Cookies.toRequestCookieHeader(cookies, `${origin}/`, 0), "session=attacker")
+      assert.isUndefined(Cookies.toRequestCookieHeader(cookies, "http://victim.example/", 0))
+    }).pipe(Effect.provide(NodeClient.layerUndiciNoDispatcher.pipe(Layer.provide(redirecting)))))
 })
 
 it.live("followRedirects releases redirect response bodies with a single socket", () =>
