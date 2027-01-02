@@ -129,6 +129,9 @@ interface Row {
 interface Family {
   readonly record: Entity
   readonly rows: Map<string, Row>
+  // A declared root is known before the first response. Index it independently
+  // of rendered dependencies so cold requests neither pin nor acquire facts.
+  readonly roots: Map<string, Set<Entry>>
   readonly fences: Map<string, Pick<Row, "barrier" | "removed" | "floor" | "unresolved">>
   readonly deletions: Map<number, { bits: bigint; floor: Revision | undefined }>
   compactedAt: number
@@ -146,7 +149,7 @@ interface Binding {
   optimistic: any
   stale: boolean
   authorizedAt: number
-  suspendedBy?: number
+  suspendedBy?: number | undefined
 }
 interface Offer {
   readonly row: Row
@@ -287,6 +290,7 @@ const makeStore = (host: Host) => {
         found = {
           record,
           rows: new Map(),
+          roots: new Map(),
           fences: new Map(),
           deletions: new Map(),
           compactedAt: 0,
@@ -393,11 +397,23 @@ const makeStore = (host: Host) => {
     binding.skeleton = missing
     binding.optimistic = undefined
   }
+  const releaseSuspension = (binding: Binding) => {
+    if (binding.suspendedBy === undefined) return
+    pending.get(binding.suspendedBy)?.entries.delete(binding.entry)
+    binding.suspendedBy = undefined
+  }
   const drop = (entry: Entry) => {
     const binding = bindings.get(entry)
     if (!binding) return
-    if (binding.suspendedBy !== undefined) pending.get(binding.suspendedBy)?.entries.delete(entry)
+    releaseSuspension(binding)
     clear(entry)
+    const { root } = binding
+    if (root) {
+      const { roots } = family(root.record)
+      const key = root.record.key(root.id)
+      const entries = roots.get(key)
+      if (entries?.delete(entry) && !entries.size) roots.delete(key)
+    }
     if (binding.authorizedAt) {
       // A late denial may outlive the successful entry. Losing proof here
       // must err on the side of honoring the denial.
@@ -570,6 +586,7 @@ const makeStore = (host: Host) => {
       }
       evictedAuthorizations.delete(key)
       bindings.set(entry, binding)
+      if (root) index(family(root.record).roots, root.record.key(root.id)).add(entry)
       for (const rule of policy.refetchOn ?? []) {
         const group = family(rule.record)
         if (rule.scope === "members") continue
@@ -622,6 +639,9 @@ const makeStore = (host: Host) => {
         return
       }
       remember(row, "removed")
+      for (const entry of family(row.record).roots.get(row.key) ?? []) {
+        if (entry.watchers.size) retry.add(entry)
+      }
       touch(row)
       row.removed = true
       row.barrier = ++sequence.last
@@ -836,7 +856,7 @@ const makeStore = (host: Host) => {
       return skeleton
     }
 
-    const flush = (coordinated = false, deferred?: ReadonlySet<Entry>) => {
+    const flush = (coordinated = false, deferred?: Set<Entry>) => {
       for (const [row, { before, event, fields }] of affected) {
         const rules = family(row.record).rules
         const subscribers = new Set<Binding>()
@@ -876,6 +896,7 @@ const makeStore = (host: Host) => {
           retry.add(entry)
         }
         if (out.value === deleted) binding.skeleton = missing
+        if (deferred && binding.optimistic === deleted) holdRunning(deferred, entry)
       }
       for (const binding of dirty) {
         host.trace(binding.entry, source, binding === supplier && binding.stale ? "stale" : action, Array.from(changed))
@@ -932,18 +953,27 @@ const makeStore = (host: Host) => {
   }
 
   const pending = new Map<number, { rows: Set<Row>; entries: Set<Entry> }>()
+  // A watch already fetching at issue time goes through the same restart
+  // check as an invalidation. Leave imperative requests free to supply evidence.
+  const imperative = (trigger: Query.Trigger) => trigger === "get" || trigger === "prefetch"
+  const holdRunning = (entries: Set<Entry>, entry: Entry) => {
+    if (entry.watchers.size && entry.fetch && !imperative(entry.fetch.trigger)) entries.add(entry)
+  }
   // Enroll a blocked watch in the deleting Command's normal deferred-fetch
   // check. Rollback rechecks freshness, confirmation invalidates the root.
   const suspend = (entry: Entry, trigger: Query.Trigger) => {
     // Imperative reads can still supply evidence for rollback.
-    if (!pending.size || trigger === "get" || trigger === "prefetch") return false
+    if (!pending.size || imperative(trigger)) return false
     const binding = bindings.get(entry)
     if (!binding) return false
     const defer = (row: Row) => {
       for (const [start, patches] of row.pending) {
         if (!patches.some((patch) => !patch.changes)) continue
-        pending.get(start)!.entries.add(entry)
-        binding.suspendedBy = start
+        if (binding.suspendedBy !== start) {
+          releaseSuspension(binding)
+          pending.get(start)!.entries.add(entry)
+          binding.suspendedBy = start
+        }
         return true
       }
       return false
@@ -953,14 +983,14 @@ const makeStore = (host: Host) => {
     }
     // A cold or incomplete root can be identified before it has any facts.
     const root = binding.root
-    if (!root) return false
-    const row = family(root.record).rows.get(root.record.key(root.id))
-    if (!row || !defer(row)) return false
-    if (!binding.deps.has(row)) {
-      binding.deps.set(row, new Set())
-      row.members.add(binding)
+    if (root) {
+      const row = family(root.record).rows.get(root.record.key(root.id))
+      if (row && defer(row)) return true
     }
-    return true
+    // Another Command may have confirmed the same deletion. Its replacement
+    // fetch discharges the obligation even if the first Command is still live.
+    releaseSuspension(binding)
+    return false
   }
   const issue = (start: number, patches: ReadonlyArray<Query.Patch>, entries: Set<Entry>) => {
     const tx = transaction(start, "optimistic")
@@ -977,7 +1007,10 @@ const makeStore = (host: Host) => {
       if (!list) row.pending.set(start, list = [])
       list.push(patch)
       if (patch.changes) { for (const key of Object.keys(patch.changes)) tx.touch(row, key) }
-      else tx.touch(row)
+      else {
+        tx.touch(row)
+        for (const entry of family(row.record).roots.get(row.key) ?? []) holdRunning(entries, entry)
+      }
     }
     pending.set(start, { rows, entries })
     tx.flush(false, entries)

@@ -126,6 +126,7 @@ const issue = Effect.fnUntraced(function*(...optimistic: Array<Query.Patch>) {
   return {
     success: (...writes: Array<Query.Write>) => run.finish({ _tag: "Success", writes }),
     failure: () => run.finish({ _tag: "Failure" }),
+    outstanding: run.outstanding,
     awaited: run.awaited
   }
 })
@@ -1643,4 +1644,77 @@ it.effect("suspends an expired detail while a required instructor is being delet
     yield* TestClock.adjust(1)
     assert.lengthOf(yield* TestQuery.fetches, 2)
     assert.strictEqual((yield* view(GetDetail, id)).title, "Jazz")
+  }).pipe(Effect.provide(services)))
+
+const runningDetail = Effect.fnUntraced(function*(first: Effect.Effect<typeof Card.Type, string>) {
+  const started = yield* Deferred.make<void>()
+  let calls = 0
+  const cache = Query.internals(yield* Query.Cache)
+  const handle = cache.watch(
+    Query.defOf(Protected),
+    id,
+    () => ++calls === 1 ? Effect.andThen(Deferred.succeed(started, undefined), first) : Effect.fail("missing"),
+    () => {},
+    undefined,
+    { patched: true }
+  )
+  yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+  yield* Deferred.await(started)
+  return () => [handle.patchedView().result._tag, calls]
+})
+
+for (const optimistic of [false, true]) {
+  it.effect(`revalidates a detail first fetched before deletion, optimistic = ${optimistic}`, () =>
+    Effect.gen(function*() {
+      const response = yield* Deferred.make<typeof Card.Type>()
+      const state = yield* runningDetail(Deferred.await(response))
+      const deletion = optimistic ? yield* issue(QR.remove(Course, "A")) : yield* issue()
+      if (optimistic) deletion.success()
+      else deletion.success(QR.removed(Course, "A"))
+      assert.deepStrictEqual(deletion.outstanding().map((entry) => entry.query), ["Protected"])
+      yield* Deferred.succeed(response, a)
+      yield* TestClock.adjust(1)
+      assert.deepStrictEqual(state(), ["Failure", 2])
+      assert.deepStrictEqual(deletion.outstanding(), [])
+    }).pipe(Effect.provide(services)))
+}
+
+it.effect("suspends a running watch and resumes the cold request on rollback", () =>
+  Effect.gen(function*() {
+    const response = yield* Deferred.make<void>()
+    const state = yield* runningDetail(Effect.andThen(Deferred.await(response), Effect.fail("offline")))
+    const deletion = yield* issue(QR.remove(Course, "A"))
+    yield* Deferred.succeed(response, undefined)
+    yield* TestClock.adjust(1)
+    assert.deepStrictEqual(state(), ["Initial", 1])
+    deletion.failure()
+    yield* TestClock.adjust(1)
+    assert.deepStrictEqual(state(), ["Failure", 2])
+  }).pipe(Effect.provide(services)))
+
+it.effect("defers an invalidation that would restart a running watch during deletion", () =>
+  Effect.gen(function*() {
+    yield* Schedule.get({})
+    yield* TestClock.adjust(1001)
+    const state = yield* runningDetail(Effect.never)
+    const deletion = yield* issue(QR.remove(Course, "A"))
+    yield* Protected.invalidate(id)
+    yield* TestClock.adjust(1)
+    assert.deepStrictEqual(state(), ["Initial", 1])
+    deletion.success()
+    yield* TestClock.adjust(1)
+    assert.deepStrictEqual(state(), ["Failure", 2])
+  }).pipe(Effect.provide(services)))
+
+it.effect("does not restart a settled removal when an overlapping deletion fails", () =>
+  Effect.gen(function*() {
+    const state = yield* runningDetail(Effect.never)
+    const first = yield* issue(QR.remove(Course, "A"))
+    const second = yield* issue(QR.remove(Course, "A"))
+    second.success()
+    yield* TestClock.adjust(1)
+    assert.deepStrictEqual(state(), ["Failure", 2])
+    first.failure()
+    yield* TestClock.adjust(1)
+    assert.deepStrictEqual(state(), ["Failure", 2])
   }).pipe(Effect.provide(services)))

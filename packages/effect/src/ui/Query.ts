@@ -6624,7 +6624,7 @@ const buildCache = (
       (invalidation && isIdle(entry) ? idleBuild(entry) : undefined) ??
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
-    const held = hasLive(entry)
+    const held = hasLive(entry) || shared?.suspend(entry, fetch.trigger)
     // On release a held list walk restarts from its first page. A dropped append stays a held load more.
     if (!held || (entry.def.list !== undefined && !fetch.append)) {
       countRestart(entry)
