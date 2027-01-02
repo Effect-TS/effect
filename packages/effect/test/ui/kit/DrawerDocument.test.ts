@@ -219,17 +219,24 @@ const sized = (element: Element, width: number, height: number) => {
   })
 }
 
-const touch = (target: Element, type: string, x: number, y: number) => {
+const touch = (
+  target: Element,
+  type: string,
+  x: number,
+  y: number,
+  identifier = 1,
+  remaining?: ReadonlyArray<{ clientX: number; clientY: number; identifier: number; target: Element }>
+) => {
   time += 16
   const event = new Event(type, {
     bubbles: true,
     cancelable: true,
     composed: true
   })
-  const points = type === "touchend" || type === "touchcancel"
-    ? []
-    : [{ clientX: x, clientY: y, identifier: 1, target }]
+  const changed = [{ clientX: x, clientY: y, identifier, target }]
+  const points = remaining ?? (type === "touchend" || type === "touchcancel" ? [] : changed)
   Object.defineProperty(event, "touches", { value: points })
+  Object.defineProperty(event, "changedTouches", { value: changed })
   Object.defineProperty(event, "timeStamp", { value: time })
   retarget(event, target)
   target.dispatchEvent(event)
@@ -570,6 +577,63 @@ describe("Drawer in a document", { concurrent: false }, () => {
       yield* tick
       assert.include(root.model()!.events, "RequestedClose:outside-press")
       assert.isFalse(root.model()!.open)
+    }))
+
+  it.effect("finishes a modal area swipe when its touch release cannot reach the area", () =>
+    Effect.gen(function*() {
+      const root = yield* mount({ open: false, area: true })
+      const area = document.getElementById("area")!
+      touch(area, "touchstart", 10, 500)
+      touch(area, "touchmove", 10, 490)
+      yield* tick
+      sized(popup(), 300, 200)
+      touch(area, "touchmove", 10, 360)
+      assert.strictEqual(movement(), "60px")
+      assert.strictEqual(popup().style.getPropertyValue("transition"), "none")
+
+      // A second finger lifting must not complete the first finger's swipe.
+      touch(area, "touchend", 20, 400, 2, [{ clientX: 10, clientY: 360, identifier: 1, target: area }])
+      yield* tick
+      assert.isTrue(area.hasAttribute("data-swiping"))
+      assert.strictEqual(movement(), "60px")
+
+      // Model the modal's capture listener blocking a trusted release.
+      const stop = (event: Event) => event.stopPropagation()
+      document.addEventListener("touchend", stop, { capture: true })
+      try {
+        touch(area, "touchend", 10, 360)
+        yield* tick
+        assert.isTrue(root.model()!.open)
+        assert.isFalse(area.hasAttribute("data-swiping"))
+        assert.strictEqual(movement(), "0px")
+        assert.strictEqual(popup().style.getPropertyValue("transition"), "")
+      } finally {
+        document.removeEventListener("touchend", stop, { capture: true })
+      }
+    }))
+
+  it.effect("closes a short modal area swipe when its touch release is blocked", () =>
+    Effect.gen(function*() {
+      const root = yield* mount({ open: false, area: true })
+      const area = document.getElementById("area")!
+      touch(area, "touchstart", 10, 500)
+      touch(area, "touchmove", 10, 490)
+      yield* tick
+      sized(popup(), 300, 200)
+      time += 200
+      touch(area, "touchmove", 10, 480)
+      time += 200
+
+      const stop = (event: Event) => event.stopPropagation()
+      document.addEventListener("touchend", stop, { capture: true })
+      try {
+        touch(area, "touchend", 10, 480)
+        yield* tick
+        assert.include(root.model()!.events, "RequestedClose:swipe")
+        assert.isFalse(root.model()!.open)
+      } finally {
+        document.removeEventListener("touchend", stop, { capture: true })
+      }
     }))
 
   it.effect("scales the indent while a swipe runs and puts it back to 0", () =>
