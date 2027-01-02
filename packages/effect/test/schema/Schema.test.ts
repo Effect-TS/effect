@@ -4493,6 +4493,48 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  describe("withConstructorInput", () => {
+    const Url = Schema.URL.pipe(Schema.withConstructorInput(Schema.URLFromString))
+
+    it("should convert only while constructing", () => {
+      const schema = Schema.Struct({
+        a: Url,
+        b: Url.annotate({ title: "b" }).pipe(Schema.optionalKey)
+      })
+      const a = new URL("https://a.com")
+      const result = schema.make({ a, b: "https://b.com" })
+
+      strictEqual(result.a, a)
+      deepStrictEqual(result.b, new URL("https://b.com"))
+      throws(() => schema.make({ a: "invalid" }))
+      assertFalse(Schema.is(schema)({ a: "https://a.com" }))
+      assertTrue(Option.isNone(Schema.decodeUnknownOption(schema)({ a: "https://a.com" })))
+    })
+
+    it("should validate the converted value", () => {
+      const UserId = Schema.declare((u): u is string => typeof u === "string" && u.startsWith("user-")).pipe(
+        Schema.check(Schema.isMaxLength(6)),
+        Schema.withConstructorInput(Schema.Trim)
+      )
+
+      strictEqual(UserId.make(" user-1 "), "user-1")
+      throws(() => UserId.make("1"))
+      throws(() => UserId.make(" user-10 "))
+    })
+
+    it("should use the last codec", () => {
+      const schema = Url.pipe(Schema.withConstructorInput(
+        Schema.Number.pipe(Schema.decodeTo(Schema.URL, {
+          decode: SchemaGetter.transform((port) => new URL(`http://localhost:${port}`)),
+          encode: SchemaGetter.transform((url) => Number(url.port))
+        }))
+      ))
+
+      deepStrictEqual(schema.make(3000), new URL("http://localhost:3000"))
+      throws(() => schema.make("https://a.com" as never))
+    })
+  })
+
   describe("Record", () => {
     it("Record(String, Number)", async () => {
       const schema = Schema.Record(Schema.String, Schema.Number)

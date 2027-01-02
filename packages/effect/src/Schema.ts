@@ -5976,6 +5976,95 @@ export function withConstructorDefault<S extends Constraint & WithoutConstructor
     InternalMake.makeWrapper(SchemaAST.withConstructorDefault(schema.ast, defaultValue), schema)
 }
 /**
+ * Type-level representation returned by {@link withConstructorInput}.
+ *
+ * @stability stable
+ * @category constructors
+ * @since 4.3.0
+ */
+export interface withConstructorInput<S extends Constraint, From extends Constraint> extends
+  BottomLazy<
+    S["ast"],
+    withConstructorInput<S, From>,
+    S["~type.parameters"],
+    S["~type.mutability"],
+    S["~type.optionality"],
+    S["~type.constructor.default"],
+    S["~encoded.mutability"],
+    S["~encoded.optionality"]
+  >
+{
+  readonly "Type": S["Type"]
+  readonly "Encoded": S["Encoded"]
+  readonly "DecodingServices": S["DecodingServices"]
+  readonly "EncodingServices": S["EncodingServices"]
+  readonly "~type.make.in": S["Type"] | From["Encoded"]
+  readonly "~type.make": S["Type"] | From["Encoded"]
+  readonly "Iso": S["Iso"]
+  readonly schema: S
+}
+/**
+ * Lets `make*` also accept the encoded input of a codec for a declared type.
+ *
+ * **When to use**
+ *
+ * Use when a field holds a declared type, such as `URL`, and callers should be
+ * able to pass either an instance or its raw form to the constructor.
+ *
+ * **Details**
+ *
+ * Values that already belong to the declared type are kept as they are. Any
+ * other input is decoded with the codec, and the result is validated against
+ * the schema. Type guards, decoding, and encoding are unchanged.
+ *
+ * Only declarations without type parameters are supported. Applying the
+ * combinator again replaces the previous codec.
+ *
+ * **Gotchas**
+ *
+ * `make` throws when the codec decodes asynchronously. Use `makeEffect` instead.
+ *
+ * **Example** (Accepting a string for a URL field)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ *
+ * const Link = Schema.Struct({
+ *   url: Schema.URL.pipe(Schema.withConstructorInput(Schema.URLFromString))
+ * })
+ *
+ * Link.make({ url: "https://effect.website" }).url.hostname // => "effect.website"
+ *
+ * Schema.is(Link)({ url: "https://effect.website" }) // => false
+ * ```
+ *
+ * @see {@link withConstructorDefault} for supplying a value when the input is missing
+ *
+ * @stability stable
+ * @category constructors
+ * @since 4.3.0
+ */
+export function withConstructorInput<
+  S extends Constraint & { readonly ast: SchemaAST.Declaration; readonly "~type.parameters": readonly [] },
+  From extends Constraint & { readonly Type: S["Type"]; readonly DecodingServices: never }
+>(from: From) {
+  return (schema: S): withConstructorInput<S, From> => {
+    const { checks } = schema.ast
+    // Drop any previous conversion so that the last codec wins.
+    const base = SchemaAST.annotate(SchemaAST.replaceChecks(schema.ast, undefined), {
+      [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: undefined
+    })
+    const type = SchemaAST.toType(base)
+    const passthrough = SchemaTransformation.passthrough<any>()
+    const descriptor: SchemaAST.ConstructorDescriptor = {
+      isConstructed: SchemaParser._is(type),
+      link: new SchemaAST.Link(SchemaAST.decodeTo(from.ast, type, passthrough), passthrough)
+    }
+    const ast = SchemaAST.annotate(base, { [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: () => descriptor })
+    return InternalMake.makeWrapper(SchemaAST.replaceChecks(ast, checks), schema)
+  }
+}
+/**
  * Type-level representation returned by {@link withDecodingDefaultKey}.
  *
  * @stability stable
