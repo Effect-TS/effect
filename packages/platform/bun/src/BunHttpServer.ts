@@ -98,6 +98,11 @@ export type ServeOptions<R extends string> =
  * discarded. Queued messages remain readable in order, followed by a
  * `SocketError` wrapping a `SocketReadError`.
  *
+ * Writes wait while Bun holds outbound bytes that the client has not taken yet,
+ * and fail with a `SocketError` once the socket is closed. Frames are sent in
+ * order and at most one frame is buffered at a time, so a frame is never dropped
+ * for reaching `backpressureLimit`, even when it is larger than the limit.
+ *
  * **Gotchas**
  *
  * Inbound buffering is unbounded by default. Bun cannot pause a server
@@ -241,6 +246,10 @@ export const make = Effect.fnUntraced(
           })
           ws.data.closeError ??= error
           ws.data.onClose(ws.data.closeError)
+          ws.data.flushWrites()
+        },
+        drain(ws) {
+          ws.data.flushWrites()
         }
       }
     })
@@ -508,6 +517,77 @@ interface WebSocketContext {
   closeError: Socket.SocketError | undefined
   onMessage: () => void
   onClose: (error: Socket.SocketError) => void
+  flushWrites: () => void
+}
+
+interface PendingWrite {
+  readonly chunks: ReadonlyArray<Uint8Array | string | Socket.CloseEvent>
+  index: number
+  readonly resume: (effect: Effect.Effect<void, Socket.SocketError>) => void
+}
+
+const makeWriter = (ws: ServerWebSocket<WebSocketContext>, compressionThreshold: number): Socket.Writer => {
+  const pending: Array<PendingWrite> = []
+  let backpressured = false
+
+  // Returns undefined when the write has to wait for a drain.
+  function advance(write: PendingWrite): Effect.Effect<void, Socket.SocketError> | undefined {
+    try {
+      while (true) {
+        if (ws.data.closeError !== undefined) return Effect.fail(ws.data.closeError)
+        if (backpressured) return undefined
+        if (write.index === write.chunks.length) return Effect.void
+        const chunk = write.chunks[write.index++]
+        if (Socket.isCloseEvent(chunk)) {
+          ws.close(chunk.code, chunk.reason)
+          return Effect.void
+        }
+        const compress = chunk.length >= compressionThreshold
+        const status = typeof chunk === "string" ? ws.sendText(chunk, compress) : ws.sendBinary(chunk, compress)
+        if (status === -1) {
+          backpressured = true
+        } else if (status === 0 && chunk.length > 0) {
+          // Bun also returns 0 for empty frames, which it does send.
+          throw new globalThis.Error("Bun dropped the WebSocket frame")
+        }
+      }
+    } catch (cause) {
+      return Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) }))
+    }
+  }
+
+  // Sends waiting writes in order. Bun drops frames sent above
+  // `backpressureLimit`, and calls `drain` on any progress, so wait until
+  // nothing is buffered.
+  function flush() {
+    if (backpressured && ws.getBufferedAmount() === 0) backpressured = false
+    while (pending.length > 0) {
+      // Remove it first: closing the socket calls `flush` again synchronously.
+      const write = pending.shift()!
+      const result = advance(write)
+      if (result === undefined) {
+        pending.unshift(write)
+        return
+      }
+      write.resume(result)
+    }
+  }
+  ws.data.flushWrites = flush
+
+  const writeAll = (
+    chunks: ReadonlyArray<Uint8Array | string | Socket.CloseEvent>
+  ): Effect.Effect<void, Socket.SocketError> =>
+    Effect.callback((resume) => {
+      const write: PendingWrite = { chunks, index: 0, resume }
+      pending.push(write)
+      if (pending.length === 1) flush()
+      return Effect.sync(() => {
+        const index = pending.indexOf(write)
+        if (index !== -1) pending.splice(index, 1)
+      })
+    })
+
+  return { write: (chunk) => writeAll([chunk]), writeAll }
 }
 
 const formDecoder = new TextDecoder("utf-8", { ignoreBOM: true })
@@ -721,7 +801,8 @@ class BunServerRequest extends Inspectable.Class implements ServerRequest.HttpSe
           bufferedBytes: 0,
           closeError: undefined,
           onMessage: constVoid,
-          onClose: constVoid
+          onClose: constVoid,
+          flushWrites: constVoid
         }
       })
       if (!success) {
@@ -740,28 +821,7 @@ class BunServerRequest extends Inspectable.Class implements ServerRequest.HttpSe
       upgradedSources.add(this.source)
       const compressionThreshold = this.compressionThreshold
       resume(Effect.map(Deferred.await(deferred), (ws) => {
-        const write = (chunk: Uint8Array | string | Socket.CloseEvent) =>
-          Effect.sync(() => {
-            if (typeof chunk === "string") {
-              ws.sendText(chunk, chunk.length >= compressionThreshold)
-            } else if (Socket.isCloseEvent(chunk)) {
-              ws.close(chunk.code, chunk.reason)
-            } else {
-              ws.sendBinary(chunk, chunk.byteLength >= compressionThreshold)
-            }
-          })
-        const writeAll = (chunks: ReadonlyArray<Uint8Array | string>) =>
-          Effect.sync(() => {
-            for (let i = 0; i < chunks.length; i++) {
-              const chunk = chunks[i]
-              if (typeof chunk === "string") {
-                ws.sendText(chunk, chunk.length >= compressionThreshold)
-              } else {
-                ws.sendBinary(chunk, chunk.byteLength >= compressionThreshold)
-              }
-            }
-          })
-        const writer: Socket.Socket["writer"] = Effect.succeed({ write, writeAll })
+        const writer: Socket.Socket["writer"] = Effect.succeed(makeWriter(ws, compressionThreshold))
 
         const reader: Socket.Socket["reader"] = Effect.gen(function*() {
           const dispatcher = (yield* Scheduler.Scheduler).makeDispatcher()
