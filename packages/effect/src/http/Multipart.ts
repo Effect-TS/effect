@@ -27,6 +27,7 @@ import * as Option from "../Option.ts"
 import * as Path from "../Path.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
+import * as Result from "../Result.ts"
 import * as Schema from "../Schema.ts"
 import type { ParseOptions } from "../SchemaAST.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
@@ -561,13 +562,14 @@ export const makeChannel = <IE>(headers: Record<string, string>): Channel.Channe
           return Effect.void
         }),
         Effect.catchCause((cause) => {
-          if (Pull.isDoneCause(cause)) {
+          const done = Pull.filterDone(cause)
+          if (Result.isSuccess(done)) {
             if (!ended) {
               ended = true
               parser.end()
             }
           } else {
-            exit = Option.some(Exit.failCause(cause)) as any
+            exit = Option.some(Exit.failCause(done.failure)) as any
           }
           return Effect.void
         })

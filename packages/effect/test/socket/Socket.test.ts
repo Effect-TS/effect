@@ -332,30 +332,43 @@ describe("Socket", () => {
   })
 
   describe("toChannel", () => {
+    // an idle reader that only fails once its acquisition scope closes,
+    // which is the whole reason `toChannel` needs no per-pull race
+    const idleSocket = (write: Effect.Effect<void, Socket.SocketError>) =>
+      Socket.make({
+        reader: Effect.gen(function*() {
+          const closed = Latch.makeUnsafe(false)
+          yield* Effect.addFinalizer(() => closed.open)
+          return {
+            pull: Effect.andThen(
+              closed.await,
+              Effect.fail(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) }))
+            ),
+            upgrade: Socket.SocketUpgradeError.unsupported
+          }
+        }),
+        writer: Effect.succeed({ write: () => write, writeAll: () => write })
+      })
+
+    it.live("reports the defect of an upstream finalizer while a pull is suspended", () =>
+      Effect.gen(function*() {
+        const exit = yield* Stream.make("hello").pipe(
+          Stream.ensuring(Effect.die("finalizer")),
+          Stream.pipeThroughChannel(Socket.toChannel(idleSocket(Effect.void))),
+          Stream.runDrain,
+          Effect.timeout("1 second"),
+          Effect.exit
+        )
+
+        assert.deepStrictEqual(exit, Exit.die("finalizer"))
+      }))
+
     it.effect("reports a write failure while a pull is suspended", () =>
       Effect.gen(function*() {
         const writeError = new Socket.SocketError({
           reason: new Socket.SocketWriteError({ cause: new Error("write failed") })
         })
-        // an idle reader that only fails once its acquisition scope closes,
-        // which is the whole reason `toChannel` needs no per-pull race
-        const socket = Socket.make({
-          reader: Effect.gen(function*() {
-            const closed = Latch.makeUnsafe(false)
-            yield* Effect.addFinalizer(() => closed.open)
-            return {
-              pull: Effect.andThen(
-                closed.await,
-                Effect.fail(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) }))
-              ),
-              upgrade: Socket.SocketUpgradeError.unsupported
-            }
-          }),
-          writer: Effect.succeed({
-            write: () => Effect.fail(writeError),
-            writeAll: () => Effect.fail(writeError)
-          })
-        })
+        const socket = idleSocket(Effect.fail(writeError))
 
         const exit = yield* Stream.make("hello").pipe(
           Stream.encodeText,
