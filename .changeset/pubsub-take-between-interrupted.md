@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `PubSub` takes losing messages when interrupted, including those collected by `takeBetween` before reaching its minimum.
+Fix `PubSub.takeBetween` losing collected messages when interrupted before reaching its minimum.
