@@ -294,6 +294,24 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     const restored = await embedded.evaluate(() => presses)
     expect(restored.join() === "pointerdown,click", "The embedded document takes presses after close", { tag, restored })
   }
+
+  // Observe focus during each opening event, before a later frame can move it.
+  await touch.goto(url + "dialog.html?inPlaceSearch&holdExit")
+  const during = await touch.evaluateHandle(() => {
+    const focus = {}
+    addEventListener("keydown", (event) => {
+      if (event.key === "k") focus.shortcut = document.activeElement.id
+    })
+    addEventListener("click", () => (focus.tap = document.activeElement.id))
+    return focus
+  })
+  await touch.getByRole("textbox").press("Control+k")
+  await touch.keyboard.press("Escape")
+  // Wait for focus to leave Search while holdExit keeps the dialog mounted.
+  await touch.waitForFunction(() => document.activeElement.id !== "search")
+  await touch.getByText("Open").tap()
+  const ids = await during.jsonValue()
+  expect(ids.shortcut === "search" && ids.tap === "search", "Search has focus during Ctrl+K and the tap to reopen", ids)
   await touch.close()
 
   // A closed root hides where an event came from, so these need its own tree.

@@ -1265,6 +1265,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
         a: false,
         modal: true,
         topLayer: false,
+        autofocus: true,
         initialFocus: false
       })
       const page = byId("page")
