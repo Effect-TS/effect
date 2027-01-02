@@ -478,7 +478,14 @@ const watch = (
       running.handle = handle
       const fold = () => {
         const current = handle.patchedView()
-        if (current.result._tag !== "Initial") {
+        // A cold cache entry must clear a snapshot for the same args. Keep a
+        // snapshot for different args so `dropPrevious` still controls that view.
+        if (
+          current.result._tag !== "Initial" ||
+          (!running.marker.keyed &&
+            loaded().snapshotData((inst.results as componentQueries.Results | undefined)?.[marker.entry.name])
+                ?.argsKey === at.argsKey)
+        ) {
           send(current.result, current.patched, handle.more())
         }
       }

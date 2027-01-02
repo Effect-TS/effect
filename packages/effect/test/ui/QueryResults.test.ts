@@ -435,6 +435,57 @@ describe("Query results", () => {
     )
   })
 
+  for (const [pause, cached] of [["1 minute", true], ["6 minutes", false]] as const) {
+    it.effect(`reenabling a query after ${pause} reads the current cache entry`, () => {
+      const app = makeApp()
+      return run(
+        app.layer,
+        Effect.gen(function*() {
+          const root = yield* TestHost.mount(app.List, { cards: ["a:1"] })
+          yield* load
+          assert.strictEqual(root.text(), "a=Ann")
+
+          root.send(app.ListMessage.Set({ cards: ["a:"] }))
+          yield* TestHost.settle
+          assert.strictEqual(root.text(), "a=idle")
+          yield* TestClock.adjust(pause)
+          assert.strictEqual(root.entry(app.GetUser, { id: "1" }) !== undefined, cached)
+
+          app.db.names.set("1", "New")
+          root.send(app.ListMessage.Set({ cards: ["a:1"] }))
+          yield* TestHost.settle
+          assert.strictEqual(app.db.calls, 2)
+          assert.strictEqual(root.text(), cached ? "a=Ann…" : "a=loading")
+          yield* load
+          assert.strictEqual(root.text(), "a=New")
+        })
+      )
+    })
+  }
+
+  it.effect("reenabling a query does not keep a Failure discarded by the cache", () => {
+    const app = makeApp({ staleTime: 0 })
+    return run(
+      app.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(app.List, { cards: ["a:9"] })
+        yield* load
+        assert.strictEqual(root.text(), "a=failed")
+        root.send(app.ListMessage.Set({ cards: ["a:"] }))
+        yield* TestHost.settle
+        yield* TestClock.adjust("6 minutes")
+        assert.isUndefined(root.entry(app.GetUser, { id: "9" }))
+
+        app.db.names.set("9", "Recovered")
+        root.send(app.ListMessage.Set({ cards: ["a:9"] }))
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "a=loading")
+        yield* load
+        assert.strictEqual(root.text(), "a=Recovered")
+      })
+    )
+  })
+
   it.effect("two instances share one fetch", () => {
     const app = makeApp()
     return run(
