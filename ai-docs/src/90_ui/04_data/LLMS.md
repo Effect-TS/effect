@@ -4,9 +4,19 @@ A component lists the queries it shows in `queries`, and the runtime fetches
 and caches them. Fetched data stays in the query results, never in the Model.
 
 For `Query.Service` and `Query.InfiniteService`, set `staleTime` to a duration
-or a function such as `({ value }, args) => args.preview ? 0 : value.maxAgeMs`.
-The cache evaluates it once per Success. A list's value is the page array.
-Appending a page keeps the original freshness deadline.
+(which applies to Successes only) or a function `(result, args) => duration`.
+The cache evaluates the function once per settle. When the query has a typed
+error, `result` is `Success | Failure` — e.g.
+`(result, args) => result._tag === "Success" ? "5 minutes" : "10 seconds"` —
+and when `error` is omitted it narrows to `Success`. A list's Success value is
+the page array, and appending a page keeps the original freshness deadline;
+load more errors are separate from a stored Failure.
+
+While a typed Failure is fresh (even over a previous Success), remounts, host
+signals and prefetches skip the fetch, and `get` fails with the stored cause.
+Invalidate the entry to retry immediately. Polling and idle eviction still
+apply. With a positive constant `staleTime`, an unwatched failed prefetch still
+passes its bare Failure to the first watcher for that duration.
 
 By default, a stale watched query refetches when the app becomes visible or
 comes online. Set `refetchOnVisibility` or `refetchOnConnectivity` to `false`
