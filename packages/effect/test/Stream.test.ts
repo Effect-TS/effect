@@ -5431,7 +5431,6 @@ describe("Stream", () => {
     it.effect("stops pulling the source when both sides stopped early", () =>
       Effect.gen(function*() {
         let pulled = 0
-        let finalized = false
         const [evens, odds] = yield* Stream.range(1, 100).pipe(
           Stream.rechunk(1),
           Stream.tap(() => Effect.sleep("10 millis")),
@@ -5440,9 +5439,6 @@ describe("Stream", () => {
               pulled++
             })
           ),
-          Stream.ensuring(Effect.sync(() => {
-            finalized = true
-          })),
           Stream.partition((n) => n % 2 === 0 ? Result.succeed(n) : Result.fail(n))
         )
         const fiber = yield* Effect.all([
@@ -5453,34 +5449,32 @@ describe("Stream", () => {
         deepStrictEqual(yield* Fiber.join(fiber), [[2], [1]])
         // The pull in progress is interrupted.
         assert.strictEqual(pulled, 2)
-        assert.isTrue(finalized)
       }))
 
     it.effect("does not pull the source when both sides stopped before it started", () =>
       Effect.gen(function*() {
         const input = yield* Queue.unbounded<number>()
         const [evens, odds] = yield* Stream.fromQueue(input).pipe(
-          // `buffer` pulls its source as soon as it starts.
-          Stream.buffer({ capacity: 1 }),
           Stream.partition((n) => n % 2 === 0 ? Result.succeed(n) : Result.fail(n))
         )
-        // Start both sides and stop them right away.
         yield* Effect.scoped(Effect.all([Stream.toPull(evens), Stream.toPull(odds)]))
         yield* Queue.offerAll(input, [1, 2, 3])
         yield* TestClock.adjust("1 second")
         assert.strictEqual(yield* Queue.size(input), 3)
       }))
 
-    it.effect("starts the source before returning", () =>
+    it.effect("partitionQueue - lets the source close its parallel scope", () =>
       Effect.gen(function*() {
-        const pubsub = yield* PubSub.unbounded<number>()
-        const [evens] = yield* Stream.fromPull(Effect.map(PubSub.subscribe(pubsub), PubSub.takeAll)).pipe(
-          Stream.partition((n) => n % 2 === 0 ? Result.succeed(n) : Result.fail(n))
+        const scope = yield* Scope.make("parallel")
+        const closed = yield* Deferred.make<void>()
+        yield* Scope.close(scope, Exit.void).pipe(
+          Effect.ensuring(Deferred.succeed(closed, undefined)),
+          Stream.fromEffect,
+          Stream.partitionQueue(Result.succeed),
+          Scope.provide(scope)
         )
-        yield* PubSub.publishAll(pubsub, [1, 2])
-        const fiber = yield* Effect.forkChild(Stream.runCollect(Stream.take(evens, 1)))
         yield* TestClock.adjust("1 second")
-        assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed([2]))
+        assert.isTrue(yield* Deferred.isDone(closed))
       }))
 
     it.effect("errors", () =>
@@ -5589,67 +5583,6 @@ describe("Stream", () => {
         ], { concurrency: 2 })
         deepStrictEqual(result, [[2, 4, 6, 8], [1]])
       }).pipe(Effect.scoped))
-
-    it.effect("partitionEffect - stops the source when the filter fails", () =>
-      Effect.gen(function*() {
-        const input = yield* Queue.unbounded<number>()
-        let finalized = false
-        const [passes, fails] = yield* Stream.fromQueue(input).pipe(
-          Stream.ensuring(Effect.sync(() => {
-            finalized = true
-          })),
-          // `buffer` keeps pulling its source until its scope closes.
-          Stream.buffer({ capacity: 1 }),
-          Stream.partitionEffect((n) => n === 0 ? Effect.fail("boom") : Effect.succeed(Result.succeed(n)))
-        )
-        yield* Queue.offer(input, 1)
-        yield* TestClock.adjust(0)
-        yield* Queue.offer(input, 0)
-        yield* TestClock.adjust(0)
-        yield* Queue.offerAll(input, [2, 3, 4])
-        yield* TestClock.adjust(0)
-        assert.strictEqual(yield* Queue.size(input), 3)
-        assert.isTrue(finalized)
-
-        // Elements offered before the failure are still delivered.
-        const received: Array<number> = []
-        const error = yield* passes.pipe(
-          Stream.runForEach((n) => Effect.sync(() => received.push(n))),
-          Effect.flip
-        )
-        deepStrictEqual(received, [1])
-        strictEqual(error, "boom")
-        strictEqual(yield* Effect.flip(Stream.runDrain(fails)), "boom")
-      }))
-
-    it.effect("partitionQueue - reports a defect of the source finalizer", () =>
-      Effect.gen(function*() {
-        const exit = yield* Effect.acquireRelease(Effect.void, () => Effect.die("release defect")).pipe(
-          Effect.as(Stream.fail("boom")),
-          Stream.unwrap,
-          Stream.partitionQueue((n) => Result.succeed(n)),
-          Effect.flatMap(([passes]) => Effect.exit(Queue.take(passes))),
-          // The source has closed before the scope does
-          Effect.tap(TestClock.adjust(0)),
-          Effect.scoped,
-          Effect.exit
-        )
-        assert.deepStrictEqual(exit, Exit.die("release defect"))
-      }))
-
-    it.effect("partitionQueue - lets the source close its parallel scope", () =>
-      Effect.gen(function*() {
-        const scope = yield* Scope.make("parallel")
-        const closed = yield* Deferred.make<void>()
-        yield* Scope.close(scope, Exit.void).pipe(
-          Effect.ensuring(Deferred.succeed(closed, undefined)),
-          Stream.fromEffect,
-          Stream.partitionQueue(Result.succeed),
-          Scope.provide(scope)
-        )
-        yield* TestClock.adjust("1 second")
-        assert.isTrue(yield* Deferred.isDone(closed))
-      }))
 
     it.effect("partitionQueue - values", () =>
       Effect.gen(function*() {

@@ -48,7 +48,6 @@ import type * as Filter from "./Filter.ts"
 import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity } from "./Function.ts"
 import type { TypeLambda } from "./HKT.ts"
-import { makeSource } from "./internal/channel.ts"
 import * as Count from "./internal/count.ts"
 import * as internalExecutionPlan from "./internal/executionPlan.ts"
 import * as internal from "./internal/stream.ts"
@@ -4541,65 +4540,59 @@ export const partitionQueue: {
       R | Scope.Scope
     > {
       const scope = yield* Effect.scope
-      const source = yield* makeSource(scope)
+      const pull = yield* Channel.toPullScoped(self.channel, scope)
       const capacity = options?.capacity === "unbounded" ? undefined : options?.capacity ?? DefaultChunkSize
       const passes = yield* Queue.make<Pass, E | Cause.Done>({ capacity })
       const fails = yield* Queue.make<Fail, E | Cause.Done>({ capacity })
 
-      // Stop the source once both sides have stopped. One side stopping must not
-      // end the other. A source that ends by itself keeps its scope open, as the
-      // consumers can still use its resources.
-      //
-      // This has to wait before the source starts, as starting it can already
-      // pull, and both sides can stop before the fiber below runs.
-      let ended = false
-      yield* Effect.exit(Queue.await(passes)).pipe(
-        Effect.andThen(Effect.exit(Queue.await(fails))),
-        Effect.map(() => ended ? undefined : source.stopUnsafe(Exit.interrupt())),
-        Effect.forkIn(scope, { startImmediately: true })
-      )
-
-      const pull = yield* source.start(Channel.toPullScoped(self.channel, source.scope))
-
-      yield* Effect.gen(function*() {
-        while (true) {
-          const chunk = yield* pull
-          const excluded: Array<Fail> = []
-          const satisfying: Array<Pass> = []
-          for (let i = 0; i < chunk.length; i++) {
-            const result = filter(chunk[i] as NoInfer<A>)
-            if (Result.isFailure(result)) {
-              excluded.push(result.failure)
-            } else {
-              satisfying.push(result.success)
+      yield* Effect.withFiber((fiber) =>
+        Effect.gen(function*() {
+          if (passes.state._tag !== "Open" && fails.state._tag !== "Open") return
+          yield* Effect.andThen(
+            Effect.exit(Queue.await(passes)),
+            Effect.exit(Queue.await(fails))
+          ).pipe(
+            Effect.andThen(Effect.sync(() => {
+              fiber.interruptUnsafe()
+            })),
+            Effect.forkChild({ startImmediately: true })
+          )
+          // One side stopping must not end the other.
+          while (passes.state._tag === "Open" || fails.state._tag === "Open") {
+            const chunk = yield* pull
+            const excluded: Array<Fail> = []
+            const satisfying: Array<Pass> = []
+            for (let i = 0; i < chunk.length; i++) {
+              const result = filter(chunk[i] as NoInfer<A>)
+              if (Result.isFailure(result)) {
+                excluded.push(result.failure)
+              } else {
+                satisfying.push(result.success)
+              }
             }
-          }
-          let passFiber: Fiber.Fiber<any> | undefined = undefined
-          if (satisfying.length > 0) {
-            const leftover = Queue.offerAllUnsafe(passes, satisfying)
-            if (leftover.length > 0) {
-              passFiber = yield* Effect.forkChild(Queue.offerAll(passes, leftover))
+            let passFiber: Fiber.Fiber<any> | undefined = undefined
+            if (satisfying.length > 0) {
+              const leftover = Queue.offerAllUnsafe(passes, satisfying)
+              if (leftover.length > 0) {
+                passFiber = yield* Effect.forkChild(Queue.offerAll(passes, leftover))
+              }
             }
-          }
-          if (excluded.length > 0) {
-            const leftover = Queue.offerAllUnsafe(fails, excluded)
-            if (leftover.length > 0) {
-              yield* Queue.offerAll(fails, leftover)
+            if (excluded.length > 0) {
+              const leftover = Queue.offerAllUnsafe(fails, excluded)
+              if (leftover.length > 0) {
+                yield* Queue.offerAll(fails, leftover)
+              }
             }
+            if (passFiber) yield* Fiber.join(passFiber)
           }
-          if (passFiber) yield* Fiber.join(passFiber)
-        }
-      }).pipe(
+        })
+      ).pipe(
         Effect.onError((cause) => {
-          ended = true
           Queue.failCauseUnsafe(passes, cause)
           Queue.failCauseUnsafe(fails, cause)
-          // Stop what the source still runs in the background, without waiting for
-          // the consumers.
-          if (!Pull.isDoneCause(cause)) source.stopUnsafe(Exit.failCause(cause))
           return Effect.void
         }),
-        (effect) => source.fork(effect, scope)
+        Effect.forkIn(scope)
       )
 
       return [passes, fails]
@@ -12433,11 +12426,6 @@ export const toQueue: {
 /**
  * Runs the stream, offering each element to the provided queue and ending it
  * with `Cause.Done` when the stream completes.
- *
- * **Details**
- *
- * If something else ends, fails or shuts down the queue first, the stream is no
- * longer pulled. A pull already in progress is not interrupted.
  *
  * **Example** (Running a stream into a queue)
  *

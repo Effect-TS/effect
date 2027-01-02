@@ -604,7 +604,6 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   declare _autoYielded: boolean
   declare _running: boolean
   declare _deferredInterrupt: boolean
-  // The fiber that waits for this one before it exits. Unset for detached fibers.
   declare _parent: FiberImpl<any, any> | undefined
   declare _asyncContext: AsyncContext | undefined
 
@@ -940,35 +939,6 @@ const fiberInterruptChildren = <A, E>(fiber: FiberImpl<A, E>, exit: Exit.Exit<A,
     return undefined
   }
   return flatMap(fiberInterruptAll(fiber._children), () => exit)
-}
-
-/**
- * The running children of a fiber, or `undefined` if it has none.
- *
- * @internal
- */
-export const fiberChildren = (fiber: Fiber.Fiber<any, any>): ReadonlySet<Fiber.Fiber<any, any>> | undefined => {
-  const children = (fiber as FiberImpl<any, any>)._children
-  return children !== undefined && children.size > 0 ? children : undefined
-}
-
-/**
- * Whether a fiber is one of `fibers`, or one that they wait for before they
- * exit: their children, and the fibers of races, concurrent loops and parallel
- * finalizers.
- *
- * @internal
- */
-export const fiberIsWithin = (
-  fiber: Fiber.Fiber<any, any>,
-  fibers: ReadonlySet<Fiber.Fiber<any, any>>
-): boolean => {
-  let current: FiberImpl | undefined = fiber as FiberImpl
-  while (current !== undefined) {
-    if (fibers.has(current)) return true
-    current = current._parent
-  }
-  return false
 }
 
 /** @internal */
@@ -1910,7 +1880,6 @@ export const raceAll = <Eff extends Effect.Effect<any, any, any>>(
         // Register the fiber before it runs, so a race it settles during its
         // first step interrupts it.
         const fiber = new FiberImpl(parent.context)
-        fiber._parent = parent as FiberImpl
         fibers.add(fiber)
         fiber.addObserver((exit) => {
           fibers.delete(fiber)
@@ -1951,7 +1920,6 @@ export const raceAllFirst = <Eff extends Effect.Effect<any, any, any>>(
         // Register the fiber before it runs, so a race it settles during its
         // first step interrupts it.
         const fiber = new FiberImpl(parent.context)
-        fiber._parent = parent as FiberImpl
         fibers.add(fiber)
         fiber.addObserver((exit) => {
           fibers.delete(fiber)
@@ -4230,7 +4198,7 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
       if (eff != null && effectIsExit(eff)) {
         exits.push(eff)
       } else {
-        const fiber = forkUnsafe(parent, eff, true, "awaited", "inherit")
+        const fiber = forkUnsafe(parent, eff, true, true, "inherit")
         fibers.push(fiber)
         exits.push(fiber)
       }
@@ -5410,7 +5378,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
             }
             // The mapper may have failed a sibling before returning this effect.
             if (terminal) break
-            const fiber = forkUnsafe(parent, eff, true, "awaited", "inherit")
+            const fiber = forkUnsafe(parent, eff, true, true, "inherit")
             if (fiber._exit) {
               record(item, fiber._exit, i)
               continue
@@ -5788,18 +5756,15 @@ export const forkUnsafe = <FA, FE, A, E, R>(
   parent: Fiber.Fiber<FA, FE>,
   effect: Effect.Effect<A, E, R>,
   immediate = false,
-  // "awaited" is for a fiber that the parent waits for by itself. It is not one of
-  // its children, but still linked to it, so that cleanup run by the fiber can
-  // tell that waiting for the parent would deadlock.
-  daemon: boolean | "awaited" = false,
+  daemon = false,
   uninterruptible: boolean | "inherit" = false
 ): FiberImpl<A, E> => {
   const parentRuntime = parent as FiberImpl<FA, FE>
   const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible
   const child = new FiberImpl<A, E>(parentRuntime.context, interruptible, parentRuntime)
-  if (daemon !== true) {
+  if (!daemon) {
+    parentRuntime.children().add(child)
     child._parent = parentRuntime
-    if (!daemon) parentRuntime.children().add(child)
   }
   if (immediate) {
     child.evaluate(effect as any)
