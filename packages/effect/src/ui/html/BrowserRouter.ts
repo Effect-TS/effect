@@ -42,8 +42,9 @@
  * also from another document or after a reload, unless the reader interacts
  * first. Positions are kept in `sessionStorage`, under a key the router adds
  * to each entry's `history.state`. If loading web fonts leave the page too
- * short to reach a saved position, it is restored again once they load,
- * unless the reader, the page or a navigation moves on.
+ * short to reach a saved position, it is restored again once they load. A
+ * reloaded page that is still receiving streamed query results also retries
+ * as its content grows. Both stop if the reader, page or navigation moves on.
  * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
@@ -138,6 +139,7 @@ import * as services from "../internal/services.ts"
 import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
 import * as Router from "../Router.ts"
+import * as markers from "./internal/markers.ts"
 import * as submit from "./internal/submit.ts"
 
 /**
@@ -377,9 +379,9 @@ const make = (
       if (element !== null) element.scrollIntoView()
       else window.scrollTo(0, 0)
     }
-    /** Stops a scroll waiting for the page: a late initial `#hash` target, or a restore web fonts held short. */
+    /** Stops a scroll waiting for the page: a late initial `#hash` target, or a restore held short by fonts or streamed rows. */
     let stopPending = () => {}
-    /** Stops a restore web fonts held short, which leaving its entry makes obsolete. */
+    /** Stops a restore held short, which leaving its entry makes obsolete. */
     let stopRestoring = () => {}
     /** Calls `stop` on the reader's first input, until `signal` aborts. */
     const stopOnInput = (stop: () => void, signal: AbortSignal) => {
@@ -390,33 +392,60 @@ const make = (
     /** Whether `value` lies between `a` and `b`, give or take a pixel. */
     const between = (value: number, a: number, b: number) => value >= Math.min(a, b) - 1 && value <= Math.max(a, b) + 1
     /**
-     * Scrolls to a saved position. While web fonts load, fallback fonts can
-     * leave the page too short to reach it, so scroll there again once they
-     * have loaded, unless the reader, the page or a navigation moved on.
+     * Scrolls to a saved position. While web fonts load or a streamed document
+     * renders its late results, its height may not reach that position yet.
      */
-    const restoreScroll = (saved: { readonly x: number; readonly y: number } | undefined) => {
+    const restoreScroll = (saved: Position | undefined, reloading = false) => {
       const x = saved?.x ?? 0
       const y = saved?.y ?? 0
       window.scrollTo(x, y)
-      const fonts = document.fonts as FontFaceSet | undefined
-      if (fonts?.status !== "loading") return
       const fromX = window.scrollX
       const fromY = window.scrollY
-      if (between(fromX, x, x) && between(fromY, y, y)) return
+      const reached = () => between(window.scrollX, x, x) && between(window.scrollY, y, y)
+      if (reached()) return
+      const fonts = document.fonts as FontFaceSet | undefined
+      const waitingForFonts = fonts?.status === "loading"
+      const hasLateResults = () => document.querySelector(`script[${markers.late}]`) !== null
+      let waitingForRows = reloading && (document.readyState === "loading" || hasLateResults())
+      if (!waitingForFonts && !waitingForRows) return
       const expected = router.location()
       const listening = new view.AbortController()
-      const stop = () => listening.abort()
+      let observer: MutationObserver | undefined
+      const stop = () => {
+        observer?.disconnect()
+        listening.abort()
+      }
       stopPending = stopRestoring = stop
       stopOnInput(stop, listening.signal)
       // Anything else that scrolls outside the clamped and saved positions moved on, even if it comes back.
       const inRange = () => between(window.scrollX, fromX, x) && between(window.scrollY, fromY, y)
       window.addEventListener("scroll", () => inRange() || stop(), { passive: true, signal: listening.signal })
-      fonts.ready.then(() => {
+      const retry = () => {
         if (listening.signal.aborted) return
-        stop()
-        // A scroll whose event is still queued counts too.
-        if (router.location() === expected && inRange()) window.scrollTo(x, y)
-      }, stop)
+        if (router.location() !== expected || !inRange()) return stop()
+        window.scrollTo(x, y)
+        if (reached()) stop()
+      }
+      if (waitingForRows) {
+        observer = new view.MutationObserver(retry)
+        observer.observe(document.body, { childList: true, characterData: true, subtree: true })
+        // A plain document still parsing may have no streamed results at all.
+        document.addEventListener("readystatechange", () => {
+          if (document.readyState === "loading" || hasLateResults()) return
+          retry()
+          waitingForRows = false
+          observer?.disconnect()
+          if (fonts?.status !== "loading") stop()
+        }, { signal: listening.signal })
+      }
+      if (waitingForFonts) {
+        fonts.ready.then(() => {
+          retry()
+          if (!waitingForRows) stop()
+        }, () => {
+          if (!waitingForRows) stop()
+        })
+      }
     }
     if (scroll) {
       if ("scrollRestoration" in history) {
@@ -489,7 +518,7 @@ const make = (
       dropReloaded()
       // Keep waiting for a late initial hash target until a navigation settles.
       if (action !== "initial") stopPending()
-      if (!settled.scroll && restored !== undefined) restoreScroll(restored)
+      if (!settled.scroll && restored !== undefined) restoreScroll(restored, action === "initial")
       if (settled.quiet) {
         if (shouldScroll) restoreScroll(popped?.position)
         return
