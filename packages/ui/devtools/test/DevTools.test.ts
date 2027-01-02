@@ -231,12 +231,17 @@ describe("DevTools overlay", { concurrent: false }, () => {
     Effect.gen(function*() {
       const count = Atom.make(0)
       const registry = AtomRegistry.make()
+      // LayerPending separates the reader's mount from its first shared binding.
       const Reader = Html.component({
         name: "Reader",
         model: Schema.Null,
         message: Schema.Never,
         reads: { count: UiAtom.share(count, { name: "Count", schema: Schema.Number }) }
-      }).make({ init: () => null, update: ($) => $.model, view: (h) => h.output(String(h.reads.count)) })
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.output(String(h.reads.count))
+      }).pipe(Component.provide(Layer.effectDiscard(Effect.never)))
       const app = document.body.appendChild(document.createElement("div"))
       yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
       // The inert copy doesn't build this Layer and has no registry to read.
@@ -250,7 +255,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
         update: () => true,
         view: (h, open) => open ? Reader(h, { key: "reader" }) : h.button.on("click", Message.Opened()).children("Open")
       }).pipe(Component.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry)))
-      const services = yield* Layer.build(DevTools.layer({ size: 6 }))
+      const services = yield* Layer.build(DevTools.layer({ size: 7 }))
       yield* BrowserHost.mountEffect(Live, {}, app).pipe(Effect.provide(services))
       yield* settle
       yield* click(app.querySelector("button")!)
@@ -258,6 +263,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
       for (const value of [1, 2, 3]) {
         registry.set(count, value)
         yield* settle
+        assert.strictEqual(app.querySelector("output")?.textContent, String(value))
       }
       const root = overlay()
       yield* open(root)
@@ -277,6 +283,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
       registry.set(count, 4)
       registry.set(count, 5)
       registry.set(count, 6)
+      registry.set(count, 7)
       yield* settle
       yield* click(oldest(root, /SharedChanged/))
       assert.strictEqual(shown(), "1")

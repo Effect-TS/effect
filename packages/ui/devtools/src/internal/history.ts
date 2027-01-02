@@ -219,19 +219,34 @@ const makeSession = (size: number) => {
       apply(states, entry, reads)
       reads.apply(entry)
     }
-    // A bind logs its source openings and releases before the reader's
-    // binding. Complete just that group when selecting a mount or source.
     const selected = entries.get(seq)
-    if (selected?._tag === "Mounted" || selected !== undefined && bindingStep(selected)) {
+    // Layers, init commands and hosted providers can log before the reader
+    // binds. Only borrow its first binding and the sources opened for it.
+    if (selected?._tag === "Mounted" || selected?._tag === "LayerPending" && selected.status === "Pending") {
+      for (let next = seq + 1; next <= last; next++) {
+        const entry = entries.get(next)
+        if (entry === undefined) break
+        if (!("instance" in entry) || entry.instance !== selected.instance) continue
+        if (entry._tag === "SharedBound") {
+          for (const source of Object.values(entry.sources)) {
+            if (source <= seq) continue
+            const opened = entries.get(source)
+            if (opened?._tag === "SharedChanged") reads.apply(opened)
+          }
+          reads.apply(entry)
+          break
+        }
+        if (keyOf(entry) !== undefined || entry._tag === "Unmounted" || entry._tag === "Failed") break
+      }
+    } else if (selected !== undefined && bindingStep(selected)) {
+      // A bind logs its source openings and releases before the binding.
       let next = seq + 1
       let entry = entries.get(next)
       while (entry !== undefined && bindingStep(entry)) {
         reads.apply(entry)
         entry = entries.get(++next)
       }
-      if (entry?._tag === "SharedBound" && (selected._tag !== "Mounted" || selected.instance === entry.instance)) {
-        reads.apply(entry)
-      }
+      if (entry?._tag === "SharedBound") reads.apply(entry)
     }
     return { states, reads }
   }
