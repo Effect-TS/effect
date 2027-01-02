@@ -709,7 +709,7 @@ describe("DenoHttpServer", () => {
         "/",
         Effect.flatMap(Effect.currentSpan, (_) => HttpServerResponse.json({ spanId: _.spanId, parent: _.parent }))
       ).pipe(HttpRouter.serve, Layer.build)
-      const requestSpan = yield* Effect.makeSpan("client request")
+      let requestSpan: Tracer.NativeSpan | undefined
       const body = yield* HttpClient.get("/").pipe(
         Effect.flatMap((response) => response.json),
         Effect.provideService(
@@ -721,6 +721,7 @@ describe("DenoHttpServer", () => {
               assert(options.parent._tag === "Some")
               if (options.parent.value._tag !== "Span") throw new Error("Expected span parent")
               assert.strictEqual(options.parent.value.name, "request parent")
+              requestSpan = new Tracer.NativeSpan(options)
               return requestSpan
             }
           })
@@ -729,6 +730,7 @@ describe("DenoHttpServer", () => {
         Effect.repeat({ times: 2 })
       )
       assert.strictEqual((body as any).parent._tag, "Some")
+      assert(requestSpan !== undefined)
       assert.strictEqual((body as any).parent.value.spanId, requestSpan.spanId)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 

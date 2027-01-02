@@ -27,6 +27,7 @@ import * as HttpClient from "../http/HttpClient.ts"
 import { HttpClientErrorSchema } from "../http/HttpClientError.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import * as HttpClientResponse from "../http/HttpClientResponse.ts"
+import { propagatedSpan } from "../internal/effect.ts"
 import * as InternalRecord from "../internal/record.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
@@ -309,7 +310,8 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any, E, const Flatten extend
     if (disableTracing || !fiber.cache.tracerEnabled || fiber.getRef(Tracer.DisablePropagation)) return undefined
     const span = clientSpan ?? fiber.cache.span
     if (!span || Context.get(span.annotations, Tracer.DisablePropagation)) return undefined
-    return { traceId: span.traceId, spanId: span.spanId, sampled: span.sampled }
+    const propagated = propagatedSpan(span)
+    return propagated && { traceId: propagated.traceId, spanId: propagated.spanId, sampled: propagated.sampled }
   }
 
   const onRequest = (rpc: Rpc.AnyWithProps) => {

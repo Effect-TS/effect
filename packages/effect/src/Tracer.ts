@@ -685,6 +685,12 @@ export const Tracer: Context.Reference<Tracer> = Context.Reference<Tracer>(Trace
  * that no tracing backend is installed and skip work that only a backend could
  * observe, such as recording span attributes.
  *
+ * `HttpClient` and `RpcClient` do not send the identifiers of spans created
+ * while this is the active tracer, because nothing reports those spans. They
+ * send the nearest reported or external ancestor instead, if there is one. To
+ * send the identifiers anyway, install a tracer that creates in-memory spans:
+ * `Tracer.make({ span: (options) => new Tracer.NativeSpan(options) })`.
+ *
  * @stability stable
  * @category references
  * @since 4.0.0
@@ -729,6 +735,8 @@ export class NativeSpan implements Span {
   _spanId: string | undefined = undefined
   _attributes: Map<string, unknown> | undefined = undefined
   _events: Array<[name: string, startTime: bigint, attributes: Record<string, unknown>]> | undefined = undefined
+  /** @internal */
+  _unreported: boolean = false
 
   constructor(options: {
     readonly name: string

@@ -13,7 +13,7 @@
  * @since 4.0.0
  */
 import * as Context from "../Context.ts"
-import { filterDisablePropagation } from "../internal/effect.ts"
+import { propagatedSpan } from "../internal/effect.ts"
 import * as Option from "../Option.ts"
 import * as Str from "../String.ts"
 import * as Tracer from "../Tracer.ts"
@@ -43,18 +43,19 @@ export interface FromHeaders {
  * The generated headers include both compact B3 (`b3`) and W3C `traceparent`
  * formats.
  *
- * A span created with `Tracer.DisablePropagation` is encoded as its nearest
- * propagating ancestor. When it has none, the headers are empty.
+ * A span created with `Tracer.DisablePropagation`, or while no `Tracer` is
+ * installed, is encoded as its nearest propagating ancestor. When it has none,
+ * the headers are empty.
  *
  * @stability unstable
  * @category encoding
  * @since 4.0.0
  */
 export const toHeaders = (span: Tracer.Span): Headers.Headers => {
-  const propagated = filterDisablePropagation(span)
-  if (Option.isNone(propagated)) return Headers.empty
-  const { sampled, spanId, traceId } = propagated.value
-  const parent = propagated.value._tag === "Span" ? Option.getOrUndefined(propagated.value.parent) : undefined
+  const propagated = propagatedSpan(span)
+  if (propagated === undefined) return Headers.empty
+  const { sampled, spanId, traceId } = propagated
+  const parent = propagated._tag === "Span" ? Option.getOrUndefined(propagated.parent) : undefined
   return Headers.fromRecordUnsafe({
     b3: `${traceId}-${spanId}-${sampled ? "1" : "0"}${parent === undefined ? "" : `-${parent.spanId}`}`,
     traceparent: `00-${traceId.padStart(32, "0")}-${spanId}-${sampled ? "01" : "00"}`

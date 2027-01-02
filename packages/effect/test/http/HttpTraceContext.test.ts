@@ -103,7 +103,7 @@ describe("HttpTraceContext", () => {
         strictEqual(headers.traceparent, `00-0000000000000000463ac35c9f6413ad-${span.spanId}-01`)
         strictEqual(headers.b3, `463ac35c9f6413ad-${span.spanId}-1-${spanId}`)
         strictEqual(span.traceId, "463ac35c9f6413ad")
-      }))
+      }).pipe(Effect.withTracer(Tracer.make({ span: (options) => new Tracer.NativeSpan(options) }))))
 
     it.effect("encodes a DisablePropagation span as its nearest propagating ancestor", () =>
       Effect.gen(function*() {
