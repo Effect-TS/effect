@@ -1263,6 +1263,67 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.isUndefined(router.location().mask)
     }))
 
+  /** The reloaded document initially cannot reach its saved position while streamed rows are pending. */
+  const reloadWhileRowsArrive = Effect.gen(function*() {
+    const reload = yield* reloader
+    window.history.replaceState(null, "", "/")
+    yield* reload
+    window.scrollTo(0, 2000)
+    let maxY = 0
+    const scrollTo = window.scrollTo.bind(window)
+    const clamp = vi.spyOn(window, "scrollTo").mockImplementation(
+      ((x: number, y: number) => scrollTo(x, Math.min(y, maxY))) as typeof window.scrollTo
+    )
+    const script = document.body.appendChild(document.createElement("script"))
+    script.type = "application/json"
+    script.setAttribute("data-eui-late", "0")
+    const rows = document.body.appendChild(document.createElement("div"))
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        clamp.mockRestore()
+        script.remove()
+        rows.remove()
+      })
+    )
+    const { router } = yield* reload
+    const grow = (height: number) => {
+      maxY = height
+      rows.appendChild(document.createElement("p"))
+      return tick
+    }
+    return { router, grow, clamp }
+  })
+
+  it.effect("restores a reload as late rows make the saved position reachable", () =>
+    Effect.gen(function*() {
+      const { grow, clamp } = yield* reloadWhileRowsArrive
+      expect(window.scrollY).toBe(0)
+      yield* grow(1000)
+      expect(window.scrollY).toBe(1000)
+      yield* grow(3000)
+      expect(window.scrollY).toBe(2000)
+      const calls = clamp.mock.calls.length
+      yield* grow(4000)
+      expect(clamp.mock.calls.length).toBe(calls)
+    }).pipe(Effect.scoped))
+
+  it.effect("does not restore a late reload after the reader interacts", () =>
+    Effect.gen(function*() {
+      const { grow } = yield* reloadWhileRowsArrive
+      window.dispatchEvent(new Event("wheel"))
+      yield* grow(3000)
+      expect(window.scrollY).toBe(0)
+    }).pipe(Effect.scoped))
+
+  it.effect("does not restore a late reload after navigating away", () =>
+    Effect.gen(function*() {
+      const { router, grow } = yield* reloadWhileRowsArrive
+      yield* router.navigate("/people/1")
+      yield* tick
+      yield* grow(3000)
+      expect(window.scrollY).toBe(0)
+    }).pipe(Effect.scoped))
+
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
     Effect.gen(function*() {
       const reload = yield* reloader
