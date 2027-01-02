@@ -4541,18 +4541,26 @@ export const partitionQueue: {
     > {
       const scope = yield* Effect.scope
       const sourceScope = yield* Scope.fork(scope)
-      const pull = yield* Channel.toPullScoped(self.channel, sourceScope)
       const capacity = options?.capacity === "unbounded" ? undefined : options?.capacity ?? DefaultChunkSize
       const passes = yield* Queue.make<Pass, E | Cause.Done>({ capacity })
       const fails = yield* Queue.make<Fail, E | Cause.Done>({ capacity })
 
       // Stop the source once both sides have stopped. One side stopping must not
-      // end the other.
-      const stopped = Effect.andThen(
-        Effect.exit(Queue.await(passes)),
-        Effect.exit(Queue.await(fails))
+      // end the other. A source that ends by itself keeps its scope open, as the
+      // consumers can still use its resources.
+      //
+      // This has to wait before the source starts, as starting it can already
+      // pull, and both sides can stop before the fiber below runs.
+      let ended = false
+      yield* Effect.exit(Queue.await(passes)).pipe(
+        Effect.andThen(Effect.exit(Queue.await(fails))),
+        Effect.flatMap(() => ended ? Effect.void : Scope.close(sourceScope, Exit.interrupt())),
+        Effect.forkIn(scope, { startImmediately: true })
       )
-      const run = Effect.gen(function*() {
+
+      const pull = yield* Channel.toPullScoped(self.channel, sourceScope)
+
+      yield* Effect.gen(function*() {
         while (true) {
           const chunk = yield* pull
           const excluded: Array<Fail> = []
@@ -4580,17 +4588,14 @@ export const partitionQueue: {
           }
           if (passFiber) yield* Fiber.join(passFiber)
         }
-      })
-
-      // `stopped` goes first, so that nothing is pulled if it has already settled.
-      yield* Effect.raceFirst(stopped, run).pipe(
-        Effect.andThen(Scope.close(sourceScope, Exit.interrupt())),
+      }).pipe(
         Effect.onError((cause) => {
+          ended = true
           Queue.failCauseUnsafe(passes, cause)
           Queue.failCauseUnsafe(fails, cause)
           return Effect.void
         }),
-        Effect.forkIn(scope)
+        Effect.forkIn(sourceScope)
       )
 
       return [passes, fails]

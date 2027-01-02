@@ -5460,6 +5460,8 @@ describe("Stream", () => {
       Effect.gen(function*() {
         const input = yield* Queue.unbounded<number>()
         const [evens, odds] = yield* Stream.fromQueue(input).pipe(
+          // `buffer` pulls its source as soon as it starts.
+          Stream.buffer({ capacity: 1 }),
           Stream.partition((n) => n % 2 === 0 ? Result.succeed(n) : Result.fail(n))
         )
         // Start both sides and stop them right away.
@@ -5467,6 +5469,18 @@ describe("Stream", () => {
         yield* Queue.offerAll(input, [1, 2, 3])
         yield* TestClock.adjust("1 second")
         assert.strictEqual(yield* Queue.size(input), 3)
+      }))
+
+    it.effect("starts the source before returning", () =>
+      Effect.gen(function*() {
+        const pubsub = yield* PubSub.unbounded<number>()
+        const [evens] = yield* Stream.fromPull(Effect.map(PubSub.subscribe(pubsub), PubSub.takeAll)).pipe(
+          Stream.partition((n) => n % 2 === 0 ? Result.succeed(n) : Result.fail(n))
+        )
+        yield* PubSub.publishAll(pubsub, [1, 2])
+        const fiber = yield* Effect.forkChild(Stream.runCollect(Stream.take(evens, 1)))
+        yield* TestClock.adjust("1 second")
+        assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed([2]))
       }))
 
     it.effect("errors", () =>
