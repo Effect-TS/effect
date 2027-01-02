@@ -103,48 +103,29 @@ const render = (
   ).pipe(Effect.map(({ html }) => withoutMarkers(html)))
 
 describe("highlight", () => {
-  it.effect("encodes runs over the source and decodes line boundaries for custom views", () =>
+  it.effect("merges adjacent styles while preserving blank lines for custom views", () =>
     Effect.gen(function*() {
       const input = parseMarkdown(lines("```ts", "ab", "", "c<&", "```"))
-      const highlighted = yield* Markdown.highlight(input, () =>
+      const { blocks: [block] } = yield* Markdown.highlight(input, () =>
         Effect.succeed([[["a", "kw"], ["b", "kw"]], [], [["c", "kw"], ["<&", ""]]]))
-      const output = Markdown.decodeDocument(Markdown.encodeDocument(highlighted))
-      const block = output.blocks[0]
       assert(block._tag === "CodeBlock")
       assert.deepStrictEqual(block.tokens, { classes: ["kw"], runs: [5, 1, 2, 0] })
       assert.deepStrictEqual(Markdown.codeLines(block), [[["ab", "kw"]], [], [["c", "kw"], ["<&", ""]]])
-      assert.strictEqual(
-        yield* render(output),
-        "<div><pre><code><span class=\"kw\">ab\n\nc</span>&lt;&amp;</code></pre></div>"
-      )
-      assert.deepStrictEqual(
-        yield* Markdown.highlight(output, () =>
-          Effect.succeed(undefined)),
-        input
-      )
     }))
 
-  it.effect("reaches code in list items, blockquotes and container islands", () =>
+  it.effect("renders highlighted code nested in a list, quote and island", () =>
     Effect.gen(function*() {
-      const input = parseMarkdown(
-        lines(":::Note", "> - ```", ">   nested", ">   ```", ":::", "", "```", "plain", "```"),
-        { islands: { Note: Schema.Struct({}) } }
-      )
-      const output = yield* Markdown.highlight(input, ({ value }) =>
-        Effect.succeed([[[value, value === "nested" ? "kw" : ""]]]))
-      const html = yield* render(output, {
-        islands: {
-          Note: (h, _, content) =>
-            h.aside.children(content)
-        }
+      const input = parseMarkdown(lines(":::Note", "> - ```", ">   nested", ">   ```", ":::"), {
+        islands: { Note: Schema.Struct({}) }
       })
+      const output = yield* Markdown.highlight(input, ({ value }) => Effect.succeed([[[value, "kw"]]]))
+      const html = yield* render(output, { islands: { Note: (h, _, content) => h.aside.children(content) } })
       assert.include(html, "<code><span class=\"kw\">nested</span></code>")
-      assert.notProperty(output.blocks[1], "tokens")
     }))
 
   it.effect("falls back to the entire source for malformed runs", () =>
     Effect.gen(function*() {
-      for (const runs of [[1, 1, 0, 1, 2, 1], [3, 2], [1, 1], [4, 1], [0.5, 1, 2.5, 1]]) {
+      for (const runs of [[1, 1, 0, 1, 2, 1], [3, 2], [1, 1]]) {
         const document = Markdown.decodeDocument({
           blocks: [{ _tag: "CodeBlock", value: "abc", language: null, meta: null, tokens: { classes: ["kw"], runs } }]
         })

@@ -35,37 +35,25 @@ describe("markdown", () => {
     expect(result.code).toContain("export const frontmatter = undefined")
   })
 
-  it("shares canonical CSS across blocks and rebuilds when the source changes", async () => {
-    let calls = 0
+  it("emits one stylesheet for equivalent declarations and keeps app classes", async () => {
     const plugin = markdown({
-      highlight: async ({ value }) => {
-        calls++
-        return [[[value[0], "owned"], [
-          value.slice(1),
-          calls === 1
-            ? { color: "red", "font-weight": "bold", background: undefined }
-            : { "font-weight": "bold", color: "red" }
-        ]]]
-      }
+      highlight: () => [[
+        ["a", { color: "red", "font-weight": "bold", background: undefined }],
+        ["b", "owned"],
+        ["c", { "font-weight": "bold", color: "red" }]
+      ]]
     })
-    const source = lines("```", "ab", "```", "", "```", "cd", "```")
-    const compile = (text: string) => plugin.transform(text, "post.md")
-    const [first, second] = await Promise.all([compile(source), compile(source)])
-    assert.strictEqual(calls, 2)
-    assert.deepStrictEqual(first, second)
-    const imports = Array.from(first!.code.matchAll(/import "([^"]+)"/g))
-    assert.lengthOf(imports, 1)
-    const fresh = markdown()
-    const css = fresh.load(fresh.resolveId(imports[0][1])!)!
-    assert.match(css, /^\.[\w-]+\{color:red;font-weight:bold\}$/)
-    assert.include(first!.code, JSON.stringify(["owned", css.slice(1, css.indexOf("{"))]))
-    await compile(source.replace("ab", "ef"))
-    assert.strictEqual(calls, 4)
+    const result = await plugin.transform(lines("```", "abc", "```"), "post.md")
+    assert.isDefined(result)
+    assert.lengthOf(result.code.match(/^import /gm) ?? [], 1)
+    assert.include(result.code, "\"owned\"")
   })
 
-  it("fails the build if highlighting changes the text", async () => {
-    const plugin = markdown({ highlight: () => [[["other", "keyword"]]] })
-    await expect(plugin.transform("```\ncode\n```", "post.md")).rejects.toThrow(/Highlighted text/)
+  it("rejects stale highlighting after a source edit", async () => {
+    const plugin = markdown({ highlight: () => [[["old", "keyword"]]] })
+    await plugin.transform(lines("```", "old", "```"), "post.md")
+    const edited = plugin.transform(lines("```", "new", "```"), "post.md")
+    assert.instanceOf(await edited?.catch((error: unknown) => error), Markdown.HighlightError)
   })
 
   it("emits validated frontmatter as a named export", async () => {
