@@ -547,6 +547,18 @@ let receiving: Instance | undefined
 let shown = 0
 const born: Array<Instance | Rec> = []
 let fallen: Instance | undefined
+let fallbackBase: View.PathSource | undefined
+const fallbackBases = new WeakMap<object, View.PathSource>()
+
+const withFallbackBase = <A>(source: View.PathSource | undefined, f: () => A): A => {
+  const outer = fallbackBase
+  fallbackBase = source
+  try {
+    return f()
+  } finally {
+    fallbackBase = outer
+  }
+}
 
 /** @internal */
 export const rendering = { _tag: "Render" } as const
@@ -566,14 +578,29 @@ const heldText: View.Text = { _tag: "Text", text: "" }
  */
 export const placeholder = (owner: Instance): Rec => create(owner, heldText)
 
+const fallbackSource = (
+  owner: Instance,
+  view: View.Child<any, any>,
+  parent: View.PathSource | undefined
+): View.PathSource => {
+  const under = parent ?? slot ?? owner
+  return {
+    get path() {
+      return under.path + "/" + segmentOf(view.component, view.key) + "/%fallback"
+    }
+  }
+}
+
 const fallbackOf = (
   owner: Instance,
   view: View.Child<any, any>,
-  cause: Cause.Cause<unknown> | undefined
+  cause: Cause.Cause<unknown> | undefined,
+  source: View.PathSource
 ): View.Node<any, any> => {
   const fallback = view.fallback
   if (dev) shown++
   if (fallback === undefined) return emptyText
+  const previous = View.enterRenderFrame(source, true)
   try {
     return View.children([
       fallback(
@@ -585,6 +612,8 @@ const fallbackOf = (
   } catch (error) {
     owner.tree.schedule(() => fail(owner, "fallback", Cause.die(error)))
     return emptyText
+  } finally {
+    View.exitRenderFrame(previous)
   }
 }
 
@@ -629,13 +658,12 @@ export const stand = (
   const from = born.length
   slot = inst.under
   try {
-    return parent === undefined
-      ? create(inst, rootFallback(inst, cause), parentNode)
-      : create(
-        parent,
-        fallbackOf(parent, inst.at!.v as View.Child<any, any>, cause),
-        parentNode
-      )
+    if (parent === undefined) return create(inst, rootFallback(inst, cause), parentNode)
+    const view = inst.at!.v as View.Child<any, any>
+    const source = fallbackSource(parent, view, fallbackBases.get(inst))
+    const rec = withFallbackBase(source, () => create(parent, fallbackOf(parent, view, cause, source), parentNode))
+    fallbackBases.set(rec, source)
+    return rec
   } catch (error) {
     orphans(from)
     // A root's crash is already `RootCrashed`.
@@ -1070,17 +1098,22 @@ export const draw = (
   store: Instance | undefined
 ): View.Node<any, any> | undefined => {
   const view = component.view ?? component["~content"]!
-  return callView.call(
-    view,
-    component,
-    inst.model,
-    inst.props,
-    inst.runs?.running,
-    inst.results,
-    View.takesPathSource(view) ? inst : inst.path,
-    inst.look,
-    store
-  )
+  const previous = View.enterRenderFrame(inst)
+  try {
+    return callView.call(
+      view,
+      component,
+      inst.model,
+      inst.props,
+      inst.runs?.running,
+      inst.results,
+      View.takesPathSource(view) ? inst : inst.path,
+      inst.look,
+      store
+    )
+  } finally {
+    View.exitRenderFrame(previous)
+  }
 }
 
 const viewOf = (inst: Instance): View.Node<any, any> | undefined => {
@@ -1171,7 +1204,7 @@ export const paint = (inst: Instance, parent?: unknown): Rec | undefined => {
     if (tree === undefined) return undefined
     let rendered: Rec
     try {
-      rendered = create(by, tree, parent)
+      rendered = withFallbackBase(undefined, () => create(by, tree, parent))
       if (dev && shown !== fallbacks) checkShown(inst.path, [rendered])
     } catch (error) {
       fail(inst, "view", Cause.die(error), undefined, from)
@@ -1333,7 +1366,13 @@ export const showFallback = (
   view: View.Child<any, any>,
   cause: Cause.Cause<unknown> | undefined,
   parent?: unknown
-): Rec => inFallback(owner, () => create(owner, fallbackOf(owner, view, cause), parent))
+): Rec =>
+  inFallback(owner, () => {
+    const source = fallbackSource(owner, view, fallbackBase)
+    const rec = withFallbackBase(source, () => create(owner, fallbackOf(owner, view, cause, source), parent))
+    fallbackBases.set(rec, source)
+    return rec
+  })
 
 // Runs what a render does before the view; false if `inst` failed in it.
 const follow = (inst: Instance): boolean => {
@@ -1363,7 +1402,7 @@ const render = (inst: Instance): void => {
     inst.component["~render"]?.(inst)
     const tree = viewOf(inst)
     if (tree === undefined) return
-    inst.rendered = patch(by, inst.rendered!, tree)
+    inst.rendered = withFallbackBase(undefined, () => patch(by, inst.rendered!, tree))
     if (dev && shown !== fallbacks) checkShown(inst.path, [inst.rendered])
   } catch (error) {
     fail(inst, "view", Cause.die(error), undefined, from)
@@ -1572,6 +1611,11 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
   const child = rec.inst = held === undefined
     ? new Instance(owner.tree, component, owner, rec, view.props, env)
     : owner
+  const parentFallback = fallbackBase ?? fallbackBases.get(rec)
+  if (parentFallback !== undefined) {
+    if (held === undefined) fallbackBases.set(child, parentFallback)
+    else fallbackBases.set(rec, parentFallback)
+  }
   owner.live++
   born.push(owner, rec)
   if (dev && held === undefined) noteMounted(child)
@@ -1605,12 +1649,16 @@ export const settle = (
     ) {
       rec.kids![0] = inFallback(
         owner,
-        () =>
-          patch(
-            owner,
-            old,
-            fallbackOf(owner, rec.v as View.Child<any, any>, owner.env.cause)
+        () => {
+          const view = rec.v as View.Child<any, any>
+          const source = fallbackBases.get(old) ?? fallbackSource(owner, view, fallbackBases.get(rec))
+          const next = withFallbackBase(
+            source,
+            () => patch(owner, old, fallbackOf(owner, view, owner.env.cause, source))
           )
+          fallbackBases.set(next, source)
+          return next
+        }
       )
       return
     }
@@ -1619,7 +1667,7 @@ export const settle = (
     rec.kids = undefined
     owner.live--
     try {
-      mountChild(owner, rec, parentNode)
+      withFallbackBase(fallbackBases.get(rec), () => mountChild(owner, rec, parentNode))
     } catch (error) {
       rec.kids = [old]
       owner.live++
@@ -1693,13 +1741,14 @@ const refresh = (receiver: Instance, placed: Placed): void => {
     } catch (error) {
       failLater(declarer, error)
     }
-    const kids = rec.kids = patchList(
-      declarer,
-      host.parentOf(nodeOf(olds[0]!)),
-      olds,
-      views,
-      after
-    )
+    const kids = rec.kids = withFallbackBase(undefined, () =>
+      patchList(
+        declarer,
+        host.parentOf(nodeOf(olds[0]!)),
+        olds,
+        views,
+        after
+      ))
     if (dev && shown !== fallbacks) {
       try {
         checkShown(slot.path, kids, true)
@@ -1796,9 +1845,11 @@ const createOutlet = (
   try {
     const views = contentOf(view, content)
     const kids: Array<Rec> = rec.kids = new Array(views.length)
-    for (let index = 0; index < views.length; index++) {
-      kids[index] = create(declarer, views[index]!, parent)
-    }
+    withFallbackBase(undefined, () => {
+      for (let index = 0; index < views.length; index++) {
+        kids[index] = create(declarer, views[index]!, parent)
+      }
+    })
     if (dev && shown !== fallbacks) checkShown(slot.path, kids, true)
   } catch (error) {
     orphans(from)
@@ -1924,9 +1975,17 @@ export const patchChild = (
   if (shown !== undefined) {
     // The host settles a held child with the latest view.
     if (shown[0]!.v === heldText) return old
-    shown[0] = child === inst
-      ? inFallback(inst, () => patch(inst, shown[0]!, fallbackOf(inst, view, causeOf(inst, view))))
-      : patch(inst, shown[0]!, fallbackOf(inst, view, child.failure))
+    const prev = shown[0]!
+    const source = fallbackBases.get(prev) ??
+      fallbackSource(inst, view, fallbackBases.get(child === inst ? old : child))
+    const next = child === inst
+      ? inFallback(
+        inst,
+        () => withFallbackBase(source, () => patch(inst, prev, fallbackOf(inst, view, causeOf(inst, view), source)))
+      )
+      : withFallbackBase(source, () => patch(inst, prev, fallbackOf(inst, view, child.failure, source)))
+    fallbackBases.set(next, source)
+    shown[0] = next
     return old
   }
   const changed = applyProps(child, view.props)

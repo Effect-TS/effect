@@ -1,5 +1,5 @@
 import type * as Html from "../../html/Html.ts"
-import type * as View from "../../View.ts"
+import * as View from "../../View.ts"
 
 // A data attribute is present, with an empty value, or absent.
 export const flag = (on: boolean | undefined): string | undefined => on === true ? "" : undefined
@@ -40,6 +40,28 @@ export const attrOf = (builder: unknown, name: string): string | undefined =>
 export const idOf = (builder: unknown): string | null => {
   const id = attrOf(builder, "id")
   return id === undefined || id === "" ? null : id
+}
+
+// Scopes generated part ids to each render pass of the component whose view
+// invokes the part, so a descendant re-rendering on its own (e.g. a Tooltip
+// wrapping a Menu trigger) produces the same id instead of advancing a shared counter.
+export const scopedIds = (
+  id: (name: string, key?: string | number | undefined) => string,
+  name: string
+): () => string => {
+  const ownerFrame = View.currentRenderFrame()
+  const key = {}
+  let fallback = 0
+  return () => {
+    const frame = View.currentRenderFrame()
+    if (frame === undefined) return id(name, fallback++)
+    const index = View.claimScopedIndex(frame, key)
+    const path = View.framePath(frame)
+    if (frame.fallback) return id(name, path) + "-f-" + index
+    return ownerFrame !== undefined && !ownerFrame.fallback && path === View.framePath(ownerFrame)
+      ? id(name, index)
+      : id(name, path) + "-" + index
+  }
 }
 
 // Visually hidden, but read by screen readers.

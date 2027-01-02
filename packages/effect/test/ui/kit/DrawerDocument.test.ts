@@ -3,11 +3,12 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand } from "effect/ui/html"
-import { Drawer, DrawerProvider } from "effect/ui/kit"
+import { Drawer, DrawerProvider, Tooltip } from "effect/ui/kit"
 import {
   container,
   holdExits,
   inIframe,
+  mouse,
   popovers,
   resizeObservers,
   retarget,
@@ -742,5 +743,75 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(observed, [
         { transition: "", ending: true }
       ])
+    }))
+
+  it.effect("a swipe area keeps its generated key when a nested component re-renders on its own", () =>
+    Effect.gen(function*() {
+      const NestedAreaMessage = UiSchema.TaggedEnum({
+        DrawerOpened: {},
+        DrawerClosed: {},
+        TipOpened: {},
+        TipClosed: {}
+      })
+      const NestedAreaPage = Html.component({
+        name: "NestedAreaPage",
+        model: Schema.Struct({ open: Schema.Boolean, tip: Schema.Boolean }),
+        message: NestedAreaMessage
+      }).make({
+        init: () => ({ open: false, tip: false }),
+        update: {
+          DrawerOpened: ($) => $.evolve({ open: true }),
+          DrawerClosed: ($) => $.evolve({ open: false }),
+          TipOpened: ($) => $.evolve({ tip: true }),
+          TipClosed: ($) => $.evolve({ tip: false })
+        },
+        view: (h, model) =>
+          Drawer(h, {
+            props: { open: model.open },
+            onEmit: {
+              RequestedOpen: () => NestedAreaMessage.DrawerOpened(),
+              RequestedClose: () => NestedAreaMessage.DrawerClosed(),
+              Settled: () => undefined,
+              Snapped: () => undefined
+            },
+            view: (drawer) =>
+              h.div(
+                Tooltip(h, {
+                  props: { open: model.tip, delay: 0 },
+                  onEmit: {
+                    RequestedOpen: () => NestedAreaMessage.TipOpened(),
+                    RequestedClose: () => NestedAreaMessage.TipClosed()
+                  },
+                  view: (tooltip) =>
+                    h.div(
+                      tooltip.trigger(h.button.attr("data-testid", "tip-btn")).children("Hint"),
+                      drawer.swipeArea({
+                        element: h.div.attr("data-testid", "nested-area")
+                      }),
+                      tooltip.positioner(h.div).children(tooltip.popup(h.div).children("Swipe up"))
+                    )
+                }),
+                drawer.portal(h.div)?.children(drawer.popup(h.div).children("Drawer body"))
+              )
+          })
+      })
+
+      yield* popovers
+      const host = yield* container
+      const root = yield* BrowserHost.mountEffect(NestedAreaPage, {}, host)
+      yield* tick
+
+      const btn = host.querySelector("[data-testid=\"tip-btn\"]")!
+      mouse(btn, "mouseenter", 10, 10)
+      yield* tick
+      yield* tick
+      assert.isTrue(root.model()!.tip)
+
+      const area = host.querySelector("[data-testid=\"nested-area\"]")!
+      pointer(area, "pointerdown", 10, 500)
+      pointer(document, "pointermove", 10, 495)
+      yield* tick
+      assert.isTrue(area.hasAttribute("data-swiping"))
+      assert.isTrue(root.model()!.open)
     }))
 })

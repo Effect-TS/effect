@@ -280,6 +280,7 @@ import {
   flag,
   idOf,
   noSelect,
+  scopedIds,
   visuallyHidden,
   withStyle,
   withTokens
@@ -1545,7 +1546,7 @@ export const Dialog = Html.component({
     const openMethod = open ? props.openMethod ?? model.openMethod : null
     const activeTrigger = props.triggerId ?? model.trigger
     const popupId = props.id ?? p.id("popup")
-    let triggers = 0
+    const nextTriggerId = scopedIds(p.id, "trigger")
     let titleId: string | undefined
     let descriptionId: string | undefined
     const states = <B extends Attributed<B>>(builder: B): B => transitionAttrs(builder, open, transitionStatus)
@@ -1585,7 +1586,7 @@ export const Dialog = Html.component({
         return triggerPart(
           element,
           id,
-          id ?? p.id("trigger", triggers++),
+          id ?? nextTriggerId(),
           attrOf(element, "disabled") !== undefined
         )
       }

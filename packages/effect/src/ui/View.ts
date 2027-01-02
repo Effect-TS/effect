@@ -1368,6 +1368,76 @@ const escapeId = (value: string): string =>
     (char) => "_" + char.codePointAt(0)!.toString(36) + "_"
   )
 
+/** @internal */
+export interface RenderFrame {
+  readonly source: string | PathSource
+  readonly fallback: boolean
+  cursors: Map<object, number> | undefined
+}
+
+let currentFrame: RenderFrame | undefined
+let currentLazyLog: Array<readonly [object, number]> | undefined
+
+/**
+ * Enters a render frame for `source` without evaluating `source.path` eagerly.
+ * Pair with {@link exitRenderFrame} in a `finally` block.
+ *
+ * @internal
+ */
+export const enterRenderFrame = (
+  source: string | PathSource,
+  fallback = false
+): RenderFrame | undefined => {
+  const previous = currentFrame
+  currentFrame = { source, fallback, cursors: undefined }
+  return previous
+}
+
+/** @internal */
+export const exitRenderFrame = (previous: RenderFrame | undefined): void => {
+  currentFrame = previous
+}
+
+/** @internal */
+export const currentRenderFrame = (): RenderFrame | undefined => currentFrame
+
+/** @internal */
+export const framePath = (frame: RenderFrame): string =>
+  typeof frame.source === "string" ? frame.source : frame.source.path
+
+/** @internal */
+export const claimScopedIndex = (frame: RenderFrame, key: object): number => {
+  const cursors = (frame.cursors ??= new Map())
+  const index = cursors.get(key) ?? 0
+  cursors.set(key, index + 1)
+  currentLazyLog?.push([key, index])
+  return index
+}
+
+const frameScopeKey = (frame: RenderFrame): string => (frame.fallback ? "f:" : "n:") + framePath(frame)
+
+const tryReplayScopedIndices = (
+  frame: RenderFrame,
+  entries: ReadonlyArray<readonly [object, number]>,
+  scopedPath: string | undefined
+): boolean => {
+  if (scopedPath !== undefined && frameScopeKey(frame) !== scopedPath) return false
+  const cursors = frame.cursors
+  let pending: Map<object, number> | undefined
+  for (let i = 0; i < entries.length; i++) {
+    const [key, index] = entries[i]!
+    const expected = pending?.get(key) ?? cursors?.get(key) ?? 0
+    if (index !== expected) return false
+    ;(pending ??= new Map()).set(key, expected + 1)
+  }
+  const target = (frame.cursors ??= new Map())
+  for (const [key, next] of pending!) target.set(key, next)
+  if (currentLazyLog !== undefined) {
+    for (let i = 0; i < entries.length; i++) currentLazyLog.push(entries[i]!)
+  }
+  return true
+}
+
 /**
  * Provides the nominal part of an element builder declaration so content
  * checks stay independent from the builder's full structural API.
@@ -2229,6 +2299,8 @@ export interface LazyEntry {
   args: ReadonlyArray<unknown>
   node: Node<any, any>
   round: number
+  scopedIds?: ReadonlyArray<readonly [object, number]> | undefined
+  scopedPath?: string | undefined
 }
 
 type LazySlot = LazyEntry | Map<unknown, LazySlot>
@@ -2323,6 +2395,34 @@ export type Running = (name: string, groupKey: string | undefined) => boolean
 
 const notRunning: Running = () => false
 
+const runLazy = (
+  helper: any,
+  fn: (h: any, ...args: Array<any>) => Content<any, any>,
+  args: Array<any>
+): {
+  readonly node: Node<any, any>
+  readonly scopedIds: ReadonlyArray<readonly [object, number]> | undefined
+  readonly scopedPath: string | undefined
+} => {
+  const savedLog = currentLazyLog
+  const log: Array<readonly [object, number]> = []
+  currentLazyLog = log
+  let node: Node<any, any>
+  try {
+    node = toNode(fn(helper, ...args))
+  } finally {
+    currentLazyLog = savedLog
+  }
+  if (log.length > 0 && savedLog !== undefined) {
+    for (let i = 0; i < log.length; i++) savedLog.push(log[i]!)
+  }
+  return {
+    node,
+    scopedIds: log.length > 0 ? log : undefined,
+    scopedPath: log.length > 0 && currentFrame !== undefined ? frameScopeKey(currentFrame) : undefined
+  }
+}
+
 class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
   readonly props: Props
   readonly elements: Vocabulary<any> | undefined
@@ -2355,6 +2455,22 @@ class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
     let slot: LazySlot | undefined = lazies.entries
     for (let depth = 0; slot instanceof Map; depth++) slot = slot.get(lazyKey(fn, args, depth))
     if (slot !== undefined && slot.fn === fn && sameArgs(slot.args, args)) {
+      if (
+        slot.scopedIds === undefined ||
+        currentFrame === undefined ||
+        tryReplayScopedIndices(currentFrame, slot.scopedIds, slot.scopedPath)
+      ) {
+        if (slot.round !== round) {
+          slot.round = round
+          lazies.used.push(slot)
+        }
+        return slot.node
+      }
+      if (dev) lazies.missed?.(fn, args)
+      const built = runLazy(this, fn, args)
+      slot.node = built.node
+      slot.scopedIds = built.scopedIds
+      slot.scopedPath = built.scopedPath
       if (slot.round !== round) {
         slot.round = round
         lazies.used.push(slot)
@@ -2362,7 +2478,15 @@ class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
       return slot.node
     }
     if (dev) lazies.missed?.(fn, args)
-    const entry: LazyEntry = { fn, args, node: toNode(fn(this, ...args)), round }
+    const built = runLazy(this, fn, args)
+    const entry: LazyEntry = {
+      fn,
+      args,
+      node: built.node,
+      round,
+      scopedIds: built.scopedIds,
+      scopedPath: built.scopedPath
+    }
     // Inserted after `fn` returns, so its nested calls are on the paths already.
     insertLazy(lazies.entries, entry)
     lazies.size++

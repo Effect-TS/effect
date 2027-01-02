@@ -213,7 +213,16 @@ import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
-import { type Attributed, attrSelector, flag, idOf, idSelector, type Keyed, withStyle } from "./internal/attributes.ts"
+import {
+  type Attributed,
+  attrSelector,
+  flag,
+  idOf,
+  idSelector,
+  type Keyed,
+  scopedIds,
+  withStyle
+} from "./internal/attributes.ts"
 import { detachedChannel } from "./internal/detached.ts"
 import { elementOf, focusVisible, rootOf } from "./internal/dom.ts"
 import { watchHoverArea } from "./internal/hoverArea.ts"
@@ -1131,7 +1140,7 @@ export const PreviewCard = Html.component({
       ? "dismiss"
       : undefined
     const transition = open ? model.transition : null
-    let count = 0
+    const nextTriggerId = scopedIds(p.id, "trigger")
 
     const placed = <B extends Attributed<B>>(builder: B): B => builder.attrs({ "data-side": side, "data-align": align })
     const states = <B extends Attributed<B>>(builder: B): B =>
@@ -1184,7 +1193,7 @@ export const PreviewCard = Html.component({
       }): ReturnType<B["attr"]> =>
         triggerPart(
           options.element,
-          idOf(options.element) ?? p.id("trigger", count++),
+          idOf(options.element) ?? nextTriggerId(),
           delaysOf(options)
         )
     )

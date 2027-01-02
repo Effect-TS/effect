@@ -282,7 +282,16 @@ import {
   DialogTrigger,
   type DialogTriggerElement
 } from "./Dialog.ts"
-import { type Attributed, attrSelector, flag, idOf, idSelector, type Keyed, withStyle } from "./internal/attributes.ts"
+import {
+  type Attributed,
+  attrSelector,
+  flag,
+  idOf,
+  idSelector,
+  type Keyed,
+  scopedIds,
+  withStyle
+} from "./internal/attributes.ts"
 import { detachedChannel } from "./internal/detached.ts"
 import { isHover, methodOf, onHover, Point, pointOf } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
@@ -1163,7 +1172,7 @@ export const Popover = Html.component({
         Settled: ({ open }) => PopoverMessage.SettledDialog({ open })
       },
       parts: (dialog) => {
-        let triggers = 0
+        const nextTriggerId = scopedIds(p.id, "trigger")
         const instant: PopoverInstant | undefined = open
           ? model.switched
             ? "trigger-change"
@@ -1235,7 +1244,7 @@ export const Popover = Html.component({
               /** Whether the trigger takes no press and no hover. */
               readonly disabled?: boolean | undefined
             }): ReturnType<B["attr"]> => {
-              const key = idOf(options.element) ?? p.id("trigger", triggers++)
+              const key = idOf(options.element) ?? nextTriggerId()
               const disabled = options.disabled === true
               const element = options.element.attr("id", key)
               return triggerPart(

@@ -202,7 +202,7 @@ import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
 import { Dialog, DialogDismissReason, DialogProps } from "./Dialog.ts"
-import { flag, idOf, withStyle } from "./internal/attributes.ts"
+import { flag, idOf, scopedIds, withStyle } from "./internal/attributes.ts"
 import {
   activeOf,
   byAttribute,
@@ -1970,7 +1970,7 @@ export const Drawer = Html.component({
         Settled: ({ open }) => DrawerMessage.SettledDialog({ open })
       },
       parts: (dialog) => {
-        let areas = 0
+        const nextAreaId = scopedIds(p.id, "swipe-area")
         const popup = p.part(dialog.popup, (b) =>
           b
             .attrs({
@@ -2065,7 +2065,7 @@ export const Drawer = Html.component({
             }): ReturnType<B["attr"]> =>
               swipeAreaPart(
                 options.element,
-                p.id("swipe-area", areas++),
+                nextAreaId(),
                 options.swipeDirection ?? opposite[swipeDirection],
                 options.disabled === true
               )

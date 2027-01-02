@@ -244,6 +244,7 @@ export interface Occurrence {
   readonly child: View.Child<any, any>
   readonly path: string | undefined
   readonly scope: ((label: string) => ChildPaths) | undefined
+  readonly fallbackBase?: string | undefined
 }
 // Every child an expansion placed, by the expanded root, in the order it placed them.
 const occurrences = new WeakMap<object, ReadonlyArray<Occurrence>>()
@@ -621,7 +622,8 @@ const expandRoot = <Msg>(
     own: boolean,
     providers: Providers,
     scope: (label: string) => ChildPaths,
-    reads: SlotResult | undefined
+    reads: SlotResult | undefined,
+    fallbackBase?: string | undefined
   ): View.Node<any, any> => {
     switch (node._tag) {
       case "Text":
@@ -649,7 +651,7 @@ const expandRoot = <Msg>(
       case "Element": {
         let changed = false
         const children = node.children.map((child) => {
-          const next = expand(child, path, depth, own, providers, scope, reads)
+          const next = expand(child, path, depth, own, providers, scope, reads, fallbackBase)
           if (next !== child) changed = true
           return next
         })
@@ -659,7 +661,7 @@ const expandRoot = <Msg>(
         const component = node.component as unknown as Component.Headless.Any
         // A bound child lives under the instance that binds it, whatever place shows it.
         const childPath = (own && node.bound !== undefined ? "/" + name : path) + "/" + segment(node)
-        placed.push({ child: node, path: childPath, scope })
+        placed.push({ child: node, path: childPath, scope, fallbackBase })
         const result = status?.get(childPath) ??
           (reads !== undefined && Feature.isService(node.component)
             ? reads
@@ -668,13 +670,22 @@ const expandRoot = <Msg>(
           // The slot shows its `fallback`, whose children share the paths of the content that declared it.
           // It renders against settled services, so the feature slots in it show.
           replaced.push(node)
-          const shown = node.fallback === undefined
-            ? emptyText
-            : View.toNode(node.fallback(result))
+          const fallback = node.fallback
+          const nextFallback = (fallbackBase ?? path) + "/" + segment(node) + "/%fallback"
+          let shown: View.Node<any, any>
+          if (fallback === undefined) shown = emptyText
+          else {
+            const previous = View.enterRenderFrame(nextFallback, true)
+            try {
+              shown = View.toNode(fallback(result))
+            } finally {
+              View.exitRenderFrame(previous)
+            }
+          }
           return standsFor(
             node,
             true,
-            expand(shown, path, depth, own, providers, scope, undefined)
+            expand(shown, path, depth, own, providers, scope, undefined, nextFallback)
           )
         }
         if (node.slots !== undefined) {
@@ -704,11 +715,19 @@ const expandRoot = <Msg>(
         const model = given?.has(childPath)
           ? given.get(childPath)
           : component.init(node.props).model
-        const parts = component.parts(model, node.props, {
-          owner: { path: childPath, depth: depth + 1 },
-          shared: sharedLookup(shared, providers)
-        })
-        const tree = View.toNode(childOf.expand(parts, node.view))
+        const nodeView = node.view
+        const partsOf = component.parts
+        const previous = View.enterRenderFrame(childPath)
+        let tree: View.Node<any, any>
+        try {
+          const parts = partsOf.call(component, model, node.props, {
+            owner: { path: childPath, depth: depth + 1 },
+            shared: sharedLookup(shared, providers)
+          })
+          tree = View.toNode(childOf.expand(parts, nodeView))
+        } finally {
+          View.exitRenderFrame(previous)
+        }
         const paths = checkChildPaths(childPath, tree)
         if (own) written.push(paths)
         // A provider expanded here is the nearest one for the readers in its closure.
@@ -2617,18 +2636,23 @@ export const withView = (
       // Only `expectLazyReused` passes a store and discards it after two renders.
       const lazies = lazy?.lazy as View.Lazies | undefined
       lazies?.begin()
-      return View.toNode(
-        childOf.expand(
-          component.parts(model, props, {
-            owner,
-            running,
-            queries,
-            shared,
-            collected
-          }),
-          (parts) => view(parts, h)
+      const previous = View.enterRenderFrame(owner.path)
+      try {
+        return View.toNode(
+          childOf.expand(
+            component.parts(model, props, {
+              owner,
+              running,
+              queries,
+              shared,
+              collected
+            }),
+            (parts) => view(parts, h)
+          )
         )
-      )
+      } finally {
+        View.exitRenderFrame(previous)
+      }
     }
   })
 }
@@ -2711,6 +2735,12 @@ const shownIn = (view: View.Node<any, any>): ReadonlyArray<Occurrence> =>
       path: undefined,
       scope: undefined
     }))
+
+/** @internal */
+export const fallbackPath = (found: Occurrence): string =>
+  (found.fallbackBase !== undefined
+    ? found.fallbackBase + "/" + segment(found.child)
+    : found.path ?? "/" + segment(found.child)) + "/%fallback"
 
 /**
  * The one child of `component` with `key`: a string matches a child rendered with that key, and no key a
