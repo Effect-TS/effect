@@ -1517,6 +1517,65 @@ export const provide: {
 ) => provideWith(self, that, identity))
 
 /**
+ * Reverses the argument order of {@link provide}, feeding this layer's output
+ * services into the requirements of `that`.
+ *
+ * **When to use**
+ *
+ * Use when composing a dependency layer with a dependent layer in a pipeline
+ * such as `Function.flow` without an intermediate callback.
+ *
+ * **Example** (Piping a dependency into a dependent layer)
+ *
+ * ```ts import.meta.vitest
+ * import { Context, Effect, Function, Layer } from "effect"
+ *
+ * class Config extends Context.Service<Config, {
+ *   readonly prefix: string
+ * }>()("Config") {}
+ *
+ * class Greeter extends Context.Service<Greeter, {
+ *   readonly greet: (name: string) => Effect.Effect<string>
+ * }>()("Greeter") {}
+ *
+ * const ConfigLive = Layer.succeed(Config, { prefix: "Hello" })
+ * const GreeterLive = Layer.effect(
+ *   Greeter,
+ *   Effect.gen(function*() {
+ *     const config = yield* Config
+ *     return { greet: (name) => Effect.succeed(`${config.prefix}, ${name}!`) }
+ *   })
+ * )
+ *
+ * const MainLive = Function.flow(
+ *   () => ConfigLive,
+ *   Layer.provideTo(GreeterLive)
+ * )()
+ *
+ * const program = Effect.gen(function*() {
+ *   const greeter = yield* Greeter
+ *   return yield* greeter.greet("World")
+ * }).pipe(Effect.provide(MainLive))
+ * ```
+ *
+ * @see {@link provide}
+ * @category combinators
+ * @since 4.0.0
+ */
+export const provideTo: {
+  <RIn2, E2, ROut2>(
+    that: Layer<ROut2, E2, RIn2>
+  ): <RIn, E, ROut>(self: Layer<ROut, E, RIn>) => Layer<ROut2, E | E2, RIn | Exclude<RIn2, ROut>>
+  <RIn, E, ROut, RIn2, E2, ROut2>(
+    self: Layer<ROut, E, RIn>,
+    that: Layer<ROut2, E2, RIn2>
+  ): Layer<ROut2, E | E2, RIn | Exclude<RIn2, ROut>>
+} = dual(2, (
+  self: Layer<any, any, any>,
+  that: Layer<any, any, any>
+) => provideWith(that, self, identity))
+
+/**
  * Feeds the output services of the dependency layer into the requirements of
  * this layer, returning a layer that provides both sets of services.
  *
