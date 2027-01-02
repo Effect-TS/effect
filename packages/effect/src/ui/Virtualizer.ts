@@ -1020,7 +1020,6 @@ const measured = <M extends Model>(
     changed = true
   }
   if (flow && !lanesChanged) {
-    // A row whose items are all sticky keeps an infinite `top`.
     const rows = new Map<number, { top: number; bottom: number; size: number }>()
     for (const item of items) {
       const index = Math.floor(item.index / lanes)
@@ -1034,13 +1033,16 @@ const measured = <M extends Model>(
       row.top = Math.min(row.top, item.top)
       row.bottom = Math.max(row.bottom, item.top + item.size)
     }
+    // Sticky items only give their size, so a row's place is known when its
+    // other items are as tall as the row.
+    const placed = (row: { top: number; bottom: number; size: number }) => row.bottom - row.top > row.size - 0.5
     for (const [index, row] of rows) {
-      if (row.top === Infinity) continue
-      // Measure across sticky rows to the nearest row above that is in place.
+      if (!placed(row)) continue
+      // Measure across rows with no known place to the nearest one above.
       let from = index - 1
       let above = rows.get(from)
       let between = 0
-      while (above?.top === Infinity) {
+      while (above !== undefined && !placed(above)) {
         between += above.size
         above = rows.get(--from)
       }
