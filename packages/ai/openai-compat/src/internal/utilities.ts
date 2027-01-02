@@ -2,6 +2,7 @@ import type * as Response from "effect/ai/Response"
 
 const finishReasonMap: Record<string, Response.FinishReason> = {
   content_filter: "content-filter",
+  error: "error",
   function_call: "tool-calls",
   length: "length",
   stop: "stop",
