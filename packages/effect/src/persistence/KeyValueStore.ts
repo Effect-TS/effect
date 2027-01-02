@@ -416,14 +416,13 @@ const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
  * `clear` removes the directory recursively, so it must not be shared with
  * unrelated data.
  *
- * By default, files and directories get the platform's default permissions,
- * which usually let other users on the machine read them. Set `mode` and
- * `directoryMode` to restrict access:
+ * The platform's default permissions may let other users read stored values.
  *
- * - `mode` applies to each file when it is written. An existing file is changed
- *   before its new content is written, and keeps its old mode until then.
- * - `directoryMode` applies when the layer creates the directory, and when
- *   `clear` recreates it. A directory that already exists is not changed.
+ * - `fileMode` sets permissions for new files. Existing files keep their
+ *   permissions until the next write, when the store applies `fileMode`
+ *   before writing the new content.
+ * - `directoryMode` applies when the layer creates the directory and when
+ *   `clear` recreates it. The layer leaves existing directories unchanged.
  *
  * These modes only restrict access on file systems that enforce POSIX mode
  * bits. On Windows, access depends on ACLs, which these options do not change.
@@ -434,7 +433,7 @@ const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
  * import { KeyValueStore } from "effect/persistence"
  *
  * const SecretsLayer = KeyValueStore.layerFileSystem("./secrets", {
- *   mode: 0o600,
+ *   fileMode: 0o600,
  *   directoryMode: 0o700
  * })
  * ```
@@ -446,7 +445,7 @@ const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
 export const layerFileSystem = (
   directory: string,
   options?: {
-    readonly mode?: number | undefined
+    readonly fileMode?: number | undefined
     readonly directoryMode?: number | undefined
   } | undefined
 ): Layer.Layer<KeyValueStore, PlatformError, FileSystem.FileSystem | Path.Path> =>
@@ -468,16 +467,18 @@ export const layerFileSystem = (
         )
         : f(path.join(directory, encodeURIComponent(key)))
 
-    const mode = options?.mode
+    const fileMode = options?.fileMode
     const makeDirectory = fs.makeDirectory(directory, { recursive: true, mode: options?.directoryMode })
     const writeFile = (path: string, value: string | Uint8Array) =>
-      typeof value === "string" ? fs.writeFileString(path, value, { mode }) : fs.writeFile(path, value, { mode })
+      typeof value === "string"
+        ? fs.writeFileString(path, value, { mode: fileMode })
+        : fs.writeFile(path, value, { mode: fileMode })
     // The mode passed to a write only applies to new files, so existing files
     // are changed first to never expose the new content under the old mode.
-    const write = mode === undefined ?
+    const write = fileMode === undefined ?
       writeFile :
       (path: string, value: string | Uint8Array) =>
-        fs.chmod(path, mode).pipe(
+        fs.chmod(path, fileMode).pipe(
           Effect.catchTag(
             "PlatformError",
             (cause) => cause.reason._tag === "NotFound" ? Effect.void : Effect.fail(cause)

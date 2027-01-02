@@ -106,7 +106,7 @@ describe("KeyValueStore / layerFileSystem", () => {
     ))
 
   it.effect.skipIf(process.platform === "win32")(
-    "applies mode to written files and directoryMode to created directories",
+    "applies fileMode to written files and directoryMode to created directories",
     () =>
       Effect.gen(function*() {
         const fs = yield* FileSystem.FileSystem
@@ -128,7 +128,7 @@ describe("KeyValueStore / layerFileSystem", () => {
           assert.strictEqual(yield* permissions(directory), 0o700)
         }).pipe(
           Effect.provide(
-            KeyValueStore.layerFileSystem(directory, { mode: 0o600, directoryMode: 0o700 }).pipe(
+            KeyValueStore.layerFileSystem(directory, { fileMode: 0o600, directoryMode: 0o700 }).pipe(
               Layer.provide(platformLayer)
             )
           )
