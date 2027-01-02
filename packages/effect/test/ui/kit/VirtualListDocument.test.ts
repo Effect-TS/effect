@@ -51,8 +51,12 @@ const layout = (
           list().querySelector(`.item[data-index="${tall.index}"]`) !== null
           ? tall.size - rowHeight
           : 0
+      const margins = () =>
+        Array.from(list().querySelectorAll<HTMLElement>(".item"))
+          .reduce((sum, item) => sum + (parseFloat(item.style.getPropertyValue("margin-block-start")) || 0), 0)
       const listHeight = () =>
         padding(list(), "start") +
+        margins() +
         Math.max(0, list().querySelectorAll(".item").length * itemSize - gap) + extra(Infinity) +
         padding(list(), "end")
       // Exclude virtualized rows to isolate the `contentAlignment: "end"` fill.
@@ -72,8 +76,9 @@ const layout = (
         }
         if (this.classList.contains("item")) {
           const index = Number(this.getAttribute("data-index"))
+          const natural = listTop - top() + fill() + index * itemSize + extra(index)
           return rect(
-            listTop - top() + fill() + index * itemSize + extra(index),
+            (this as HTMLElement).style.position === "sticky" ? Math.max(0, natural) : natural,
             index === tall?.index ? tall.size : rowHeight
           )
         }
@@ -224,7 +229,18 @@ const sideways = (rtl: boolean) =>
 
 const Steps = Effect.fnUntraced(function*(
   steps: ReadonlyArray<Partial<VirtualListProps>>,
-  { footer = false, gap, inline, listTop = 0, ownViewport = false, page = false, roundScroll, tall, trailing }: {
+  {
+    footer = false,
+    gap,
+    inline,
+    listTop = 0,
+    ownViewport = false,
+    page = false,
+    pinned,
+    roundScroll,
+    tall,
+    trailing
+  }: {
     readonly gap?: number
     readonly footer?: boolean
     readonly listTop?: number
@@ -233,6 +249,8 @@ const Steps = Effect.fnUntraced(function*(
     readonly tall?: { readonly index: number; readonly size: number }
     readonly ownViewport?: boolean
     readonly page?: boolean
+    /** Indices styled with `position: sticky; top: 0`. */
+    readonly pinned?: ReadonlyArray<number>
     readonly roundScroll?: boolean
     /** Lays the list out sideways, in this direction. */
     readonly inline?: "ltr" | "rtl"
@@ -264,16 +282,19 @@ const Steps = Effect.fnUntraced(function*(
               ? h.div.class("viewport").attr("style", "overflow-y:visible")
               : virtualList.viewport(h.div.class("viewport"))).children(
                 virtualList.list(h.ul.class("list")).children(
-                  virtualList.items.map((index) =>
-                    virtualList.item({
-                      element: h.li.class("item").key(
-                        steps[model.step]?.keys?.[index] ?? String(index)
-                      ),
+                  virtualList.items.map((index) => {
+                    const element = h.li.class("item").key(
+                      steps[model.step]?.keys?.[index] ?? String(index)
+                    )
+                    return virtualList.item({
+                      element: pinned?.includes(index)
+                        ? element.attr("style", "position:sticky;top:0")
+                        : element,
                       index
                     }).children(
                       h.button.children("Item " + index)
                     )
-                  )
+                  })
                 ),
                 ...(footer ? [h.div.class("footer").children("Footer")] : [])
               )
@@ -1605,5 +1626,71 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       relayout()
       yield* tick
       assert.strictEqual(item(34).getBoundingClientRect().top, 20)
+    }))
+
+  it.effect("keeps the row gap accurate when scrolling past position: sticky items", () =>
+    Effect.gen(function*() {
+      // Zero gap: scrolling past a pinned header must not inflate the gap or list height.
+      yield* Effect.scoped(Effect.gen(function*() {
+        const { scrollTo, scrollTop } = yield* Steps(
+          [{ count: 100, itemSize: 20, sticky: [10] }],
+          { pinned: [10] }
+        )
+        const viewport = document.querySelector<HTMLElement>(".viewport")!
+        assert.strictEqual(viewport.scrollHeight, 2000)
+
+        scrollTo(240)
+        yield* tick
+        assert.strictEqual(viewport.scrollHeight, 2000)
+        assert.strictEqual(scrollTop(), 240)
+      }))
+
+      // Non-zero gap: pinning must neither inflate (above) nor deflate (below) the measured gap.
+      yield* Effect.scoped(Effect.gen(function*() {
+        const { scrollTo, scrollTop } = yield* Steps(
+          [{ count: 100, itemSize: 12, sticky: [10] }],
+          { gap: 8, pinned: [10] }
+        )
+        const viewport = document.querySelector<HTMLElement>(".viewport")!
+        assert.strictEqual(viewport.scrollHeight, 1992)
+
+        for (const offset of [240, 280]) {
+          scrollTo(offset)
+          yield* tick
+          assert.strictEqual(viewport.scrollHeight, 1992)
+          assert.strictEqual(scrollTop(), offset)
+        }
+      }))
+
+      // Alternating sticky headers: gap is still read across a sticky row.
+      yield* Effect.scoped(Effect.gen(function*() {
+        const headers = [0, 2, 4, 6, 8, 10]
+        const { scrollTo, scrollTop } = yield* Steps(
+          [{ count: 40, itemSize: 12, sticky: headers }],
+          { gap: 8, pinned: headers }
+        )
+        const viewport = document.querySelector<HTMLElement>(".viewport")!
+        assert.strictEqual(viewport.scrollHeight, 792)
+
+        scrollTo(30)
+        yield* tick
+        assert.strictEqual(viewport.scrollHeight, 792)
+        assert.strictEqual(scrollTop(), 30)
+      }))
+
+      // When all rendered rows are sticky, keep the last known gap.
+      yield* Effect.scoped(Effect.gen(function*() {
+        const { scrollTo, scrollTop } = yield* Steps(
+          [{ count: 40, itemSize: 12, overscan: 0 }],
+          { gap: 8, pinned: [20, 21, 22, 23, 24, 25] }
+        )
+        const viewport = document.querySelector<HTMLElement>(".viewport")!
+        assert.strictEqual(viewport.scrollHeight, 792)
+
+        scrollTo(410)
+        yield* tick
+        assert.strictEqual(viewport.scrollHeight, 792)
+        assert.strictEqual(scrollTop(), 410)
+      }))
     }))
 })
