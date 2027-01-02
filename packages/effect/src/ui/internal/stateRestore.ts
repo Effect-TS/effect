@@ -110,7 +110,7 @@ export const restoreQueries = (
   const loaded = queryCore.loaded!
   const cache = loaded.run.cacheOf(inst)
   const canRestore = (data: NonNullable<ReturnType<typeof loaded.snapshotData>>) => {
-    if (data.def.sharing) data.lineage = saved?.[lineages]?.get(inst.path)
+    data.lineage = saved?.[lineages]?.get(inst.path)
     return cache.canRestore(data, saved?.[revision])
   }
   const seeds: Array<unknown> = []

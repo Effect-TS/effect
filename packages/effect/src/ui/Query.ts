@@ -2932,6 +2932,12 @@ const makeCodec = (
 
 const quote = (name: string): string => JSON.stringify(name)
 
+/** Whether nothing of the query is redacted, so its entries may leave the process. */
+const ships = (def: QueryDef): boolean =>
+  !holdsRedacted(def.args.ast) &&
+  !holdsRedacted(def.success.ast) &&
+  !holdsRedacted(def.error.ast)
+
 const nonNegative = (
   name: string,
   field: string,
@@ -4113,9 +4119,7 @@ const snapshotWire = (
       const data = snapshot[SnapshotTypeId]
       const result = data.result
       if (
-        result === undefined || def.sharing && !log &&
-          (data.patched || holdsRedacted(def.args.ast) || holdsRedacted(def.success.ast) ||
-            holdsRedacted(def.error.ast))
+        result === undefined || def.sharing && !log && (data.patched || !ships(def))
       ) return Effect.succeed([])
       const more = def.list === undefined || data.more === undefined
         ? null
@@ -4413,7 +4417,8 @@ interface Shared {
 }
 
 interface Run {
-  recordWrites?: Set<Entry>
+  /** Set once the run touches records: the shared entries it wrote, published at its finish. */
+  recordWrites?: Set<Entry> | undefined
   readonly command: string
   /** Issue order. */
   readonly issue: number
@@ -5289,8 +5294,8 @@ const listOps: ListOps = {
           entry.result = AsyncResult.success(out.pages, {
             timestamp: previous.timestamp
           })
+          env.save(entry, entry.result)
           env.shared()?.ingest(entry, entry.recordStart!, "append")
-          if (entry.result) env.save(entry, entry.result)
           entry.hasMore = { result: entry.result, value: out.hasMore }
           entry.hydrated = false
         } else if (error !== undefined && Option.isSome(error)) {
@@ -5479,6 +5484,10 @@ const emptyStream = (def: QueryDef, logKey: string): globalThis.Error =>
       " ended before its first element"
   )
 
+/** What a settle resumes its callers with: shared data can mask the value it just stored. */
+const settledExit = (entry: Entry): Exit.Exit<any, never> =>
+  entry.result?._tag === "Success" ? Exit.succeed(entry.result.value) : Exit.interrupt()
+
 const confirmHeld = (entry: Entry): void => {
   if (entry.patches.length > 0) {
     entry.patches = entry.patches.filter((patch) => patch.live)
@@ -5495,18 +5504,15 @@ const liveOps: LiveOps = {
           const result = AsyncResult.success(value, { timestamp: env.now() })
           if (entry.live === fetch) {
             // Save the live value without clearing a pending invalidation.
+            env.save(entry, result)
             entry.result = result
             env.shared()?.ingest(entry, entry.recordStart!, "stream")
-            if (entry.result) env.save(entry, entry.result)
             confirmHeld(entry)
             // Resume current callers before watchers can join a replacement stream.
             const joined = fetch.reconnecting
             if (joined) {
               fetch.reconnecting = undefined
-              env.resumeAll(
-                entry.waiters,
-                entry.result?._tag === "Success" ? Exit.succeed(entry.result.value) : Exit.interrupt()
-              )
+              env.resumeAll(entry.waiters, settledExit(entry))
             }
             env.emit(entry)
             if (joined) env.afterQuiet(entry)
@@ -5519,10 +5525,7 @@ const liveOps: LiveOps = {
           // The first element settles the invalidation even though the stream stays open.
           fetch.invalidation = undefined
           if (!env.settleOnce) entry.live = fetch
-          env.resumeAll(
-            entry.waiters,
-            entry.result?._tag === "Success" ? Exit.succeed(entry.result.value) : Exit.interrupt()
-          )
+          env.resumeAll(entry.waiters, settledExit(entry))
           env.afterFetch(entry, true, undefined)
           env.fetchEnded()
           // Settled before the unsubscribe, which the fiber still runs and teardown awaits.
@@ -5538,7 +5541,7 @@ const liveOps: LiveOps = {
         entry.live = undefined
         // Capture callers and their result before notifying watchers.
         const joined = Array.from(entry.waiters)
-        const exit = entry.result?._tag === "Success" ? Exit.succeed(entry.result.value) : Exit.interrupt()
+        const exit = settledExit(entry)
         entry.waiters.clear()
         try {
           env.afterFetch(entry, false, undefined)
@@ -5587,14 +5590,8 @@ const buildCache = (
 
   // A server denial can precede both query registration and the record store.
   // Keep its key independently of raw results, which a tag invalidation drops.
-  let denied: Map<string, Set<string>> | undefined
-  const deny = (name: string, argsKey: string) => {
-    denied ??= new Map()
-    let keys = denied.get(name)
-    if (!keys) denied.set(name, keys = new Set())
-    keys.add(argsKey)
-  }
-  const isDenied = (def: QueryDef, argsKey: string) => denied?.get(def.name)?.has(argsKey) === true
+  const denied = new Set<string>()
+  const isDenied = (def: QueryDef, argsKey: string | undefined) => denied.has(quote(def.name) + argsKey)
   let shared: Records.Store | undefined
   let fence = 0
   const bump = () => {
@@ -5603,24 +5600,16 @@ const buildCache = (
   }
   const records = (record: Records.Entity) =>
     shared ??= record.store({
-      deny,
-      isDenied,
-      authorize: (entry) => denied?.get(entry.def.name)?.delete(entry.argsKey),
+      denied,
       settleOnce,
       now,
       emit,
       ttl: evaluateStaleTime,
       report,
       fence: bump,
-      trace: (entry, source, action, fields) => {
-        if (action === "refetch") entry.recordCause = source
-        entry.trace = { source, action, fields }
-      },
-      invalidate: (entry) => {
-        if (!settleOnce) invalidateEntry(entry)
-      }
+      invalidate: invalidateEntry,
+      save: (entry, result) => persistence?.save(entry.def, entry.argsKey, result, report)
     })
-  const tags = new Map<string, Set<QueryDef>>()
   const queries = new Map<string, QueryDef>()
   const duplicates = new WeakSet<QueryDef>()
   const index = new Map<string, Map<string, Entry>>()
@@ -5741,12 +5730,6 @@ const buildCache = (
     const existing = queries.get(def.name)
     if (existing === undefined) {
       queries.set(def.name, def)
-      if (!def.sharing) denied?.delete(def.name)
-      for (const tag of def.tags) {
-        let set = tags.get(tag)
-        if (!set) tags.set(tag, set = new Set())
-        set.add(def)
-      }
       if (
         !settleOnce && reactivity === undefined &&
         def.reactivityKeys !== undefined
@@ -5787,13 +5770,12 @@ const buildCache = (
     argsKey: string
   ): AsyncResult.Success<any, any> | undefined =>
     adopting || def.sharing && (fence || isDenied(def, argsKey)) ? undefined : persistence?.get(def, argsKey)
-  const sharingRoot = (def: QueryDef, args: unknown) => {
+  /** Any record of the policy brings the store in. */
+  const storeOf = (def: QueryDef, args: unknown) => {
     const policy = def.sharing!
-    const root = policy.reuse?.(args)
-    const descriptor = policy.projections?.[0] ?? policy.refetchOn?.[0] ?? root
+    const descriptor = policy.projections?.[0] ?? policy.refetchOn?.[0] ?? policy.reuse?.(args)
     if (!descriptor) throw new Error("Empty sharing policy")
-    records(descriptor.record)
-    return root
+    return records(descriptor.record)
   }
   const ensureEntry = (
     def: QueryDef,
@@ -5803,14 +5785,7 @@ const buildCache = (
   ): Entry => {
     const found = lookup(def, argsKey)
     if (found !== undefined) {
-      if (def.sharing && found.result?._tag === "Success") {
-        // SSR ignores elapsed time, but a sibling may have advanced the revision
-        // since this request settled. All read paths must see that as a miss.
-        if (settleOnce && shared!.stale(found)) {
-          shared!.clear(found)
-          found.result = undefined
-        } else if (def.sharing.reuse && isStale(found)) shared!.reuse(found)
-      }
+      shared?.refresh(found, isStale)
       return found
     }
     saved ??= savedOf(def, argsKey)
@@ -5860,8 +5835,8 @@ const buildCache = (
       moreWaiters: new Set()
     }
     if (def.sharing) {
-      const root = sharingRoot(def, args)
-      shared!.bind(entry, root)
+      storeOf(def, args).bind(entry)
+      // Not after a reuse, whose facts are already in the store.
       if (saved) shared!.ingest(entry, 0, "restore")
     }
     // Before the index insert, so keys that throw leave no entry behind.
@@ -6005,10 +5980,10 @@ const buildCache = (
     settleOnce
       ? entry.result === undefined
       : entry.result === undefined || entry.invalidated ||
-        (entry.def.sharing !== undefined && entry.result._tag === "Success" && shared!.stale(entry)) ||
         // A live stream keeps its entry fresh.
         (entry.live === undefined &&
-          now() - entry.settledAt >= entry.staleMs)
+          now() - entry.settledAt >= entry.staleMs) ||
+        shared?.stale(entry) === true
   const hasLive = (entry: Entry): boolean => entry.patches.some((patch) => patch.live)
   /** Inside the fetch-free window, a hydrated entry. */
   const inWindow = (entry: Entry): boolean => windowOpen && entry.hydrated
@@ -6480,10 +6455,8 @@ const buildCache = (
     }
   }
   const save = (entry: Entry, result: Settled): void => {
-    if (
-      persistence === undefined || (entry.obsolete && entry.def.clearOnInvalidate) ||
-      entry.def.sharing && shared!.stale(entry)
-    ) return
+    // The record store saves its own entries, when they leave the cache.
+    if (persistence === undefined || entry.def.sharing || (entry.obsolete && entry.def.clearOnInvalidate)) return
     persistence.save(entry.def, entry.argsKey, result, report)
     if (!visibility.get()) persistence.flush()
   }
@@ -6494,12 +6467,11 @@ const buildCache = (
   const store = (entry: Entry, result: Settled, staleMs?: number, run?: Run): void => {
     entry.invalidated = false
     if (result._tag === "Success") entry.obsolete = false
+    save(entry, result)
     setResult(entry, result, now(), staleMs)
-    if (entry.def.sharing && result._tag === "Success") {
-      if (run) (run.recordWrites ??= new Set()).add(entry)
-      else shared!.ingest(entry, entry.recordStart!, "fetch")
-    }
-    if (entry.result && (!entry.def.sharing || !run)) save(entry, entry.result)
+    // A Command's shared writes are ingested together at its finish.
+    if (run && entry.def.sharing) (run.recordWrites ??= new Set()).add(entry)
+    else shared?.ingest(entry, entry.recordStart!, "fetch")
     entry.restarts = 0
     entry.heldRestart = false
     entry.hydrated = false
@@ -6596,11 +6568,7 @@ const buildCache = (
     let stored = false
     if (exit._tag === "Success") {
       store(entry, AsyncResult.success(exit.value, { timestamp: now() }))
-      if (entry.def.sharing) {
-        exit = entry.result?._tag === "Success"
-          ? Exit.succeed(entry.result.value)
-          : Exit.interrupt()
-      }
+      exit = settledExit(entry)
       stored = true
     } else if (Cause.hasDies(exit.cause)) {
       defect = markDefect(entry, exit.cause)
@@ -6684,8 +6652,7 @@ const buildCache = (
     if (!def.sharing) return effect
     const start = ++queryCore.sequence.last
     return Effect.flatMap(effect, (value) => {
-      const root = sharingRoot(def, args)
-      const result = shared!.mask(def, root, value, start)
+      const result = storeOf(def, args).mask(def, args, value, start)
       return shared!.unavailable(result) ? Effect.interrupt : Effect.succeed(result)
     })
   }
@@ -7174,15 +7141,15 @@ const buildCache = (
     if (data.patched) return false
     // Seeding may wait for a Layer. Check the same revision again when it is ready.
     const saved = data.revision ??= revision
-    if (data.def.sharing && (data.lineage !== self.lineage || saved < fence || !ships(data.def))) return false
-    return data.argsKey === undefined ||
-      ((!data.def.sharing || !isDenied(data.def, data.argsKey)) &&
-        invalidatedAt(data.def, data.argsKey) <= saved)
+    if (
+      data.def.sharing && (data.lineage !== self.lineage || saved < fence || !ships(data.def) ||
+        isDenied(data.def, data.argsKey))
+    ) return false
+    return data.argsKey === undefined || invalidatedAt(data.def, data.argsKey) <= saved
   }
   // Live entries handle their own persistence. Remove expired matches before
   // applying writes, since a fresh write can itself have a zero idle TTL.
   const clearExpired = (targets: Targets): void => {
-    if (!targets.queries.size && !targets.entries.size && !targets.tags.size) return
     persistence?.removeWhere((name, tags, argsKey) =>
       targetsHit(targets, name, tags, argsKey) && !index.get(name)?.has(argsKey)
     )
@@ -7208,7 +7175,7 @@ const buildCache = (
         if (entry) out.add(entry)
       }
     }
-    for (const tag of targets.tags) for (const def of tags.get(tag) ?? []) add(def.name)
+    for (const def of queries.values()) if (def.tags.some((tag) => targets.tags.has(tag))) add(def.name)
     if (targets.tags.size > 0) raw.clear()
     late?.drop((query, argsKey) => targetsHit(targets, query, undefined, argsKey))
     return out
@@ -7387,7 +7354,11 @@ const buildCache = (
   ): Set<Entry> => {
     const fresh = new Set<Entry>()
     for (const set of writes) {
-      if (set._tag === "RecordWrite") continue
+      if (set._tag === "RecordWrite") {
+        records(set.record)
+        run.recordWrites ??= new Set()
+        continue
+      }
       const def = register(defOf(set.query))
       const argsKey = argsKeyOf(set)
       if (def.sharing && isDenied(def, argsKey)) continue
@@ -7508,7 +7479,8 @@ const buildCache = (
       started: false,
       done: false,
       span: undefined,
-      entries: new Set()
+      entries: new Set(),
+      recordWrites: predictions && new Set()
     }
     const install = () => {
       for (const patch of optimistic) {
@@ -7603,8 +7575,6 @@ const buildCache = (
         // A run may outlive the cache.
         if (disposed) return
         if (exit._tag !== "Stopped") clearExpired(targets)
-        const write = exit._tag === "Success" ? exit.writes.find((w) => w._tag === "RecordWrite") : undefined
-        if (write) records(write.record)
         if (exit._tag === "Success") {
           for (const entry of run.entries) {
             for (const patch of entry.patches) {
@@ -7613,15 +7583,8 @@ const buildCache = (
           }
           const skipped = new Set<Entry>()
           const fresh = applyWrites(run, exit.writes, skipped)
-          const retry = predictions || write || run.recordWrites
-            ? shared!.finish(run.issue, exit.writes, run.recordWrites)
-            : undefined
-          if (run.recordWrites) {
-            for (const entry of run.recordWrites) {
-              if (entry.result) save(entry, entry.result)
-              publishWrite(entry, run.span)
-            }
-          }
+          const retry = run.recordWrites && shared!.finish(run.issue, exit.writes, run.recordWrites)
+          for (const entry of run.recordWrites ?? []) publishWrite(entry, run.span)
           const invalidated: Array<Entry> = []
           if (!settleOnce) {
             const hit = reopened()
@@ -7652,8 +7615,7 @@ const buildCache = (
           for (const entry of run.entries) {
             entry.patches = entry.patches.filter((patch) => patch.run !== run)
           }
-          const retry = predictions?.finish(run.issue, undefined)
-          if (retry && !settleOnce) { for (const entry of retry) invalidateEntry(entry) }
+          predictions?.finish(run.issue, undefined)
           if (exit._tag === "Failure" && !settleOnce) {
             // A failed run may still have landed its server write, so an older answer is no longer the latest.
             for (const entry of reopened()) {
@@ -7713,7 +7675,7 @@ const buildCache = (
       if (def.sharing) {
         if (tuple[1] === 2) {
           // Retain the denial even when the Failure itself expires or cannot decode.
-          deny(def.name, argsKey)
+          denied.add(quote(def.name) + argsKey)
           if (existing) {
             shared!.clear(existing)
             existing.result = undefined
@@ -7751,7 +7713,7 @@ const buildCache = (
       // It ages from the client's mount. Under `static` its age is unknown: stale unless never stale by age.
       entry.cleared = tuple[1] === 2
       setResult(entry, result, hydratedAt)
-      if (def.sharing) shared!.ingest(entry, 0, "restore")
+      shared?.ingest(entry, 0, "restore")
       entry.invalidated = hydratedStatic && entry.staleMs !== Infinity
       entry.hydrated = windowOpen
       if (entry.watchers.size === 0 && shouldDropFailure(entry)) {
@@ -7766,7 +7728,7 @@ const buildCache = (
     if (tuple[1] === 2) {
       const def = queries.get(query)
       if (def?.sharing && shared?.wasAuthorized(def, tuple[0], lookup(def, tuple[0]))) return false
-      if (!def) deny(query, tuple[0])
+      if (!def) denied.add(quote(query) + tuple[0])
       persistence?.remove(query, tuple[0])
     }
     return true
@@ -7873,16 +7835,12 @@ const buildCache = (
   let emitted:
     | Map<string, Map<string, AsyncResult.Success<any, any>>>
     | undefined
-  const ships = (def: QueryDef): boolean =>
-    !holdsRedacted(def.args.ast) &&
-    !holdsRedacted(def.success.ast) &&
-    !holdsRedacted(def.error.ast)
   /** A settled entry as `~query` ships it. `undefined` for one that is cold, secret or doesn't encode. */
   const encodeEntry = (entry: Entry): RawTuple | undefined => {
     const result = entry.result
     if (
       result === undefined || !ships(entry.def) ||
-      entry.def.sharing && result._tag === "Success" && shared!.stale(entry)
+      shared?.stale(entry)
     ) return undefined
     try {
       const codec = entry.def.codec()
@@ -8021,7 +7979,7 @@ const buildCache = (
       timestamp: data.result.timestamp
     })
     entry.settledAt = now()
-    if (def.sharing) shared!.ingest(entry, 0, "restore")
+    shared?.ingest(entry, 0, "restore")
     entry.invalidated = true
     afterQuiet(entry)
     return true
@@ -8174,6 +8132,7 @@ const buildCache = (
     offConnectivity()
     for (const build of attached) build.listeners.delete(buildClosed)
     attached.clear()
+    shared?.close()
     for (const entry of allEntries()) {
       entry.offReactivity?.()
       dropFetch(entry)

@@ -399,6 +399,29 @@ it.effect("refetches open pages and waits for the count only when membership cha
     assert.strictEqual((yield* view(Open, {}))[0][0].id, "D")
   }).pipe(Effect.provide(services)))
 
+it.effect("a member-scoped rule refetches only the requests holding the changed record", () =>
+  Effect.gen(function*() {
+    const calls: Array<string> = []
+    class Roster extends Query.Service<Roster>()("Roster", {
+      args: { id: Schema.String },
+      success: Schema.Array(Card),
+      staleTime: 1000,
+      sharing: { projections: [cards], refetchOn: [QR.onChanged(Course, ["seats"], { scope: "members" })] }
+    }) {}
+    const roster = Roster.toLayer(({ id }) => {
+      calls.push(id)
+      return Effect.succeed([id === "A" ? a : b])
+    })
+    yield* Effect.gen(function*() {
+      yield* Roster.get({ id: "A" })
+      yield* Roster.get({ id: "B" })
+      yield* write(confirm(1))
+      yield* Roster.get({ id: "A" })
+      yield* Roster.get({ id: "B" })
+    }).pipe(Effect.provide(roster))
+    assert.deepStrictEqual(calls, ["A", "B", "A"])
+  }).pipe(Effect.provide(services)))
+
 it.effect("a pending deletion uses the nearest safe boundary and rolls back over intervening changes", () =>
   Effect.gen(function*() {
     yield* Schedule.get({})
@@ -719,6 +742,25 @@ class Saved extends Query.Service<Saved>()("Saved", {
   sharing: { projections: [schedule] },
   staleTime: 1000
 }) {}
+
+it.effect("a new session restores every shared request the last one held", () =>
+  Effect.gen(function*() {
+    class Other extends Query.Service<Other>()("Other", {
+      success: Detail,
+      persist: true,
+      sharing: { projections: [schedule] },
+      staleTime: 1000
+    }) {}
+    const session = Layer.mergeAll(
+      TestHost.layer(),
+      Saved.toLayer(() => Effect.succeed([a])),
+      Other.toLayer(() => Effect.succeed(b)),
+      Query.layer().pipe(Layer.provide(QueryPersistence.layerKvs({ prefix: "school", maxAge: 10000 })))
+    )
+    yield* Effect.andThen(Saved.get({}), Other.get({})).pipe(Effect.provide(session))
+    const restored = yield* Effect.all([Saved.peek({}), Other.peek({})]).pipe(Effect.provide(session))
+    assert.deepStrictEqual(restored.map((result) => result._tag), ["Success", "Success"])
+  }).pipe(Effect.provide(KeyValueStore.layerMemory)))
 
 it.effect("a new session cannot restore deleted data even if the next persistence write fails", () =>
   Effect.gen(function*() {

@@ -8,6 +8,7 @@ import { holdsRedacted } from "./schemaRedact.ts"
 export const absent = Symbol("absent")
 export const missing = Symbol("missing")
 export const deleted = Symbol("deleted")
+export const unavailable = (value: unknown) => value === missing || value === deleted
 
 // A plan walks only the type-side containers between the root and a placement.
 // The same walk splits a response into references and reconstructs a masked view.
@@ -29,7 +30,7 @@ export type Walk = (input: any, visit: Visit, previous?: any, alternate?: any) =
 const leaf: Walk = (value) => value
 
 export const object = (shape: Shape, input: any, visit: Visit, previous?: any, alternate?: any): any => {
-  const out: Record<string, unknown> = Object.create(null)
+  const out: Record<string, unknown> = {}
   for (const { key, walk, optional } of shape.fields) {
     if (!Object.hasOwn(input, key)) {
       if (optional) continue
@@ -37,7 +38,7 @@ export const object = (shape: Shape, input: any, visit: Visit, previous?: any, a
     }
     const value = walk(input[key], visit, previous?.[key], alternate?.[key])
     if (value === deleted && optional) continue
-    if (value === missing || value === deleted) return value
+    if (unavailable(value)) return value
     out[key] = value
   }
   return shape.make(out, previous, alternate)
@@ -122,7 +123,7 @@ export const compile = (
     const ast = schema.ast
     if (
       schema.schema &&
-      (ast.context?.isOptional || Schema.toType(schema.schema).ast === ast ||
+      (SchemaAST.isOptional(ast) || Schema.toType(schema.schema).ast === ast ||
         Schema.toCodecJson(schema.schema).ast === ast)
     ) return visit(schema.schema, path, record)
     if (schema.members) {
@@ -166,7 +167,7 @@ export const compile = (
         if (policies.has(key) && policies.get(key) !== secret) throw new Error(path + "." + key + " changes redaction")
         policies.set(key, secret)
       }
-      fields.push({ key, walk, optional: field.ast.context?.isOptional === true })
+      fields.push({ key, walk, optional: SchemaAST.isOptional(field.ast) })
     }
     stack.delete(schema)
     if (!record && fields.every((f) => f.walk === leaf)) return leaf

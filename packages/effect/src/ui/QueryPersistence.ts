@@ -145,8 +145,9 @@ const failed = (query: string, part: "encode" | "write"): SaveFailed =>
  * - Give shared queries an exclusive prefix per authenticated cache. A shared
  *   generation is consumed on open and replaced on clean close. An interrupted
  *   session costs a cold start. Concurrent writers need separate prefixes.
- * - `maxAge` is how long a saved entry is kept, from its last save. A
- *   restored Success keeps its own timestamp.
+ * - `maxAge` is how long a saved entry is kept, from its last save, or from
+ *   its last settle for a shared request. A restored Success keeps its own
+ *   timestamp.
  * - `version` drops every entry saved under another one. Use a build id when
  *   a deploy changes a query's Schemas.
  *
@@ -181,7 +182,7 @@ export const layerKvs = (options: {
       // One atomic value per access partition. Consume it *before* giving the
       // cache access. No delayed per-entry save can cross this generation.
       const generation = JSON.stringify([options.prefix, null])
-      let shared = new Map<string, Saved>()
+      let shared = new Map<string, Pick<Saved, "value" | "timestamp">>()
       const keys = yield* Effect.orElseSucceed(store.keys, () => undefined)
       yield* Effect.forEach(
         (keys ?? []).filter((key) => key !== generation && key.startsWith(start)),
@@ -213,11 +214,9 @@ export const layerKvs = (options: {
         yield* Effect.orDie(store.remove(generation))
         try {
           const snapshot = JSON.parse(bytes!)
-          if (snapshot.format === 1 && snapshot.version === options.version) {
+          if (snapshot.version === options.version) {
             for (const [key, entry] of snapshot.entries) {
-              if (typeof key === "string" && typeof entry.timestamp === "number" && now - entry.savedAt <= maxAge) {
-                shared.set(key, entry)
-              }
+              if (now - entry.timestamp <= maxAge) shared.set(key, entry)
             }
           }
         } catch {
@@ -225,16 +224,6 @@ export const layerKvs = (options: {
         }
       }
       let failedShared = constVoid
-      yield* Effect.addFinalizer(() =>
-        Effect.suspend(() => {
-          if (!shared.size) return Effect.void
-          return Effect.try(() => JSON.stringify({ format: 1, version: options.version, entries: Array.from(shared) }))
-            .pipe(
-              Effect.flatMap((bytes) => store.set(generation, bytes)),
-              Effect.catch(() => Effect.sync(failedShared))
-            )
-        })
-      )
 
       /** The keys the store is behind on, each with the report of its failed write. */
       const dirty = new Map<string, () => void>()
@@ -248,7 +237,9 @@ export const layerKvs = (options: {
         return Effect.forEach(
           writes,
           ([key, onFailure]) => {
-            const entry = saved.get(key)
+            const entry = key === generation
+              ? { version: options.version, entries: Array.from(shared) }
+              : saved.get(key)
             return entry === undefined
               ? Effect.ignore(store.remove(key))
               : Effect.try(() => JSON.stringify(entry)).pipe(
@@ -260,7 +251,11 @@ export const layerKvs = (options: {
         )
       })
       // Register first so scope close stops the writer before flushing remaining writes.
-      yield* Effect.addFinalizer(() => flush)
+      yield* Effect.addFinalizer(() => {
+        // Only a clean close writes the shared snapshot.
+        if (shared.size) dirty.set(generation, failedShared)
+        return flush
+      })
       yield* latch.await.pipe(
         Effect.andThen(Effect.raceFirst(Effect.sleep(1000), immediate.await)),
         Effect.andThen(Effect.uninterruptible(flush)),
@@ -301,29 +296,27 @@ export const layerKvs = (options: {
             return report(failed(def.name, "encode"))
           }
           const key = keyOf(def.name, argsKey)
+          const { timestamp } = result
+          const onFailure = () => report(failed(def.name, "write"))
           if (def.sharing) {
-            failedShared = () => report(failed(def.name, "write"))
-            shared.set(key, {
-              version: options.version,
-              value,
-              timestamp: result.timestamp,
-              savedAt: clock.currentTimeMillisUnsafe()
-            })
+            failedShared = onFailure
+            shared.set(key, { value, timestamp })
             return
           }
           saved.set(key, {
             target: def.clearOnInvalidate ? [def.name, def.tags, argsKey] : undefined,
             version: options.version,
             value,
-            timestamp: result.timestamp,
+            timestamp,
             savedAt: clock.currentTimeMillisUnsafe()
           })
-          dirty.set(key, () => report(failed(def.name, "write")))
+          dirty.set(key, onFailure)
           latch.openUnsafe()
         },
         remove: (query, argsKey) => {
-          shared.delete(keyOf(query, argsKey))
-          drop(keyOf(query, argsKey))
+          const key = keyOf(query, argsKey)
+          shared.delete(key)
+          drop(key)
           immediate.openUnsafe()
         },
         removeWhere: (matches) => {

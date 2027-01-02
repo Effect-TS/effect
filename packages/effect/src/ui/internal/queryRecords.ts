@@ -6,7 +6,7 @@ import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import * as Schema from "../../Schema.ts"
 import type * as Query from "../Query.ts"
 import { canonical, sequence } from "./queryCore.ts"
-import { absent, compile, deleted, missing, object, type Visit, type Walk } from "./recordPlan.ts"
+import { absent, compile, deleted, missing, object, unavailable, type Visit, type Walk } from "./recordPlan.ts"
 
 export { absent }
 type Entry = Query.Entry
@@ -104,17 +104,13 @@ interface Fact {
   readonly commit: number
   // Read evidence can change without superseding the last issued write.
   readonly writeStart: number
-  readonly write: boolean
   readonly sources: WeakSet<object> | undefined
 }
 interface Row {
   readonly record: Entity
-  readonly id: unknown
   readonly key: string
   readonly facts: Map<string, Fact>
-  readonly readers: Map<string, Set<Binding>>
   readonly members: Set<Binding>
-  readonly subscribers: Map<string, Set<Binding>>
   readonly pending: Map<number, Array<Patch>>
   readonly parked: Map<string, Offer>
   // Inputs first learned while a prediction depends on them.
@@ -171,9 +167,7 @@ interface Offer {
 }
 
 interface Host {
-  readonly deny: (name: string, argsKey: string) => void
-  readonly isDenied: (def: Entry["def"], argsKey: string) => boolean
-  readonly authorize: (entry: Entry) => void
+  readonly denied: Set<string>
   readonly settleOnce: boolean
   readonly now: () => number
   readonly emit: (entry: Entry) => void
@@ -181,8 +175,17 @@ interface Host {
   readonly ttl: (entry: Entry, result: AsyncResult.Success<any, any>) => number
   readonly report: (problem: Query.Problem.Any) => void
   readonly fence: () => void
-  readonly trace: (entry: Entry, source: number, action: string, fields: ReadonlyArray<string>) => void
+  readonly save: (entry: Entry, result: AsyncResult.Success<any, any>) => void
 }
+
+const trace = (entry: Entry, source: number, action: string, fields: ReadonlyArray<string>) => {
+  if (action === "refetch") entry.recordCause = source
+  entry.trace = { source, action, fields }
+}
+
+const rootKey = (root: Root) => root.record.key(root.id)
+const mismatched = (root: Root | undefined, value: any) =>
+  root !== undefined && root.record.key(root.record.identity(value)) !== rootKey(root)
 
 const ruleKeys = (rule: Rule<any>) => rule.fields?.map((field) => "." + field) ?? [rule.event]
 const index = <K, V>(map: Map<K, Set<V>>, key: K): Set<V> => {
@@ -205,13 +208,12 @@ const releaseDraft = (binding: Binding) => {
 
 const release = (binding: Binding) => {
   releaseDraft(binding)
-  for (const [row, fields] of binding.deps) {
-    row.members.delete(binding)
-    for (const set of row.subscribers.values()) set.delete(binding)
-    for (const field of fields) row.readers.get(field)?.delete(binding)
-  }
+  for (const row of binding.deps.keys()) row.members.delete(binding)
   binding.deps.clear()
 }
+
+const readersOf = (row: Row, key: string) =>
+  Array.from(row.members).filter((binding) => binding.deps.get(row)!.has(key))
 
 // A versionless response can certify its own request only until a newer
 // revision arrives. A different request must prove every mutable field.
@@ -226,7 +228,7 @@ const previousSuccess = (entry: Entry) =>
 
 const changeResult = (entry: Entry, value: any) => {
   const previous = previousSuccess(entry)
-  const next = value === missing || value === deleted
+  const next = unavailable(value)
     ? undefined
     : AsyncResult.success(value, { timestamp: previous?.timestamp ?? entry.settledAt })
   entry.result = entry.result?._tag === "Failure"
@@ -278,7 +280,7 @@ const ordered = (
   // write to this field. Fall back to issue and settlement positions.
   if (write) return old.writeStart <= start
   if (observation && old.writeStart > 0) return false
-  return old.commit <= start || (source?.entry.live && !old.write && old.start === start)
+  return old.commit <= start || (source?.entry.live && old.start === start)
 }
 
 export type Store = ReturnType<typeof makeStore>
@@ -289,7 +291,7 @@ const makeStore = (host: Host) => {
   const plans = new WeakMap<Entry["def"], { readonly walk: Walk; readonly root: Projection | undefined }>()
   const projections = new WeakMap<Schema.Top, Map<Entity, Walk>>()
   const evictedAuthorizations = new Map<string, number>()
-  const requestKey = (def: Entry["def"], argsKey: string) => JSON.stringify([def.name, argsKey])
+  const requestKey = (def: Entry["def"], argsKey: string) => JSON.stringify(def.name) + argsKey
   const problem = (message: string) => host.report({ _tag: "InvalidSharing", message: "[QueryRecord] " + message })
   const family = (record: Entity) => {
     let found = families.get(record.name)
@@ -381,11 +383,8 @@ const makeStore = (host: Host) => {
         row = {
           record,
           key,
-          id,
           facts: new Map(),
-          readers: new Map(),
           members: new Set(),
-          subscribers: new Map(),
           pending: new Map(),
           parked: new Map(),
           pins: 0,
@@ -419,7 +418,7 @@ const makeStore = (host: Host) => {
     if (!binding) return
     if (revoke) {
       binding.authorizedAt = 0
-      host.deny(entry.def.name, entry.argsKey)
+      host.denied.add(requestKey(entry.def, entry.argsKey))
       host.fence()
     }
     const rows = Array.from(binding.deps.keys())
@@ -436,12 +435,13 @@ const makeStore = (host: Host) => {
   const drop = (entry: Entry) => {
     const binding = bindings.get(entry)
     if (!binding) return
+    persist(binding)
     releaseSuspension(binding)
     clear(entry)
     const { root } = binding
     if (root) {
       const { roots } = family(root.record)
-      const key = root.record.key(root.id)
+      const key = rootKey(root)
       const entries = roots.get(key)
       if (entries?.delete(entry) && !entries.size) roots.delete(key)
     }
@@ -485,19 +485,12 @@ const makeStore = (host: Host) => {
       if (binding && !deps) {
         binding.deps.set(row, deps = new Set())
         row.members.add(binding)
-        for (const rule of binding.entry.def.sharing?.refetchOn ?? []) {
-          if (rule.scope === "members" && rule.record === record) {
-            for (const key of ruleKeys(rule)) index(row.subscribers, key).add(binding)
-          }
-        }
       }
-      const out: Record<string, unknown> = Object.create(null)
+      // A plain literal keeps V8's fast properties, unlike a null prototype.
+      const out: Record<string, unknown> = {}
       for (const field of shape.fields) {
         const key = field.key
-        if (binding && !deps!.has(key)) {
-          index(row.readers, key).add(binding)
-          deps!.add(key)
-        }
+        deps?.add(key)
         const fact = row.facts.get(key)
         if (!fact) return missing
         oldest = Math.min(oldest, fact.at)
@@ -526,15 +519,19 @@ const makeStore = (host: Host) => {
     return { value, expires, oldest, patched }
   }
 
-  const rebuild = (binding: Binding, supplied = false) => {
+  const rebuild = (binding: Binding, supplied = false, issuing = false) => {
     const { entry, walk, skeleton } = binding
-    const old = Array.from(binding.deps.keys())
-    release(binding)
     const prior = previousSuccess(entry)?.value
+    // Issuing adds pending layers and no facts, so the server view still holds.
+    const held = issuing && binding.optimistic === undefined && prior !== undefined
+    const old = held ? [] : Array.from(binding.deps.keys())
+    if (!held) release(binding)
     // Each view can reuse matching branches from the other. This keeps a
     // prediction stable on confirmation and unrelated rows stable on rollback.
     const previous = binding.optimistic
-    const result = render(binding, walk, skeleton, false, supplied ? undefined : prior, previous)
+    const result = held
+      ? { value: prior, expires: 0, oldest: 0 }
+      : render(binding, walk, skeleton, false, supplied ? undefined : prior, previous)
     if (prior !== result.value) changeResult(entry, result.value)
     binding.optimistic = undefined
     if (Array.from(binding.deps.keys()).some((row) => row.pending.size)) {
@@ -552,27 +549,28 @@ const makeStore = (host: Host) => {
   const reuse = (binding: Binding) => {
     const { root, entry } = binding
     if (
-      !root || entry.obsolete || entry.invalidated || entry.cleared || host.isDenied(entry.def, entry.argsKey) ||
+      !root || entry.obsolete || entry.invalidated || entry.cleared ||
+      host.denied.has(requestKey(entry.def, entry.argsKey)) ||
       entry.fetch
     ) {
       return
     }
     const row = lookup(root.record, root.id)
     if (!row.facts.size || row.removed) {
-      host.trace(entry, ++sequence.last, "miss", [])
+      trace(entry, ++sequence.last, "miss", [])
       collect(row)
       return
     }
     binding.skeleton = root
     const evidence = rebuild(binding)
     if (!entry.result || entry.result._tag !== "Success") {
-      host.trace(entry, ++sequence.last, "incomplete", [])
+      trace(entry, ++sequence.last, "incomplete", [])
       return
     }
     // A server cache will never revalidate a settled result. Do not install a
     // mixed revision there, even as a stale value for display.
     if (host.settleOnce && evidence.expires === -Infinity) {
-      host.trace(entry, ++sequence.last, "stale", [])
+      trace(entry, ++sequence.last, "stale", [])
       clear(entry)
       entry.result = undefined
       return
@@ -580,13 +578,12 @@ const makeStore = (host: Host) => {
     const at = Math.min(evidence.oldest, host.now())
     entry.settledAt = at
     entry.staleMs = Math.min(host.ttl(entry, entry.result), evidence.expires - at)
-    host.trace(entry, ++sequence.last, entry.staleMs > host.now() - at ? "reuse" : "stale", [])
+    trace(entry, ++sequence.last, entry.staleMs > host.now() - at ? "reuse" : "stale", [])
   }
 
   const planFor = (def: Entry["def"], root: Root | undefined) => {
     const policy = def.sharing!
     const list = policy.projections ?? []
-    if (!root && !list.length && !policy.refetchOn?.length) throw new Error("empty sharing policy")
     let plan = plans.get(def)
     if (!plan) {
       plan = { walk: compile(def.success, root ? [...list, root] : list, register), root }
@@ -597,9 +594,10 @@ const makeStore = (host: Host) => {
     return plan.walk
   }
 
-  const bind = (entry: Entry, root: Root | undefined) => {
+  const bind = (entry: Entry) => {
     const { def } = entry
     const policy = def.sharing!
+    const root = policy.reuse?.(entry.args)
     try {
       const walk = planFor(def, root)
       const key = requestKey(def, entry.argsKey)
@@ -617,7 +615,7 @@ const makeStore = (host: Host) => {
       }
       evictedAuthorizations.delete(key)
       bindings.set(entry, binding)
-      if (root) index(family(root.record).roots, root.record.key(root.id)).add(entry)
+      if (root) index(family(root.record).roots, rootKey(root)).add(entry)
       for (const rule of policy.refetchOn ?? []) {
         const group = family(rule.record)
         if (rule.scope === "members") continue
@@ -648,8 +646,7 @@ const makeStore = (host: Host) => {
     const retry = new Set<Entry>()
     const changed = new Set<string>()
     const touch = (row: Row, key?: string) => {
-      const readers = key === undefined ? row.members : row.readers.get(key)
-      if (readers) { for (const binding of readers) dirty.add(binding) }
+      for (const binding of key === undefined ? row.members : readersOf(row, key)) dirty.add(binding)
       if (key !== undefined) changed.add(key)
       else {
         for (const binding of family(row.record).drafts.get(row.key) ?? []) (drafts ??= new Set()).add(binding)
@@ -816,7 +813,7 @@ const makeStore = (host: Host) => {
           const confirmation = write && !offer.source && old.observedFloor === row.floor &&
             (identity || rev === old.revision)
           if (stronger || confirmation) {
-            if (write) facts.set(key, { ...old, start, commit: ++sequence.last, writeStart: start, write: true })
+            if (write) facts.set(key, { ...old, start, commit: ++sequence.last, writeStart: start })
             continue
           }
         }
@@ -836,7 +833,6 @@ const makeStore = (host: Host) => {
           start,
           commit,
           writeStart: Math.max(old?.writeStart ?? 0, write ? start : 0),
-          write: !!write,
           sources
         })
       }
@@ -897,11 +893,11 @@ const makeStore = (host: Host) => {
         const subscribers = new Set<Binding>()
         for (const key of event === "change" ? Array.from(fields, (k) => "." + k) : [event]) {
           for (const binding of rules.get(key) ?? []) subscribers.add(binding)
-          for (const binding of row.subscribers.get(key) ?? []) subscribers.add(binding)
         }
+        for (const binding of row.members) subscribers.add(binding)
         for (const binding of subscribers) {
           if (binding === supplier || supplied.has(binding)) continue
-          for (const rule of binding.entry.def.sharing!.refetchOn!) {
+          for (const rule of binding.entry.def.sharing!.refetchOn ?? []) {
             if (
               rule.record !== row.record || rule.event !== event ||
               rule.scope === "members" && !row.members.has(binding)
@@ -926,7 +922,7 @@ const makeStore = (host: Host) => {
       for (const binding of dirty) {
         const { entry } = binding
         const was = previousSuccess(entry)
-        const out = rebuild(binding, binding === supplier || supplied.has(binding))
+        const out = rebuild(binding, binding === supplier || supplied.has(binding), action === "optimistic")
         if (unavailable(out.value) && binding !== supplier && (was || action === "confirm" && entry.deferred)) {
           retry.add(entry)
         }
@@ -936,17 +932,17 @@ const makeStore = (host: Host) => {
       // Only the patch mask needs replaying for a draft-only reference.
       if (drafts) { for (const binding of drafts) dirty.add(binding) }
       for (const binding of dirty) {
-        host.trace(binding.entry, source, binding === supplier && binding.stale ? "stale" : action, Array.from(changed))
+        trace(binding.entry, source, binding === supplier && binding.stale ? "stale" : action, Array.from(changed))
         if (binding !== supplier && !supplied.has(binding) && !deferred?.has(binding.entry)) host.emit(binding.entry)
       }
-      for (const entry of retry) host.trace(entry, source, "refetch", Array.from(changed))
+      for (const entry of retry) trace(entry, source, "refetch", Array.from(changed))
       for (const child of released ?? []) {
         child.pins--
         collect(child)
       }
       for (const row of affected.keys()) collect(row)
       for (const row of observed) collect(row)
-      if (!coordinated && action !== "restore") { for (const entry of retry) host.invalidate(entry) }
+      if (!coordinated && action !== "restore" && !host.settleOnce) retry.forEach((entry) => host.invalidate(entry))
       return retry
     }
     return { split, accept, flush, touch, remove, remember, retry, supplied, unpark }
@@ -972,7 +968,7 @@ const makeStore = (host: Host) => {
     }
     const at = mode === "restore" ? entry.settledAt : host.now()
     const meta = { source: binding, start, at, expires: entry.settledAt + entry.staleMs, write: mode === "write" }
-    if (root && root.record.key(root.record.identity(value)) !== root.record.key(root.id)) {
+    if (mismatched(root, value)) {
       problem(entry.def.name + " returned a different identity")
       binding.skeleton = missing
     } else if (mode === "append" && Array.isArray(binding.skeleton)) {
@@ -984,7 +980,7 @@ const makeStore = (host: Host) => {
       binding.stale = true
     } else if (mode !== "write" && mode !== "restore") {
       binding.authorizedAt = start
-      host.authorize(entry)
+      host.denied.delete(requestKey(entry.def, entry.argsKey))
     }
     if (!batch) tx.flush()
   }
@@ -1021,7 +1017,7 @@ const makeStore = (host: Host) => {
     // A cold or incomplete root can be identified before it has any facts.
     const root = binding.root
     if (root) {
-      const row = family(root.record).rows.get(root.record.key(root.id))
+      const row = family(root.record).rows.get(rootKey(root))
       if (row && defer(row)) return true
     }
     // Another Command may have confirmed the same deletion. Its replacement
@@ -1120,7 +1116,7 @@ const makeStore = (host: Host) => {
             change.before.delete(key)
             change.fields.add(key)
             ;(row.unresolved ??= new Map()).set(key, ++sequence.last)
-            for (const reader of row.readers.get(key) ?? []) tx.retry.add(reader.entry)
+            for (const reader of readersOf(row, key)) tx.retry.add(reader.entry)
           } else values.set(key, predict(patch, key, old.value, start))
         }
         if (values.size) tx.accept({ ...meta, row, values, promotion: true })
@@ -1131,7 +1127,7 @@ const makeStore = (host: Host) => {
         for (const key of row.provisional) {
           if (pendingField(row, key)) continue
           row.provisional.delete(key)
-          for (const reader of row.readers.get(key) ?? []) tx.retry.add(reader.entry)
+          for (const reader of readersOf(row, key)) tx.retry.add(reader.entry)
         }
         if (!row.provisional.size) row.provisional = undefined
       }
@@ -1175,6 +1171,8 @@ const makeStore = (host: Host) => {
     }
     const retry = tx.flush(true)
     for (const row of rows ?? []) collect(row)
+    // A confirmed run hands its retries to the caller, which folds them into its own invalidation.
+    if (!writes && !host.settleOnce) retry.forEach((entry) => host.invalidate(entry))
     return retry
   }
 
@@ -1199,20 +1197,50 @@ const makeStore = (host: Host) => {
       }
       return object(shape, input, mask, previous)
     }
-    if (root && root.record.key(root.record.identity(value)) !== root.record.key(root.id)) return missing
+    if (mismatched(root, value)) return missing
     return walk(value, mask, prior)
   }
-  const unavailable = (value: any) => value === missing || value === deleted
+  const outdated = (binding: Binding) => {
+    if (binding.stale) return true
+    for (const [row, keys] of binding.deps) {
+      for (const key of keys) {
+        if (row.record.keys.includes(key)) continue
+        const fact = row.facts.get(key)
+        if (!fact || !compatible(row, key, fact, binding)) return true
+      }
+    }
+    return false
+  }
+  const stale = (entry: Entry) => {
+    if (!entry.def.sharing || entry.result?._tag !== "Success") return false
+    const binding = bindings.get(entry)
+    return !binding || outdated(binding)
+  }
+  // Any later commit discards the saved snapshot. Save an entry only when it
+  // leaves the cache, so the snapshot holds the view its readers last had.
+  const persist = (binding: Binding) => {
+    const { entry } = binding
+    const result = previousSuccess(entry)
+    if (
+      entry.def.persist && result && binding.skeleton !== missing && !entry.invalidated && !entry.obsolete &&
+      !outdated(binding)
+    ) host.save(entry, result)
+  }
 
   return {
     bind,
     wasAuthorized: (def: Entry["def"], argsKey: string, entry: Entry | undefined) =>
       entry ? !!bindings.get(entry)?.authorizedAt : evictedAuthorizations.has(requestKey(def, argsKey)),
-    reuse: (entry: Entry) => {
+    refresh: (entry: Entry, isStale: (entry: Entry) => boolean) => {
       const binding = bindings.get(entry)
-      if (binding && !binding.stale) reuse(binding)
+      if (!binding || entry.result?._tag !== "Success") return
+      if (host.settleOnce && stale(entry)) {
+        clear(entry)
+        entry.result = undefined
+      } else if (binding.root && !binding.stale && isStale(entry)) reuse(binding)
     },
     clear,
+    close: () => bindings.forEach(persist),
     drop,
     issue,
     suspend,
@@ -1225,19 +1253,7 @@ const makeStore = (host: Host) => {
         rebuild(b)
       }
     },
-    stale: (entry: Entry) => {
-      const b = bindings.get(entry)
-      if (!b) return true
-      if (b.stale) return true
-      for (const [row, keys] of b.deps) {
-        for (const key of keys) {
-          if (row.record.keys.includes(key)) continue
-          const fact = row.facts.get(key)
-          if (!fact || !compatible(row, key, fact, b)) return true
-        }
-      }
-      return false
-    },
+    stale,
     optimistic: (entry: Entry, server: AsyncResult.AsyncResult<any, any>, preview: boolean) => {
       const binding = bindings.get(entry)
       if (!binding) return
@@ -1264,14 +1280,16 @@ const makeStore = (host: Host) => {
       // Preview current generations without subscribing until the run is installed.
       return maskValue(binding.walk, binding.root, value, start, previous, preview ? undefined : binding)
     },
-    mask: (def: Entry["def"], root: Root | undefined, value: any, start: number) =>
-      maskValue(planFor(def, root), root, value, start),
+    mask: (def: Entry["def"], args: unknown, value: any, start: number) => {
+      const root = def.sharing!.reuse?.(args)
+      return maskValue(planFor(def, root), root, value, start)
+    },
     unavailable,
     peek: (record: Entity, schema: Schema.Top, id: unknown) => {
       const row = family(record).rows.get(record.key(id))
       if (!row?.facts.size) return Option.none()
       const result = render(undefined, projection(record, schema), { record, id }, true)
-      return result.value === missing || result.value === deleted ? Option.none() : Option.some(result.value)
+      return unavailable(result.value) ? Option.none() : Option.some(result.value)
     },
     observe: (record: Entity, schema: Schema.Top, value: unknown) => {
       const start = ++sequence.last
