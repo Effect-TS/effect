@@ -50,6 +50,7 @@ import {
 import { ActiveTeardowns, CurrentActiveTeardowns } from "effect/cluster/internal/activeTeardowns"
 import * as EntityManager from "effect/cluster/internal/entityManager"
 import { EntityReaper } from "effect/cluster/internal/entityReaper"
+import { rollback } from "effect/cluster/internal/entityTransaction"
 import { Headers } from "effect/http"
 import { Rpc, RpcGroup, type RpcSerialization } from "effect/rpc"
 import { SqlError } from "effect/sql"
@@ -2501,6 +2502,32 @@ describe.concurrent("Sharding", () => {
 })
 
 describe("Sharding transaction retries", { concurrent: false }, () => {
+  it.effect.each([false, true])(
+    "WithTransaction can roll back and then persist a successful RPC reply (rollback dies: %s)",
+    (dies) =>
+      Effect.gen(function*() {
+        const events: Array<string> = []
+        const entityLayer = TransactionEntity.toLayer(TransactionEntity.of({
+          run: ({ payload }) => Effect.as(rollback, payload.id)
+        }))
+        yield* Effect.gen(function*() {
+          const client = (yield* TransactionEntity.client)("1")
+          assert.strictEqual(yield* advanceUntil(client.run({ id: "failed" })), "failed")
+          assert.deepStrictEqual(events, dies ? ["rollback", "rollback", "save"] : ["rollback", "save"])
+        }).pipe(Effect.provide(TransactionSharding(
+          entityLayer,
+          (storage) => ({
+            saveReply: (reply) => Effect.andThen(Effect.sync(() => events.push("save")), storage.saveReply(reply))
+          }),
+          (transaction, attempt) =>
+            Effect.onExit(transaction, (exit) => {
+              events.push(Exit.isSuccess(exit) ? "commit" : "rollback")
+              return dies && attempt === 1 ? Effect.die("ROLLBACK failed") : Effect.void
+            })
+        )))
+      })
+  )
+
   it.effect("runs only the request again after a transient defect", () =>
     Effect.gen(function*() {
       const generations = yield* makeGenerations()

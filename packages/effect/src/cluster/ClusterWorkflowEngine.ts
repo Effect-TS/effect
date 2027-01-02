@@ -43,7 +43,8 @@ import * as EntityId from "./EntityId.ts"
 import * as EntityType from "./EntityType.ts"
 import * as Envelope from "./Envelope.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
-import { CurrentActivationScope, CurrentRetirementLatch } from "./internal/entityActivation.ts"
+import { CurrentActivationScope, CurrentRebuildLatch, CurrentRetirementLatch } from "./internal/entityActivation.ts"
+import { rollback } from "./internal/entityTransaction.ts"
 import * as Message from "./Message.ts"
 import { MessageStorage } from "./MessageStorage.ts"
 import type { WithExitEncoded } from "./Reply.ts"
@@ -505,6 +506,7 @@ export const make = Effect.gen(function*() {
             const address = yield* Entity.CurrentAddress
             const executionId = address.entityId
             const activation = yield* CurrentActivationScope
+            const rebuilding = Option.getOrUndefined(yield* Effect.serviceOption(CurrentRebuildLatch))
             const self: ParentRef = {
               workflowName: workflow._tag,
               executionId,
@@ -543,6 +545,7 @@ export const make = Effect.gen(function*() {
               yield* Scope.addFinalizer(activation, closeRuns(pending, true))
               pendingByActivation.set(activation, pending)
             }
+            pending.rebuilding = rebuilding
             // Retain awaited names through reply persistence, including suspension.
             // Replays reuse the request id but track a fresh set of awaits.
             let currentRun: {
@@ -601,6 +604,12 @@ export const make = Effect.gen(function*() {
                   | undefined
                 return execute(workflow.payloadSchema.make(request.payload) as object, executionId).pipe(
                   Effect.onExit((exit) => {
+                    // The replacement replays this run, including any durable
+                    // interrupt. Do not compensate or wake parents on teardown.
+                    if (rebuilding?.isOpen() && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
+                      instance.abandoned = true
+                      return Effect.void
+                    }
                     const suspendOnFailure = Context.get(workflow.annotations, Workflow.SuspendOnFailure)
                     // An annotated cluster abandonment means this owner can no
                     // longer finish the run. Do not resume the parent, but
@@ -670,7 +679,7 @@ export const make = Effect.gen(function*() {
                   Effect.onExit((exit) =>
                     Exit.isSuccess(exit) && exit.value._tag === "Suspended"
                       ? Effect.void
-                      : closeRuns(pending, instance.abandoned)
+                      : closeRuns(pending, instance.abandoned || rebuilding?.isOpen() === true)
                   ),
                   Effect.provideService(WorkflowEngine.WorkflowInstance, instance),
                   // Request middleware and local callers may carry another entity's context.
@@ -702,15 +711,23 @@ export const make = Effect.gen(function*() {
                 )
                 pending.executing++
                 pending.idle.closeUnsafe()
-                return entry.activity.executeEncoded.pipe(
-                  Effect.provideContext(context),
+                const execute = Effect.provideContext(entry.activity.executeEncoded, context)
+                // SuspendOnFailure can turn client cancellation into an ordinary
+                // Suspended result. Only a self-suspending activity has wake-ups to commit.
+                const attempt = payload.withTransaction
+                  ? Effect.onInterrupt(execute, () => instance.suspended ? Effect.void : rollback)
+                  : execute
+                return attempt.pipe(
                   Workflow.intoResult,
                   Effect.provideService(RetryingExecution, Context.get(entry.context, RetryingExecution)),
-                  Effect.tap((result) =>
-                    Effect.sync(() => {
-                      entry.result = result
-                    })
-                  ),
+                  Effect.tap((result) => {
+                    entry.result = result
+                    // Failed attempts must persist their result after rollback.
+                    return payload.withTransaction &&
+                        (result._tag === "Complete" ? Exit.isFailure(result.exit) : result.failed)
+                      ? rollback
+                      : Effect.void
+                  }),
                   Effect.catchCause((cause) => {
                     // we only want to store interrupts as suspends when the
                     // client requested it
@@ -761,7 +778,9 @@ export const make = Effect.gen(function*() {
               resume: (request: Entity.Request<any>) =>
                 Effect.flatMap(
                   childResultReady(workflow, address, executionId, request.payload as ResumePayload, pending.retired),
-                  (ready) => ready ? resumeCurrentRun("automatic") : Effect.void
+                  // A rebuild cannot publish the run reply until this handler
+                  // releases its wait. The persisted wake replays with the run.
+                  (ready) => ready ? Effect.interruptible(resumeCurrentRun("automatic")) : Effect.void
                 ).pipe(Rpc.wrap({ fork: true, uninterruptible: true })),
 
               parent: (request: Entity.Request<any>) => {
@@ -910,22 +929,32 @@ export const make = Effect.gen(function*() {
         )
         const activation = yield* Effect.serviceOption(CurrentActivationScope)
         const pending = Option.isSome(activation) ? pendingByActivation.get(activation.value) : undefined
-        const handoff = pending?.retired &&
-            pending.workflowName === instance.workflow._tag &&
-            pending.executionId === instance.executionId
+        const matches = pending?.workflowName === instance.workflow._tag && pending.executionId === instance.executionId
+        const rebuilding = matches ? pending.rebuilding : undefined
+        const handoff = matches && pending.retired
           ? Effect.andThen(pending.retired.await, Effect.as(pending.idle.await, Option.none()))
           : Effect.never
         while (true) {
-          const maybeResult = yield* retryPersistence(
+          const reply = retryPersistence(
             client.activity({
               name: activity.name,
               attempt,
               withTransaction: Context.get(activity.annotations, ClusterSchema.WithTransaction)
             })
-          ).pipe(Effect.asSome, Effect.raceFirst(handoff))
-          // The retired entity will not run this activity. Leave the run for
-          // the next owner, which replays it and reads the saved results.
-          if (Option.isNone(maybeResult)) return yield* ClusterAbandon.interrupt
+          ).pipe(Effect.asSome)
+          // Even an uninterruptible compensation must release its wait before
+          // the server can close and replay the pending activity.
+          const maybeResult = yield* Effect.raceAllFirst([
+            reply,
+            handoff,
+            rebuilding ? Effect.as(rebuilding.await, Option.none()) : Effect.never
+          ])
+          if (Option.isNone(maybeResult)) {
+            // A compensation can already be closing the scope. Skip the
+            // remaining durable finalizers until the replacement replays it.
+            if (rebuilding?.isOpen()) markScopeAbandoned(instance.scope)
+            return yield* ClusterAbandon.interrupt
+          }
           const result = maybeResult.value
           // If the activity has suspended and did not execute, we need to resume
           // it by resetting the attempt and re-executing.
@@ -1129,6 +1158,8 @@ interface ActivationState {
   // Opens when this activation retires; paired with `idle` so in-flight
   // activities finish before any waiting run hands off to the next owner.
   readonly retired: Latch.Latch | undefined
+  // Replaced on each build, while the activation and its deferred results survive.
+  rebuilding?: Latch.Latch | undefined
   readonly idle: Latch.Latch
   executing: number
 }

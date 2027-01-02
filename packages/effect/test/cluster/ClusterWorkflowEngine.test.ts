@@ -39,6 +39,7 @@ import {
 } from "effect/cluster"
 import { CurrentActivationScope } from "effect/cluster/internal/entityActivation"
 import { Rpc } from "effect/rpc"
+import { SqlError } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { Activity, DurableClock, DurableDeferred, Workflow } from "effect/workflow"
 import {
@@ -124,6 +125,246 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         })
     )
   }
+
+  for (const failure of ["SQL error", "COMMIT failure"] as const) {
+    for (const compensation of ["synchronous", "activity"] as const) {
+      it.effect(`WithTransaction skips ${compensation} compensation after a recovered ${failure}`, () =>
+        Effect.gen(function*() {
+          const db = makeTransactionStorage()
+          const workflow = Workflow.make("RecoverTransaction", { payload: {}, idempotencyKey: () => "one" })
+          const attempts: Array<number> = []
+          let undoEntered = 0
+          let undoExecuted = 0
+          let runs = 0
+          const layer = workflow.toLayer(Effect.fnUntraced(function*() {
+            runs++
+            yield* Activity.make({ name: "reserve", execute: db.write("reserve") })
+              .annotate(ClusterSchema.WithTransaction, true).pipe(
+                workflow.withCompensation(() => {
+                  undoEntered++
+                  return compensation === "synchronous" ? Effect.void : Activity.make({
+                    name: "undo",
+                    execute: Effect.sync(() => {
+                      undoExecuted++
+                    })
+                  })
+                })
+              )
+            yield* transactionStep(db, "complete", failure, attempts)
+          })).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer: db.layer })))
+
+          yield* Effect.gen(function*() {
+            const caller = yield* workflow.execute({}).pipe(Effect.forkScoped)
+            yield* TestClock.adjust(5000)
+            assert.deepStrictEqual(
+              { calls: attempts.length, undoEntered, undoExecuted, completed: !!caller.pollUnsafe() },
+              { calls: 2, undoEntered: 0, undoExecuted: 0, completed: true }
+            )
+            assert.deepStrictEqual(caller.pollUnsafe(), Exit.void)
+            assert.deepStrictEqual(attempts, failure === "SQL error" ? [1, 2] : [1, 1])
+            assert.strictEqual(runs, failure === "SQL error" ? 1 : 2)
+            assert.strictEqual(db.parentReads, 1, "only the completing run may wake parents")
+            assert.strictEqual(db.abortedSaves, 0)
+            assert.deepStrictEqual(db.rolledBack, ["complete/1"])
+            assert.deepStrictEqual(db.committed, ["reserve", "complete/2"])
+            if (failure === "SQL error") {
+              const result = yield* storedActivity("complete", 1)
+              assert(result._tag === "Complete" && Exit.hasFails(result.exit))
+            }
+          }).pipe(Effect.provide(layer))
+        }))
+    }
+
+    it.effect(`WithTransaction finishes compensation after a ${failure} in the undo activity`, () =>
+      Effect.gen(function*() {
+        const db = makeTransactionStorage()
+        const workflow = Workflow.make("UndoTransaction", {
+          payload: {},
+          idempotencyKey: () => "one",
+          error: Schema.String
+        })
+        const attempts: Array<number> = []
+        let finished = 0
+        let earlierCompensations = 0
+        const layer = workflow.toLayer(Effect.fnUntraced(function*() {
+          yield* workflow.withCompensation(Effect.void, () => Effect.sync(() => earlierCompensations++))
+          yield* Activity.make({ name: "reserve", execute: db.write("reserve") })
+            .annotate(ClusterSchema.WithTransaction, true).pipe(
+              workflow.withCompensation(() =>
+                transactionStep(db, "undo", failure, attempts).pipe(Effect.tap(() => Effect.sync(() => finished++)))
+              )
+            )
+          return yield* Effect.fail("cancelled")
+        })).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer: db.layer })))
+
+        yield* Effect.gen(function*() {
+          const caller = yield* workflow.execute({}).pipe(Effect.flip, Effect.forkScoped)
+          yield* TestClock.adjust(5000)
+          assert.deepStrictEqual({ attempts, finished }, {
+            attempts: failure === "SQL error" ? [1, 2] : [1, 1],
+            finished: 1
+          })
+          assert.deepStrictEqual(caller.pollUnsafe(), Exit.succeed("cancelled"))
+          assert.strictEqual(earlierCompensations, 1)
+          assert.strictEqual(db.abortedSaves, 0)
+          assert.deepStrictEqual(db.rolledBack, ["undo/1"])
+          assert.deepStrictEqual(db.committed, ["reserve", "undo/2"])
+        }).pipe(Effect.provide(layer))
+      }))
+  }
+
+  it.effect("WithTransaction replays a child wake waiting for the run during a COMMIT failure", () =>
+    Effect.gen(function*() {
+      const db = makeTransactionStorage()
+      const waiting = yield* Latch.make()
+      const child = Workflow.make("RebuildChild", { payload: {}, idempotencyKey: () => "child" })
+      const parent = Workflow.make("RebuildParent", { payload: {}, idempotencyKey: () => "parent" })
+      const storage = Context.get(yield* Layer.build(db.layer), MessageStorage.MessageStorage)
+      let requestId: Snowflake.Snowflake | undefined
+      const storageLayer = Layer.succeed(MessageStorage.MessageStorage, {
+        ...storage,
+        registerReplyHandler: (message) => {
+          if (message.envelope.tag === "run" && message.envelope.address.entityType === "Workflow/RebuildParent") {
+            requestId = message.envelope.requestId
+            waiting.openUnsafe()
+          }
+          return storage.registerReplyHandler(message)
+        }
+      })
+      const attempts: Array<number> = []
+      const layer = Layer.merge(
+        child.toLayer(() => Effect.void),
+        parent.toLayer(Effect.fnUntraced(function*() {
+          yield* child.execute({}, { discard: true })
+          yield* waiting.await
+          yield* transactionStep(db, "step", "COMMIT failure", attempts)
+        }))
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer, config: { entityMessagePollInterval: 50 } })))
+      yield* Effect.gen(function*() {
+        const id = yield* parent.execute({}, { discard: true })
+        yield* TestClock.adjust(5000)
+        // Unblock teardown even if the old handler is still awaiting the replay.
+        if (requestId) yield* storage.unregisterReplyHandler(requestId)
+        assert.isTrue(waiting.isOpen())
+        assert.deepStrictEqual(attempts, [1, 1])
+        assert.deepStrictEqual(yield* parent.poll(id), Option.some(new Workflow.Complete({ exit: Exit.void })))
+      }).pipe(Effect.provide(layer))
+    }))
+
+  for (const failure of ["domain error", "defect", "retryable SQL defect"] as const) {
+    it.effect(`WithTransaction persists an activity's ${failure} after rolling back its writes`, () =>
+      Effect.gen(function*() {
+        const db = makeTransactionStorage()
+        const workflow = Workflow.make("FailedTransaction", { payload: {}, idempotencyKey: () => "one" })
+        const layer = workflow.toLayer(() =>
+          Activity.make({
+            name: "step",
+            error: Schema.String,
+            execute: db.write("step").pipe(Effect.andThen(
+              failure === "domain error" ?
+                Effect.fail("denied") :
+                failure === "defect" ?
+                Effect.die(new Error("broken")) :
+                db.abort(new SqlError.DeadlockError({ cause: "40P01" })).pipe(Effect.orDie)
+            ))
+          }).annotate(ClusterSchema.WithTransaction, true).pipe(Effect.exit, Effect.asVoid)
+        ).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer: db.layer })))
+        yield* Effect.gen(function*() {
+          const caller = yield* workflow.execute({}).pipe(Effect.forkScoped)
+          yield* TestClock.adjust(5000)
+          assert.deepStrictEqual(db.committed, [])
+          assert.strictEqual(db.abortedSaves, 0)
+          assert.deepStrictEqual(db.rolledBack, ["step"])
+          assert.deepStrictEqual(caller.pollUnsafe(), Exit.void)
+          const result = yield* storedActivity("step", 1)
+          assert(result._tag === "Complete")
+          if (failure === "domain error") {
+            assert.deepStrictEqual(Exit.findError(result.exit), Result.succeed("denied"))
+          } else {
+            const defect = Exit.findDefect(result.exit)
+            assert(Result.isSuccess(defect) && defect.success instanceof Error)
+            assert.strictEqual(defect.success.message, failure === "defect" ? "broken" : "DeadlockError")
+          }
+        }).pipe(Effect.provide(layer))
+      }))
+  }
+
+  it.effect("WithTransaction rolls back a failed suspension and retries it on explicit resume", () =>
+    Effect.gen(function*() {
+      const db = makeTransactionStorage()
+      const workflow = Workflow.make("SuspendedTransaction", { payload: {}, idempotencyKey: () => "one" })
+        .annotate(Workflow.SuspendOnFailure, true)
+      let calls = 0
+      const layer = workflow.toLayer(() =>
+        Activity.make({
+          name: "step",
+          execute: Effect.gen(function*() {
+            yield* db.write(`step/${++calls}`)
+            if (calls === 1) return yield* Effect.die("broken")
+          })
+        }).annotate(ClusterSchema.WithTransaction, true)
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer: db.layer })))
+      yield* Effect.gen(function*() {
+        const id = yield* workflow.execute({}, { discard: true })
+        const result = yield* pollUntil(workflow, id, "Suspended")
+        assert(result._tag === "Suspended" && result.failed)
+        assert.deepStrictEqual(db.rolledBack, ["step/1"])
+        yield* workflow.resume(id)
+        assert.deepStrictEqual(yield* pollUntil(workflow, id, "Complete"), new Workflow.Complete({ exit: Exit.void }))
+        assert.deepStrictEqual(db.committed, ["step/2"])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("WithTransaction commits an ordinary activity suspension and its wake-up", () =>
+    Effect.gen(function*() {
+      const db = makeTransactionStorage()
+      const workflow = Workflow.make("TransactionClock", { payload: {}, idempotencyKey: () => "one" })
+      let calls = 0
+      const layer = workflow.toLayer(() =>
+        Activity.make({
+          name: "step",
+          execute: Effect.gen(function*() {
+            yield* db.write(`step/${++calls}`)
+            yield* DurableClock.sleep({ name: "wake", duration: 1000, inMemoryThreshold: 0 })
+          })
+        }).annotate(ClusterSchema.WithTransaction, true)
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer: db.layer })))
+      yield* Effect.gen(function*() {
+        const id = yield* workflow.execute({}, { discard: true })
+        yield* pollUntil(workflow, id, "Suspended")
+        assert.deepStrictEqual(db.committed, ["step/1"])
+        yield* TestClock.adjust(1000)
+        assert.deepStrictEqual(yield* pollUntil(workflow, id, "Complete"), new Workflow.Complete({ exit: Exit.void }))
+        assert.deepStrictEqual(db.committed, ["step/1", "step/2"])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect.each([false, true])(
+    "WithTransaction rolls back a client-aborted activity (SuspendOnFailure: %s)",
+    (suspend) =>
+      Effect.gen(function*() {
+        const db = makeTransactionStorage()
+        const workflow = Workflow.make("AbortTransaction", { payload: {}, idempotencyKey: () => "one" })
+          .annotate(Workflow.SuspendOnFailure, suspend)
+        const started = yield* Latch.make()
+        const layer = workflow.toLayer(() =>
+          Effect.raceFirst(
+            Activity.make({
+              name: "loser",
+              execute: db.write("loser").pipe(Effect.andThen(started.open), Effect.andThen(Effect.never))
+            }).annotate(ClusterSchema.WithTransaction, true),
+            started.await
+          )
+        ).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer: db.layer })))
+        yield* Effect.gen(function*() {
+          const id = yield* workflow.execute({}, { discard: true })
+          assert.deepStrictEqual(yield* pollUntil(workflow, id, "Complete"), new Workflow.Complete({ exit: Exit.void }))
+          const result = yield* storedActivity("loser", 1)
+          assert(result._tag === "Suspended" && !result.failed && !result.cause)
+          assert.deepStrictEqual(db.rolledBack, ["loser"])
+        }).pipe(Effect.provide(layer))
+      })
+  )
 
   it.effect("runs concurrent attempts of an activity separately", () =>
     Effect.gen(function*() {
@@ -4078,6 +4319,103 @@ const RecoveryActivityRpc = Rpc.make("activity", {
   primaryKey: ({ name, attempt }) => `${name}/${attempt}`,
   success: Workflow.Result({ success: Schema.Any, error: Schema.Any })
 }).annotate(ClusterSchema.Persisted, true)
+
+// The memory driver publishes replies at commit. Stage SQL writes alongside them
+// and reject further statements on an aborted transaction as PostgreSQL does.
+const makeTransactionStorage = () => {
+  const transaction = Context.Reference<
+    {
+      writes: Array<string>
+      aborted: boolean
+      failCommit: boolean
+    } | undefined
+  >("test/WorkflowTransaction", { defaultValue: () => undefined })
+  const db = {
+    committed: new Array<string>(),
+    rolledBack: new Array<string>(),
+    abortedSaves: 0,
+    parentReads: 0,
+    write: (value: string, failCommit = false) =>
+      transaction.use((tx) => {
+        assert.isDefined(tx)
+        tx.writes.push(value)
+        tx.failCommit = failCommit
+        return Effect.void
+      }),
+    abort: (reason: SqlError.SqlErrorReason) =>
+      transaction.use((tx) => {
+        assert.isDefined(tx)
+        tx.aborted = true
+        return Effect.fail(new SqlError.SqlError({ reason }))
+      })
+  }
+  const layer = Layer.effect(
+    MessageStorage.MessageStorage,
+    Effect.gen(function*() {
+      const { encoded } = yield* MessageStorage.MemoryDriver
+      return yield* MessageStorage.makeEncoded({
+        ...encoded,
+        withTransaction: (effect) =>
+          Effect.suspend(() => {
+            const tx = { writes: new Array<string>(), aborted: false, failCommit: false }
+            return encoded.withTransaction(effect).pipe(
+              Effect.provideService(transaction, tx),
+              Effect.tap(() => tx.failCommit ? Effect.die("COMMIT failed") : Effect.void),
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  const writes = Exit.isSuccess(exit) ? db.committed : db.rolledBack
+                  writes.push(...tx.writes)
+                })
+              )
+            )
+          }),
+        saveReply: (reply) =>
+          transaction.use((tx) => {
+            if (!tx?.aborted) return encoded.saveReply(reply)
+            db.abortedSaves++
+            return Effect.fail(new ClusterError.PersistenceError({ cause: "25P02: current transaction is aborted" }))
+          }),
+        requestsForAddress: (options) => {
+          if (options.tag === "parent") db.parentReads++
+          return encoded.requestsForAddress(options)
+        }
+      })
+    })
+  ).pipe(Layer.provide(Snowflake.layerGenerator), Layer.provideMerge(MessageStorage.MemoryDriver.layer))
+  return Object.assign(db, { layer })
+}
+
+const transactionStep = (
+  db: ReturnType<typeof makeTransactionStorage>,
+  name: string,
+  failure: "SQL error" | "COMMIT failure",
+  attempts: Array<number>
+) =>
+  Activity.make({
+    name,
+    error: SqlError.SqlError,
+    execute: Effect.gen(function*() {
+      attempts.push(yield* Activity.CurrentAttempt)
+      const first = attempts.length === 1
+      yield* db.write(`${name}/${attempts.length}`, first && failure === "COMMIT failure")
+      if (first && failure === "SQL error") {
+        return yield* db.abort(new SqlError.UniqueViolation({ cause: "23505", constraint: "unique_id" }))
+      }
+    })
+  }).annotate(ClusterSchema.WithTransaction, true).pipe(Activity.retry({ times: 1 }), Effect.orDie)
+
+const storedActivity = Effect.fnUntraced(function*(name: string, attempt: number) {
+  const driver = yield* MessageStorage.MemoryDriver
+  const request = driver.journal.find((envelope) => {
+    if (envelope._tag !== "Request" || envelope.tag !== "activity") return false
+    const payload = envelope.payload as { name: string; attempt: number }
+    return payload.name === name && payload.attempt === attempt
+  })
+  assert.isDefined(request)
+  const exit = yield* activityReply(yield* MessageStorage.MessageStorage, Snowflake.Snowflake(request.requestId))
+  assert(Exit.isSuccess(exit))
+  return exit.value
+})
 
 // Shared across runners so a later runner sees the previous runner's residue.
 const makeSharedStorage = Effect.map(
