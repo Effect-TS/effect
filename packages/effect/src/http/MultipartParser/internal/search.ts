@@ -1,9 +1,14 @@
+const textEncoder = new TextEncoder()
+
 interface SearchState {
   readonly needle: Uint8Array
   readonly needleLength: number
-  // for each needle index, the length of the longest proper prefix of the needle
-  // that ends there
-  readonly prefixLengths: Uint32Array
+  readonly firstByte: number
+  // 256-bit mask of bytes appearing in needle[0 .. needleLength - 2]
+  readonly prefixMask: Uint32Array
+  // lazily populated: for each needle index, the length of the longest proper
+  // prefix of the needle that ends there
+  prefixLengths: Uint32Array | undefined
 
   previousChunk: Uint8Array | undefined
   previousChunkLength: number
@@ -24,18 +29,34 @@ function advance(
   return needle[matched] === byte ? matched + 1 : matched
 }
 
+function getPrefixLengths(state: SearchState): Uint32Array {
+  if (state.prefixLengths === undefined) {
+    const needle = state.needle
+    const prefixLengths = new Uint32Array(state.needleLength)
+    for (let i = 1, matched = 0; i < state.needleLength; i++) {
+      matched = advance(needle, prefixLengths, matched, needle[i])
+      prefixLengths[i] = matched
+    }
+    state.prefixLengths = prefixLengths
+  }
+  return state.prefixLengths
+}
+
 function makeState(needle_: string): SearchState {
-  const needle = new TextEncoder().encode(needle_)
-  const prefixLengths = new Uint32Array(needle.length)
-  for (let i = 1, matched = 0; i < needle.length; i++) {
-    matched = advance(needle, prefixLengths, matched, needle[i])
-    prefixLengths[i] = matched
+  const needle = textEncoder.encode(needle_)
+  const needleLength = needle.length
+  const prefixMask = new Uint32Array(8)
+  for (let i = 0; i < needleLength - 1; i++) {
+    const b = needle[i]
+    prefixMask[b >>> 5] |= 1 << (b & 31)
   }
 
   return {
     needle,
-    needleLength: needle.length,
-    prefixLengths,
+    needleLength,
+    firstByte: needle[0],
+    prefixMask,
+    prefixLengths: undefined,
     previousChunk: undefined,
     previousChunkLength: 0,
     matchIndex: 0
@@ -100,9 +121,21 @@ export function make(
   // the needle, or the chunk length if there is none
   function partialMatchStart(chunk: Uint8Array, pos: number): number {
     const chunkLength = chunk.length
-    let matched = 0
-    for (let i = Math.max(pos, chunkLength - state.needleLength + 1); i < chunkLength; i++) {
-      matched = advance(state.needle, state.prefixLengths, matched, chunk[i])
+    const windowStart = Math.max(pos, chunkLength - state.needleLength + 1)
+    const firstPos = chunk.indexOf(state.firstByte, windowStart)
+    if (firstPos === -1) return chunkLength
+
+    let i = firstPos + 1
+    let matched = 1
+    while (i < chunkLength && chunk[i] === state.needle[matched]) {
+      i++
+      matched++
+    }
+    if (i === chunkLength) return firstPos
+
+    const prefixLengths = getPrefixLengths(state)
+    for (; i < chunkLength; i++) {
+      matched = advance(state.needle, prefixLengths, matched, chunk[i])
     }
     return chunkLength - matched
   }
@@ -139,9 +172,18 @@ export function make(
         continue
       }
 
+      const lastByte = chunk[chunkLength - 1]
+      if ((state.prefixMask[lastByte >>> 5] & (1 << (lastByte & 31))) === 0) {
+        callback(state.matchIndex, pos === 0 ? chunk : chunk.subarray(pos))
+        break
+      }
+
       const end = partialMatchStart(chunk, pos)
       if (end > pos) {
-        callback(state.matchIndex, chunk.subarray(pos, end))
+        callback(
+          state.matchIndex,
+          pos === 0 && end === chunkLength ? chunk : chunk.subarray(pos, end)
+        )
       }
       if (end < chunkLength) {
         state.previousChunk = chunk.subarray(end)

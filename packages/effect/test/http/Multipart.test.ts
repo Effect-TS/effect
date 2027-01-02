@@ -532,15 +532,20 @@ describe("Multipart", () => {
   it("finds a boundary split after bytes that could start it in two places", () => {
     const encoder = new TextEncoder()
     const decoder = new TextDecoder()
-    const chunks: Array<readonly [number, string]> = []
-    const search = Search.make("aabba", (index, chunk) => {
-      chunks.push([index, decoder.decode(chunk)])
-    })
-    search.write(encoder.encode("xaabb"))
-    search.write(encoder.encode("ay"))
-    search.end()
+    const run = (writes: ReadonlyArray<string>) => {
+      const chunks: Array<readonly [number, string]> = []
+      const search = Search.make("aabba", (index, chunk) => {
+        chunks.push([index, decoder.decode(chunk)])
+      })
+      for (const write of writes) {
+        search.write(encoder.encode(write))
+      }
+      search.end()
+      return chunks
+    }
 
-    deepStrictEqual(chunks, [[0, "x"], [1, "y"]])
+    deepStrictEqual(run(["xaabb", "ay"]), [[0, "x"], [1, "y"]])
+    deepStrictEqual(run(["xaaab", "bay"]), [[0, "xa"], [1, "y"]])
   })
 
   it.effect("returns distinct persisted file paths as non-stream parts", () =>
