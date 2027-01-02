@@ -4493,6 +4493,66 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  describe("withConstructorInput", () => {
+    const Url = Schema.URL.pipe(Schema.withConstructorInput(Schema.URLFromString))
+
+    it("should convert only while constructing", () => {
+      const schema = Schema.Struct({
+        a: Url,
+        b: Url.annotate({ title: "b" }).pipe(Schema.optionalKey)
+      })
+      const a = new URL("https://a.com")
+      const result = schema.make({ a, b: "https://b.com" })
+
+      strictEqual(result.a, a)
+      deepStrictEqual(result.b, new URL("https://b.com"))
+      throws(() => schema.make({ a: "invalid" }))
+      assertFalse(Schema.is(schema)({ a: "https://a.com" }))
+      assertTrue(Option.isNone(Schema.decodeUnknownOption(schema)({ a: "https://a.com" })))
+    })
+
+    it("should validate and convert around checks", async () => {
+      const UserId = Schema.declare((u): u is string => typeof u === "string" && u.startsWith("user-")).pipe(
+        Schema.check(Schema.isMaxLength(6)),
+        Schema.withConstructorInput(Schema.Trim),
+        Schema.check(Schema.isTrimmed())
+      )
+
+      strictEqual(UserId.make(" user-1 "), "user-1")
+      strictEqual(UserId.make("user- "), "user-")
+      throws(() => UserId.make("1"))
+      throws(() => UserId.make(" user-10 "))
+
+      const HttpsUrl = Url.check(Schema.makeFilter((url) => url.protocol === "https:", { expected: "an https URL" }))
+      await new TestSchema.Asserts(HttpsUrl).make().fail(new URL("http://a.com"), "Expected an https URL")
+    })
+
+    it.effect("should keep the declaration parser result", () =>
+      Effect.gen(function*() {
+        const schema = Schema.declareConstructor<URL>()(
+          [],
+          () => () => Effect.as(Effect.yieldNow, new URL("https://parsed.com"))
+        ).pipe(Schema.withConstructorInput(Schema.URLFromString))
+
+        deepStrictEqual(yield* schema.makeEffect("https://a.com"), new URL("https://parsed.com"))
+      }))
+
+    it("should replace the previous codec and decode without its defaults", () => {
+      const schema = Url.pipe(Schema.withConstructorInput(
+        Schema.Struct({
+          href: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed("https://a.com")))
+        }).pipe(Schema.decodeTo(Schema.URL, {
+          decode: SchemaGetter.transform(({ href }) => new URL(href)),
+          encode: SchemaGetter.transform(({ href }) => ({ href }))
+        }))
+      ))
+
+      deepStrictEqual(schema.make({ href: "https://a.com" }), new URL("https://a.com"))
+      throws(() => schema.make("https://a.com" as never))
+      throws(() => schema.make({} as never))
+    })
+  })
+
   describe("Record", () => {
     it("Record(String, Number)", async () => {
       const schema = Schema.Record(Schema.String, Schema.Number)
