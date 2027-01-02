@@ -5,7 +5,7 @@ import { TestHost } from "effect/ui/testing"
 import { AppCases } from "./App.cases.ts"
 
 layer(TestHost.layer())("App", (it) => {
-  it.effect("runs the greeting command again on retry", () =>
+  it.effect("greets Ada after retrying a failed request", () =>
     Effect.gen(function*() {
       const play = yield* HtmlPlay.fromCase(AppCases.filled)
       yield* play.click(HtmlLocator.role("button", { name: "Say hello" }))

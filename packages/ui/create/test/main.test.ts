@@ -88,7 +88,7 @@ describe("create-effect-ui", () => {
       assert.include(yield* fs.readFileString(`${directory}/README.md`), "src/App.ts")
       assert.deepStrictEqual(spawned[0]!.options.env, { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" })
       assert.isTrue(spawned[0]!.options.extendEnv)
-    }).pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, Path.layer])))
+    }).pipe(Effect.provide([NodeFileSystem.layer, Path.layer])))
 
   it.effect("shows the native build steps for the selected package manager", () =>
     Effect.gen(function*() {
@@ -102,7 +102,7 @@ describe("create-effect-ui", () => {
       const readme = yield* fs.readFileString(`${directory}/README.md`)
       assert.include(readme, "npm run pods\nnpm run macos")
       assert.notInclude(readme, "npm run test")
-    }).pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, Path.layer])))
+    }).pipe(Effect.provide([NodeFileSystem.layer, Path.layer])))
 
   it.effect("keeps Yarn's lockfile check for an existing lockfile, and fails with Yarn", () =>
     Effect.gen(function*() {
@@ -114,5 +114,5 @@ describe("create-effect-ui", () => {
       assert.isTrue(Exit.isFailure(exit))
       assert.isUndefined(spawned[0]!.options.env)
       assert.strictEqual(yield* fs.readFileString(lockfile), "# locked\n")
-    }).pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, Path.layer])))
+    }).pipe(Effect.provide([NodeFileSystem.layer, Path.layer])))
 })
