@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { TestClock } from "effect/testing"
 import { UiSchema, type View } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { ContextMenu, Menu } from "effect/ui/kit"
@@ -339,6 +340,32 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
         "inner RequestedClose outside-press",
         "outer RequestedOpen trigger-press"
       ])
+    }))
+
+  it.effect("touches reach a surrounding swipe handler but only the inner trigger takes a long press", () =>
+    Effect.gen(function*() {
+      const log = yield* mountPage()
+      let started = false
+      byId("outer").parentElement!.addEventListener("touchstart", () => {
+        started = true
+      })
+      const touch = (type: string, x: number) =>
+        Object.assign(new Event(type, { bubbles: true, composed: true }), {
+          touches: [{ clientX: x, clientY: 40 }]
+        })
+      const start = touch("touchstart", 260)
+      const inner = byId("inner")
+      const wait = Effect.andThen(TestClock.adjust("500 millis"), tick)
+      inner.dispatchEvent(start)
+      inner.dispatchEvent(touch("touchmove", 30))
+      yield* wait
+      assert.isTrue(started)
+      assert.isEmpty(log())
+      inner.dispatchEvent(new Event("touchend", { bubbles: true }))
+
+      inner.dispatchEvent(start)
+      yield* wait
+      assert.deepStrictEqual(log(), ["inner RequestedOpen trigger-press"])
     }))
 
   it.effect("disabled, it leaves the browser's menu alone", () =>

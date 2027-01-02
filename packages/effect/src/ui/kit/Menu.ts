@@ -2307,6 +2307,9 @@ type Touch = {
 
 const LongPressSlop = 10
 
+// Only the innermost trigger takes a long press, but a surrounding Drawer needs the touch to start a swipe.
+const longPressStarts = new WeakSet<TouchEvent>()
+
 const MenuLongPress = Mount.makeStream(
   "MenuLongPress",
   { args: {} },
@@ -2321,7 +2324,8 @@ const MenuLongPress = Mount.makeStream(
       const onStart = (event: TouchEvent) => {
         const touch = event.touches[0]
         if (event.touches.length !== 1 || touch === undefined) return cancel()
-        event.stopPropagation()
+        if (longPressStarts.has(event)) return
+        longPressStarts.add(event)
         start = { x: touch.clientX, y: touch.clientY }
         Queue.offerUnsafe(queue, { _tag: "Started", ...start })
       }
@@ -2338,6 +2342,10 @@ const MenuLongPress = Mount.makeStream(
       return Effect.acquireRelease(
         Effect.sync(() => {
           const options = { passive: true, signal: controller.signal }
+          // Reset before bubbling in case the same event is dispatched again.
+          node.addEventListener("touchstart", (event) => {
+            longPressStarts.delete(event)
+          }, { ...options, capture: true })
           node.addEventListener("touchstart", onStart, options)
           node.addEventListener("touchmove", onMove, options)
           node.addEventListener("touchend", cancel, options)
