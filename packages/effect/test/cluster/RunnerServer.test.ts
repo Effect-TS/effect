@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Layer, Option, PubSub, Queue, Schema, Scope, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Schema, Scope, Stream } from "effect"
 import {
   ClusterSchema,
   Entity,
@@ -159,6 +159,37 @@ it.effect("completes a successful runner stream", () =>
   }).pipe(Effect.provide(makeHandlers(
     ReproEntity.toLayer({ ReproStream: () => Stream.make(1) })
   ))))
+
+it.effect("refuses non-persisted requests whose entity stops before they finish", () =>
+  Effect.gen(function*() {
+    yield* TestClock.adjust(1)
+    let started = 0
+    const never = Effect.suspend(() => {
+      started++
+      return Effect.never
+    })
+    const entityScope = yield* Scope.make()
+    yield* Layer.mergeAll(
+      HoleCodecEntity.toLayer({ Double: () => never }),
+      ReproEntity.toLayer({ ReproStream: () => Stream.fromEffect(never) })
+    ).pipe(Layer.buildWithScope(entityScope))
+    const client = yield* RpcTest.makeClient(Runners.Rpcs)
+    const effect = yield* client.Effect({
+      request: yield* makeRequest(HoleCodecEntity, "stops", { tag: "Double" }),
+      persisted: false
+    }).pipe(Effect.flip, Effect.forkChild)
+    const stream = yield* client.Stream({
+      request: yield* makeRequest(ReproEntity, "stops"),
+      persisted: false
+    }).pipe(Stream.runDrain, Effect.flip, Effect.forkChild)
+    yield* TestClock.adjust(1)
+    assert.strictEqual(started, 2)
+
+    yield* Scope.close(entityScope, Exit.void).pipe(Effect.forkChild)
+    yield* TestClock.adjust(1)
+    assert.strictEqual((yield* Fiber.join(effect))._tag, "EntityNotAssignedToRunner")
+    assert.strictEqual((yield* Fiber.join(stream))._tag, "EntityNotAssignedToRunner")
+  }).pipe(Effect.provide(makeHandlers(Layer.empty))))
 
 it.effect("releases a non-persisted Effect handler when the runner caller disconnects", () =>
   Effect.gen(function*() {

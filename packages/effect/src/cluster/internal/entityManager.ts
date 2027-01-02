@@ -2,6 +2,7 @@ import * as Arr from "../../Array.ts"
 import * as Cause from "../../Cause.ts"
 import { Clock } from "../../Clock.ts"
 import * as Context from "../../Context.ts"
+import * as Deferred from "../../Deferred.ts"
 import * as Duration from "../../Duration.ts"
 import type { Input } from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
@@ -56,11 +57,13 @@ import { ResourceRef } from "./resourceRef.ts"
  */
 export interface EntityManager {
   readonly sendLocal: <R extends Rpc.Any>(
-    message: Message.IncomingLocal<R>
+    message: Message.IncomingLocal<R>,
+    options?: { readonly waitUntilDone?: boolean | undefined }
   ) => Effect.Effect<void, EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage>
 
   readonly send: (
-    message: Message.Incoming<any>
+    message: Message.Incoming<any>,
+    options?: { readonly waitUntilDone?: boolean | undefined }
   ) => Effect.Effect<void, EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage>
 
   readonly isProcessingFor: (message: Message.Incoming<any>, options?: {
@@ -125,9 +128,16 @@ export type EntityState = {
     beginFailure?: Cause.Cause<unknown> | undefined
     /** Set when an interrupt arrives while no handlers are ready. */
     interrupted?: boolean | undefined
+    /**
+     * Set when the sender waits for the request to leave the entity. Fails if
+     * the next owner has to serve it.
+     */
+    readonly done?: Deferred.Deferred<void, EntityNotAssignedToRunner> | undefined
   }>
   lastActiveCheck: number
   write: RpcServer.RpcServer<any>["write"]
+  /** Sends an admitted request to the handlers, or refuses it once retired. */
+  readonly sendRequest: (request: ActiveRequest) => Effect.Effect<void, EntityNotAssignedToRunner>
   readonly keepAliveLatch: Latch.Latch
   keepAliveRequestId: Snowflake.Snowflake | undefined
 }
@@ -285,17 +295,24 @@ export const make = Effect.fnUntraced(function*<
     // mailbox are removed only after the drain finalizer below has finished.
     const activeRequests: EntityState["activeRequests"] = new Map()
     // Drops a request that has left this entity, starting the idle timer when
-    // it was the last one.
-    const removeActiveRequest = (requestId: Snowflake.Snowflake) => {
+    // it was the last one. A waiting sender is refused unless it was answered.
+    const removeActiveRequest = (requestId: Snowflake.Snowflake, answered = false) => {
+      const done = activeRequests.get(requestId)?.done
       activeRequests.delete(requestId)
       if (activeRequests.size === 0) {
         state.lastActiveCheck = clock.currentTimeMillisUnsafe()
       }
+      if (done) Deferred.doneUnsafe(done, answered ? Exit.void : notAssigned)
     }
     let mailboxSeries: Metric.Registration | undefined
     yield* Scope.addFinalizer(
       scope,
       Effect.sync(() => {
+        // The handlers are gone. A request left without a reply was waiting to
+        // run again, for example after a defect.
+        for (const [requestId, request] of activeRequests) {
+          if (request.done) removeActiveRequest(requestId)
+        }
         options.activeTeardowns.releaseEntity(address)
         mailboxSeries?.remove()
         residentMailboxes.delete(activeRequests)
@@ -337,15 +354,13 @@ export const make = Effect.fnUntraced(function*<
     // stays so a later generation still applies it if this one fails first.
     const dispatch = (
       request: ActiveRequest,
-      write: EntityState["write"],
-      envelope?: Parameters<EntityState["write"]>[1],
-      writeOptions?: Parameters<EntityState["write"]>[2]
+      write: EntityState["write"]
     ): Effect.Effect<void> => {
       request.sentTo = write
       request.sentExit = false
       return request.interrupted
         ? write(0, interruptEnvelope(request))
-        : write(0, envelope ?? requestEnvelope(request), writeOptions ?? requestWriteOptions(request))
+        : write(0, requestEnvelope(request), requestWriteOptions(request))
     }
 
     // Replay previously dispatched requests before admitting new work, along
@@ -416,6 +431,12 @@ export const make = Effect.fnUntraced(function*<
                   exit = Exit.die(Cause.squash(beginFailure))
                 }
 
+                // Interrupted by shutdown, or abandoned because this owner can
+                // no longer serve it, so it continues under the next owner.
+                const interrupts = Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) ? exit.cause : undefined
+                const abandoned = interrupts !== undefined &&
+                  (isShuttingDown || request.terminating === true || (ClusterAbandon.isCause(interrupts) && !isOwner()))
+
                 const persisted = storageEnabled && isPersisted(request)
                 const writeExit = (exit: Exit.Exit<unknown, unknown>) =>
                   request.message.respond(
@@ -426,11 +447,15 @@ export const make = Effect.fnUntraced(function*<
                     })
                   )
                 if (!persisted) {
+                  // A refused request is not marked as processed, as its next
+                  // owner can be this runner again.
                   const reply = () =>
-                    Effect.orDie(Effect.andThen(
-                      retryRespond(4, Effect.suspend(() => writeExit(exit))),
-                      complete(requestId)
-                    ))
+                    abandoned && request.done
+                      ? Effect.sync(() => removeActiveRequest(requestId))
+                      : Effect.orDie(Effect.andThen(
+                        retryRespond(4, Effect.suspend(() => writeExit(exit))),
+                        complete(requestId)
+                      ))
                   if (request.transaction && Exit.isFailure(exit)) {
                     request.transaction.settle = reply
                     return Effect.void
@@ -438,12 +463,9 @@ export const make = Effect.fnUntraced(function*<
                   return reply()
                 }
 
-                if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) {
-                  // A durable request interrupted by shutdown, or abandoned
-                  // because this owner can no longer serve it, is left for
-                  // replay instead of being answered.
-                  const abandoned = ClusterAbandon.isCause(exit.cause) && !isOwner()
-                  if (isShuttingDown || request.terminating || abandoned) {
+                if (interrupts !== undefined) {
+                  // A durable request is left for replay instead of being answered.
+                  if (abandoned) {
                     removeActiveRequest(requestId)
                     return options.storage.unregisterReplyHandler(requestId)
                   }
@@ -576,7 +598,7 @@ export const make = Effect.fnUntraced(function*<
             if (storageEnabled) {
               processedRequestIds.add(requestId)
             }
-            removeActiveRequest(requestId)
+            removeActiveRequest(requestId, true)
           })
 
         // Unregister so callers read the already-stored reply from storage.
@@ -688,24 +710,7 @@ export const make = Effect.fnUntraced(function*<
       address,
       write(clientId, message, writeOptions) {
         return Effect.suspend(() => {
-          // The storage read loop serves every entity, so nothing it delivers
-          // may wait for handlers to be ready, as that never happens if every
-          // rebuild fails. Only a non-persisted request waits, on its sender's
-          // own fiber.
           const write = writeRef.getUnsafe()
-          if (message._tag === "Request") {
-            if (!isActive()) return Effect.interrupt
-            const request = activeRequests.get(Snowflake.Snowflake(message.id))
-            // A rebuild may have sent the request since it was admitted.
-            if (!request || request.sentTo) return Effect.void
-            if (write) return dispatch(request, write, message, writeOptions)
-            // Left for the rebuild to send.
-            if (isPersisted(request)) return Effect.void
-            return Effect.flatMap(
-              Effect.raceFirst(writeRef.await, retired.await),
-              () => state.write(clientId, message, writeOptions)
-            )
-          }
           // Interrupts, acks and EOF reach the handlers even during shutdown.
           if (write) return write(clientId, message, writeOptions)
           const preparing = writeRef.preparingUnsafe()
@@ -733,6 +738,25 @@ export const make = Effect.fnUntraced(function*<
           }
         })
       },
+      // The storage read loop serves every entity, so nothing it delivers may
+      // wait for handlers to be ready, as that never happens if every rebuild
+      // fails. Only a non-persisted request waits, on its sender's own fiber.
+      sendRequest: (request) =>
+        Effect.suspend(function send(): Effect.Effect<void, EntityNotAssignedToRunner> {
+          const requestId = request.message.envelope.requestId
+          // The caller may have left, or a rebuild may have sent the request,
+          // since it was admitted.
+          if (activeRequests.get(requestId) !== request || request.sentTo) return Effect.void
+          if (!isActive()) {
+            removeActiveRequest(requestId)
+            return notAssigned
+          }
+          const write = writeRef.getUnsafe()
+          if (write) return dispatch(request, write)
+          // Left for the rebuild to send.
+          if (isPersisted(request)) return Effect.void
+          return Effect.flatMap(Effect.raceFirst(writeRef.await, retired.await), send)
+        }),
       activeRequests,
       lastActiveCheck: clock.currentTimeMillisUnsafe(),
       keepAliveLatch,
@@ -848,7 +872,8 @@ export const make = Effect.fnUntraced(function*<
   }
 
   function sendLocal<R extends Rpc.Any>(
-    message: Message.IncomingLocal<R>
+    message: Message.IncomingLocal<R>,
+    options?: { readonly waitUntilDone?: boolean | undefined }
   ): Effect.Effect<void, EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage> {
     if (message._tag === "IncomingEnvelope") {
       const draining = drainingServers.get(message.envelope.address.entityId)
@@ -865,7 +890,15 @@ export const make = Effect.fnUntraced(function*<
         // reaper cannot detach it in between.
         const server = entities.getUnsafe(message.envelope.address)
         if (server === undefined) {
-          return Effect.flatMap(entities.get(message.envelope.address), loop)
+          return Effect.flatMap(
+            // The map interrupts an activation when it closes.
+            Effect.catchCauseIf(
+              entities.get(message.envelope.address),
+              Cause.hasInterruptsOnly,
+              () => Effect.fail(new EntityNotAssignedToRunner({ address: message.envelope.address }))
+            ),
+            loop
+          )
         }
         switch (message._tag) {
           case "IncomingRequestLocal": {
@@ -935,6 +968,9 @@ export const make = Effect.fnUntraced(function*<
             if (callerScope?.state._tag === "Closed") {
               return Effect.void
             }
+            const done = options?.waitUntilDone
+              ? Deferred.makeUnsafe<void, EntityNotAssignedToRunner>()
+              : undefined
             entry = {
               rpc,
               message,
@@ -948,7 +984,8 @@ export const make = Effect.fnUntraced(function*<
                 onNone: () => 0,
                 onSome: (reply) => reply._tag === "Chunk" ? reply.sequence + 1 : 0
               }),
-              callerScope
+              callerScope,
+              done
             }
             server.activeRequests.set(message.envelope.requestId, entry)
             if (callerScope !== undefined) {
@@ -958,9 +995,11 @@ export const make = Effect.fnUntraced(function*<
                   if (server.activeRequests.delete(message.envelope.requestId) && server.activeRequests.size === 0) {
                     server.lastActiveCheck = clock.currentTimeMillisUnsafe()
                   }
+                  if (done) Deferred.doneUnsafe(done, Exit.void)
                 }))
             }
-            return server.write(0, requestEnvelope(entry), requestWriteOptions(entry))
+            const send = server.sendRequest(entry)
+            return done ? Effect.andThen(send, Deferred.await(done)) : send
           }
           case "IncomingEnvelope": {
             return sendEnvelope(server, message)
@@ -1076,7 +1115,7 @@ export const make = Effect.fnUntraced(function*<
     isResidentUnsafe: (address) => entities.hasUnsafe(address),
     residentAddressesUnsafe: () => entities.keysUnsafe(),
     sendLocal,
-    send: (message) =>
+    send: (message, options) =>
       decodeMessage(message).pipe(
         Effect.matchEffect({
           onFailure: (cause) => {
@@ -1118,7 +1157,8 @@ export const make = Effect.fnUntraced(function*<
                       context: context as any
                     })
                   )
-              })
+              }),
+              options
             )
           }
         }),

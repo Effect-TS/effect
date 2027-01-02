@@ -75,10 +75,10 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
     },
     Effect: Effect.fnUntraced(function*({ persisted, request }) {
       const callerScope = yield* Effect.scope
-      let replyEncoded: Option.Option<Effect.Effect<Reply.Encoded, ClusterError.EntityNotAssignedToRunner>> = Option
-        .none()
+      // Only a request whose caller has left is done without a reply.
+      let encoded: Effect.Effect<Reply.Encoded, ClusterError.EntityNotAssignedToRunner> = Effect.interrupt
       let resume = (reply: Effect.Effect<Reply.Encoded, ClusterError.EntityNotAssignedToRunner>) => {
-        replyEncoded = Option.some(reply)
+        encoded = reply
       }
       const message = new Message.IncomingRequest({
         envelope: request,
@@ -118,18 +118,18 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
           return Fiber.interrupt(fiber)
         })
       }
-      yield* sharding.send(message)
-      return yield* Effect.callback<Reply.Encoded, ClusterError.EntityNotAssignedToRunner>((resume_) => {
-        if (Option.isSome(replyEncoded)) {
-          resume_(replyEncoded.value)
-        } else {
-          resume = resume_
-        }
-      })
+      yield* sharding.send(message, constWaitUntilDone)
+      return yield* encoded
     }),
     Stream: Effect.fnUntraced(function*({ persisted, request }) {
       const callerScope = yield* Effect.scope
-      const queue = yield* Queue.make<Reply.Encoded, ClusterError.EntityNotAssignedToRunner | Cause.Done>()
+      const queue = yield* Queue.make<
+        Reply.Encoded,
+        | ClusterError.EntityNotAssignedToRunner
+        | ClusterError.MailboxFull
+        | ClusterError.AlreadyProcessingMessage
+        | Cause.Done
+      >()
       const message = new Message.IncomingRequest({
         envelope: request,
         lastSentReply: Option.none(),
@@ -164,7 +164,11 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
         )
         yield* sharding.notify(message, constWaitUntilRead)
       } else {
-        yield* sharding.send(message)
+        // Started at once, so requests reach the mailbox in order.
+        yield* sharding.send(message, constWaitUntilDone).pipe(
+          Effect.onError((cause) => Queue.failCause(queue, cause)),
+          Effect.forkScoped({ startImmediately: true })
+        )
       }
       return queue
     }),
@@ -173,6 +177,7 @@ export const layerHandlers = Runners.Rpcs.toLayer(Effect.gen(function*() {
 }))
 
 const constWaitUntilRead = { waitUntilRead: true } as const
+const constWaitUntilDone = { waitUntilDone: true } as const
 
 /**
  * Creates the runner RPC server layer, which receives messages from other

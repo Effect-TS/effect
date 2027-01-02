@@ -582,6 +582,65 @@ describe.concurrent("Runners.makeRpc", () => {
       assert.instanceOf(Cause.squash(exit.cause), ClusterError.RunnerUnavailable)
     }).pipe(Effect.provide(layerRunners(layerFakeProtocol(failTransport)))))
 
+  it.effect("maps interrupted runner calls to RunnerUnavailable", () => {
+    const TestStream = Rpc.make("TestStream", {
+      success: Schema.Number,
+      payload: { id: Schema.Number },
+      stream: true
+    }).annotate(ClusterSchema.Persisted, false)
+    const interrupted = { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 1 }] } as const
+    return Effect.gen(function*() {
+      const runners = yield* Runners.Runners
+      const snowflakeGen = yield* Snowflake.Generator
+      const makeRequest = (rpc: SendRpc) =>
+        makeOutgoingRequest(rpc, snowflakeGen.nextUnsafe(), () => Effect.die("unexpected reply"))
+      const request = makeRequest(TestRpc)
+      const ack = new Message.OutgoingEnvelope({
+        envelope: new Envelope.AckChunk({
+          id: snowflakeGen.nextUnsafe(),
+          address: request.envelope.address,
+          requestId: request.envelope.requestId,
+          replyId: snowflakeGen.nextUnsafe()
+        }),
+        rpc: TestRpc
+      })
+      const calls = [
+        runners.send({ address: runnerAddress, message: request }),
+        runners.send({ address: runnerAddress, message: makeRequest(TestStream as unknown as SendRpc) }),
+        runners.send({ address: runnerAddress, message: ack }),
+        runners.notify({ address: Option.some(runnerAddress), message: makeRequest(TestRpc), discard: true })
+      ]
+      for (const call of calls) {
+        assert.strictEqual((yield* Effect.flip(call))._tag, "RunnerUnavailable")
+      }
+    }).pipe(Effect.provide(layerRunners(layerFakeProtocol((request, write) =>
+      request._tag === "Request"
+        ? write({ _tag: "Exit", requestId: request.id, exit: interrupted })
+        : Effect.void
+    ))))
+  })
+
+  it.effect("interrupting the caller cancels the call instead of failing it", () => {
+    const sent: Array<FromClientEncoded["_tag"]> = []
+    return Effect.gen(function*() {
+      const runners = yield* Runners.Runners
+      const snowflakeGen = yield* Snowflake.Generator
+      const message = makeOutgoingRequest(TestRpc, snowflakeGen.nextUnsafe(), () => Effect.void)
+      const fiber = yield* runners.send({ address: runnerAddress, message }).pipe(
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* TestClock.adjust(1)
+      yield* Fiber.interrupt(fiber)
+      const exit = yield* Fiber.await(fiber)
+      assert(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+      assert.deepStrictEqual(sent, ["Request", "Interrupt"])
+    }).pipe(Effect.provide(layerRunners(layerFakeProtocol((request) =>
+      Effect.sync(() => {
+        sent.push(request._tag)
+      })
+    ))))
+  })
+
   it.effect("persisted notification transport failures are ignored", () =>
     Effect.gen(function*() {
       const runners = yield* Runners.Runners

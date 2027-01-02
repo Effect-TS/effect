@@ -11,6 +11,7 @@
  * @stability unstable
  * @since 4.0.0
  */
+import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
@@ -669,6 +670,17 @@ export const makeRpc: Effect.Effect<
   const onClientError = (address: RunnerAddress) => (error: RpcClientError) =>
     isFrameTooLarge(error) ? Effect.die(error) : Effect.fail(new RunnerUnavailable({ address }))
 
+  // A handler's own interrupt arrives inside a reply. An interrupted call means
+  // that the runner stopped while serving it, for example with a chunk not yet
+  // acknowledged. Interrupting the calling fiber skips this.
+  const interruptAsUnavailable =
+    (address: RunnerAddress) => <A, E, R>(call: Effect.Effect<A, E, R>): Effect.Effect<A, E | RunnerUnavailable, R> =>
+      Effect.catchCauseIf(
+        call,
+        Cause.hasInterruptsOnly,
+        () => Effect.fail(new RunnerUnavailable({ address }))
+      )
+
   const clients = yield* RcMap.make({
     lookup: (address: RunnerAddress) =>
       Effect.flatMap(
@@ -705,7 +717,7 @@ export const makeRpc: Effect.Effect<
             client.Envelope({
               envelope: message.envelope,
               persisted: isPersisted
-            })
+            }).pipe(interruptAsUnavailable(address))
           ),
           Effect.scoped,
           Effect.catchTag("RpcClientError", onClientError(address))
@@ -744,6 +756,7 @@ export const makeRpc: Effect.Effect<
                   request,
                   persisted: isPersisted
                 }).pipe(
+                  interruptAsUnavailable(address),
                   Effect.flatMap((reply) =>
                     Schema.decodeEffect(Reply.Reply(message.rpc, codecFor))(reply).pipe(
                       Effect.provideContext(message.context),
@@ -771,6 +784,7 @@ export const makeRpc: Effect.Effect<
                 Effect.flatMap((queue) => {
                   const decode = Schema.decodeEffect(Reply.Reply(message.rpc, codecFor))
                   return Queue.take(queue).pipe(
+                    interruptAsUnavailable(address),
                     Effect.flatMap((reply) => Effect.orDie(decode(reply))),
                     Effect.flatMap(message.respond),
                     Effect.forever,
@@ -804,7 +818,7 @@ export const makeRpc: Effect.Effect<
             client.Notify({
               envelope,
               persisted: isPersisted
-            }))
+            }).pipe(interruptAsUnavailable(address.value)))
         }),
         Effect.scoped
       )

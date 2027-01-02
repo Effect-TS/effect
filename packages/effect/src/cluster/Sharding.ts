@@ -182,8 +182,23 @@ export class Sharding extends Context.Service<Sharding, {
 
   /**
    * Sends a message to the specified entity.
+   *
+   * By default this returns once the entity has accepted the message, and a
+   * non-persisted request receives an interrupt exit if its entity stops first.
+   *
+   * With `waitUntilDone`, this returns once `respond` has received the final
+   * reply of a request. If the entity stops first, this fails with
+   * `EntityNotAssignedToRunner`, and the request should be sent to the next
+   * owner.
+   *
+   * For an interruptible, non-persisted request that has reached its handlers,
+   * `waitUntilDone` also returns when its `callerScope` closes. While the entity
+   * is still starting or rebuilding, closing the scope cancels the request but
+   * does not end the wait, so interrupt the send as well.
    */
-  readonly send: (message: Message.Incoming<any>) => Effect.Effect<
+  readonly send: (message: Message.Incoming<any>, options?: {
+    readonly waitUntilDone?: boolean | undefined
+  }) => Effect.Effect<
     void,
     EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage
   >
@@ -1239,7 +1254,10 @@ const make = Effect.gen(function*() {
 
   // --- Sending messages ---
 
-  const sendLocal = <M extends Message.Outgoing<any> | Message.Incoming<any>>(message: M) => {
+  const sendLocal = <M extends Message.Outgoing<any> | Message.Incoming<any>>(
+    message: M,
+    options?: { readonly waitUntilDone?: boolean | undefined }
+  ) => {
     const address = message.envelope.address
     const isRequest = message._tag === "IncomingRequest" || message._tag === "OutgoingRequest"
     const send = Effect.suspend(function loop(): Effect.Effect<
@@ -1265,10 +1283,10 @@ const make = Effect.gen(function*() {
       }
 
       return message._tag === "IncomingRequest" || message._tag === "IncomingEnvelope" ?
-        state.manager.send(message) :
+        state.manager.send(message, options) :
         runnersService.sendLocal({
           message,
-          send: state.manager.sendLocal,
+          send: (message) => state.manager.sendLocal(message, options),
           simulateRemoteSerialization: config.simulateRemoteSerialization
         }) as any
     })
@@ -1395,7 +1413,7 @@ const make = Effect.gen(function*() {
           if (entry) entry.runner = maybeRunner.value
         }
         return runnerIsLocal
-          ? sendLocal(message)
+          ? sendLocal(message, { waitUntilDone: !discard })
           : discard
           ? runnersService.notify({ address: maybeRunner, message, discard })
           : runnersService.send({ address: maybeRunner.value, message })
