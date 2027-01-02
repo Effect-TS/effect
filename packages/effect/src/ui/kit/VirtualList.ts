@@ -867,10 +867,10 @@ const TrackVirtualList = Mount.makeStream(
           let firstTop: number | undefined
           for (const item of itemsOf()) {
             const box = placedAt(item)
-            const top = box.top - zero
-            firstTop ??= top
+            const top = sticky(item) ? null : box.top - zero
+            if (top !== null) firstTop ??= top
             shape += "|" + identity(item) + ":" + Math.round(box.height) + ":" +
-              Math.round(top - firstTop) + ":" +
+              (top === null ? "" : Math.round(top - firstTop!)) + ":" +
               Math.round(box.left - left)
             items.push({
               ...refOf(item),

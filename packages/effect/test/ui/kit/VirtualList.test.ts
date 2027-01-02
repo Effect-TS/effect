@@ -321,6 +321,38 @@ describe("VirtualList", () => {
       )
     }))
 
+  it.effect("reads the gap between rows that sticky items can't displace", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(VirtualList, {
+        count: 100,
+        itemSize: 20,
+        measure: false
+      }, makeStandIn())
+      const measure = (epoch: number, items: ReadonlyArray<readonly [top: number | null, size: number]>, lanes = 1) => {
+        scene.mounted(
+          tracked(scene),
+          sent("MeasuredItems", {
+            epoch,
+            width: 300,
+            items: items.map(([top, size], index) => ({ index, key: null, top, left: (index % lanes) * 100, size }))
+          })
+        )
+        return scene.get(listLoc).attrs?.style
+      }
+
+      // 96 rows of 20px and a gap of 8px follow the 4 that are rendered.
+      assert.include(measure(0, [[0, 20], [null, 40], [76, 20]]), "padding-block-end:2688px")
+      // With no two rows in place, the gap stays.
+      assert.include(measure(0, [[null, 20], [null, 20], [90, 20]]), "padding-block-end:2688px")
+
+      // The first row is as tall as its sticky item, not the one beside it. Now
+      // 46 rows of 20px and a gap of 12px follow.
+      const tall = 20 + 1 / 128
+      const cells = [[null, tall], [0, 20], [tall + 12, 20], [tall + 12, 20], [tall + 44, 20], [tall + 44, 20]] as const
+      measure(0, cells, 2)
+      assert.include(measure(1, cells, 2), "padding-block-end:1472px")
+    }))
+
   it.effect("reports reaching and leaving either edge while the rows stay", () =>
     Effect.gen(function*() {
       let latest!: Parts
