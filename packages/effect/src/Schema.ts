@@ -5978,9 +5978,9 @@ export function withConstructorDefault<S extends Constraint & WithoutConstructor
 /**
  * Type-level representation returned by {@link withConstructorInput}.
  *
- * @stability stable
+ * @stability unstable
  * @category constructors
- * @since 4.3.0
+ * @since 4.2.4
  */
 export interface withConstructorInput<S extends Constraint, From extends Constraint> extends
   BottomLazy<
@@ -6040,9 +6040,9 @@ export interface withConstructorInput<S extends Constraint, From extends Constra
  *
  * @see {@link withConstructorDefault} for supplying a value when the input is missing
  *
- * @stability stable
+ * @stability unstable
  * @category constructors
- * @since 4.3.0
+ * @since 4.2.4
  */
 export function withConstructorInput<From extends Constraint & { readonly DecodingServices: never }>(from: From) {
   const decode = SchemaParser.decodeUnknownEffect(from)
